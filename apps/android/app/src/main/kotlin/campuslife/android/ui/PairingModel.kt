@@ -3,6 +3,7 @@ package campuslife.android.ui
 import campuslife.android.link.DeviceLink
 import campuslife.android.link.Linked
 import campuslife.android.link.PairingInput
+import campuslife.android.link.SentSecrets
 import campuslife.android.sync.HubTrouble
 import campuslife.android.sync.Pairing
 import java.io.IOException
@@ -23,6 +24,8 @@ class PairingModel(
     private val link: DeviceLink,
     private val scope: CoroutineScope,
     private val deviceName: String,
+    private val sent: SentSecrets,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     data class State(
         val linked: Linked? = null,
@@ -30,6 +33,8 @@ class PairingModel(
         val notice: Notice? = null,
         /** Mutations that go to another Hub if the user confirms moving to it; null while no such answer is asked for. */
         val otherHub: Long? = null,
+        /** When [notice] is [Notice.TRY_LATER], the minutes the Hub asked to wait. */
+        val retryInMinutes: Long? = null,
     )
 
     enum class Notice {
@@ -45,10 +50,12 @@ class PairingModel(
         REISSUED,
         REISSUE_REFUSED,
         REISSUE_NOT_REACHED,
+        TRY_LATER,
     }
 
     private val current = MutableStateFlow(State())
-    private val sent = mutableSetOf<String>()
+    private val lock = Any()
+    private val sentHere = mutableSetOf<String>()
     private var other: DeviceLink.Paired.OtherHub? = null
 
     val state: StateFlow<State> = current.asStateFlow()
@@ -75,7 +82,7 @@ class PairingModel(
     }
 
     fun confirmOtherHub() {
-        val chosen = synchronized(sent) {
+        val chosen = synchronized(lock) {
             other.also {
                 other = null
                 if (it != null) current.update { state -> state.copy(busy = true, otherHub = null) }
@@ -88,14 +95,14 @@ class PairingModel(
     }
 
     fun cancelOtherHub() {
-        synchronized(sent) {
+        synchronized(lock) {
             other = null
             current.update { it.copy(otherHub = null) }
         }
     }
 
     fun reissue() {
-        synchronized(sent) {
+        synchronized(lock) {
             if (waiting()) return
             current.update { it.copy(busy = true, notice = null) }
         }
@@ -114,9 +121,9 @@ class PairingModel(
 
     /** Sends [secret] unless it was sent before: the Hub revokes a Device paired with a secret used twice (D23). */
     private fun start(url: HttpUrl, secret: String, expectedHubId: String?, quiet: Boolean) {
-        synchronized(sent) {
+        synchronized(lock) {
             if (waiting()) return
-            if (!sent.add(secret)) {
+            if (!sentHere.add(secret)) {
                 if (!quiet) note(Notice.SECRET_SENT)
                 return
             }
@@ -127,7 +134,7 @@ class PairingModel(
                 when (val paired = link.pair(url, secret, expectedHubId, deviceName)) {
                     DeviceLink.Paired.Linked -> Notice.PAIRED
                     is DeviceLink.Paired.OtherHub -> {
-                        synchronized(sent) {
+                        synchronized(lock) {
                             other = paired
                             current.update { it.copy(otherHub = paired.unsent) }
                         }

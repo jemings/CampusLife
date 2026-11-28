@@ -142,4 +142,5 @@ private val Notice.text: Int
         Notice.REISSUED -> R.string.notice_reissued
         Notice.REISSUE_REFUSED -> R.string.notice_reissue_refused
         Notice.REISSUE_NOT_REACHED -> R.string.notice_reissue_not_reached
+        Notice.TRY_LATER -> R.string.notice_try_later
     }

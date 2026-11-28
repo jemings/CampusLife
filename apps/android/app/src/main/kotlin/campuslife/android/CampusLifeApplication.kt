@@ -17,6 +17,7 @@ import campuslife.android.link.GcmSealer
 import campuslife.android.link.KeystoreKey
 import campuslife.android.link.PairingInput
 import campuslife.android.link.PairingVault
+import campuslife.android.link.SentSecrets
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubHttp
 import campuslife.android.sync.Pairing
@@ -78,7 +79,12 @@ class AppGraph(private val context: Context) {
 
     val pairing: PairingModel by lazy {
         val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-        PairingModel(link, CoroutineScope(SupervisorJob() + Dispatchers.IO), PairingInput.deviceName(name))
+        PairingModel(
+            link,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            PairingInput.deviceName(name),
+            SentSecrets(File(context.noBackupFilesDir, SENT_SECRETS)),
+        )
     }
 
     /** D7: over a metered network only if the user said so. */
@@ -94,6 +100,7 @@ class AppGraph(private val context: Context) {
         const val BLOBS = "blobs"
         const val VAULT = "hub-link"
         const val VAULT_KEY = "campuslife.hub-link"
+        const val SENT_SECRETS = "pairing-secrets"
         const val SETTINGS = "sync"
 
         /** The user's leave for Blobs over 50 MB to go over a metered network (D7); off by default. */
