@@ -72,7 +72,7 @@ class DeviceLink(
         val paired = pairing.pair(hubUrl, PairRequest(secret, Platform.ANDROID, deviceName, appVersion), expectedHubId)
         val record = PairingVault.Record(hubUrl, paired.hubId, paired.deviceId, paired.token)
         synchronized(lock) {
-            val standing = store.standing()
+            val standing = vault.read()
             if (standing != null && standing.hubId != record.hubId) {
                 val backlog = store.backlog()
                 return Paired.OtherHub(backlog.pendingMutations + backlog.rejectedMutations, record)
