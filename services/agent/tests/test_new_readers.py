@@ -212,7 +212,9 @@ async def test_a_type_the_format_table_gained_is_read_by_the_reader_of_it(db, de
 
 async def test_a_reader_whose_params_for_a_type_changed_is_not_queued_again(db, device, blob_store, tmp_path):
     """C1: params changed for a type the reader already read is a change of what it reads, which waits for a
-    reprocess (D26 decision 5), not a reading the Hub gained."""
+    reprocess (D26 decision 5), not a reading the Hub gained. Here the readings table is the same, so catch_up looks
+    through nothing; the filter that keeps such a reader out when the table changed is held by
+    test_a_reader_whose_params_changed_waits_even_when_another_reader_is_gained."""
     old = fake("echo", {"text/markdown": {"mode": "a"}})
     new = fake("echo", {"text/markdown": {"mode": "b"}})
     before = hub_with(db, blob_store, device, tmp_path, TEXT, old, base=())
@@ -278,3 +280,31 @@ async def test_a_gained_type_of_bytes_the_reader_read_with_the_same_params_is_no
     after = hub_with(db, blob_store, device, tmp_path, TEXT, both, base=())
 
     assert await after.runner.catch_up() == 0
+
+
+async def test_a_reader_of_unidentified_bytes_is_in_the_readings_table(db, device, blob_store, tmp_path):
+    """R1f: application/octet-stream is a type identify reports, so a reader of it whose params changed waits like any
+    other."""
+    old = fake("echo", {"application/octet-stream": {"mode": "a"}})
+    new = fake("echo", {"application/octet-stream": {"mode": "b"}})
+    before = hub_with(db, blob_store, device, tmp_path, TEXT, old, base=())
+    await before.runner.catch_up()
+    await before.capture(("a.bin", bytes(range(256))))
+    await before.settle()
+    assert [job.params for job in await before.jobs("extract.fake_echo")] == [{"mode": "a"}]
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, new, CONVERT, base=())
+
+    assert await after.runner.catch_up() == 0
+
+
+async def test_bytes_also_held_in_a_role_the_planner_skips_are_planned_for_their_file_only(db, device, blob_store, tmp_path):
+    """R1g: the same bytes as a file and as a photo; the photo's Attachment joins the identified Blob but has nothing
+    planned and no detected_mime."""
+    hub = hub_with(db, blob_store, device, tmp_path, TEXT, base=())
+    await hub.runner.catch_up()
+    await hub.capture(("a.md", NOTES))
+    await hub.capture(("a.md", NOTES), role="photo")
+    await hub.settle()
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, ECHO, base=())
+
+    assert await after.runner.catch_up() == 1
