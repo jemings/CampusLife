@@ -2,6 +2,7 @@ package campuslife.android.link
 
 import campuslife.wire.PairingOffer
 import campuslife.wire.isUuid
+import java.text.Normalizer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -35,11 +36,17 @@ object PairingInput {
         return url.takeIf(::isHubUrl)?.toHttpUrl()
     }
 
-    /** The device_name the Hub lists: [name] as one line of at most 64 characters, or "Android" when nothing is left. */
+    /**
+     * The device_name the Hub lists: [name] in NFC as one line of at most 64 characters, or "Android" when nothing is
+     * left. NFC again after the line is kept, as a character dropped between a letter and its mark leaves them apart.
+     */
     fun deviceName(name: String?): String {
-        val kept = name.orEmpty().trim().codePoints().filter { point -> OFF_LINE.none { point in it } }.limit(NAME_LENGTH).toArray()
+        val line = nfc(name.orEmpty()).codePoints().filter { point -> OFF_LINE.none { point in it } }.toArray()
+        val kept = nfc(String(line, 0, line.size)).trim().codePoints().limit(NAME_LENGTH).toArray()
         return String(kept, 0, kept.size).trim().ifEmpty { "Android" }
     }
+
+    private fun nfc(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC)
 
     private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
