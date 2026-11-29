@@ -51,10 +51,12 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
     /** Replaces the file whole: a write cut short leaves the record there was. */
     @Synchronized
     fun write(record: Record) {
-        FileOutputStream(file).use { out ->
+        val next = File(file.parentFile, "${file.name}.next")
+        FileOutputStream(next).use { out ->
             out.write(sealer.seal(encode(record).toString().encodeToByteArray()))
             out.fd.sync()
         }
+        Files.move(next.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     /**
