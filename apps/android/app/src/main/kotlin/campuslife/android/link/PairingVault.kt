@@ -1,10 +1,7 @@
 package campuslife.android.link
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -55,12 +52,7 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
     /** Replaces the file whole: a write cut short leaves the record there was. */
     @Synchronized
     fun write(record: Record) {
-        val next = File(file.parentFile, "${file.name}.next")
-        FileOutputStream(next).use { out ->
-            out.write(sealer.seal(encode(record).toString().encodeToByteArray()))
-            out.fd.sync()
-        }
-        Files.move(next.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        file.rewrite { it.write(sealer.seal(encode(record).toString().encodeToByteArray())) }
     }
 
     /**
