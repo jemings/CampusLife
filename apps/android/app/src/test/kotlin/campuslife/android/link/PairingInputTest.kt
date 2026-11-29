@@ -2,6 +2,7 @@ package campuslife.android.link
 
 import campuslife.wire.PairingOffer
 import java.io.File
+import java.text.Normalizer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -95,6 +96,13 @@ class PairingInputTest {
         assertEquals(PHONE.repeat(64), PairingInput.deviceName(PHONE.repeat(65)))
         assertEquals("Android", PairingInput.deviceName("\u0001\u2028"))
         assertEquals("Android", PairingInput.deviceName(null))
+    }
+
+    @Test
+    fun `a device name goes in NFC, as the Hub refuses any other form`() {
+        assertEquals("지민의 폴드", PairingInput.deviceName(Normalizer.normalize("지민의 폴드", Normalizer.Form.NFD)))
+        assertEquals("가".repeat(64), PairingInput.deviceName(Normalizer.normalize("가".repeat(70), Normalizer.Form.NFD)))
+        assertEquals("caf\u00e9", PairingInput.deviceName("cafe\u202e\u0301"))
     }
 
     private fun offers(kind: String): List<File> =

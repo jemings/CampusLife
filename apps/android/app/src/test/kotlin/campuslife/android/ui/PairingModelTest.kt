@@ -7,12 +7,15 @@ import campuslife.android.link.LinkRig.Companion.FIRST_RECORD
 import campuslife.android.link.LinkRig.Companion.SECOND
 import campuslife.android.link.LinkRig.Companion.SECOND_HUB_ID
 import campuslife.android.link.Linked
+import campuslife.android.link.SentSecrets
 import campuslife.android.sync.FakeHub
+import campuslife.android.sync.RecordedSchedule
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.ui.PairingModel.Notice
 import campuslife.android.ui.PairingModel.State
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,12 +36,17 @@ class PairingModelTest {
 
     private lateinit var rig: LinkRig
     private lateinit var model: PairingModel
+    private var time = 0L
 
     @Before
     fun open() {
         rig = LinkRig(folder.root)
-        model = PairingModel(rig.link, CoroutineScope(Dispatchers.Unconfined), "phone")
+        model = started()
     }
+
+    /** A model as the app makes it when it starts: what it sent before is read from the same file. */
+    private fun started() =
+        PairingModel(rig.link, CoroutineScope(Dispatchers.Unconfined), "phone", SentSecrets(File(folder.root, "sent"))) { time }
 
     @After
     fun close() = rig.close()
@@ -50,6 +58,64 @@ class PairingModelTest {
         model.load()
 
         assertEquals(State(linked = FIRST_LINKED), model.state.value)
+    }
+
+    @Test
+    fun `opening the app with a kept link keeps the passes that run by themselves`() {
+        model.load()
+        assertEquals(RecordedSchedule(), rig.schedule)
+
+        rig.vault.write(FIRST_RECORD)
+        model.load()
+
+        assertEquals(RecordedSchedule(periodic = 1), rig.schedule)
+    }
+
+    @Test
+    fun `a link the vault cannot read is no link`() {
+        File(folder.root, "link").mkdirs()
+
+        model.load()
+
+        assertEquals(State(), model.state.value)
+    }
+
+    @Test
+    fun `an offer sent before the app restarted is not sent again`() {
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        val restarted = started()
+
+        restarted.scanned(offer(FIRST, FakeHub.HUB_ID))
+        assertEquals(State(notice = Notice.SECRET_SENT), restarted.state.value)
+        restarted.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(State(notice = Notice.SECRET_SENT), restarted.state.value)
+
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+        assertEquals(false, rig.first.revoked)
+    }
+
+    @Test
+    fun `a pairing the Hub put off waits as long as it asked and may then send the same secret`() {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 401, "unauthorized").newBuilder().header("Retry-After", "90").build()
+        }
+
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        assertEquals(State(notice = Notice.TRY_LATER, retryInMinutes = 2), model.state.value)
+        time = 30_000
+        model.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(State(notice = Notice.TRY_LATER, retryInMinutes = 1), model.state.value)
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+
+        time = 90_000
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+
+        assertEquals(2, rig.first.asked("POST", "/v1/pair").size)
+        assertEquals(State(linked = FIRST_LINKED, notice = Notice.PAIRED), model.state.value)
+        val restarted = started()
+        restarted.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(Notice.SECRET_SENT, restarted.state.value.notice)
     }
 
     @Test

@@ -1,7 +1,9 @@
 package campuslife.android.link
 
 import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -55,6 +57,35 @@ class PairingVaultTest {
         vault.write(RECORD)
 
         assertNull(PairingVault(file, GcmSealer { newKey() }).read())
+    }
+
+    @Test
+    fun `a vault path that is a directory is no link`() {
+        file.mkdirs()
+
+        assertNull(vault.read())
+    }
+
+    @Test
+    fun `a key the Keystore fails to give is no link`() {
+        vault.write(RECORD)
+
+        assertNull(PairingVault(file, GcmSealer { throw ProviderException("keystore") }).read())
+    }
+
+    @Test
+    fun `a write that fails leaves the record there was and nothing else`() {
+        vault.write(RECORD)
+        val failing = object : Sealer {
+            override fun seal(plain: ByteArray): ByteArray = throw IOException("disk full")
+
+            override fun open(sealed: ByteArray): ByteArray = GcmSealer { key }.open(sealed)
+        }
+
+        assertThrows(IOException::class.java) { PairingVault(file, failing).write(RECORD.copy(token = "aaaa")) }
+
+        assertEquals(RECORD, vault.read())
+        assertEquals(listOf("link"), folder.root.list()!!.toList())
     }
 
     @Test

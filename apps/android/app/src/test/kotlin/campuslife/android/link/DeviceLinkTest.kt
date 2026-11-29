@@ -23,6 +23,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import java.io.File
 import java.io.IOException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -118,8 +119,9 @@ class DeviceLinkTest {
         val cached = db.cache().rowsOf("item")
         val outbox = everyRow()
         first.token = "fake-token-again"
+        first.offered += AGAIN
 
-        assertEquals(DeviceLink.Paired.Linked, link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone"))
+        assertEquals(DeviceLink.Paired.Linked, link.pair(FIRST, AGAIN, FakeHub.HUB_ID, "phone"))
 
         assertEquals(standing.copy(stopped = null), store.standing())
         assertEquals(cached, db.cache().rowsOf("item"))
@@ -180,6 +182,40 @@ class DeviceLinkTest {
         assertTrue(calls.indexOf("POST /v1/blobs/uploads") < calls.lastIndexOf("POST /v1/mutations"))
         assertEquals(TransferState.SETTLED.column, everyRow().single { it.entityId == before.capture }.state)
         assertEquals(listOf("Bearer $SECOND_TOKEN"), second.requests.drop(1).mapNotNull { it.headers["Authorization"] }.distinct())
+    }
+
+    @Test
+    fun `a device that lost its vault asks before pairing with a Hub other than the one the store synced with`() {
+        syncedWithFirst()
+        val standing = store.standing()
+        val cached = db.cache().rowsOf("item")
+        val outbox = everyRow()
+        loseVault()
+
+        val other = link.pair(SECOND, FakeHub.SECRET, SECOND_HUB_ID, "phone")
+
+        assertTrue(other is DeviceLink.Paired.OtherHub)
+        assertNull(vault.read())
+        assertEquals(standing, store.standing())
+        assertEquals(cached, db.cache().rowsOf("item"))
+        assertEquals(outbox, everyRow())
+    }
+
+    @Test
+    fun `a device that lost its vault and pairs again with the same Hub keeps its store`() {
+        syncedWithFirst()
+        val standing = store.standing()
+        val cached = db.cache().rowsOf("item")
+        val outbox = everyRow()
+        loseVault()
+        first.offered += AGAIN
+
+        assertEquals(DeviceLink.Paired.Linked, link.pair(FIRST, AGAIN, FakeHub.HUB_ID, "phone"))
+
+        assertEquals(FIRST_RECORD, vault.read())
+        assertEquals(standing, store.standing())
+        assertEquals(cached, db.cache().rowsOf("item"))
+        assertEquals(outbox, everyRow())
     }
 
     @Test
@@ -295,5 +331,15 @@ class DeviceLinkTest {
 
     private fun everyRow() = db.outbox().inStates(TransferState.entries.map { it.column })
 
+    /** The vault gone, as one the Keystore key no longer opens reads: no link, with the store as it was. */
+    private fun loseVault() {
+        File(folder.root, "link").delete()
+        assertNull(vault.read())
+    }
+
     private fun course(title: String) = ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap()))
+
+    private companion object {
+        const val AGAIN = "11111111111111111111111111111111"
+    }
 }

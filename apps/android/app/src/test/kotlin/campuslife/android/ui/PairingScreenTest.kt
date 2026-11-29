@@ -12,10 +12,12 @@ import campuslife.android.R
 import campuslife.android.link.LinkRig
 import campuslife.android.link.LinkRig.Companion.FIRST
 import campuslife.android.link.LinkRig.Companion.FIRST_RECORD
+import campuslife.android.link.SentSecrets
 import campuslife.android.sync.FakeHub
 import campuslife.android.sync.SyncOutcome
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.JsonObject
@@ -42,7 +44,7 @@ class PairingScreenTest {
     @Before
     fun open() {
         rig = LinkRig(folder.root)
-        model = PairingModel(rig.link, CoroutineScope(Dispatchers.Unconfined), "phone")
+        model = PairingModel(rig.link, CoroutineScope(Dispatchers.Unconfined), "phone", SentSecrets(File(folder.root, "sent")))
     }
 
     @After
