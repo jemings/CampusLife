@@ -76,7 +76,7 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
             Mode.TYPING -> Typing(model, state.busy)
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        state.notice?.let { Text(stringResource(it.text)) }
+        state.notice?.let { Text(stringResource(it.text, state.retryInMinutes ?: 0)) }
     }
     state.otherHub?.let { unsent ->
         AlertDialog(

@@ -58,6 +58,9 @@ class PairingModel(
     private val sentHere = mutableSetOf<String>()
     private var other: DeviceLink.Paired.OtherHub? = null
 
+    /** When the Hub takes a pairing again after it put one off (Retry-After), in [now]'s milliseconds. */
+    private var retryAt = 0L
+
     val state: StateFlow<State> = current.asStateFlow()
 
     /** Reads the link kept on this device. */
@@ -126,6 +129,7 @@ class PairingModel(
     private fun start(url: HttpUrl, secret: String, expectedHubId: String?, quiet: Boolean) {
         synchronized(lock) {
             if (waiting()) return
+            if (retryAt > now()) return note(Notice.TRY_LATER)
             if (quiet && secret in sentHere) return
             val fresh = try {
                 sent.add(secret)
@@ -148,8 +152,15 @@ class PairingModel(
                         null
                     }
                 }
-            } catch (_: Pairing.Refused) {
-                Notice.REFUSED
+            } catch (refused: Pairing.Refused) {
+                val seconds = refused.retryAfterSeconds ?: return@finish Notice.REFUSED
+                // The Hub put the attempt off before it judged the secret, which is still good.
+                synchronized(lock) {
+                    sent.remove(secret)
+                    sentHere -= secret
+                    retryAt = now() + seconds * 1000
+                }
+                Notice.TRY_LATER
             } catch (_: HubTrouble.OtherHub) {
                 Notice.OTHER_HUB_ANSWERED
             } catch (_: HubTrouble.NotReached) {
@@ -167,11 +178,19 @@ class PairingModel(
                 Notice.FAILED
             }
             val linked = link.linked()
-            current.update { it.copy(linked = linked, busy = false, notice = notice) }
+            current.update { it.copy(linked = linked, busy = false, notice = notice, retryInMinutes = minutesFor(notice)) }
         }
     }
 
     private fun waiting(): Boolean = current.value.let { it.busy || it.otherHub != null }
 
-    private fun note(notice: Notice) = current.update { it.copy(notice = notice) }
+    private fun note(notice: Notice) = current.update { it.copy(notice = notice, retryInMinutes = minutesFor(notice)) }
+
+    /** The whole minutes, rounded up, until the Hub takes a pairing again; only [Notice.TRY_LATER] has them. */
+    private fun minutesFor(notice: Notice?): Long? =
+        if (notice == Notice.TRY_LATER) maxOf(1, (retryAt - now() + MINUTE - 1) / MINUTE) else null
+
+    private companion object {
+        const val MINUTE = 60_000L
+    }
 }
