@@ -119,14 +119,21 @@ class PairingModel(
         }
     }
 
-    /** Sends [secret] unless it was sent before: the Hub revokes a Device paired with a secret used twice (D23). */
+    /**
+     * Sends [secret] unless it was sent before, in this process or an earlier one: the Hub revokes a Device paired with
+     * a secret used twice (D23). A QR code read again after it was sent here is passed over [quiet]ly.
+     */
     private fun start(url: HttpUrl, secret: String, expectedHubId: String?, quiet: Boolean) {
         synchronized(lock) {
             if (waiting()) return
-            if (!sentHere.add(secret)) {
-                if (!quiet) note(Notice.SECRET_SENT)
-                return
+            if (quiet && secret in sentHere) return
+            val fresh = try {
+                sent.add(secret)
+            } catch (_: IOException) {
+                return note(Notice.FAILED)
             }
+            if (!fresh) return note(Notice.SECRET_SENT)
+            sentHere += secret
             current.update { it.copy(busy = true, notice = null) }
         }
         finish {
