@@ -2,6 +2,7 @@ package campuslife.android.link
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
@@ -36,6 +37,7 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
         override fun toString(): String = "Record(hubUrl=$hubUrl, hubId=$hubId, deviceId=$deviceId)"
     }
 
+    /** Null when there is no link, and when the file cannot be read or opened: the Keystore fails as ProviderException. */
     @Synchronized
     fun read(): Record? {
         if (!file.exists()) return null
@@ -43,7 +45,9 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
             decode(Json.parseToJsonElement(sealer.open(file.readBytes()).decodeToString()).jsonObject)
         } catch (_: GeneralSecurityException) {
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
             null
         }
     }
