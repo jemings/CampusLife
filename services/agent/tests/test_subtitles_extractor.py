@@ -99,7 +99,7 @@ def test_cp949_subtitles_decode(tmp_path, data, params):
         (f"<SYNC Start={'9' * 5000}><P>틀림\n<SYNC Start=3000><P>맞음\n<SYNC Start=4000><P>&nbsp;\n", SAMI),
         (f"1\n{'9' * 5000}:00:00,000 --> 00:00:01,000\n틀림\n\n2\n00:00:03,000 --> 00:00:04,000\n맞음\n", SRT),
         (f"1\n{'9' * 17}:00:00,000 --> {'9' * 17}:00:01,000\n틀림\n\n2\n00:00:03,000 --> 00:00:04,000\n맞음\n", SRT),
-        (f"<SYNC Start={'9' * 20}><P>틀림\n<SYNC Start=3000><P>맞음\n<SYNC Start=4000><P>&nbsp;\n", SAMI),
+        (f"<SYNC Start=3000><P>맞음\n<SYNC Start=4000><P>&nbsp;\n<SYNC Start={'9' * 20}><P>틀림\n", SAMI),
     ],
     ids=["arrow", "seconds", "backwards", "past int64", "vtt digits", "sami start", "sami start of 5,000 digits", "5,000 digits", "17 digits of hours", "sami start of 20 digits"],
 )
