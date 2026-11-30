@@ -888,3 +888,21 @@ async def test_an_accept_resent_to_a_hub_restored_from_before_it_makes_the_same_
 
     assert [result["result"] for result in results] == ["applied", "applied"]
     assert {identifier: item["title"] for identifier, item in items.items()} == {item_id: "과제 2 제출"}
+
+
+async def test_each_accept_makes_the_item_its_own_mutation_id_names(db, device, blob_store, tmp_path):
+    artifact_id, _ = await grounds(db, blob_store, tmp_path)
+    first = accepting(await propose(db, artifact_id))
+    second = accepting(await propose(db, artifact_id, proposal={**ASSIGNMENT, "title": "과제 3"}))
+
+    results = [await decide(db, device, accept) for accept in (first, second)]
+
+    assert results == [{"result": "applied"}, {"result": "applied"}]
+    made = {suggestions._item_made_by(first["mutation_id"]), suggestions._item_made_by(second["mutation_id"])}
+    assert set(rows(await feed(db), "item")) == made
+
+
+def test_the_item_an_accept_makes_is_the_pinned_derivation_of_its_mutation_id():
+    """A Hub that derived another id would make a second Item for an accept resent after a restore."""
+    # sha256("suggestion.accept item 3f2504e0-…3301")[:16] is 901030d6d1345c2f8ef2eb75d0644123: version nibble 5 -> 4, variant bits of 8e already 10.
+    assert suggestions._item_made_by("3f2504e0-4f89-41d3-9a0c-0305e82c3301") == "901030d6-d134-4c2f-8ef2-eb75d0644123"
