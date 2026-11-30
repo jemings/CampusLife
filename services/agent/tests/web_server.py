@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
@@ -18,7 +18,8 @@ import httpcore
 PUBLIC = "11.0.0.1"
 PUBLIC_V6 = "2600::1"
 
-type Route = Callable[[str], Awaitable[bytes | Sequence[bytes]]] | bytes
+type Route = Callable[[str], AsyncIterator[bytes]] | bytes
+"""A whole answer, or what an async generator yields as it goes, each part written as it comes."""
 
 
 def response(status: int = 200, body: bytes = b"", headers: Sequence[tuple[str, str]] = (("Content-Type", "text/html"),)) -> bytes:
@@ -49,10 +50,13 @@ class WebServer:
             target = line.split(" ")[1]
             self.requests.append(Request(target, [(name.lower(), value.strip()) for name, _, value in (each.partition(":") for each in fields)]))
             route = self.routes.get(target.partition("?")[0], response(404, b"none", ()))
-            sent = route if isinstance(route, bytes) else await route(target)
-            for chunk in [sent] if isinstance(sent, bytes) else sent:
-                writer.write(chunk)
-                await writer.drain()
+            if isinstance(route, bytes):
+                writer.write(route)
+            else:
+                async for chunk in route(target):
+                    writer.write(chunk)
+                    await writer.drain()
+            await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:

@@ -170,8 +170,10 @@ async def test_a_body_over_the_size_bound_is_unsafe_whether_declared_or_streamed
     big = b"x" * (LIMITS.max_bytes + 1)
 
     async def chunked(_):
-        head = b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-        return [head, *(b"%x\r\n%b\r\n" % (1024, b"y" * 1024) for _ in range(5)), b"0\r\n\r\n"]
+        yield b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        for _ in range(5):
+            yield b"%x\r\n%b\r\n" % (1024, b"y" * 1024)
+        yield b"0\r\n\r\n"
 
     async with web_server({"/declared": response(body=big, headers=(("Content-Type", "text/plain"),)), "/streamed": chunked}) as server:
         declared, _ = await fetched("http://school.test/declared", server, tmp_path)
@@ -208,8 +210,8 @@ async def test_a_failed_lookup_or_connection_is_tried_again(tmp_path):
 
 async def test_a_server_that_stalls_past_the_read_bound_is_tried_again(tmp_path):
     async def stalls(_):
-        await asyncio.sleep(5)
-        return response(body=PAGE)
+        await asyncio.sleep(1)
+        yield response(body=PAGE)
 
     async with web_server({"/": stalls}) as server:
         got, _ = await fetched("http://school.test/", server, tmp_path, limits=replace(LIMITS, read_s=0.2))
@@ -219,13 +221,10 @@ async def test_a_server_that_stalls_past_the_read_bound_is_tried_again(tmp_path)
 
 async def test_a_fetch_past_the_whole_bound_is_tried_again(tmp_path):
     async def trickles(_):
-        head = b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
-
-        async def slowly():
+        yield b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+        for _ in range(10):
             await asyncio.sleep(0.1)
-            return b"x"
-
-        return [head, *[await slowly() for _ in range(20)]]
+            yield b"x"
 
     async with web_server({"/": trickles}) as server:
         got, _ = await fetched("http://school.test/", server, tmp_path, limits=replace(LIMITS, read_s=1.0, total_s=0.5))
