@@ -329,3 +329,33 @@ async def test_a_reader_of_audio_mp4_the_hub_gains_reads_the_m4a_files_it_alread
     assert [job.state for job in await after.jobs("extract.fake_echo")] == [JobState.SUCCEEDED]
     found = await status(after, capture["attachments"][0])
     assert (found.detected_mime, found.facts) == (formats.M4A, ())
+
+
+async def test_a_reader_of_application_mp4_the_hub_gains_reads_the_unnamed_iso_files_it_already_holds(db, device, blob_store, tmp_path):
+    """A file with no extension stays application/mp4, the family itself, which the format table must list for
+    catch-up to count a reader of it as a reading."""
+    before = hub_with(db, blob_store, device, tmp_path, TEXT, base=())
+    await before.runner.catch_up()
+    capture = await before.capture(("녹음", ISO_M4A))
+    await before.settle()
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, fake("echo", {formats.ISO_MEDIA: {}}), base=())
+
+    assert await after.runner.catch_up() == 1
+    await after.settle()
+
+    assert [job.state for job in await after.jobs("extract.fake_echo")] == [JobState.SUCCEEDED]
+    found = await status(after, capture["attachments"][0])
+    assert (found.detected_mime, found.facts) == (formats.ISO_MEDIA, ())
+
+
+@pytest.mark.parametrize(("name", "data"), [("노트.pdf", NOTES), ("main.py", b"print(1)\n")], ids=["a mismatch", "no reader"])
+async def test_a_file_identified_under_other_identify_rules_shows_that_alone(db, device, blob_store, tmp_path, name, data):
+    """One reprocess answers each of the other facts too (D26, the state after the rules changed)."""
+    before = hub_with(db, blob_store, device, tmp_path, TEXT, base=())
+    await before.runner.catch_up()
+    capture = await before.capture((name, data))
+    await before.settle()
+    assert (await status(before, capture["attachments"][0])).facts != ()
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, base=(), limits=replace(TEST_LIMITS, timeout_s=29.0))
+
+    assert (await status(after, capture["attachments"][0])).facts == (RULES_CHANGED,)

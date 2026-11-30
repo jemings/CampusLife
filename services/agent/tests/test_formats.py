@@ -143,6 +143,8 @@ def write(path, data):
         (lambda path: write(path, b"\xff\xfb\x90\x64" + bytes(16)), formats.MP3),
         (lambda path: write(path, b"\xff\xf1\x50\x80" + bytes(16)), "audio/aac"),
         (lambda path: write(path, b"\xff\xf9\x50\x80" + bytes(16)), "audio/aac"),
+        (lambda path: write(path, b"\xff\xf0\x50\x80" + bytes(16)), "audio/aac"),
+        (lambda path: write(path, b"\0\0\0\x18ftypmif1" + bytes(8)), formats.HEIC),
         (lambda path: write(path, b"\x00\x01binary\x00"), formats.UNKNOWN),
         (lambda path: write(path, "본문 without a BOM".encode("utf-16-le")), formats.UNKNOWN),
         (lambda path: write(path, b"\xc3\x28 not utf-8 nor cp949 \x80\xff"), formats.UNKNOWN),
