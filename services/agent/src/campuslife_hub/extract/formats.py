@@ -72,6 +72,9 @@ FORMATS: tuple[Format, ...] = (
 
 BY_MEDIA_TYPE: Mapping[str, Format] = MappingProxyType({each.media_type: each for each in FORMATS})
 BY_EXTENSION: Mapping[str, Format] = MappingProxyType({extension: each for each in FORMATS for extension in each.extensions})
+DECLARED_AS: Mapping[tuple[str, str], str] = MappingProxyType({("application/vnd.ms-excel", ".csv"): "text/csv"})
+"""(declared MIME, extension) a client sends for a type of another family, and the type it means: Windows declares
+a .csv file application/vnd.ms-excel, the program it opens with."""
 
 
 @dataclass(frozen=True)
@@ -104,9 +107,11 @@ def extension(filename: str | None) -> str | None:
 def refine(media_type: str, filename: str | None, declared_mime: str | None, readers: Iterable[Reader]) -> Refined:
     """The Attachment's media type and what reads it, from the family identify found and what the client said.
 
-    A claim, the declared MIME first and then the extension, counts when the table knows it. One of the bytes'
+    A claim, the declared MIME first (read through DECLARED_AS) and then the extension, counts when the table knows it. One of the bytes'
     family narrows it, the first that does; one of another family is a mismatch and is ignored."""
-    claims = [each for each in (BY_MEDIA_TYPE.get(declared_mime or ""), BY_EXTENSION.get(extension(filename) or "")) if each]
+    suffix = extension(filename) or ""
+    declared = DECLARED_AS.get((declared_mime or "", suffix), declared_mime or "")
+    claims = [each for each in (BY_MEDIA_TYPE.get(declared), BY_EXTENSION.get(suffix)) if each]
     mismatch = any(claim.family != media_type for claim in claims)
     narrowing = [claim.media_type for claim in claims if claim.family == media_type and claim.media_type != media_type]
     detected = narrowing[0] if narrowing else media_type

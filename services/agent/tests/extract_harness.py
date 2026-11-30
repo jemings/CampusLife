@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -110,11 +110,12 @@ class Hub:
 
 
 def hub_with(db, blob_store, device, tmp_path, *extractors, limits=TEST_LIMITS, base=ALL, identify_limits=None):
-    """A Hub reading with base and extractors; limits, unless None, is the table of every reader alike, and with None
-    each keeps its own. identify runs under identify_limits, or else limits, or else IDENTIFY_LIMITS."""
+    """A Hub reading with base and extractors; limits, unless None, sets every bound it has alike in every reader's
+    table, which keeps its type and its format's own bounds, and with None each keeps its own. identify runs under
+    identify_limits, or else limits, or else IDENTIFY_LIMITS."""
     readers = (*base, *extractors)
     if limits is not None:
-        readers = tuple(replace(reader, limits=limits) for reader in readers)
+        readers = tuple(replace(reader, limits=replace(reader.limits, **asdict(limits))) for reader in readers)
     registry = build_registry(readers, identify_limits or limits or IDENTIFY_LIMITS)
     clock = Clock()
     runner = JobRunner(JobContext(db, blob_store, registry, tmp_path / "work"), clock=clock)

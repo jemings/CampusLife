@@ -14,6 +14,7 @@ from test_capture_commit import blob_store, device
 import cfb_writer
 import malicious_files as make
 from campuslife_hub.extract import child
+from campuslife_hub.extract.extractors import TEXT
 from campuslife_hub.extract.fakes import fake
 from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.extract.limits import Limits
@@ -216,7 +217,7 @@ async def test_strings_are_stored_nfc(db, device, blob_store, tmp_path):
 async def test_one_failing_extractor_stops_neither_the_hub_nor_the_other_files(db, device, blob_store, tmp_path):
     limits = Limits(timeout_s=3.0, mem_bytes=256 << 20)
     failing = [fake(name, {media: {}}) for name, media in (("crash", "text/csv"), ("hang", "text/tab-separated-values"), ("hog", "application/json"))]
-    hub = hub_with(db, blob_store, device, tmp_path, *failing, limits=limits)
+    hub = hub_with(db, blob_store, device, tmp_path, *failing, limits=limits, base=(TEXT,))
     capture = await hub.capture(("a.csv", b"a,b\n"), ("b.tsv", b"a\tb\n"), ("c.json", b"{}"), ("notes.txt", NOTES))
 
     await hub.settle(retries=1)
@@ -246,7 +247,8 @@ async def test_the_child_runs_in_its_work_directory_with_only_the_env_it_is_give
         "campuslife_hub.extract.formats", "campuslife_hub.extract.limits", "campuslife_hub.extract.protocol",
         "campuslife_hub.extract.safe_zip", "campuslife_hub.extract.extracted", "campuslife_hub.extract.fakes",
         "campuslife_hub.extract.extractors", "campuslife_hub.extract.text", "campuslife_hub.extract.document",
-        "campuslife_hub.extract.cfb",
+        "campuslife_hub.extract.cfb", "campuslife_hub.extract.delimited", "campuslife_hub.extract.sheet", "campuslife_hub.extract.docx",
+        "campuslife_hub.extract.pptx", "campuslife_hub.extract.xlsx", "campuslife_hub.extract.ooxml", "campuslife_hub.extract.safe_xml",
     }
     assert not {"sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts"} & set(loaded)
     assert same_path(where[0], tmp_path / "work" / job.id)

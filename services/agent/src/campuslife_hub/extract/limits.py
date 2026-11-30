@@ -27,8 +27,8 @@ generated Korean and English Markdown, generated ZIPs), not on users' files:
 - deflate packed 64 MiB of zeros, a zip bomb, 1,029 times; a 1 MiB Markdown file of one paragraph repeated 140 times;
   one paragraph alone 3.8 times. zip_max_ratio parts them;
 - timeout_s, mem_bytes, input_max_bytes and rendition_max_bytes are not measured here: they leave the format
-  extractors and the converter to come (#6, #7, #13, O4) the room a lecture PDF or deck of a few hundred MiB needs,
-  and those issues measure them. Nor are zip_max_member_bytes and zip_max_total_bytes: #13, which reads members,
+  extractors and the converter (#6, #7, #13, O4) the room a lecture PDF or deck of a few hundred MiB needs, and each
+  extractor's own table says what was measured for it (delimited, docx, pptx and xlsx LIMITS). Nor are zip_max_member_bytes and zip_max_total_bytes: #13, which reads members,
   measures them.
 
 identify does not read a Blob whole into memory: it reads the head, a ZIP's member names (safe_zip names_only, so
