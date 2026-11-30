@@ -5,8 +5,9 @@ The listing comes first: archive_listing blocks citing the archive (document), e
 display) a line in the archive's order, a directory and anything under __MACOSX/ left out. A member of an archive
 inside it is written as the member array from the outermost, joined by " › ", right after the inner archive's own
 line. A listing past max_block_text_chars is cut between its lines into several blocks, as a table is. A member
-whose bytes start as a program's do (MZ, ELF, #!) is named in its block's payload executables; it is shown, and
-neither read further nor run.
+whose bytes start as a program's do (MZ, ELF, #!) is named in its block's payload executables when the block's text
+holds its line whole (a line longer than a block, or past max_text_chars, is cut); it is shown, and neither read
+further nor run.
 
 Then each member whose name's extension the format table puts in the text family is read, in the listing's order,
 by the reader its media type has as an Attachment (READERS): the same function on the member's bytes, under that
@@ -18,8 +19,9 @@ not read, partial with limit_reached. Each block keeps its type, text and payloa
 are the archive's, and a member read in part makes the archive partial. Any other member (a PDF, an Office file, an
 image) is listed and not read: the extraction of an archive is one Artifact (D33), so it holds no member's own.
 
-A member that does not inflate, fails its CRC, or that its reader finds corrupt is listed and adds a
-member_unreadable warning, partial. An archive inside one (a member named .zip) opens one level deeper; one at
+A member that does not inflate, fails its CRC, is compressed with another method than stored or deflated, or that
+its reader finds corrupt is listed and adds a member_unreadable warning, partial; so is an inner archive zipfile
+cannot open. An archive inside one (a member named .zip) opens one level deeper; one at
 zip_max_depth is listed and not opened, partial with limit_reached. What safe_zip refuses of the archive itself, a
 nested one's included (a link, a path out of it, an encrypted member, a bomb), ends the job as it says.
 
@@ -98,11 +100,12 @@ def _version() -> str:
 VERSION = _version()
 LIMITS = Limits(input_max_bytes=1024 * MiB)
 """The archive is never read whole: a member is inflated when it is read, under zip_max_member_bytes and
-zip_max_ratio, and the members together under zip_max_total_bytes, which input_max_bytes matches. What holds memory
-is an inner archive, read whole to open it (local, Linux, CPython 3.12, 2026-12-01, the real child, synthetic, 5
-runs): an archive holding a stored 250 MiB inner one, near zip_max_member_bytes, whose member is 250 MiB of Korean
-text, read in 0.40 s [0.39-0.46] and 356 MiB, partial at max_text_chars. 10,000 short text members, zip_max_members,
-read in 0.36 s [0.35-0.38] and 44 MiB, partial at max_blocks."""
+zip_max_ratio, and the members together under zip_max_total_bytes, which input_max_bytes matches. An inner archive
+is written to a file in the work directory to be opened (safe_zip), so it holds no memory of its size (local, Linux,
+CPython 3.12, 2026-12-01, the real child, synthetic, 5 runs): an archive holding a stored 250 MiB inner one, near
+zip_max_member_bytes, whose member is 250 MiB of Korean text, read in 0.47 s [0.45-0.51] and 106 MiB (356 MiB while
+it was read whole into memory), partial at max_text_chars. 10,000 short text members, zip_max_members, read in 0.39 s
+[0.39-0.41] and 44 MiB, partial at max_blocks."""
 
 
 @dataclass(frozen=True)

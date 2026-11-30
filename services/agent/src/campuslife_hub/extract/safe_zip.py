@@ -6,8 +6,10 @@ table, as do the member count and their total size. Opened for its names only (i
 and a member's size and ratio wait until it is read. Reading a member is zipfile's: it stops at the size the member
 declares, so a header that lies about it cannot make a reader inflate more, and bytes that then fail the member's CRC
 end the job as corrupt; read with a limit, it stops there too, and a member read short of its end has no CRC
-checked. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive inside an
-archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile (tests/test_extract_boundary.py).
+checked. Whatever zipfile raises on bytes it cannot read, opening the archive or a member, is corrupt (UNREADABLE),
+and a member of another method than stored or deflated is corrupt without being inflated (INFLATED). zipfile cuts a
+member name at its first NUL, so a NUL never reaches the path check. An archive inside an archive opens one level
+deeper, up to zip_max_depth, from a temporary file in the work directory rather than from memory. Only this module imports zipfile (tests/test_extract_boundary.py).
 
 A member's name is decoded here and nowhere else (#13 decision 6). zipfile reads a name with the UTF-8 flag as UTF-8,
 one with a valid Info-ZIP Unicode Path field (0x7075) by that field, and any other as CP437, which neither the UTF-8

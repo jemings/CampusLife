@@ -12,7 +12,7 @@ corrupt. An ISO base media file (ftyp, QuickTime's included) is application/mp4 
 narrows it (formats.ISO_MEDIA): an .m4a may carry the brand isom or mp42 rather than M4A (how often, in lecture
 recordings, #60 checks on real files). ADTS, raw AAC, has twelve sync bits and layer 00, which no MPEG audio frame has,
 and is audio/aac, with or without its CRC. Known limits: an .aac file with an ID3 tag before its first frame is
-audio/mpeg, its name a mismatch; an ISO file declared audio/aac, as an .m4a may be, is a mismatch by its declared type. Bytes with no signature are text when a sample of
+audio/mpeg, its name a mismatch (the media extractor still reads its frames as ADTS); an ISO file declared audio/aac, as an .m4a may be, is a mismatch by its declared type. Bytes with no signature are text when a sample of
 them decodes, and application/octet-stream otherwise. UTF-16 is known only by its BOM: without one it is not guessed and reads as
 application/octet-stream. The version goes into the identify pipeline: a change to what this reports is a new
 version (2: the root entries of a compound file, and the PDF header within 1024 bytes). Comparing those entries whatever
@@ -22,7 +22,9 @@ for the files the old one identified (D26), every HWP among them. #6 PR2 kept th
 identify reports that likewise only a hand-made file shows. Version 3 (#13): an ISO base media file is
 application/mp4 and ADTS audio/aac, which change what identify reports for every MP4, M4A, MOV and AAC file, and a ZIP
 whose member names coincide once shown (safe_zip) ends identify with unsafe_input. A file identified under 2 keeps
-its old family until the user reprocesses it (D26 decision 5).
+its old family until the user reprocesses it (D26 decision 5). #13 PR4 kept version 3 for two changes only damaged or
+hand-made archives show: a ZIP whose mimetype member cannot be read is application/zip rather than corrupt, and one
+that needs a ZIP version zipfile lacks is corrupt rather than a crash.
 """
 
 from __future__ import annotations
