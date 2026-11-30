@@ -81,14 +81,13 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 
 추출기·변환기 하나는 `campuslife_hub.extract`의 함수와 descriptor(`Extractor(id, version, entry, accepts, kind, limits)`)이고, `extractors.ALL`에 넣으면 등록됩니다. child 실행, 상한, 결과 매핑, Locator 앵커와 block id, 기록은 프레임워크가 맡습니다. ZIP 계열은 `extract/safe_zip.py`, XML은 `extract/safe_xml.py`, OLE 복합 파일(.doc·.xls·.ppt·.hwp)은 `extract/cfb.py`로만 엽니다.
 
-추천 초기 구현 후보(실제 도입 전에 라이선스/유지보수/Windows 호환성 확인):
-- PDF: PyMuPDF 또는 pypdf, 스캔 페이지 OCR은 별도 adapter
-- PPTX: python-pptx
-- DOCX: python-docx
-- XLSX: openpyxl
-- CSV/TSV: Python csv 또는 pandas
-- HWPX: ZIP 컨테이너 내부 XML parser
-- HWP: pyhwp 등 추출기 또는 검증된 Hancom/LibreOffice 변환 adapter. 학교 문서 샘플로 한글·표·수식 보존을 검증
+도입한 라이브러리와 남은 후보(도입 전에 라이선스/유지보수/Windows 호환성 확인). AGPL(PyMuPDF, pyhwp, pyhwp2)과 GPL(mutagen, pysrt) 라이브러리는 쓰지 않습니다(D29):
+- PDF: pypdfium2(PDFium, BSD-3/Apache-2.0, win_amd64·win_arm64 wheel). `extract/pdf.py`만 import합니다. 스캔 쪽의 OCR(#8)도 같은 엔진으로 쪽을 렌더링합니다(D29)
+- PPTX·DOCX·XLSX: 표준 라이브러리. ZIP은 `safe_zip`, XML은 `safe_xml` 관문으로 열고 `extract/ooxml.py`가 content types·relationships를 읽습니다. python-pptx·python-docx·openpyxl은 쓰지 않습니다(무거운 네이티브 의존성, openpyxl은 수식과 캐시값을 한 번에 주지 않음, D29)
+- CSV/TSV: 표준 라이브러리 `csv`
+- 구형 .doc·.xls·.ppt: OLE 판별만 하고(`cfb`, olefile) 추출기는 두지 않습니다. 열람은 렌디션(#59)이 맡습니다
+- HWPX: ZIP 컨테이너 내부 XML parser(#7)
+- HWP: `cfb` 관문 위의 reader 또는 검증된 Hancom/LibreOffice 변환 adapter(#7·#59). 학교 문서 샘플로 한글·표·수식 보존을 검증
 - 이미지: Pillow + OCR/Vision provider
 - Audio/Video: FFmpeg 기반 metadata/audio extraction, STT/Vision adapter
 - HTML/EPUB: 표준 parser 및 안전한 콘텐츠 추출
@@ -97,9 +96,10 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 ## 6. 파일별 처리 정책
 
 ### PDF
-- 텍스트 PDF와 스캔 PDF를 구분하고 페이지별 상태와 page locator를 보존합니다.
-- 스캔 페이지는 OCR 또는 Vision fallback을 사용합니다.
-- 표/수식 추출은 틀릴 수 있으므로 원본 페이지 이미지를 함께 제시합니다.
+- 쪽마다 `page` 블록 하나를 내고, 블록은 그 쪽의 `pdf_page`를 가리킵니다. 쪽 번호는 쪽 트리 순서로 1부터 셉니다(인쇄된 쪽 레이블과 다를 수 있음). 쪽의 글이 `max_block_text_chars`보다 길 때만 같은 쪽의 블록 여럿으로 나눕니다(D29).
+- 텍스트 층이 없는 쪽(텍스트 객체가 하나도 없는 스캔·이미지 쪽)은 text 없는 블록과 `no_text_layer` warning으로 남깁니다. OCR 또는 Vision fallback은 #8이 맡습니다. 텍스트 층은 있는데 글자가 없는 쪽은 text `""` 블록으로 남겨 쪽과 블록이 1:1로 대응합니다.
+- 표·이미지 추출은 v1에서 하지 않습니다(D29). 표/수식 추출은 틀릴 수 있으므로 원본 페이지 이미지를 함께 제시합니다(#8).
+- 열기 비밀번호가 빈 암호화 PDF와 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어서 추출합니다. 열기 비밀번호가 있으면 `password_required`, PDFium이 지원하지 않는 암호화는 `unsupported`, 열리지 않거나(잘린 파일, PDFium의 한도를 넘는 쪽 트리) 쪽 하나라도 불러올 수 없으면 `corrupt`입니다(D29).
 
 ### PPT/PPTX
 - 슬라이드별 제목, 본문, 표, speaker notes, 이미지 reference를 추출합니다.
@@ -171,9 +171,9 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 
 - 확장자만 믿지 않고 magic bytes/MIME을 확인합니다.
 - 원본은 해시 확인 후 읽기 전용으로 처리합니다.
-- 매크로, 스크립트, 외부 링크, embedded object를 자동 실행하지 않습니다.
+- 매크로, 스크립트, 외부 링크, embedded object를 자동 실행하지 않습니다. OOXML의 매크로 파트와 External 관계는 읽지도 가져오지도 않고, PDF는 form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않습니다(D29).
 - ZIP 추출은 파일 수/압축 해제 크기/중첩 깊이/경로를 제한합니다.
-- parser는 timeout, 메모리 및 페이지 수 제한을 가집니다.
+- parser는 timeout, 메모리 및 블록 수 제한을 가집니다. PDF의 쪽 수는 따로 묶지 않습니다. 쪽마다 블록이 적어도 하나라 `max_blocks`가 먼저 묶습니다(D29).
 - 상한은 `Limits` 표(`services/agent/src/campuslife_hub/extract/limits.py`)입니다. 추출기·변환기는 descriptor마다 자기 표를 가지고, identify는 `IDENTIFY_LIMITS`를 씁니다. 아래 기본값은 셋이 지금 같이 쓰는 값입니다. 표는 child 요청에 실리고, 해시가 그 reader의 pipeline 버전(`<id>-<version>+L<해시 8자>`)에 들어가므로 값을 바꾸면 그 reader만 새 job이 됩니다. 넘으면 job은 `outcome_code: unsafe_input`으로 끝나고 다시 시도하지 않습니다.
 
 | 상한 | 기본값 | 출처 |
@@ -194,7 +194,9 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기와 상관없이 판별합니다. 앞부분을 읽고, ZIP은 멤버 이름만 보고(경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 `cfb` 관문으로 FAT와 디렉터리만 읽어 루트 디렉터리 항목(`WordDocument`, `Workbook`·`Book`, `PowerPoint Document`, `FileHeader`, 암호화된 OOXML의 `EncryptedPackage`·`\x06DataSpaces`)으로 판별합니다. PDF 머리 `%PDF-`는 앞 1024바이트 안에서 찾습니다. 바이트 상한은 extract·render job에 걸립니다. `input_max_bytes`는 Blob을 읽을 때, ZIP 전체 바이트는 추출기가 아카이브를 열 때, ZIP 멤버 바이트와 압축 비율은 멤버를 읽을 때 겁니다(D26).
 
 측정은 모두 로컬(Linux, CPython 3.12, 2026-11-28)에서 시험이 만든 합성 입력(한국어·영어 Markdown, ZIP)으로 했고, 사용자 파일이나 운영 데이터가 아닙니다. 수치와 측정 방법은 `limits.py` docstring에 있습니다.
-- 손상/암호화/DRM 자료는 우회하지 않습니다.
+
+형식별 추출기(`delimited`·`docx`·`pptx`·`xlsx`·`pdf`)는 위 기본값을 그대로 쓰고(OOXML 셋은 `max_tree_part_bytes` 16 MiB를 더함), 각 모듈의 `LIMITS` docstring이 그 형식의 합성 입력으로 실제 child를 5회 잰 중앙값과 범위를 적습니다(로컬, 2026-11-30). 예: 500쪽 합성 PDF가 0.23 s, 상주 메모리 34 MiB, 주소 공간 46 MiB였고, 500쪽을 읽는 가장 작은 RLIMIT_AS는 47 MiB였습니다. 실제 강의 파일로 하는 확인은 #60([사내])이 맡습니다.
+- 손상 자료와 열기 비밀번호·DRM은 우회하지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어 읽습니다(D29).
 - 외부 AI 전송은 `ProviderGateway` 하나를 거치며, 입력의 가장 엄격한 cloud policy(D8)를 그 자리에서 확인합니다.
 - `confirm_each_send`를 켜면 보낼 내용과 예상 비용을 확인한 뒤 전송하고, 모든 전송은 audit_log에 남습니다.
 - AI 결과는 원본을 대체하지 않으며 source reference와 model/prompt 버전을 보존합니다.
