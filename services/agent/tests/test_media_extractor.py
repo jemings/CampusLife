@@ -117,6 +117,13 @@ def test_a_sample_description_that_counts_an_entry_it_does_not_hold_names_no_cod
     assert tracks_of(tmp_path, track) == [{"type": "audio"}]
 
 
+def test_a_sample_description_of_no_entries_names_no_codec_whatever_follows_its_count(tmp_path):
+    stsd = box(b"stsd", full(0), struct.pack(">I", 0), audio_entry())
+    track = box(b"trak", box(b"mdia", hdlr(b"soun"), box(b"minf", box(b"stbl", stsd))))
+
+    assert tracks_of(tmp_path, track) == [{"type": "audio"}]
+
+
 def test_subtitle_handlers_are_subtitle_tracks(tmp_path):
     entry = box(b"tx3g", bytes(40))
 
@@ -234,9 +241,9 @@ def test_adts_channel_configuration_7_is_eight_channels_and_0_is_unstated(tmp_pa
     assert {key: value for key, value in track.items() if key == "channels"} == expected
 
 
-@pytest.mark.parametrize("data", [b"", b"\xff\xf1", b"ID3" + bytes(20), adts_frame(rate_index=13), adts_frame()[:3] + bytes([0, 0, 0x1F, 0xFC])], ids=[
-    "empty", "header cut short", "not a frame", "reserved rate", "length below the header",
-])
+@pytest.mark.parametrize("data", [
+    b"", b"\xff\xf1", b"ID3" + bytes(20), adts_frame(rate_index=13), adts_frame()[:3] + bytes([0, 0, 0x1F, 0xFC]), b"\xff\xfb" + adts_frame()[2:],
+], ids=["empty", "header cut short", "not a frame", "reserved rate", "length below the header", "an mpeg layer"])
 def test_adts_whose_first_frame_does_not_read_is_corrupt(tmp_path, data):
     assert refused(tmp_path, data, ADTS) is Status.CORRUPT
 

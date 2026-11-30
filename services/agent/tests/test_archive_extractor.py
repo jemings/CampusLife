@@ -202,15 +202,24 @@ def test_a_notebook_larger_than_its_reader_reads_is_listed_and_left_out(tmp_path
 
 
 def test_a_long_listing_is_cut_between_its_lines_each_block_naming_its_own_executables(tmp_path):
+    """Two lines of 5 and the line feed fill 11 characters exactly."""
     members = [(f"m{index}.sh", b"#!/bin/sh\n" if index % 2 else b"echo\n") for index in range(6)]
-    limits = replace(archive.LIMITS, max_block_text_chars=12)
 
-    result = read(tmp_path, zip_bytes(members), limits)
-
-    assert places(result) == [
+    assert places(read(tmp_path, zip_bytes(members), replace(archive.LIMITS, max_block_text_chars=11))) == [
         ("archive_listing", "m0.sh\nm1.sh", {"executables": ["m1.sh"]}, DOCUMENT),
         ("archive_listing", "m2.sh\nm3.sh", {"executables": ["m3.sh"]}, DOCUMENT),
         ("archive_listing", "m4.sh\nm5.sh", {"executables": ["m5.sh"]}, DOCUMENT),
+    ]
+    assert places(read(tmp_path, zip_bytes(members[:2]), replace(archive.LIMITS, max_block_text_chars=10))) == [
+        ("archive_listing", "m0.sh", None, DOCUMENT), ("archive_listing", "m1.sh", {"executables": ["m1.sh"]}, DOCUMENT),
+    ]
+
+
+def test_a_listing_line_longer_than_a_block_is_cut_and_names_its_executable_once(tmp_path):
+    result = read(tmp_path, zip_bytes([("long-name-run.sh", b"#!/bin/sh\n")]), replace(archive.LIMITS, max_block_text_chars=12))
+
+    assert places(result) == [
+        ("archive_listing", "long-name-ru", {"executables": ["long-name-run.sh"]}, DOCUMENT), ("archive_listing", "n.sh", None, DOCUMENT),
     ]
 
 
@@ -221,6 +230,36 @@ def test_the_archive_s_limits_bind_its_members_together(tmp_path):
 
     assert [block["refs"][0].get("member") for block in result.blocks] == [None, *[["0.txt"]] * 5, *[["1.txt"]] * 2]
     assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+def test_a_member_after_the_archive_filled_its_blocks_exactly_makes_it_partial(tmp_path):
+    result = read(tmp_path, zip_bytes([("a.txt", b"a"), ("b.txt", b"b"), ("c.txt", b"c")]), replace(archive.LIMITS, max_blocks=3))
+
+    assert [block["text"] for block in result.blocks] == ["a.txt\nb.txt\nc.txt", "a", "b"]
+    assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+def test_the_last_member_read_in_part_makes_the_archive_partial(tmp_path):
+    result = read(tmp_path, zip_bytes([("a.txt", b"abcdefghij")]), replace(archive.LIMITS, max_text_chars=8))
+
+    assert places(result) == [("archive_listing", "a.txt", None, DOCUMENT), ("paragraph", "abc", None, member("a.txt"))]
+    assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+def test_a_member_is_read_and_parsed_only_as_far_as_the_archive_has_room(tmp_path, monkeypatch):
+    """The member's reader gets the archive's blocks and characters left, and the bytes those characters take."""
+    seen = []
+    reader, params = archive.READERS[TEXT_FAMILY]
+
+    def parse(data, params, limits):
+        seen.append((len(data), limits.max_blocks, limits.max_text_chars))
+        return reader.parse(data, params, limits)
+
+    monkeypatch.setattr(archive, "READERS", {**archive.READERS, TEXT_FAMILY: (replace(reader, parse=parse), params)})
+
+    read(tmp_path, zip_bytes([("a.txt", b"x" * 100)]), replace(archive.LIMITS, max_blocks=4, max_text_chars=15))
+
+    assert seen == [(4 * 10 + 1, 3, 10)]
 
 
 def test_a_member_is_read_as_far_as_the_characters_the_archive_has_left(tmp_path):
