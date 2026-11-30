@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from . import delimited, docx, formats, html, office, pdf, pptx, text, xlsx
+from . import delimited, docx, formats, html, hwpx, office, pdf, pptx, text, xlsx
 from .formats import Reader
 from .limits import DEFAULT_LIMITS, RENDITION_LIMITS, Limits
 from .protocol import ENTRY_PREFIX
@@ -81,8 +81,9 @@ PPTX = Extractor("pptx", pptx.VERSION, "campuslife_hub.extract.pptx:extract", {f
 XLSX = Extractor("xlsx", xlsx.VERSION, "campuslife_hub.extract.xlsx:extract", {formats.XLSX: {}}, limits=xlsx.LIMITS)
 PDF = Extractor("pdf", pdf.VERSION, "campuslife_hub.extract.pdf:extract", {formats.PDF: {}}, limits=pdf.LIMITS)
 HTML = Extractor("html", html.VERSION, "campuslife_hub.extract.html:extract", {formats.HTML: {}, formats.XHTML: {}}, limits=html.LIMITS)
+HWPX = Extractor("hwpx", hwpx.VERSION, "campuslife_hub.extract.hwpx:extract", {formats.HWPX: {}}, limits=hwpx.LIMITS)
 
-ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML)
+ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML, HWPX)
 
 LIBREOFFICE_ID = "libreoffice"
 LIBREOFFICE_ENTRY = "campuslife_hub.extract.office:render"
