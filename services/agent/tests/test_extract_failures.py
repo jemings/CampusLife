@@ -250,7 +250,7 @@ async def test_the_child_runs_in_its_work_directory_with_only_the_env_it_is_give
         "campuslife_hub.extract.extractors", "campuslife_hub.extract.text", "campuslife_hub.extract.document",
         "campuslife_hub.extract.cfb", "campuslife_hub.extract.delimited", "campuslife_hub.extract.sheet", "campuslife_hub.extract.docx",
         "campuslife_hub.extract.pptx", "campuslife_hub.extract.xlsx", "campuslife_hub.extract.ooxml", "campuslife_hub.extract.safe_xml",
-        "campuslife_hub.extract.pdf",
+        "campuslife_hub.extract.pdf", "campuslife_hub.extract.html",
     }
     blocked = body["blocks"][3]["text"].split("\n")[1:]
     assert NOT_IN_THE_CHILD & set(loaded) == set()
