@@ -7,10 +7,13 @@ import malicious_files
 import pytest
 from extracted_bodies import stored
 from hwp_files import (
+    captioned_picture,
+    captioned_table,
     cell,
     content_part,
     deflate_bomb,
     doctype_bomb,
+    empty_rows,
     encrypted,
     equation,
     footnote,
@@ -370,3 +373,89 @@ def test_a_spine_part_that_is_neither_head_nor_section_is_passed_over(tmp_path):
     result = extracted(hwpx(tmp_path / "a.hwpx", [section(heading(1, "제목"))], parts=parts))
 
     assert [block["text"] for block in result.blocks] == ["제목"]
+
+
+def test_the_manifest_is_read_before_the_package_part_an_encrypted_document_hides(tmp_path):
+    assert refusal(encrypted(tmp_path / "a.hwpx", package=True), "manifest says") is Status.PASSWORD_REQUIRED
+
+
+def test_a_table_of_empty_rows_under_a_wide_one_stops_where_its_text_is_cut(tmp_path):
+    result = extracted(empty_rows(tmp_path / "a.hwpx", rows=20_000), replace(LIMITS, max_text_chars=300_000))
+
+    assert (result.warnings, result.partial) == ([LIMIT_REACHED], True)
+    assert sum(len(block["text"]) for block in result.blocks) == 300_000
+    assert {block["block_type"] for block in result.blocks} == {"table"}
+    assert result.blocks[0]["text"].startswith("\t" * 255 + "끝\n" + "\t" * 255 + "\n")
+
+
+def test_a_section_the_spine_names_again_is_read_once(tmp_path):
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(paragraph("한 번"))], spine=["header", "section0", "section0", "section0"]))
+
+    assert [block["text"] for block in result.blocks] == ["한 번"]
+
+
+def test_a_cell_addressed_past_the_bound_adds_no_column_and_moves_none_after_it(tmp_path):
+    rows = [[("가", 0, 0), ("넘침", 300, 0), ("나", 1, 0)], [("다", 0, 1), ("라", 1, 1)]]
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(table_paragraph(rows))]))
+
+    assert result.blocks[0]["text"] == "가\t나\n다\t라"
+
+
+def test_the_captions_of_a_table_and_a_picture_are_paragraphs_after_them(tmp_path):
+    rows = [[("주차", 0, 0), ("과제", 1, 0)], [("1", 0, 1), ("정렬", 1, 1)]]
+    inner = [[cell(paragraph(text("칸"), run(captioned_picture("칸 그림"))), col=0, row=0)]]
+    body = section(
+        heading(1, "과제"),
+        paragraph(run(captioned_table(rows, "표 1. 주차별 과제"))),
+        paragraph(text("아래 그림"), run(captioned_picture("그림 1. 정렬 과정")), text(" 참고")),
+        table_paragraph(inner),
+    )
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [body]))
+
+    assert places(result) == [
+        ("heading", "과제", [], 0),
+        ("table", "주차\t과제\n1\t정렬", ["과제"], 0),
+        ("paragraph", "표 1. 주차별 과제", ["과제"], 1),
+        ("paragraph", "아래 그림 참고", ["과제"], 2),
+        ("paragraph", "그림 1. 정렬 과정", ["과제"], 3),
+        ("table", "칸 칸 그림", ["과제"], 4),
+    ]
+    assert result.warnings == [OBJECTS_SKIPPED]
+    stored(result)
+
+
+def test_a_part_whose_name_another_member_repeats_in_other_case_is_corrupt(tmp_path):
+    path = hwpx(tmp_path / "a.hwpx", [section(paragraph("본문"))], parts={"contents/SECTION0.xml": section(paragraph("가린 본문"))})
+
+    with pytest.raises(Refused, match="in other case") as refused:
+        extracted(path)
+
+    assert refused.value.status is Status.CORRUPT
+
+
+def test_a_part_named_in_other_case_is_read_when_no_other_member_shares_its_name(tmp_path):
+    package = content_part([("header", "contents/HEADER.xml"), ("section0", "CONTENTS/section0.XML")], ["header", "section0"])
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(heading(1, "제목"))], parts={"Contents/content.hpf": package}))
+
+    assert [(block["block_type"], block["text"]) for block in result.blocks] == [("heading", "제목")]
+
+
+def test_a_package_part_in_the_opf_namespace_without_its_trailing_slash_reads_alike(tmp_path):
+    items = [("header", "Contents/header.xml"), ("section0", "Contents/section0.xml")]
+    package = content_part(items, ["section0"]).replace("http://www.idpf.org/2007/opf/", "http://www.idpf.org/2007/opf")
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(paragraph("본문"))], parts={"Contents/content.hpf": package}))
+
+    assert [block["text"] for block in result.blocks] == ["본문"]
+
+
+def test_a_paragraph_keeps_no_more_text_than_reading_could_return():
+    """Memory only: the output is cut at max_text_chars whatever a paragraph holds, so this is not seen in a result."""
+    paragraph_text = reader._Text(max_chars=5)
+    for piece in ["가나다", "라마바", "사아자", "차카타"]:
+        paragraph_text.add(piece)
+
+    assert paragraph_text.text == "가나다라마바"

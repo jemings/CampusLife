@@ -205,7 +205,37 @@ def deflate_bomb(path: Path, size: int = 8 << 20) -> Path:
     return hwpx(path, [blanks])
 
 
-def encrypted(path: Path) -> Path:
+ENCRYPTED_BYTES = bytes(range(256)) * 4
+"""What an encrypted part holds here: no XML."""
+
+
+def encrypted(path: Path, *, package: bool = False) -> Path:
     """What Hangul writes for a document saved with a password: the manifest says the parts are encrypted, and they
-    are no XML."""
-    return hwpx(path, [bytes(range(256)) * 4], encrypted=("Contents/section0.xml", "Contents/header.xml"), header=bytes(range(256)) * 2)
+    are no XML; package=True encrypts the package part (content.hpf) too, so a reader that looks for the spine before
+    the manifest fails otherwise."""
+    parts = ("Contents/section0.xml", "Contents/header.xml", *(("Contents/content.hpf",) if package else ()))
+    return hwpx(
+        path, [ENCRYPTED_BYTES], encrypted=parts, header=ENCRYPTED_BYTES,
+        parts={"Contents/content.hpf": ENCRYPTED_BYTES} if package else None,
+    )
+
+
+def empty_rows(path: Path, rows: int = 1_000_000) -> Path:
+    """A table whose first row has one cell at the last column and whose other rows are empty: some 2.6 MiB packed, it
+    would be 256 columns by a million rows written out."""
+    last = ('<hp:tc>' + sub_list(paragraph("끝")) + '<hp:cellAddr colAddr="255" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc>')
+    empty = "".join(f'<hp:tr id="{number}"/>' for number in range(rows))
+    return hwpx(path, [section(paragraph(run(table([[last]]).replace("</hp:tbl>", f"{empty}</hp:tbl>"))))])
+
+
+def caption(*paragraphs: str) -> str:
+    """The caption of a table or a picture, which Hangul writes inside it."""
+    return f'<hp:caption side="BOTTOM" fullSz="0" width="1000" gap="850" lastWidth="1000">{_paragraphs(paragraphs)}</hp:caption>'
+
+
+def captioned_table(rows, *paragraphs: str) -> str:
+    return table(rows).replace('<hp:sz width="1" height="1"/>', f'<hp:sz width="1" height="1"/>{caption(*paragraphs)}', 1)
+
+
+def captioned_picture(*paragraphs: str) -> str:
+    return picture().replace("</hp:pic>", f"{caption(*paragraphs)}</hp:pic>")

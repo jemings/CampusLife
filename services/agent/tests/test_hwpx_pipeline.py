@@ -6,6 +6,7 @@ from extract_harness import hub_with, valid_body
 from hwp_files import (
     deflate_bomb,
     doctype_bomb,
+    empty_rows,
     encrypted,
     equation,
     footnote,
@@ -20,6 +21,7 @@ from hwp_files import (
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract import formats
+from campuslife_hub.extract import hwpx as hwpx_reader
 from campuslife_hub.extract.extractors import TEXT
 from campuslife_hub.jobs import JobState, OutcomeCode
 
@@ -99,3 +101,18 @@ async def test_a_hub_that_gains_the_hwpx_reader_reads_the_hwpx_files_it_already_
     await after.settle()
     assert [(job.state, job.outcome_code) for job in await after.jobs("extract.hwpx")] == [(JobState.SUCCEEDED, None)]
 
+
+
+async def test_a_table_of_a_million_empty_rows_under_a_wide_one_reads_partial_within_the_readers_own_bounds(db, device, blob_store, tmp_path):
+    """Written out, 256 columns by a million rows would be some 2 GiB of cells; the child stops where the text is cut."""
+    hub = hub_with(db, blob_store, device, tmp_path, limits=None)
+    await hub.capture(("표.hwpx", empty_rows(tmp_path / "a.hwpx").read_bytes()))
+
+    await hub.settle(retries=1)
+
+    [read] = await hub.jobs("extract.hwpx")
+    assert (read.state, read.outcome_code, read.attempts) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, 1)
+    [artifact] = await hub.artifacts("extraction")
+    body, _ = await hub.body(artifact)
+    assert body["warnings"] == [{"code": "limit_reached"}]
+    assert sum(len(block["text"]) for block in body["blocks"]) == hwpx_reader.LIMITS.max_text_chars
