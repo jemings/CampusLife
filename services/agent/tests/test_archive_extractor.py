@@ -216,12 +216,22 @@ def test_a_long_listing_is_cut_between_its_lines_each_block_naming_its_own_execu
     ]
 
 
-def test_a_listing_line_longer_than_a_block_is_cut_and_names_its_executable_once(tmp_path):
+def test_a_listing_line_longer_than_a_block_is_cut_and_names_no_executable(tmp_path):
+    """executables are lines of the block's text, and a cut line is in none of its pieces whole."""
     result = read(tmp_path, zip_bytes([("long-name-run.sh", b"#!/bin/sh\n")]), replace(archive.LIMITS, max_block_text_chars=12))
 
-    assert places(result) == [
-        ("archive_listing", "long-name-ru", {"executables": ["long-name-run.sh"]}, DOCUMENT), ("archive_listing", "n.sh", None, DOCUMENT),
-    ]
+    assert places(result) == [("archive_listing", "long-name-ru", None, DOCUMENT), ("archive_listing", "n.sh", None, DOCUMENT)]
+
+
+@pytest.mark.parametrize(("chars", "text", "payload"), [
+    (10, "a.txt\nb.sh", {"executables": ["b.sh"]}), (9, "a.txt\nb.s", None), (15, "a.txt\nb.sh\nc.sh", {"executables": ["b.sh", "c.sh"]}),
+], ids=["cut after a line", "cut inside it", "not cut"])
+def test_a_listing_cut_short_names_the_executables_its_text_holds_whole(tmp_path, chars, text, payload):
+    members = [("a.txt", b"a"), ("b.sh", b"#!/bin/sh\n"), ("c.sh", b"#!/bin/sh\n")]
+
+    result = read(tmp_path, zip_bytes(members), replace(archive.LIMITS, max_text_chars=chars))
+
+    assert places(result)[0] == ("archive_listing", text, payload, DOCUMENT)
 
 
 def test_the_archive_s_limits_bind_its_members_together(tmp_path):
