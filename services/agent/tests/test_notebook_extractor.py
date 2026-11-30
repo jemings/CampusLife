@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from campuslife_hub.extract import notebook
+from campuslife_hub.extract import notebook, text
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.extract.protocol import Refused, Status
 
@@ -122,3 +122,69 @@ def test_a_lone_surrogate_a_json_escape_writes_is_replaced(tmp_path):
 
     assert places(result) == [("paragraph", "\N{REPLACEMENT CHARACTER} \N{GRINNING FACE}", [], 0)]
     assert result.warnings == ["replaced_characters"]
+
+
+def test_a_lone_surrogate_in_a_source_list_is_replaced(tmp_path):
+    data = b'{"nbformat": 4, "cells": [{"cell_type": "code", "source": ["a = 1\\n", "b = \\"\\udc00\\""]}]}'
+
+    result = extracted(tmp_path, data)
+
+    assert places(result) == [("code", "a = 1\nb = \"\N{REPLACEMENT CHARACTER}\"", [], 0)]
+    assert result.warnings == ["replaced_characters"]
+
+
+def heading_cell(level, source):
+    return {"cell_type": "heading", "level": level, "source": source, "metadata": {}}
+
+
+def nbformat_3(*cells):
+    return {"nbformat": 3, "nbformat_minor": 0, "metadata": {}, "worksheets": [{"cells": list(cells), "metadata": {}}]}
+
+
+@pytest.mark.parametrize("level", [0, 7, True, "2", None], ids=["zero", "seven", "true", "a string", "null"])
+def test_a_heading_cell_of_a_level_out_of_one_to_six_is_a_top_level_heading(tmp_path, level):
+    old = nbformat_3(heading_cell(2, "개요"), heading_cell(level, "정렬"), {"cell_type": "raw", "source": "본문", "metadata": {}})
+
+    assert places(extracted(tmp_path, old))[-1] == ("paragraph", "본문", ["정렬"], 0)
+
+
+def test_a_heading_cell_of_a_level_that_is_no_number_is_corrupt(tmp_path):
+    with pytest.raises(Refused) as refused:
+        extracted(tmp_path, nbformat_3(heading_cell([[2]], "정렬")))
+
+    assert refused.value.status is Status.CORRUPT
+
+
+def test_a_heading_cell_reads_as_one_line(tmp_path):
+    source = ["1주차\n", "정렬\x0b과\N{LINE SEPARATOR}탐색\N{PARAGRAPH SEPARATOR}\r\n"]
+    old = nbformat_3(heading_cell(1, source), {"cell_type": "raw", "source": "본문", "metadata": {}})
+
+    assert places(extracted(tmp_path, old)) == [
+        ("heading", "1주차 정렬 과 탐색", [], 0), ("paragraph", "본문", ["1주차 정렬 과 탐색"], 0),
+    ]
+
+
+def test_a_notebook_of_a_later_nbformat_reads_as_4(tmp_path):
+    later = {"nbformat": 5, "nbformat_minor": 0, "metadata": {}, "cells": [markdown("# 실습"), code("x = 1")]}
+
+    assert places(extracted(tmp_path, later)) == [("heading", "실습", [], 0), ("code", "x = 1", ["실습"], 0)]
+
+
+def test_a_corrupt_reason_quotes_no_more_than_a_line_of_the_file(tmp_path):
+    with pytest.raises(Refused) as refused:
+        extracted(tmp_path, {"nbformat": "4" * 100_000, "cells": []})
+
+    assert refused.value.status is Status.CORRUPT
+    assert len(refused.value.reason) < 200
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x85", "\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}"])
+def test_a_markdown_cell_reads_as_the_text_extractor_reads_markdown(tmp_path, separator):
+    source = separator.join(["# 정렬", "버블 정렬은", "느립니다", "", "## 비교", "끝"])
+    path = tmp_path / "notes.md"
+    path.write_text(source, newline="")
+
+    as_text = text.extract(path, {"syntax": "markdown"}, Limits())
+
+    assert extracted(tmp_path, nbformat_4(markdown(source))).blocks == as_text.blocks
+
