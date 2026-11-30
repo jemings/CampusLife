@@ -3,25 +3,26 @@ library only.
 
 The file is opened through safe_zip and every part parsed through safe_xml, so what either refuses ends the job as
 they say: a document type declaration in any part is unsafe_input before anything in it is expanded. A manifest
-(META-INF/manifest.xml) that says a part is encrypted ends it as password_required; nothing else is read in its place.
-The package part (Contents/content.hpf) lists the parts and, in its spine, their reading order: the parts the spine
-names are read in that order, the head part (hh:head), which Hangul lists first, for the paragraph shapes of the
-sections after it, and each section part (hs:sec) for its body; a part of another root is passed over. A package
-without a spine, a spine naming an item the package does not list or a part it does not hold, or one naming no
-section is corrupt. Once reading stops at a limit, no later part is opened.
+(META-INF/manifest.xml) that says a part is encrypted ends it as password_required; nothing else is read in its
+place. The package part (Contents/content.hpf) lists the parts and, in its spine, their reading order: the parts the
+spine names are read in that order, each once, the head part (hh:head), which Hangul lists first, for the paragraph
+shapes of the sections after it, and each section part (hs:sec) for its body; a part of another root is passed over.
+A package without a spine, a spine naming an item the package does not list or a part it does not hold, or one naming
+no section is corrupt, as is a part two members name in different case. Once reading stops at a limit, no later part
+is opened.
 
 A paragraph is a heading when its paragraph shape has an outline level (hh:heading of type OUTLINE, level 0 the
 outermost) and only then: no font size, numbering or "1." is taken for one (D13), so a document without outline
 shapes has no headings. A paragraph's text is the hp:t of its runs, a tab or line break where they hold one. Its
 footnotes and endnotes (one footnote block each, their paragraphs joined by a line feed), its equations (an equation
-block of the Hancom equation script), its tables and its text boxes (a paragraph block per paragraph) come right
-after it, in the order they start in it (document.Outline makes their doc_path and cuts them); a footnote or an
-equation inside one of its tables comes after that table. Inside a table cell, a footnote or a text box, a paragraph adds its text to that cell, note or box; a table or
-text box there is flattened into it. A table's cells are placed by their address, so a merged cell is written at its
-top-left cell and the cells it covers, which HWPX does not write, are empty. Headers, footers, hidden comments and
-field instructions are left out; automatic numbers are not written. Pictures, OLE objects, charts and videos are left
-out with objects_skipped.
-"""
+block of the Hancom equation script), its tables, its text boxes and the captions of its tables and pictures (a
+paragraph block per paragraph) come right after it, in the order they start in it (document.Outline makes their
+doc_path and cuts them); a footnote or an equation inside one of its tables comes after that table. Inside a table
+cell, a footnote or a text box, a paragraph adds its text to that cell, note or box; a table or text box or caption
+there is flattened into it. A table's cells are placed by their address, so a merged cell is written at its top-left
+cell and the cells it covers, which HWPX does not write, are empty. Headers, footers, hidden comments and field
+instructions are left out; automatic numbers are not written. Pictures, OLE objects, charts and videos are left out
+with objects_skipped."""
 
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from io import BytesIO
 from pathlib import Path
 
 from . import safe_xml
-from .document import OBJECTS_SKIPPED, Outline
+from .document import OBJECTS_SKIPPED, Outline, cell_text
 from .extracted import Extracted
 from .limits import Limits
 from .protocol import Refused, Status
@@ -75,6 +76,8 @@ LEFT_OUT = frozenset({"hp:header", "hp:footer", "hp:hiddenComment", "hp:fieldBeg
 OBJECTS = frozenset({"hp:pic", "hp:ole", "hp:chart", "hp:video"})
 """Left out with objects_skipped."""
 NOTES = frozenset({"hp:footNote", "hp:endNote"})
+BOXES = frozenset({"hp:drawText", "hp:caption"})
+"""A text box's text and a table's or a picture's caption: paragraph blocks after what anchors them."""
 
 
 def _qualified(name: str) -> str:
@@ -105,18 +108,25 @@ def _named(events: Iterator[Event]) -> Iterator[Event]:
 
 
 class _Package:
+    """The members by name, whatever its case; two members whose names differ in case alone are no one part, so
+    reading either is corrupt rather than reading one that may not be the one another reader (a rendition) takes."""
+
     def __init__(self, archive: SafeZip):
         self._archive = archive
-        self._names = {member.name.casefold(): member.name for member in archive.members}
+        self._names: dict[str, list[str]] = {}
+        for member in archive.members:
+            self._names.setdefault(member.name.casefold(), []).append(member.name)
 
     def has(self, part: str) -> bool:
         return part.casefold() in self._names
 
     def events(self, part: str) -> Iterator[Event]:
-        name = self._names.get(part.casefold())
-        if name is None:
+        names = self._names.get(part.casefold())
+        if names is None:
             raise Refused(Status.CORRUPT, f"the package has no part {part!r}")
-        return _named(safe_xml.events(BytesIO(self._archive.read(name))))
+        if len(names) > 1:
+            raise Refused(Status.CORRUPT, f"the package holds part {part!r} more than once, in other case")
+        return _named(safe_xml.events(BytesIO(self._archive.read(names[0]))))
 
 
 def _refuse_encrypted(package: _Package) -> None:
@@ -128,7 +138,7 @@ def _refuse_encrypted(package: _Package) -> None:
 
 
 def _spine(package: _Package) -> list[str]:
-    """The parts the spine names, in its order."""
+    """The parts the spine names, in its order, each once."""
     items: dict[str, str] = {}
     order: list[str] | None = None
     for event in package.events(PACKAGE):
@@ -143,7 +153,7 @@ def _spine(package: _Package) -> list[str]:
     if order is None:
         raise Refused(Status.CORRUPT, "the package has no spine")
     parts = []
-    for item in order:
+    for item in dict.fromkeys(order):
         href = items.get(item)
         if href is None:
             raise Refused(Status.CORRUPT, f"the spine names {item!r}, which the package does not list")
@@ -234,24 +244,58 @@ class _Box(_Holder):
 
 @dataclass
 class _Table:
-    rows: list[dict[int, str]] = field(default_factory=list)
-    """Each row's cell texts by column."""
+    """A table as its rows end. Each row is kept as its line, its cells' texts joined by a tab as far as its own cells
+    reach, so a row without cells costs nothing however wide the table; once the lines kept pass max_chars, no more
+    are kept, as reading cuts the table's text before them."""
+
+    max_chars: int
+    lines: list[str] = field(default_factory=list)
+    reaches: list[int] = field(default_factory=list)
+    """How many columns each kept line's cells reach."""
+    length: int = 0
+    """Of the lines kept and a line feed after each."""
     width: int = 0
+    row: dict[int, str] = field(default_factory=dict)
+    """The open row's cell texts by column."""
+    reach: int = 0
+    open_row: bool = False
+
+    def next_row(self) -> None:
+        self.end_row()
+        self.open_row = True
 
     def place(self, cell: _Cell) -> None:
-        """Places cell in the last row at its address, or after the cell before it when that is further right."""
-        if not self.rows:
-            self.rows.append({})
-        row = self.rows[-1]
-        column = max(max(row) + 1 if row else 0, cell.column or 0)
-        row[column] = "\n".join(cell.pieces)
-        self.width = max(self.width, min(column + cell.span, MAX_COLUMNS))
+        """Places cell in the open row at its address, or after the cell before it when that is further right; past
+        MAX_COLUMNS it adds nothing."""
+        self.open_row = True
+        column = max(max(self.row) + 1 if self.row else 0, cell.column or 0)
+        if column < MAX_COLUMNS:
+            self.row[column] = cell_text("\n".join(cell.pieces))
+            self.reach = max(self.reach, min(column + cell.span, MAX_COLUMNS))
+
+    def end_row(self) -> None:
+        if self.open_row and self.length <= self.max_chars:
+            line = "\t".join(self.row.get(column, "") for column in range(self.reach))
+            self.lines.append(line)
+            self.reaches.append(self.reach)
+            self.length += len(line) + 1
+            self.width = max(self.width, self.reach)
+        self.row, self.reach, self.open_row = {}, 0, False
 
     def grid(self) -> list[list[str]]:
-        return [[row.get(column, "") for column in range(self.width)] for row in self.rows]
+        """The rows kept, each as wide as the table, up to the first whose text takes the table's past max_chars."""
+        rows: list[list[str]] = []
+        length = -1
+        for line, reach in zip(self.lines, self.reaches, strict=True):
+            cells = (line.split("\t") if reach else []) + [""] * (self.width - reach)
+            rows.append(cells)
+            length += 1 + sum(map(len, cells)) + max(len(cells) - 1, 0)
+            if length > self.max_chars:
+                break
+        return rows
 
     def flattened(self) -> str:
-        return " ".join(text for row in self.rows for _, text in sorted(row.items()) if text)
+        return " ".join(text for line in self.lines for text in line.split("\t") if text)
 
 
 type _Open = _Paragraph | _Table | _Cell | _Note | _Box | _Equation
@@ -274,6 +318,9 @@ class _Body:
     def _innermost(self, kind: type) -> object | None:
         return self._open[-1] if self._open and isinstance(self._open[-1], kind) else None
 
+    def _nearest_paragraph(self) -> _Paragraph | None:
+        return next((each for each in reversed(self._open) if isinstance(each, _Paragraph)), None)
+
     def _opened(self, item: _Open, anchor: _Paragraph | None = None) -> bool:
         if anchor is not None:
             anchor.after.append(item)
@@ -287,15 +334,15 @@ class _Body:
         if name == "hp:p":
             return self._opened(_Paragraph(self._max_chars, shape=attributes.get("paraPrIDRef")))
         if name == "hp:tbl":
-            return self._opened(_Table(), paragraph)
-        if name == "hp:drawText":
-            return self._opened(_Box(), paragraph)
+            return self._opened(_Table(self._max_chars), self._nearest_paragraph())
+        if name in BOXES:
+            return self._opened(_Box(), self._nearest_paragraph())
         if name in NOTES:
             return self._opened(_Note(), body)
         if name == "hp:equation":
             return self._opened(_Equation(self._max_chars), body)
         if name == "hp:tr" and (table := self._innermost(_Table)):
-            table.rows.append({})
+            table.next_row()
         elif name == "hp:tc" and self._innermost(_Table):
             return self._opened(_Cell())
         elif name == "hp:cellAddr" and parent == "hp:tc" and (cell := self._innermost(_Cell)):
@@ -319,6 +366,8 @@ class _Body:
             self._paragraph_ends(closed)
         elif isinstance(closed, _Cell) and (table := self._innermost(_Table)):
             table.place(closed)
+        elif isinstance(closed, _Table):
+            closed.end_row()
 
     def _paragraph_ends(self, paragraph: _Paragraph) -> None:
         if self._open:
