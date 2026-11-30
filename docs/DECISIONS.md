@@ -1048,7 +1048,11 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 미분류에서 빠지는 길은 "항목으로 만들기"입니다. 클라이언트가 [create item, create relation item —evidence→ capture]를 한 배치로 보냅니다.
   - 버린 안: Inbox 엔터티, 읽음 상태(주인이 둘이 되고 기기 간 동기화가 필요함).
 - **snooze는 두지 않습니다(#9 결정 2).** "나중에"는 open으로 두는 것입니다. `state`는 닫힌 enum이고(D20), Hub는 다시 알릴 수 없습니다(D19).
-- **수정 후 수락(#9 결정 3·4):** `create_item`의 edits는 제안에 없던 사용자 열과 그 kind의 `fields.<key>`도 받고, Hub는 결과를 닫힌 create로 판정합니다. `patch_item`은 제안한 키로 제한합니다(새 키에는 CAS할 `from`이 없음). 수락하면서 kind를 바꾸지 않습니다. 다른 kind로 만들려면 기각하고 수동으로 만든 뒤 evidence Relation을 붙입니다.
+- **수정 후 수락(#9 결정 3·4):** `create_item`의 edits는 제안에 없던 사용자 열과 그 kind의 `fields.<key>`도 받고, Hub는 결과를 닫힌 create로 판정합니다. `patch_item`은 제안한 키로 제한합니다(새 키에는 CAS할 `from`이 없음). 수락하면서 kind를 바꾸지 않습니다.
+  - 다른 kind로 만들기(오케스트레이터 결정, 2026-11-30): 지금 Hub UI에서 할 수 있는 것은 기각, 그리고 근거 Capture가 미분류일 때의 "항목으로 만들기"(필수 field가 없는 6종)입니다. 결정 4의 "dismiss + 미리 채운 create + evidence Relation"은 Item 생성·편집 화면과 함께 #10이 맡습니다.
+  - 비운 칸(오케스트레이터 결정, 2026-11-30): 수락 폼에서 비운 칸은 edits에서 빠지고 제안값이 남습니다. 수락으로 열을 지우는 기능은 두지 않습니다. 사용자가 확정한 값이 말없이 사라지는 것이 더 나쁘고, 열 지우기는 #10의 Item 편집 몫입니다.
+  - 편집값 해석은 계약 타입으로 정합니다. 스키마가 글자(`type: string`, 또는 글자만으로 된 enum)로 정한 열·field는 친 그대로 글자입니다("301", "true"도 글자). 그 밖은 JSON으로 읽고, 읽히지 않으면 글자로 보내 적용기가 판정합니다.
+  - 시각(D11): `starts_at`·`due_at`이 instant이면 Asia/Seoul(+09:00) 로컬 시각으로 보이고 `datetime-local`로 받아 UTC instant로 바꿉니다. 초 이하는 버리고, 그리던 값 그대로 두면 제안한 instant를 그대로 씁니다. 표시 시간대는 코드 상수 하나(`DISPLAY_ZONE`)이고 설정은 범위 밖입니다.
 - **`created_item_id`(#9 결정 5):** Suggestion의 Hub 소유 열이고, `create_item` 수락 트랜잭션에서만 씁니다. 다른 기기는 이 열로 수락한 Item을 찾습니다. 버린 안: Item id 유도식 공개(다른 기기는 mutation_id를 모름).
 - **fingerprint는 `propose`가 계산합니다(#9 결정 6, PR2 리뷰).** 시그니처는 `propose(tx, artifact_id, action, proposed, evidence, *, conflicts_with)`이고 producer는 정규화를 모릅니다. 값은 `[action, …키]`의 `canonical_json`을 sha256한 것입니다.
   - `create_item`: kind, 정렬한 evidence 앵커, 주 날짜(`due_at`, 없으면 `starts_at`), 정규화한 제목(NFC, casefold, 공백·구두점·형식 문자(Cf) 제거).
@@ -1061,11 +1065,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **새 Item kind 넷(#9 결정 8):** `event`, `announcement`, `opportunity`, `organization`. 분류 값은 닫힌 enum이 아니라 `^[a-z][a-z_]*$`와 examples이고, 날짜는 공통 열(opportunity는 starts_at=접수 시작, due_at=마감), 소속은 `organization_id` field입니다. `person`·`place`는 미룹니다.
 - **producer(#9 결정 7):** 이 이슈는 검토 경로만 냅니다. 첫 실제 producer는 #8입니다. 시험은 Artifact를 기록하고 `propose`를 직접 부르므로 시험 전용 가짜 producer는 만들지 않았습니다.
 - **`conflicts_with`는 Hub가 추론하지 않습니다(#9 결정 9).** UI가 쌍을 보여 주고 짝이 수락된 제안에 그렇다고 적습니다. 사용자는 [accept A, dismiss B]를 고릅니다.
+  - 받아들인 이탈: Inbox의 일괄 결정은 고른 것 모두에 같은 결정을 보냅니다. [accept A, dismiss B]는 A의 Accept와 B의 Dismiss를 따로 눌러 두 번에 합니다.
 - **근거 표시(#9 결정 10):** Locator를 글로 씁니다("p.2", "§ 2 › 채점 ¶4", "00:32:10–00:33:05")와 원본 Attachment 내려받기 링크입니다. 인용 문단 미리보기와 재생은 #8 뒤입니다.
 - **검토 화면은 Hub 로컬 UI입니다(#9 결정 11).** Android는 #64, iPad는 #16입니다.
   - 모든 쓰기는 Hub 자신의 Device로 Mutation 적용기를 거칩니다. 일괄 결정은 원자적이지 않은 배치이고 행마다 결과를 보여 줍니다.
   - mutation_id와 폼이 만드는 Item·Tag의 id는 페이지를 그릴 때 hidden 필드로 정합니다. 두 번 보내면 `duplicate`입니다.
-  - 폼의 글은 NFC, LF로 정규화합니다. 제안과 파일명은 모델과 파일에서 온 입력이므로 모두 escape합니다.
+  - 같은 폼을 다른 값으로 다시 보내도(뒤로 가기) 적용기는 처음 결과를 돌려주므로, 화면은 이동하지 않고 "이미 보낸 폼"이라고 적고 처음 결과로 가는 링크를 줍니다.
+  - 폼의 글은 NFC, LF로 정규화합니다. 브라우저는 input 값에서 줄바꿈을 지우므로 여러 줄 글은 textarea로 그립니다. 제안과 파일명은 모델과 파일에서 온 입력이므로 모두 escape합니다.
+  - `patch_item`은 각 키를 Item의 지금 값과 나란히 보입니다. 글 열(x-text)의 change는 `from` 대신 hash만 가지므로 Item을 읽습니다.
   - 미분류 Capture에서 "항목으로 만들기"는 fields가 필수 값을 요구하지 않는 kind(`announcement`, `course`, `event`, `note`, `opportunity`, `organization`)와 제목만 받습니다. 다른 kind는 장치나 수동 create로 만듭니다.
 - **purge와 휴지통의 귀결(PR2 리뷰, PR3에서 정함):** 둘 다 결정 1의 규칙대로이고, UI가 사실을 적습니다.
   - Blob을 purge하면, 그 Blob의 evidence로 분류됐던 Capture가 Inbox로 돌아옵니다. 파일·url·메모가 모두 없는 Capture는 파일이 purge된 것이므로(commit은 셋 중 하나를 요구함) "파일이 purge되어 가져온 기록만 남았다"고 적습니다. 따로 거르지 않습니다.
