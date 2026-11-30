@@ -26,6 +26,8 @@ __all__ = ["blob_store", "device"]
 
 pytestmark = pytest.mark.libreoffice
 OOR = "{http://openoffice.org/2001/registry}"
+DEFAULT_PROFILE = Path(".config", "libreoffice")
+"""Where soffice keeps its profile under HOME on Linux when it is given none."""
 
 
 @pytest.fixture
@@ -125,14 +127,16 @@ def profile_items(work):
 
 def test_soffice_keeps_its_profile_in_the_jobs_profile_directory_with_the_settings_written_first(tmp_path, soffice):
     """LibreOffice rewrites the profile it ran in: items it added sit beside ours, which it kept. Its default profile,
-    under HOME (the work directory), is never made."""
+    under HOME (the work directory), is never made. Other programs it loads may still write under HOME/.config, which
+    goes with the work directory: what they wrote is printed."""
     work = converted(tmp_path, soffice)
 
     items = profile_items(work)
     ours = {(path, name) for path, name, _ in office.SETTINGS}
     assert ours <= items
     assert items - ours
-    assert not (work / ".config").exists()
+    print("under HOME/.config:", sorted(path.relative_to(work).as_posix() for path in (work / ".config").rglob("*")))
+    assert not (work / DEFAULT_PROFILE).exists()
 
 
 def test_without_the_profile_argument_soffice_makes_its_default_profile_under_home(tmp_path, soffice, monkeypatch):
@@ -143,7 +147,7 @@ def test_without_the_profile_argument_soffice_makes_its_default_profile_under_ho
     work = converted(tmp_path, soffice)
 
     assert profile_items(work) == {(path, name) for path, name, _ in office.SETTINGS}
-    assert (work / ".config").is_dir()
+    assert (work / DEFAULT_PROFILE).is_dir()
 
 
 def schema_items(soffice):
