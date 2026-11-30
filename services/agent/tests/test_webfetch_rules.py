@@ -105,3 +105,25 @@ def test_a_location_is_joined_to_the_url_it_answered_and_ruled_again():
         urls.parse("//user@other.test/", base)
     with pytest.raises(urls.BadUrl):
         urls.parse("ftp://other.test/", base)
+
+
+@pytest.mark.parametrize("url", [
+    "https://r3---sn-ab5l6n7s.googlevideo.com/v",
+    "https://foo-.tumblr.com/",
+    "https://my_host.example.com/",
+])
+def test_an_ascii_host_a_browser_takes_is_kept_as_it_is(url):
+    """IDNA2008 refuses hyphens in the third and fourth places, a hyphen at the end and an underscore; a browser
+    leaves an ASCII label as it is, and so do the rules."""
+    assert urls.parse(url).text == url
+
+
+def test_a_non_ascii_label_idna2008_refuses_is_unsupported():
+    with pytest.raises(urls.BadUrl):
+        urls.parse("https://" + chr(0x1F4A9) + ".la/")
+
+
+def test_a_full_width_numeric_host_is_mapped_before_it_is_read_as_an_address():
+    full_width = "".join(chr(0xFF10 + int(digit)) for digit in "127")
+
+    assert urls.parse(f"http://{full_width}.0.0.1/").host == "127.0.0.1"
