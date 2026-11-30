@@ -33,7 +33,7 @@ jobs:
       - name: The LibreOffice converter against the installed LibreOffice
         env:
           CAMPUSLIFE_REQUIRE_LIBREOFFICE: "1"
-        run: uv run pytest -m libreoffice -v
+        run: uv run pytest -m libreoffice -v -rP
 
   changes:
     runs-on: ubuntu-latest
