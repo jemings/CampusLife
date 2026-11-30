@@ -360,3 +360,13 @@ def test_reading_stops_at_max_text_chars_inside_a_footnote_partial(tmp_path):
 
     assert [(block["block_type"], block["text"]) for block in result.blocks] == [("paragraph", "가나다"), ("footnote", "라마")]
     assert (result.warnings, result.partial) == ([LIMIT_REACHED], True)
+
+
+def test_a_spine_part_that_is_neither_head_nor_section_is_passed_over(tmp_path):
+    items = [("header", "Contents/header.xml"), ("settings", "settings.xml"), ("section0", "Contents/section0.xml")]
+    settings = '<?xml version="1.0" encoding="UTF-8"?><ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app"><hp:p xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:run><hp:t>설정</hp:t></hp:run></hp:p></ha:HWPApplicationSetting>'
+    parts = {"settings.xml": settings, "Contents/content.hpf": content_part(items, ["header", "settings", "section0"])}
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(heading(1, "제목"))], parts=parts))
+
+    assert [block["text"] for block in result.blocks] == ["제목"]
