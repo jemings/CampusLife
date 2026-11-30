@@ -87,7 +87,8 @@ async def test_a_link_capture_is_fetched_kept_as_a_web_snapshot_extracted_and_se
 
 
 async def test_an_html_page_is_fetched_kept_and_its_text_extracted_by_its_headings_into_the_feed(db, device, blob_store, tmp_path):
-    """The page names its charset, EUC-KR, in a meta; the Content-Type's charset does not reach the extractor."""
+    """The page is EUC-KR, as its meta and Content-Type say; neither reaches the extractor, which reads it as CP949
+    once it is not UTF-8."""
     page = (
         '<html><head><meta charset="euc-kr"><title>학사 공지</title><script>track()</script></head>'
         "<body><h1>장학금</h1><p>신청은 금요일까지</p><h2>서류</h2><p>신청서</p></body></html>"

@@ -6,7 +6,7 @@ from extract_harness import hub_with, valid_body
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract import html
-from campuslife_hub.extract.limits import Limits
+from campuslife_hub.extract.limits import DEFAULT_LIMITS, Limits
 from campuslife_hub.jobs import JobState
 
 __all__ = ["blob_store", "device"]
@@ -150,6 +150,20 @@ def test_malformed_markup_is_read_as_far_as_it_makes_sense(tmp_path):
     assert (result.warnings, result.partial) == ([], False)
 
 
+def test_every_heading_level_from_h1_to_h6_is_a_heading(tmp_path):
+    page = "".join(f"<h{level}>{level}</h{level}>" for level in range(1, 7)) + "<p>under</p>"
+
+    result = extracted(tmp_path, page.encode())
+
+    assert [block.get("payload") for block in result.blocks] == [{"level": level} for level in range(1, 7)] + [None]
+    assert result.blocks[-1]["refs"][0]["heading_path"] == ["1", "2", "3", "4", "5", "6"]
+
+
+def test_text_after_the_last_tag_is_kept_though_it_ends_with_what_could_start_a_character_reference(tmp_path):
+    """html.parser holds back a trailing & until close()."""
+    assert text_of(extracted(tmp_path, b"<p>a</p>R&D")) == ["a", "R&D"]
+
+
 def test_a_line_break_in_a_heading_is_a_space_in_its_doc_path(tmp_path):
     assert places(extracted(tmp_path, "<h1>2학기<br>수강 신청</h1><p>안내</p>".encode())) == [
         ("heading", "2학기 수강 신청", [], 0), ("paragraph", "안내", ["2학기 수강 신청"], 0),
@@ -178,6 +192,20 @@ def test_a_page_longer_than_the_text_bound_takes_is_read_that_far_partial(tmp_pa
 
     assert text_of(result) == ["0123456789"]
     assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+def test_a_page_of_exactly_the_bytes_the_text_bound_takes_is_read_whole(tmp_path):
+    page = b"<p>0123456789</p>" + b" " * 23
+
+    result = extracted(tmp_path, page, Limits(max_text_chars=10))
+
+    assert len(page) == 40
+    assert (text_of(result), result.warnings, result.partial) == (["0123456789"], [], False)
+
+
+def test_html_runs_under_the_default_limits():
+    """The bounds and their measurements in html.LIMITS' docstring are those of the default table."""
+    assert html.LIMITS == DEFAULT_LIMITS
 
 
 def test_a_page_past_max_blocks_stops_there_partial(tmp_path):
@@ -222,3 +250,14 @@ async def test_an_html_file_a_client_sends_is_read_by_the_same_extractor(db, dev
     assert valid_body("artifact/extraction", body)
     assert [block["text"] for block in body["blocks"]] == ["강의 계획", "1주차 소개"]
     assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == "text/html"
+
+
+async def test_an_xhtml_file_a_client_sends_is_read_by_the_html_extractor(db, device, blob_store, tmp_path):
+    """Only its name says XHTML: the format table's .xhtml narrows the text identify finds."""
+    hub = hub_with(db, blob_store, device, tmp_path)
+    capture = await hub.capture(("page.xhtml", b'<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>T</h1><p>x</p></body></html>'))
+
+    await hub.settle()
+
+    assert [(job.job_type, job.state) for job in await hub.jobs() if job.job_type.startswith("extract.")] == [("extract.html", JobState.SUCCEEDED)]
+    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == "application/xhtml+xml"
