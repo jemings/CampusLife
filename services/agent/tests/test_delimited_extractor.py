@@ -2,7 +2,6 @@
 
 import codecs
 import csv
-import time
 
 import pytest
 from extracted_bodies import rows, stored
@@ -174,12 +173,19 @@ def test_an_empty_file_has_no_blocks(tmp_path):
     assert (result.blocks, result.warnings, result.partial) == ([], [], False)
 
 
-def test_the_sniffer_reads_a_bounded_sample_so_quotes_that_never_close_cost_little(tmp_path):
-    started = time.monotonic()
+def test_the_sniffer_is_given_no_more_than_the_sample_bound_so_quotes_that_never_close_cost_little(tmp_path, monkeypatch):
+    samples = []
+    sniff = delimited._delimiter
+
+    def recording(sample, fallback):
+        samples.append(len(sample))
+        return sniff(sample, fallback)
+
+    monkeypatch.setattr(delimited, "_delimiter", recording)
 
     result = extracted(tmp_path, b',"' * (1 << 20))
 
-    assert time.monotonic() - started < 3
+    assert samples and max(samples) <= delimited.SNIFF_SAMPLE_CHARS
     assert result.blocks
 
 
