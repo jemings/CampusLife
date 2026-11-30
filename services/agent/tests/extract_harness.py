@@ -53,8 +53,9 @@ class Hub:
         """The file pipeline's Files, whose plan the registry's planner calls."""
         return dict(self.registry.planners)["files"].__self__
 
-    async def capture(self, *files, role="file"):
-        """Commit a Capture of files, each (name, bytes or a file's Path) or (name, bytes, declared MIME); the committed Capture."""
+    async def capture(self, *files, role="file", url=None):
+        """Commit a Capture of files, each (name, bytes or a file's Path) or (name, bytes, declared MIME), with url when
+        given; the committed Capture."""
         attachments = []
         for name, data, *declared in files:
             sha256 = (await self.blobs.put_file(data)).sha256 if isinstance(data, Path) else await store_bytes(self.blobs, self.tmp_path, data)
@@ -67,6 +68,8 @@ class Hub:
                 attachment["seq"] = len(attachments)
             attachments.append(attachment)
         capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": attachments}
+        if url is not None:
+            capture = {**capture, "origin": {"type": "share"}, "url": url}
         [result] = await apply(self.db, self.device, commit(capture))
         assert result["result"] == "applied"
         return capture
@@ -109,14 +112,17 @@ class Hub:
         return await self.db.read(lambda snap: media.get(snap, sha256))
 
 
-def hub_with(db, blob_store, device, tmp_path, *extractors, limits=TEST_LIMITS, base=ALL, identify_limits=None):
+def hub_with(db, blob_store, device, tmp_path, *extractors, limits=TEST_LIMITS, base=ALL, identify_limits=None, web=None):
     """A Hub reading with base and extractors; limits, unless None, sets every bound it has alike in every reader's
     table, which keeps its type and its format's own bounds, and with None each keeps its own. identify runs under
-    identify_limits, or else limits, or else IDENTIFY_LIMITS."""
+    identify_limits, or else limits, or else IDENTIFY_LIMITS. It fetches web snapshots only with web, which makes
+    the WebSnapshots of its Files (the test's own gate), so no test reaches the network by accident."""
     readers = (*base, *extractors)
     if limits is not None:
         readers = tuple(replace(reader, limits=replace(reader.limits, **asdict(limits))) for reader in readers)
-    registry = build_registry(readers, identify_limits or limits or IDENTIFY_LIMITS)
+    registry = build_registry(readers, identify_limits or limits or IDENTIFY_LIMITS, web_snapshots=False)
+    if web is not None:
+        web(dict(registry.planners)["files"].__self__).register(registry)
     clock = Clock()
     runner = JobRunner(JobContext(db, blob_store, registry, tmp_path / "work"), clock=clock)
     return Hub(db, blob_store, device, tmp_path, registry, clock, runner)

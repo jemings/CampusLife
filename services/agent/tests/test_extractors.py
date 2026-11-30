@@ -26,11 +26,11 @@ def test_a_descriptor_refuses_what_would_break_a_job_type_a_pipeline_version_or_
         Extractor(*arguments)
 
 
-def test_the_default_registry_serves_identify_and_every_extractor_and_plans_files():
+def test_the_default_registry_serves_identify_every_extractor_and_the_web_snapshot_fetch_and_plans_both():
     registry = default_registry()
 
-    assert registry.job_types == {"capture.ingest", "identify", *(extractor.job_type for extractor in ALL)}
-    assert [name for name, _ in registry.planners] == ["files"]
+    assert registry.job_types == {"capture.ingest", "identify", *(extractor.job_type for extractor in ALL), "fetch.web_snapshot"}
+    assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
     assert registry.pipeline("extract.text").version == f"text-{TEXT.version}+L{DEFAULT_LIMITS.hash8()}"
     assert registry.timeout("extract.text").total_seconds() == DEFAULT_LIMITS.timeout_s + 60
 

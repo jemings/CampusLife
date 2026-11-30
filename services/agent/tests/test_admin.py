@@ -10,6 +10,8 @@ import httpx
 import pytest
 
 import malicious_files as make
+from test_capture_commit import commit, new_id
+from web_server import Connector, Resolver
 from conftest import SignedAs
 from fastapi import APIRouter, HTTPException
 from opentelemetry import trace
@@ -30,6 +32,8 @@ from campuslife_hub.jobs import Failed, JobSpec, JobState, Pipeline
 from campuslife_hub.listing import AttachmentSummary, CaptureSummary, list_captures
 from campuslife_hub.pipelines import build_registry
 from campuslife_hub.store import Entity, EntityRef
+from campuslife_hub.web_snapshots import WebSnapshots
+from campuslife_hub.webfetch import Gate
 from campuslife_hub.local_import import import_files
 from campuslife_hub.purge import PurgeHooks
 from campuslife_hub.redaction import Redactor
@@ -1021,6 +1025,22 @@ async def test_the_captures_page_shows_where_each_file_stands_and_what_refine_fo
     assert "its name or declared type says another kind of file than its bytes, which are text/plain" in page
     assert "text/csv · identify succeeded · extract.fake_refuse failed (corrupt): the fake extractor refused" in page
     assert "no extractor reads application/octet-stream" in page
+
+
+async def test_the_captures_page_shows_where_the_page_of_a_link_capture_stands(tmp_path):
+    """The fetch's line stands in for the files a link-only Capture lacks."""
+    registry = build_registry((TEXT,), web_snapshots=False)
+    WebSnapshots(dict(registry.planners)["files"].__self__, gate=lambda: Gate(Resolver({}), Connector())).register(registry)
+    async with hub(tmp_path, registry=registry) as (client, admin):
+        link = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "links": [], "attachments": [],
+                "url": "http://nowhere.test/notice"}
+        await mutations.apply(admin.core.db, [commit(link)], admin.core.hub_device)
+        await admin.runner.run_due()
+        await log_in(client)
+
+        page = (await client.get("/")).text
+
+    assert "<td><small>page · fetch.web_snapshot retry_wait: Unreachable: " in page
 
 
 async def test_a_file_waiting_for_identify_says_so(tmp_path):
