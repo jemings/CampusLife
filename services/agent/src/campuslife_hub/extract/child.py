@@ -19,9 +19,11 @@ from .limits import Limits
 from .protocol import ENTRY_PREFIX, EXIT_MEMORY, Op, Refused, Status
 
 
-BLOCKED = ("sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts")
-"""No database, network or contract validator in the child. A library may still reach for one: on Windows, where os
-has no uname, platform.uname() imports socket for the node name, and falls back to a default when it cannot."""
+BLOCKED = ("sqlite3", "_sqlite3", "socket", "_socket", "ssl", "_ssl", "http.client", "urllib.request", "campuslife_contracts")
+"""No database, network or contract validator in the child, the C extensions under sqlite3, socket and ssl included,
+so the standard modules that import those (importlib.metadata, email.utils, xml.sax.saxutils, asyncio,
+logging.handlers) cannot load here either. A library may still reach for one: on Windows, where os has no uname,
+platform.uname() imports socket for the node name, and falls back to a default when it cannot."""
 
 
 def _block_modules() -> None:

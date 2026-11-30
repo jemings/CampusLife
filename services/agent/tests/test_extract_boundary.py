@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import campuslife_hub
-from campuslife_hub.extract import extractors, fakes
+from campuslife_hub.extract import child, extractors, fakes
 from campuslife_hub.extract.limits import Limits
 
 PACKAGE = Path(campuslife_hub.__file__).parent
@@ -151,7 +151,7 @@ CHILD_WITHOUT_UNAME = (
 )
 """The child as -m starts it, its os without uname whatever the system, as on Windows: there platform.uname(), which
 pypdfium2's loader calls through platform.system(), imports socket for the node name."""
-NOT_IN_THE_CHILD = {"sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts"}
+NOT_IN_THE_CHILD = frozenset(child.BLOCKED)
 """No database, network or contract validator in the child: none loaded, and each blocked, so an import of it fails."""
 
 
@@ -168,7 +168,7 @@ def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(
     assert NOT_IN_THE_CHILD & loaded == set()
 
 
-@pytest.mark.parametrize("module", ["socket"])
+@pytest.mark.parametrize("module", ["socket", "_socket", "_ssl", "_sqlite3"])
 def test_a_child_that_loaded_a_blocked_module_before_main_refuses_to_run(tmp_path, module):
     """Blocking cannot unload a module: the child's own imports run before main, so one of them loading a blocked
     module (olefile, imported through sniff, is one such import) must stop the child rather than be hidden."""
