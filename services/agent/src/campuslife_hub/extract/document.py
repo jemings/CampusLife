@@ -99,7 +99,7 @@ class Outline:
 
     def _add(self, block_type: str, text: str | None, payload: Mapping[str, object] | None, ref: Mapping[str, object] | None) -> bool:
         if len(self.result.blocks) == self._limits.max_blocks or self._left == 0:
-            return self._stop()
+            return self.stop()
         cut = text is not None and len(text) > self._left
         block: dict = {"block_type": block_type}
         if text is not None:
@@ -113,9 +113,16 @@ class Outline:
         if payload is not None:
             block["payload"] = dict(payload)
         self.result.blocks.append(block)
-        return not cut or self._stop()
+        return not cut or self.stop()
 
-    def _stop(self) -> bool:
+    def room(self) -> tuple[int, int]:
+        """The blocks and the characters left before reading stops; neither is 0 until it stops."""
+        return self._limits.max_blocks - len(self.result.blocks), self._left
+
+    def stop(self) -> bool:
+        """Stop reading at a limit of the extractor's own: partial with limit_reached, and every later call adds
+        nothing. False, as a call that stops returns."""
+        self._left = 0
         self.result.partial = True
         self.result.warn(LIMIT_REACHED)
         return False
