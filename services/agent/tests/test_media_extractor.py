@@ -2,6 +2,7 @@
 it, read without holding the file."""
 
 import struct
+from dataclasses import replace
 
 import pytest
 from media_files import (
@@ -282,6 +283,32 @@ def test_adts_after_an_id3_tag_reads_as_adts(tmp_path, tag, after):
 
 def test_mpeg_frames_after_an_id3_tag_read_through_tinytag(tmp_path):
     assert read(tmp_path, id3(20) + bytes(20) + mpeg_frames(200), {"format": "mp3"})["tracks"][0]["sample_rate"] == 44100
+
+
+@pytest.mark.parametrize(("form", "data", "field"), [
+    ("mp3", mpeg_frames(200), "mp3_max_bytes"), ("wav", wav(seconds=1), "wav_max_bytes"),
+])
+def test_tinytag_reads_a_file_up_to_its_format_s_byte_limit_and_past_it_the_file_is_unsafe(tmp_path, form, data, field):
+    """tinytag reads junk bytes at some 4 MiB/s (mp3), so a larger file would run past timeout_s."""
+    at = replace(media.LIMITS, **{field: len(data)})
+
+    assert read(tmp_path, data, {"format": form}, at)["tracks"][0]["type"] == "audio"
+    with pytest.raises(Refused) as refused:
+        read(tmp_path, data, {"format": form}, replace(at, **{field: len(data) - 1}))
+    assert refused.value.status is Status.UNSAFE_INPUT
+
+
+def test_adts_after_an_id3_tag_is_read_past_the_mp3_byte_limit(tmp_path):
+    """The frame reader costs a seek a frame, not tinytag's scan."""
+    data = id3(20) + bytes(20) + adts_frame(300) * 20
+
+    assert read(tmp_path, data, {"format": "mp3"}, replace(media.LIMITS, mp3_max_bytes=1))["tracks"][0]["sample_rate"] == 48000
+
+
+def test_the_byte_limits_keep_tinytag_inside_timeout_s():
+    """Half of timeout_s at the worst rate measured: 4.0 MiB/s for mp3, 34 MiB/s for wav."""
+    assert media.LIMITS.mp3_max_bytes / (4 * 1024 * 1024) <= media.LIMITS.timeout_s / 2 + 1
+    assert media.LIMITS.wav_max_bytes / (34 * 1024 * 1024) <= media.LIMITS.timeout_s / 2 + 1
 
 
 def test_an_mp3_reads_through_tinytag(tmp_path):
