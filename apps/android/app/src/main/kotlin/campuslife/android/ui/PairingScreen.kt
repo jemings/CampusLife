@@ -1,7 +1,11 @@
 package campuslife.android.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -29,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import campuslife.android.R
 import campuslife.android.ui.PairingModel.Notice
 
@@ -48,6 +55,7 @@ private enum class Mode { IDLE, SCANNING, TYPING }
 fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) -> Unit) -> Unit) {
     val state by model.state.collectAsState()
     var mode by rememberSaveable { mutableStateOf(Mode.IDLE) }
+    var scans by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(state.notice) { if (state.notice == Notice.PAIRED) mode = Mode.IDLE }
     Column(
         Modifier
@@ -67,12 +75,18 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
             OutlinedButton(onClick = model::reissue, enabled = !state.busy) { Text(stringResource(R.string.pairing_reissue)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { mode = Mode.SCANNING }, enabled = !state.busy) { Text(stringResource(R.string.pairing_scan)) }
+            OutlinedButton(
+                onClick = {
+                    mode = Mode.SCANNING
+                    scans++
+                },
+                enabled = !state.busy,
+            ) { Text(stringResource(R.string.pairing_scan)) }
             OutlinedButton(onClick = { mode = Mode.TYPING }, enabled = !state.busy) { Text(stringResource(R.string.pairing_type)) }
         }
         when (mode) {
             Mode.IDLE -> Unit
-            Mode.SCANNING -> Scanning(model, scanner)
+            Mode.SCANNING -> Scanning(model, scanner, scans)
             Mode.TYPING -> Typing(model, state.busy)
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -89,18 +103,34 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
     }
 }
 
+/** The camera, asked for on every tap of [scans] while refused, and read again whenever the app comes back. */
 @Composable
-private fun Scanning(model: PairingModel, scanner: @Composable (onText: (String) -> Unit) -> Unit) {
+private fun Scanning(model: PairingModel, scanner: @Composable (onText: (String) -> Unit) -> Unit, scans: Int) {
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    val activity = LocalActivity.current
+    fun allowed() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var refusedForGood by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        // Android shows no rationale once the user refused twice or chose not to be asked again.
+        refusedForGood = !it && activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == false
     }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
-    if (granted) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) { scanner(model::scanned) }
-    } else {
-        Text(stringResource(R.string.pairing_camera_needed))
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = allowed() }
+    LaunchedEffect(scans) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    when {
+        granted -> Box(Modifier.fillMaxWidth().aspectRatio(1f)) { scanner(model::scanned) }
+        refusedForGood -> {
+            Text(stringResource(R.string.pairing_camera_settings))
+            TextButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                    )
+                },
+            ) { Text(stringResource(R.string.pairing_camera_open_settings)) }
+        }
+        else -> Text(stringResource(R.string.pairing_camera_needed))
     }
 }
 
