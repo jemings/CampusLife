@@ -7,11 +7,14 @@ a Content-Type's charset, which an extractor never sees (it reads the Blob's byt
 declaration; a page in another legacy charset reads with U+FFFD.
 
 The text of script and style is left out; nothing else is: no sanitising, since the text is all that is kept and
-the page itself is only ever sent as an attachment (E18), and no boilerplate removal, so a menu's words are read too. An h1 to h6 is a heading of its level, and the headings above a block make its
-doc_path; each element of BREAKS ends a paragraph, a br breaks a line within one, and the cells of a table row are
-joined by a tab. Runs of blanks are one space, as a browser shows them. Markup that does not close is read as
-html.parser leaves it. A page longer than max_text_chars characters can take is read only that far, partial, with a
-limit_reached warning, as is one whose text stops at document.Outline's bounds.
+the page itself is only ever sent as an attachment (E18), and no boilerplate removal, so a menu's words are read too.
+An h1 to h6 is a heading of its level, and the headings above a block make its doc_path. Each element of BREAKS ends
+a paragraph and a br breaks a line within one. A table row is a paragraph of its cells joined by a tab, not a table
+block as docx and pptx make: school sites lay pages out with nested tables, which as table blocks would be tables of
+nothing. Runs of blanks within a line or a cell are one space, inline elements between them or not, as a browser
+shows them. Markup that does not close is read as html.parser leaves it. A page longer than max_text_chars
+characters can take is read only that far, partial, with a limit_reached warning, as is one whose text stops at
+document.Outline's bounds.
 """
 
 from __future__ import annotations
@@ -48,7 +51,9 @@ BREAKS = frozenset({
 """The elements whose start or end ends a paragraph or a heading: HTML's block-level ones, a table's rows and parts."""
 CELLS = frozenset({"td", "th"})
 BLANKS = re.compile(r"[ \t\n\r\f]+")
-"""HTML's white space."""
+"""HTML's white space. A text node's becomes spaces as it is read, so that a line feed or tab in it is not taken for
+the br or the cell that _Page writes as one; a cell's runs of spaces, the ones between inline elements among them,
+fold into one when its paragraph ends."""
 
 
 class _Stopped(Exception):
@@ -89,7 +94,9 @@ class _Page(HTMLParser):
 
     def end_unit(self) -> None:
         """Hand Outline the heading or paragraph read since the last one ended."""
-        lines = ("\t".join(cell.strip() for cell in line.split("\t")).strip() for line in "".join(self._pieces).split("\n"))
+        lines = (
+            "\t".join(BLANKS.sub(" ", cell).strip() for cell in line.split("\t")).strip() for line in "".join(self._pieces).split("\n")
+        )
         text = [line for line in lines if line]
         level, self._level, self._pieces = self._level, None, []
         if level is not None:
