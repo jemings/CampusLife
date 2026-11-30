@@ -99,6 +99,7 @@ def test_a_cp949_page_without_a_charset_reads_as_cp949(tmp_path):
         '<meta charset="euc-kr">',
         "<META CHARSET=EUC-KR>",
         '<meta http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">',
+        "<meta http-equiv=content-type content='text/html; charset = korean'>",
     ],
 )
 def test_the_charset_a_meta_names_is_tried_before_utf_8(tmp_path, meta):
@@ -111,8 +112,9 @@ def test_without_a_meta_the_same_bytes_read_as_utf_8(tmp_path):
     assert text_of(extracted(tmp_path, f"<p>{AMBIGUOUS}</p>".encode("cp949"))) == ["\u00e5 \u00e2 \u00fb"]
 
 
-def test_a_meta_past_the_prescan_is_not_read(tmp_path):
-    padding = "<!--" + " " * html.PRESCAN_BYTES + "-->"
+def test_a_meta_past_the_first_1024_bytes_is_not_read(tmp_path):
+    """The HTML standard's prescan reads 1,024 bytes."""
+    padding = "<!--" + " " * 1024 + "-->"
     page = f'{padding}<meta charset="euc-kr"><p>{AMBIGUOUS}</p>'.encode("cp949")
 
     assert text_of(extracted(tmp_path, page)) == ["\u00e5 \u00e2 \u00fb"]
@@ -169,6 +171,16 @@ def test_malformed_markup_is_read_as_far_as_it_makes_sense(tmp_path):
         ("paragraph", "끝", ["제목"], 1),
     ]
     assert (result.warnings, result.partial) == ([], False)
+
+
+def test_a_line_break_in_a_heading_is_a_space_in_its_doc_path(tmp_path):
+    assert places(extracted(tmp_path, "<h1>2학기<br>수강 신청</h1><p>안내</p>".encode())) == [
+        ("heading", "2학기 수강 신청", [], 0), ("paragraph", "안내", ["2학기 수강 신청"], 0),
+    ]
+
+
+def test_text_right_after_a_heading_ends_is_a_paragraph_under_it(tmp_path):
+    assert places(extracted(tmp_path, "<h2>일정</h2>다음 주 월요일".encode())) == [("heading", "일정", [], 0), ("paragraph", "다음 주 월요일", ["일정"], 0)]
 
 
 def test_a_script_that_never_closes_takes_the_rest_of_the_page(tmp_path):
