@@ -64,6 +64,12 @@ class DeviceLink(
     fun linked(): Linked? = vault.read()?.let { Linked(it.hubUrl, it.hubId, it.deviceId) }
 
     /**
+     * The app opened: the kept link, with the passes that run by themselves kept when there is one, so a move to
+     * another Hub cut short has a pass to finish it.
+     */
+    fun opened(): Linked? = linked()?.also { schedule.keepPeriodic() }
+
+    /**
      * Pairs with the Hub at [hubUrl] using [secret], once: a second use makes the Hub revoke the Device it paired, so
      * nothing here sends it again (D23). [expectedHubId] is the offer's hub_id when a QR code gave one. Throws
      * [Pairing.Refused] or a [campuslife.android.sync.HubTrouble] when no Device was paired.

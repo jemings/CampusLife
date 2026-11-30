@@ -63,10 +63,14 @@ class PairingModel(
 
     val state: StateFlow<State> = current.asStateFlow()
 
-    /** Reads the link kept on this device. */
+    /** Reads the link kept on this device, as the app opens. */
     fun load() {
         scope.launch {
-            val linked = linked()
+            val linked = try {
+                link.opened()
+            } catch (_: Exception) {
+                null
+            }
             current.update { it.copy(linked = linked) }
         }
     }
