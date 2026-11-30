@@ -105,7 +105,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 
 ### 파일 처리 (D26)
 
-- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`, HTML·XHTML의 `html`, 한글 문서의 `hwpx`·`hwp`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다(렌디션은 만듦). PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
+- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`, HTML·XHTML의 `html`, 한글 문서의 `hwpx`·`hwp`, 소스 코드·JSON·XML·YAML의 `code`, Jupyter Notebook의 `notebook`, SRT·WebVTT·SAMI 자막의 `subtitles`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다(렌디션은 만듦). PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
 - **한글 문서(D32):**
   - HWPX와 HWP 5를 읽습니다. 개요 수준이 있는 문단만 제목이 되므로, 개요 스타일 없이 쓴 공지는 제목 없이 문단만 남습니다.
   - 표, 각주·미주, 수식(한컴 수식 스크립트), 글상자, 표·그림 캡션은 블록이 됩니다. 머리말·꼬리말·숨은 설명은 빠지고, 그림은 `objects_skipped` 경고로 남습니다.

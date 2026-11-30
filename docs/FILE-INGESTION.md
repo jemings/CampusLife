@@ -159,12 +159,15 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - ZIP은 내부 엔트리 목록, 압축 해제 크기, 중첩 수준, 파일 수를 확인합니다.
 - path traversal, symlink, 압축 폭탄을 차단합니다.
 - 소스코드/노트북은 텍스트와 구조만 분석하며 실행하거나 package install을 하지 않습니다.
+  - 소스 코드·JSON·XML·YAML(D33, #13 PR3): `code` 추출기가 읽습니다. Python은 `ast`로 최상위 def·class마다, 나머지는 빈 줄로 끊은 줄 묶음마다 `code` 블록이 되고, 블록은 `line_range`로 줄을 인용합니다. 파싱되지 않는 Python은 `syntax_error` warning과 함께 줄 묶음으로 읽습니다.
+  - Jupyter Notebook(nbformat 4와 3, #13 PR3): `notebook` 추출기가 셀 순서대로 읽습니다. markdown 셀의 제목이 `doc_path`가 되고, 셀 출력은 빼며 `outputs_skipped` warning을 답니다. JSON이 아니거나 노트북 모양이 아니면 `corrupt`입니다.
 - 실행 가능 파일은 실행하지 않고 격리/메타데이터만 기록합니다.
 
 ### Video
 - 오디오 트랙과 자막을 우선 추출합니다.
 - 전체 프레임을 무차별 전송하지 않고 scene/keyframe sampling을 사용합니다.
 - 시간 정보를 보존해 자막/전사/프레임을 연결합니다.
+- 자막 파일(SRT, WebVTT, SAMI, #13 PR3): `subtitles` 추출기가 큐마다 `cue` 블록을 만들고, 블록은 자막 파일 Blob의 `media_time`으로 큐의 시각을 인용합니다. 시각을 읽지 못한 큐는 빼고 `malformed_cues` warning을 답니다.
 
 ## 7. 강의 전체 자료 통합 분석
 
