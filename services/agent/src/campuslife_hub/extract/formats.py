@@ -25,6 +25,10 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 HWPX = "application/hwp+zip"
+DOC = "application/msword"
+PPT = "application/vnd.ms-powerpoint"
+XLS = "application/vnd.ms-excel"
+HWP = "application/x-hwp"
 PNG = "image/png"
 JPEG = "image/jpeg"
 WEBP = "image/webp"
@@ -57,8 +61,7 @@ FORMATS: tuple[Format, ...] = (
         (PDF, (".pdf",)), (DOCX, (".docx",)), (PPTX, (".pptx",)), (XLSX, (".xlsx",)), (HWPX, (".hwpx",)), (ZIP, (".zip",)),
         (PNG, (".png",)), (JPEG, (".jpg", ".jpeg")), (WEBP, (".webp",)), (HEIC, (".heic", ".heif")),
         (M4A, (".m4a",)), (MP3, (".mp3",)), (WAV, (".wav",)), (MP4, (".mp4",)), (MOV, (".mov",)),
-        ("application/msword", (".doc",)), ("application/vnd.ms-powerpoint", (".ppt",)),
-        ("application/vnd.ms-excel", (".xls",)), ("application/x-hwp", (".hwp",)), (CFB, ()),
+        (DOC, (".doc",)), (PPT, (".ppt",)), (XLS, (".xls",)), (HWP, (".hwp",)), (CFB, ()),
     ),
     *_within(
         TEXT,
@@ -74,7 +77,7 @@ FORMATS: tuple[Format, ...] = (
 
 BY_MEDIA_TYPE: Mapping[str, Format] = MappingProxyType({each.media_type: each for each in FORMATS})
 BY_EXTENSION: Mapping[str, Format] = MappingProxyType({extension: each for each in FORMATS for extension in each.extensions})
-DECLARED_AS: Mapping[tuple[str, str], str] = MappingProxyType({("application/vnd.ms-excel", ".csv"): "text/csv"})
+DECLARED_AS: Mapping[tuple[str, str], str] = MappingProxyType({(XLS, ".csv"): "text/csv"})
 """(declared MIME, extension) a client sends for a type of another family, and the type it means: Windows declares
 a .csv file application/vnd.ms-excel, the program it opens with."""
 

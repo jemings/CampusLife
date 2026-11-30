@@ -88,10 +88,27 @@ LIBREOFFICE_ID = "libreoffice"
 LIBREOFFICE_ENTRY = "campuslife_hub.extract.office:render"
 
 
+LIBREOFFICE_HWP_ID = "libreoffice_hwp"
+
+
 def libreoffice(tool: tuple[str, ...], tool_version: str, limits: Limits = office.LIMITS) -> Extractor:
-    """The LibreOffice converter of DOCX, PPTX and XLSX, run by tool, the soffice of tool_version: that version is
-    part of its pipeline version (#59 decision 10), so another LibreOffice renders the files again on a reprocess."""
+    """The LibreOffice converter of DOCX, PPTX and XLSX and of the legacy DOC, PPT and XLS, run by tool, the soffice of
+    tool_version: that version is part of its pipeline version (#59 decision 10), so another LibreOffice renders the
+    files again on a reprocess."""
     if not tool:
         raise ValueError("the LibreOffice converter needs the argv prefix of soffice")
-    accepts = {formats.DOCX: office.DOCX.params(), formats.PPTX: office.PPTX.params(), formats.XLSX: office.XLSX.params()}
+    accepts = {
+        formats.DOCX: office.DOCX.params(), formats.PPTX: office.PPTX.params(), formats.XLSX: office.XLSX.params(),
+        formats.DOC: office.DOC.params(), formats.PPT: office.PPT.params(), formats.XLS: office.XLS.params(),
+    }
     return Extractor(LIBREOFFICE_ID, f"{office.VERSION}_{tool_version}", LIBREOFFICE_ENTRY, accepts, "render", limits, tool)
+
+
+def libreoffice_hwp(tool: tuple[str, ...], tool_version: str, h2orestart_version: str, limits: Limits = office.LIMITS) -> Extractor:
+    """The converter of HWP and HWPX (#59 decision 7): the same soffice, through the H2Orestart extension of
+    h2orestart_version, which its pipeline version holds too."""
+    if not tool:
+        raise ValueError("the HWP converter needs the argv prefix of soffice")
+    accepts = {formats.HWP: office.HWP.params(), formats.HWPX: office.HWPX.params()}
+    version = f"{office.VERSION}_{tool_version}_h2orestart_{h2orestart_version}"
+    return Extractor(LIBREOFFICE_HWP_ID, version, LIBREOFFICE_ENTRY, accepts, "render", limits, tool)

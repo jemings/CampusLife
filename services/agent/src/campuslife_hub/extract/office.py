@@ -110,6 +110,18 @@ PPTX = Conversion(".pptx", "Impress MS PowerPoint 2007 XML", "impress_pdf_Export
 """Hidden slides too, so that slide N is page N of the rendition (decision 5)."""
 DOCX = Conversion(".docx", "MS Word 2007 XML", "writer_pdf_Export")
 XLSX = Conversion(".xlsx", "Calc MS Excel 2007 XML", "calc_pdf_Export")
+PPT = Conversion(".ppt", "MS PowerPoint 97", "impress_pdf_Export", {"ExportHiddenSlides": True})
+"""The legacy formats (decision 8) may hold VBA, which the profile's settings keep from running."""
+DOC = Conversion(".doc", "MS Word 97", "writer_pdf_Export")
+XLS = Conversion(".xls", "MS Excel 97", "calc_pdf_Export")
+HWP_FILTER = "Hwp2002_Reader"
+"""H2Orestart's import filter, for HWP 5 and HWPX alike (decision 7). soffice drops an --infilter that names no filter
+it has and detects the type itself, so this is the filter's name (H2Orestart's type is Hwp2002_File), and soffice
+without H2Orestart would read the file by what it detects: the Hub runs these only when the probe found H2Orestart."""
+HWP = Conversion(".hwp", HWP_FILTER, "writer_pdf_Export")
+HWPX = Conversion(".hwpx", HWP_FILTER, "writer_pdf_Export")
+H2ORESTART = "ebandal.libreoffice.H2Orestart"
+"""The identifier H2Orestart's description.xml declares, which unopkg list prints."""
 
 
 class SofficeFailed(Exception):
@@ -187,6 +199,22 @@ def version_of(printed: bytes) -> str | None:
     """The version in what soffice --version printed: "LibreOffice 7.6.4.1 60(Build:1)" says 7.6.4.1."""
     found = VERSION_LINE.search(printed)
     return None if found is None else found.group(1).decode("ascii")
+
+
+def extensions_command(unopkg: tuple[str, ...], profile: Path) -> list[str]:
+    """unopkg asked which extensions every user of the LibreOffice has (shared), in profile, a directory of the
+    probe's own: a job's profile is new, so an extension only one user added never reaches a conversion."""
+    return [*unopkg, "list", "--shared", f"-env:UserInstallation={profile.as_uri()}"]
+
+
+def listed(printed: bytes, identifier: str) -> Mapping[str, str] | None:
+    """The fields unopkg list printed of the extension identifier ("Version", "is registered", ...); None when it
+    lists none of that identifier. It prints an extension as an "Identifier: <id>" line and its fields indented under it."""
+    for block in re.split(r"^(?=Identifier: )", printed.decode("utf-8", "replace"), flags=re.MULTILINE):
+        lines = block.splitlines()
+        if lines and lines[0].strip() == f"Identifier: {identifier}":
+            return dict(line.strip().split(": ", 1) for line in lines[1:] if ": " in line)
+    return None
 
 
 def is_whole_pdf(path: Path) -> bool:
