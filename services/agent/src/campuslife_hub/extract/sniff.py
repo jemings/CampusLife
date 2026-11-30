@@ -7,10 +7,12 @@ CP949 decodes. A PDF header right after a text BOM is a PDF when the rest is no 
 opened through safe_zip for its member names to tell OOXML and HWPX from a plain archive, so an archive whose names
 are dangerous ends identify with unsafe_input, while one too large to read is left to its extractor. An OLE compound
 file is opened through cfb for the entries of its root storage (CFB_ROOTS), so a word in a stream's bytes says
-nothing; a damaged one ends identify with corrupt. Bytes with no signature are text when a sample of them decodes,
+nothing, compared whatever their case as the compound file format compares names; a damaged one ends identify with
+corrupt. Bytes with no signature are text when a sample of them decodes,
 and application/octet-stream otherwise. UTF-16 is known only by its BOM: without one it is not guessed and reads as
 application/octet-stream. The version goes into the identify pipeline: a change to what this reports is a new
-version (2: the root entries of a compound file, and the PDF header within 1024 bytes).
+version (2: the root entries of a compound file, and the PDF header within 1024 bytes; 3: those entries whatever their
+case).
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from .limits import Limits
 from .protocol import Refused, Status
 from .safe_zip import open_zip
 
-VERSION = "2"
+VERSION = "3"
 
 HEAD_BYTES = 4096
 TEXT_SAMPLE_BYTES = 64 * 1024
@@ -68,10 +70,10 @@ def _zip_family(path: Path, limits: Limits) -> str:
 
 def _cfb_family(path: Path) -> str:
     with open_cfb(path) as compound:
-        roots = compound.root_entries()
-    if roots & ENCRYPTED_ROOTS:
+        roots = {name.casefold() for name in compound.root_entries()}
+    if any(name.casefold() in roots for name in ENCRYPTED_ROOTS):
         raise Refused(Status.PASSWORD_REQUIRED, "an encrypted Office document (a compound file around an EncryptedPackage)")
-    return next((media_type for entry, media_type in CFB_ROOTS if entry in roots), formats.CFB)
+    return next((media_type for entry, media_type in CFB_ROOTS if entry.casefold() in roots), formats.CFB)
 
 
 def _is_text(sample: bytes, whole: bool) -> bool:
