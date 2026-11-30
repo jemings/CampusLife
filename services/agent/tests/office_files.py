@@ -280,3 +280,88 @@ def pptx(path: Path, slides, *, order=None, strict: bool = False, members=(), ma
         "ppt/_rels/presentation.xml.rels": relationships(presentation_rels, strict),
         **parts,
     }, members)
+
+
+PRESENTATION_PART = "application/vnd.openxmlformats-officedocument.presentationml.{}+xml"
+THEME_PART = "application/vnd.openxmlformats-officedocument.theme+xml"
+EMPTY_TREE = '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree>'
+COLOURS = (
+    ("dk1", "000000"), ("lt1", "FFFFFF"), ("dk2", "1F497D"), ("lt2", "EEECE1"), ("accent1", "4F81BD"), ("accent2", "C0504D"),
+    ("accent3", "9BBB59"), ("accent4", "8064A2"), ("accent5", "4BACC6"), ("accent6", "F79646"), ("hlink", "0000FF"), ("folHlink", "800080"),
+)
+
+
+def theme_part() -> str:
+    colours = "".join(f'<a:{name}><a:srgbClr val="{value}"/></a:{name}>' for name, value in COLOURS)
+    font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>'
+    fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><a:theme {declarations(False, "a")} name="Synthetic"><a:themeElements>'
+        f'<a:clrScheme name="Synthetic">{colours}</a:clrScheme>'
+        f'<a:fontScheme name="Synthetic"><a:majorFont>{font}</a:majorFont><a:minorFont>{font}</a:minorFont></a:fontScheme>'
+        f'<a:fmtScheme name="Synthetic"><a:fillStyleLst>{fill * 3}</a:fillStyleLst>'
+        f'<a:lnStyleLst>{f"<a:ln w=\"9525\">{fill}</a:ln>" * 3}</a:lnStyleLst>'
+        f'<a:effectStyleLst>{"<a:effectStyle><a:effectLst/></a:effectStyle>" * 3}</a:effectStyleLst>'
+        f'<a:bgFillStyleLst>{fill * 3}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>'
+    )
+
+
+def text_box(number: int, text: str) -> str:
+    return (
+        f'<p:sp><p:nvSpPr><p:cNvPr id="{number + 1}" name="Text {number}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+        '<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="7315200" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+        f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR"/><a:t>{escape(text)}</a:t></a:r></a:p></p:txBody></p:sp>'
+    )
+
+
+def presentation(path: Path, titles, hidden=()) -> Path:
+    """A whole deck as PowerPoint writes one, with a slide master, a layout, a theme and a slide size, a slide per
+    title, those numbered in hidden (from 1) hidden: what an application that renders a deck, LibreOffice, needs."""
+    p = declarations(False, "p", "a", "r")
+    parts = {
+        "ppt/theme/theme1.xml": theme_part(),
+        "ppt/slideMasters/slideMaster1.xml": (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:sldMaster {p}><p:cSld>{EMPTY_TREE}</p:cSld>'
+            '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4"'
+            ' accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+            '<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rIdLayout"/></p:sldLayoutIdLst></p:sldMaster>'
+        ),
+        "ppt/slideMasters/_rels/slideMaster1.xml.rels": relationships(
+            [("rIdLayout", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rIdTheme", "theme", "../theme/theme1.xml")], False,
+        ),
+        "ppt/slideLayouts/slideLayout1.xml": (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:sldLayout {p} type="blank"><p:cSld name="Blank">{EMPTY_TREE}</p:cSld>'
+            "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"
+        ),
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels": relationships([("rIdMaster", "slideMaster", "../slideMasters/slideMaster1.xml")], False),
+    }
+    overrides = {
+        "ppt/presentation.xml": PPTX_MAIN, "ppt/theme/theme1.xml": THEME_PART,
+        "ppt/slideMasters/slideMaster1.xml": PRESENTATION_PART.format("slideMaster"),
+        "ppt/slideLayouts/slideLayout1.xml": PRESENTATION_PART.format("slideLayout"),
+    }
+    presentation_rels = [("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"), ("rIdTheme", "theme", "theme/theme1.xml")]
+    ids = []
+    for number, title in enumerate(titles, 1):
+        show = ' show="0"' if number in hidden else ""
+        parts[f"ppt/slides/slide{number}.xml"] = (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:sld {p}{show}><p:cSld>'
+            f"{EMPTY_TREE.replace('</p:spTree>', text_box(number, title) + '</p:spTree>')}</p:cSld>"
+            "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+        )
+        parts[f"ppt/slides/_rels/slide{number}.xml.rels"] = relationships([("rIdLayout", "slideLayout", "../slideLayouts/slideLayout1.xml")], False)
+        overrides[f"ppt/slides/slide{number}.xml"] = PRESENTATION_PART.format("slide")
+        presentation_rels.append((f"rIdSlide{number}", "slide", f"slides/slide{number}.xml"))
+        ids.append(f'<p:sldId id="{255 + number}" r:id="rIdSlide{number}"/>')
+    parts["ppt/presentation.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:presentation {p}>'
+        '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst>'
+        f'<p:sldIdLst>{"".join(ids)}</p:sldIdLst><p:sldSz cx="9144000" cy="6858000" type="screen4x3"/><p:notesSz cx="6858000" cy="9144000"/>'
+        "</p:presentation>"
+    )
+    parts["ppt/_rels/presentation.xml.rels"] = relationships(presentation_rels, False)
+    return write(path, {
+        "[Content_Types].xml": content_types(overrides),
+        "_rels/.rels": relationships([("rId1", "officeDocument", "ppt/presentation.xml")], False),
+        **parts,
+    })

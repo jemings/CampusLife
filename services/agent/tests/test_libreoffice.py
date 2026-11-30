@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 import pypdfium2
 import pytest
 from extract_harness import hub_with
-from office_files import cell, docx, paragraph, pptx, row, shape, worksheet, xlsx
+from office_files import cell, docx, paragraph, presentation, row, worksheet, xlsx
 from test_capture_commit import blob_store, device
 
 from campuslife_hub import office_tool, pipelines
@@ -39,9 +39,9 @@ def soffice():
 
 
 def deck(tmp_path):
-    """Three slides, the second hidden."""
-    slides = [{"shapes": shape([title], placeholder="title"), "hidden": title == "2강"} for title in ("1강", "2강", "3강")]
-    return pptx(tmp_path / "deck.pptx", slides).read_bytes()
+    """Three slides, the second hidden, in a whole deck: of a bare one, with no master, layout, theme or slide size,
+    LibreOffice wrote no PDF (an Io Write error)."""
+    return presentation(tmp_path / "deck.pptx", ["1강", "2강", "3강"], hidden={2}).read_bytes()
 
 
 def pages(data):
