@@ -188,3 +188,17 @@ def test_a_markdown_cell_reads_as_the_text_extractor_reads_markdown(tmp_path, se
 
     assert extracted(tmp_path, nbformat_4(markdown(source))).blocks == as_text.blocks
 
+
+
+@pytest.mark.parametrize(
+    ("parsed", "kept"),
+    [
+        ({"cell_type": "code", "outputs": [PNG_OUTPUT], "source": "x"}, {"cell_type": "code", "outputs": True, "source": "x"}),
+        ({"cell_type": "code", "outputs": [], "source": "x"}, {"cell_type": "code", "outputs": False, "source": "x"}),
+        ({"cell_type": "markdown", "attachments": {"a.png": {"image/png": "iVBORw0KGgo="}}, "source": "x"}, {"cell_type": "markdown", "source": "x"}),
+        ({"output_type": "stream", "text": ["a"]}, {"output_type": "stream", "text": ["a"]}),
+    ],
+    ids=["outputs", "no outputs", "attachments", "another object"],
+)
+def test_each_object_parsed_keeps_whether_it_had_outputs_and_not_what_they_or_its_attachments_held(parsed, kept):
+    assert notebook._without_outputs(parsed) == kept
