@@ -1,15 +1,17 @@
 """The file pipeline (decision 2, PR2 decision on identify's input): identify each Blob once, then extract or render
-it with each reader refine picks for an Attachment.
+it with each reader refine picks for a Source.
 
-plan is the one planner, and it converges: it looks at an Attachment as the Hub holds it now and returns only the
-next job it lacks. A Blob not yet identified by the current identify pipeline gets identify; an identified one
-gets its Attachment's detected_mime stored and an extract job for each reader of it, or nothing. capture.ingest
-asks plan for each Attachment of a Capture, and the end of identify asks it again for every Attachment of the
-Blob, so a Capture that comes before, during or after the Blob's identify reaches the same jobs. Jobs carry no
-Attachment: the same Blob read by the same extractor with the same params is one job (D2).
+A Source is a Blob with what was said of it: an Attachment, with its file name and declared MIME, or a web_snapshot
+Artifact, the page the Hub fetched for a link Capture (#63), with the media type the page was sent as. plan is the
+one planner, and it converges: it looks at a Source as the Hub holds it now and returns only the next job it lacks.
+A Blob not yet identified by the current identify pipeline gets identify; an identified one gets an Attachment's
+detected_mime stored and an extract job for each reader of it, or nothing. capture.ingest asks plan for each
+Attachment of a Capture and its current web snapshot, and the end of identify, or of a fetch, asks it again for
+every Source of the Blob, so a Capture that comes before, during or after the Blob's identify reaches the same
+jobs. Jobs carry no Attachment: the same Blob read by the same extractor with the same params is one job (D2).
 
 A Hub that starts with readings it lacked (a new extractor or converter, one that reads a type it did not, or a type
-the format table gained) plans them, once, for the files it already holds (catch_up, D26): for each Attachment whose
+the format table gained) plans them, once, for the files it already holds (catch_up, D26): for each Source whose
 Blob the current identify pipeline read, each reader refine picks for a type it did not read before is queued unless
 the Blob was read so already. A reader whose version, limits or params changed for a type it read, and a Blob
 identified under other identify rules, wait for a reprocess, as status says.
@@ -31,6 +33,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -39,6 +42,7 @@ from .. import artifacts, jobs, media, store
 from ..db import Snapshot, Tx
 from ..ingest import REPROCESS, CaptureView, FileStatus, enqueue_held
 from ..jobs import Failed, Finished, Job, JobSpec, OutcomeCode, Pipeline, Succeeded
+from ..artifacts import WEB_SNAPSHOT
 from ..store import Entity, EntityRef
 from . import bodies, sniff
 from .extractors import Extractor
@@ -92,6 +96,56 @@ def identify_spec(sha256: str, reprocess: str | None = None) -> JobSpec:
     return JobSpec(IDENTIFY, f"blob:{sha256}", (sha256,), _nonce(reprocess))
 
 
+@dataclass(frozen=True)
+class Source:
+    """What the pipeline plans for: a Blob and what was said of it. An Attachment's are its file name and declared
+    MIME; a web_snapshot Artifact's (attachment_id None) is the media type the page was sent as."""
+
+    sha256: str
+    attachment_id: str | None
+    media_type: str | None
+    filename: str | None = None
+
+
+def attachment_source(attachment: dict | None) -> Source | None:
+    """The Source of an Attachment of a role the pipeline reads; None for another."""
+    if attachment is None or attachment["role"] not in PLANNED_ROLES:
+        return None
+    return Source(attachment["blob_sha256"], attachment["id"], attachment.get("declared_mime"), attachment.get("original_filename"))
+
+
+def snapshot_source(artifact: dict) -> Source:
+    return Source(artifact["content_blob"], None, artifact["fetched"]["media_type"])
+
+
+def capture_sources(runner: Tx | Snapshot, view: CaptureView) -> list[Source]:
+    """The Capture's Attachments in commit order, then its current web snapshot."""
+    snapshot = artifacts.current(runner, f"capture:{view.capture['id']}", WEB_SNAPSHOT)
+    held = [source for source in map(attachment_source, view.attachments) if source is not None]
+    return held + ([snapshot_source(snapshot)] if snapshot is not None else [])
+
+
+def _sources(runner: Tx | Snapshot, attachments_where: str, snapshots_where: str, params: tuple) -> list[Source]:
+    attachments = runner.execute(f"SELECT attachments.data FROM attachments {attachments_where} ORDER BY attachments.rowid", params)
+    held = [source for (data,) in attachments if (source := attachment_source(json.loads(data))) is not None]
+    snapshots = runner.execute(f"SELECT artifacts.data FROM artifacts {snapshots_where} AND artifact_type = ? ORDER BY artifacts.rowid", (*params, WEB_SNAPSHOT))
+    return held + [snapshot_source(json.loads(data)) for (data,) in snapshots]
+
+
+def blob_sources(runner: Tx | Snapshot, sha256: str) -> list[Source]:
+    return _sources(runner, "WHERE blob_sha256 = ?", "WHERE content_blob = ?", (sha256,))
+
+
+def identified_sources(runner: Tx | Snapshot, identify_version: str) -> list[Source]:
+    """Every Source whose Blob the identify pipeline of identify_version read."""
+    return _sources(
+        runner,
+        "JOIN blob_media ON blob_media.sha256 = attachments.blob_sha256 WHERE blob_media.pipeline_version = ?",
+        "JOIN blob_media ON blob_media.sha256 = artifacts.content_blob WHERE blob_media.pipeline_version = ?",
+        (identify_version,),
+    )
+
+
 class Files:
     """The identify and extract handlers and the planner, for one set of extractors, each under its own limits, and
     identify under identify_limits."""
@@ -131,24 +185,32 @@ class Files:
 
     def plan(self, tx: Tx, attachment_id: str, reprocess: str | None = None) -> list[JobSpec]:
         """The next jobs the Attachment lacks; with a reprocess nonce, those of the reprocess, identify first."""
-        attachment = store.get(tx, EntityRef(Entity.ATTACHMENT, attachment_id))
-        if attachment is None or attachment["role"] not in PLANNED_ROLES:
-            return []
-        sha256 = attachment["blob_sha256"]
-        found = self._identified(tx, sha256, reprocess)
+        source = attachment_source(store.get(tx, EntityRef(Entity.ATTACHMENT, attachment_id)))
+        return [] if source is None else self.plan_source(tx, source, reprocess)
+
+    def plan_source(self, tx: Tx, source: Source, reprocess: str | None = None) -> list[JobSpec]:
+        """The next jobs the Source lacks: identify, or a job for each reader of the type refine finds, which an
+        Attachment keeps as its detected_mime."""
+        found = self._identified(tx, source.sha256, reprocess)
         if found is None:
-            return [identify_spec(sha256, reprocess)]
-        refined = refine(found.media_type, attachment.get("original_filename"), attachment.get("declared_mime"), self.readers)
-        media.set_detected_mime(tx, attachment, refined.detected_mime)
-        return [JobSpec(job_type, f"blob:{sha256}", (sha256,), {**params, **_nonce(reprocess)}) for job_type, params in refined.jobs]
+            return [identify_spec(source.sha256, reprocess)]
+        refined = self._refine(source, found)
+        if source.attachment_id is not None:
+            media.set_detected_mime(tx, store.get(tx, EntityRef(Entity.ATTACHMENT, source.attachment_id)), refined.detected_mime)
+        return [JobSpec(job_type, f"blob:{source.sha256}", (source.sha256,), {**params, **_nonce(reprocess)}) for job_type, params in refined.jobs]
+
+    def _refine(self, source: Source, found: media.Media) -> formats.Refined:
+        return refine(found.media_type, source.filename, source.media_type, self.readers)
 
     async def planner(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
-        ids = [attachment["id"] for attachment in view.attachments]
-        return await context.db.write(lambda tx: [spec for attachment_id in ids for spec in self.plan(tx, attachment_id, view.reprocess)])
+        def planned(tx: Tx) -> list[JobSpec]:
+            return [spec for source in capture_sources(tx, view) for spec in self.plan_source(tx, source, view.reprocess)]
 
-    def _plan_blob(self, tx: Tx, registry: JobRegistry, sha256: str, reprocess: str | None) -> None:
-        ids = [identifier for (identifier,) in tx.execute("SELECT id FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
-        enqueue_held(tx, registry, [(PLANNER, spec) for attachment_id in ids for spec in self.plan(tx, attachment_id, reprocess)])
+        return await context.db.write(planned)
+
+    def plan_blob(self, tx: Tx, registry: JobRegistry, sha256: str, reprocess: str | None) -> None:
+        """Queue the next jobs of every Source of the Blob: once it is identified, or stored as a web snapshot."""
+        enqueue_held(tx, registry, [(PLANNER, spec) for source in blob_sources(tx, sha256) for spec in self.plan_source(tx, source, reprocess)])
 
     def readings(self) -> dict[str, list[str]]:
         """The types each reader reads that refine can pick, by the format table: what catch_up records."""
@@ -168,18 +230,13 @@ class Files:
         if last == readings:
             return 0
         known = {(job_type, media_type) for job_type, media_types in last.items() for media_type in media_types}
-        identified = tx.execute(
-            "SELECT attachments.id, attachments.blob_sha256 FROM attachments JOIN blob_media ON blob_media.sha256 = attachments.blob_sha256"
-            " WHERE blob_media.pipeline_version = ? ORDER BY attachments.rowid",
-            (self.identify_pipeline.version,),
-        ).fetchall()
         planned = []
-        for attachment_id, sha256 in identified:
-            specs = self.plan(tx, attachment_id)
+        for source in identified_sources(tx, self.identify_pipeline.version):
+            specs = self.plan_source(tx, source)
             if not specs:
                 continue
-            detected = store.get(tx, EntityRef(Entity.ATTACHMENT, attachment_id))["detected_mime"]
-            read = {_reading_key(job.job_type, job.params) for job in jobs.of_subject(tx, f"blob:{sha256}")}
+            detected = self._refine(source, media.get(tx, source.sha256)).detected_mime
+            read = {_reading_key(job.job_type, job.params) for job in jobs.of_subject(tx, f"blob:{source.sha256}")}
             planned += [
                 (PLANNER, spec) for spec in specs
                 if (spec.job_type, detected) not in known and _reading_key(spec.job_type, spec.params) not in read
@@ -194,16 +251,18 @@ class Files:
         return after - before
 
     def status(self, snap: Snapshot, attachment_id: str) -> FileStatus | None:
-        """Where the Attachment stands: the latest identify job of its Blob and, once identified, the latest job of
+        """Where the Attachment stands (source_status); None for one the pipeline does not read."""
+        source = attachment_source(store.get(snap, EntityRef(Entity.ATTACHMENT, attachment_id)))
+        return None if source is None else self.source_status(snap, source)
+
+    def source_status(self, snap: Snapshot, source: Source) -> FileStatus:
+        """Where the Source stands: the latest identify job of its Blob and, once identified, the latest job of
         each reader refine picks, with what refine found that no job holds (the PR2 decision on identify's input).
         A Blob last identified under other rules (another identify pipeline) is shown as that reading left it, with
         RULES_CHANGED: nothing replans it until the user reprocesses (decision 5). So is a reader with no job under
         its current pipeline (an extractor added or upgraded since), with can_read; RULES_CHANGED, which a reprocess
         also answers, stands for those."""
-        attachment = store.get(snap, EntityRef(Entity.ATTACHMENT, attachment_id))
-        if attachment is None or attachment["role"] not in PLANNED_ROLES:
-            return None
-        sha256 = attachment["blob_sha256"]
+        sha256 = source.sha256
         latest: dict[tuple[str, str], Job] = {}
         current: set[tuple[str, str]] = set()
         for job in jobs.of_subject(snap, f"blob:{sha256}"):
@@ -216,7 +275,7 @@ class Files:
         found = media.get(snap, sha256)
         if found is None:
             return FileStatus(None, (), (identified,) if identified else ())
-        refined = refine(found.media_type, attachment.get("original_filename"), attachment.get("declared_mime"), self.readers)
+        refined = self._refine(source, found)
         facts = []
         if found.pipeline_version != self.identify_pipeline.version:
             facts.append(RULES_CHANGED)
@@ -273,7 +332,7 @@ class Files:
             def record(tx: Tx, content: str) -> None:
                 artifact = artifacts.record(tx, job, "identify", content)
                 media.put(tx, media.Media(sha256, media_type, job.pipeline.version, artifact["id"]))
-                self._plan_blob(tx, context.registry, sha256, job.params.get(REPROCESS))
+                self.plan_blob(tx, context.registry, sha256, job.params.get(REPROCESS))
 
             return stored, record
 

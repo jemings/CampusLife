@@ -22,9 +22,17 @@ from .db import Snapshot, Tx
 from .jobs import Job, JobState
 from .store import Entity, EntityRef
 
+WEB_SNAPSHOT = "web_snapshot"
+"""The page the Hub fetched for a link Capture (#63): its subject is the Capture, it reads no Blob, and the file
+pipeline reads its content like a file."""
+
 
 class InvalidArtifact(ValueError):
     """The Artifact would break the contract or name content the Hub does not hold."""
+
+
+class BreaksContract(InvalidArtifact):
+    """The Artifact's members break the contract: recording the same again fails the same way."""
 
 
 def made_by(runner: Tx | Snapshot, job_key: str, artifact_type: str) -> dict | None:
@@ -50,8 +58,9 @@ def current_of(runner: Tx | Snapshot, subject_refs: Iterable[str], artifact_type
     return {artifact["subject_ref"]: artifact for artifact in (json.loads(data) for (data,) in rows)}
 
 
-def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, now: datetime | None = None) -> dict:
-    """The job's Artifact of artifact_type: the one recorded before, or a new one holding content_blob.
+def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: dict | None = None, now: datetime | None = None) -> dict:
+    """The job's Artifact of artifact_type: the one recorded before, or a new one holding content_blob, with fetched
+    for a web_snapshot (its final_url and media_type).
 
     A cancelled job records nothing: a purge cancels the jobs on what it removes, and one still running then must
     not bring back what the purge took."""
@@ -72,10 +81,11 @@ def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, now: date
         "input_hashes": list(dict.fromkeys(job.inputs)),
         "content_blob": content_blob,
         "created_at": now_instant() if now is None else instant(now),
+        **({"fetched": fetched} if fetched is not None else {}),
     }
     violations = validate("artifact/artifact", artifact)
     if violations:
-        raise InvalidArtifact(f"the Artifact breaks the contract: {violations}")
+        raise BreaksContract(f"the Artifact breaks the contract: {violations}")
     if not has_blob(tx, content_blob):
         raise InvalidArtifact(f"the Hub holds no Blob {content_blob}")
     store.write(tx, EntityRef(Entity.ARTIFACT, artifact["id"]), artifact)
