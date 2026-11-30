@@ -1,7 +1,8 @@
 """The URL rules (decision 3), which every hop passes: the Capture's url and each Location after it.
 
 parse gives a URL in one ASCII form, the one the request is made with and the one a web_snapshot records as its
-final_url: the scheme and host lowercased, the host IDNA-encoded, a default port dropped, the fragment dropped, and
+final_url: the scheme and host lowercased, the host encoded under UTS46 nontransitional processing as a browser
+encodes it (faß.test stays xn--fa-hia.test, not fass.test), a default port dropped, the fragment dropped, and
 every byte of the path and query outside printable ASCII percent-encoded as UTF-8. A host that ends in a number is
 read as an IPv4 address the way the URL standard reads it (2130706433, 0x7f.1, 127.1, 0177.0.0.1), so the address
 table judges the address it names on every system, whatever that system's resolver makes of it.
@@ -14,6 +15,8 @@ from dataclasses import dataclass
 from ipaddress import IPv6Address
 from urllib.parse import quote, urljoin, urlsplit
 
+import idna
+
 DEFAULT_PORTS = {"http": 80, "https": 443}
 BAD_PORTS = frozenset({
     0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110,
@@ -23,7 +26,6 @@ BAD_PORTS = frozenset({
 })
 """The Fetch standard's bad ports: a browser does not fetch from them either."""
 PRINTABLE = "".join(chr(code) for code in range(0x21, 0x7F))
-HOST = re.compile(r"[a-z0-9_.-]+")
 NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
 
 
@@ -79,11 +81,9 @@ def _host(netloc: str, hostname: str | None) -> str:
         except ValueError:
             raise BadUrl(f"[{hostname}] is not an IPv6 address") from None
     try:
-        host = hostname.encode("idna").decode("ascii").lower()
+        host = idna.encode(hostname, uts46=True).decode("ascii")
     except UnicodeError as error:
         raise BadUrl(f"the host {hostname!r} is not a valid name: {error}") from None
-    if not HOST.fullmatch(host):
-        raise BadUrl(f"the host {host!r} is not a name")
     labels = host.split(".")
     if len(labels) > 1 and labels[-1] == "":
         labels.pop()
