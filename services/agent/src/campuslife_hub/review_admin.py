@@ -11,8 +11,9 @@
 - POST /captures/{id}/item: makes an Item of an unclassified Capture, with an evidence Relation to it.
 
 Every write is a Mutation through the applier, sent as the Hub's own Device. Each mutation_id, and the id of an Item or
-Tag a form makes, is drawn into the page when it is rendered, so a form sent twice is a duplicate the second time.
-What a Suggestion or a Capture carries came from a model or a file and is escaped like anything else shown.
+Tag a form makes, is drawn into the page when it is rendered, so a form sent twice is a duplicate the second time, and
+the page says so instead of what the second send asked. What a Suggestion or a Capture carries came from a model or a
+file and is escaped like anything else shown. An instant is shown and typed in DISPLAY_ZONE and kept in UTC (D11).
 """
 
 from __future__ import annotations
@@ -21,10 +22,13 @@ import json
 import re
 import unicodedata
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from html import escape
+from pathlib import Path
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from campuslife_contracts import contract_root
 from fastapi import APIRouter, Request
@@ -50,12 +54,47 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 COLOR = re.compile(r"#[0-9a-f]{6}")
 ITEM_COLUMNS = ("title", "body", "starts_at", "due_at", "all_day")
 """The columns an edit may give an Item it creates, besides its fields; kind is not one (#9 decision 4)."""
-TEXT_AS_TEXT = "Text that reads as JSON (a number, true, false, null, an object or a list) is written as that value."
+TEXT_COLUMNS = frozenset({"title", "body"})
+INSTANT_COLUMNS = frozenset({"starts_at", "due_at"})
+"""An instant unless all_day makes them a local_date (E13)."""
+DISPLAY_ZONE = ZoneInfo("Asia/Seoul")
+"""The zone instants are shown and typed in (D11); there is no setting for it yet."""
+HOW_EDITS_READ = (
+    "A field left empty keeps what was proposed. A field the contract types as text is written as typed; any other is "
+    "read as JSON (a number, true, false, null, an object or a list) when it reads as one. Times are Asia/Seoul."
+)
+
+
+def _fields_schema(kind: str) -> tuple[dict, Path]:
+    path = contract_root() / "schemas" / "item" / "fields" / f"{kind}.json"
+    return json.loads(path.read_text(encoding="utf-8")), path
 
 
 def _required_fields(kind: str) -> list[str]:
-    schema = json.loads((contract_root() / "schemas" / "item" / "fields" / f"{kind}.json").read_text(encoding="utf-8"))
-    return schema.get("required", [])
+    return _fields_schema(kind)[0].get("required", [])
+
+
+def _resolved(schema: dict, at: Path) -> dict:
+    while "$ref" in schema:
+        target, _, pointer = schema["$ref"].partition("#")
+        at = (at.parent / target).resolve() if target else at
+        schema = json.loads(at.read_text(encoding="utf-8"))
+        for part in filter(None, pointer.split("/")):
+            schema = schema[part]
+    return schema
+
+
+def _is_text(schema: dict) -> bool:
+    return schema.get("type") == "string" or ("enum" in schema and all(isinstance(value, str) for value in schema["enum"]))
+
+
+def _text_fields(kind: str) -> frozenset[str]:
+    schema, path = _fields_schema(kind)
+    return frozenset(key for key, member in schema.get("properties", {}).items() if _is_text(_resolved(member, path)))
+
+
+TEXT_FIELDS = {kind: _text_fields(kind) for kind in KIND_FIELDS}
+"""Of each kind, the fields whose edit is taken as typed: the contract types them as text."""
 
 
 MADE_FROM_A_CAPTURE = tuple(sorted(kind for kind in KIND_FIELDS if not _required_fields(kind)))
@@ -77,6 +116,40 @@ def _hidden(name: str, value: str) -> str:
 def normalized(text: str) -> str:
     """What a form sends, as the Hub keeps text: NFC with LF line ends."""
     return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def _local(instant: object) -> datetime | None:
+    if not isinstance(instant, str):
+        return None
+    try:
+        return datetime.strptime(instant, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC).astimezone(DISPLAY_ZONE)
+    except ValueError:
+        return None
+
+
+def _offset(moment: datetime) -> str:
+    sign_hours_minutes = moment.strftime("%z")
+    return f"{sign_hours_minutes[:3]}:{sign_hours_minutes[3:]}"
+
+
+def _typed_instant(text: str) -> str | None:
+    """What a datetime-local field sends, read in DISPLAY_ZONE, as an instant; seconds and below are dropped."""
+    for shape in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f"):
+        try:
+            local = datetime.strptime(text, shape)
+        except ValueError:
+            continue
+        moment = local.replace(second=0, microsecond=0, tzinfo=DISPLAY_ZONE).astimezone(UTC)
+        return f"{moment:%Y-%m-%dT%H:%M}:00.000Z"
+    return None
+
+
+def displayed(key: str, value: object) -> str:
+    """A value as a page shows it, an instant in DISPLAY_ZONE with its offset. Not escaped."""
+    local = _local(value) if key in INSTANT_COLUMNS else None
+    if local is not None:
+        return f"{local:%Y-%m-%d %H:%M} {_offset(local)}"
+    return _shown(value)
 
 
 def _ms(milliseconds: int) -> str:
@@ -363,18 +436,49 @@ def _surface(suggestion: dict) -> dict[str, object]:
             return {}
 
 
-def edits_from(form: FormData, surface: dict[str, object]) -> dict[str, object]:
-    """Each key's field as the form sends it. An empty field is null; text in place of text stays text, and other text
-    is JSON when it reads as JSON. A field left as the page drew it gives the value proposed."""
+def text_keys(kind: str | None) -> Callable[[str], bool]:
+    """Whether the contract types a key of an Item of kind as text, so its edit is taken as typed."""
+    fields = TEXT_FIELDS.get(kind or "", frozenset())
+    return lambda key: key in TEXT_COLUMNS or key.removeprefix("fields.") in fields and key.startswith("fields.")
+
+
+def _timed(key: str, value: object) -> bool:
+    return key in INSTANT_COLUMNS and (value is None or _local(value) is not None)
+
+
+def _held(key: str, value: object) -> str:
+    """The text a key's control holds as the page draws it."""
+    if _timed(key, value):
+        local = _local(value)
+        return f"{local:%Y-%m-%dT%H:%M}" if local else ""
+    return _shown(value)
+
+
+def _control(key: str, value: object) -> str:
+    """A browser takes the line ends out of an input's value, so text of several lines goes in a textarea; the HTML
+    parser drops the one LF right after <textarea>, so its text starts with one it may drop."""
+    name, held = escape(f"edit.{key}"), _held(key, value)
+    if _timed(key, value):
+        local = _local(value) or datetime.now(DISPLAY_ZONE)
+        return f'<input type="datetime-local" name="{name}" value="{held}"> <small>{DISPLAY_ZONE.key} {_offset(local)}</small>'
+    if key == "body" or "\n" in held:
+        return f'<textarea name="{name}" rows="4">\n{escape(held)}</textarea>'
+    return f'<input name="{name}" value="{escape(held)}">'
+
+
+def edits_from(form: FormData, surface: dict[str, object], is_text: Callable[[str], bool]) -> dict[str, object]:
+    """Each key whose field the user changed, with its new value. A field left empty or as the page drew it gives the
+    value proposed (orchestrator decision 2026-11-30: clearing a column is #10's Item editing). A time is read in
+    DISPLAY_ZONE, text the contract types as text is taken as typed, and other text is JSON when it reads as JSON."""
     edits = {}
     for key, proposed in surface.items():
         sent = form.get(f"edit.{key}")
-        if sent is None:
+        text = normalized(str(sent)) if sent is not None else ""
+        if text in ("", normalized(_held(key, proposed))):
             continue
-        text = normalized(str(sent))
-        if text == "":
-            edits[key] = None
-        elif isinstance(proposed, str):
+        if _timed(key, proposed):
+            edits[key] = _typed_instant(text) or text
+        elif is_text(key):
             edits[key] = text
         else:
             try:
@@ -384,14 +488,13 @@ def edits_from(form: FormData, surface: dict[str, object]) -> dict[str, object]:
     return edits
 
 
-def _edit_field(key: str, value: object, before: object = None, *, patch: bool = False) -> str:
-    name = f"edit.{key}"
-    shown = escape(_shown(value))
-    field = (
-        f'<textarea name="{escape(name)}" rows="4">{shown}</textarea>' if key == "body" else f'<input name="{escape(name)}" value="{shown}">'
-    )
-    was = f" <small>now {escape(_shown(before) or 'empty')}</small>" if patch else ""
-    return f"<p><label>{escape(key)} {field}</label>{was}</p>"
+def _edit_field(key: str, value: object, now: str | None = None) -> str:
+    was = "" if now is None else f" <small>now {escape(now or 'empty')}</small>"
+    return f"<p><label>{escape(key)} {_control(key, value)}</label>{was}</p>"
+
+
+def _now_at(item: dict, key: str) -> object:
+    return item["fields"].get(key.removeprefix("fields.")) if key.startswith("fields.") else item.get(key)
 
 
 def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
@@ -406,12 +509,16 @@ def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
     if suggestion["action"] == "create_item":
         fields = [f"<p>kind <strong>{escape(proposed['kind'])}</strong></p>"] + [_edit_field(key, value) for key, value in surface.items()]
     elif suggestion["action"] == "patch_item":
-        fields = [_edit_field(key, value, proposed["set"][key].get("from"), patch=True) for key, value in surface.items()]
+        item = store.get(snap, EntityRef(Entity.ITEM, proposed["id"]))
+        fields = [
+            _edit_field(key, value, displayed(key, _now_at(item, key)) if item else "unknown: this Hub does not have the Item")
+            for key, value in surface.items()
+        ]
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
     accept = (
         f'<form method="post" action="/suggestions/{escape(sid)}/accept">{_hidden("mutation_id", _new_id())}{"".join(fields)}'
-        f"<p><small>An emptied field is left out. {TEXT_AS_TEXT}</small></p><p><button>Accept</button></p></form>"
+        f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
         if surface or suggestion["action"] == "add_relation"
         else ""
     )
@@ -420,6 +527,23 @@ def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
         f'<p><button name="decide" value="{escape(sid)}:dismiss">Dismiss</button></p></form>'
     )
     return "".join(parts) + accept + dismiss
+
+
+def _kind_of(snap: Snapshot, suggestion: dict) -> str | None:
+    """The kind of the Item a Suggestion makes or changes."""
+    proposed = suggestion["proposed"]
+    if suggestion["action"] == "create_item":
+        return proposed["kind"]
+    item = store.get(snap, EntityRef(Entity.ITEM, proposed["id"])) if suggestion["action"] == "patch_item" else None
+    return item["kind"] if item else None
+
+
+def _sent_before(results: list[dict], to: str | None) -> Response:
+    """A form whose mutation_ids were used: the applier kept the first send's answers, not what this one asks."""
+    answers = "; ".join(_answer(result["original"] if result["result"] == "duplicate" else result) for result in results)
+    link = f'<p><a href="{escape(to)}">Open the Item</a></p>' if to else ""
+    return page("Sent before", f"<p>This form was sent before, so what it says now is not written. The first answer was: {escape(answers)}.</p>"
+                f"{link}<p><small>To send it again, open its page anew.</small></p>")
 
 
 async def _suggestion(admin: Admin, suggestion_id: str) -> dict | None:
@@ -447,10 +571,12 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     if suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
     mutation = {"mutation_id": mutation_id, "op": "suggestion.accept", "suggestion_id": suggestion_id}
-    edits = edits_from(form, _surface(suggestion))
+    edits = edits_from(form, _surface(suggestion), await admin.core.db.read(lambda snap: text_keys(_kind_of(snap, suggestion))))
     [result] = await _apply(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
-    if _outcome(result)["result"] == "applied":
+    if result["result"] == "duplicate":
+        return _sent_before([result], f"/items/{went}" if went else None)
+    if result["result"] == "applied":
         return RedirectResponse(f"/items/{went}" if went else "/inbox", status_code=303)
     link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
     return page("Not accepted as sent", f"<p>{escape(_answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
@@ -474,7 +600,7 @@ def _item_page(snap: Snapshot, item: dict) -> str:
             "it rests on stay out of the Inbox until it is restored or they are purged.</p>"
         )
     columns = [(key, item[key]) for key in ("starts_at", "due_at", "all_day") if key in item] + sorted(item["fields"].items())
-    parts.append("<dl>" + "".join(f"<dt>{escape(key)}</dt><dd>{escape(_shown(value))}</dd>" for key, value in columns) + "</dl>")
+    parts.append("<dl>" + "".join(f"<dt>{escape(key)}</dt><dd>{escape(displayed(key, value))}</dd>" for key, value in columns) + "</dl>")
     if "body" in item:
         parts.append(f"<pre>{escape(item['body'])}</pre>")
     evidence = [relation for relation in relations if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}"]
@@ -531,7 +657,9 @@ def _ids(form: FormData, *names: str) -> list[str] | None:
 
 async def _applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Response:
     results = await _apply(admin, batch)
-    if all(_outcome(result)["result"] == "applied" for result in results):
+    if any(result["result"] == "duplicate" for result in results):
+        return _sent_before(results, to if all(_outcome(result)["result"] == "applied" for result in results) else None)
+    if all(result["result"] == "applied" for result in results):
         return RedirectResponse(to, status_code=303)
     return page("Not done", "<ul>" + "".join(f"<li>{escape(_answer(result))}</li>" for result in results) + "</ul>", status=409)
 
@@ -557,11 +685,14 @@ async def add_tag_form(request: Request, item_id: str) -> Response:
 
 @router.post("/items/{item_id}/tags/{tag_id}/remove")
 async def remove_tag_form(request: Request, item_id: str, tag_id: str) -> Response:
+    admin = _admin(request)
     ids = _ids(await request.form(), "mutation_id")
-    if ids is None:
+    if ids is None or not UUID.fullmatch(item_id) or not UUID.fullmatch(tag_id):
         return _refused("Send the form as the Item's page drew it.")
     relation_id = f"item:{item_id}|tagged|tag:{tag_id}"
-    return await _applied_or_refused(_admin(request), [{"mutation_id": ids[0], "op": "delete", "entity": "relation", "id": relation_id}],
+    if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.RELATION, relation_id))) is None:
+        return page("Not found", "<p>The Item has no such Tag.</p>", status=404)
+    return await _applied_or_refused(admin, [{"mutation_id": ids[0], "op": "delete", "entity": "relation", "id": relation_id}],
                                      f"/items/{item_id}")
 
 
