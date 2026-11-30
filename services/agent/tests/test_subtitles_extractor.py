@@ -215,3 +215,38 @@ def test_cue_text_reads_only_the_character_references_a_semicolon_ends(tmp_path,
 @pytest.mark.parametrize("text", ["", "a", "a\n", "a\n\n", "\n", "a\r\nb\rc\nd", "\r\n\r", "a\r\rb\x85c\N{LINE SEPARATOR}\r\n"])
 def test_lines_read_one_at_a_time_are_the_lines(text):
     assert list(subtitles._each_line(text)) == lines(text)
+
+
+BOUND = 100
+
+
+@pytest.mark.parametrize(("past", "found", "partial"), [(0, ["앞", "a" * 67], False), (1, ["앞"], True)], ids=["at the bound", "one past it"])
+def test_a_cue_whose_lines_with_their_ends_reach_the_bound_is_gathered_and_one_past_is_not(tmp_path, past, found, partial):
+    """The cue's lines with their line ends: 1 + 1 of its number, 29 + 1 of its timing line, 67 + past + 1 of its text."""
+    data = "0\n00:00:00,000 --> 00:00:00,500\n앞\n\n1\n00:00:00,000 --> 00:00:01,000\n" + "a" * (67 + past) + "\n"
+
+    result = extracted(tmp_path, data, SRT, limits=Limits(max_text_chars=BOUND))
+
+    assert [text for text, _, _ in cues(result)] == found
+    assert result.partial is partial
+
+
+@pytest.mark.parametrize(("past", "found", "partial"), [(0, ["앞", "a" * 97], False), (1, ["앞"], True)], ids=["at the bound", "one past it"])
+def test_a_sami_cue_whose_markup_reaches_the_bound_is_gathered_and_one_past_is_not(tmp_path, past, found, partial):
+    data = "<SYNC Start=0><P>앞\n<SYNC Start=1000><P>" + "a" * (97 + past)
+
+    result = extracted(tmp_path, data, SAMI, limits=Limits(max_text_chars=BOUND))
+
+    assert [text for text, _, _ in cues(result)] == found
+    assert result.partial is partial
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [("&#00000000000000000065;", "A"), ("&#x00000000000000000041;", "A"), ("&CounterClockwiseContourIntegral;", "\N{ANTICLOCKWISE CONTOUR INTEGRAL}")],
+    ids=["20 decimal digits", "20 hex digits", "the longest name"],
+)
+def test_the_longest_references_read(tmp_path, line, shown):
+    data = f"1\n00:00:01,000 --> 00:00:02,000\n{line}\n"
+
+    assert cues(extracted(tmp_path, data, SRT)) == [(shown, 1000, 2000)]
