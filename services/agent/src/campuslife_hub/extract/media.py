@@ -29,6 +29,7 @@ channels where this reader does not look, so they are absent.
 
 from __future__ import annotations
 
+import io
 import struct
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -62,6 +63,13 @@ class MediaLimits(Limits):
     """Boxes an ISO file's walk reads before it is unsafe_input. A track takes some 10 on the path this reader walks;
     99,900 boxes before a moov read in 0.07 s and 19 MiB (local, Linux, CPython 3.12, 2026-12-01, the real child,
     synthetic, 5 runs)."""
+    mp3_max_bytes: int = 240 * MiB
+    wav_max_bytes: int = 2048 * MiB
+    """The largest file tinytag reads, as mp3 and as wav; a larger one is unsafe_input. Each is half of timeout_s at
+    the worst rate measured as max_boxes was: 64 MiB of 0xFF after an ID3 header, which tinytag scans byte by byte for
+    a frame, took 15.92 s [15.88-16.04] (4.0 MiB/s, so some 480 MiB reaches timeout_s); 64 MiB of empty WAV chunks
+    took 1.88 s [1.77-1.88] (34 MiB/s). 240 MiB holds two hours of MP3 at 256 kbit/s, 2 GiB three hours of 16-bit
+    stereo WAV at 48 kHz. ADTS after an ID3 tag is read frame by frame and has no such limit."""
 
 
 LIMITS = MediaLimits(input_max_bytes=64 * 1024 * MiB)
@@ -273,7 +281,7 @@ def _after_id3(source: BinaryIO) -> int | None:
     return ID3_HEADER + size + (ID3_HEADER if header[5] & ID3_FOOTER else 0)
 
 
-def _mpeg(source: BinaryIO) -> dict:
+def _mpeg(source: BinaryIO, max_bytes: int) -> dict:
     """An audio/mpeg file: ADTS after an ID3 tag (identify calls any file that starts with one MPEG audio), or else
     what tinytag reads."""
     start = _after_id3(source)
@@ -283,10 +291,14 @@ def _mpeg(source: BinaryIO) -> dict:
             source.seek(start)
             return _adts(source)
         source.seek(0)
-    return _tagged(source)
+    return _tagged(source, max_bytes)
 
 
-def _tagged(source: BinaryIO) -> dict:
+def _tagged(source: BinaryIO, max_bytes: int) -> dict:
+    size = source.seek(0, io.SEEK_END)
+    source.seek(0)
+    if size > max_bytes:
+        raise Refused(Status.UNSAFE_INPUT, f"tinytag reads no more than {max_bytes} bytes within timeout_s, not {size}")
     try:
         tag = TinyTag.get(file_obj=source, tags=False, duration=True)
     except TinyTagException as error:
@@ -314,9 +326,9 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
         elif form == "adts":
             payload = _adts(source)
         elif form == "mp3":
-            payload = _mpeg(source)
+            payload = _mpeg(source, limits.mp3_max_bytes)
         else:
-            payload = _tagged(source)
+            payload = _tagged(source, limits.wav_max_bytes)
     outline = Outline(limits)
     outline.block("media_info", None, payload=payload, ref={"kind": "document"})
     return outline.result
