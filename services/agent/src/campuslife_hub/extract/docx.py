@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .document import OBJECTS_SKIPPED, Outline
 from .extracted import Extracted
-from .ooxml import OoxmlLimits, Package, open_package
+from .ooxml import OoxmlLimits, Package, integer, open_package
 from .safe_xml import End, Start
 
 VERSION = "1"
@@ -43,16 +43,23 @@ MAX_COLUMNS = 63
 """The most columns a Word table has; a cell spanning more is taken to span that many."""
 RUN_CHARACTERS = {"w:tab": "\t", "w:br": "\n", "w:cr": "\n", "w:noBreakHyphen": "-"}
 """What an element inside a run writes."""
-LEFT_OUT = frozenset({"w:moveFrom"})
-"""Elements whose text is not the document's: moved-away text (deleted text and field codes are no w:t)."""
-OBJECTS = frozenset({"pic:pic", "v:imagedata", "c:chart", "dgm:relIds", "o:OLEObject", "w:object"})
+LEFT_OUT = frozenset({
+    "w:moveFrom", "w:pPrChange", "w:rPrChange", "w:tcPrChange", "w:trPrChange", "w:tblPrChange", "w:tblPrExChange",
+    "w:tblGridChange", "w:sectPrChange", "w:numberingChange",
+})
+"""Elements that are not the document as it stands: moved-away text, and the old properties a tracked change keeps,
+which would otherwise set a paragraph's style or level (deleted text and field codes are no w:t)."""
+OBJECTS = frozenset({"pic:pic", "v:imagedata", "c:chart", "dgm:relIds", "o:OLEObject", "w:object", "m:oMath", "m:oMathPara"})
+"""Left out with objects_skipped. An equation too: OMML has no linear text form, and its runs joined would read
+otherwise than it means (the orchestrator's decision on the PR3 review)."""
 
 
 def _outline_level(value: str | None) -> int | None:
     """A w:outlineLvl value as a heading level from 1; None for body text or a value that is no level."""
-    if value is None or not value.isdigit() or int(value) >= BODY_TEXT_LEVEL:
+    level = integer(value)
+    if level is None or level >= BODY_TEXT_LEVEL:
         return None
-    return int(value) + 1
+    return level + 1
 
 
 def _levels(package: Package, document: str) -> dict[str, int]:
@@ -73,18 +80,29 @@ def _levels(package: Package, document: str) -> dict[str, int]:
             based_on.get("w:val") if based_on is not None else None,
         )
 
-    def level(style_id: str, seen: frozenset[str]) -> int | None:
-        if style_id not in own or style_id in seen:
-            return None
-        outline, name, based_on = own[style_id]
+    def own_level(style_id: str) -> tuple[bool, int | None]:
+        """(whether the style says its level itself, that level)."""
+        outline, name, _ = own[style_id]
         if outline is not None:
-            return _outline_level(outline)
+            return True, _outline_level(outline)
         built_in = BUILT_IN_HEADING.fullmatch(name or "")
-        if built_in:
-            return int(built_in[1])
-        return level(based_on, seen | {style_id}) if based_on else None
+        return (True, int(built_in[1])) if built_in else (False, None)
 
-    return {style_id: found for style_id in own if (found := level(style_id, frozenset())) is not None}
+    levels: dict[str, int | None] = {}
+    for start in own:
+        chain: list[str] = []
+        style_id: str | None = start
+        found = None
+        while style_id in own and style_id not in levels and style_id not in chain:
+            chain.append(style_id)
+            said, found = own_level(style_id)
+            if said:
+                break
+            style_id = own[style_id][2]
+        else:
+            found = levels.get(style_id) if style_id is not None else None
+        levels.update(dict.fromkeys(chain, found))
+    return {style_id: level for style_id, level in levels.items() if level is not None}
 
 
 @dataclass
@@ -151,8 +169,7 @@ class _Body:
         elif name == "w:outlineLvl" and parent == "w:pPr" and (paragraph := self._innermost(_Paragraph)):
             paragraph.own_level = attributes.get("w:val")
         elif name == "w:gridSpan" and parent == "w:tcPr" and (cell := self._innermost(_Cell)):
-            span = attributes.get("w:val", "1")
-            cell.span = max(1, min(int(span), MAX_COLUMNS)) if span.isdigit() else 1
+            cell.span = max(1, min(integer(attributes.get("w:val")) or 1, MAX_COLUMNS))
         elif name == "w:vMerge" and parent == "w:tcPr" and (cell := self._innermost(_Cell)):
             cell.continued = attributes.get("w:val", "continue") == "continue"
         elif name in RUN_CHARACTERS and parent == "w:r" and (paragraph := self._innermost(_Paragraph)):
