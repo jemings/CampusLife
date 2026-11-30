@@ -405,4 +405,6 @@ LENGTHS = {
     "locator/locator#/$defs/archive_member/properties/member": {("minItems", 1)},
     "locator/locator#/$defs/archive_member/properties/member/items": NON_EMPTY,
     "artifact/body#/$defs/media_info_track/properties/codec": NON_EMPTY,
+    "artifact/body#/$defs/archive_listing_payload/properties/executables": {("minItems", 1)},
+    "artifact/body#/$defs/archive_listing_payload/properties/executables/items": NON_EMPTY,
 }

@@ -17,14 +17,14 @@
       "properties": {
         "id": { "description": "Derived by the Hub, the same for the same input, and unique within the body; the body schema says how (extraction: rule block_id, which also makes it unique; #8 adds the check for its types). An LLM cites a block only by this id, and the Hub turns the id into the block's refs (D13).", "$ref": "../common/sha256.json" },
         "block_type": {
-          "description": "Known types are the examples; a newer Hub may send others, which a client shows by their text. heading: a heading, payload heading_payload. paragraph: running text. page: one page of a PDF, its ref usually that page's pdf_page; without text when the page has no text layer (extraction warning no_text_layer). table: a table inside a document, its text the rows joined by a line feed and each row's cells by a tab, a tab or line break inside a cell written as a space, a merged cell written once at its top-left cell; a long table is split between rows into several blocks; no payload. table_row: one row of a sheet or of a delimited file, its ref usually one sheet_range from the row's first cell with a value to its last; its text the cells of that range joined by a tab, an empty cell an empty field and a tab or line break inside a cell written as a space, so the nth field (from 0) is the range's first column + n; payload table_row_payload. table_header: a row that heads the columns below it, otherwise as table_row, without a payload. notes: the speaker notes of a slide, its ref usually that slide. footnote: a footnote or endnote of a word-processing document, its paragraphs joined by a line feed; it comes after the paragraph it is anchored in and what of that paragraph started before it (a table, a text box, a caption, another note or equation), in the order they started; anchored in a table cell, after that table. equation: an equation as the text of its Hancom equation script (HWP, HWPX), placed as a footnote is. code: a part of a source file, of a structured text file (JSON, XML, YAML) or of a notebook cell, its text the lines as written, read and never run; its ref usually a line_range, a notebook's the doc_path under the headings of its markdown cells. cue: one subtitle cue (SRT, VTT, SMI), its text the cue's lines joined by a line feed; its ref usually the subtitle file's media_time from the cue's start to its end. archive_listing: the members of an archive (ZIP), their paths (as archive_member writes them) one per line in the archive's order, a member of an inner archive as its member array from the outermost; a listing past the block limits is split between lines into several blocks, as a table is; its ref usually the archive's document. A block read from a member of an archive cites that member by archive_member. media_info: what the container of an audio or video file says of it, payload media_info_payload; its ref usually document. A transcript and frames of a recording are not extracted (#8). A block whose place the extractor cannot be sure of (a delimited row past the grid's 1048576 rows or column XFD, a sheet name it cannot read) cites document instead (D13); then a row's fields map to no columns.",
+          "description": "Known types are the examples; a newer Hub may send others, which a client shows by their text. heading: a heading, payload heading_payload. paragraph: running text. page: one page of a PDF, its ref usually that page's pdf_page; without text when the page has no text layer (extraction warning no_text_layer). table: a table inside a document, its text the rows joined by a line feed and each row's cells by a tab, a tab or line break inside a cell written as a space, a merged cell written once at its top-left cell; a long table is split between rows into several blocks; no payload. table_row: one row of a sheet or of a delimited file, its ref usually one sheet_range from the row's first cell with a value to its last; its text the cells of that range joined by a tab, an empty cell an empty field and a tab or line break inside a cell written as a space, so the nth field (from 0) is the range's first column + n; payload table_row_payload. table_header: a row that heads the columns below it, otherwise as table_row, without a payload. notes: the speaker notes of a slide, its ref usually that slide. footnote: a footnote or endnote of a word-processing document, its paragraphs joined by a line feed; it comes after the paragraph it is anchored in and what of that paragraph started before it (a table, a text box, a caption, another note or equation), in the order they started; anchored in a table cell, after that table. equation: an equation as the text of its Hancom equation script (HWP, HWPX), placed as a footnote is. code: a part of a source file, of a structured text file (JSON, XML, YAML) or of a notebook cell, its text the lines as written, read and never run; its ref usually a line_range, a notebook's the doc_path under the headings of its markdown cells. cue: one subtitle cue (SRT, VTT, SMI), its text the cue's lines joined by a line feed; its ref usually the subtitle file's media_time from the cue's start to its end. archive_listing: the members of an archive (ZIP), their paths (as archive_member writes them) one per line in the archive's order, a member of an inner archive as its member array from the outermost joined by a space, U+203A and a space, right after the inner archive's own line; payload archive_listing_payload; a listing past the block limits is split between lines into several blocks, as a table is; its ref usually the archive's document. A block read from a member of an archive cites that member by archive_member. media_info: what the container of an audio or video file says of it, payload media_info_payload; its ref usually document. A transcript and frames of a recording are not extracted (#8). A block whose place the extractor cannot be sure of (a delimited row past the grid's 1048576 rows or column XFD, a sheet name it cannot read) cites document instead (D13); then a row's fields map to no columns.",
           "type": "string",
           "pattern": "^[a-z][a-z_]*$",
           "examples": ["heading", "paragraph", "page", "table", "table_row", "table_header", "notes", "footnote", "equation", "code", "cue", "archive_listing", "media_info"],
           "x-open": true
         },
         "text": { "description": "The block's text; absent for a block that has none.", "type": "string" },
-        "payload": { "description": "Structured content whose shape the block_type names: heading, table_row and media_info define one (payload_of_type). Open: a client ignores members it does not know, and the payload of a block_type it does not know.", "type": "object" },
+        "payload": { "description": "Structured content whose shape the block_type names: heading, table_row, media_info and archive_listing define one (payload_of_type). Open: a client ignores members it does not know, and the payload of a block_type it does not know.", "type": "object" },
         "refs": { "description": "Where in the originals the block rests; empty for a block with no evidence, which a client shows as unsupported.", "type": "array", "items": { "$ref": "../locator/locator.json" } }
       }
     },
@@ -33,13 +33,15 @@
       "allOf": [
         { "if": { "$ref": "#/$defs/block_type_is/heading" }, "then": { "properties": { "payload": { "$ref": "#/$defs/heading_payload" } } } },
         { "if": { "$ref": "#/$defs/block_type_is/table_row" }, "then": { "properties": { "payload": { "$ref": "#/$defs/table_row_payload" } } } },
-        { "if": { "$ref": "#/$defs/block_type_is/media_info" }, "then": { "properties": { "payload": { "$ref": "#/$defs/media_info_payload" } } } }
+        { "if": { "$ref": "#/$defs/block_type_is/media_info" }, "then": { "properties": { "payload": { "$ref": "#/$defs/media_info_payload" } } } },
+        { "if": { "$ref": "#/$defs/block_type_is/archive_listing" }, "then": { "properties": { "payload": { "$ref": "#/$defs/archive_listing_payload" } } } }
       ]
     },
     "block_type_is": {
       "heading": { "properties": { "block_type": { "const": "heading" } }, "required": ["block_type"] },
       "table_row": { "properties": { "block_type": { "const": "table_row" } }, "required": ["block_type"] },
-      "media_info": { "properties": { "block_type": { "const": "media_info" } }, "required": ["block_type"] }
+      "media_info": { "properties": { "block_type": { "const": "media_info" } }, "required": ["block_type"] },
+      "archive_listing": { "properties": { "block_type": { "const": "archive_listing" } }, "required": ["block_type"] }
     },
     "heading_payload": {
       "type": "object",
@@ -57,6 +59,18 @@
           "minProperties": 1,
           "propertyNames": { "$ref": "../locator/locator.json#/$defs/sheet_range/properties/a1", "pattern": "^[^:]*$" },
           "additionalProperties": { "type": "string", "minLength": 1, "pattern": "^(?:[^=]|$)" }
+        }
+      }
+    },
+    "archive_listing_payload": {
+      "type": "object",
+      "properties": {
+        "executables": {
+          "description": "The block's lines whose member's bytes start as a program's do (MZ, ELF or #!), in the block's order; absent when none does. The Hub shows them and never runs them. That each is a line of the block's text the contract does not check; the Hub's extractor tests do (#13 PR4).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "../device/pair_request.json#/$defs/one_line", "minLength": 1 }
         }
       }
     },

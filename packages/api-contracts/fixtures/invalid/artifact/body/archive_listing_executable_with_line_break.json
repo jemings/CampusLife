@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "block_type": "archive_listing",
+      "text": "a.txt\nrun.sh",
+      "payload": {
+        "executables": [
+          "run.sh\nx"
+        ]
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    }
+  ]
+}
