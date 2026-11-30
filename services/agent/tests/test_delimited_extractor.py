@@ -175,11 +175,10 @@ def test_an_empty_file_has_no_blocks(tmp_path):
 
 def test_the_sniffer_is_given_no_more_than_the_sample_bound_so_quotes_that_never_close_cost_little(tmp_path, monkeypatch):
     samples = []
-    sniff = delimited._delimiter
 
     def recording(sample, fallback):
         samples.append(len(sample))
-        return sniff(sample, fallback)
+        return fallback
 
     monkeypatch.setattr(delimited, "_delimiter", recording)
 
