@@ -88,7 +88,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - 구형 .doc·.xls·.ppt: OLE 판별만 하고(`cfb`, olefile) 추출기는 두지 않습니다. 열람은 LibreOffice 렌디션이 맡습니다(D31)
 - HWPX: 표준 라이브러리(`extract/hwpx.py`). ZIP은 `safe_zip`, XML은 `safe_xml` 관문으로 엽니다(D32)
 - HWP 5: 표준 라이브러리와 olefile(`extract/hwp.py`, `cfb` 관문 위). HWP 3.x는 읽지 않습니다(§6). 열람용 렌디션은 LibreOffice와 H2Orestart입니다(D31). 학교 문서 샘플로 한글·표·수식 보존을 확인하는 일은 [사내] #60입니다
-  - 비교한 안과 버린 이유(D32): pyhwp·pyhwp2는 AGPLv3+입니다. libhwp는 wheel이 cp311까지만 있어 Python 3.12 이상인 Hub에 설치할 수 없습니다. python-hwpx는 HWPX만 읽고 네이티브 lxml에 의존합니다. 한컴오피스 COM 자동화는 한컴 설치가 필요해 CI에서 돌릴 수 없습니다. 렌디션 PDF에서 읽는 안은 변환본에서 추출하는 사슬을 두지 않는다는 결정에 어긋납니다. 직접 읽는 reader는 새 의존성이 없고(olefile은 BSD·순수 Python이고 이미 씀) Windows에 따로 설치할 것이 없습니다
+  - 비교한 안과 버린 이유(D32): pyhwp·pyhwp2는 AGPLv3+입니다. libhwp는 wheel이 cp311까지만 있고 소스 빌드에는 Rust 도구가 필요해, Python 3.12 이상인 Hub의 wheel 설치에 맞지 않습니다(마지막 릴리스 2022-11). python-hwpx는 `lxml<7,>=4.9`에 의존해 `safe_xml` 관문(D29) 밖에서 XML을 파싱합니다. 7.0.x는 HWP 5.0도 열지만, 암호·배포용 HWP는 지원하지 않습니다(PyPI). 한컴오피스 COM 자동화는 한컴 설치가 필요해 CI에서 돌릴 수 없습니다. 렌디션 PDF에서 읽는 안은 추출의 입력이 Blob과 params뿐이라는 결정(#7 본문 "세 추출기 이슈 공통 결정"의 렌디션 항목)에 어긋납니다. 직접 읽는 reader는 새 의존성이 없고(olefile은 BSD·순수 Python이고 이미 씀) Windows에 따로 설치할 것이 없습니다. 다른 후보는 라이선스·설치·Python 버전 관문에서 탈락했으므로 보존률은 재지 않았습니다
 - 이미지: Pillow + OCR/Vision provider
 - Audio/Video: FFmpeg 기반 metadata/audio extraction, STT/Vision adapter
 - HTML·XHTML: 표준 라이브러리 `html.parser`(`extract/html.py`, D30). EPUB: 추출기 없음
@@ -117,7 +117,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - 비밀번호 보호, DRM 파일은 우회하지 않습니다.
 
 ### HWP/HWPX (D32)
-- HWPX는 `Contents/content.hpf`의 spine 순서로 파트를 읽습니다. spine에서 반복되는 파트는 한 번만 읽습니다. HWP 5는 DocInfo가 선언한 구역 개수만큼 `BodyText/Section0`…`Section{n-1}`을 읽고, 다른 스트림은 읽지 않습니다. 렌디션(H2Orestart)과 다른 내용을 읽지 않기 위해서입니다.
+- HWPX는 `Contents/content.hpf`의 spine 순서로 파트를 읽습니다. spine에서 반복되는 파트는 한 번만 읽습니다. HWP 5는 DocInfo가 선언한 구역 개수만큼 `BodyText/Section0`…`Section{n-1}`을 읽고, 다른 스트림은 읽지 않습니다. 렌디션(H2Orestart)과 다른 내용을 읽지 않기 위해서입니다(렌디션이 그렇게 읽는지는 [사내] #60).
 - 제목은 문단 모양에 개요 수준이 있을 때만입니다(D13). 글자 크기나 "1." 같은 패턴으로 추정하지 않으므로, 개요 스타일이 없는 공지는 heading 없이 문단만 남습니다. 위치는 모두 `doc_path`(heading_path, block_index)입니다. HWP는 쪽 나눔을 저장하지 않습니다.
 - 블록은 다음과 같습니다.
   - 문단과 개요 제목.
@@ -126,9 +126,9 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
   - `equation`: 한컴 수식 스크립트의 텍스트입니다.
   - 글상자와 표·그림 캡션: 문단 블록입니다.
 
-  각주·수식·표·글상자·캡션은 그것이 든 문단 뒤에 시작한 순서로 놓입니다. 표 칸 안의 각주·수식은 그 표 뒤에 놓입니다.
+  각주·수식은 앵커한 문단과, 그 문단에서 먼저 시작한 것(표, 글상자, 캡션, 다른 각주·수식) 뒤에 놓입니다. 그래서 한 문단에 앵커한 것들은 그 문단 바로 뒤에 시작한 순서대로 놓입니다. 표 칸 안에 앵커한 각주·수식은 그 표 뒤에 놓입니다.
 - 머리말·꼬리말·숨은 설명·필드 지시문은 뺍니다. 자동 번호는 쓰지 않습니다. 그림·OLE·차트·동영상은 블록 없이 `objects_skipped`로 남깁니다.
-- 문서 보호는 우회하지 않습니다. `PrvText`(미리 보기 텍스트)로 대신 읽지도 않습니다.
+- 문서 보호는 우회하지 않습니다. `PrvText`(미리 보기 텍스트)로 대신 읽지도 않습니다. HWP의 보호 비트는 공개 스펙에 따라 다음처럼 처리합니다(실제 저장본은 [사내] #60).
   - 암호 문서와 배포용 문서는 `password_required`이고, 어느 쪽인지는 job의 실패 이유가 말합니다. 배포용 문서는 뷰어에서 열려도 본문이 암호화되어 있습니다.
   - DRM·인증서 DRM·인증서 암호화 문서는 비밀번호로 열리지 않으므로 `unsupported`입니다.
   - HWPX는 `META-INF/manifest.xml`이 암호화를 말하면 `password_required`입니다.
@@ -137,7 +137,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
   - HWPX: spine이 없거나 없는 파트를 가리키는 HWPX.
   - HWP: 선언한 구역이 없거나 구역 개수가 0인 HWP, 길이가 스트림을 넘는 record, 풀리지 않거나 deflate 끝 전에 끝나는 스트림.
 - **HWP 3.x는 지원하지 않습니다.**
-  - 실제 HWP 3 파일은 OLE 복합 파일이 아니므로 identify가 `application/octet-stream`으로 판별합니다. 추출도 렌디션도 없고, 로컬 UI에는 이름과 바이트의 형식 불일치와 "읽는 추출기 없음"만 보입니다.
+  - 실제 HWP 3 파일은 OLE 복합 파일이 아니므로 identify가 `application/octet-stream`으로 판별합니다. identify job만 남고 extract·render job은 없습니다(추출도 렌디션도 없음). 로컬 UI에는 `its name or declared type says another kind of file than its bytes, which are application/octet-stream`와 `no extractor reads application/octet-stream`가 보입니다(화면 문구는 영어).
   - 버전 3을 적은 OLE 파일은 `unsupported`입니다.
   - 어느 쪽이든 한글에서 HWPX로 저장해 다시 넣으면 읽힙니다.
 
@@ -227,7 +227,7 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 | `max_block_text_chars` / `max_text_chars` | 200,000 / 8,000,000자 | 위 출력·본문 상한 안에 들도록 정함 |
 | `body_max_bytes` (Hub가 저장하는 본문, canonical JSON) | 64 MiB | `max_blocks`에서 멈춘 본문이 약 12.6 MiB |
 | `zip_max_members` | 10,000 | 멤버 10,000개 ZIP의 identify가 0.05 s·26 MiB |
-| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 측정하지 않음. 멤버를 읽는 #13이 측정함 |
+| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 여기서는 측정하지 않음. 파트·스트림을 이 상한 아래에서 푸는 `hwpx`·`hwp`는 자기 입력으로 쟀고(아래, #7), ZIP 멤버를 읽는 #13이 그 쪽을 잼 |
 | `zip_max_ratio` (멤버 하나의 압축 해제 비율) | 200 | 0으로 채운 64 MiB의 deflate 비율 1,029(zip bomb)와, 한 문단을 140번 반복한 1 MiB Markdown의 비율 3.8 사이 |
 | `zip_max_depth` (ZIP 안의 ZIP) | 2 | 바깥 ZIP과 그 안 한 단계 |
 
