@@ -1,8 +1,10 @@
 """The composition root (S10): the JobRegistry the Hub serves with.
 
 `campuslife-hub serve` runs default_registry(): capture.ingest, the file pipeline's identify, every extractor in
-extractors.ALL, the LibreOffice converter when `--libreoffice` names a soffice that answered the probe (office_tool),
-and its planner, and the web snapshot fetch with its planner unless `--no-web-snapshots` turns it off. A test builds a registry with other extractors (extract.fakes) the same way.
+extractors.ALL, the LibreOffice converter when `--libreoffice` names a soffice that answered the probe (office_tool)
+and the HWP converter when H2Orestart is installed for every user of it, and its planner, and the web snapshot fetch
+with its planner unless `--no-web-snapshots` turns it off. A test builds a registry with other extractors
+(extract.fakes) the same way.
 """
 
 from __future__ import annotations
@@ -32,9 +34,15 @@ def build_registry(
 
 
 def default_registry(*, web_snapshots: bool = True, office: Probed = NOT_SET) -> JobRegistry:
-    """With the LibreOffice converter when the probe found soffice (office.tool), and the line saying which."""
+    """With the LibreOffice converter when the probe found soffice (office.tool), the HWP converter when it found
+    H2Orestart too, and the lines saying which."""
     found = office.tool
-    converters = () if found is None else (extractors.libreoffice(found.tool, found.version),)
+    converters = []
+    if found is not None:
+        converters.append(extractors.libreoffice(found.tool, found.version))
+        if found.h2orestart is not None:
+            converters.append(extractors.libreoffice_hwp(found.tool, found.version, found.h2orestart))
     registry = build_registry((*extractors.ALL, *converters), web_snapshots=web_snapshots)
     registry.tool(office_tool.NAME, office.status())
+    registry.tool(office_tool.HWP_NAME, office.hwp_status())
     return registry

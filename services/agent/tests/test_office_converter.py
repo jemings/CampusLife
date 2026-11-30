@@ -10,13 +10,15 @@ from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
+import cfb_writer
+import malicious_files
 import pytest
 from extract_harness import TEST_LIMITS, hub_with
 from office_files import cell, docx, paragraph, pptx, row, shape, worksheet, xlsx
 from test_capture_commit import blob_store, device, feed
 
 from campuslife_hub.extract import office
-from campuslife_hub.extract.extractors import Extractor, libreoffice
+from campuslife_hub.extract.extractors import Extractor, libreoffice, libreoffice_hwp
 from campuslife_hub.extract.framework import Files
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode
@@ -247,11 +249,22 @@ def workbook(tmp_path):
     return xlsx(tmp_path / "data.xlsx", [("결과", worksheet(row(1, cell("A1", "1"))))]).read_bytes()
 
 
+def compound(entries):
+    """A file of the legacy formats (#59 decision 8): the compound file identify reads the format of, by its root entries."""
+    return lambda tmp_path: cfb_writer.write(tmp_path / "legacy.bin", entries).read_bytes()
+
+
+HIDDEN_TOO = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+
+
 @pytest.mark.parametrize(("name", "make", "infilter", "convert_to", "source"), [
     ("notes.docx", document, "--infilter=MS Word 2007 XML", "pdf:writer_pdf_Export", "source.docx"),
     ("data.xlsx", workbook, "--infilter=Calc MS Excel 2007 XML", "pdf:calc_pdf_Export", "source.xlsx"),
+    ("notes.doc", compound({"WordDocument": b"w", "1Table": b"t"}), "--infilter=MS Word 97", "pdf:writer_pdf_Export", "source.doc"),
+    ("deck.ppt", compound({"PowerPoint Document": b"p", "Current User": b"u"}), "--infilter=MS PowerPoint 97", HIDDEN_TOO, "source.ppt"),
+    ("data.xls", compound({"Workbook": b"b"}), "--infilter=MS Excel 97", "pdf:calc_pdf_Export", "source.xls"),
 ])
-async def test_a_document_and_a_workbook_are_read_and_exported_by_their_own_filters(db, device, blob_store, tmp_path, name, make, infilter, convert_to, source):
+async def test_each_office_format_is_read_and_exported_by_its_own_filters(db, device, blob_store, tmp_path, name, make, infilter, convert_to, source):
     data = make(tmp_path)
     hub = converting(db, blob_store, device, tmp_path, "pdf")
     await hub.capture((name, data))
@@ -263,6 +276,56 @@ async def test_a_document_and_a_workbook_are_read_and_exported_by_their_own_filt
     argv = seen(tmp_path)["argv"]
     assert (argv[6], argv[8], Path(argv[-1]).name) == (infilter, convert_to, source)
     assert bytes.fromhex(seen(tmp_path)["input"]) == data
+
+
+def hwp(tmp_path):
+    return cfb_writer.write(tmp_path / "report.hwp", {"FileHeader": b"HWP Document File", "BodyText": {"Section0": b"s"}}).read_bytes()
+
+
+def hwpx(tmp_path):
+    return malicious_files.hwpx(tmp_path / "report.hwpx").read_bytes()
+
+
+@pytest.mark.parametrize(("name", "make", "source"), [("report.hwp", hwp, "source.hwp"), ("report.hwpx", hwpx, "source.hwpx")])
+async def test_hwp_and_hwpx_are_read_by_h2orestarts_filter_and_no_other(db, device, blob_store, tmp_path, name, make, source):
+    """Forced: LibreOffice drops an --infilter that names no filter it has and detects the type itself, so the name
+    must be H2Orestart's filter (Hwp2002_Reader), not its type (Hwp2002_File), or the built-in HWP filter may read it."""
+    data = make(tmp_path)
+    converter = libreoffice_hwp(tool(tmp_path, "pdf"), "7.6.4.1", "0.8.1")
+    hub = hub_with(db, blob_store, device, tmp_path, converter, base=())
+    await hub.capture((name, data))
+
+    await hub.settle()
+
+    [job] = await hub.jobs("render.libreoffice_hwp")
+    assert job.state is JobState.SUCCEEDED
+    argv = seen(tmp_path)["argv"]
+    assert (argv[6], argv[8], Path(argv[-1]).name) == ("--infilter=Hwp2002_Reader", "pdf:writer_pdf_Export", source)
+    assert bytes.fromhex(seen(tmp_path)["input"]) == data
+    assert len(await hub.artifacts("rendition")) == 1
+
+
+@pytest.mark.parametrize(("name", "make"), [("report.hwp", hwp), ("report.hwpx", hwpx)])
+async def test_the_libreoffice_converter_alone_leaves_hwp_and_hwpx_alone(db, device, blob_store, tmp_path, name, make):
+    """Without H2Orestart, LibreOffice has only its HWP 97 filter, which does not read HWP 5 or HWPX."""
+    hub = converting(db, blob_store, device, tmp_path, "pdf")
+    await hub.capture((name, make(tmp_path)))
+
+    await hub.settle()
+
+    assert await hub.jobs("render.libreoffice") == []
+
+
+def test_the_hwp_converters_pipeline_holds_the_versions_of_libreoffice_and_of_h2orestart():
+    converter = libreoffice_hwp(("/opt/a/soffice",), "7.6.4.1", "0.8.1")
+
+    assert converter.job_type == "render.libreoffice_hwp"
+    assert Files.pipeline(converter).version.startswith("libreoffice_hwp-1_7.6.4.1_h2orestart_0.8.1+L")
+    assert Files.pipeline(converter) != Files.pipeline(libreoffice_hwp(("/opt/a/soffice",), "7.6.4.1", "0.8.2"))
+    assert Files.pipeline(converter) == Files.pipeline(libreoffice_hwp(("/opt/b/soffice",), "7.6.4.1", "0.8.1"))
+    assert converter.limits == office.LIMITS
+    with pytest.raises(ValueError, match="argv prefix"):
+        libreoffice_hwp((), "7.6.4.1", "0.8.1")
 
 
 def test_where_soffice_is_installed_is_not_part_of_the_pipeline_and_its_version_is():

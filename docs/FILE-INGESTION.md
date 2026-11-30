@@ -85,13 +85,17 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - PDF: pypdfium2(PDFium, BSD-3/Apache-2.0, win_amd64·win_arm64 wheel). `extract/pdf.py`만 import합니다. 스캔 쪽의 OCR(#8)도 같은 엔진으로 쪽을 렌더링합니다(D29)
 - PPTX·DOCX·XLSX: 표준 라이브러리. ZIP은 `safe_zip`, XML은 `safe_xml` 관문으로 열고 `extract/ooxml.py`가 content types·relationships를 읽습니다. python-pptx·python-docx·openpyxl은 쓰지 않습니다(무거운 네이티브 의존성, openpyxl은 수식과 캐시값을 한 번에 주지 않음, D29)
 - CSV/TSV: 표준 라이브러리 `csv`
-- 구형 .doc·.xls·.ppt: OLE 판별만 하고(`cfb`, olefile) 추출기는 두지 않습니다. 열람은 렌디션(#59)이 맡습니다
+- 구형 .doc·.xls·.ppt: OLE 판별만 하고(`cfb`, olefile) 추출기는 두지 않습니다. 열람은 LibreOffice 렌디션이 맡습니다(D31)
 - HWPX: ZIP 컨테이너 내부 XML parser(#7)
-- HWP: `cfb` 관문 위의 reader 또는 검증된 Hancom/LibreOffice 변환 adapter(#7·#59). 학교 문서 샘플로 한글·표·수식 보존을 검증
+- HWP: 텍스트 추출은 `cfb` 관문 위의 reader 또는 검증된 변환 도구(#7). 열람용 렌디션은 LibreOffice와 H2Orestart(D31). 학교 문서 샘플로 한글·표·수식 보존을 검증([사내] #60)
 - 이미지: Pillow + OCR/Vision provider
 - Audio/Video: FFmpeg 기반 metadata/audio extraction, STT/Vision adapter
 - HTML·XHTML: 표준 라이브러리 `html.parser`(`extract/html.py`, D30). EPUB: 추출기 없음
-- 열람용 PDF 변환: LibreOffice headless 등 (Windows 설치·라이선스 확인)
+- 열람용 PDF 변환: LibreOffice headless(MPL-2.0)와, HWP·HWPX는 그 확장 H2Orestart(GPL-3.0, Java)(D31). Hub는 둘을 배포하거나 내려받지 않고, 사용자가 설치한 soffice를 `serve --libreoffice PATH`로 가리킵니다
+  - 변환기 `libreoffice`는 DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS를, `libreoffice_hwp`는 HWP(5)·HWPX를 렌디션합니다. 둘 다 child가 soffice를 띄우고(`extract/office.py` 한 곳), job마다 새 프로필과 입력 사본으로 돕니다
+  - 형식마다 `--infilter`로 필터를 강제합니다(구형은 "MS Word 97"·"MS PowerPoint 97"·"MS Excel 97", HWP·HWPX는 H2Orestart의 `Hwp2002_Reader`). soffice는 자기에게 없는 필터 이름을 버리고 형식을 스스로 판별하므로, H2Orestart가 없는 soffice에는 HWP를 보내지 않습니다. 그래서 `libreoffice_hwp`는 Hub가 시작할 때 `unopkg list --shared`에서 H2Orestart 확장 자신이 `is registered: yes`로 나열될 때만 등록됩니다(하위 항목의 등록 상태는 보지 않음, 일부만 등록된 `unknown`은 등록 안 함)
+  - 슬라이드는 숨김 슬라이드도 쪽으로 넣어 슬라이드 N이 N쪽입니다
+  - 결과: 도구를 시작할 수 없으면 blocked `needs_conversion`, exit 0인데 온전한 PDF가 없으면 `unsupported`(stderr 꼬리 200자), exit≠0은 한 번 더 시도한 뒤 실패, 시간 초과는 `unsafe_input`. 메모리 초과는 아래 §10
 
 ## 6. 파일별 처리 정책
 
@@ -104,6 +108,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 ### PPT/PPTX
 - 슬라이드별 제목, 본문, 표, speaker notes, 이미지 reference를 추출합니다.
 - 슬라이드 번호를 근거로 사용합니다.
+- 열람용 PDF 렌디션은 숨김 슬라이드도 쪽으로 넣어 슬라이드 N이 N쪽입니다(D31).
 - 차트와 이미지가 포함된 경우 별도 이미지 분석을 요청할 수 있습니다.
 
 ### DOCX/HWP/HWPX
@@ -179,16 +184,17 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 
 - 확장자만 믿지 않고 magic bytes/MIME을 확인합니다.
 - 원본은 해시 확인 후 읽기 전용으로 처리합니다.
-- 매크로, 스크립트, 외부 링크, embedded object를 자동 실행하지 않습니다. OOXML의 매크로 파트와 External 관계는 읽지도 가져오지도 않고, PDF는 form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않습니다(D29).
+- 매크로, 스크립트, 외부 링크, embedded object를 자동 실행하지 않습니다. OOXML의 매크로 파트와 External 관계는 읽지도 가져오지도 않고, PDF는 form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않습니다(D29). LibreOffice 렌디션은 job마다 새 프로필에 매크로 실행·액티브 콘텐츠·링크 갱신을 끄는 설정을 먼저 쓰고 돕니다. soffice 자신의 네트워크는 막지 못합니다(D31, PRIVACY-SECURITY "문서 렌디션").
 - ZIP 추출은 파일 수/압축 해제 크기/중첩 깊이/경로를 제한합니다.
 - parser는 timeout, 메모리 및 블록 수 제한을 가집니다. PDF의 쪽 수는 따로 묶지 않습니다. 쪽마다 블록이 적어도 하나라 `max_blocks`가 먼저 묶습니다(D29).
 - PDFium이 `mem_bytes`를 넘으면 Windows(Hub가 도는 곳)에서는 `unsafe_input`으로 끝납니다. POSIX에서는 child가 시그널로 죽어 crash로 보이므로 한 번 더 시도한 뒤 outcome 없이 실패합니다(받아들인 차이, D29).
+- LibreOffice 렌디션도 같습니다. soffice는 child의 상한을 물려받아, `mem_bytes`를 넘으면 Windows에서는 Job Object가 알려 `unsafe_input`으로 끝납니다. POSIX에서는 soffice가 RLIMIT_AS로 exit≠0하고 child는 이것을 crash와 가르지 못하므로, 한 번 더 시도한 뒤 outcome 없이 실패합니다(받아들인 차이, D31).
 - child는 reader를 싣기 전에 `sqlite3`·`_sqlite3`·`socket`·`_socket`·`ssl`·`_ssl`·`http.client`·`urllib.request`·`campuslife_contracts`의 import를 막습니다. 라이브러리가 이것을 import하려 해도 실패합니다. 이것들을 거치는 표준 모듈(`importlib.metadata`, `email.utils`, `xml.sax.saxutils`, `asyncio`, `logging.handlers`)도 child에서 쓸 수 없으므로, 새 reader 라이브러리를 들일 때 확인합니다(D29).
 - 상한은 `Limits` 표(`services/agent/src/campuslife_hub/extract/limits.py`)입니다. 추출기·변환기는 descriptor마다 자기 표를 가지고, identify는 `IDENTIFY_LIMITS`를 씁니다. 아래 기본값은 셋이 지금 같이 쓰는 값입니다. 표는 child 요청에 실리고, 해시가 그 reader의 pipeline 버전(`<id>-<version>+L<해시 8자>`)에 들어가므로 값을 바꾸면 그 reader만 새 job이 됩니다. 넘으면 job은 `outcome_code: unsafe_input`으로 끝나고 다시 시도하지 않습니다.
 
 | 상한 | 기본값 | 출처 |
 |---|---|---|
-| `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(O4)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
+| `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(D31)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
 | `mem_bytes` (child 메모리: POSIX 주소 공간, Windows commit) | 1 GiB | 위와 같음 |
 | `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래) |
 | `rendition_max_bytes` (변환기가 쓴 PDF) | 512 MiB | 위와 같음 |
@@ -207,6 +213,7 @@ identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기�
 
 형식별 추출기(`delimited`·`docx`·`pptx`·`xlsx`·`pdf`)는 위 기본값을 그대로 쓰고(OOXML 셋은 `max_tree_part_bytes` 16 MiB를 더함), 각 모듈의 `LIMITS` docstring이 그 형식의 합성 입력으로 실제 child를 5회 잰 중앙값과 범위를 적습니다(로컬, 2026-11-30). 예: 500쪽 합성 PDF가 0.23 s, 상주 메모리 34 MiB, 주소 공간 46 MiB였고, 500쪽을 읽는 가장 작은 RLIMIT_AS는 47 MiB였습니다. 실제 강의 파일로 하는 확인은 #60([사내])이 맡습니다.
 - `html` 추출기는 위 기본값을 그대로 씁니다. 페이지는 `max_text_chars` × 4 = 32,000,000바이트(마크업 포함)까지 읽고, 그 뒤는 `limit_reached`로 partial입니다. 웹 스냅샷 상한 32 MiB보다 조금 작습니다. 로컬 합성 측정(Linux, CPython 3.12, 2026-11-30, 32 MiB 합성 페이지를 실제 child로 5회, 중앙값): 짧은 문단은 `max_blocks`에서 0.21 s·109 MiB, 긴 한국어 문단은 `max_text_chars`에서 0.17 s·119 MiB, 마크업뿐인 페이지는 바이트 상한까지 읽어 2.97–7.39 s·111–326 MiB, 메모리가 가장 컸던 경우(단어와 `<`만 있는 글)는 5.26 s·468 MiB였습니다. 실제 페이지로는 측정하지 않았습니다. 수치는 `extract/html.py`의 `LIMITS` docstring에 있습니다.
+- LibreOffice 변환기 둘(`libreoffice`, `libreoffice_hwp`)은 `extract/office.py`의 `LIMITS`(시간 120 s, 메모리 1 GiB, 나머지는 기본값)를 씁니다. 측정하지 않은 값이고, 실도구 CI가 그 안에서 합성 덱·문서·워크북을 렌디션하는 것만 봅니다. 실제 강의 파일로 재는 일은 [사내] #60입니다. 시작할 때의 probe(`--version`, `unopkg list --shared`)도 같은 메모리 상한과 측정하지 않은 60 s로 돕니다(D31).
 - 손상 자료와 열기 비밀번호·DRM은 우회하지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어 읽습니다(D29).
 - **웹 스냅샷(D30):** 링크 Capture의 페이지는 **주소 관문**(`webfetch` 모듈 하나)으로만 가져옵니다. 관문은 httpcore의 연결 지점에서 이름을 한 번 풀고, 받은 주소를 모두 거부 표로 판정하고, 판정한 주소로 연결합니다. 리다이렉트 hop마다 다시 풀고 다시 판정하므로 DNS rebinding도 막히고, 답 가운데 하나라도 거부 주소면 전부 거부합니다.
   - 거부 표: IPv4는 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4. IPv6는 2000::/3만 허용하고 그 안의 2001::/23(Teredo 포함)·2001:db8::/32·2002::/16(6to4)은 거부. 그래서 **tailnet 두 범위**(100.64.0.0/10, fd7a:115c:a1e0::/48), loopback, 사설, link-local, IPv4-mapped, NAT64, 멀티캐스트가 모두 막힙니다.

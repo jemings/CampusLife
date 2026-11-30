@@ -199,8 +199,8 @@ def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argpar
     )
     parser.add_argument(
         "--libreoffice", metavar="PATH", type=_program,
-        help="soffice of the LibreOffice that renders DOCX, PPTX and XLSX as PDF (soffice.exe in its program folder on"
-        " Windows); without it Office files get no rendition",
+        help="soffice of the LibreOffice that renders DOCX, PPTX, XLSX, DOC, PPT and XLS as PDF, in its program folder, and"
+        " HWP and HWPX too when the H2Orestart extension is installed for all its users; without it these get no rendition",
     )
     parser.add_argument(
         "--no-web-snapshots", action="store_true",
@@ -504,7 +504,7 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
             settings = BackupSettings(keep=arguments.backup_keep, warn_after=timedelta(days=arguments.backup_warn_days))
             device_settings = DeviceSettings(public_url=arguments.public_url, dormant_after=timedelta(days=arguments.dormant_after_days))
             config = HostConfig(admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings)
-            office = asyncio.run(office_tool.probe(None if arguments.libreoffice is None else (str(arguments.libreoffice),)))
+            office = asyncio.run(office_tool.probe_installed(arguments.libreoffice))
             registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office)
             host.run(host.run_hub(root, config, registry=registry, sync_app=sync_devices.sync_app))
         case "open":

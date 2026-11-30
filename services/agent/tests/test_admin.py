@@ -1182,16 +1182,20 @@ async def test_the_captures_page_and_status_say_when_the_hub_has_no_libreoffice_
         await log_in(client)
         page = (await client.get("/")).text
 
-    assert status["tools"] == {"libreoffice": {"ready": False, "said": missing.said}}
+    assert status["tools"] == {"libreoffice": {"ready": False, "said": missing.said}, "h2orestart": {"ready": False, "said": missing.hwp_said}}
     assert f'<p class="fact">{missing.said}</p>' in page
+    assert f'<p class="fact">{missing.hwp_said}</p>' in page
 
 
 async def test_the_captures_page_says_nothing_of_a_libreoffice_that_answered(tmp_path):
-    found = Probed(OfficeTool(("/opt/soffice",), "7.6.4.1"), "LibreOffice 7.6.4.1 at /opt/soffice: renders DOCX, PPTX and XLSX as PDF")
+    found = Probed(
+        OfficeTool(("/opt/soffice",), "7.6.4.1", "0.8.1"), "LibreOffice 7.6.4.1 at /opt/soffice: renders DOC, PPT and XLS as PDF",
+        "H2Orestart 0.8.1 in LibreOffice 7.6.4.1: renders HWP and HWPX as PDF",
+    )
     async with hub(tmp_path, registry=default_registry(web_snapshots=False, office=found)) as (client, admin):
         status = (await client.get("/api/status", auth=SIGNED)).json()
         await log_in(client)
         page = (await client.get("/")).text
 
-    assert status["tools"] == {"libreoffice": {"ready": True, "said": found.said}}
-    assert "LibreOffice" not in page
+    assert status["tools"] == {"libreoffice": {"ready": True, "said": found.said}, "h2orestart": {"ready": True, "said": found.hwp_said}}
+    assert "LibreOffice" not in page and "H2Orestart" not in page

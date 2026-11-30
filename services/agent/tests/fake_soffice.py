@@ -1,4 +1,5 @@
-"""A stand-in for soffice (#59 decision 13): `python -I fake_soffice.py <record> <behavior> <soffice arguments>`.
+"""A stand-in for soffice (#59 decision 13): `python -I fake_soffice.py <record> <behavior> <soffice arguments>`, and
+for unopkg when its arguments start with `list`.
 
 The converter runs it as its tool, so the tool's argv prefix carries the record path and the behavior. It writes what
 it was handed (its arguments, working directory, env, the profile's registrymodifications.xcu and the input's bytes)
@@ -49,6 +50,8 @@ def main() -> int:
         "xcu": xcu.read_text(encoding="utf-8") if xcu and xcu.is_file() else None,
         "input": source.read_bytes().hex() if source.is_file() else None,
     }), encoding="utf-8")
+    if arguments[:1] == ["list"]:
+        return extensions(behavior)
     if "--version" in arguments:
         return version(behavior)
     pdf = Path(after(arguments, "--outdir")) / (source.stem + ".pdf")
@@ -78,6 +81,67 @@ def version(behavior: str) -> int:
             time.sleep(1)
     else:
         raise ValueError(f"no behavior {behavior!r} for --version")
+    return 0
+
+
+def bundled(*registered: str) -> str:
+    """The items of a bundle, as unopkg prints them two levels under it, each with its own registered line."""
+    items = "".join(
+        f"""    URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt/item{at}
+    is registered: {state}
+    Media-Type: application/vnd.sun.star.configuration-data
+    Description:
+
+""" for at, state in enumerate(registered))
+    return "  bundled Packages: {\n" + items + "  }\n"
+
+
+def extension(identifier: str, registered: str, version: str | None = "0.8.1", items: tuple[str, ...] = ("yes", "yes")) -> str:
+    """An extension as unopkg list prints it (printf_package in LibreOffice's unopkg_misc.cxx): its identifier, then
+    one level under it its version, URL, registered state, media type and description, then its bundled items."""
+    version_line = "" if version is None else f"  Version: {version}\n"
+    return (
+        f"Identifier: {identifier}\n{version_line}"
+        f"  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/{identifier}.oxt\n"
+        f"  is registered: {registered}\n"
+        "  Media-Type: application/vnd.sun.star.package-bundle\n"
+        "  Description: an extension\n"
+        + bundled(*items) + "\n"
+    )
+
+
+H2ORESTART = "ebandal.libreoffice.H2Orestart"
+OTHER = extension("org.example.dictionary", "no", "2.1", ("no",))
+"""Listed after H2Orestart, unregistered: its lines are not H2Orestart's."""
+
+LISTINGS = {
+    "h2orestart": [extension(H2ORESTART, "yes"), OTHER],
+    "none": ["<none>\n"],
+    "other": [OTHER],
+    "unregistered": [extension(H2ORESTART, "no", items=("no", "no"))],
+    "partly": [extension(H2ORESTART, "unknown", items=("no", "yes"))],
+    "items_disagree": [extension(H2ORESTART, "yes", items=("yes", "n/a"))],
+    "no_version": [extension(H2ORESTART, "yes", version=None)],
+    "bad_version": [extension(H2ORESTART, "yes", version="0.8.1 beta")],
+}
+
+
+def extensions(behavior: str) -> int:
+    """unopkg list --shared, as the Hub asks it at start which extensions every user of LibreOffice has."""
+    if behavior in LISTINGS:
+        print("All deployed shared extensions:\n\n" + "".join(LISTINGS[behavior]))
+    elif behavior == "fail":
+        print("ERROR: unopkg failed", file=sys.stderr)
+        return 1
+    elif behavior == "hog":
+        held = bytearray(HOG_BYTES)
+        held[-1] = 1
+        print("All deployed shared extensions:\n\n" + extension(H2ORESTART, "yes"))
+    elif behavior == "hang":
+        while True:
+            time.sleep(1)
+    else:
+        raise ValueError(f"no behavior {behavior!r} for unopkg list")
     return 0
 
 

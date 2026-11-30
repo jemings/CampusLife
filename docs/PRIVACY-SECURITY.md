@@ -17,7 +17,7 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 
 | 정책 | 의미 |
 |---|---|
-| blocked | 보존·해시·형식 검증·텍스트 추출·FTS만. 로컬이든 클라우드든 모델 추론은 하지 않음 |
+| blocked | 보존·해시·형식 검증·텍스트 추출·PDF 렌디션·FTS만. 로컬이든 클라우드든 모델 추론은 하지 않음(렌디션은 모델 추론이 아님, D31) |
 | local_only | Hub 안의 로컬 provider만 사용 |
 | cloud_allowed | 설정의 provider allow-list로 전송 가능 |
 
@@ -54,6 +54,15 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 - **보내는 것:** GET 하나와 `User-Agent: CampusLife-Hub/<버전>`, `Accept`, `Accept-Encoding: identity`뿐입니다. 쿠키, 인증 헤더, Referer는 보내지 않고, URL에 사용자 정보(`user:pass@`)가 있으면 가져오지 않습니다. 페이지의 이미지·CSS·스크립트 같은 하위 리소스는 받지 않으므로 추적 픽셀이 Hub의 IP를 알리지 않습니다. 사이트는 Hub의 공인 IP와 그 시각은 봅니다.
 - **주의(일회용 링크):** GET만 해도 소비되는 링크가 있습니다. 일회용 로그인 링크, 비밀번호 재설정, 구독 해지, 초대 수락 같은 링크를 공유하면 Hub가 먼저 열어 그 링크가 쓰일 수 있습니다. 이런 링크는 공유하지 않거나 `serve --no-web-snapshots`로 끕니다(전역 설정, Capture별 스위치 없음). 끄면 링크 Capture는 URL만 남고 아무것도 가져오지 않습니다.
 - **보관과 삭제:** 받은 본문은 바이트 그대로 Blob 하나로 두고, 원본처럼 attachment·nosniff·CSP sandbox로만 내보냅니다. 페이지를 다시 가져오지 않으며, 스냅샷을 purge하면 그 추출 결과와 함께 지워지고 재처리해도 다시 가져오지 않습니다. 실패해도 재처리하면 한 번 더 가져옵니다.
+
+## 문서 렌디션 (D31)
+
+`serve --libreoffice`를 켜면 Hub가 Office·HWP 파일의 열람용 PDF를 사용자가 설치한 LibreOffice(HWP·HWPX는 그 확장 H2Orestart)로 만듭니다. 모델 추론이나 provider 호출이 아니므로 `cloud_policy`와 상관없이(`blocked` 자료도) 하고, gateway와 `audit_log`를 거치지 않습니다. job 행과 rendition Artifact가 기록입니다.
+
+- **격리:** soffice는 추출 child가 띄우므로 child의 시간·메모리 상한 안에서 돕니다. job마다 새 LibreOffice 프로필을 쓰고 끝나면 지우므로, 사용자가 쓰는 LibreOffice 프로필과 열린 창에 닿지 않습니다. 도구에는 Hub의 환경 변수(토큰 등)를 넘기지 않습니다.
+- **문서 안의 활성 내용:** 프로필에 매크로 실행 끔, 액티브 콘텐츠 끔, 신뢰하지 않는 referer 링크 차단, Writer·Calc 링크 갱신 안 함, Calc 재계산 안 함을 먼저 써 둡니다. 구형 .doc·.ppt·.xls는 VBA를 담을 수 있어 이 설정이 전제입니다.
+- **남은 위험(soffice의 네트워크):** child의 네트워크 모듈 차단(D29)은 Python child에만 걸립니다. soffice는 별도 프로그램이라 그 네트워크는 Hub가 막지 못합니다. 위 설정이 링크 갱신을 끄지만, 문서가 가리키는 원격 이미지·링크된 개체 같은 자원을 soffice가 여는 경로가 모두 닫혔다고 확인하지는 않았습니다. 열리면 문서를 만든 쪽이 그 문서를 Hub가 연 시각과 Hub의 IP를 알 수 있습니다. 실도구 시험은 soffice의 네트워크 접속을 관찰하지 않습니다. 막으려면 운영체제 방화벽에서 LibreOffice 프로그램의 바깥 연결을 막습니다(Hub가 하지 않음).
+- **도구 신뢰:** Hub는 LibreOffice·H2Orestart·Java를 내려받거나 갱신하지 않습니다. 보안 갱신은 사용자가 설치본으로 합니다. 갱신 뒤 Hub를 다시 시작하면 새 버전으로 렌디션합니다.
 
 ## 데이터 무결성
 
@@ -114,6 +123,7 @@ OpenAI API 공식 정책 안내에 따르면 API 입력과 출력은 명시적�
 | AI 환각 | source provenance, uncertainty, review |
 | 원본 우발 삭제 | ACK 후에도 보존, 휴지통, 별도 백업 |
 | 백업 드라이브 분실 | 백업은 암호화하지 않음(U1): 분리 보관, 복원 뒤 모든 장치 재승인 |
+| 렌디션할 문서의 매크로·링크·원격 자원 | job마다 새 프로필에 매크로·액티브 콘텐츠·링크 갱신을 끄는 설정, 도구 env 최소화, child 상한. soffice 자신의 네트워크는 막지 않음(남은 위험, D31) |
 | Hub가 가져오는 URL로 내부망 접근(SSRF) | 주소 관문 한 곳에서 해석한 주소를 판정하고 판정한 주소로 연결, 리다이렉트마다 재판정, 프록시 무시, 쿠키·인증 헤더 없음(D30) |
 | 민감 정보 외부 전송 | 자료별 cloud_policy, ProviderGateway 단일 검사, confirm_each_send, audit_log |
 
