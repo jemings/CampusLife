@@ -403,13 +403,20 @@ def para_shape(head: int = 0, level: int = 0) -> Record:
     return Record(PARA_SHAPE, struct.pack("<I", head << 23 | level << 25) + bytes(50))
 
 
-def docinfo(shapes: dict[int, tuple[int, int]] | None = None) -> bytes:
-    """DocInfo's records, the paragraph shapes among the ID_MAPPINGS children as Hangul writes them; shapes: paragraph shape id -> (head kind, level), the outline shapes and NUMBERED by default."""
+def document_properties(sections: int) -> Record:
+    """DOCUMENT_PROPERTIES: the section count (UINT16), then the starting numbers and the caret's place."""
+    return Record(DOCUMENT_PROPERTIES, struct.pack("<H", sections) + bytes(24))
+
+
+def docinfo(shapes: dict[int, tuple[int, int]] | None = None, sections: int = 1) -> bytes:
+    """DocInfo's records: DOCUMENT_PROPERTIES declaring sections, then the paragraph shapes among the ID_MAPPINGS
+    children as Hangul writes them; shapes: paragraph shape id -> (head kind, level), the outline shapes and NUMBERED
+    by default."""
     if shapes is None:
         shapes = {**{shape_id: (OUTLINE, level) for shape_id, level in HWP_OUTLINE_SHAPES.items()}, NUMBERED: (NUMBER, 0)}
     count = max(shapes, default=-1) + 1
     mappings = Record(ID_MAPPINGS, bytes(72), tuple(para_shape(*shapes.get(index, (0, 0))) for index in range(count)))
-    return records([Record(DOCUMENT_PROPERTIES, bytes(26)), mappings])
+    return records([document_properties(sections), mappings])
 
 
 def file_header(bits: int = COMPRESSED, *, version: tuple[int, int, int, int] = (5, 0, 3, 0), signature: bytes = SIGNATURE) -> bytes:
@@ -429,16 +436,45 @@ def h_section(*paragraphs: Record) -> bytes:
 def hwp(
     path: Path, sections, *, bits: int = COMPRESSED, shapes: dict[int, tuple[int, int]] | None = None,
     version: tuple[int, int, int, int] = (5, 0, 3, 0), streams: dict | None = None, names: dict[str, str] | None = None,
-    **damage,
+    count: int | None = None, **damage,
 ) -> Path:
     """An HWP 5 file of sections (each the bytes of its records, h_section), packed as bits say. streams adds or
-    replaces root entries as they are written; names renames the standard ones; damage goes to cfb_writer.write."""
+    replaces root entries as they are written; names renames the standard ones; damage goes to cfb_writer.write.
+    DocInfo declares count sections, by default as many as the BodyText written holds."""
     pack = deflated if bits & COMPRESSED else bytes
+    body = next((value for name, value in (streams or {}).items() if name.casefold() == "bodytext"), None)
+    if count is None:
+        count = len(body) if isinstance(body, dict) else len(sections)
     standard = {
         "FileHeader": file_header(bits, version=version),
-        "DocInfo": pack(docinfo(shapes)),
+        "DocInfo": pack(docinfo(shapes, count)),
         "BodyText": {f"Section{number}": pack(section) for number, section in enumerate(sections)},
     }
     tree = {(names or {}).get(name, name): value for name, value in standard.items()}
     tree.update(streams or {})
     return cfb_writer.write(path, tree, mini=True, **damage)
+
+
+def repeating(count: int) -> str:
+    """count syllables: a run of 3,000 that vary, repeated with one other syllable between, so a long text deflates
+    some 150 times, under zip_max_ratio, to a file the CFB writer holds."""
+    base = "".join(chr(0xAC00 + index * 37 % 11172) for index in range(3_000))
+    return "".join(base + chr(0xAC00 + run % 11172) for run in range(count // 3_001 + 1))[:count]
+
+
+def long_paragraph(path: Path, characters: int = 133_000_000) -> Path:
+    """One paragraph of characters and no control character: the review's 1.7 MB file of 133 million."""
+    text = repeating(characters).encode("utf-16-le") + PARAGRAPH_END
+    header = Record(PARA_HEADER, struct.pack("<IIH", len(text) // 2, 0, 0) + bytes(14), (Record(PARA_TEXT, text),))
+    return hwp(path, [records([header])])
+
+
+def many_shapes(path: Path, count: int = 16_000_000) -> Path:
+    """DocInfo of count outline paragraph shapes, the review's 0.7 MB file of 16 million: runs of 32 alike, the
+    level of each run another, so it deflates under zip_max_ratio."""
+    runs = []
+    for run in range(-(-count // 32)):
+        shape = record_header(PARA_SHAPE, 1, 4) + struct.pack("<I", OUTLINE << 23 | (run % 8) << 25)
+        runs.append(shape * min(32, count - run * 32))
+    info = records([document_properties(1)]) + b"".join(runs)
+    return hwp(path, [h_section(h_paragraph("본문"))], streams={"DocInfo": deflated(info)})

@@ -30,6 +30,7 @@ from hwp_files import (
     ctrl,
     deflated,
     docinfo,
+    document_properties,
     extended,
     file_header,
     h_cell,
@@ -47,6 +48,7 @@ from hwp_files import (
     hwp,
     para_text,
     record_header,
+    records,
     units,
 )
 
@@ -132,13 +134,20 @@ def test_a_shape_docinfo_does_not_hold_and_a_paragraph_header_too_short_for_one_
     assert texts(result) == [("paragraph", "모르는 모양"), ("paragraph", "짧은 머리")]
 
 
-def test_sections_are_read_in_the_order_of_their_numbers_and_other_streams_are_passed_over(tmp_path):
-    sections = {f"Section{number}": deflated(h_section(h_paragraph(f"구역 {number}"))) for number in (10, 2, 0, 1)}
+def test_the_sections_docinfo_declares_are_read_in_order_and_no_other(tmp_path):
+    sections = {f"Section{number}": deflated(h_section(h_paragraph(f"구역 {number}"))) for number in (2, 0, 1, 7)}
+    sections["Section00"] = deflated(h_section(h_paragraph("앞에 0이 붙은 이름")))
     sections["Section1x"] = deflated(h_section(h_paragraph("이름이 다른 스트림")))
 
-    result = extracted(hwp(tmp_path / "a.hwp", [], streams={"BodyText": sections, "PrvText": "미리 보기".encode("utf-16-le")}))
+    result = extracted(hwp(tmp_path / "a.hwp", [], count=3, streams={"BodyText": sections, "PrvText": "미리 보기".encode("utf-16-le")}))
 
-    assert [block["text"] for block in result.blocks] == ["구역 0", "구역 1", "구역 2", "구역 10"]
+    assert [block["text"] for block in result.blocks] == ["구역 0", "구역 1", "구역 2"]
+
+
+def test_a_section_docinfo_declares_and_the_file_lacks_is_corrupt(tmp_path):
+    path = hwp(tmp_path / "a.hwp", [DOCUMENT, DOCUMENT], count=3)
+
+    assert refusal(path, "no BodyText/Section2") is Status.CORRUPT
 
 
 def test_a_paragraph_keeps_its_tabs_line_breaks_and_spaces_and_writes_no_automatic_number(tmp_path):
@@ -354,14 +363,20 @@ def test_a_distribution_document_is_not_read_from_its_preview_text(tmp_path):
     ("make", "status", "reason"),
     [
         (lambda path: hwp(path, [DOCUMENT], version=(3, 0, 0, 0)), Status.UNSUPPORTED, "HWP 3"),
+        (lambda path: hwp(path, [DOCUMENT], version=(6, 0, 0, 0)), Status.UNSUPPORTED, "HWP 6"),
         (lambda path: hwp(path, [DOCUMENT], streams={"FileHeader": file_header(signature=b"HWP Document Fil_")}), Status.CORRUPT, "signature"),
         (lambda path: hwp(path, [DOCUMENT], streams={"FileHeader": b"HWP Document File"}), Status.CORRUPT, "too few"),
         (lambda path: hwp(path, [DOCUMENT], names={"FileHeader": "Header"}), Status.CORRUPT, "no FileHeader"),
         (lambda path: hwp(path, [DOCUMENT], names={"DocInfo": "Info"}), Status.CORRUPT, "no DocInfo"),
-        (lambda path: hwp(path, [], streams={"BodyText": {"Other": b"x"}}), Status.CORRUPT, "no BodyText section"),
-        (lambda path: hwp(path, [], names={"BodyText": "ViewText"}), Status.CORRUPT, "no BodyText section"),
+        (lambda path: hwp(path, [], count=1, streams={"BodyText": {"Other": b"x"}}), Status.CORRUPT, "no BodyText/Section0"),
+        (lambda path: hwp(path, [], count=1, names={"BodyText": "ViewText"}), Status.CORRUPT, "no BodyText/Section0"),
+        (lambda path: hwp(path, [DOCUMENT], count=0), Status.CORRUPT, "declares no section"),
+        (lambda path: hwp(path, [DOCUMENT], streams={"DocInfo": deflated(docinfo()[30:])}), Status.CORRUPT, "declares no section"),
     ],
-    ids=["hwp3", "signature", "short_header", "no_fileheader", "no_docinfo", "no_section", "only_viewtext"],
+    ids=[
+        "a_cfb_declaring_version_3", "a_cfb_declaring_version_6", "signature", "short_header", "no_fileheader", "no_docinfo",
+        "no_section", "only_viewtext", "no_section_declared", "no_document_properties",
+    ],
 )
 def test_a_fileheader_or_stream_layout_that_is_no_hwp_5_ends_the_job(tmp_path, make, status, reason):
     assert refusal(make(tmp_path / "a.hwp"), reason) is status
@@ -426,7 +441,7 @@ def test_streams_whose_names_differ_in_case_alone_are_corrupt(tmp_path):
 
 
 def test_streams_named_in_other_case_are_read(tmp_path):
-    path = hwp(tmp_path / "a.hwp", [], names={"FileHeader": "FILEHEADER", "DocInfo": "docinfo", "BodyText": "bodytext"}, streams={"bodytext": {"SECTION0": deflated(DOCUMENT)}})
+    path = hwp(tmp_path / "a.hwp", [], count=1, names={"FileHeader": "FILEHEADER", "DocInfo": "docinfo", "BodyText": "bodytext"}, streams={"bodytext": {"SECTION0": deflated(DOCUMENT)}})
 
     assert texts(extracted(path)) == [("paragraph", "본문")]
 
@@ -538,4 +553,31 @@ def test_a_paragraphs_text_is_decoded_no_further_than_reading_could_return():
 
     reader._text(payload, flow_, None, max_chars=4)
 
-    assert flow_.texts == ["가나다", "\t", "라마"]
+    assert flow_.texts == ["가나다", "\t", "라"]
+
+
+class Stub:
+    def __init__(self):
+        self.result = None
+
+
+def test_a_long_run_of_text_is_decoded_no_further_than_reading_could_return_nor_inside_a_surrogate_pair():
+    """Memory only: a paragraph of 133 million characters and no control character was decoded whole."""
+    flow_ = Recorded()
+    reader._text(para_text("가나다라마바사아자차"), flow_, Stub(), max_chars=4)
+    paired = Recorded()
+    reader._text(para_text("가나다라𝑥바사"), paired, Stub(), max_chars=4)
+
+    assert flow_.texts == ["가나다라마"]
+    assert paired.texts == ["가나다라𝑥"]
+
+
+def test_docinfo_keeps_the_outline_levels_of_the_shapes_a_paragraph_can_name_only():
+    """A paragraph names its shape in 16 bits; a DocInfo of more shapes kept a level for each (the review's 0.7 MB
+    file of 16 million). Memory only, as no paragraph names one past them."""
+    shape = record_header(PARA_SHAPE, 1, 4) + struct.pack("<I", OUTLINE << 23)
+
+    sections, levels = reader._docinfo(records([document_properties(4)]) + shape * 0x10002)
+
+    assert sections == 4
+    assert (len(levels), max(levels)) == (0x10000, 0xFFFF)

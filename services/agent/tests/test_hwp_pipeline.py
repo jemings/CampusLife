@@ -16,11 +16,14 @@ from hwp_files import (
     h_section,
     h_table,
     hwp,
+    long_paragraph,
+    many_shapes,
     record_header,
 )
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract import formats, sniff
+from campuslife_hub.extract import hwp as hwp_reader
 from campuslife_hub.extract.extractors import ALL, HWP
 from campuslife_hub.jobs import JobState, OutcomeCode
 
@@ -123,3 +126,29 @@ async def test_a_hub_that_gains_the_hwp_reader_reads_the_hwp_files_it_already_ho
     assert await after.runner.catch_up() == 1
     await after.settle()
     assert [(job.state, job.outcome_code) for job in await after.jobs("extract.hwp")] == [(JobState.SUCCEEDED, None)]
+
+
+async def test_a_paragraph_of_133_million_characters_reads_partial_within_the_readers_own_bounds(db, device, blob_store, tmp_path):
+    """The review's 1.7 MB file: decoding the paragraph whole passed mem_bytes."""
+    hub = hub_with(db, blob_store, device, tmp_path, limits=None)
+    await hub.capture(("긴 문단.hwp", long_paragraph(tmp_path / "a.hwp").read_bytes()))
+
+    await hub.settle(retries=1)
+
+    [read] = await hub.jobs("extract.hwp")
+    assert (read.state, read.outcome_code, read.attempts) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, 1)
+    [artifact] = await hub.artifacts("extraction")
+    body, _ = await hub.body(artifact)
+    assert body["warnings"] == [{"code": "limit_reached"}]
+    assert sum(len(block["text"]) for block in body["blocks"]) == hwp_reader.LIMITS.max_text_chars
+
+
+async def test_a_docinfo_of_16_million_paragraph_shapes_reads_within_the_readers_own_bounds(db, device, blob_store, tmp_path):
+    """The review's 0.7 MB file: a level kept for every shape passed mem_bytes."""
+    hub = hub_with(db, blob_store, device, tmp_path, limits=None)
+    await hub.capture(("모양.hwp", many_shapes(tmp_path / "a.hwp").read_bytes()))
+
+    await hub.settle(retries=1)
+
+    [read] = await hub.jobs("extract.hwp")
+    assert (read.state, read.outcome_code, read.attempts) == (JobState.SUCCEEDED, None, 1)
