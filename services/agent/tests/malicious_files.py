@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import io
 import stat
+import struct
 import warnings
 import zipfile
+import zlib
 from pathlib import Path
 
 import cfb_writer
@@ -138,6 +140,43 @@ def nul_in_name(path: Path) -> Path:
     _zip(path, [("notes.txt#../../x", b"notes")])
     path.write_bytes(path.read_bytes().replace(b"notes.txt#", b"notes.txt\x00"))
     return path
+
+
+def named(path: Path, names: list[str | bytes]) -> Path:
+    """An archive of one small member per name: a str as zipfile writes it (UTF-8 flagged when not ASCII), bytes as
+    they are, with no UTF-8 flag, as a Korean Windows archiver writes CP949."""
+    placeholders = [f"{index:04d}".encode().ljust(len(name), b"~") if isinstance(name, bytes) else None for index, name in enumerate(names)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _zip(path, [(placeholder.decode() if placeholder else name, b"x") for placeholder, name in zip(placeholders, names)])
+    data = path.read_bytes()
+    for placeholder, name in zip(placeholders, names):
+        if placeholder:
+            data = data.replace(placeholder, name)
+    path.write_bytes(data)
+    return path
+
+
+def raw_zip(path: Path, entries: list[tuple[bytes, int, bytes]]) -> Path:
+    """An archive of one stored member b"x" per (name bytes, flag bits, extra field), written byte for byte, so a
+    name is what the archiver wrote and not what zipfile would write for it."""
+    out, central = bytearray(), bytearray()
+    crc = zlib.crc32(b"x")
+    for name, flag, extra in entries:
+        offset = len(out)
+        out += struct.pack("<4s5H3L2H", b"PK\x03\x04", 20, flag, 0, 0, 0, crc, 1, 1, len(name), len(extra)) + name + extra + b"x"
+        central += struct.pack("<4s6H3L5H2L", b"PK\x01\x02", 20, 20, flag, 0, 0, 0, crc, 1, 1, len(name), len(extra), 0, 0, 0, 0, offset)
+        central += name + extra
+    start = len(out)
+    out += central + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(entries), len(entries), len(central), start, 0)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def unicode_path(raw: bytes, name: str) -> bytes:
+    """The Info-ZIP Unicode Path extra field (0x7075): the name in UTF-8 for the header's raw name bytes."""
+    data = struct.pack("<BL", 1, zlib.crc32(raw)) + name.encode()
+    return struct.pack("<HH", 0x7075, len(data)) + data
 
 
 def encrypted_ooxml(path: Path) -> Path:

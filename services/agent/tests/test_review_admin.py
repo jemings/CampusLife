@@ -417,6 +417,8 @@ SHA = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
     ({"v": 1, "kind": "image_region", "blob": SHA, "box": [0, 0, 1, 1]}, "part of the image"),
     ({"v": 1, "kind": "web_snapshot", "blob": SHA, "url": "https://example.invalid/notice", "anchor": "apply"}, "https://example.invalid/notice#apply"),
     ({"v": 1, "kind": "document", "blob": SHA}, "the whole file"),
+    ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["실습/lab1.zip", "src/main.py"]}, "실습/lab1.zip › src/main.py"),
+    ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["README.md"]}, "README.md"),
     ({"v": 2, "kind": "annotation", "blob": SHA}, "a place of kind annotation this Hub cannot show"),
 ])
 def test_a_locator_reads_as_a_place_in_the_original(locator, text):

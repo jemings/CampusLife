@@ -259,7 +259,8 @@ class Files:
         """Where the Source stands: the latest identify job of its Blob and, once identified, the latest job of
         each reader refine picks, with what refine found that no job holds (the PR2 decision on identify's input).
         A Blob last identified under other rules (another identify pipeline) is shown as that reading left it, with
-        RULES_CHANGED: nothing replans it until the user reprocesses (decision 5). So is a reader with no job under
+        RULES_CHANGED alone, which one reprocess answers with every other fact: nothing replans it until the user
+        reprocesses (decision 5). So is a reader with no job under
         its current pipeline (an extractor added or upgraded since), with can_read; RULES_CHANGED, which a reprocess
         also answers, stands for those."""
         sha256 = source.sha256
@@ -276,15 +277,15 @@ class Files:
         if found is None:
             return FileStatus(None, (), (identified,) if identified else ())
         refined = self._refine(source, found)
+        keys = [_reading_key(job_type, params) for job_type, params in refined.jobs]
         facts = []
         if found.pipeline_version != self.identify_pipeline.version:
             facts.append(RULES_CHANGED)
-        if refined.mismatch:
-            facts.append(f"its name or declared type says another kind of file than its bytes, which are {found.media_type}")
-        if not refined.jobs:
-            facts.append(f"no extractor reads {refined.detected_mime}")
-        keys = [_reading_key(job_type, params) for job_type, params in refined.jobs]
-        if RULES_CHANGED not in facts:
+        else:
+            if refined.mismatch:
+                facts.append(f"its name or declared type says another kind of file than its bytes, which are {found.media_type}")
+            if not refined.jobs:
+                facts.append(f"no extractor reads {refined.detected_mime}")
             facts.extend(can_read(job_type) for job_type, key in keys if (job_type, key) not in current)
         wanted = [latest.get(key) for key in keys]
         return FileStatus(refined.detected_mime, tuple(facts), tuple(job for job in (identified, *wanted) if job is not None))

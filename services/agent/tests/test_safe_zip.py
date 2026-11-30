@@ -1,4 +1,5 @@
 import io
+import unicodedata
 import zipfile
 
 import pytest
@@ -156,3 +157,121 @@ def test_an_archive_inside_an_archive_has_its_total_checked_when_opened(tmp_path
     assert len(inner.getvalue()) < 1000
     assert refused.value.status is Status.UNSAFE_INPUT
     assert "together" in str(refused.value)
+
+
+REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
+WEEK_1 = "강의/1주차.txt"
+GA_IN_CP437 = "notes/" + "가".encode("cp949").decode("cp437") + ".txt"
+"""A name written flagged UTF-8 whose characters, in CP437, are the CP949 bytes of 가: the flag is what it is read by."""
+
+
+def nfd(text):
+    return unicodedata.normalize("NFD", text)
+
+
+@pytest.mark.parametrize(
+    ("written", "display"),
+    [
+        (WEEK_1.encode("cp949"), WEEK_1),
+        (WEEK_1, WEEK_1),
+        (GA_IN_CP437, GA_IN_CP437),
+        (nfd(WEEK_1), WEEK_1),
+        ("notes/a\x01b\x7fc\x85.txt", f"notes/a{REPLACEMENT}b{REPLACEMENT}c{REPLACEMENT}.txt"),
+        (b"notes/\x80\x80.txt", "notes/" + b"\x80\x80".decode("cp437") + ".txt"),
+    ],
+    ids=["cp949 without the utf-8 flag", "utf-8 flagged", "utf-8 flagged whose cp437 bytes are cp949", "nfd", "control characters", "neither utf-8 nor cp949"],
+)
+def test_a_member_is_shown_by_its_decoded_nfc_name_without_control_characters_and_read_by_its_zip_name(tmp_path, written, display):
+    with open_zip(make.named(tmp_path / "x.zip", [written]), LIMITS) as archive:
+        [member] = archive.members
+        assert member.display == display
+        assert archive.read(member.name) == b"x"
+
+
+@pytest.mark.parametrize("names_only", [False, True], ids=["opened", "opened for its names"])
+@pytest.mark.parametrize(
+    "names",
+    [
+        [WEEK_1, nfd(WEEK_1)],
+        [WEEK_1, WEEK_1.encode("cp949")],
+        ["notes/a\x01.txt", "notes/a\x02.txt"],
+        ["notes/a\x01.txt", f"notes/a{REPLACEMENT}.txt"],
+    ],
+    ids=["nfc and nfd", "utf-8 flagged and cp949", "two control characters", "a control character and the replacement"],
+)
+def test_two_members_shown_by_one_name_are_refused_as_a_name_listed_twice(tmp_path, names, names_only):
+    with pytest.raises(Refused) as refused, open_zip(make.named(tmp_path / "x.zip", names), LIMITS, names_only=names_only):
+        pass
+
+    assert refused.value.status is Status.UNSAFE_INPUT
+    assert "listed twice" in refused.value.reason
+
+
+@pytest.mark.parametrize(("limit", "read"), [(0, b""), (3, b"1\xec\xa3"), (1000, "1주차 노트".encode())])
+def test_a_member_reads_up_to_the_limit_it_is_read_with(tmp_path, limit, read):
+    with open_zip(make.plain_zip(tmp_path / "a.zip"), LIMITS) as archive:
+        assert archive.read("notes/week1.txt", limit) == read
+
+
+@pytest.mark.parametrize(
+    ("limits", "case"), [(Limits(zip_max_member_bytes=5), make.plain_zip), (LIMITS, make.bomb)], ids=["member size", "bomb"],
+)
+def test_a_member_read_up_to_a_limit_still_has_its_size_and_ratio_checked(tmp_path, limits, case):
+    with open_zip(case(tmp_path / "x.zip"), limits, names_only=True) as archive, pytest.raises(Refused) as refused:
+        archive.read(archive.members[-1].name, 1)
+
+    assert refused.value.status is Status.UNSAFE_INPUT
+
+
+MULLER = "Müller.txt"
+UTF8 = 0x800
+
+
+@pytest.mark.parametrize(
+    ("entry", "display"),
+    [
+        ((MULLER.encode("cp437"), 0, make.unicode_path(MULLER.encode("cp437"), MULLER)), MULLER),
+        ((WEEK_1.encode("cp949"), 0, make.unicode_path(WEEK_1.encode("cp949"), WEEK_1)), WEEK_1),
+        ((WEEK_1.encode("cp949"), 0, make.unicode_path(b"other bytes", "다른 이름.txt")), WEEK_1),
+        ((WEEK_1.encode(), 0, b""), WEEK_1),
+        ((nfd(WEEK_1).encode(), 0, b""), WEEK_1),
+        ((WEEK_1.encode("cp949"), 0, b""), WEEK_1),
+        ((b"caf\xc3\xa9.txt", 0, b""), "café.txt"),
+        ((MULLER.encode("cp437"), 0, b""), "M걄ler.txt"),
+        ((b"notes\\a.txt", 0, b""), "notes/a.txt"),
+        (("notes\\가.txt".encode(), UTF8, b""), "notes/가.txt"),
+    ],
+    ids=[
+        "unicode path, latin", "unicode path, korean", "unicode path for other bytes", "utf-8 without the flag", "nfd utf-8 without the flag", "cp949",
+        "utf-8 before cp949", "cp437 bytes that are cp949", "a backslash", "a backslash in a flagged name",
+    ],
+)
+def test_a_name_is_read_from_its_unicode_path_or_else_its_bytes_as_utf_8_then_cp949_then_cp437(tmp_path, entry, display):
+    with open_zip(make.raw_zip(tmp_path / "x.zip", [entry]), LIMITS) as archive:
+        [member] = archive.members
+        assert member.display == display
+        assert archive.read(member.name) == b"x"
+
+
+@pytest.mark.parametrize("separator", ["\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\N{RIGHT-TO-LEFT OVERRIDE}", "\N{LEFT-TO-RIGHT EMBEDDING}", "\N{LEFT-TO-RIGHT ISOLATE}", "\N{POP DIRECTIONAL ISOLATE}"])
+def test_a_line_or_paragraph_separator_or_a_bidirectional_format_character_is_replaced_as_a_control_character(tmp_path, separator):
+    with open_zip(make.named(tmp_path / "x.zip", [f"notes/a{separator}b.txt"]), LIMITS) as archive:
+        assert [member.display for member in archive.members] == [f"notes/a{REPLACEMENT}b.txt"]
+
+
+@pytest.mark.parametrize("names_only", [False, True], ids=["opened", "opened for its names"])
+@pytest.mark.parametrize(
+    "entries",
+    [[(b"notes\\a.txt", 0, b""), (b"notes/a.txt", 0, b"")], [(b"", 0, b"")], [(b"\x00notes.txt", 0, b"")]],
+    ids=["a backslash and a slash", "an empty name", "a name that starts with a nul"],
+)
+def test_a_member_shown_by_no_name_or_by_another_members_name_is_refused(tmp_path, entries, names_only):
+    with pytest.raises(Refused) as refused, open_zip(make.raw_zip(tmp_path / "x.zip", entries), LIMITS, names_only=names_only):
+        pass
+
+    assert refused.value.status is Status.UNSAFE_INPUT
+
+
+def test_a_negative_limit_is_a_programming_error(tmp_path):
+    with open_zip(make.plain_zip(tmp_path / "a.zip"), LIMITS) as archive, pytest.raises(ValueError):
+        archive.read("notes/week1.txt", -1)

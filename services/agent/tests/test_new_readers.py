@@ -308,3 +308,45 @@ async def test_bytes_also_held_in_a_role_the_planner_skips_are_planned_for_their
     after = hub_with(db, blob_store, device, tmp_path, TEXT, ECHO, base=())
 
     assert await after.runner.catch_up() == 1
+
+
+ISO_M4A = b"\0\0\0\x18ftypisom" + bytes(8)
+"""The head of an .m4a an encoder wrote with the generic brand isom, not M4A."""
+
+
+async def test_a_reader_of_audio_mp4_the_hub_gains_reads_the_m4a_files_it_already_holds_whatever_their_brand(db, device, blob_store, tmp_path):
+    """#13 PR2: identify 3 calls every ISO base media file application/mp4 and the name narrows it, so a lecture
+    recording branded isom is audio/mp4 with no mismatch, and catch-up still plans the reader a later Hub gains."""
+    before = hub_with(db, blob_store, device, tmp_path, TEXT, base=())
+    await before.runner.catch_up()
+    capture = await before.capture(("강의.m4a", ISO_M4A))
+    await before.settle()
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, fake("echo", {formats.M4A: {}}), base=())
+
+    assert await after.runner.catch_up() == 1
+    await after.settle()
+
+    assert [job.state for job in await after.jobs("extract.fake_echo")] == [JobState.SUCCEEDED]
+    found = await status(after, capture["attachments"][0])
+    assert (found.detected_mime, found.facts) == (formats.M4A, ())
+
+
+def test_a_reader_of_the_iso_media_family_itself_has_that_reading_in_the_table(db, device, blob_store, tmp_path):
+    """A file with no extension stays application/mp4, the family itself: the table lists it, so the reading is one
+    catch-up records and a reader whose params for it change waits for a reprocess (D26 decision 5)."""
+    hub = hub_with(db, blob_store, device, tmp_path, fake("echo", {formats.ISO_MEDIA: {}, "video/x-unlisted": {}}), base=())
+
+    assert hub.files.readings() == {"extract.fake_echo": [formats.ISO_MEDIA]}
+
+
+@pytest.mark.parametrize(("name", "data"), [("노트.pdf", NOTES), ("main.py", b"print(1)\n")], ids=["a mismatch", "no reader"])
+async def test_a_file_identified_under_other_identify_rules_shows_that_alone(db, device, blob_store, tmp_path, name, data):
+    """One reprocess answers each of the other facts too (D26, the state after the rules changed)."""
+    before = hub_with(db, blob_store, device, tmp_path, TEXT, base=())
+    await before.runner.catch_up()
+    capture = await before.capture((name, data))
+    await before.settle()
+    assert (await status(before, capture["attachments"][0])).facts != ()
+    after = hub_with(db, blob_store, device, tmp_path, TEXT, base=(), limits=replace(TEST_LIMITS, timeout_s=29.0))
+
+    assert (await status(after, capture["attachments"][0])).facts == (RULES_CHANGED,)

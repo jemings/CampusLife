@@ -5,16 +5,28 @@ archive, it is no link, it is not encrypted, and its declared size and compressi
 table, as do the member count and their total size. Opened for its names only (identify), the total is not checked
 and a member's size and ratio wait until it is read. Reading a member is zipfile's: it stops at the size the member
 declares, so a header that lies about it cannot make a reader inflate more, and bytes that then fail the member's CRC
-end the job as corrupt. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive
-inside an archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile
-(tests/test_extract_boundary.py).
+end the job as corrupt; read with a limit, it stops there too, and a member read short of its end has no CRC
+checked. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive inside an
+archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile (tests/test_extract_boundary.py).
+
+A member's name is decoded here and nowhere else (#13 decision 6). zipfile reads a name with the UTF-8 flag as UTF-8,
+one with a valid Info-ZIP Unicode Path field (0x7075) by that field, and any other as CP437, which neither the UTF-8
+that macOS and some Info-ZIP builds write without the flag nor the CP949 a Korean Windows archiver writes is. Such a
+name's bytes are decoded again, strictly, as UTF-8, then CP949, and are left as CP437 when neither decodes.
+Member.display is that name with every backslash a slash, whatever the platform, in NFC, and with each character a
+line of text cannot show replaced by U+FFFD (DISPLAY_REPLACED): the path an archive_member Locator names (D33). A
+member shown by no name, or by another member's, is refused, so a Locator never points at none or at two.
 """
 
 from __future__ import annotations
 
 import io
+import re
 import stat
+import struct
+import unicodedata
 import zipfile
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,12 +37,54 @@ from .limits import Limits
 from .protocol import Refused, Status
 
 ENCRYPTED_FLAG = 0x1
+UTF8_FLAG = 0x800
+UNICODE_PATH = 0x7075
+DISPLAY_REPLACED = re.compile(
+    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}-\N{RIGHT-TO-LEFT OVERRIDE}\N{LEFT-TO-RIGHT ISOLATE}-\N{POP DIRECTIONAL ISOLATE}]"
+)
+"""Control characters, line and paragraph separators and bidirectional format characters: what the contract's one_line
+text (device/pair_request.json) leaves out, so a member is one line of an archive_listing and cannot reorder it."""
+REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
 
 
 @dataclass(frozen=True)
 class Member:
     name: str
+    """The name zipfile reads, by which the member is read."""
     size: int
+    display: str
+
+
+def _has_unicode_path(info: zipfile.ZipInfo, raw: bytes) -> bool:
+    """Whether zipfile took the name from a Unicode Path field, as ZipInfo._decodeExtra does: version 1, the CRC of
+    the header's name bytes, and a name."""
+    extra = info.extra
+    while len(extra) >= 4:
+        kind, size = struct.unpack("<HH", extra[:4])
+        data = extra[4:4 + size]
+        if kind == UNICODE_PATH and len(data) > 5 and struct.unpack("<BL", data[:5]) == (1, zlib.crc32(raw)):
+            return True
+        extra = extra[4 + size:]
+    return False
+
+
+def _decoded(info: zipfile.ZipInfo) -> str:
+    if info.flag_bits & UTF8_FLAG:
+        return info.filename
+    raw = info.orig_filename.encode("cp437")
+    if _has_unicode_path(info, raw):
+        return info.filename
+    for encoding in ("utf-8", "cp949"):
+        try:
+            return raw.partition(b"\0")[0].decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return info.filename
+
+
+def _display(info: zipfile.ZipInfo) -> str:
+    name = unicodedata.normalize("NFC", _decoded(info).replace("\\", "/"))
+    return DISPLAY_REPLACED.sub(REPLACEMENT, name)
 
 
 def _unsafe(reason: str) -> Refused:
@@ -61,15 +115,18 @@ def _check_bytes(info: zipfile.ZipInfo, limits: Limits) -> None:
 def _check(infos: list[zipfile.ZipInfo], limits: Limits, *, names_only: bool) -> None:
     if len(infos) > limits.zip_max_members:
         raise _unsafe(f"{len(infos)} members, more than {limits.zip_max_members}")
-    names: set[str] = set()
+    shown: set[str] = set()
     total = 0
     for info in infos:
         name = info.filename
         if _path_escapes(name):
             raise _unsafe(f"member {name!r} reaches outside the archive")
-        if name in names:
-            raise _unsafe(f"member {name!r} is listed twice")
-        names.add(name)
+        display = _display(info)
+        if not display:
+            raise _unsafe("a member has no name")
+        if display in shown:
+            raise _unsafe(f"member {display!r} is listed twice")
+        shown.add(display)
         if _is_link(info):
             raise _unsafe(f"member {name!r} is a link")
         if info.flag_bits & ENCRYPTED_FLAG:
@@ -88,14 +145,17 @@ class SafeZip:
         self._archive = archive
         self._limits = limits
         self.depth = depth
-        self.members = tuple(Member(info.filename, info.file_size) for info in archive.infolist())
+        self.members = tuple(Member(info.filename, info.file_size, _display(info)) for info in archive.infolist())
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str, limit: int | None = None) -> bytes:
+        """The member's bytes, at most limit of them when one is given; its size and ratio are checked either way."""
+        if limit is not None and limit < 0:
+            raise ValueError(f"a member is read up to a limit of no fewer than 0 bytes, not {limit}")
         info = self._archive.getinfo(name)
         _check_bytes(info, self._limits)
         try:
             with self._archive.open(info) as member:
-                return member.read()
+                return member.read(-1 if limit is None else limit)
         except (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError) as error:
             raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {error}") from None
 

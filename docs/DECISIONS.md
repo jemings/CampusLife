@@ -950,6 +950,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **추출기별 상한(#6 PR2, 세 추출기 이슈 공통 결정, 2026-11-28):** descriptor가 상한 표를 가집니다(`Extractor.limits`, 없으면 추출기는 `DEFAULT_LIMITS`, 변환기는 `RENDITION_LIMITS`). identify는 `IDENTIFY_LIMITS`로 돕니다. pipeline 해시와 handler timeout도 그 reader의 표에서 나옵니다. 그래서 한 형식의 상한을 바꾸면 그 형식의 pipeline만 은퇴하고, 프레임워크는 형식을 모릅니다. 형식에만 있는 상한(쪽 수 등)은 그 모듈이 `Limits`의 subclass로 둡니다. 표는 타입 이름(`campuslife_hub.extract.` 아래의 `module:qualname`)과 함께 child에 가고, child는 그 타입으로 되살립니다. 해시는 타입을 빼고 값만 보므로, 평범한 `Limits`의 해시는 전과 같습니다. 버린 안은 전역 `Limits`에 형식별 필드를 더하는 것입니다(#6 본문).
   - 이 변경으로 판별 결과가 바뀌는 입력이 있지만 `sniff.VERSION`은 올리지 않았습니다. 전에 판별에 실패하던 입력만 바뀐 것은 아닙니다. `mimetype` 멤버를 공백·줄바꿈으로 256바이트 넘게 채운 HWPX는 전에 HWPX였고 이제 ZIP입니다. 그런 파일은 사람이 일부러 만들지 않으면 생기지 않고 첫 배포 전이라 다시 판별할 Blob이 없으므로 버전을 그대로 둡니다.
     - #7 PR2도 같은 근거로 `sniff.VERSION`을 2로 두었습니다. CFB 루트 항목을 대소문자 없이 비교하게 되어 `FILEHEADER`처럼 정규형이 아닌 대소문자로 쓴 HWP가 CFB에서 HWP로 바뀝니다. 한컴·Office는 그렇게 쓰지 않습니다. 올렸다면 업그레이드 뒤 catch-up이 이미 가진 HWP를 계획하지 않았을 것입니다(D32).
+    - #13 PR2는 `sniff.VERSION`을 3으로 올렸습니다. 판별 결과가 손으로 만든 파일이 아니라 흔한 파일에서 바뀌기 때문입니다. 모든 MP4·M4A·MOV가 brand와 상관없이 `application/mp4`가 되고, ADTS AAC는 `audio/mpeg`에서 `audio/aac`가 되며, 표시 이름이 겹치는 ZIP은 ZIP에서 `unsafe_input`이 됩니다. 2로 두면 이미 판별된 Blob이 옛 계열(`video/mp4` 등)로 남습니다. 그러면 새 표에서 `.mp4` 이름조차 mismatch가 되고, 다시 판별할 길은 재처리뿐입니다. 대가로 identify 2로 판별된 파일은 새 reader를 catch-up으로 얻지 못하고 재처리를 기다립니다(D26 결정 5). 첫 배포 전이라 그런 Hub는 없습니다. #7이 identify 2를 고정해 두었던 HWP catch-up 시험은 지금 identify 규칙으로 판별된 파일을 보도록 바꿨습니다. 다른 identify 규칙으로 판별된 파일이 재처리를 기다리는 것은 `test_new_readers.py`가 따로 지킵니다. identify 3 아래 catch-up은 isom brand `.m4a`가 나중에 생긴 `audio/mp4` reader를 얻는 시험이 지킵니다.
 - **상한 표·판별기가 바뀐 뒤의 상태:** 지금 identify pipeline으로 판별된 것이 없으면, 로컬 UI는 마지막으로 성공한 판별(`blob_media`)로 그때의 job과 실패 사유를 보여 주고 "처리 규칙이 바뀌었으니 다시 처리하면 새 규칙으로 읽는다"는 사실을 더합니다. 자동으로 다시 계획하지는 않습니다(결정 5). 판별은 그대로이고 읽는 쪽만 바뀐 경우(새 추출기나 새 버전이 생겨, `refine`이 고른 추출기에 지금 pipeline의 job이 하나도 없음)에도 그 추출기마다 "이 Hub는 이제 이 추출기로 읽을 수 있으니 다시 처리하면 읽는다"는 사실을 더하고, 역시 자동으로 계획하지 않습니다 *(#6 PR2로 바뀜: 새로 생긴 읽기, 곧 지난 읽기 표에 없던 `(추출기, 형식)`은 Hub가 시작할 때 계획함. 아래 "새 reader 자동 계획". 이 사실은 버전·상한·params만 바뀐 추출기와, 형식 표가 기존 형식에 확장자를 새로 매핑해 refine이 고른 형식이 바뀐 파일에 남음)*. 처리 규칙이 바뀌었다는 사실이 있으면 그것 하나만 보입니다. 재처리 한 번이 둘 다 풀기 때문입니다.
 - **재처리는 nonce입니다(결정 5).** `campuslife-hub reprocess --capture <id> | --all`과 로컬 UI 버튼이 `capture.ingest`를 params `reprocess: <nonce>`로 다시 넣습니다(#8의 nonce 관례).
   - planner는 같은 nonce를 identify·extract·render job params에 넣습니다. job_key가 새로 생기므로 다시 돌고, 한 번의 재처리 안에서는 key가 같으므로 여러 Capture가 가진 같은 파일은 한 번만 읽습니다.
@@ -1460,8 +1461,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이 정의는 `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`와 다릅니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 줄을 끊지만, 이 정의는 끊지 않습니다.
   - 근거(#13 PR1 리뷰): `ast`의 lineno와 Kotlin `lines()`가 이 정의와 같습니다. form feed나 U+2028이 든 소스를 splitlines로 세면 줄 번호가 편집기와 어긋나 밀립니다. 버린 안: splitlines 의미.
 - **새 kind `archive_member{blob, member:[경로…]}`:** `blob`은 압축 파일이고 `member`는 그 안의 멤버 경로입니다. 폴더는 `/`로 나눕니다. 압축 파일 안의 압축 파일에 든 멤버는 바깥 경로 뒤에 안쪽 경로를 잇습니다. 멤버 안의 위치는 이 kind에 아직 없고, 나중에 멤버를 더해 넓힙니다(additive).
-  - **이름 규칙(#13 PR1 리뷰):** 경로는 Hub가 디코드한 이름을 NFC로 바꾸고(D20 U2), 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것입니다. 스키마가 제어 문자를 거부합니다(invalid `archive_member_with_nul`·`archive_member_with_line_feed`).
+  - **이름 규칙(#13 PR1 리뷰):** 경로는 Hub가 디코드한 이름을 NFC로 바꾸고(D20 U2), 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것입니다. 스키마가 제어 문자를 거부합니다(invalid `archive_member_with_nul`·`archive_member_with_line_feed`). *(#13 PR2 리뷰로 넓힘: Hub는 줄·문단 구분자(U+2028·U+2029)와 양방향 서식 문자(U+202A–U+202E, U+2066–U+2069)도 U+FFFD로 바꿉니다. `device/pair_request.json`의 `$defs/one_line`이 막는 범위와 같습니다. `\`는 플랫폼과 상관없이 `/`로 바꿉니다. 스키마는 제어 문자만 거부하는 채로 둡니다)*
   - 이 규칙을 거친 경로가 두 멤버에서 같아지면, 원래 이름이 겹칠 때와 같은 outcome인 `unsafe_input`입니다. 지금 `safe_zip`은 같은 이름이 두 번 나오면 `unsafe_input`(`member … is listed twice`, `extract/safe_zip.py`의 `_check`)을 냅니다.
+  - **구현(#13 PR2):** `safe_zip`이 이 규칙의 유일한 구현입니다.
+    - 다시 디코드하는 것은 이름이 헤더 바이트에서 왔을 때뿐입니다. UTF-8 플래그(0x800)가 있는 이름과, zipfile이 Info-ZIP Unicode Path 필드(0x7075, 버전 1, 헤더 이름 바이트의 CRC가 맞음)로 읽은 이름은 그대로 씁니다.
+    - 그 밖의 이름은 원 바이트(`orig_filename`을 CP437로 되돌린 것, 첫 NUL 앞까지)를 UTF-8 → CP949 순서로 엄격히 디코드합니다. 둘 다 실패하면 zipfile이 CP437로 읽은 이름입니다. UTF-8을 먼저 하는 근거는 #13 본문 "PR2(#102) 구현 보고에서 정한 것"에 있습니다. 둘 다로 디코드되는 바이트는 UTF-8로 읽습니다(시험이 고정).
+    - 그 결과의 `\`를 `/`로, NFC로 바꾸고, 위 범위의 문자를 U+FFFD로 바꾼 것이 `Member.display`입니다. `Member.name`은 멤버를 읽는 zipfile 키로 남습니다.
+    - 빈 `display`(빈 이름, NUL로 시작하는 이름)와 겹치는 `display`는 `unsafe_input`입니다. 원래 이름의 중복도 같은 검사에 걸리고, identify(names_only)에서도 같습니다.
+    - 플래그가 있는 이름은 다시 디코드하지 않습니다. 그 문자가 CP437로 CP949 바이트가 되더라도(`░í` → `가`) 플래그대로 읽습니다.
     - 근거: Locator 하나가 멤버 둘을 가리키면 안 되고, `archive_listing`은 한 줄에 멤버 하나입니다. #7의 대소문자 겹침 → `corrupt`와 같은 축입니다.
     - 버린 안: 겹치는 이름을 `document`로 인용하기. 출처가 모호해집니다.
   - `member`에는 `safe_zip`을 통과한 경로만 들어갑니다. `..` 부분, `/`·`\`로 시작하는 절대 경로, 드라이브 문자(`C:`)는 `safe_zip`이 `unsafe_input`으로 거부합니다.
@@ -1495,7 +1502,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/locator/locator.json`(`media_time` 앵커, `line_range`, `archive_member`), `schemas/artifact/body.json`(블록 type, `media_info_payload`, `media_info_track`), `schemas/artifact/extraction.json`(warning code)에 있습니다. 블록 규칙은 `HARNESS.md`의 "Artifact 본문"에 있습니다.
 - 규칙 `block_id`의 vocabulary 설명에 빠졌던 `extractor.params`를 넣었습니다(#5 PR #52 뒤로 낡음).
 - `footnote` 설명에 #7이 정한 배치(캡션·수식 포함, 시작한 순서)를 맞췄습니다(D32).
-- 추출기(`safe_zip` 멤버 읽기, 형식 표, code·notebook·subtitles·archive·media)는 #13의 다음 PR이 더합니다. 실제 자료 확인은 [사내] #60입니다.
+- `safe_zip`의 이름 규칙과 `read(name, limit)`, 형식 표(`application/mp4`·`audio/aac`·`.smi`), `sniff.VERSION` 3은 #13 PR2가 더했습니다. 추출기(code·notebook·subtitles·archive·media)는 #13의 다음 PR이 더합니다. 실제 자료 확인은 [사내] #60입니다.
 
 ---
 

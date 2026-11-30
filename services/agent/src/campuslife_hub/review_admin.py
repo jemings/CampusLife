@@ -192,6 +192,8 @@ def locator_text(locator: dict) -> str:
             return "part of the image"
         case "web_snapshot":
             return locator["url"] + (f"#{locator['anchor']}" if "anchor" in locator else "")
+        case "archive_member":
+            return " › ".join(locator["member"])
         case "document":
             return "the whole file"
         case kind:
