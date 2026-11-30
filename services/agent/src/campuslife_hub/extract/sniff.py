@@ -11,8 +11,11 @@ nothing, compared whatever their case as the compound file format compares names
 corrupt. Bytes with no signature are text when a sample of them decodes,
 and application/octet-stream otherwise. UTF-16 is known only by its BOM: without one it is not guessed and reads as
 application/octet-stream. The version goes into the identify pipeline: a change to what this reports is a new
-version (2: the root entries of a compound file, and the PDF header within 1024 bytes; 3: those entries whatever their
-case).
+version (2: the root entries of a compound file, and the PDF header within 1024 bytes). Comparing those entries whatever
+their case (#7) is no new version: it changes only a file whose root entries are written in other than their usual
+case, which Hangul and Office do not write, and a new version would keep catch-up from planning a newly added reader
+for the files the old one identified (D26), every HWP among them. #6 PR2 kept the version for a change to what
+identify reports that likewise only a hand-made file shows.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from .limits import Limits
 from .protocol import Refused, Status
 from .safe_zip import open_zip
 
-VERSION = "3"
+VERSION = "2"
 
 HEAD_BYTES = 4096
 TEXT_SAMPLE_BYTES = 64 * 1024
