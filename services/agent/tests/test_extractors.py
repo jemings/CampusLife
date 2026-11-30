@@ -81,10 +81,11 @@ def test_an_extractor_and_a_converter_start_from_their_own_default_limits():
     assert fake("pdf", {"text/csv": {}}, kind="render").limits is RENDITION_LIMITS
 
 
-def test_identify_reads_by_the_second_version_of_its_rules():
-    """Version 2: a compound file by its root entries, a PDF header within 1024 bytes."""
-    assert sniff.VERSION == "2"
-    assert default_registry().pipeline("identify").version == f"identify-2+L{IDENTIFY_LIMITS.hash8()}"
+def test_identify_reads_by_the_third_version_of_its_rules():
+    """Version 2: a compound file by its root entries, a PDF header within 1024 bytes. Version 3: those entries
+    whatever their case, as the compound file format compares names."""
+    assert sniff.VERSION == "3"
+    assert default_registry().pipeline("identify").version == f"identify-3+L{IDENTIFY_LIMITS.hash8()}"
 
 
 def test_the_default_table_keeps_the_hash_it_had_before_tables_had_types():

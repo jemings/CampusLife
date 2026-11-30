@@ -1,15 +1,26 @@
-"""Synthetic HWPX documents, written when a test runs (S16, #7 decision 7): nothing binary is committed.
+"""Synthetic HWPX and HWP 5 documents, written when a test runs (S16, #7 decision 7): nothing binary is committed.
 
 An HWPX file is a ZIP holding a mimetype member, META-INF/container.xml and manifest.xml, Contents/content.hpf (the
 package: a manifest of parts and the spine, their reading order), Contents/header.xml (the paragraph shapes, among
 them each outline level) and one Contents/sectionN.xml per section, laid out as Hangul writes them. The functions below
 write the markup of a section's pieces; hwpx() writes the package around the sections a test gives.
+
+An HWP 5 file is a compound file (cfb_writer, small streams in its mini stream as Hangul writes them) holding FileHeader (signature, version, property bits), DocInfo (among
+its records the paragraph shapes, by their order) and BodyText/SectionN, each a sequence of records: a 32-bit header
+of tag, level and size, then the payload. A record's children follow it one level deeper; a list's paragraphs (a
+cell's, a note's, a text box's) follow its list header at the list header's own level. Streams are raw deflate when
+FileHeader says so. The h_ functions below build a section's records as trees of Record; hwp() writes the file.
 """
 
 from __future__ import annotations
 
+import struct
 import zipfile
+import zlib
+from dataclasses import dataclass
 from pathlib import Path
+
+import cfb_writer
 from xml.sax.saxutils import escape, quoteattr
 
 HANCOM = "http://www.hancom.co.kr/hwpml/2011/"
@@ -239,3 +250,195 @@ def captioned_table(rows, *paragraphs: str) -> str:
 
 def captioned_picture(*paragraphs: str) -> str:
     return picture().replace("</hp:pic>", f"{caption(*paragraphs)}</hp:pic>")
+
+
+# HWP 5
+
+TAG = 0x010
+DOCUMENT_PROPERTIES, ID_MAPPINGS = TAG, TAG + 1
+PARA_SHAPE = TAG + 9
+PARA_HEADER, PARA_TEXT, PARA_CHAR_SHAPE, PARA_LINE_SEG = TAG + 50, TAG + 51, TAG + 52, TAG + 53
+CTRL_HEADER, LIST_HEADER = TAG + 55, TAG + 56
+SHAPE_COMPONENT, TABLE, RECTANGLE = TAG + 60, TAG + 61, TAG + 63
+SHAPE_COMPONENT_OLE, SHAPE_COMPONENT_PICTURE, EQEDIT = TAG + 68, TAG + 69, TAG + 72
+CHART_DATA, VIDEO_DATA = TAG + 79, TAG + 82
+
+SIGNATURE = b"HWP Document File"
+COMPRESSED, PASSWORD, DISTRIBUTION, DRM, CERTIFICATE_ENCRYPTION, CERTIFICATE_DRM = 1, 2, 4, 16, 256, 1024
+"""FileHeader property bits."""
+HWP_OUTLINE_SHAPES = {1: 0, 2: 1, 3: 2, 7: 6}
+"""Paragraph shape id: its outline level, three bits from 0 for the outermost "개요 1"."""
+OUTLINE, NUMBER = 1, 2
+"""A paragraph shape's head kind (bits 23-24)."""
+
+
+@dataclass(frozen=True)
+class Record:
+    tag: int
+    payload: bytes = b""
+    children: tuple[Record, ...] = ()
+    size: int | None = None
+    """The size its header declares in place of its payload's."""
+
+
+def record_header(tag: int, level: int, size: int) -> bytes:
+    if size >= 0xFFF:
+        return struct.pack("<II", tag | level << 10 | 0xFFF << 20, size)
+    return struct.pack("<I", tag | level << 10 | size << 20)
+
+
+def records(nodes, level: int = 0) -> bytes:
+    out = bytearray()
+    for node in nodes:
+        out += record_header(node.tag, level, len(node.payload) if node.size is None else node.size) + node.payload
+        out += records(node.children, level + 1)
+    return bytes(out)
+
+
+def ctrl_id(name: str) -> bytes:
+    """A control's id as HWP stores it: four ASCII characters as a big-endian number, written little-endian."""
+    return name.encode("ascii")[::-1]
+
+
+def units(*values: int) -> bytes:
+    return struct.pack(f"<{len(values)}H", *values)
+
+
+def extended(char: int, name: str) -> bytes:
+    """The eight code units an extended control takes in a paragraph's text."""
+    return units(char) + ctrl_id(name) + bytes(8) + units(char)
+
+
+TAB = units(9) + bytes(12) + units(9)
+LINE_BREAK, HYPHEN, NBSPACE, FWSPACE, PARAGRAPH_END = units(10), units(24), units(30), units(31), units(13)
+CONTROL_CHARS = {"tbl ": 11, "gso ": 11, "eqed": 11, "fn  ": 17, "en  ": 17, "head": 16, "foot": 16, "tcmt": 15}
+
+
+def para_text(value: str | bytes) -> bytes:
+    """A paragraph's text: a tab and a line feed in value as Hangul writes them."""
+    if isinstance(value, bytes):
+        return value
+    pieces = []
+    for character in value:
+        pieces.append(TAB if character == "\t" else LINE_BREAK if character == "\n" else character.encode("utf-16-le"))
+    return b"".join(pieces)
+
+
+def h_paragraph(value: str | bytes = "", *controls: Record, shape: int = BODY, end: bool = True) -> Record:
+    """A paragraph of value's text and the controls it anchors, their characters written after its text."""
+    anchors = b"".join(extended(CONTROL_CHARS.get(control.payload[:4][::-1].decode("ascii"), 11), control.payload[:4][::-1].decode("ascii")) for control in controls)
+    text = para_text(value) + anchors + (PARAGRAPH_END if end else b"")
+    header = struct.pack("<IIHBB", len(text) // 2, 0, shape, 0, 0) + bytes(12)
+    return Record(PARA_HEADER, header, (Record(PARA_TEXT, text), Record(PARA_CHAR_SHAPE, bytes(8)), Record(PARA_LINE_SEG, bytes(36)), *controls))
+
+
+def h_heading(level: int, value: str) -> Record:
+    return h_paragraph(value, shape={level: shape for shape, level in HWP_OUTLINE_SHAPES.items()}[level - 1])
+
+
+def ctrl(name: str, *children: Record) -> Record:
+    return Record(CTRL_HEADER, ctrl_id(name) + bytes(40), children)
+
+
+def list_header(count: int, extra: bytes = b"") -> Record:
+    return Record(LIST_HEADER, struct.pack("<HHI", count, 0, 0) + extra)
+
+
+def h_list(*paragraphs: Record) -> tuple[Record, ...]:
+    return (list_header(len(paragraphs)), *paragraphs)
+
+
+def h_cell(*paragraphs: Record | str, col: int, row: int, col_span: int = 1, row_span: int = 1) -> tuple[Record, ...]:
+    written = [h_paragraph(each) if isinstance(each, str) else each for each in paragraphs]
+    address = struct.pack("<HHHH", col, row, col_span, row_span) + bytes(18)
+    return (list_header(len(written), address), *written)
+
+
+def h_table(rows, *, caption: tuple[Record, ...] = ()) -> Record:
+    """A table control; rows: lists of cell texts (addressed by their place) or h_cell tuples."""
+    cells = []
+    for row_number, row in enumerate(rows):
+        for column, each in enumerate(row):
+            cells.extend(each if isinstance(each, tuple) else h_cell(each, col=column, row=row_number))
+    width = max((len(row) for row in rows), default=0)
+    table_record = Record(TABLE, struct.pack("<IHH", 0, len(rows), width) + bytes(10))
+    return ctrl("tbl ", *(h_list(*caption) if caption else ()), table_record, *cells)
+
+
+def h_footnote(*paragraphs: Record, kind: str = "fn  ") -> Record:
+    return ctrl(kind, *h_list(*paragraphs))
+
+
+def h_equation(script: str | bytes) -> Record:
+    encoded = script if isinstance(script, bytes) else script.encode("utf-16-le")
+    payload = struct.pack("<IH", 0, len(encoded) // 2) + encoded + struct.pack("<IIh", 1000, 0, 85) + units(0)
+    return ctrl("eqed", Record(EQEDIT, payload))
+
+
+def shape(component: str, *children: Record) -> Record:
+    return Record(SHAPE_COMPONENT, ctrl_id(component) * 2 + bytes(40), children)
+
+
+def h_text_box(*paragraphs: Record) -> Record:
+    return ctrl("gso ", shape("$rec", *h_list(*paragraphs), Record(RECTANGLE, bytes(33))))
+
+
+def h_picture(*, caption: tuple[Record, ...] = ()) -> Record:
+    return ctrl("gso ", *(h_list(*caption) if caption else ()), shape("$pic", Record(SHAPE_COMPONENT_PICTURE, bytes(80))))
+
+
+def h_ole() -> Record:
+    return ctrl("gso ", shape("$ole", Record(SHAPE_COMPONENT_OLE, bytes(24))))
+
+
+def h_page_header(*paragraphs: Record, kind: str = "head") -> Record:
+    return ctrl(kind, *h_list(*paragraphs))
+
+
+def h_hidden_comment(*paragraphs: Record) -> Record:
+    return ctrl("tcmt", *h_list(*paragraphs))
+
+
+def para_shape(head: int = 0, level: int = 0) -> Record:
+    return Record(PARA_SHAPE, struct.pack("<I", head << 23 | level << 25) + bytes(50))
+
+
+def docinfo(shapes: dict[int, tuple[int, int]] | None = None) -> bytes:
+    """DocInfo's records, the paragraph shapes among the ID_MAPPINGS children as Hangul writes them; shapes: paragraph shape id -> (head kind, level), the outline shapes and NUMBERED by default."""
+    if shapes is None:
+        shapes = {**{shape_id: (OUTLINE, level) for shape_id, level in HWP_OUTLINE_SHAPES.items()}, NUMBERED: (NUMBER, 0)}
+    count = max(shapes, default=-1) + 1
+    mappings = Record(ID_MAPPINGS, bytes(72), tuple(para_shape(*shapes.get(index, (0, 0))) for index in range(count)))
+    return records([Record(DOCUMENT_PROPERTIES, bytes(26)), mappings])
+
+
+def file_header(bits: int = COMPRESSED, *, version: tuple[int, int, int, int] = (5, 0, 3, 0), signature: bytes = SIGNATURE) -> bytes:
+    major, minor, build, revision = version
+    return signature.ljust(32, b"\0") + bytes((revision, build, minor, major)) + struct.pack("<III", bits, 0, 0) + bytes(208)
+
+
+def deflated(data: bytes) -> bytes:
+    packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return packer.compress(data) + packer.flush()
+
+
+def h_section(*paragraphs: Record) -> bytes:
+    return records(paragraphs)
+
+
+def hwp(
+    path: Path, sections, *, bits: int = COMPRESSED, shapes: dict[int, tuple[int, int]] | None = None,
+    version: tuple[int, int, int, int] = (5, 0, 3, 0), streams: dict | None = None, names: dict[str, str] | None = None,
+    **damage,
+) -> Path:
+    """An HWP 5 file of sections (each the bytes of its records, h_section), packed as bits say. streams adds or
+    replaces root entries as they are written; names renames the standard ones; damage goes to cfb_writer.write."""
+    pack = deflated if bits & COMPRESSED else bytes
+    standard = {
+        "FileHeader": file_header(bits, version=version),
+        "DocInfo": pack(docinfo(shapes)),
+        "BodyText": {f"Section{number}": pack(section) for number, section in enumerate(sections)},
+    }
+    tree = {(names or {}).get(name, name): value for name, value in standard.items()}
+    tree.update(streams or {})
+    return cfb_writer.write(path, tree, mini=True, **damage)

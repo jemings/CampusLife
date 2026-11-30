@@ -100,6 +100,8 @@ def write(path, data):
         (lambda path: cfb_writer.write(path, {"Book": b"b"}), "application/vnd.ms-excel"),
         (lambda path: cfb_writer.write(path, {"PowerPoint Document": b"p", "Current User": b"u"}), "application/vnd.ms-powerpoint"),
         (lambda path: cfb_writer.write(path, {"FileHeader": b"HWP Document File", "BodyText": {"Section0": b"s"}}), "application/x-hwp"),
+        (lambda path: cfb_writer.write(path, {"FILEHEADER": b"HWP Document File", "BodyText": {"Section0": b"s"}}), "application/x-hwp"),
+        (lambda path: cfb_writer.write(path, {"worddocument": b"w"}), "application/msword"),
         (lambda path: cfb_writer.write(path, {"__substg1.0_0037001F": b"m"}), formats.CFB),
         (lambda path: write(path, b"\x00" * 1019 + b"%PDF-1.7\n"), formats.PDF),
         (lambda path: write(path, b"junk before the header\r\n%PDF-1.4\n%\xe2\xe3\xcf\xd3\n" + bytes(range(256))), formats.PDF),
@@ -140,10 +142,11 @@ def test_identify_reads_the_family_from_the_bytes(tmp_path, make_file, media_typ
         (make.encrypted_ooxml, Status.PASSWORD_REQUIRED),
         (lambda path: cfb_writer.write(path, {"\x06DataSpaces": {"Version": b"v"}}), Status.PASSWORD_REQUIRED),
         (lambda path: cfb_writer.write(path, {"WordDocument": b"w", "\x06DataSpaces": {"Version": b"v"}}), Status.PASSWORD_REQUIRED),
+        (lambda path: cfb_writer.write(path, {"ENCRYPTEDPACKAGE": b"e", "WordDocument": b"w"}), Status.PASSWORD_REQUIRED),
         (make.traversal, Status.UNSAFE_INPUT),
         (lambda path: write(path, cfb_writer.MAGIC + bytes(600)), Status.CORRUPT),
     ],
-    ids=["encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "traversal", "damaged_cfb"],
+    ids=["encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "encrypted_in_other_case", "traversal", "damaged_cfb"],
 )
 def test_identify_refuses_an_encrypted_office_file_a_dangerous_archive_and_a_damaged_container(tmp_path, make_file, status):
     with pytest.raises(Refused) as refused:
