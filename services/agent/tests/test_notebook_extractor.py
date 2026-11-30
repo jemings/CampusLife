@@ -148,9 +148,10 @@ def test_a_heading_cell_of_a_level_out_of_one_to_six_is_a_top_level_heading(tmp_
     assert places(extracted(tmp_path, old))[-1] == ("paragraph", "본문", ["정렬"], 0)
 
 
-def test_a_heading_cell_of_a_level_that_is_no_number_is_corrupt(tmp_path):
+@pytest.mark.parametrize("level", [[[2]], {}], ids=["list", "object"])
+def test_a_heading_cell_of_a_level_that_is_no_number_is_corrupt(tmp_path, level):
     with pytest.raises(Refused) as refused:
-        extracted(tmp_path, nbformat_3(heading_cell([[2]], "정렬")))
+        extracted(tmp_path, nbformat_3(heading_cell(level, "정렬")))
 
     assert refused.value.status is Status.CORRUPT
 
