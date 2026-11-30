@@ -804,6 +804,7 @@ async def test_a_form_sent_again_with_other_values_says_it_was_sent_and_changes_
 
     assert [answer.status_code for answer in answers] == [200, 200, 200]
     assert all("sent before" in answer.text for answer in answers)
+    assert [re.search(r"The first answer was: ([^.]*)\.", answer.text).group(1) for answer in answers] == ["applied; applied"] * 2 + ["applied"]
     assert f'href="/items/{created}"' in answers[2].text
     assert names == ["alpha"] and titles == ["Read chapter 3", "Read chapter 3", "first"]
 
@@ -1083,6 +1084,7 @@ async def test_a_date_takes_a_local_date_as_json_where_all_day_holds_and_a_seoul
         [made] = await items(admin)
 
     assert ('type="datetime-local" name="edit.due_at"' in page.text) is (written["all_day"] is False)
+    assert ('local_date, as {&quot;date&quot;: &quot;2027-03-16&quot;' in page.text) is written["all_day"]
     assert answer.status_code == 303
     assert {key: made.get(key) for key in written} == written
 
@@ -1103,6 +1105,7 @@ async def test_a_tag_form_sent_again_after_it_reused_a_tag_makes_no_tag_and_says
 
         assert reused.status_code == 303 and again.status_code == 200
         assert "not written" in again.text and "The first answer was: applied." in again.text
+        assert f'<a href="/items/{second}">Open the Item</a>' in again.text
         assert names == ["exam"] and await counts(admin) == before
 
 
@@ -1163,3 +1166,18 @@ async def test_a_json_field_too_deep_to_read_is_sent_as_text_and_refused(tmp_pat
         _, answer = await suggestion_sent(client, suggestion, **{"edit.all_day": "[" * 100000})
 
         assert answer.status_code == 409 and "schema" in answer.text and await items(admin) == []
+
+
+async def test_a_patch_takes_a_field_the_item_kind_types_as_text_as_typed(tmp_path):
+    """Which fields are text comes from the kind of the Item the patch changes; the Suggestion does not say it."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        item_id = await an_item(admin, {**EVENT, "fields": {"category": "club", "place_text": "Hall"}})
+        suggestion = await proposed(admin, artifact_id, {"entity": "item", "id": item_id, "set": {
+            "fields.place_text": {"from": "Hall", "to": "Room 2"}}}, action="patch_item")
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.fields.place_text": "301"})
+
+        assert answer.status_code == 303
+        assert (await row(admin, Entity.ITEM, item_id))["fields"]["place_text"] == "301"
