@@ -804,7 +804,7 @@ async def test_a_form_sent_again_with_other_values_says_it_was_sent_and_changes_
 
     assert [answer.status_code for answer in answers] == [200, 200, 200]
     assert all("sent before" in answer.text for answer in answers)
-    assert [re.search(r"The first answer was: ([^.]*)\.", answer.text).group(1) for answer in answers] == ["applied; applied"] * 2 + ["applied"]
+    assert [re.search(r"The first answer was: ([^.]*)\.", answer.text).group(1) for answer in answers] == ["applied", "applied; applied", "applied"]
     assert f'href="/items/{created}"' in answers[2].text
     assert names == ["alpha"] and titles == ["Read chapter 3", "Read chapter 3", "first"]
 
@@ -890,9 +890,11 @@ async def test_a_batch_the_applier_refuses_shows_each_answer(tmp_path):
                                                "data": {**TASK, "title": "Taken"}}], admin.core.hub_device)
 
         answer = await client.post(f"/captures/{capture_id}/item", data={**form, "kind": "note", "title": "Mine"}, headers=ORIGIN)
+        again = await client.post(f"/captures/{capture_id}/item", data={**form, "kind": "note", "title": "Mine"}, headers=ORIGIN)
 
         assert answer.status_code == 409 and "Not done" in answer.text
         assert [item["title"] for item in await items(admin)] == ["Taken"]
+        assert again.status_code == 200 and "sent before" in again.text and f'href="/items/{form["item_id"]}"' not in again.text
 
 
 MARKUP = "<i>x</i>"
@@ -1062,6 +1064,7 @@ MARCH_16, MARCH_20 = {"date": "2027-03-16", "tz": "Asia/Seoul"}, {"date": "2027-
 
 @pytest.mark.parametrize(("item", "action", "proposal", "typed", "written"), [
     (None, "create_item", {**EVENT, "all_day": True, "starts_at": MARCH_16}, json.dumps(MARCH_20), {"all_day": True, "due_at": MARCH_20}),
+    (None, "create_item", {**TASK, "all_day": False}, "2027-03-20T10:00", {"all_day": False, "due_at": "2027-03-20T01:00:00.000Z"}),
     ({**TASK, "all_day": True, "due_at": MARCH_16}, "patch_item", {"due_at": {"from": MARCH_16, "to": None}}, json.dumps(MARCH_20),
      {"all_day": True, "due_at": MARCH_20}),
     ({**TASK, "due_at": DUE}, "patch_item", {"all_day": {"from": None, "to": True}, "due_at": {"from": DUE, "to": None}},
@@ -1157,13 +1160,24 @@ async def test_the_body_is_drawn_in_a_textarea_so_it_can_take_lines(tmp_path, pr
     assert '<textarea name="edit.body"' in page.text and '<input name="edit.body"' not in page.text
 
 
-async def test_a_json_field_too_deep_to_read_is_sent_as_text_and_refused(tmp_path):
+COURSE = {"kind": "course", "title": "Synthetic course", "fields": {}}
+
+
+@pytest.mark.parametrize(("proposal", "key", "typed"), [
+    (COURSE, "fields.credits", "NaN"), (COURSE, "fields.credits", "Infinity"), (COURSE, "fields.credits", "-Infinity"),
+    (COURSE, "fields.credits", "1e999"), (EVENT, "all_day", "NaN"), (EVENT, "all_day", "1e999"), (EVENT, "all_day", '"\\ud800"'),
+    ({**EVENT, "all_day": True, "starts_at": MARCH_16}, "starts_at", '{"date": "2027-03-17", "date": "2027-03-18", "tz": "Asia/Seoul"}'),
+    (EVENT, "all_day", "[" * 950 + "]" * 950), (EVENT, "all_day", "[" * 980 + "]" * 980), (EVENT, "all_day", "[" * 100000),
+])
+async def test_json_the_sync_api_would_not_read_is_sent_as_text_and_refused(tmp_path, proposal, key, typed):
+    """As sync reads a body: no NaN or Infinity, no number past a double, no lone surrogate, no member twice, and no
+    nesting past REVIEW_JSON_DEPTH, which the applier's checks would recurse through."""
     async with hub(tmp_path) as (client, admin):
         await log_in(client)
         _, _, artifact_id = await grounds(admin, tmp_path)
-        suggestion = await proposed(admin, artifact_id, EVENT)
+        suggestion = await proposed(admin, artifact_id, proposal)
 
-        _, answer = await suggestion_sent(client, suggestion, **{"edit.all_day": "[" * 100000})
+        _, answer = await suggestion_sent(client, suggestion, **{f"edit.{key}": typed})
 
         assert answer.status_code == 409 and "schema" in answer.text and await items(admin) == []
 
@@ -1181,3 +1195,21 @@ async def test_a_patch_takes_a_field_the_item_kind_types_as_text_as_typed(tmp_pa
 
         assert answer.status_code == 303
         assert (await row(admin, Entity.ITEM, item_id))["fields"]["place_text"] == "301"
+
+
+@pytest.mark.parametrize("name", ["exam", "beta"])
+async def test_a_tag_form_whose_first_send_stopped_after_the_tag_adds_that_tag(tmp_path, name):
+    """Each Mutation of the batch is its own transaction; sent again, the form ties the Item to the Tag it made."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        form = await tag_form(client, item_id)
+        await mutations.apply(admin.core.db, [{"mutation_id": form["tag_mutation_id"], "op": "create", "entity": "tag", "id": form["tag_id"],
+                                               "data": {"name": "exam", "color": "#000000"}}], admin.core.hub_device)
+
+        answer = await client.post(f"/items/{item_id}/tags", data={**form, "name": name, "color": "#000000"}, headers=ORIGIN)
+        names = await admin.core.db.read(lambda snap: [json.loads(data)["name"] for (data,) in snap.execute("SELECT data FROM tags")])
+
+        assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item_id}"
+        assert await row(admin, Entity.RELATION, f"item:{item_id}|tagged|tag:{form['tag_id']}") is not None
+        assert names == ["exam"]
