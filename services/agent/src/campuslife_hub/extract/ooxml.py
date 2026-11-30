@@ -5,14 +5,17 @@ The archive is opened through safe_zip and every part is parsed through safe_xml
 job as they say. The content types say what a part is, the relationships where the next part is: a relationship
 whose target mode is External names a resource outside the package, which is never read or fetched (decision 8),
 and a macro project is a part no reader asks for. Names come out with a fixed prefix per namespace (NAMESPACES), so a
-Strict document and a Transitional one read alike. Markup compatibility is resolved as a reader that understands
-no extension would: of an mc:AlternateContent only its first branch is read, its first mc:Choice or else its
-mc:Fallback. A part is either streamed as events, as a document or a sheet of any size must be, or, when small
+Strict document and a Transitional one read alike. Of an mc:AlternateContent only its first branch is read, its first
+mc:Choice or else its mc:Fallback. That is not what markup compatibility asks of a reader that understands none of
+the extensions a Choice requires, which would take the Fallback: the Choice is read because Office writes the content
+there (a text box's text, an equation) and makes the Fallback a copy of it as a picture or VML, so the Choice keeps
+text the Fallback has lost, and reading one branch never reads the same text twice. A part is either streamed as events, as a document or a sheet of any size must be, or, when small
 enough (OoxmlLimits.max_tree_part_bytes), read whole as a tree of Nodes.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -39,6 +42,8 @@ NAMESPACES = {
     f"{_TRANSITIONAL}package/2006/relationships": "rel",
     f"{_TRANSITIONAL}package/2006/content-types": "ct",
     f"{_TRANSITIONAL}markup-compatibility/2006": "mc",
+    **{f"{_TRANSITIONAL}officeDocument/2006/math": "m", f"{_STRICT}officeDocument/math": "m"},
+    "http://schemas.microsoft.com/office/drawing/2010/main": "a14",
     "urn:schemas-microsoft-com:vml": "v",
     "urn:schemas-microsoft-com:office:office": "o",
 }
@@ -46,6 +51,13 @@ NAMESPACES = {
 CONTENT_TYPES = "[Content_Types].xml"
 PACKAGE_RELATIONSHIPS = "_rels/.rels"
 EXTERNAL = "External"
+INTEGER = re.compile(r"[0-9]{1,18}")
+"""ASCII digits: str.isdigit also takes digits int() refuses, such as a superscript two."""
+
+
+def integer(value: str | None) -> int | None:
+    """An attribute's value as a number, None when it is not one written in ASCII digits."""
+    return int(value) if value is not None and INTEGER.fullmatch(value) else None
 
 
 @dataclass(frozen=True)

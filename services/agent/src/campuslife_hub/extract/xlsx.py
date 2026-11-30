@@ -9,6 +9,7 @@ workbook stores it. A shared formula is stored once, at its master cell: each de
 offset between the two (shifted) when it can be, and none otherwise, since an empty formula would fail the whole body
 (the PR1 review); an array formula stays at the first cell of its range, where it is stored. The shared strings are
 read up to max_text_chars characters; a cell naming one past them leaves its value out, partial with limit_reached.
+A cell without a value is an empty cell whatever its type says.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from .document import LIMIT_REACHED, OBJECTS_SKIPPED, Outline
 from .extracted import Extracted
-from .ooxml import OoxmlLimits, Package, open_package
+from .ooxml import OoxmlLimits, Package, integer, open_package
 from .protocol import Refused, Status
 from .safe_xml import End, Start, Text
 from .sheet import Cell, Rows, column_letters, column_number, in_grid, sheet_name
@@ -157,10 +158,10 @@ def _formats(package: Package, workbook: str) -> list[str | None]:
     codes: dict[int, str | None] = dict(BUILTIN_FORMATS)
     custom = styles.find("s:numFmts")
     for each in custom.findall("s:numFmt") if custom is not None else ():
-        if (each.get("numFmtId") or "").isdigit():
-            codes[int(each.get("numFmtId"))] = _format_kind(each.get("formatCode", ""))
+        if (number := integer(each.get("numFmtId"))) is not None:
+            codes[number] = _format_kind(each.get("formatCode", ""))
     xfs = styles.find("s:cellXfs")
-    return [codes.get(int(xf.get("numFmtId")) if (xf.get("numFmtId") or "").isdigit() else 0) for xf in (xfs.findall("s:xf") if xfs is not None else ())]
+    return [codes.get(integer(xf.get("numFmtId")) or 0) for xf in (xfs.findall("s:xf") if xfs is not None else ())]
 
 
 def _serial_date(days: int, epoch_1904: bool) -> date | None:
@@ -283,9 +284,12 @@ class _Sheet:
 
     def _value(self, reading: _CellReading) -> tuple[str, bool]:
         value, kind = reading.value, reading.kind
+        if not value and kind != "inlineStr":
+            return "", False
         if kind == "s":
             strings = self._book.strings
-            index = int(value) if value.strip().isdigit() else -1
+            index = integer(value.strip())
+            index = -1 if index is None else index
             if 0 <= index < len(strings.strings):
                 return strings.strings[index], False
             if strings.whole or index < 0:
@@ -357,8 +361,7 @@ def _read_sheet(package: Package, part: str, rows: Rows, book: _Book, result: Ex
                 cells, column = {}, 0
             elif event.name == "s:c":
                 column, cell_row, cell_placed = _cell_position(attributes, number, column)
-                style = attributes.get("s", "0")
-                reading = _CellReading(column, cell_row, cell_placed, attributes.get("t", "n"), int(style) if style.isdigit() else 0)
+                reading = _CellReading(column, cell_row, cell_placed, attributes.get("t", "n"), integer(attributes.get("s")) or 0)
             elif event.name == "s:f" and reading is not None:
                 reading.formula_kind = attributes.get("t", "")
                 reading.formula_range = attributes.get("ref", "")
