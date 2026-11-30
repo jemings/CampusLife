@@ -1249,12 +1249,18 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 전역 `serve --no-web-snapshots`로 끕니다. 기본은 켬이고 autostart 인자에 들어갑니다(D23 선례). Capture별 스위치는 닫힌 commit 입력을 바꿔야 해서 두지 않습니다. 받아들인 단점: 일회용 로그인·구독 해지 링크를 GET이 소비할 수 있습니다.
 - **추출(결정 12·15, PR3):**
   - 스냅샷은 file pipeline의 계획 단위 `Source(sha256, attachment_id 없음, media_type)`입니다. identify와 refine을 Attachment처럼 거치고, 보낸 media type이 신고 MIME 자리에 섭니다.
-  - html 추출기(`extract/html.py`)는 표준 `html.parser`로 child에서 읽습니다. 문자셋은 BOM → 앞 1,024바이트(HTML 표준의 prescan) 안의 `<meta>` charset → UTF-8 → CP949 순입니다. meta는 EUC-KR 라벨만 읽기를 바꿉니다(CP949로 읽음). UTF-8은 어차피 다음 차례이고, 다른 문자셋 라벨은 읽지 않으므로 라벨이 codec 등록부(base64·zlib 같은 비문자셋 codec이 있음)에 닿지 않습니다. meta가 틀렸으면(실제는 UTF-8) 다음 순서로 넘어갑니다.
-  - HTTP `Content-Type`의 charset은 PR2가 정규화하며 버리므로 추출기에 오지 않습니다. 계약을 넓혀 싣지 않습니다. 추출기는 Blob 바이트와 params만 읽고, 같은 Blob·추출기·params가 job 하나이기 때문입니다(D2). meta 없이 EUC-KR로 보낸 페이지도 CP949 차례에서 읽힙니다.
-  - script·style의 글은 버리고, h1–h6는 그 수준의 heading이 되어 아래 블록의 `doc_path`를 이룹니다. 블록 요소(표, 행 포함)의 시작과 끝이 문단을 끊고, `br`은 문단 안의 줄바꿈, 표 행의 셀은 탭으로 잇습니다. 연속 공백은 공백 하나입니다. 버릴 요소와 heading 수준은 표(`DROPPED`, `HEADINGS`, `BREAKS`)입니다.
+  - html 추출기(`extract/html.py`)는 표준 `html.parser`로 child에서 읽습니다.
+  - 문자셋은 text 추출기와 같은 `text.decode`로 정합니다. BOM → UTF-8(엄격) → CP949 → UTF-8(대체 문자와 `replaced_characters`) 순입니다. 처음 정한 결정 15는 "BOM → meta → UTF-8 → CP949"였는데, PR3 리뷰에서 meta 단계를 뺐습니다.
+    - 이유: meta 단계가 결과를 바꾸는 경우는 meta가 EUC-KR이라 하는데 바이트가 UTF-8로도 유효할 때뿐입니다. meta가 없어도 UTF-8이 실패하면 CP949가 다음 차례이기 때문입니다. 그런데 그 경우는 거의 언제나 meta가 틀린 UTF-8 페이지입니다. 사이트를 UTF-8로 옮기면서 옛 `euc-kr` meta를 남기거나 주석 처리한 경로가 흔하고, 그러면 `마감 강의`가 경고 없이 깨진 글자로 읽혔습니다.
+    - 근거(로컬 합성, 1회): 흔한 학사 단어 30개로 만든 CP949 문장(1·2·3·5·10단어 각 20,000개) 가운데 UTF-8로 엄격 디코드되는 것은 0개였습니다. 한글 음절 하나만 놓으면 11,172자 중 345자가 UTF-8로도 유효합니다. 반대로 UTF-8 한국어 문장(1~5단어)은 20,000개 중 1,783개가 CP949로도 엄격 디코드됩니다. 그래서 "UTF-8로 유효하면 UTF-8"이 meta보다 정확합니다.
+    - 받아들인 단점: 한국어 밖의 레거시 문자셋(Latin-1, windows-1252, Shift_JIS 등)과 XHTML의 `<?xml encoding=…?>` 선언은 읽지 않습니다. 그런 페이지는 U+FFFD와 `replaced_characters`로 표시되거나, identify가 텍스트로 보지 않으면 읽는 추출기가 없습니다.
+    - 버린 안: meta를 유지하되 주석은 무시하고 "UTF-8로 유효하면 UTF-8"을 앞에 두는 안(결과가 meta 없는 순서와 같아 코드만 남음), WHATWG 라벨 → codec 허용 표(관찰된 쓰임이 없음).
+  - HTTP `Content-Type`의 charset은 PR2가 정규화하며 버리므로 추출기에 오지 않고, 계약을 넓혀 싣지도 않습니다. 추출기는 Blob 바이트와 params만 읽고, 같은 Blob·추출기·params가 job 하나이기 때문입니다(D2). EUC-KR로 보낸 페이지는 UTF-8이 실패한 뒤 CP949 차례에서 읽힙니다.
+  - script·style의 글은 버리고, h1–h6는 그 수준의 heading이 되어 아래 블록의 `doc_path`를 이룹니다. 블록 요소의 시작과 끝이 문단을 끊고, `br`은 문단 안의 줄바꿈입니다. 한 줄(표에서는 한 셀) 안의 연속 공백은 사이에 인라인 요소가 있어도 공백 하나로 접힙니다. 버릴 요소, heading 수준, 끊는 요소는 표(`DROPPED`, `HEADINGS`, `BREAKS`)입니다.
+  - HTML 표는 행마다 문단 블록 하나이고 셀은 탭으로 잇습니다. docx·pptx가 내는 `table` 블록과 다릅니다. 학교 사이트에 흔한 레이아웃용 중첩 표를 `table` 블록으로 내면 쓸모없는 표가 되기 때문입니다(PR3 리뷰). 버린 안: `Outline.table`로 표 블록 내기.
   - 정화와 boilerplate 제거는 하지 않습니다. 남기는 것은 텍스트이고 원본은 E18 방식으로만 내보내기 때문입니다. 받아들인 단점: 메뉴 문구도 색인됩니다.
   - `application/xhtml+xml`(`.xhtml`)을 형식 표의 텍스트 계열에 더했습니다. 그래야 XHTML로 온 스냅샷이 text 추출기가 아니라 html 추출기로 갑니다. 클라이언트가 올린 `.html`·`.htm` 파일도 같은 추출기로 읽습니다.
-  - 새로 생긴 reader이므로, 그것이 든 Hub의 첫 시작에서 이미 판별된 HTML(스냅샷과 첨부)이 한 번 계획됩니다(D26).
+  - 새로 생긴 reader이므로, 그것이 든 Hub의 첫 시작에서 이미 판별된 HTML(스냅샷과 첨부)이 한 번 계획됩니다(D26). 이전 Hub가 `.xhtml` 첨부를 `text/plain`으로 보고 text 추출기로 읽었다면, 업그레이드 뒤 catch-up이 html extraction을 하나 더 만들고 text extraction도 남습니다. D26의 의미상 허용되며, 색인에서 중복을 처리하는 것은 #11의 몫입니다(PR3 리뷰).
 - **동기화(결정 17):** Artifact 행 둘(web_snapshot, extraction)이 피드로 갑니다. 바이트는 필요할 때 `GET /v1/blobs/{sha}`로 받습니다(D3).
 
 **결과:**

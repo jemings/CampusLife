@@ -121,8 +121,9 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 ### HTML (웹 스냅샷과 첨부, D30)
 - 링크 Capture(`url`이 있는 Capture)의 페이지는 Hub가 한 번 가져와 `web_snapshot` Artifact로 둡니다. 스냅샷의 Blob은 Attachment처럼 identify·refine을 거치고, 서버가 보낸 media type이 신고 MIME 자리에 섭니다. 가져오는 규칙은 §10의 "웹 스냅샷"입니다.
 - `text/html`·`application/xhtml+xml`은 `html` 추출기가 읽습니다. 클라이언트가 올린 `.html`·`.htm`·`.xhtml` 파일도 같습니다.
-- 문자셋은 BOM → 앞 1,024바이트 안의 `<meta>` charset(EUC-KR 라벨이면 CP949) → UTF-8 → CP949 순이고, 어느 것으로도 읽히지 않는 바이트는 U+FFFD와 `replaced_characters`입니다. HTTP `Content-Type`의 charset은 추출기에 오지 않습니다. meta 없이 EUC-KR로 보낸 페이지는 CP949 차례에서 읽힙니다.
-- script·style의 글은 버립니다. h1–h6는 heading이 되어 `doc_path`를 이루고, 블록 요소(문단, 목록 항목, div, 표 행 등)마다 문단 블록 하나, `br`은 문단 안의 줄바꿈, 표 행의 셀은 탭으로 잇습니다.
+- 문자셋은 text 추출기와 같습니다. BOM → UTF-8(엄격) → CP949 순이고, 어느 것으로도 읽히지 않는 바이트는 U+FFFD와 `replaced_characters`입니다. `<meta>` charset, HTTP `Content-Type`의 charset, XHTML의 `<?xml encoding=…?>`은 읽지 않습니다. 옛 `euc-kr` meta가 남은 UTF-8 페이지가 흔하기 때문입니다. 근거는 로컬 합성 측정입니다. CP949 학사 문장이 UTF-8로도 유효한 경우는 길이별 20,000개씩 모두 0개였고, 반대로 UTF-8 한국어가 CP949로도 유효한 경우는 20,000개 중 1,783개였습니다(D30). EUC-KR 페이지는 CP949 차례에서 읽힙니다. 한국어 밖의 레거시 문자셋(Latin-1, Shift_JIS 등)은 읽지 않습니다.
+- script·style의 글은 버립니다. h1–h6는 heading이 되어 `doc_path`를 이룹니다. 블록 요소(문단, 목록 항목, div 등)마다 문단 블록 하나이고, `br`은 문단 안의 줄바꿈입니다. 한 줄 안의 연속 공백은 인라인 요소를 사이에 두어도 공백 하나입니다.
+- 표는 행마다 문단 블록 하나이고 셀은 탭으로 잇습니다. docx·pptx의 `table` 블록과 다른데, 학교 사이트에 흔한 레이아웃용 중첩 표가 쓸모없는 표 블록이 되지 않게 하려는 것입니다(D30).
 - 정화와 boilerplate 제거는 하지 않으므로 메뉴·바닥글 문구도 색인됩니다. 원본 HTML은 E18 방식(attachment, nosniff, CSP sandbox)으로만 내보냅니다.
 
 ### ZIP 및 개발 자료
