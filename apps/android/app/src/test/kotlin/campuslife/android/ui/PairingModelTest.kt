@@ -110,12 +110,80 @@ class PairingModelTest {
 
         time = 90_000
         model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+        model.rescan()
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
 
         assertEquals(2, rig.first.asked("POST", "/v1/pair").size)
         assertEquals(State(linked = FIRST_LINKED, notice = Notice.PAIRED), model.state.value)
         val restarted = started()
         restarted.typed("first.example.invalid", FakeHub.SECRET)
         assertEquals(Notice.SECRET_SENT, restarted.state.value.notice)
+    }
+
+    @Test
+    fun `a code the Hub put off goes again when typed once the wait is over`() {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 401, "unauthorized").newBuilder().header("Retry-After", "60").build()
+        }
+        model.typed("first.example.invalid", FakeHub.SECRET)
+        time = 60_000
+
+        model.typed("first.example.invalid", FakeHub.SECRET)
+
+        assertEquals(2, rig.first.asked("POST", "/v1/pair").size)
+        assertEquals(State(linked = FIRST_LINKED, notice = Notice.PAIRED), model.state.value)
+    }
+
+    @Test
+    fun `only an unauthorized 401 with Retry-After is a pairing put off`() {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 400, "invalid_request").newBuilder().header("Retry-After", "60").build()
+        }
+
+        model.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(State(notice = Notice.REFUSED), model.state.value)
+        time = 60_000
+        model.rescan()
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        model.typed("first.example.invalid", FakeHub.SECRET)
+
+        assertEquals(State(notice = Notice.SECRET_SENT), model.state.value)
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
+    fun `secrets that cannot be kept fail the pairing before it is sent`() {
+        File(folder.root, "sent").mkdirs()
+        val model = started()
+
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+
+        assertEquals(State(notice = Notice.FAILED), model.state.value)
+        assertEquals(0, rig.first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
+    fun `a pairing cut off while it was sent is not sent again after a restart`() {
+        rig.first.once({ it.path == "/v1/pair" }) { throw IOException("connection cut") }
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        assertEquals(State(notice = Notice.NOT_REACHED), model.state.value)
+
+        val restarted = started()
+        restarted.scanned(offer(FIRST, FakeHub.HUB_ID))
+
+        assertEquals(State(notice = Notice.SECRET_SENT), restarted.state.value)
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
+    fun `a schedule that fails as the app opens still shows the kept link`() {
+        rig.schedule.broken = true
+        rig.vault.write(FIRST_RECORD)
+
+        model.load()
+
+        assertEquals(State(linked = FIRST_LINKED), model.state.value)
     }
 
     @Test
