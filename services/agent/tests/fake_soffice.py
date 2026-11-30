@@ -15,6 +15,9 @@ from urllib.request import url2pathname
 
 PROFILE = "-env:UserInstallation="
 XCU = Path("user", "registrymodifications.xcu")
+STDOUT_NOISE = 400
+"""soffice prints a line per file to stdout, with both paths; the fake prints more than a failure keeps, after its
+stderr."""
 
 
 def received_env() -> dict[str, str]:
@@ -43,8 +46,15 @@ def main() -> int:
         "xcu": xcu.read_text(encoding="utf-8") if xcu and xcu.is_file() else None,
         "input": source.read_bytes().hex() if source.is_file() else None,
     }), encoding="utf-8")
-    print(f"convert {source} -> pdf using filter : (fake)")
     pdf = Path(after(arguments, "--outdir")) / (source.stem + ".pdf")
+    print(f"fake soffice: {behavior}", file=sys.stderr, flush=True)
+    try:
+        return act(behavior, source, pdf)
+    finally:
+        print(f"convert {source} -> {pdf} using filter : (fake)\n" + "." * STDOUT_NOISE, flush=True)
+
+
+def act(behavior: str, source: Path, pdf: Path) -> int:
     if behavior == "pdf":
         pdf.write_bytes(b"%PDF-1.7\n%" + source.read_bytes() + b"\n%%EOF\n")
     elif behavior == "no_eof":

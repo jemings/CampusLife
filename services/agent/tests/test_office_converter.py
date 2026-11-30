@@ -134,9 +134,9 @@ async def test_a_tool_that_is_not_there_blocks_the_job_as_needing_a_conversion(d
 
 @pytest.mark.parametrize(("behavior", "said"), [
     ("no_pdf", "Error: source file could not be loaded"),
-    ("empty", "convert"),
-    ("not_pdf", "convert"),
-    ("no_eof", "convert"),
+    ("empty", "fake soffice: empty"),
+    ("not_pdf", "fake soffice: not_pdf"),
+    ("no_eof", "fake soffice: no_eof"),
 ])
 async def test_soffice_that_exits_0_without_a_whole_pdf_fails_the_job_as_unsupported(db, device, blob_store, tmp_path, behavior, said):
     hub = converting(db, blob_store, device, tmp_path, behavior)
