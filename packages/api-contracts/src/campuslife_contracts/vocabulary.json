@@ -101,7 +101,7 @@
       "const": true
     },
     "x-block-id": {
-      "description": "Rule block_id: each block's id is the lowercase hex sha256 of canonical_json([blob, extractor.id, extractor.version, ordinal]), the ordinal being the block's index in blocks (D13).",
+      "description": "Rule block_id: each block's id is the lowercase hex sha256 of canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal]), the ordinal being the block's index in blocks (D13).",
       "const": true
     },
     "x-block-anchor": {
