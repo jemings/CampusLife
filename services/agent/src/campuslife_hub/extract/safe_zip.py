@@ -24,6 +24,7 @@ import io
 import re
 import stat
 import struct
+import tempfile
 import unicodedata
 import zipfile
 import zlib
@@ -48,6 +49,7 @@ REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
 INFLATED = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 """The methods a member is read with. zipfile inflates bzip2 in one call with no bound on its output, past
 zip_max_ratio, and the lecture files an archive holds are stored or deflated."""
+SPILL_CHUNK = 1 << 20
 UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError, OSError, RuntimeError, zlib.error)
 """What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a header it does
 not know (NotImplementedError for a version past its own), or a read past the end (OSError, EOFError)."""
@@ -157,21 +159,41 @@ class SafeZip:
         """The member's bytes, at most limit of them when one is given; its size and ratio are checked either way."""
         if limit is not None and limit < 0:
             raise ValueError(f"a member is read up to a limit of no fewer than 0 bytes, not {limit}")
+        with self._member(name) as member:
+            return self._chunk(name, member, -1 if limit is None else limit)
+
+    @contextmanager
+    def open_nested(self, name: str) -> Iterator[SafeZip]:
+        """The archive held in member name, one level deeper. It is written to a temporary file, in the child's work
+        directory (TMPDIR), and read from there, so an inner archive takes none of the child's memory."""
+        with tempfile.TemporaryFile() as spill:
+            with self._member(name) as member:
+                while chunk := self._chunk(name, member, SPILL_CHUNK):
+                    spill.write(chunk)
+            spill.seek(0)
+            with open_zip(spill, self._limits, depth=self.depth + 1) as nested:
+                yield nested
+
+    def _member(self, name: str) -> BinaryIO:
         info = self._archive.getinfo(name)
         _check_bytes(info, self._limits)
         if info.compress_type not in INFLATED:
             raise Refused(Status.CORRUPT, f"member {name!r} is compressed with method {info.compress_type}, which the Hub does not inflate")
         try:
-            with self._archive.open(info) as member:
-                return member.read(-1 if limit is None else limit)
+            return self._archive.open(info)
         except UNREADABLE as error:
-            raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {type(error).__name__}: {error}") from None
+            raise _unreadable(name, error) from None
 
-    @contextmanager
-    def open_nested(self, name: str) -> Iterator[SafeZip]:
-        """The archive held in member name, one level deeper."""
-        with open_zip(io.BytesIO(self.read(name)), self._limits, depth=self.depth + 1) as nested:
-            yield nested
+    @staticmethod
+    def _chunk(name: str, member: BinaryIO, size: int) -> bytes:
+        try:
+            return member.read(size)
+        except UNREADABLE as error:
+            raise _unreadable(name, error) from None
+
+
+def _unreadable(name: str, error: Exception) -> Refused:
+    return Refused(Status.CORRUPT, f"member {name!r} cannot be read: {type(error).__name__}: {error}")
 
 
 @contextmanager
