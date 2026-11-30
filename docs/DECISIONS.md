@@ -1343,15 +1343,15 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 각 결정의 근거와 버린 안은 #7 본문에 있습니다. 해당 절은 "계약서", "세 추출기 이슈(#6·#7·#13) 공통 결정", "경계 추가", "PR1(#98) 리뷰에서 정한 것", "PR2(#99) 리뷰에서 정한 것"입니다.
 
-**검토한 안 (O4의 HWP 추출 쪽):** 기준은 세 가지였습니다. 합성 fixture에서 한글·표·각주·수식을 보존하는지, 라이선스, Windows 설치 난이도입니다.
+**검토한 안 (O4의 HWP 추출 쪽):** 기준은 세 가지였습니다. 합성 fixture에서 한글·표·각주·수식을 보존하는지, 라이선스, Windows 설치 난이도입니다. 다른 후보는 라이선스·설치·Python 버전 관문에서 탈락했으므로 보존률은 재지 않았습니다. 채택한 reader의 보존은 시험 생성기의 합성 파일로만 확인했고, 실제 한컴 저장본은 [사내] #60입니다.
 
 | 안 | 판단 |
 |---|---|
 | pyhwp, pyhwp2 | AGPLv3+라 쓰지 않음(D29) |
-| libhwp | wheel이 cp311까지만 있어 Hub(Python ≥ 3.12)에 설치할 수 없음 |
-| python-hwpx | HWPX만 읽고, 네이티브 lxml에 의존함. `safe_xml` 관문 밖에서 XML을 파싱하게 됨 |
+| libhwp | wheel이 cp311까지만 있고, 소스 빌드에는 Rust 도구가 필요해 Hub(Python ≥ 3.12)의 wheel 설치에 맞지 않음. 마지막 릴리스 2022-11 |
+| python-hwpx | `lxml<7,>=4.9`에 의존해 `safe_xml` 관문(D29) 밖에서 XML을 파싱하게 됨. 버린 이유는 이것 하나임. 7.0.x는 HWP 5.0도 같은 API로 열어 HWPX로 저장하지만, 암호·배포용 HWP는 지원하지 않음(PyPI) |
 | 한컴오피스 COM 자동화 | 한컴 설치가 필요하고 Windows 전용이라 CI에서 돌릴 수 없음. 별도 프로그램을 띄움 |
-| H2Orestart 렌디션(D31) PDF에서 읽기 | "추출 입력은 Blob과 params뿐이고, 변환본에서 추출하는 사슬은 없다"는 공통 결정에 어긋남. LibreOffice와 JRE도 있어야 함 |
+| H2Orestart 렌디션(D31) PDF에서 읽기 | 추출의 입력은 Blob과 params뿐이라는 결정에 어긋남(출처: #7 본문 "세 추출기 이슈 공통 결정"의 렌디션 항목). LibreOffice와 JRE도 있어야 함 |
 | **표준 라이브러리 + olefile로 직접 읽기(채택)** | 새 의존성이 없음(olefile 0.47은 BSD·순수 Python이고 #6의 `cfb` 관문이 이미 씀). Windows에 따로 설치할 것이 없고, CI(ubuntu·windows)에서 돎. 아래 블록을 시험 생성기의 합성 파일로 검증함 |
 
 **결정** (오케스트레이터 결정, 2026-11-28 ~ 2026-12-01, 사용자가 결정을 위임)
@@ -1363,13 +1363,13 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 대소문자만 다른 멤버 이름이 둘이면, 정확히 일치하는 이름이 있어도 `corrupt`입니다(PR1 리뷰).
     - 근거: 어느 멤버를 읽느냐가 렌디션(D31)과 갈릴 수 있습니다.
     - 버린 안: 정확히 일치하는 이름을 먼저 찾기. 겹침을 보지 않게 되어 그 위험이 남습니다.
-- **HWP 5(#7 결정 2, `extract/hwp.py`):** 읽는 길은 `cfb` 관문 → FileHeader → DocInfo → BodyText 구역입니다.
+- **HWP 5(#7 결정 2, `extract/hwp.py`):** 레코드 배치(FileHeader 비트, DocInfo·구역 record의 필드 위치)는 공개 스펙(한글 문서 파일 형식 5.0)과 합성 파일 기준이고, 실제 한컴 저장본으로 하는 확인은 [사내] #60입니다. 읽는 길은 `cfb` 관문 → FileHeader → DocInfo → BodyText 구역입니다.
   - **항목 수:** 상한은 `HwpLimits.cfb_max_entries` 10,000이고, 넘으면 `unsafe_input`입니다.
     - 근거: olefile은 스트림을 찾을 때 그 storage의 항목을 차례로 훑습니다. 그래서 구역을 모두 읽는 비용이 항목 수의 제곱에 비례합니다.
-    - 측정(로컬 합성): 10,000 항목은 4.10 s입니다. 상한을 풀면 25,000 항목이 20.2 s에 `max_blocks`에서 멈춥니다.
+    - 측정(로컬 합성): 10,000 항목은 4.10 s [4.06-4.11]입니다. 상한을 풀면 25,000 항목이 20.03 s [19.63-20.41]에 `max_blocks`에서 멈춥니다.
   - **대소문자 겹침:** 경로가 대소문자만 다른 항목이 둘이면 `corrupt`입니다. CFB는 둘을 한 이름으로 보므로, 렌디션이 어느 쪽을 읽을지 알 수 없습니다(HWPX 멤버 이름과 같은 원칙).
   - **버전:** FileHeader의 서명과 버전 5를 봅니다. 다른 버전은 `unsupported`입니다. 버전 3을 적은 CFB와 버전 6도 마찬가지입니다.
-  - **보호 비트 순서:**
+  - **보호 비트 순서:** 공개 스펙에 따라 다음처럼 처리합니다. 비트의 실제 뜻은 실제 저장본으로 [사내] #60이 확인합니다.
     - DRM(bit 4)·인증서 DRM(bit 10)·인증서 암호화(bit 8)를 먼저 보고, 이들은 `unsupported`입니다. 어떤 비밀번호로도 열리지 않으므로 비밀번호를 묻는 것은 틀린 안내이기 때문입니다.
     - 그다음 암호(bit 1)와 배포용(bit 2)을 보고, 둘 다 `password_required`입니다. 둘의 구분은 job error 사유에 남습니다.
     - `PrvText`(미리 보기 텍스트)로 대신 읽지 않습니다(우회 금지).
@@ -1377,7 +1377,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **구역 개수(PR2 리뷰):** DocInfo의 첫 DOCUMENT_PROPERTIES record의 첫 UINT16이 구역 개수입니다(한글 문서 파일 형식 5.0). `BodyText/Section0`…`Section{n-1}`을 그 순서로 읽고, 다른 스트림은 읽지 않습니다.
     - 선언하지 않은 `Section7`, 앞에 0이 붙은 `Section00`은 읽지 않습니다.
     - 선언한 구역이 없거나 개수가 0이면 `corrupt`입니다. DOCUMENT_PROPERTIES가 없거나 2바이트보다 짧은 경우도 개수 0으로 봅니다.
-    - 근거: 렌디션(H2Orestart의 hwplib)도 구역 개수만큼 읽는 것으로 압니다. 추출과 렌디션이 다른 구역을 읽지 않게 합니다.
+    - 근거: 렌디션(H2Orestart의 hwplib)도 구역 개수만큼 읽는 것으로 압니다. 추출과 렌디션이 다른 구역을 읽지 않게 합니다. 렌디션이 실제로 그렇게 읽는지는 [사내] #60이 확인합니다.
     - 버린 안: 이름이 `Section<숫자>`인 스트림을 모두 숫자 순서로 읽기.
   - **압축 해제:** 압축 비트가 서 있으면 각 스트림을 raw deflate로 풉니다. 이 추출기 상한 표의 ZIP 상한을 그대로 씁니다. 스트림 하나는 `zip_max_member_bytes`·`zip_max_ratio`, 읽은 스트림의 합계는 압축하지 않은 문서도 `zip_max_total_bytes`이고, 넘으면 `unsafe_input`입니다.
     - 풀리지 않는 스트림은 `corrupt`입니다.
@@ -1385,9 +1385,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 받아들인 위험: 한컴 저장본이 끝 블록 없이 끝나는 일이 있다면 그 파일은 거부됩니다. 확인은 [사내] #60입니다.
   - **record:** 길이가 스트림을 넘는 record는 `corrupt`입니다. 문단 글은 UTF-16이고, 짝 없는 surrogate는 U+FFFD와 `replaced_characters`입니다.
   - **메모리(PR2 리뷰, PR1 리뷰와 같은 종류):** 작은 파일이 child의 1 GiB를 넘지 않게 합니다.
-    - 제어 문자 없는 긴 PARA_TEXT는 남은 글자 수까지만 디코드하고, surrogate 쌍은 자르지 않습니다. 고치기 전에는 1.7 MB 파일이 1 GiB를 넘었습니다.
-    - 문단 모양은 문단이 가리킬 수 있는 `0xFFFF`번까지만 보관합니다. PARA_HEADER가 모양 번호를 16비트로 담기 때문입니다. 고치기 전에는 0.7 MB 파일이 1 GiB를 넘었습니다.
-    - record는 복사하지 않고 풀린 스트림의 view로 넘깁니다. 최대 메모리가 약 266 MB 줄어듭니다.
+    - 제어 문자 없는 긴 PARA_TEXT는 남은 글자 수까지만 디코드하고, surrogate 쌍은 자르지 않습니다. 고치기 전에는 1.7 MB 파일이 1 GiB를 넘었습니다(로컬 합성).
+    - 문단 모양은 문단이 가리킬 수 있는 `0xFFFF`번까지만 보관합니다. PARA_HEADER가 모양 번호를 16비트로 담기 때문입니다. 고치기 전에는 0.7 MB 파일이 1 GiB를 넘었습니다(로컬 합성).
+    - record는 복사하지 않고 풀린 스트림의 view로 넘깁니다. 출력은 같고 record마다 사본을 만들지 않습니다.
 - **`cfb` 관문(#7 PR2, #6 PR2의 "선언된 크기만 상한과 견줌"을 좁힘):** olefile이 오류 없이 넘기던 세 경우를 `corrupt`로 둡니다.
   - 파일보다 큰 크기를 선언한 스트림. FAT 고리가 그 크기까지 같은 sector를 되풀이해 읽히는 경우입니다.
   - 선언보다 짧게 돌아온 스트림. 범위 밖 sector나 잘린 파일입니다.
@@ -1398,9 +1398,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **heading:** 문단 모양에 개요 수준이 있을 때만 heading입니다(D13). HWPX는 `hh:heading type=OUTLINE`, HWP는 PARA_SHAPE의 개요 머리를 봅니다. 글자 크기나 "1." 같은 패턴으로 추정하지 않습니다. 받아들인 단점: 개요 스타일이 없는 공지는 heading_path가 비고 block_index만 남습니다.
   - **paragraph:** 문단 글에 탭·줄바꿈·하이픈과 두 가지 고정 빈칸을 씁니다. 자동 번호는 합성하지 않습니다.
   - **table:** #6의 정의를 씁니다. 칸은 주소대로 놓고, 병합 칸은 왼쪽 위에 씁니다. 열은 `MAX_COLUMNS` 256까지이고, 그 밖 주소의 칸은 열을 더하지 않습니다.
-    - 행 보관 상한(PR1 리뷰): 행을 표 폭만큼 미리 만들지 않고 탭으로 이은 줄로 보관합니다. 출력이 `max_text_chars`를 넘는 행에서 더 보관하지 않습니다. 고치기 전에는 빈 행 하나가 256칸이 되어 252 KiB 합성 파일이 1 GiB를 넘었습니다.
+    - 행 보관 상한(PR1 리뷰): 행을 표 폭만큼 미리 만들지 않고 탭으로 이은 줄로 보관합니다. 출력이 `max_text_chars`를 넘는 행에서 더 보관하지 않습니다. 고치기 전에는 빈 행 하나가 256칸이 되어 252 KiB 합성 파일이 1 GiB를 넘었습니다(로컬 합성, 리뷰어 측정).
   - **footnote·equation(새 블록 type):** `footnote`는 각주·미주이고, 문단을 줄바꿈으로 잇습니다. `equation`은 한컴 수식 스크립트 텍스트입니다.
-    - 둘 다 그 문단과, 그 문단에서 그보다 먼저 시작한 표·글상자·각주 뒤에 놓입니다. 표 칸 안에 있으면 그 표 뒤에 놓입니다.
+    - 둘 다 앵커한 문단과, 그 문단에서 먼저 시작한 것(표, 글상자, 캡션, 다른 각주·수식) 뒤에 놓입니다. 그래서 한 문단에 앵커한 것들은 그 문단 바로 뒤에 시작한 순서대로 놓입니다. 표 칸 안에 앵커했으면 그 표 뒤에 놓입니다.
   - **글상자와 캡션:** 글상자와 표·그림 캡션은 문단마다 paragraph 블록으로 냅니다(PR1 리뷰). 강의 자료의 "표 1. …"은 사용자가 찾는 텍스트이기 때문입니다. 버린 안: 빼고 문서에 적기.
   - **빼는 것:** 머리말·꼬리말·숨은 설명·필드 지시문은 담은 것째로 뺍니다. 그림·OLE·차트·동영상은 블록 없이 `objects_skipped`로 남깁니다.
   - 버린 안: 칸마다 블록과 `doc_path.cell`. 블록 수가 폭증하고 Locator 계약이 바뀝니다.
@@ -1412,8 +1412,8 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 버린 안: 올리고 `reprocess --all`을 안내하기.
   - **새 reader의 자동 계획(D26):** `hwpx`·`hwp`는 새로 생긴 `(job type, 형식)`입니다. 그래서 그것이 든 Hub의 첫 시작에서 이미 판별된 HWPX·HWP가 계획됩니다. 업그레이드 시험이 VERSION 2를 고정한 이전 Hub에서 이 경로를 봅니다.
 - **HWP 3.x는 지원하지 않습니다(#7 결정 5).**
-  - 실제 HWP 3 파일은 CFB가 아닙니다. 그래서 identify에서 `application/octet-stream`으로 판별되고, 읽는 추출기도 렌디션도 없습니다. 로컬 UI에는 이름(`.hwp`)이 바이트와 다른 형식을 말한다는 불일치와 "읽는 추출기 없음"만 남습니다. outcome도 job도 없습니다.
-  - 버전 3을 적은 CFB는 `unsupported`이고, 사유는 "HWPX로 저장해 다시 넣기"를 안내합니다.
+  - 실제 HWP 3 파일은 CFB가 아닙니다. 그래서 identify에서 `application/octet-stream`으로 판별되고, 읽는 추출기도 렌디션도 없습니다. identify job만 남고 extract·render job은 없습니다. 로컬 UI는 그 파일에 두 사실, `its name or declared type says another kind of file than its bytes, which are application/octet-stream`와 `no extractor reads application/octet-stream`를 보입니다(화면 문구는 영어, `extract/framework.py`).
+  - 버전 3을 적은 CFB는 `unsupported`이고, job error 사유(영어)가 `… only HWP 5: save it as HWPX and add it again`으로 같은 안내를 합니다.
   - 안내: 한글에서 HWPX로 저장해 다시 넣습니다(`services/agent/README.md` "파일 처리").
 - **상한(measure):** `hwpx`는 기본 `Limits`를, `hwp`는 기본값에 `cfb_max_entries`만 더한 `HwpLimits`를 씁니다. 측정은 각 모듈의 `LIMITS` docstring에 있고, 로컬 Linux, CPython 3.12, 실제 child, 합성 입력, 5회 중앙값입니다.
   - 가장 큰 메모리는 HWPX의 251 MiB XML 표가 525 MiB, HWP의 1.33억 자 문단이 529 MiB, `zip_max_member_bytes` 가까이 풀리는 248 MiB 구역이 518 MiB입니다.
@@ -1421,7 +1421,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 실제 강의 파일의 크기·비율은 [사내] #60입니다.
 - **실제 파일로만 확인할 해석은 [사내] #60에 넘깁니다.**
   - HWPX: `hp:switch`, `hh:heading level="0"` = 개요 1, head 파트의 적용 범위, `zip_max_ratio`, 캡션 모양.
-  - HWP: deflate 끝 블록, 인증서 암호화 bit 8, bit 13(개인 정보 보안 문서), 개요 수준 비트 25–27의 0 기준, 칸 주소 offset 8, 구역 개수 위치.
+  - HWP: 보호 비트(암호 bit 1, 배포용 bit 2, DRM bit 4, 인증서 DRM bit 10, 인증서 암호화 bit 8)와 bit 13(개인 정보 보안 문서), deflate 끝 블록, 개요 수준 비트 25–27의 0 기준, 칸 주소 offset 8, EQEDIT 스크립트 offset 4, 구역 개수 위치.
   - 둘 다: H2Orestart 렌디션과 같은 구역·멤버를 읽는지.
 
 **결과:**
