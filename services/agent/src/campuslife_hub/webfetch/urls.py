@@ -1,8 +1,10 @@
 """The URL rules (decision 3), which every hop passes: the Capture's url and each Location after it.
 
 parse gives a URL in one ASCII form, the one the request is made with and the one a web_snapshot records as its
-final_url: the scheme and host lowercased, the host encoded under UTS46 nontransitional processing as a browser
-encodes it (faß.test stays xn--fa-hia.test, not fass.test), a default port dropped, the fragment dropped, and
+final_url: the scheme and host lowercased, the host mapped under UTS46 (case, full-width forms, ideographic full
+stops), each ASCII label then kept as it is, as a browser keeps it (r3---sn-x, foo-, my_host), and each other label
+encoded under IDNA2008, which is stricter than a browser (faß.test becomes xn--fa-hia.test, not fass.test; an
+emoji label is refused), a default port dropped, the fragment dropped, and
 every byte of the path and query outside printable ASCII percent-encoded as UTF-8. A host that ends in a number is
 read as an IPv4 address the way the URL standard reads it (2130706433, 0x7f.1, 127.1, 0177.0.0.1), so the address
 table judges the address it names on every system, whatever that system's resolver makes of it.
@@ -26,6 +28,7 @@ BAD_PORTS = frozenset({
 })
 """The Fetch standard's bad ports: a browser does not fetch from them either."""
 PRINTABLE = "".join(chr(code) for code in range(0x21, 0x7F))
+ASCII_LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
 
 
@@ -81,13 +84,27 @@ def _host(netloc: str, hostname: str | None) -> str:
         except ValueError:
             raise BadUrl(f"[{hostname}] is not an IPv6 address") from None
     try:
-        host = idna.encode(hostname, uts46=True).decode("ascii")
+        labels = idna.uts46_remap(hostname, std3_rules=False).split(".")
     except UnicodeError as error:
         raise BadUrl(f"the host {hostname!r} is not a valid name: {error}") from None
-    labels = host.split(".")
-    if len(labels) > 1 and labels[-1] == "":
+    rooted = len(labels) > 1 and labels[-1] == ""
+    if rooted:
         labels.pop()
-    return _ipv4(labels) if NUMERIC_LABEL.fullmatch(labels[-1]) else host
+    labels = [_label(label) for label in labels]
+    if NUMERIC_LABEL.fullmatch(labels[-1]):
+        return _ipv4(labels)
+    return ".".join(labels) + ("." if rooted else "")
+
+
+def _label(label: str) -> str:
+    if label.isascii():
+        if not ASCII_LABEL.fullmatch(label):
+            raise BadUrl(f"the host label {label!r} is not a name")
+        return label
+    try:
+        return idna.alabel(label).decode("ascii")
+    except UnicodeError as error:
+        raise BadUrl(f"the host label {label!r} is not a valid name: {error}") from None
 
 
 def _port(port: int) -> int:
