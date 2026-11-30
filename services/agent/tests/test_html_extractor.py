@@ -1,7 +1,6 @@
 """The html extractor (#63 decision 15): a page's text in reading order, its h1-h6 the doc_path of the blocks under
 them, from synthetic pages the tests write."""
 
-
 import pytest
 from extract_harness import hub_with, valid_body
 from test_capture_commit import blob_store, device
@@ -68,6 +67,18 @@ def test_script_and_style_are_left_out_and_inline_markup_stays_in_its_paragraph(
     result = extracted(tmp_path, page.encode())
 
     assert [block["text"] for block in result.blocks] == ["마감은 금요일입니다 & 연장 없음", "주소\n본관 1층\n학생처"]
+
+
+@pytest.mark.parametrize(
+    ("page", "text"),
+    [
+        ("<p>a <b>bold</b> <i> x </i> b</p>", "a bold x b"),
+        ('<p>see <img alt="d"> here</p>', "see here"),
+        ("<p>one\r\ntwo\r\n\r\n three</p>", "one two three"),
+    ],
+)
+def test_blanks_between_inline_elements_fold_into_one_space(tmp_path, page, text):
+    assert [block["text"] for block in extracted(tmp_path, page.encode()).blocks] == [text]
 
 
 def test_a_table_row_is_a_paragraph_of_its_cells_joined_by_a_tab(tmp_path):
