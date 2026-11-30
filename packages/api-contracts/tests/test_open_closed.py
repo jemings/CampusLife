@@ -388,8 +388,9 @@ def test_an_open_union_names_its_known_branches_as_examples(schema_id, name):
     assert document["properties"][name]["examples"] == known["properties"][name]["enum"] == list(known["discriminator"]["mapping"])
 
 
-KNOWN_BLOCK_TYPES = ["heading", "paragraph", "page", "table", "table_row", "table_header", "notes"]
-"""#6 fixes the document extractors' vocabulary before #7 and #13 add theirs (D20: the examples are the known values)."""
+KNOWN_BLOCK_TYPES = ["heading", "paragraph", "page", "table", "table_row", "table_header", "notes", "footnote", "equation"]
+"""#6 fixes the document extractors' vocabulary, #7 adds footnote and equation, before #13 adds its own (D20: the examples
+are the known values)."""
 KNOWN_WARNING_CODES = ["no_text_layer", "limit_reached", "replaced_characters", "objects_skipped"]
 
 
