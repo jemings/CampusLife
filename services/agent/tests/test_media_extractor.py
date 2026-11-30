@@ -95,6 +95,23 @@ def test_a_zero_sample_rate_channel_count_width_or_height_is_absent(tmp_path):
     assert tracks == [{"type": "audio", "codec": "mp4a", "duration_ms": 1000}, {"type": "video", "codec": "avc1", "duration_ms": 1000}]
 
 
+@pytest.mark.parametrize(("size", "expected"), [(28, {"channels": 2, "sample_rate": 48000}), (27, {})])
+def test_an_audio_sample_entry_names_its_rate_and_channels_only_when_it_holds_them(tmp_path, size, expected):
+    """They end at the entry's 28th byte."""
+    entry = audio_entry()
+    cut = box(b"mp4a", entry[8:8 + size])
+
+    assert tracks_of(tmp_path, trak(b"soun", cut, 1000, 1000)) == [{"type": "audio", "codec": "mp4a", "duration_ms": 1000, **expected}]
+
+
+@pytest.mark.parametrize(("size", "expected"), [(28, {"width": 1280, "height": 720}), (27, {})])
+def test_a_video_sample_entry_names_its_size_only_when_it_holds_it(tmp_path, size, expected):
+    entry = video_entry()
+    cut = box(b"avc1", entry[8:8 + size])
+
+    assert tracks_of(tmp_path, trak(b"vide", cut, 1000, 1000)) == [{"type": "video", "codec": "avc1", "duration_ms": 1000, **expected}]
+
+
 def test_a_version_2_sound_description_leaves_its_rate_and_channels_out(tmp_path):
     """QuickTime's version 2 keeps them in fields of its own; the version 0 places hold placeholders."""
     assert tracks_of(tmp_path, trak(b"soun", audio_entry(b"lpcm", version=2), 1000, 1000)) == [{"type": "audio", "codec": "lpcm", "duration_ms": 1000}]
@@ -248,6 +265,25 @@ def test_adts_whose_first_frame_does_not_read_is_corrupt(tmp_path, data):
     assert refused(tmp_path, data, ADTS) is Status.CORRUPT
 
 
+def id3(size, flags=0):
+    """An ID3v2.4 header whose tag holds size bytes after it, a synchsafe integer of 7 bits a byte."""
+    return b"ID3\x04\x00" + bytes([flags]) + bytes((size >> shift) & 0x7F for shift in (21, 14, 7, 0))
+
+
+@pytest.mark.parametrize(("tag", "after"), [(id3(20) + bytes(20), b""), (id3(200, 0x10) + bytes(210), b""), (id3(20) + bytes(20), b"TAG" + bytes(125))], ids=[
+    "a tag", "a tag with a footer", "a tag and an ID3v1 tag after the frames",
+])
+def test_adts_after_an_id3_tag_reads_as_adts(tmp_path, tag, after):
+    """identify calls a file that starts with ID3 audio/mpeg; ADTS frames after the tag are still AAC."""
+    assert read(tmp_path, tag + adts_frame(300) * 2000 + after, {"format": "mp3"}) == {
+        "duration_ms": 42666, "tracks": [{"type": "audio", "sample_rate": 48000, "channels": 2, "duration_ms": 42666}],
+    }
+
+
+def test_mpeg_frames_after_an_id3_tag_read_through_tinytag(tmp_path):
+    assert read(tmp_path, id3(20) + bytes(20) + mpeg_frames(200), {"format": "mp3"})["tracks"][0]["sample_rate"] == 44100
+
+
 def test_an_mp3_reads_through_tinytag(tmp_path):
     assert read(tmp_path, mpeg_frames(200), {"format": "mp3"}) == {
         "duration_ms": 5224, "tracks": [{"type": "audio", "sample_rate": 44100, "channels": 2, "duration_ms": 5224}],
@@ -258,6 +294,10 @@ def test_a_wav_reads_through_tinytag(tmp_path):
     assert read(tmp_path, wav(seconds=2, rate=16000, channels=1), {"format": "wav"}) == {
         "duration_ms": 2000, "tracks": [{"type": "audio", "sample_rate": 16000, "channels": 1, "duration_ms": 2000}],
     }
+
+
+def test_a_wav_of_no_samples_states_no_duration(tmp_path):
+    assert read(tmp_path, wav(seconds=0), {"format": "wav"}) == {"tracks": [{"type": "audio", "sample_rate": 16000, "channels": 1}]}
 
 
 def test_a_wav_without_a_format_chunk_states_nothing_but_one_audio_track(tmp_path):
