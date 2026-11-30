@@ -105,7 +105,7 @@
       "const": true
     },
     "x-block-anchor": {
-      "description": "Rule block_anchor: every ref of a block, of any kind, has the body's blob as its blob and no capture. Only the Hub's validator reads it: an extractor's output is untrusted input.",
+      "description": "Rule block_anchor: every ref of a block, of any kind, has the body's blob as its blob and no capture, so a media_time in a block is anchored by blob. Only the Hub's validator reads it: an extractor's output is untrusted input.",
       "const": true
     },
     "x-set-targets": {
