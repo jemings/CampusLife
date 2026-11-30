@@ -11,7 +11,8 @@ from extract_harness import hub_with
 from test_capture_commit import blob_store, device
 from web_server import PUBLIC, Connector, Resolver, redirect, response, web_server
 
-from campuslife_hub import changes, ingest, jobs, purge, web_snapshots, webfetch
+from campuslife_hub import artifacts, changes, ingest, jobs, purge, web_snapshots, webfetch
+from campuslife_hub.artifacts import WEB_SNAPSHOT
 from campuslife_hub.extract.fakes import fake
 from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.ingest import INGEST, REPROCESS
@@ -232,6 +233,49 @@ async def test_purging_a_file_of_a_link_capture_leaves_its_fetch(db, device, blo
     assert purged.target.snapshots_of == ()
     assert [job.state for job in await hub.jobs(FETCH)] == [JobState.SUCCEEDED]
     assert [artifact["subject_ref"] for artifact in await hub.artifacts("web_snapshot")] == [f"capture:{capture['id']}"]
+
+
+async def test_a_reprocess_while_the_first_fetch_waits_to_be_tried_again_keeps_one_snapshot(db, device, blob_store, tmp_path):
+    """The reprocess plans a second fetch, as no snapshot is held yet; once the first one keeps the page, the second
+    finds it held when it runs and neither fetches nor records."""
+    routes = {"/notice": response(503, b"busy", ())}
+    async with web_server(routes) as server:
+        hub = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        capture = await hub.capture(url=URL)
+        await hub.settle()
+        await reprocess(hub, capture)
+        await hub.settle()
+        routes["/notice"] = text_page()
+
+        await hub.settle(retries=1)
+
+    assert [job.state for job in await hub.jobs(FETCH)] == [JobState.SUCCEEDED, JobState.SUCCEEDED]
+    assert len(await hub.artifacts("web_snapshot")) == 1
+    assert len(server.requests) == 3
+
+
+async def test_a_fetch_that_finds_a_snapshot_recorded_while_it_fetched_records_none(db, device, blob_store, tmp_path):
+    """Two fetches of one Capture running at once: the one that records second finds the first's in its transaction."""
+    hub = None
+    first = {}
+
+    async def meanwhile(_):
+        other = await hub.db.write(lambda tx: hub.registry.enqueue(tx, web_snapshots.fetch_spec(first["capture"], "another"), now=hub.clock()))
+        content = await hub.store(b"the page as another fetch kept it")
+        first["artifact"] = await hub.db.write(lambda tx: artifacts.record(
+            tx, other, WEB_SNAPSHOT, content, fetched={"final_url": URL, "media_type": "text/plain"}))
+        yield text_page()
+
+    async with web_server({"/notice": meanwhile}) as server:
+        hub = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        first["capture"] = (await hub.capture(url=URL))["id"]
+        await hub.runner.run_one()
+        [fetch] = await hub.jobs(FETCH)
+
+        await hub.runner.run_one()
+
+    assert (await hub.job(fetch.id)).state is JobState.SUCCEEDED
+    assert [artifact["id"] for artifact in await hub.artifacts("web_snapshot")] == [first["artifact"]["id"]]
 
 
 async def test_a_page_that_cannot_be_reached_now_is_tried_again(db, device, blob_store, tmp_path):
