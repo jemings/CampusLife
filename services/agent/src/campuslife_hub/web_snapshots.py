@@ -3,7 +3,9 @@
 capture.ingest's planner plans fetch.web_snapshot for a Capture with a url, subject capture:<id> and no inputs, its
 capture id a param (job_key holds no subject). It converges: a Capture that holds a web snapshot is not fetched
 again, and a reprocess then reads the snapshot again through the file pipeline only; nor is one whose snapshot a
-purge removed (D2, U2), and a purge cancels the fetches still to run for it. Nothing fetches again by itself.
+purge removed (D2, U2), and a purge cancels the fetches still to run for it. Nothing fetches again by itself. The
+handler asks the same before it fetches and again in the transaction that would record, so a fetch planned while
+another of the same Capture waited or ran ends without fetching or recording a second snapshot.
 
 The handler reads the url from the Capture, fetches it in the Hub process (the extractor child has no network) into
 work/<job id>/, and stores the body as a Blob, the content of a web_snapshot Artifact with what it was fetched as
@@ -65,11 +67,14 @@ class WebSnapshots:
         registry.handle(FETCH, self.pipeline, self.fetch, timeout=timedelta(seconds=self.limits.total_s) + HANDLER_SLACK)
         registry.plan(PLANNER, self.planner, capture_status=self.status)
 
+    @staticmethod
+    def settled(runner: Tx | Snapshot, capture_id: str) -> bool:
+        """Whether the Capture needs no fetch: it holds a web snapshot, or lost one to a purge."""
+        return artifacts.current(runner, f"capture:{capture_id}", WEB_SNAPSHOT) is not None or snapshot_purged(runner, capture_id)
+
     def plan(self, runner: Tx | Snapshot, capture: dict, reprocess: str | None) -> list[JobSpec]:
-        """A fetch for a Capture with a url that holds no web snapshot and never lost one to a purge."""
-        if "url" not in capture or artifacts.current(runner, f"capture:{capture['id']}", WEB_SNAPSHOT) is not None:
-            return []
-        return [] if snapshot_purged(runner, capture["id"]) else [fetch_spec(capture["id"], reprocess)]
+        """A fetch for a Capture with a url that needs one."""
+        return [] if "url" not in capture or self.settled(runner, capture["id"]) else [fetch_spec(capture["id"], reprocess)]
 
     async def planner(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
         return await context.db.read(lambda snap: self.plan(snap, view.capture, view.reprocess))
@@ -79,6 +84,8 @@ class WebSnapshots:
         capture = await context.db.read(lambda snap: store.get(snap, EntityRef(Entity.CAPTURE, capture_id)))
         if capture is None or "url" not in capture:
             return Failed(f"capture {capture_id} is not in the Hub or has no url")
+        if await context.db.read(lambda snap: self.settled(snap, capture_id)):
+            return Succeeded()
         work = context.work_dir(job)
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True)
@@ -98,6 +105,8 @@ class WebSnapshots:
             shutil.rmtree(work, ignore_errors=True)
 
     def _record(self, tx: Tx, registry: JobRegistry, job: Job, content: str, got: Fetched) -> None:
+        if self.settled(tx, job.params["capture_id"]):
+            return
         artifacts.record(tx, job, WEB_SNAPSHOT, content, fetched={"final_url": got.final_url, "media_type": got.media_type})
         self.files.plan_blob(tx, registry, content, job.params.get(REPROCESS))
 
