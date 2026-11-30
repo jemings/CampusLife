@@ -6,9 +6,10 @@ import hashlib
 import io
 import struct
 import zipfile
+from dataclasses import replace
 
 import malicious_files as make
-from extract_harness import hub_with, valid_body
+from extract_harness import TEST_LIMITS, hub_with, valid_body
 from media_files import LECTURE_MP4, LECTURE_PAYLOAD, adts_frame, audio_entry, box, ftyp, movie, mpeg_frames, trak, wav
 from test_capture_commit import blob_store, device
 
@@ -194,3 +195,22 @@ async def test_damaged_and_unsupported_members_leave_the_archive_partial_and_a_d
     bodies = await bodies_by_blob(hub)
     assert [bodies[sha(data)]["warnings"] for data in (text, listed, methods, nested)] == [[{"code": "member_unreadable"}]] * 4
     assert bodies[sha(methods)]["blocks"][0]["text"] == "notes.txt\ndata.bin\nok.txt"
+
+
+async def test_an_inner_archive_is_read_from_a_file_so_it_takes_no_memory_of_its_size(db, device, blob_store, tmp_path):
+    """A 240 MiB inner archive under a 256 MiB child: held in memory it would leave the child no room."""
+    inner_path, outer_path = tmp_path / "inner.zip", tmp_path / "outer.zip"
+    with zipfile.ZipFile(inner_path, "w", zipfile.ZIP_STORED) as written:
+        written.writestr("pad.bin", bytes(240 * MiB))
+        written.writestr("노트.txt", "정렬 노트".encode())
+    with zipfile.ZipFile(outer_path, "w", zipfile.ZIP_STORED) as written:
+        written.write(inner_path, "inner.zip")
+    hub = hub_with(db, blob_store, device, tmp_path, limits=replace(TEST_LIMITS, mem_bytes=256 * MiB))
+    await hub.capture(("실습.zip", outer_path))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.archive")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    [body] = (await bodies_by_blob(hub)).values()
+    assert places(body)[1:] == [("paragraph", "정렬 노트", None, {"kind": "archive_member", "member": ["inner.zip", "노트.txt"]})]
