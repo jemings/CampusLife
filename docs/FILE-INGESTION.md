@@ -35,7 +35,7 @@ CampusLife는 이를 별도 기능으로 분리하지 않습니다. 녹음·사�
 | 스캔 PDF | .pdf | 페이지 렌더링 + OCR | 표/판서/도식 설명 |
 | 프레젠테이션 | .pptx, .ppt | 슬라이드 제목/본문/노트/표 | 슬라이드별 요약과 흐름 |
 | 문서 | .docx, .doc | 제목/문단/표/링크 | 안내, 과제 지침, 핵심 설명 |
-| 한글 문서 | .hwpx, .hwp | HWPX XML 또는 검증된 HWP 변환기 | 한국어 강의안/행정 문서 분석 |
+| 한글 문서 | .hwpx, .hwp(HWP 5) | 개요 제목/문단/표/각주·미주/수식 스크립트/글상자·캡션 | 한국어 강의안/행정 문서 분석 |
 | 스프레드시트 | .xlsx, .csv, .tsv | 시트/셀/표/수식/헤더 | 실험 결과, 데이터 설명 |
 | 이미지 | .jpg, .png, .heic, .webp | EXIF, OCR, 영역 | 판서, 수식, 다이어그램, 표 |
 | 오디오 | .m4a, .mp3, .wav | metadata, STT | 전사, 구간별 요약 |
@@ -47,7 +47,7 @@ CampusLife는 이를 별도 기능으로 분리하지 않습니다. 녹음·사�
 
 초기 우선순위는 PDF, PPTX, DOCX, HWPX/HWP, XLSX/CSV, 이미지, TXT/MD, ZIP입니다. 동영상과 고급 포맷은 다음 단계에서 추가합니다.
 
-구형 .ppt/.doc 바이너리 포맷은 직접 parser를 무리하게 구현하지 않습니다. 변환 도구 또는 사용자가 변환한 파일을 통해 처리하고 fallback 상태를 분명히 표시합니다.
+구형 .ppt/.doc 바이너리 포맷은 직접 parser를 무리하게 구현하지 않습니다(HWP 5는 D32의 reader가 읽음). 변환 도구 또는 사용자가 변환한 파일을 통해 처리하고 fallback 상태를 분명히 표시합니다.
 
 ## 4. 공통 데이터 구조
 
@@ -86,8 +86,9 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - PPTX·DOCX·XLSX: 표준 라이브러리. ZIP은 `safe_zip`, XML은 `safe_xml` 관문으로 열고 `extract/ooxml.py`가 content types·relationships를 읽습니다. python-pptx·python-docx·openpyxl은 쓰지 않습니다(무거운 네이티브 의존성, openpyxl은 수식과 캐시값을 한 번에 주지 않음, D29)
 - CSV/TSV: 표준 라이브러리 `csv`
 - 구형 .doc·.xls·.ppt: OLE 판별만 하고(`cfb`, olefile) 추출기는 두지 않습니다. 열람은 LibreOffice 렌디션이 맡습니다(D31)
-- HWPX: ZIP 컨테이너 내부 XML parser(#7)
-- HWP: 텍스트 추출은 `cfb` 관문 위의 reader 또는 검증된 변환 도구(#7). 열람용 렌디션은 LibreOffice와 H2Orestart(D31). 학교 문서 샘플로 한글·표·수식 보존을 검증([사내] #60)
+- HWPX: 표준 라이브러리(`extract/hwpx.py`). ZIP은 `safe_zip`, XML은 `safe_xml` 관문으로 엽니다(D32)
+- HWP 5: 표준 라이브러리와 olefile(`extract/hwp.py`, `cfb` 관문 위). HWP 3.x는 읽지 않습니다(§6). 열람용 렌디션은 LibreOffice와 H2Orestart입니다(D31). 학교 문서 샘플로 한글·표·수식 보존을 확인하는 일은 [사내] #60입니다
+  - 비교한 안과 버린 이유(D32): pyhwp·pyhwp2는 AGPLv3+입니다. libhwp는 wheel이 cp311까지만 있고 소스 빌드에는 Rust 도구가 필요해, Python 3.12 이상인 Hub의 wheel 설치에 맞지 않습니다(마지막 릴리스 2022-11). python-hwpx는 `lxml<7,>=4.9`에 의존해 `safe_xml` 관문(D29) 밖에서 XML을 파싱합니다. 7.0.x는 HWP 5.0도 열지만, 암호·배포용 HWP는 지원하지 않습니다(PyPI). 한컴오피스 COM 자동화는 한컴 설치가 필요해 CI에서 돌릴 수 없습니다. 렌디션 PDF에서 읽는 안은 추출의 입력이 Blob과 params뿐이라는 결정(#7 본문 "세 추출기 이슈 공통 결정"의 렌디션 항목)에 어긋납니다. 직접 읽는 reader는 새 의존성이 없고(olefile은 BSD·순수 Python이고 이미 씀) Windows에 따로 설치할 것이 없습니다. 다른 후보는 라이선스·설치·Python 버전 관문에서 탈락했으므로 보존률은 재지 않았습니다
 - 이미지: Pillow + OCR/Vision provider
 - Audio/Video: FFmpeg 기반 metadata/audio extraction, STT/Vision adapter
 - HTML·XHTML: 표준 라이브러리 `html.parser`(`extract/html.py`, D30). EPUB: 추출기 없음
@@ -111,11 +112,34 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - 열람용 PDF 렌디션은 숨김 슬라이드도 쪽으로 넣어 슬라이드 N이 N쪽입니다(D31).
 - 차트와 이미지가 포함된 경우 별도 이미지 분석을 요청할 수 있습니다.
 
-### DOCX/HWP/HWPX
+### DOCX
 - 제목 계층, 문단, 표, 하이퍼링크를 보존합니다.
-- HWPX는 XML 기반 내부 구조를 추출합니다.
-- 구형 HWP 바이너리는 도구 호환성이 다를 수 있으므로 성공/부분 성공/변환 필요 상태를 구분합니다.
 - 비밀번호 보호, DRM 파일은 우회하지 않습니다.
+
+### HWP/HWPX (D32)
+- HWPX는 `Contents/content.hpf`의 spine 순서로 파트를 읽습니다. spine에서 반복되는 파트는 한 번만 읽습니다. HWP 5는 DocInfo가 선언한 구역 개수만큼 `BodyText/Section0`…`Section{n-1}`을 읽고, 다른 스트림은 읽지 않습니다. 렌디션(H2Orestart)과 다른 내용을 읽지 않기 위해서입니다(렌디션이 그렇게 읽는지는 [사내] #60).
+- 제목은 문단 모양에 개요 수준이 있을 때만입니다(D13). 글자 크기나 "1." 같은 패턴으로 추정하지 않으므로, 개요 스타일이 없는 공지는 heading 없이 문단만 남습니다. 위치는 모두 `doc_path`(heading_path, block_index)입니다. HWP는 쪽 나눔을 저장하지 않습니다.
+- 블록은 다음과 같습니다.
+  - 문단과 개요 제목.
+  - `table`: 칸은 주소대로 놓고, 병합 칸은 왼쪽 위에 씁니다.
+  - `footnote`: 각주·미주.
+  - `equation`: 한컴 수식 스크립트의 텍스트입니다.
+  - 글상자와 표·그림 캡션: 문단 블록입니다.
+
+  각주·수식은 앵커한 문단과, 그 문단에서 먼저 시작한 것(표, 글상자, 캡션, 다른 각주·수식) 뒤에 놓입니다. 그래서 한 문단에 앵커한 것들은 그 문단 바로 뒤에 시작한 순서대로 놓입니다. 표 칸 안에 앵커한 각주·수식은 그 표 뒤에 놓입니다.
+- 머리말·꼬리말·숨은 설명·필드 지시문은 뺍니다. 자동 번호는 쓰지 않습니다. 그림·OLE·차트·동영상은 블록 없이 `objects_skipped`로 남깁니다.
+- 문서 보호는 우회하지 않습니다. `PrvText`(미리 보기 텍스트)로 대신 읽지도 않습니다. HWP의 보호 비트는 공개 스펙에 따라 다음처럼 처리합니다(실제 저장본은 [사내] #60).
+  - 암호 문서와 배포용 문서는 `password_required`이고, 어느 쪽인지는 job의 실패 이유가 말합니다. 배포용 문서는 뷰어에서 열려도 본문이 암호화되어 있습니다.
+  - DRM·인증서 DRM·인증서 암호화 문서는 비밀번호로 열리지 않으므로 `unsupported`입니다.
+  - HWPX는 `META-INF/manifest.xml`이 암호화를 말하면 `password_required`입니다.
+- 손상은 `corrupt`입니다.
+  - 공통: 대소문자만 다른 이름이 둘인 파일(HWPX 멤버, HWP 항목).
+  - HWPX: spine이 없거나 없는 파트를 가리키는 HWPX.
+  - HWP: 선언한 구역이 없거나 구역 개수가 0인 HWP, 길이가 스트림을 넘는 record, 풀리지 않거나 deflate 끝 전에 끝나는 스트림.
+- **HWP 3.x는 지원하지 않습니다.**
+  - 실제 HWP 3 파일은 OLE 복합 파일이 아니므로 identify가 `application/octet-stream`으로 판별합니다. identify job만 남고 extract·render job은 없습니다(추출도 렌디션도 없음). 로컬 UI에는 `its name or declared type says another kind of file than its bytes, which are application/octet-stream`와 `no extractor reads application/octet-stream`가 보입니다(화면 문구는 영어).
+  - 버전 3을 적은 OLE 파일은 `unsupported`입니다.
+  - 어느 쪽이든 한글에서 HWPX로 저장해 다시 넣으면 읽힙니다.
 
 ### XLSX/CSV
 - 워크북·시트·행열 구조를 유지합니다.
@@ -203,18 +227,24 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 | `max_block_text_chars` / `max_text_chars` | 200,000 / 8,000,000자 | 위 출력·본문 상한 안에 들도록 정함 |
 | `body_max_bytes` (Hub가 저장하는 본문, canonical JSON) | 64 MiB | `max_blocks`에서 멈춘 본문이 약 12.6 MiB |
 | `zip_max_members` | 10,000 | 멤버 10,000개 ZIP의 identify가 0.05 s·26 MiB |
-| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 측정하지 않음. 멤버를 읽는 #13이 측정함 |
+| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 여기서는 측정하지 않음. 파트·스트림을 이 상한 아래에서 푸는 `hwpx`·`hwp`는 자기 입력으로 쟀고(아래, #7), ZIP 멤버를 읽는 #13이 그 쪽을 잼 |
 | `zip_max_ratio` (멤버 하나의 압축 해제 비율) | 200 | 0으로 채운 64 MiB의 deflate 비율 1,029(zip bomb)와, 한 문단을 140번 반복한 1 MiB Markdown의 비율 3.8 사이 |
 | `zip_max_depth` (ZIP 안의 ZIP) | 2 | 바깥 ZIP과 그 안 한 단계 |
 
-identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기와 상관없이 판별합니다. 앞부분을 읽고, ZIP은 멤버 이름만 보고(경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 `cfb` 관문으로 FAT와 디렉터리만 읽어 루트 디렉터리 항목(`WordDocument`, `Workbook`·`Book`, `PowerPoint Document`, `FileHeader`, 암호화된 OOXML의 `EncryptedPackage`·`\x06DataSpaces`)으로 판별합니다. PDF 머리 `%PDF-`는 앞 1024바이트 안에서 찾습니다. 바이트 상한은 extract·render job에 걸립니다. `input_max_bytes`는 Blob을 읽을 때, ZIP 전체 바이트는 추출기가 아카이브를 열 때, ZIP 멤버 바이트와 압축 비율은 멤버를 읽을 때 겁니다(D26).
+identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기와 상관없이 판별합니다. 앞부분을 읽고, ZIP은 멤버 이름만 보고(경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 `cfb` 관문으로 FAT와 디렉터리만 읽어 루트 디렉터리 항목(`WordDocument`, `Workbook`·`Book`, `PowerPoint Document`, `FileHeader`, 암호화된 OOXML의 `EncryptedPackage`·`\x06DataSpaces`)으로 판별합니다. 항목 이름은 MS-CFB처럼 대소문자 없이 비교합니다(D32). PDF 머리 `%PDF-`는 앞 1024바이트 안에서 찾습니다. 바이트 상한은 extract·render job에 걸립니다. `input_max_bytes`는 Blob을 읽을 때, ZIP 전체 바이트는 추출기가 아카이브를 열 때, ZIP 멤버 바이트와 압축 비율은 멤버를 읽을 때 겁니다(D26).
 
 측정은 모두 로컬(Linux, CPython 3.12, 2026-11-28)에서 시험이 만든 합성 입력(한국어·영어 Markdown, ZIP)으로 했고, 사용자 파일이나 운영 데이터가 아닙니다. 수치와 측정 방법은 `limits.py` docstring에 있습니다.
 
 형식별 추출기(`delimited`·`docx`·`pptx`·`xlsx`·`pdf`)는 위 기본값을 그대로 쓰고(OOXML 셋은 `max_tree_part_bytes` 16 MiB를 더함), 각 모듈의 `LIMITS` docstring이 그 형식의 합성 입력으로 실제 child를 5회 잰 중앙값과 범위를 적습니다(로컬, 2026-11-30). 예: 500쪽 합성 PDF가 0.23 s, 상주 메모리 34 MiB, 주소 공간 46 MiB였고, 500쪽을 읽는 가장 작은 RLIMIT_AS는 47 MiB였습니다. 실제 강의 파일로 하는 확인은 #60([사내])이 맡습니다.
 - `html` 추출기는 위 기본값을 그대로 씁니다. 페이지는 `max_text_chars` × 4 = 32,000,000바이트(마크업 포함)까지 읽고, 그 뒤는 `limit_reached`로 partial입니다. 웹 스냅샷 상한 32 MiB보다 조금 작습니다. 로컬 합성 측정(Linux, CPython 3.12, 2026-11-30, 32 MiB 합성 페이지를 실제 child로 5회, 중앙값): 짧은 문단은 `max_blocks`에서 0.21 s·109 MiB, 긴 한국어 문단은 `max_text_chars`에서 0.17 s·119 MiB, 마크업뿐인 페이지는 바이트 상한까지 읽어 2.97–7.39 s·111–326 MiB, 메모리가 가장 컸던 경우(단어와 `<`만 있는 글)는 5.26 s·468 MiB였습니다. 실제 페이지로는 측정하지 않았습니다. 수치는 `extract/html.py`의 `LIMITS` docstring에 있습니다.
+- `hwpx`는 위 기본값을 그대로 씁니다. 파트를 통째로 읽어 스트림으로 파싱하므로 ZIP 상한이 파트마다의 크기와 비율을 묶습니다. `hwp`는 기본값에 `cfb_max_entries` 10,000을 더한 `HwpLimits`를 씁니다. DocInfo와 구역의 압축 해제에는 ZIP 상한을 그대로 겁니다. 스트림 하나는 `zip_max_member_bytes`·`zip_max_ratio`, 합계는 `zip_max_total_bytes`이고, 넘으면 `unsafe_input`입니다.
+  - 출처: 로컬 합성 측정입니다(Linux, CPython 3.12, 2026-11-30 ~ 2026-12-01, 시험 생성기 `tests/hwp_files.py`의 합성 입력을 실제 child로 5회 잰 중앙값과 최대 RSS). 실제 한컴 저장본으로는 측정하지 않았고, 실제 강의 파일의 크기·항목 수·압축 비율은 [사내] #60이 확인합니다. 수치와 방법은 `extract/hwpx.py`·`extract/hwp.py`의 `LIMITS` docstring에 있습니다.
+  - `cfb_max_entries`: 항목 10,000개(구역 9,997개)는 4.10 s·43 MiB입니다. 상한을 풀면 25,000개가 `max_blocks`에서 20.03 s 걸립니다. olefile은 스트림을 찾을 때 항목을 차례로 훑으므로 비용이 항목 수의 제곱에 비례합니다. 기본 상한에서 그 파일은 1.45 s에 `unsafe_input`입니다.
+  - HWPX: 문단 30만 개는 `max_blocks`에서 0.27 s·118 MiB입니다. 2백만 run짜리 문단 하나(111.5 MiB XML)는 `max_text_chars`에서 8.45 s·262 MiB입니다. `zip_max_member_bytes` 바로 아래인 251 MiB XML 표는 11.41 s·525 MiB입니다. 빈 행 백만 개 끝에 `MAX_COLUMNS` 칸이 있는 표는 2.71 s·136 MiB입니다(행을 표 폭만큼 만들던 때는 1 GiB를 넘었음).
+  - HWP: 문단 30만 개는 0.16 s·59 MiB, 6만 행 표는 1.19 s·70 MiB, 각주·수식이 달린 문단 10만 개는 0.21 s·83 MiB입니다. 문단 모양 1,600만 개(0.7 MiB)는 2.93 s·265 MiB입니다. 제어 문자 없는 1.33억 자 문단(1.8 MiB)은 `max_text_chars`에서 1.57 s·529 MiB이고, 248 MiB로 풀리는 구역은 0.36 s·518 MiB입니다. 메모리가 가장 큰 경우가 이 둘입니다. 구역을 통째로 푼 뒤 읽으므로 `zip_max_member_bytes`와 `mem_bytes`가 함께 갑니다.
+  - 변화 없이 반복한 합성 마크업이나 음절은 `zip_max_ratio` 200을 넘어 `unsafe_input`입니다. 예를 들어 같은 run 2백만 개는 약 300배입니다. 실제 파일의 비율은 #60이 확인합니다.
 - LibreOffice 변환기 둘(`libreoffice`, `libreoffice_hwp`)은 `extract/office.py`의 `LIMITS`(시간 120 s, 메모리 1 GiB, 나머지는 기본값)를 씁니다. 측정하지 않은 값이고, 실도구 CI가 그 안에서 합성 덱·문서·워크북을 렌디션하는 것만 봅니다. 실제 강의 파일로 재는 일은 [사내] #60입니다. 시작할 때의 probe(`--version`, `unopkg list --shared`)도 같은 메모리 상한과 측정하지 않은 60 s로 돕니다(D31).
-- 손상 자료와 열기 비밀번호·DRM은 우회하지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어 읽습니다(D29).
+- 손상 자료와 열기 비밀번호·DRM은 우회하지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어 읽습니다(D29). HWP의 배포용 문서도 `password_required`이고, 미리 보기 텍스트로 대신 읽지 않습니다(D32).
 - **웹 스냅샷(D30):** 링크 Capture의 페이지는 **주소 관문**(`webfetch` 모듈 하나)으로만 가져옵니다. 관문은 httpcore의 연결 지점에서 이름을 한 번 풀고, 받은 주소를 모두 거부 표로 판정하고, 판정한 주소로 연결합니다. 리다이렉트 hop마다 다시 풀고 다시 판정하므로 DNS rebinding도 막히고, 답 가운데 하나라도 거부 주소면 전부 거부합니다.
   - 거부 표: IPv4는 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4. IPv6는 2000::/3만 허용하고 그 안의 2001::/23(Teredo 포함)·2001:db8::/32·2002::/16(6to4)은 거부. 그래서 **tailnet 두 범위**(100.64.0.0/10, fd7a:115c:a1e0::/48), loopback, 사설, link-local, IPv4-mapped, NAT64, 멀티캐스트가 모두 막힙니다.
   - URL 규칙(hop마다): http/https만, userinfo가 있으면 `unsupported`, 포트는 1–65535 가운데 Fetch 표준의 bad port만 거부. host는 UTS46으로 매핑한 뒤 ASCII label은 그대로 두고(브라우저처럼 `r3---sn-x`, `foo-`, 밑줄을 받음) 비ASCII label만 IDNA2008로 바꿉니다(`faß.test` → `xn--fa-hia.test`). 이모지 label은 `unsupported`라 브라우저보다 엄격합니다. 숫자로 끝나는 host(`2130706433`, `0x7f.1`, `127.1`, `0177.0.0.1`)는 URL 표준대로 IPv4로 읽어 표가 판정합니다.
@@ -238,7 +268,7 @@ identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기�
 1. 파일 다중 첨부와 LectureSession 연결(Relation)
 2. PDF 텍스트 및 OCR, PDF 렌디션
 3. PPTX/DOCX/XLSX
-4. HWPX 및 HWP fallback
+4. HWPX 및 HWP 5(D32)
 5. 이미지 및 코드/텍스트/ZIP
 6. 다중 문서 통합 요약과 근거 추적
 7. 오디오/비디오/자막 처리
