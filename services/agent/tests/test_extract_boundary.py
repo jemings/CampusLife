@@ -19,7 +19,7 @@ CHILD_ROOTS = (
 )
 """The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59)."""
 CHILD_ALLOWED = frozenset({
-    "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "html", "importlib", "io", "json",
+    "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "shutil", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
     "olefile", "pypdfium2",
 })
