@@ -1,8 +1,10 @@
-"""ConflictRecords (D18, D24 decisions 1, 2, 6 and 11): what a patch submitted and the Hub did not write.
+"""ConflictRecords (D18, D24 decisions 1, 2, 6 and 11): what a patch or a conflict.resolve submitted and the Hub did
+not write.
 
 One record per Mutation, its id the Mutation's mutation_id, holding the submitted changes of the keys that were not
-written as the patch's set sent them. Open while it carries set, resolved once it carries resolved instead. Every write
-goes through store.write, so records reach the changes feed as entity conflict_record.
+written as its set sent them. A conflict.resolve refused as deleted keeps none. Open while it carries set, resolved
+once it carries resolved instead. Every write goes through store.write, so records reach the changes feed as entity
+conflict_record.
 """
 
 from __future__ import annotations
