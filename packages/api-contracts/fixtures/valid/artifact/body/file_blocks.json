@@ -117,6 +117,38 @@
           "slide": 3
         }
       ]
+    },
+    {
+      "id": "0808080808080808080808080808080808080808080808080808080808080808",
+      "block_type": "footnote",
+      "text": "분량은 A4 두 쪽 이내입니다.",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 1
+        }
+      ]
+    },
+    {
+      "id": "0909090909090909090909090909090909090909090909090909090909090909",
+      "block_type": "equation",
+      "text": "{1} over {n} sum _{i=1} ^{n} x_i",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 2
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,113 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "hwpx",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "832e318b7ab5d7e430800b123fd3e7c5b8e794c91abbecba052a0195228f76f3",
+      "block_type": "heading",
+      "text": "1. 실습 안내",
+      "payload": {
+        "level": 1
+      },
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [],
+          "block_index": 0
+        }
+      ]
+    },
+    {
+      "id": "3066a3481d7f96c67812b79ef5378cdb99cf4b5351ef1a21cccd0b6c0699d809",
+      "block_type": "paragraph",
+      "text": "보고서는 HWPX로 제출합니다.",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 0
+        }
+      ]
+    },
+    {
+      "id": "f5864686b165438b6f3d3b8c10dab7ee172f94eaa4cfe1265a47feffb6b89f52",
+      "block_type": "footnote",
+      "text": "분량은 A4 두 쪽 이내입니다.",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 1
+        }
+      ]
+    },
+    {
+      "id": "fdf9352bf34d17149588275f3088f0b73e9435a78b15b55e44bc714381345d50",
+      "block_type": "paragraph",
+      "text": "평균은 다음과 같이 구합니다.",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 2
+        }
+      ]
+    },
+    {
+      "id": "c0b5329fa21300e21a94132d5be47c459b8290fff72a74b6e305a8ada7d10c99",
+      "block_type": "equation",
+      "text": "bar{x} = {1} over {n} sum _{i=1} ^{n} x_i",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 3
+        }
+      ]
+    },
+    {
+      "id": "a986ee8833db03d031874b393fe343fafe86b712bf93be8b76d5453df29f03fd",
+      "block_type": "table",
+      "text": "주차\t과제\n1\t정렬\n2\t",
+      "refs": [
+        {
+          "v": 1,
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "kind": "doc_path",
+          "heading_path": [
+            "1. 실습 안내"
+          ],
+          "block_index": 4
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "code": "objects_skipped"
+    }
+  ]
+}
