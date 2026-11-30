@@ -1,19 +1,25 @@
-"""ConflictRecords (D18, D24 decisions 1, 2, 6 and 11): what a patch submitted and the Hub did not write.
+"""ConflictRecords (D18, D24 decisions 1, 2, 6 and 11): what a patch or a conflict.resolve submitted and the Hub did
+not write.
 
 One record per Mutation, its id the Mutation's mutation_id, holding the submitted changes of the keys that were not
-written as the patch's set sent them. Open while it carries set, resolved once it carries resolved instead. Every write
-goes through store.write, so records reach the changes feed as entity conflict_record.
+written as its set sent them. A conflict.resolve refused as deleted keeps none. Open while it carries set, resolved
+once it carries resolved instead. Every write goes through store.write, so records reach the changes feed as entity
+conflict_record.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from campuslife_contracts import effective_cloud_policy
 
-from . import store
+from . import audit, store
+from .audit import AuditEvent
+from .clock import instant
 from .db import Snapshot, Tx
+from .devices import DeviceId
 from .store import Entity, EntityRef
 
 
@@ -31,6 +37,24 @@ def keep(tx: Tx, mutation_id: str, target: EntityRef, changes: dict[str, dict], 
         return (mutation_id,)
     store.write(tx, record, {"id": mutation_id, "entity_ref": f"{target.entity.value}:{target.id}", "set": kept})
     return (mutation_id,)
+
+
+def target(record: dict) -> EntityRef:
+    """The entity the record's changes were sent to."""
+    entity, identifier = record["entity_ref"].split(":", 1)
+    return EntityRef(Entity(entity), identifier)
+
+
+def resolve(tx: Tx, record: dict, mutation_id: str, device: DeviceId) -> None:
+    """Resolve an open record by mutation_id, sent by device, and audit it; a resolved one stays as the first
+    resolution left it."""
+    if "set" not in record:
+        return
+    now = datetime.now(UTC)
+    resolved = {"at": instant(now), "mutation_id": mutation_id}
+    store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), {"id": record["id"], "entity_ref": record["entity_ref"], "resolved": resolved})
+    details = {"conflict_record_id": record["id"], "entity_ref": record["entity_ref"], "mutation_id": mutation_id}
+    audit.record(tx, AuditEvent.CONFLICT_RESOLVED, at=now, subject=device, details=details)
 
 
 def _of(runner: Tx | Snapshot, entity_refs: Iterable[str]) -> list[dict]:
