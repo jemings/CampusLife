@@ -189,10 +189,20 @@ class _Listing:
     def flush(self) -> bool:
         if not self._lines:
             return True
-        payload = {"executables": list(self._executables)} if self._executables else None
-        added = self._outline.block("archive_listing", "\n".join(self._lines), payload=payload, ref={"kind": "document"}, payload_on_first_piece=True)
+        text = "\n".join(self._lines)
+        whole = set(_whole_lines(text, min(self._size, self._outline.room()[1])))
+        executables = [line for line in self._executables if line in whole]
+        payload = {"executables": executables} if executables else None
+        added = self._outline.block("archive_listing", text, payload=payload, ref={"kind": "document"}, payload_on_first_piece=True)
         self._lines, self._executables, self._chars = [], {}, -1
         return added
+
+
+def _whole_lines(text: str, size: int) -> list[str]:
+    """The lines of text that its first size characters, the block the payload goes on, hold whole."""
+    if len(text) <= size:
+        return text.split("\n")
+    return text[:size + 1].split("\n")[:-1]
 
 
 def _member_blocks(outline: Outline, archive: SafeZip, entry: _Entry) -> bool:
