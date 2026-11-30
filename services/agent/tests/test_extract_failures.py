@@ -82,6 +82,18 @@ async def test_a_partial_result_succeeds_partial_with_its_artifact(db, device, b
     assert ([each["text"] for each in body["blocks"]], body["warnings"]) == (["read"], [{"code": "limit_reached"}])
 
 
+async def test_a_media_time_ref_is_anchored_to_the_blob_it_was_read_from(db, device, blob_store, tmp_path):
+    hub = hub_with(db, blob_store, device, tmp_path, *FAKES)
+    cue = {"block_type": "cue", "text": "first cue", "refs": [{"kind": "media_time", "start_ms": 1000, "end_ms": 3500}]}
+
+    job = await ran(hub, "echo", {"blocks": [cue]})
+
+    assert job.state is JobState.SUCCEEDED
+    [artifact] = await hub.artifacts("extraction")
+    body, _ = await hub.body(artifact)
+    assert body["blocks"][0]["refs"] == [{"kind": "media_time", "start_ms": 1000, "end_ms": 3500, "v": 1, "blob": body["blob"]}]
+
+
 @pytest.mark.parametrize(
     ("name", "limits", "error"),
     [
