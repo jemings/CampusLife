@@ -79,3 +79,44 @@ def test_a_fat_chain_that_loops_ends_with_the_streams_declared_size(tmp_path):
         data = compound.read(["WordDocument"], max_bytes=1 << 20)
 
     assert len(data) == 256 * 36 and data[512:1024] == data[:512]
+
+
+def test_a_stream_declaring_more_bytes_than_the_file_holds_is_corrupt_before_a_looping_chain_is_read(tmp_path):
+    """A FAT loop under a large declared size would read the looped sector again up to that size: memory a small
+    file should not cost. No stream holds more than the file, so the size alone says it is damaged."""
+    path = cfb_writer.write(tmp_path / "a.hwp", {"FileHeader": b"h" * 5000}, links={"FileHeader": {9: 0}}, sizes={"FileHeader": 64 << 20})
+
+    with pytest.raises(Refused, match="more than the file") as refused, open_cfb(path) as compound:
+        compound.read(["FileHeader"], max_bytes=256 << 20)
+
+    assert refused.value.status is Status.CORRUPT
+
+
+@pytest.mark.parametrize("after", [10_000, 40], ids=["past_the_fat", "past_the_end_of_the_file"])
+def test_a_stream_whose_chain_leaves_the_file_before_its_declared_size_is_corrupt(tmp_path, after):
+    """olefile stops at a sector out of range and returns what it read, a stream shorter than its directory says."""
+    path = cfb_writer.write(tmp_path / "a.hwp", {"FileHeader": b"h" * 5000}, links={"FileHeader": {3: after}}, trailing=0)
+
+    with pytest.raises(Refused, match="fewer bytes") as refused, open_cfb(path) as compound:
+        compound.read(["FileHeader"], max_bytes=1 << 20)
+
+    assert refused.value.status is Status.CORRUPT
+
+
+def test_the_entries_are_every_streams_and_storages_path(tmp_path):
+    path = cfb_writer.write(tmp_path / "a.hwp", {"FileHeader": b"h", "BodyText": {"Section0": b"s", "Section1": b"s"}})
+
+    with open_cfb(path) as compound:
+        assert sorted(compound.entries()) == [("BodyText",), ("BodyText", "Section0"), ("BodyText", "Section1"), ("FileHeader",)]
+
+
+def test_a_root_entry_declaring_more_bytes_than_the_file_holds_is_corrupt_before_the_mini_stream_is_read(tmp_path):
+    """olefile reads the whole mini stream, the root entry's, before a small stream in it: under a large size and a
+    looping chain that would be the looped sector again up to that size (the review's case: 3 KiB, 0x7FFFFFC0)."""
+    path = cfb_writer.write(tmp_path / "a.hwp", {"FileHeader": b"h" * 300}, mini=True, sizes={"": 64 << 20}, links={"": {0: 0}})
+
+    with pytest.raises(Refused, match="root entry") as refused, open_cfb(path) as compound:
+        compound.read(["FileHeader"], max_bytes=4096)
+
+    assert refused.value.status is Status.CORRUPT
+    assert path.stat().st_size < 4096

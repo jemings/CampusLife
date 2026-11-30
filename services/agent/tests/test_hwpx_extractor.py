@@ -7,6 +7,7 @@ import malicious_files
 import pytest
 from extracted_bodies import stored
 from hwp_files import (
+    BODY,
     captioned_picture,
     captioned_table,
     cell,
@@ -34,6 +35,7 @@ from hwp_files import (
     text_box,
 )
 
+from campuslife_hub.extract import flow
 from campuslife_hub.extract import hwpx as reader
 from campuslife_hub.extract.document import LIMIT_REACHED, OBJECTS_SKIPPED
 from campuslife_hub.extract.protocol import Refused, Status
@@ -164,7 +166,7 @@ def test_a_cells_paragraphs_join_and_a_table_inside_a_cell_is_flattened_into_it(
 
 
 def test_a_cell_addressed_past_the_column_bound_is_left_out_and_a_span_ends_there(tmp_path):
-    last = reader.MAX_COLUMNS - 1
+    last = flow.MAX_COLUMNS - 1
     rows = [[("가", 0, 0), ("끝", last, 0, 10, 1), ("넘침", last + 1, 0)], [("나", 0, 1)]]
 
     result = extracted(hwpx(tmp_path / "a.hwpx", [section(table_paragraph(rows))]))
@@ -454,7 +456,7 @@ def test_a_package_part_in_the_opf_namespace_without_its_trailing_slash_reads_al
 
 def test_a_paragraph_keeps_no_more_text_than_reading_could_return():
     """Memory only: the output is cut at max_text_chars whatever a paragraph holds, so this is not seen in a result."""
-    paragraph_text = reader._Text(max_chars=5)
+    paragraph_text = flow._Text(max_chars=5)
     for piece in ["가나다", "라마바", "사아자", "차카타"]:
         paragraph_text.add(piece)
 
@@ -463,11 +465,30 @@ def test_a_paragraph_keeps_no_more_text_than_reading_could_return():
 
 def test_a_table_keeps_no_rows_past_the_text_reading_could_return():
     """Memory only, as for a paragraph: the rows after the cut are never written out."""
-    table = reader._Table(max_chars=10)
+    table = flow._Table(max_chars=10)
     for number in range(100):
         table.next_row()
-        table.place(reader._Cell(pieces=[f"{number:03}"], column=0))
-        table.place(reader._Cell(pieces=["값"], column=1))
+        table.place(flow._Cell(pieces=[f"{number:03}"], column=0))
+        table.place(flow._Cell(pieces=["값"], column=1))
     table.end_row()
 
     assert table.lines == ["000\t값", "001\t값"]
+
+
+def test_a_paragraph_without_a_shape_reference_takes_the_shape_whose_id_is_empty(tmp_path):
+    """As before the flow was shared with HWP: a missing paraPrIDRef looks up the shape of id ""."""
+    header = header_part({"": ("OUTLINE", 0), BODY: ("NONE", 0)})
+    body = section('<hp:p id="0">' + run(text("모양 없는 제목")) + "</hp:p>", paragraph("본문"))
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [body], header=header))
+
+    assert places(result) == [("heading", "모양 없는 제목", [], 0), ("paragraph", "본문", ["모양 없는 제목"], 0)]
+
+
+def test_a_later_cell_address_that_is_no_number_clears_the_one_before(tmp_path):
+    """As before the flow was shared with HWP: the last cellAddr of a cell is its address, unreadable or not."""
+    cell_markup = cell(paragraph("칸"), col=1, row=0).replace("<hp:cellSpan", '<hp:cellAddr colAddr="x" rowAddr="0"/><hp:cellSpan')
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(table_paragraph([[cell_markup]]))]))
+
+    assert result.blocks[0]["text"] == "칸"
