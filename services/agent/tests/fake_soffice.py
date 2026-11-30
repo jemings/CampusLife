@@ -1,4 +1,5 @@
-"""A stand-in for soffice (#59 decision 13): `python -I fake_soffice.py <record> <behavior> <soffice arguments>`.
+"""A stand-in for soffice (#59 decision 13): `python -I fake_soffice.py <record> <behavior> <soffice arguments>`, and
+for unopkg when its arguments start with `list`.
 
 The converter runs it as its tool, so the tool's argv prefix carries the record path and the behavior. It writes what
 it was handed (its arguments, working directory, env, the profile's registrymodifications.xcu and the input's bytes)
@@ -49,6 +50,8 @@ def main() -> int:
         "xcu": xcu.read_text(encoding="utf-8") if xcu and xcu.is_file() else None,
         "input": source.read_bytes().hex() if source.is_file() else None,
     }), encoding="utf-8")
+    if arguments[:1] == ["list"]:
+        return extensions(behavior)
     if "--version" in arguments:
         return version(behavior)
     pdf = Path(after(arguments, "--outdir")) / (source.stem + ".pdf")
@@ -78,6 +81,53 @@ def version(behavior: str) -> int:
             time.sleep(1)
     else:
         raise ValueError(f"no behavior {behavior!r} for --version")
+    return 0
+
+
+OTHER = """Identifier: org.example.dictionary
+  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/a.tmp_/dictionary.oxt
+  is registered: yes
+  Media-Type: application/vnd.sun.star.package-bundle
+  Description: a dictionary
+  Version: 2.1
+"""
+
+
+def h2orestart(registered="yes", version="  Version: 0.8.1\n"):
+    return f"""Identifier: ebandal.libreoffice.H2Orestart
+  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt
+  is registered: {registered}
+  Media-Type: application/vnd.sun.star.package-bundle
+  Description: HWP and HWPX import
+{version}"""
+
+
+LISTINGS = {
+    "h2orestart": [OTHER, h2orestart()],
+    "none": ["<none>\n"],
+    "other": [OTHER],
+    "unregistered": [h2orestart(registered="no")],
+    "no_version": [h2orestart(version="")],
+    "bad_version": [h2orestart(version="  Version: 0.8.1 beta\n")],
+}
+
+
+def extensions(behavior: str) -> int:
+    """unopkg list --shared, as the Hub asks it at start which extensions every user of LibreOffice has."""
+    if behavior in LISTINGS:
+        print("All deployed shared extensions:\n\n" + "\n".join(LISTINGS[behavior]))
+    elif behavior == "fail":
+        print("ERROR: unopkg failed", file=sys.stderr)
+        return 1
+    elif behavior == "hog":
+        held = bytearray(HOG_BYTES)
+        held[-1] = 1
+        print("All deployed shared extensions:\n\n" + h2orestart())
+    elif behavior == "hang":
+        while True:
+            time.sleep(1)
+    else:
+        raise ValueError(f"no behavior {behavior!r} for unopkg list")
     return 0
 
 

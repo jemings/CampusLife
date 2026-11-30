@@ -1320,9 +1320,9 @@ def test_serve_with_libreoffice_converts_with_the_soffice_it_names_once_it_said_
     soffice = tmp_path / "LibreOffice" / "program" / "soffice"
     asked, started = [], []
 
-    async def answering(tool):
-        asked.append(tool)
-        return office_tool.Probed(office_tool.OfficeTool(tool, "7.6.4.1"), "LibreOffice 7.6.4.1")
+    async def answering(tool, unopkg):
+        asked.append((tool, unopkg))
+        return office_tool.Probed(office_tool.OfficeTool(tool, "7.6.4.1", "0.8.1"), "LibreOffice 7.6.4.1", "H2Orestart 0.8.1")
 
     monkeypatch.setattr(office_tool, "probe", answering)
     monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(registry))
@@ -1332,9 +1332,9 @@ def test_serve_with_libreoffice_converts_with_the_soffice_it_names_once_it_said_
     assert hub(root, "serve", "--libreoffice", str(Path("LibreOffice", "program", "soffice"))) == 0
 
     [registry] = started
-    assert asked == [(str(soffice),)]
-    assert "render.libreoffice" in registry.job_types
-    assert registry.tools["libreoffice"].ready
+    assert asked == [((str(soffice),), (str(soffice.with_name("unopkg")),))]
+    assert {"render.libreoffice", "render.libreoffice_hwp"} <= set(registry.job_types)
+    assert registry.tools["libreoffice"].ready and registry.tools["h2orestart"].ready
 
 
 def test_serve_without_libreoffice_probes_nothing_and_registers_no_converter(tmp_path, monkeypatch):
@@ -1349,6 +1349,7 @@ def test_serve_without_libreoffice_probes_nothing_and_registers_no_converter(tmp
     [registry] = started
     assert "render.libreoffice" not in registry.job_types
     assert registry.tools["libreoffice"] == office_tool.NOT_SET.status()
+    assert registry.tools["h2orestart"] == office_tool.NOT_SET.hwp_status()
 
 
 def test_status_says_why_the_hub_converts_nothing_when_its_soffice_cannot_be_started(tmp_path, capsys):
@@ -1367,3 +1368,5 @@ def test_status_says_why_the_hub_converts_nothing_when_its_soffice_cannot_be_sta
 
     [line] = [line for line in reported.splitlines() if line.startswith("tool libreoffice")]
     assert "not ready" in line and "no-soffice" in line and "cannot be started" in line
+    [line] = [line for line in reported.splitlines() if line.startswith("tool h2orestart")]
+    assert "not ready" in line and "HWP and HWPX files get no PDF rendition" in line
