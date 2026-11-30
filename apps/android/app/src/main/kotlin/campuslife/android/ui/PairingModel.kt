@@ -66,7 +66,7 @@ class PairingModel(
     /** Reads the link kept on this device. */
     fun load() {
         scope.launch {
-            val linked = link.linked()
+            val linked = linked()
             current.update { it.copy(linked = linked) }
         }
     }
@@ -177,9 +177,16 @@ class PairingModel(
             } catch (_: Exception) {
                 Notice.FAILED
             }
-            val linked = link.linked()
+            val linked = linked()
             current.update { it.copy(linked = linked, busy = false, notice = notice, retryInMinutes = minutesFor(notice)) }
         }
+    }
+
+    /** A link that cannot be read is shown as none: the user can pair again. */
+    private fun linked(): Linked? = try {
+        link.linked()
+    } catch (_: Exception) {
+        null
     }
 
     private fun waiting(): Boolean = current.value.let { it.busy || it.otherHub != null }
