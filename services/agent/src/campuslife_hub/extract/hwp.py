@@ -8,7 +8,11 @@ rendition reads is not known). FileHeader comes first: its signature, version 5 
 HWP 3 is no compound file, and a later one is not known), then its property bits. DRM, certificate DRM and
 certificate encryption are unsupported, as no password opens them; a password and a distribution document (배포용,
 its body encrypted for viewing only) need a password, each named in the reason. Nothing is read in their place: not
-PrvText, the preview text. Then DocInfo for the paragraph shapes and BodyText/SectionN by N.
+PrvText, the preview text. Then DocInfo: the first field of its DOCUMENT_PROPERTIES record, a UINT16, is the section
+count (한글 문서 파일 형식 5.0, DOCUMENT_PROPERTIES), and BodyText/Section0 to Section{count - 1} are read in that order and
+no other stream, as a renderer reads them: a count of none, or a declared section the file lacks, is corrupt. The
+paragraph shapes are DocInfo's PARA_SHAPE records by their index; a paragraph names its shape in 16 bits, so no more
+than 0x10000 are kept.
 
 DocInfo and each section are raw deflate when FileHeader's compressed bit says so, inflated under the zip bounds of
 this reader's table: zip_max_member_bytes and zip_max_ratio a stream, zip_max_total_bytes the streams together,
@@ -61,14 +65,18 @@ class HwpLimits(Limits):
 
 
 LIMITS = HwpLimits()
-"""The zip bounds kept as they are for DocInfo and the sections. Measured as cfb_max_entries: 300,000 paragraphs
-stopped at max_blocks in 0.16 s [0.15-0.16], 59 MiB; one paragraph of 12 million characters at max_text_chars in
-0.27 s [0.26-0.28], 111 MiB; a table of 60,000 rows of three cells (row addresses are 16-bit) in 1.16 s
-[1.13-1.16], 71 MiB; 100,000 paragraphs each with a footnote and an equation at max_blocks in 0.21 s [0.20-0.22],
-83 MiB; a section inflating to 248 MiB, just under zip_max_member_bytes at some 150 times its size, at
-max_text_chars in 0.37 s [0.36-0.40], 518 MiB, the most: a section is inflated whole before its records are read,
-so that bound and mem_bytes go together. Syllables that vary deflate some 1.7 times, a 3,000-syllable run repeated
-some 150; one repeated without variation passes zip_max_ratio and is unsafe_input. Real files' ratios: #60."""
+"""The zip bounds kept as they are for DocInfo and the sections. Measured as cfb_max_entries (local, synthetic, 5 runs
+each, 2026-12-01): 300,000 paragraphs stopped at max_blocks in 0.16 s [0.16-0.17], 59 MiB; one paragraph of 12
+million characters at max_text_chars in 0.25 s [0.24-0.25], 73 MiB; a table of 60,000 rows of three cells (row
+addresses are 16-bit) in 1.19 s [1.17-1.22], 70 MiB; 100,000 paragraphs each with a footnote and an equation at
+max_blocks in 0.21 s [0.20-0.21], 83 MiB; a DocInfo of 16 million outline paragraph shapes (0.7 MiB, which kept a
+level for each and passed mem_bytes before the shapes a paragraph can name were all that was kept) in 2.93 s
+[2.90-3.02], 265 MiB. A section inflated near zip_max_member_bytes is the most memory, as it is inflated whole before
+its records are read and a record is a view of it: one paragraph of 133 million characters and no control character
+(1.8 MiB, inflating some 150 times to 266 MB; decoded whole, it passed mem_bytes) stopped at max_text_chars in 1.57 s
+[1.56-1.65], 529 MiB; 248 MiB of paragraphs in 0.36 s [0.36-0.39], 518 MiB. So that bound and mem_bytes go together.
+Syllables that vary deflate some 1.7 times, a 3,000-syllable run repeated some 150; one repeated without variation
+passes zip_max_ratio and is unsafe_input. Real files' ratios: #60."""
 
 SIGNATURE = b"HWP Document File"
 HEADER_BYTES = 40
@@ -86,7 +94,7 @@ NEEDS_PASSWORD = (
 )
 
 TAG = 0x010
-PARA_SHAPE = TAG + 9
+DOCUMENT_PROPERTIES, PARA_SHAPE = TAG, TAG + 9
 PARA_HEADER, PARA_TEXT = TAG + 50, TAG + 51
 CTRL_HEADER, LIST_HEADER = TAG + 55, TAG + 56
 SHAPE_COMPONENT, TABLE = TAG + 60, TAG + 61
@@ -97,6 +105,8 @@ OBJECTS = frozenset({SHAPE_COMPONENT_OLE, SHAPE_COMPONENT_PICTURE, CHART_DATA, V
 TABLE_CONTROL, DRAWING, EQUATION = "tbl ", "gso ", "eqed"
 NOTES = frozenset({"fn  ", "en  "})
 READ_CONTROLS = frozenset({TABLE_CONTROL, DRAWING, EQUATION, *NOTES})
+MAX_SHAPE = 0xFFFF
+"""The last paragraph shape index a paragraph can name (PARA_HEADER holds it in 16 bits)."""
 OUTLINE_HEAD = 1
 """A paragraph shape's head kind (bits 23-24 of its first property word): 1 is an outline, 2 a number, 3 a bullet."""
 
@@ -109,11 +119,11 @@ ONE_UNIT = frozenset({0, 10, 13, *range(24, 32)})
 """Control characters of one code unit; the others below 32 take eight, the rest of them the control's data."""
 CONTROL = re.compile(rb"(?=[\x00-\x1f]\x00)")
 """Where a control character may start; one at an odd offset is no code unit."""
-SECTION = re.compile(r"section([0-9]{1,9})")
 
 
-def _records(data: bytes, stream: str) -> Iterator[tuple[int, int, bytes]]:
-    """The tag, level and payload of each record of a stream."""
+def _records(data: bytes, stream: str) -> Iterator[tuple[int, int, memoryview]]:
+    """The tag, level and payload of each record of a stream, a view of it rather than a copy."""
+    view = memoryview(data)
     offset, end = 0, len(data)
     while offset < end:
         if offset + RECORD.size > end:
@@ -128,7 +138,7 @@ def _records(data: bytes, stream: str) -> Iterator[tuple[int, int, bytes]]:
             offset += RECORD.size
         if offset + size > end:
             raise Refused(Status.CORRUPT, f"a record of {size} bytes at {offset} of {stream} runs past its {end} bytes")
-        yield tag, level, data[offset:offset + size]
+        yield tag, level, view[offset:offset + size]
         offset += size
 
 
@@ -179,15 +189,15 @@ class _Streams:
             raise Refused(Status.UNSAFE_INPUT, f"the streams hold more than {self._limits.zip_max_total_bytes} bytes together")
         return data
 
-    def sections(self) -> list[tuple[str, ...]]:
-        """BodyText's SectionN streams by N."""
-        numbered = [
-            (int(found[1]), path) for key, path in self._paths.items()
-            if len(key) == 2 and key[0] == "bodytext" and (found := SECTION.fullmatch(key[1]))
-        ]
-        if not numbered:
-            raise Refused(Status.CORRUPT, "the file has no BodyText section")
-        return [path for _, path in sorted(numbered)]
+    def sections(self, count: int) -> list[tuple[str, ...]]:
+        """BodyText/Section0 to Section{count - 1}, each there."""
+        paths = []
+        for number in range(count):
+            path = self._paths.get(("bodytext", f"section{number}"))
+            if path is None:
+                raise Refused(Status.CORRUPT, f"the file has no BodyText/Section{number}, one of the {count} DocInfo declares")
+            paths.append(path)
+        return paths
 
 
 def _properties(header: bytes) -> int:
@@ -206,38 +216,51 @@ def _properties(header: bytes) -> int:
     return properties
 
 
-def _outline_levels(docinfo: bytes) -> dict[int, int]:
-    """The heading level, from 1, of each paragraph shape that has an outline head, by its index among the shapes."""
+def _docinfo(docinfo: bytes) -> tuple[int, dict[int, int]]:
+    """The section count, and the heading level, from 1, of each paragraph shape a paragraph can name that has an
+    outline head, by its index among the shapes."""
+    sections: int | None = None
     levels: dict[int, int] = {}
     index = 0
     for tag, _, payload in _records(docinfo, "DocInfo"):
-        if tag != PARA_SHAPE:
-            continue
-        if len(payload) >= RECORD.size:
-            (properties,) = RECORD.unpack_from(payload)
-            if properties >> 23 & 0b11 == OUTLINE_HEAD:
-                levels[index] = (properties >> 25 & 0b111) + 1
-        index += 1
-    return levels
+        if tag == DOCUMENT_PROPERTIES and sections is None:
+            sections = struct.unpack_from("<H", payload)[0] if len(payload) >= 2 else 0
+        elif tag == PARA_SHAPE:
+            if index <= MAX_SHAPE and len(payload) >= RECORD.size:
+                (properties,) = RECORD.unpack_from(payload)
+                if properties >> 23 & 0b11 == OUTLINE_HEAD:
+                    levels[index] = (properties >> 25 & 0b111) + 1
+            index += 1
+    if not sections:
+        raise Refused(Status.CORRUPT, "DocInfo declares no section")
+    return sections, levels
 
 
-def _decoded(raw: bytes, outline: Outline) -> str:
+def _decoded(raw: memoryview, outline: Outline) -> str:
     try:
-        return raw.decode("utf-16-le")
+        return str(raw, "utf-16-le")
     except UnicodeDecodeError:
         outline.result.warn(REPLACED_CHARACTERS)
-        return raw.decode("utf-16-le", "replace")
+        return str(raw, "utf-16-le", "replace")
 
 
-def _text(payload: bytes, flow: Flow, outline: Outline, max_chars: int) -> None:
-    """Adds a PARA_TEXT's text to the open paragraph, no further than reading could return."""
+def _upto(payload: memoryview, start: int, end: int, room: int) -> memoryview:
+    """payload[start:end], no more than room characters of it, and the low half of a surrogate pair the cut splits."""
+    stop = min(end, start + 2 * room)
+    if stop < end and 0xD8 <= payload[stop - 1] <= 0xDB:
+        stop = min(end, stop + 2)
+    return payload[start:stop]
+
+
+def _text(payload: memoryview, flow: Flow, outline: Outline, max_chars: int) -> None:
+    """Adds a PARA_TEXT's text to the open paragraph, decoding no further than reading could return."""
     position = length = 0
     for match in CONTROL.finditer(payload):
         at = match.start()
         if at % 2 or at < position:
             continue
         if at > position:
-            text = _decoded(payload[position:at], outline)
+            text = _decoded(_upto(payload, position, at, max_chars - length + 1), outline)
             flow.text(text)
             length += len(text)
         if length > max_chars:
@@ -248,10 +271,10 @@ def _text(payload: bytes, flow: Flow, outline: Outline, max_chars: int) -> None:
             length += 1
         position = at + (2 if code in ONE_UNIT else 16)
     if position < len(payload) and length <= max_chars:
-        flow.text(_decoded(payload[position:], outline))
+        flow.text(_decoded(_upto(payload, position, len(payload), max_chars - length + 1), outline))
 
 
-def _script(payload: bytes, outline: Outline) -> str:
+def _script(payload: memoryview, outline: Outline) -> str:
     """An EQEDIT record's script: after its property word, a length in code units and those units."""
     if len(payload) < 6:
         return ""
@@ -322,7 +345,7 @@ def _section(data: bytes, stream: str, flow: Flow, outline: Outline, max_chars: 
         elif tag == PARA_TEXT:
             _text(payload, flow, outline, max_chars)
         elif tag == CTRL_HEADER:
-            frame.control = payload[:4][::-1].decode("latin-1")
+            frame.control = bytes(payload[:4])[::-1].decode("latin-1")
             if frame.control not in READ_CONTROLS:
                 left_out = level
                 continue
@@ -352,9 +375,9 @@ def extract(path: Path, params: Mapping[str, object], limits: HwpLimits) -> Extr
     with open_cfb(path) as compound:
         streams = _Streams(compound, limits)
         compressed = bool(_properties(streams.read("FileHeader")) & COMPRESSED)
-        levels = _outline_levels(streams.unpacked(("DocInfo",), compressed))
+        count, levels = _docinfo(streams.unpacked(("DocInfo",), compressed))
         outline = Outline(limits)
-        for section in streams.sections():
+        for section in streams.sections(count):
             stream = "/".join(section)
             flow = Flow(outline, levels, limits.max_text_chars)
             if not _section(streams.unpacked(section, compressed), stream, flow, outline, limits.max_text_chars):
