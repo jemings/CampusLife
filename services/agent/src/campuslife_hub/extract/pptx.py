@@ -3,8 +3,9 @@
 Slides are numbered from 1 in the order the presentation lists them (p:sldIdLst), hidden ones too, and every block
 cites its slide; shapes within it are not cited (v1). A slide's title placeholder is a heading of level 1 (the PR1
 review), first; then, in the order of the shape tree, groups read through, each other shape with text is a paragraph
-block of its paragraphs joined by a line feed, and a table a table block whose merged cells are written once.
-Pictures, charts, diagrams, media and ink are left out with objects_skipped. The text of the body placeholders of
+block of its paragraphs joined by a line feed (the slide number, footer, date and header placeholders apart), and a
+table a table block whose merged cells are written once.
+Pictures, charts, diagrams, media, ink and equations are left out with objects_skipped. The text of the body placeholders of
 the slide's notes page is its notes block. Each slide and notes part is read whole, up to max_tree_part_bytes.
 """
 
@@ -32,8 +33,13 @@ MAIN_TYPES = (
     "application/vnd.ms-powerpoint.template.macroEnabled.main+xml",
 )
 TITLES = frozenset({"title", "ctrTitle"})
+FURNITURE = frozenset({"sldNum", "ftr", "dt", "hdr"})
+"""Placeholders the master fills on every slide (number, footer, date, header), not the slide's content."""
 OBJECTS = frozenset({"p:pic", "p:contentPart"})
 """Shapes that are pictures or ink; a graphic frame that holds no table is left out too."""
+EQUATIONS = ("a14:m", "m:oMathPara", "m:oMath")
+"""An equation in a text body is left out with objects_skipped: OMML has no linear text form (the orchestrator's
+decision on the PR3 review)."""
 
 
 def _paragraph_text(paragraph: Node) -> str:
@@ -59,10 +65,12 @@ def _placeholder(shape: Node) -> str | None:
 
 
 def _shapes(tree: Node) -> Iterator[Node]:
-    """The shapes of a shape tree in document order, those inside groups in their place."""
-    for child in tree.children:
+    """The shapes of a shape tree in document order, those inside groups in their place, however deep."""
+    stack = list(reversed(tree.children))
+    while stack:
+        child = stack.pop()
         if child.name == "p:grpSp":
-            yield from _shapes(child)
+            stack.extend(reversed(child.children))
         else:
             yield child
 
@@ -87,13 +95,16 @@ def _table(frame: Node) -> Node | None:
 
 def _slide(package: Package, part: str, number: int, outline: Outline) -> bool:
     ref = {"kind": "slide", "slide": number}
-    tree = _shape_tree(package.tree(part))
+    whole = package.tree(part)
+    if any(next(whole.iter(name), None) is not None for name in EQUATIONS):
+        outline.result.warn(OBJECTS_SKIPPED)
+    tree = _shape_tree(whole)
     shapes = list(_shapes(tree)) if tree is not None else []
     for shape in shapes:
         if shape.name == "p:sp" and _placeholder(shape) in TITLES and not outline.heading(1, " ".join(_paragraphs(shape)), ref=ref):
             return False
     for shape in shapes:
-        if shape.name == "p:sp" and _placeholder(shape) not in TITLES:
+        if shape.name == "p:sp" and _placeholder(shape) not in TITLES | FURNITURE:
             text = "\n".join(_paragraphs(shape))
             if text.strip() and not outline.block("paragraph", text, ref=ref):
                 return False
