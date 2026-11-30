@@ -11,6 +11,11 @@ Windows 11 노트북에서 도는 CampusLife의 유일한 원천 저장소(Hub)�
 - Python 3.12: `uv python install 3.12`로 uv가 관리하는 Python을 설치합니다. python.org 설치본도 됩니다.
   - **Microsoft Store Python은 쓸 수 없습니다.** Store Python은 `%LOCALAPPDATA%` 아래 쓰기를 자기 패키지 폴더로 돌려보내므로, 모든 명령이 이유를 출력하고 거부합니다(E21).
   - Hub는 기동할 때 SQLite 3.35 이상과 FTS5·trigram·`json_extract`·generated column을 검사하고, `secure_delete`를 켜지 못하는 빌드도 포함해 맞지 않으면 이유와 함께 거부합니다(E2).
+- (선택) Office·HWP 파일의 열람용 PDF 렌디션(D31). 없으면 이 파일들에 렌디션이 없을 뿐 Hub는 돕니다. Hub는 아래 것을 내려받거나 설치하지 않습니다.
+  - [LibreOffice](https://www.libreoffice.org/): DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS를 렌디션합니다. 설치한 뒤 `serve --libreoffice <LibreOffice의 program 폴더에 있는 soffice 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register`에도 같은 옵션을 줍니다(아래 "명령"). Windows에서 `soffice.exe`와 `soffice.com` 가운데 어느 것을 가리켜야 하는지는 [사내] #60이 실제 설치에서 확인한 뒤 여기에 적습니다.
+  - [H2Orestart](https://github.com/ebandal/H2Orestart): HWP·HWPX까지 렌디션하려면 이 LibreOffice 확장을 **모든 사용자용으로** 설치합니다(관리자 권한으로 LibreOffice `program` 폴더의 unopkg를 `unopkg add --shared <H2Orestart.oxt>`로 실행). 한 사용자에게만 설치한 확장은 변환에 쓰이지 않습니다. Hub는 시작할 때 soffice와 같은 폴더의 unopkg로 `unopkg list --shared`를 물어 H2Orestart를 찾습니다.
+  - Java 런타임(JRE): H2Orestart는 Java 확장이라 LibreOffice가 찾을 수 있는 JRE가 있어야 합니다. Hub는 JRE를 확인하지 않고, 없으면 HWP job이 실패로 끝납니다.
+  - 준비가 됐는지는 `campuslife-hub status`의 `tool libreoffice`·`tool h2orestart` 줄이 말합니다.
 
 ## 설치
 
@@ -78,14 +83,14 @@ uv run campuslife-hub autostart unregister
 | 명령 | 하는 일 |
 |---|---|
 | `init` | data root, DB, Hub 신원을 만듦 |
-| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX를 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`으로 확인하고, 없거나 답하지 않으면 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄로 보임), `--no-web-snapshots`). 보통은 작업이 실행함 |
+| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--no-web-snapshots`). 보통은 작업이 실행함 |
 | `open` | 로컬 UI를 1회용 로그인 링크로 엶 |
 | `import <파일…>` | 파일들을 Capture 하나로 가져옴(`--policy`, `--link item:<id>`) |
 | `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로) |
 | `backup --to <폴더>` | 백업 세대 하나를 씀(`--keep N`) |
 | `restore --from <폴더>` | 빈 data root에 백업 세대를 복원(`--generation NAME`) |
 | `fsck` | 모든 Blob의 해시를 다시 계산하고 누락·손상·고아 Blob을 보고 |
-| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 변환 도구(LibreOffice) 준비 여부와 그 이유 |
+| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 변환 도구(LibreOffice, H2Orestart) 준비 여부와 그 이유 |
 | `stop` | 도는 Hub를 멈춤 |
 | `ls` | Capture와 Attachment 목록 |
 | `autostart xml\|register\|unregister` | 로그온 자동 시작 작업 |
@@ -100,7 +105,8 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 
 ### 파일 처리 (D26)
 
-- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`, HTML·XHTML의 `html`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다. PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
+- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`, HTML·XHTML의 `html`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다(렌디션은 만듦). PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
+- **렌디션(D31):** `serve --libreoffice`가 가리키는 LibreOffice가 PPTX·DOCX·XLSX·PPT·DOC·XLS를, H2Orestart가 있으면 HWP·HWPX도 열람용 PDF로 바꿔 rendition Artifact로 둡니다. 슬라이드는 숨김 슬라이드까지 쪽이 되어 슬라이드 N이 N쪽입니다. 매크로는 돌지 않습니다. 변환할 수 없는 파일은 `unsupported`, 도구가 사라졌으면 `needs_conversion`으로 멈추고 고친 뒤 **Jobs**의 Retry로 다시 합니다. LibreOffice나 H2Orestart를 설치·업그레이드하거나 `--libreoffice`를 바꾸면 Hub를 다시 시작해야 반영됩니다. 다시 시작하면 처음 생긴 변환기가 이미 가진 파일을 렌디션하고, 업그레이드로 버전만 바뀐 변환기는 이미 만든 렌디션을 재처리할 때만 새로 만듭니다(옛 렌디션도 남음).
 - 로컬 UI의 **Captures**가 파일마다 판별 형식, job 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 이름이 바이트와 다른 형식을 말하거나 읽는 추출기가 없으면 그것도 적습니다. 더 자세한 job 목록은 **Jobs**에 있습니다.
 - 가져오기 폼에서 강의 세션을 고르면 가져온 파일이 모두 그 LectureSession에 연결됩니다. CLI는 `import --link item:<id>`입니다.
 - **재처리:** Captures의 **Reprocess**(Capture 하나)나 **Reprocess every Capture**, 또는 `campuslife-hub reprocess --capture <id> | --all`. 판별부터 다시 하고 새 Artifact를 만들며, 원본과 옛 Artifact는 그대로 둡니다. 같은 추출기 버전이면 block id가 같습니다. Hub를 업데이트해 추출기의 버전이 바뀌어도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 업데이트로 새 추출기·변환기가 생기면 Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 읽는 파일에 job을 넣습니다(예: `pdf` 추출기가 생긴 업데이트 뒤 첫 시작은 이미 가진 PDF를 모두 읽음). `html` 추출기가 생긴 업데이트 뒤에는 이미 가진 HTML 첨부와 웹 스냅샷을 읽습니다. 그 전에 `text`로 읽혔던 `.xhtml` 첨부는 html extraction이 하나 더 생기고, 옛 text extraction도 남습니다. 같은 업데이트가 identify 규칙도 바꾸면(예: #6의 `sniff.VERSION` 2) 기존 파일은 이 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26). Hub가 돌지 않을 때 실행하면 job만 쌓이고 다음 `serve`에서 돕니다.
@@ -217,6 +223,6 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 로그 `logs\hub.log` | 지금 파일과 이전 파일 5개(`hub.log.1`…`.5`), 각 5 MiB, 최대 30 MiB. 비밀 값과 강의 본문은 가림(E19) |
 | `staging\`의 쓰다 만 파일 | 다음 기동 때 지움 |
 | 판별·추출 결과(identify·extraction Artifact, Blob마다의 판별 형식) | 무기한. 원본을 purge하면 함께 지움. 추출기 버전이나 params가 바뀌거나 재처리해 새로 추출해도 옛 Artifact는 남음 |
-| 렌디션(rendition Artifact와 그 PDF Blob. `serve --libreoffice`가 가리키는 LibreOffice가 DOCX·PPTX·XLSX를 변환. 준비물은 #59 PR3에서 적음) | 무기한. 원본을 purge하면 함께 지움. 변환기 버전이 바뀌어 새로 만들어도 옛 렌디션은 남음 |
+| 렌디션(rendition Artifact와 그 PDF Blob. `serve --libreoffice`가 가리키는 LibreOffice가 Office 파일을, H2Orestart가 HWP·HWPX를 변환. 준비물은 위 "준비물") | 무기한. 원본을 purge하면 함께 지움. LibreOffice·H2Orestart 업그레이드로 변환기 버전이 바뀌어도 재처리할 때만 새로 만들고, 그때도 옛 렌디션은 남음 |
 | 끝난 처리 job(`processing_jobs`) | 무기한. 입력 Blob이 purge·정리로 없어지면, 그때 끝나 있던 job은 행이 이력으로 남고 `job_key`만 `released:<id>`로 풀림(다시 시도할 수 없음). 그래서 같은 바이트가 다시 들어오면 판별·추출을 다시 함. 그때 아직 대기·실행 중이던 job은 key를 지킴 |
 | `work\<job id>\`(추출 child의 작업 디렉터리) | job이 끝날 때 지움. Hub가 멈춰 남은 것은 다음 기동 때 지움 |
