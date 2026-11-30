@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 from extracted_bodies import rows, stored
-from pdf_files import BLANK, EMPTY_TEXT, IMAGE, NO_COPY_NO_PRINT, Encryption, Page, page_tree_bomb, pdf, pdf_bytes
+from pdf_files import BLANK, EMPTY_TEXT, IMAGE, NO_COPY_NO_PRINT, TYPE0, Encryption, Page, page_tree_bomb, pdf, pdf_bytes
 
 from campuslife_hub.extract import pdf as reader
 from campuslife_hub.extract.document import LIMIT_REACHED, REPLACED_CHARACTERS
@@ -27,6 +27,15 @@ def test_each_page_is_one_page_block_of_its_text_citing_its_page_from_1(tmp_path
 
     assert rows(result) == [("page", "1장 트리\n이진 트리의 정의", page(1)), ("page", "2장 그래프", page(2))]
     assert (result.warnings, result.partial) == ([], False)
+    stored(result)
+
+
+@pytest.mark.parametrize("encryption", [None, Encryption()], ids=["plain", "empty user password"])
+def test_two_byte_codes_of_an_embedded_cid_font_read_through_their_to_unicode_map(tmp_path, encryption):
+    """The way Korean lecture PDFs draw text: a Type0 font, Identity-H, over an embedded TrueType program."""
+    result = extracted(pdf(tmp_path / "a.pdf", ["이진 탐색 트리\n가", "강"], font=TYPE0, encrypt=encryption))
+
+    assert rows(result) == [("page", "이진 탐색 트리\n가", page(1)), ("page", "강", page(2))]
     stored(result)
 
 

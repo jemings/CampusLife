@@ -1,9 +1,11 @@
 """Synthetic PDFs, written when a test runs (S16): nothing binary is committed.
 
-pdf() writes one file of pages. A page's text is drawn in a Type3 font, whose glyphs are squares the file itself
-defines and whose ToUnicode CMap maps each one-byte code to its character, so Korean text extracts the same on every
-machine: a font the file names without embedding it would be stood in for by whatever the machine has, and PDFium
-drops a lone character whose stand-in glyph is missing. An image page draws a small grey image and no text. encrypt= protects the file with the standard security handler, RC4 with a 128-bit key (revision 3): an empty
+pdf() writes one file of pages. A page's text is drawn in a font the file holds, whose glyphs are squares and whose
+ToUnicode CMap maps each code to its character, so Korean text extracts the same on every machine: a font the file
+names without embedding it would be stood in for by whatever the machine has, and PDFium drops a lone character whose
+stand-in glyph is missing. font=TYPE3 (the default) draws one-byte codes with a Type3 font; font=TYPE0 draws two-byte
+codes with a Type0 font (Identity-H) over a CIDFontType2 whose TrueType program is written here, as Korean lecture
+PDFs carry their fonts. An image page draws a small grey image and no text. encrypt= protects the file with the standard security handler, RC4 with a 128-bit key (revision 3): an empty
 user password opens it in every viewer, as decision 4 says, and a real one asks for the password. page_tree_bomb()
 writes a page tree whose nodes name the same child again and again, a page count far past any bound in a few hundred
 bytes.
@@ -12,6 +14,7 @@ bytes.
 from __future__ import annotations
 
 import hashlib
+import struct
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +23,9 @@ PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9f
 """The password padding of the standard security handler (ISO 32000-1, 7.6.3.3)."""
 FILE_ID = bytes(range(16))
 ALL_PERMISSIONS = -4
+TYPE3 = "type3"
+TYPE0 = "type0"
+CODE_BYTES = {TYPE3: 1, TYPE0: 2}
 NO_COPY_NO_PRINT = -3904
 
 
@@ -93,40 +99,69 @@ def _object_key(key: bytes, number: int) -> bytes:
     return hashlib.md5(key + number.to_bytes(3, "little") + bytes(2)).digest()[:16]
 
 
-def _codes(pages: list[Page]) -> dict[str, int]:
-    """A one-byte code for each character the pages draw."""
+def _codes(pages: list[Page], code_bytes: int) -> dict[str, int]:
+    """A code of code_bytes bytes for each character the pages draw, from 1."""
     characters = sorted({char for page in pages if page.text for char in page.text if char != "\n"})
-    if len(characters) > 255:
-        raise ValueError(f"a Type3 font of one-byte codes draws at most 255 characters, not {len(characters)}")
+    if len(characters) >= 256 ** code_bytes:
+        raise ValueError(f"codes of {code_bytes} bytes draw fewer than {256 ** code_bytes} characters, not {len(characters)}")
     return {char: code for code, char in enumerate(characters, 1)}
+
+
+def _hex(code: int, code_bytes: int) -> str:
+    return f"{code:0{2 * code_bytes}X}"
 
 
 def _utf16_hex(char: str) -> str:
     return char.encode("utf-16-be").hex().upper()
 
 
-def _to_unicode(codes: dict[str, int]) -> bytes:
-    entries = "\n".join(f"<{code:02X}> <{_utf16_hex(char)}>" for char, code in codes.items())
+def _to_unicode(codes: dict[str, int], code_bytes: int) -> bytes:
+    entries = "\n".join(f"<{_hex(code, code_bytes)}> <{_utf16_hex(char)}>" for char, code in codes.items())
     return (
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
         "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Synthetic-UCS def\n/CMapType 2 def\n"
-        "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        f"1 begincodespacerange\n<{_hex(0, code_bytes)}> <{'FF' * code_bytes}>\nendcodespacerange\n"
         f"{len(codes)} beginbfchar\n{entries}\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
     ).encode("ascii")
 
 
-def _text_operators(page: Page, codes: dict[str, int]) -> str:
-    shown = " ".join(f"<{''.join(f'{codes[char]:02X}' for char in line)}> Tj 0 -16 Td" for line in page.text.split("\n"))
+def _text_operators(page: Page, codes: dict[str, int], code_bytes: int) -> str:
+    shown = " ".join(f"<{''.join(_hex(codes[char], code_bytes) for char in line)}> Tj 0 -16 Td" for line in page.text.split("\n"))
     return f"BT /F1 {page.font_size} Tf 72 720 Td {shown} ET"
 
 
-def _content(page: Page, codes: dict[str, int]) -> bytes:
+def _content(page: Page, codes: dict[str, int], code_bytes: int) -> bytes:
     parts = []
     if page.image:
         parts.append("q 200 0 0 200 100 400 cm /Im1 Do Q")
     if page.text is not None:
-        parts.append("/Fm1 Do" if page.in_form else _text_operators(page, codes))
+        parts.append("/Fm1 Do" if page.in_form else _text_operators(page, codes, code_bytes))
     return ("\n".join(parts) + "\n").encode("ascii") * page.repeat
+
+
+def _true_type(glyphs: int) -> bytes:
+    """A TrueType font program of glyphs glyphs: glyph 0 (.notdef) empty, every other one a square of one contour."""
+    square = (
+        struct.pack(">hhhhh", 1, 50, 0, 950, 900) + struct.pack(">HH", 3, 0) + bytes([1, 1, 1, 1])
+        + struct.pack(">hhhh", 50, 900, 0, -900) + struct.pack(">hhhh", 0, 0, 900, 0)
+    )
+    offsets = [0] + [len(square) * glyph // 2 for glyph in range(glyphs)]
+    tables = {
+        b"glyf": square * (glyphs - 1),
+        b"head": struct.pack(">IIIIHHqqhhhhHHhhh", 0x10000, 0x10000, 0, 0x5F0F3CF5, 0, 1000, 0, 0, 0, 0, 950, 900, 0, 8, 2, 0, 0),
+        b"hhea": struct.pack(">IhhhHhhhhhhhhhhhH", 0x10000, 880, -120, 0, 1000, 0, 0, 950, 1, 0, 0, 0, 0, 0, 0, 0, glyphs),
+        b"hmtx": struct.pack(f">{'Hh' * glyphs}", *[value for _ in range(glyphs) for value in (1000, 50)]),
+        b"loca": struct.pack(f">{len(offsets)}H", *offsets),
+        b"maxp": struct.pack(">IHHHHHHHHHHHHHH", 0x10000, glyphs, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0),
+    }
+    directory, body = b"", b""
+    start = 12 + 16 * len(tables)
+    for tag, data in sorted(tables.items()):
+        padded = data + bytes(-len(data) % 4)
+        checksum = sum(struct.unpack(f">{len(padded) // 4}I", padded)) & 0xFFFFFFFF
+        directory += tag + struct.pack(">III", checksum, start + len(body), len(data))
+        body += padded
+    return struct.pack(">IHHHH", 0x10000, len(tables), 64, 2, len(tables) * 16 - 64) + directory + body
 
 
 class _Writer:
@@ -160,9 +195,10 @@ class _Writer:
         return bytes(out)
 
 
-def pdf_bytes(pages: list[Page | str], *, encrypt: Encryption | None = None) -> bytes:
+def pdf_bytes(pages: list[Page | str], *, encrypt: Encryption | None = None, font: str = TYPE3) -> bytes:
     pages = [Page(text=page) if isinstance(page, str) else page for page in pages]
-    codes = _codes(pages)
+    code_bytes = CODE_BYTES[font]
+    codes = _codes(pages, code_bytes)
     owner, user, key = _standard_security(encrypt) if encrypt else (b"", b"", b"")
     writer = _Writer()
 
@@ -171,23 +207,38 @@ def pdf_bytes(pages: list[Page | str], *, encrypt: Encryption | None = None) -> 
         return writer.stream(_rc4(_object_key(key, number), data) if encrypt else data, extra, number)
 
     catalog, tree = writer.reserve(), writer.reserve()
-    to_unicode = stream(_to_unicode(codes))
-    square = stream(b"1000 0 50 0 950 900 d1 50 0 900 900 re f")
-    glyphs = " ".join(f"/g{code} {square} 0 R" for code in codes.values())
-    font = writer.put(
-        f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << {glyphs} >> "
-        f"/Encoding << /Type /Encoding /Differences [1 {' '.join(f'/g{code}' for code in codes.values())}] >> "
-        f"/FirstChar 1 /LastChar {max(len(codes), 1)} /Widths [{' '.join(['1000'] * max(len(codes), 1))}] /ToUnicode {to_unicode} 0 R /Resources << >> >>"
-    )
+    to_unicode = stream(_to_unicode(codes, code_bytes))
+    if font == TYPE0:
+        program = _true_type(len(codes) + 1)
+        program_stream = stream(program, f"/Length1 {len(program)} ")
+        descriptor = writer.put(
+            "<< /Type /FontDescriptor /FontName /AAAAAA+Squares /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 "
+            f"/Descent -120 /CapHeight 700 /StemV 80 /FontFile2 {program_stream} 0 R >>"
+        )
+        cid_font = writer.put(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAA+Squares /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) "
+            f"/Supplement 0 >> /FontDescriptor {descriptor} 0 R /DW 1000 /CIDToGIDMap /Identity >>"
+        )
+        font_object = writer.put(
+            f"<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+Squares /Encoding /Identity-H /DescendantFonts [{cid_font} 0 R] /ToUnicode {to_unicode} 0 R >>"
+        )
+    else:
+        square = stream(b"1000 0 50 0 950 900 d1 50 0 900 900 re f")
+        glyphs = " ".join(f"/g{code} {square} 0 R" for code in codes.values())
+        font_object = writer.put(
+            f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << {glyphs} >> "
+            f"/Encoding << /Type /Encoding /Differences [1 {' '.join(f'/g{code}' for code in codes.values())}] >> "
+            f"/FirstChar 1 /LastChar {max(len(codes), 1)} /Widths [{' '.join(['1000'] * max(len(codes), 1))}] /ToUnicode {to_unicode} 0 R /Resources << >> >>"
+        )
     image = stream(bytes([0x80] * 4), "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 ")
     kids = []
-    fonts = f"/Font << /F1 {font} 0 R >>"
+    fonts = f"/Font << /F1 {font_object} 0 R >>"
     for page in pages:
-        operators = _content(page, codes)
+        operators = _content(page, codes, code_bytes)
         content = stream(zlib.compress(operators, 9), "/Filter /FlateDecode ") if page.repeat > 1 else stream(operators)
         forms = ""
         if page.in_form and page.text is not None:
-            form = stream(_text_operators(page, codes).encode("ascii"), f"/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << {fonts} >> ")
+            form = stream(_text_operators(page, codes, code_bytes).encode("ascii"), f"/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << {fonts} >> ")
             forms = f" /Fm1 {form} 0 R"
         kids.append(writer.put(
             f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Contents {content} 0 R "
@@ -203,8 +254,8 @@ def pdf_bytes(pages: list[Page | str], *, encrypt: Encryption | None = None) -> 
     return writer.file(catalog, encrypt_dict)
 
 
-def pdf(path: Path, pages: list[Page | str], *, encrypt: Encryption | None = None) -> Path:
-    path.write_bytes(pdf_bytes(pages, encrypt=encrypt))
+def pdf(path: Path, pages: list[Page | str], *, encrypt: Encryption | None = None, font: str = TYPE3) -> Path:
+    path.write_bytes(pdf_bytes(pages, encrypt=encrypt, font=font))
     return path
 
 
