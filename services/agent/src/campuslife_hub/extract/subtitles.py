@@ -11,8 +11,9 @@ references that a semicolon ends read (&amp; but not the &not of &notes, which H
 cue left with no text is no block. A cue whose time does not read (no timing line, minutes or seconds past 59, an end
 before its start, a time an int64 of milliseconds cannot hold) is left out with a malformed_cues warning, the rest
 read. A file longer than max_text_chars characters can take is read only that far, partial with limit_reached, as
-are cues past max_blocks; a cue whose lines (or SAMI markup) pass max_text_chars is not gathered, and reading stops
-there, partial with limit_reached.
+are cues past max_blocks. A blank-line group (SRT, WebVTT) of more than max_text_chars characters, its lines with
+their line ends, or a SAMI SYNC's markup of more, is not gathered: it holds no cue a body could, and reading stops
+there, the cues before it kept, partial with limit_reached. A WebVTT NOTE, STYLE or REGION block counts alike.
 """
 
 from __future__ import annotations
@@ -34,8 +35,10 @@ LIMITS = Limits()
 """The default bounds. Measured (local, Linux, CPython 3.12, 2026-12-01, the real child under RLIMIT_AS at mem_bytes
 on synthetic files, 5 runs each: median, range in brackets, peak RSS): 49 MiB of a million SRT cues stopped at
 max_blocks in 0.16 s [0.16-0.17], 137 MiB. The worst shapes, each filling the byte budget: one SRT cue of 10.6
-million "ab" lines stopped at max_text_chars in 0.44 s [0.43-0.44], 223 MiB; 2.29 million SAMI SYNC tags read in
-2.93 s [2.87-3.01], 449 MiB; one SAMI cue of 5.3 million "ab<br>" lines stopped in 0.09 s [0.09-0.10], 110 MiB."""
+million "ab" lines stopped at max_text_chars in 0.44 s [0.43-0.44], 223 MiB; 5.33 million of the shortest SAMI
+SYNC tag, <sync>, read in 3.55 s [3.52-3.57], 940 MiB, which leaves mem_bytes some 8% to spare: were it to run out
+(another platform's allocator), the job would end unsafe_input, and no subtitle file comes near the shape; one
+SAMI cue of 5.3 million "ab<br>" lines stopped in 0.09 s [0.09-0.10], 110 MiB."""
 MALFORMED_CUES = "malformed_cues"
 MAX_MS = (1 << 63) - 1
 """The contract's int64."""

@@ -28,17 +28,23 @@ from .text import decode, units
 
 VERSION = "1"
 LIMITS = Limits(input_max_bytes=48 * MiB)
-"""The default bounds; input_max_bytes is what a file of the worst shape parses in within mem_bytes. That shape is a
-long list of short strings in one cell, a source or a stream output of short lines, each string an object some 16
-times its bytes in the file: minified JSON of one-letter strings of two UTF-8 bytes ("α"). Outputs of many cells
-are no worse, since each cell's are let go before the next parses. Measured (local, Linux, CPython 3.12, 2026-12-01,
-the real child under RLIMIT_AS at mem_bytes, synthetic notebooks of 48 MiB, 5 runs each: median, range in brackets,
-peak RSS): a source of "α" strings stopped at max_text_chars in 1.43 s [1.41-1.55], 789 MiB; of "ab" strings in
-1.27 s [1.24-1.46], 606 MiB; one cell's stream output of "ab" strings read in 0.36 s [0.35-0.37], 606 MiB; of
-"0.1\\n" lines as json.dumps writes them in 0.31 s [0.30-0.33], 367 MiB; 48 cells each with 1 MiB of such output in
-0.27 s [0.26-0.28], 115 MiB; 35 cells each with 1.4 MiB of base64 image output in 0.08 s [0.08-0.09], 112 MiB. At
-64 MiB the "α" source ran out of memory (unsafe_input). A file of nothing but empty objects ([{},{},...], no
-notebook's) read in 0.88 s [0.86-1.00], 934 MiB: a larger one ends unsafe_input the same way."""
+"""The default bounds; input_max_bytes is what a long list of short strings in one cell parses in within mem_bytes:
+a source or a stream output of short lines, each string an object some 16 times its bytes in the file at worst
+(minified JSON of one-letter strings of two UTF-8 bytes, "α"). Outputs of many cells are no worse, since each cell's
+are let go before the next parses. Measured (local, Linux, CPython 3.12, 2026-12-01, the real child under RLIMIT_AS
+at mem_bytes, synthetic notebooks of 48 MiB, 5 runs each: median, range in brackets, peak RSS): a source of "α"
+strings stopped at max_text_chars in 1.43 s [1.41-1.55], 789 MiB; of "ab" strings in 1.27 s [1.24-1.46], 606 MiB;
+one cell's stream output of "ab" strings read in 0.36 s [0.35-0.37], 606 MiB; of "0.1\\n" lines as json.dumps
+writes them in 0.31 s [0.30-0.33], 367 MiB; one cell's application/json output of minified {"x":0,"y":1} records in
+0.74 s [0.71-0.77], 757 MiB; of minified floats in 0.59 s [0.58-0.60], 549 MiB; 48 cells each with 1 MiB of short
+lines of output in 0.27 s [0.26-0.28], 115 MiB; 35 cells each with 1.4 MiB of base64 image output in 0.08 s
+[0.08-0.09], 112 MiB. At 64 MiB the "α" source ran out of memory (unsafe_input).
+
+Accepted: denser JSON does not fit. Minified small objects or arrays, which a valid notebook can hold in its metadata,
+take 21 to 25 times their bytes: 48 MiB of [{},{},...] in the metadata ran out of memory in 0.98 s [0.94-1.06], of
+[[],[],...] in 0.59 s [0.56-0.63] and of [{"a":0},...] in 0.81 s [0.78-0.88], each ending unsafe_input; 36 MiB of
+[{},{},...] read, 922 MiB (1 run). Such a notebook ends unsafe_input cleanly; a lower bound would lose ordinary
+notebooks to cover it."""
 OUTPUTS_SKIPPED = "outputs_skipped"
 QUOTED_CHARS = 80
 LONE_SURROGATE = re.compile(f"[{chr(0xD800)}-{chr(0xDFFF)}]")

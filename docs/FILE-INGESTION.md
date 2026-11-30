@@ -223,7 +223,7 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 |---|---|---|
 | `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(D31)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
 | `mem_bytes` (child 메모리: POSIX 주소 공간, Windows commit) | 1 GiB | 위와 같음 |
-| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `notebook`만 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`) |
+| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `notebook`만 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
 | `rendition_max_bytes` (변환기가 쓴 PDF) | 512 MiB | 위와 같음 |
 | `stdout_max_bytes` (child 출력) | 64 MiB | text 추출기 측정: `max_blocks`에서 멈춘 출력이 약 10 MiB, 긴 블록 몇 개짜리 한국어 텍스트가 `max_text_chars`에서 멈추면 약 24 MiB |
 | `max_blocks` (본문 하나의 블록) | 20,000 | Hub가 본문을 만들고 검증하는 데 블록당 약 0.78 ms(20,000이면 약 16 s, handler timeout 안). 300쪽 교재 하나(약 3,000블록)를 자르지 않음. 50,000(약 38 s)은 timeout 여유가 적음 |
