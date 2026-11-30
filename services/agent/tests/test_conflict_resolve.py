@@ -132,7 +132,8 @@ async def test_a_record_the_hub_does_not_hold_is_refused_as_deleted_with_nothing
 
 
 async def test_a_resolve_of_a_record_purged_with_its_note_writes_nothing(db, device, blob_store, tmp_path):
-    """The purge took the record, so even a set brings none of the purged text back (D24 decision 2)."""
+    """The record became a tombstone with the purge, so the resolve is refused as deleted and even a set brings none
+    of the purged text back (D24 decision 2)."""
     lecture_ = await lecture(db, device, blob_store, tmp_path)
     stale = {"mutation_id": new_id(), "op": "patch", "entity": "item", "id": lecture_.note, "set": {"body": {"from_hash": None, "to": "다른 장치에서 쓴 글"}}}
     await apply(db, device, stale)
