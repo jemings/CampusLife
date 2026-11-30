@@ -3,6 +3,7 @@ footnotes and equations, each block citing its doc_path."""
 
 from dataclasses import replace
 
+import malicious_files
 import pytest
 from extracted_bodies import stored
 from hwp_files import (
@@ -30,7 +31,6 @@ from hwp_files import (
     text_box,
 )
 
-import malicious_files
 from campuslife_hub.extract import hwpx as reader
 from campuslife_hub.extract.document import LIMIT_REACHED, OBJECTS_SKIPPED
 from campuslife_hub.extract.protocol import Refused, Status

@@ -3,7 +3,20 @@ extractor in its own child under its own limits table, and a body the contract t
 
 import pytest
 from extract_harness import hub_with, valid_body
-from hwp_files import deflate_bomb, doctype_bomb, encrypted, equation, footnote, heading, hwpx, paragraph, run, section, table, text
+from hwp_files import (
+    deflate_bomb,
+    doctype_bomb,
+    encrypted,
+    equation,
+    footnote,
+    heading,
+    hwpx,
+    paragraph,
+    run,
+    section,
+    table,
+    text,
+)
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract import formats
