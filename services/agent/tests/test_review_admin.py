@@ -862,3 +862,13 @@ async def test_a_suggestion_of_an_action_this_hub_does_not_know_can_only_be_dism
 
     assert f'value="{suggestion["id"]}:dismiss"' in page.text and f'value="{suggestion["id"]}:accept"' not in page.text
     assert "this Hub can only dismiss it" in page.text
+
+
+@pytest.mark.parametrize(("kind", "key", "text"), [
+    ("event", "title", True), ("event", "body", True), ("event", "all_day", False), ("event", "due_at", False),
+    ("event", "fields.place_text", True), ("event", "fields.url", True), ("event", "fields.category", True),
+    ("event", "fields.organization_id", True), ("course", "fields.credits", False), ("course", "fields.schedule_slots", False),
+    ("task", "fields.progress", True), ("task", "fields.reminders", False), ("event", "place_text", False), (None, "fields.url", False),
+])
+def test_a_key_is_text_as_the_contract_types_it_through_its_references(kind, key, text):
+    assert review_admin.text_keys(kind)(key) is text
