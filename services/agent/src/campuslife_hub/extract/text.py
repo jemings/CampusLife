@@ -37,17 +37,16 @@ def _decoded(data: bytes, encoding: str, final: bool, errors: str = "strict") ->
     return codecs.getincrementaldecoder(encoding)(errors).decode(data, final=final)
 
 
-def decode(data: bytes, *, final: bool = True, declared: str | None = None) -> tuple[str, bool]:
+def decode(data: bytes, *, final: bool = True) -> tuple[str, bool]:
     """The text and whether characters were replaced. Without final, data is the start of a longer file, and a
-    character cut at its end is left out. declared, a codec the file names for itself, is tried after a BOM and
-    before UTF-8."""
+    character cut at its end is left out."""
     for bom, encoding in BOMS:
         if data.startswith(bom):
             try:
                 return _decoded(data, encoding, final), False
             except UnicodeDecodeError:
                 return _decoded(data, encoding, final, "replace"), True
-    for encoding in dict.fromkeys(name for name in (declared, "utf-8", "cp949") if name):
+    for encoding in ("utf-8", "cp949"):
         try:
             return _decoded(data, encoding, final), False
         except UnicodeDecodeError:

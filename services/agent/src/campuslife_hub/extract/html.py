@@ -1,11 +1,13 @@
 """The html extractor (#63 decision 15): a web page's text, HTML or XHTML, with the standard library's html.parser.
 
-The bytes decode as text.decode does, with the charset a <meta> in the first PRESCAN_BYTES names tried before
-UTF-8 when no BOM says otherwise (BOM, then meta, then UTF-8, then CP949, else UTF-8 with U+FFFD and a
-replaced_characters warning); the charset a server sent in its Content-Type is not seen, since an extractor reads
-the Blob's bytes alone (D2), and a page sent as EUC-KR without a meta still reads as CP949. The text of script and style is left out; nothing else is: no sanitising, since the
-text is all that is kept and the page itself is only ever sent as an attachment (E18), and no boilerplate removal,
-so a menu's words are read too. An h1 to h6 is a heading of its level, and the headings above a block make its
+The bytes decode as text.decode does: a BOM's UTF-8 or UTF-16, then UTF-8, then CP949, else UTF-8 with U+FFFD and
+a replaced_characters warning. A <meta> charset is not read: Korean bytes valid as UTF-8 are nearly always UTF-8, a
+site's old EUC-KR meta left on its UTF-8 pages included, while CP949 bytes fail UTF-8 and reach CP949 anyway. Nor is
+a Content-Type's charset, which an extractor never sees (it reads the Blob's bytes alone, D2), or an XML encoding
+declaration; a page in another legacy charset reads with U+FFFD.
+
+The text of script and style is left out; nothing else is: no sanitising, since the text is all that is kept and
+the page itself is only ever sent as an attachment (E18), and no boilerplate removal, so a menu's words are read too. An h1 to h6 is a heading of its level, and the headings above a block make its
 doc_path; each element of BREAKS ends a paragraph, a br breaks a line within one, and the cells of a table row are
 joined by a tab. Runs of blanks are one space, as a browser shows them. Markup that does not close is read as
 html.parser leaves it. A page longer than max_text_chars characters can take is read only that far, partial, with a
@@ -36,17 +38,6 @@ stopped at max_text_chars in 0.17 s [0.17-0.20], 119 MiB; markup alone, read to 
 character, and 5.26 s [5.24-5.30] and 468 MiB, the most memory found, for text of nothing but words and < signs.
 Not measured on real pages."""
 
-PRESCAN_BYTES = 1024
-"""How far into the page a <meta> charset is looked for: the HTML standard's prescan."""
-META_CHARSET = re.compile(rb"<meta[^>]*?charset\s*=\s*[\"']?\s*([a-z0-9_.:-]+)", re.IGNORECASE)
-"""<meta charset=...> and <meta http-equiv=Content-Type content="...; charset=...">."""
-EUC_KR = frozenset({
-    "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks_c_5601-1987", "ks_c_5601-1989", "ksc5601", "ksc_5601",
-    "windows-949",
-})
-"""The Encoding standard's labels of EUC-KR, read as CP949, its superset. Only these change the reading: UTF-8 comes
-first anyway, and a label of another charset is not read, so no label reaches the codec registry, which also holds
-codecs that are no charset (base64, zlib)."""
 DROPPED = frozenset({"script", "style"})
 HEADINGS: Mapping[str, int] = MappingProxyType({f"h{level}": level for level in range(1, 7)})
 BREAKS = frozenset({
@@ -109,18 +100,12 @@ class _Page(HTMLParser):
             raise _Stopped
 
 
-def declared_charset(head: bytes) -> str | None:
-    """cp949 when the first <meta> in head that names a charset names EUC-KR; None otherwise."""
-    found = META_CHARSET.search(head)
-    return "cp949" if found and found.group(1).decode("ascii").lower() in EUC_KR else None
-
-
 def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
     budget = limits.max_text_chars * MAX_BYTES_PER_CHAR
     with open(path, "rb") as source:
         data = source.read(budget + 1)
     cut = len(data) > budget
-    text, replaced = decode(data[:budget], final=not cut, declared=declared_charset(data[:PRESCAN_BYTES]))
+    text, replaced = decode(data[:budget], final=not cut)
     outline = Outline(limits)
     result = outline.result
     if replaced:
