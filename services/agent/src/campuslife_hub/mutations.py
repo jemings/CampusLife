@@ -16,7 +16,7 @@ from campuslife_contracts import Rule, RuleViolation, Violation, contract_root, 
 
 from .capture_commit import commit_capture
 from .clock import instant, now_instant
-from .db import Database, Tx
+from .db import Database, Snapshot, Tx
 from .devices import DeviceId
 from .outcomes import Outcome, Reason, Rejected, outcome_json
 from .suggestions import accept, dismiss
@@ -83,10 +83,17 @@ def _decide(tx: Tx, mutation: dict, violations: list[Violation], device: DeviceI
     return HANDLERS[mutation["op"]](tx, mutation, device)
 
 
+def first_result(at: Snapshot | Tx, mutation_id: str) -> dict | None:
+    """The result remembered for mutation_id; None when it was never applied, ended in retry, or was forgotten after
+    RESULT_RETENTION."""
+    recorded = at.execute("SELECT result FROM applied_mutations WHERE mutation_id = ?", (mutation_id,)).fetchone()
+    return None if recorded is None else json.loads(recorded[0])
+
+
 def _apply_one(tx: Tx, mutation_id: str, mutation: dict, violations: list[Violation], device: DeviceId) -> dict:
-    recorded = tx.execute("SELECT result FROM applied_mutations WHERE mutation_id = ?", (mutation_id,)).fetchone()
-    if recorded is not None:
-        return {"mutation_id": mutation_id, "result": "duplicate", "original": json.loads(recorded[0])}
+    original = first_result(tx, mutation_id)
+    if original is not None:
+        return {"mutation_id": mutation_id, "result": "duplicate", "original": original}
     result = {"mutation_id": mutation_id, **outcome_json(_decide(tx, mutation, violations, device))}
     if result["result"] != "retry":
         tx.execute(
