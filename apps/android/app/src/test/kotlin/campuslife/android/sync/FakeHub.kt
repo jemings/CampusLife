@@ -2,6 +2,7 @@ package campuslife.android.sync
 
 import java.io.IOException
 import java.security.MessageDigest
+import java.text.Normalizer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -59,16 +60,28 @@ class FakeHub(
     val statuses = mutableListOf<JsonObject>()
     val stored = mutableMapOf<String, ByteArray>()
     var token = TOKEN
+
+    /** The token POST /v1/devices/me/token gave last; its first use makes it [token] and ends the one before (D23). */
+    var pendingToken: String? = null
     var minContractVersion = 1L
     var storageFull = false
 
     /** Answers every authenticated request with 401 and this code while set. */
     var refuseToken: String? = null
 
+    /** The pairing secrets the Hub offered; each pairs once, and its second use revokes the Device it paired (D23). */
+    val offered = mutableSetOf(SECRET)
+
+    /** The Device a pairing secret paired was revoked when that secret came again. */
+    var revoked = false
+        private set
+
+    private val used = mutableSetOf<String>()
     private val sessions = mutableMapOf<String, Session>()
     private val results = mutableMapOf<String, JsonObject>()
     private val rows = linkedMapOf<Pair<String, String>, Row>()
     private var seq = 0L
+    private var reissues = 0
     private val overrides = mutableListOf<Pair<(Asked) -> Boolean, (Request) -> Response>>()
 
     /** The next request [match] takes is answered by [answer], which may throw to cut the connection. */
@@ -127,7 +140,13 @@ class FakeHub(
         if (asked.headers["CampusLife-Contract"] != "1") return refusal(request, 400, "invalid_request")
         if (asked.path == "/v1/pair") return pair(request, asked)
         refuseToken?.let { return refusal(request, 401, it) }
-        if (asked.headers["Authorization"] != "Bearer $token") return refusal(request, 401, "unauthorized")
+        if (revoked) return refusal(request, 401, "device_revoked")
+        val bearer = asked.headers["Authorization"]?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")
+        if (bearer != null && bearer == pendingToken) {
+            token = bearer
+            pendingToken = null
+        }
+        if (bearer != token) return refusal(request, 401, "unauthorized")
         if (asked.path == "/v1/changes" || asked.path == "/v1/mutations") {
             val base = asked.headers["CampusLife-Epoch"]
             if (base == null || !EPOCH_FORM.matches(base)) return refusal(request, 400, "invalid_request")
@@ -150,6 +169,14 @@ class FakeHub(
             asked.method == "POST" && parts.size == 5 && parts[4] == "finalize" -> finish(request, parts[3])
             asked.method == "POST" && asked.path == "/v1/mutations" -> mutations(request, asked.text())
             asked.method == "GET" && asked.path == "/v1/changes" -> changes(request, asked.query.getValue("since").toLong(), asked.query.getValue("limit").toInt())
+            asked.method == "POST" && asked.path == "/v1/devices/me/token" -> {
+                val issued = "$TOKEN-${++reissues}"
+                pendingToken = issued
+                ok(request, 200, buildJsonObject {
+                    put("device_id", DEVICE_ID)
+                    put("token", issued)
+                })
+            }
             asked.method == "POST" && asked.path == "/v1/devices/me/status" -> {
                 statuses += asked.json()
                 empty(request, 204)
@@ -159,7 +186,17 @@ class FakeHub(
     }
 
     private fun pair(request: Request, asked: Asked): Response {
-        if (asked.json()["secret"]?.jsonPrimitive?.content != SECRET) return refusal(request, 401, "unauthorized")
+        val body = asked.json()
+        val strings = body.values.filterIsInstance<JsonPrimitive>().filter { it.isString }.map { it.content }
+        if (strings.any { !Normalizer.isNormalized(it, Normalizer.Form.NFC) }) return refusal(request, 400, "not_canonical")
+        val secret = body["secret"]?.jsonPrimitive?.content
+        if (secret in used) {
+            revoked = true
+            return refusal(request, 401, "unauthorized")
+        }
+        if (secret == null || !offered.remove(secret)) return refusal(request, 401, "unauthorized")
+        used += secret
+        revoked = false
         return ok(request, 200, buildJsonObject {
             put("device_id", DEVICE_ID)
             put("token", token)
