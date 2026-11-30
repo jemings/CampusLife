@@ -13,6 +13,7 @@ from hwp_files import (
     COMPRESSED,
     CTRL_HEADER,
     DISTRIBUTION,
+    DOCUMENT_PROPERTIES,
     DRM,
     EQEDIT,
     FWSPACE,
@@ -372,10 +373,11 @@ def test_a_distribution_document_is_not_read_from_its_preview_text(tmp_path):
         (lambda path: hwp(path, [], count=1, names={"BodyText": "ViewText"}), Status.CORRUPT, "no BodyText/Section0"),
         (lambda path: hwp(path, [DOCUMENT], count=0), Status.CORRUPT, "declares no section"),
         (lambda path: hwp(path, [DOCUMENT], streams={"DocInfo": deflated(docinfo()[30:])}), Status.CORRUPT, "declares no section"),
+        (lambda path: hwp(path, [DOCUMENT], streams={"DocInfo": deflated(records([Record(DOCUMENT_PROPERTIES, b"\x01")]))}), Status.CORRUPT, "declares no section"),
     ],
     ids=[
         "a_cfb_declaring_version_3", "a_cfb_declaring_version_6", "signature", "short_header", "no_fileheader", "no_docinfo",
-        "no_section", "only_viewtext", "no_section_declared", "no_document_properties",
+        "no_section", "only_viewtext", "no_section_declared", "no_document_properties", "document_properties_too_short",
     ],
 )
 def test_a_fileheader_or_stream_layout_that_is_no_hwp_5_ends_the_job(tmp_path, make, status, reason):
