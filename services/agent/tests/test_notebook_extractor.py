@@ -182,7 +182,7 @@ def test_a_corrupt_reason_quotes_no_more_than_a_line_of_the_file(tmp_path):
 def test_a_markdown_cell_reads_as_the_text_extractor_reads_markdown(tmp_path, separator):
     source = separator.join(["# 정렬", "버블 정렬은", "느립니다", "", "## 비교", "끝"])
     path = tmp_path / "notes.md"
-    path.write_text(source, newline="")
+    path.write_text(source, encoding="utf-8", newline="")
 
     as_text = text.extract(path, {"syntax": "markdown"}, Limits())
 
