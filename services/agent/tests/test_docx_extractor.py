@@ -219,3 +219,56 @@ def test_a_dangerous_or_broken_document_ends_with_its_outcome(tmp_path, make, st
         extracted(path)
 
     assert refused.value.status is status
+
+
+def test_a_tracked_property_change_keeps_the_paragraphs_present_style(tmp_path):
+    """The old properties a revision keeps (w:pPrChange and its kin) are not the paragraph's: they never set its level."""
+    changed = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:pPrChange w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z">'
+        '<w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr></w:pPrChange></w:pPr>'
+        '<w:r><w:rPr><w:rPrChange w:id="2" w:author="a" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr><w:t>절</w:t></w:r></w:p>'
+    )
+    demoted = (
+        '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:pPrChange w:id="3" w:author="a" w:date="2026-01-01T00:00:00Z">'
+        '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>본문이 된 제목</w:t></w:r></w:p>'
+    )
+
+    result = extracted(docx(tmp_path / "a.docx", paragraph("장", "Heading1") + changed + paragraph("본문") + demoted))
+
+    assert places(result) == [
+        ("heading", "장", [], 0), ("heading", "절", ["장"], 0), ("paragraph", "본문", ["장", "절"], 0), ("paragraph", "본문이 된 제목", ["장", "절"], 1),
+    ]
+    assert [block.get("payload") for block in result.blocks[:2]] == [{"level": 1}, {"level": 2}]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<w:p><w:pPr><w:outlineLvl w:val="¹"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>',
+        f'<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="²"/></w:tcPr>{paragraph("x")}</w:tc></w:tr></w:tbl>',
+    ],
+)
+def test_a_number_written_in_other_digits_than_ascii_is_no_number(tmp_path, body):
+    result = extracted(docx(tmp_path / "a.docx", body))
+
+    assert texts(result) == ["x"] and result.blocks[0]["block_type"] in ("paragraph", "table")
+
+
+def test_a_long_chain_of_based_on_styles_is_followed_to_its_end(tmp_path):
+    chain = "".join(f'<w:style w:type="paragraph" w:styleId="S{i}"><w:name w:val="s{i}"/><w:basedOn w:val="S{i + 1}"/></w:style>' for i in range(3000))
+    styles = HEADING_STYLES + chain + '<w:style w:type="paragraph" w:styleId="S3000"><w:name w:val="s"/><w:basedOn w:val="Heading2"/></w:style>'
+
+    result = extracted(docx(tmp_path / "a.docx", paragraph("깊이", "S0"), styles=styles))
+
+    assert [(block["block_type"], block.get("payload")) for block in result.blocks] == [("heading", {"level": 2})]
+
+
+def test_an_equation_is_left_out_with_a_warning(tmp_path):
+    """No linear form of an OMML equation is defined, so its text would mislead (the orchestrator's decision)."""
+    equation = '<m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r><m:r><m:t>=1</m:t></m:r></m:oMath></m:oMathPara>'
+    body = f'<w:p><w:r><w:t>식: </w:t></w:r>{equation}</w:p>'
+
+    result = extracted(docx(tmp_path / "a.docx", body))
+
+    assert texts(result) == ["식: "]
+    assert result.warnings == [OBJECTS_SKIPPED]

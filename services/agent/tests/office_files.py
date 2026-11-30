@@ -39,6 +39,8 @@ def ns(strict: bool) -> dict[str, str]:
         "r": path("officeDocument/2006/relationships", "officeDocument/relationships"),
         "wp": path("drawingml/2006/wordprocessingDrawing", "drawingml/wordprocessingDrawing"),
         "mc": MC,
+        "m": path("officeDocument/2006/math", "officeDocument/math"),
+        "a14": "http://schemas.microsoft.com/office/drawing/2010/main",
         "wps": WPS,
         "v": "urn:schemas-microsoft-com:vml",
     }
@@ -115,7 +117,7 @@ def styles_part(strict: bool, styles: str = HEADING_STYLES) -> str:
 
 def docx(path: Path, body: str, *, styles: str | None = HEADING_STYLES, strict: bool = False, members=(), document_relationships=(), main_type: str = DOCX_MAIN, raw_document: bytes | None = None, raw_parts=None) -> Path:
     document = raw_document or (
-        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {declarations(strict, "w", "r", "mc", "wp", "a", "pic", "wps", "v", "c")}>'
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {declarations(strict, "w", "r", "mc", "wp", "a", "pic", "wps", "v", "c", "m")}>'
         f'<w:body>{body}<w:sectPr/></w:body></w:document>'
     ).encode()
     document_rels = list(document_relationships)
@@ -179,10 +181,10 @@ def styles_sheet(strict: bool = False, inner: str = DATE_STYLES) -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="{ns(strict)["s"]}">{inner}</styleSheet>'
 
 
-def xlsx(path: Path, sheets, *, strings=None, styles: str | None = DATE_STYLES, date1904: bool = False, strict: bool = False, members=(), chart_sheets=(), main_type: str = XLSX_MAIN, raw_parts=None) -> Path:
+def xlsx(path: Path, sheets, *, strings=None, styles: str | None = DATE_STYLES, date1904: bool = False, strict: bool = False, members=(), chart_sheets=(), main_type: str = XLSX_MAIN, raw_parts=None, workbook_relationships=()) -> Path:
     """sheets: (name, worksheet XML) in workbook order; chart_sheets: names of chart sheets listed after them."""
     names = ns(strict)
-    entries, workbook_rels, parts = [], [], {}
+    entries, workbook_rels, parts = [], list(workbook_relationships), {}
     overrides = {"xl/workbook.xml": main_type}
     for index, (name, xml) in enumerate(sheets, 1):
         entries.append(f'<sheet name={quoteattr(name)} sheetId="{index}" r:id="rIdSheet{index}"/>')
@@ -241,7 +243,7 @@ def table_frame(rows) -> str:
 
 def slide_part(shapes: str, strict: bool, hidden: bool = False) -> str:
     show = ' show="0"' if hidden else ""
-    return f'<?xml version="1.0" encoding="UTF-8"?><p:sld {declarations(strict, "p", "a", "r", "mc")}{show}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld></p:sld>'
+    return f'<?xml version="1.0" encoding="UTF-8"?><p:sld {declarations(strict, "p", "a", "r", "mc", "m", "a14")}{show}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld></p:sld>'
 
 
 def notes_part(text_paragraphs, strict: bool) -> str:

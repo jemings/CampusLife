@@ -131,3 +131,31 @@ def test_a_dangerous_or_broken_presentation_ends_with_its_outcome(tmp_path, make
         extracted(path)
 
     assert refused.value.status is status
+
+
+def test_the_slide_number_footer_and_date_placeholders_are_left_out(tmp_path):
+    shapes = shape(["7강"], placeholder="title") + shape(["본문"]) + shape(["12"], placeholder="sldNum") + shape(["자료구조"], placeholder="ftr") + shape(["2026-03-02"], placeholder="dt")
+
+    assert rows(extracted(pptx(tmp_path / "a.pptx", [{"shapes": shapes}]))) == [("heading", "7강", slide(1)), ("paragraph", "본문", slide(1))]
+
+
+def test_shapes_inside_groups_nested_deeper_than_the_interpreters_recursion_are_read(tmp_path):
+    """Group names are varied so the part passes zip_max_ratio."""
+    depth = 1200
+    group = lambda index: f'<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{index}" name="group {index * 7919 % 100003}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+    shapes = "".join(group(index) for index in range(depth)) + shape(["깊은 곳"]) + "</p:grpSp>" * depth
+
+    assert rows(extracted(pptx(tmp_path / "a.pptx", [{"shapes": shapes}]))) == [("paragraph", "깊은 곳", slide(1))]
+
+
+def test_an_equation_is_left_out_with_a_warning(tmp_path):
+    equation = (
+        '<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>식 </a:t></a:r>'
+        '<mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMathPara><m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath></m:oMathPara></a14:m></mc:Choice>'
+        '<mc:Fallback><a:r><a:t>그림으로 대신</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp>'
+    )
+
+    result = extracted(pptx(tmp_path / "a.pptx", [{"shapes": equation}]))
+
+    assert rows(result) == [("paragraph", "식 ", slide(1))]
+    assert result.warnings == [OBJECTS_SKIPPED]

@@ -155,3 +155,19 @@ def test_a_table_and_a_heading_may_cite_their_own_place():
     outline.block("paragraph", "doc")
 
     assert [block["refs"] for block in outline.result.blocks] == [[slide], [slide], [{"kind": "doc_path", "heading_path": ["3강"], "block_index": 0}]]
+
+
+def test_a_payload_may_go_with_the_first_piece_alone():
+    outline = Outline(Limits(max_block_text_chars=3))
+
+    outline.block("table_row", "가나다라", payload={"formulas": {"B1": "A1"}}, ref={"kind": "document"}, payload_on_first_piece=True)
+
+    assert [block.get("payload") for block in outline.result.blocks] == [{"formulas": {"B1": "A1"}}, None]
+
+
+def test_whole_says_whether_a_text_would_go_in_uncut():
+    outline = Outline(Limits(max_block_text_chars=4, max_text_chars=6))
+
+    assert outline.whole("가나다라") and not outline.whole("가나다라마")
+    outline.block("paragraph", "가나다")
+    assert outline.whole("가나다") and not outline.whole("가나다라")

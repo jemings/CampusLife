@@ -181,3 +181,44 @@ def test_the_sniffer_reads_a_bounded_sample_so_quotes_that_never_close_cost_litt
 
     assert time.monotonic() - started < 3
     assert result.blocks
+
+
+def test_a_file_cut_at_the_byte_budget_is_partial_even_when_its_text_fits(tmp_path):
+    """Four-byte characters: the byte budget (max_text_chars times 4) cuts the file before its characters reach the limit."""
+    face = chr(0x1F600)
+
+    result = extracted(tmp_path, (face + "\n").encode() * 200, limits=Limits(max_text_chars=100))
+
+    assert 0 < sum(len(text) for _, text, _ in rows(result)) < 100
+    assert result.partial and result.warnings == ["limit_reached"]
+
+
+def test_a_file_of_carriage_returns_alone_cut_at_the_byte_budget_keeps_its_whole_lines(tmp_path):
+    result = extracted(tmp_path, b"a,b\r" + b"1,2\r" * 20, limits=Limits(max_text_chars=8))
+
+    assert [text for _, text, _ in rows(result)][:1] == ["a\tb"]
+    assert result.partial
+
+
+def test_a_row_longer_than_a_block_cites_the_document_from_every_piece(tmp_path):
+    """The orchestrator's decision on the PR3 review: a row cut into pieces, or cut short, has no sure range."""
+    limits = Limits(max_block_text_chars=6)
+
+    result = extracted(tmp_path, b"h1,h2\nabcd,efgh\nx,y\n", limits=limits)
+
+    assert rows(result) == [
+        ("table_row", "h1\th2", at("A1:B1")),
+        ("table_row", "abcd\te", {"kind": "document"}),
+        ("table_row", "fgh", {"kind": "document"}),
+        ("table_row", "x\ty", at("A3:B3")),
+    ]
+    stored(result, limits=limits)
+
+
+def test_a_row_cut_short_at_the_text_limit_cites_the_document(tmp_path):
+    limits = Limits(max_text_chars=8)
+
+    result = extracted(tmp_path, b"ab,cd\nefgh,ijkl\n", limits=limits)
+
+    assert rows(result) == [("table_row", "ab\tcd", at("A1:B1")), ("table_row", "efg", {"kind": "document"})]
+    assert result.partial

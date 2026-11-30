@@ -1,6 +1,7 @@
 """The xlsx extractor (#6 decision 5 and the PR1 review's rules): a sheet's rows as table_row and table_header blocks
 citing sheet_range, cached values as text, formulas in the payload."""
 
+import unicodedata
 import zipfile
 from dataclasses import replace
 
@@ -267,7 +268,11 @@ def test_a_shared_string_index_the_workbook_does_not_have_is_corrupt(tmp_path):
 def test_a_macro_project_and_an_external_link_are_never_read(tmp_path):
     """Decision 8: the macro member fails its CRC if anything reads it."""
     sheet = worksheet(row(1, cell("A1", "1")))
-    path = xlsx(tmp_path / "m.xlsm", [("S", sheet)], members=macro_members("xl"), main_type="application/vnd.ms-excel.sheet.macroEnabled.main+xml")
+    external = [("rIdBook", "externalLink", "https://example.invalid/other.xlsx", "External"), ("rIdOutside", "sharedStrings", "file:///C:/strings.xml", "External")]
+    path = xlsx(
+        tmp_path / "m.xlsm", [("S", sheet)], members=macro_members("xl"), main_type="application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+        workbook_relationships=external,
+    )
     corrupt_member(path, macro_members("xl")[0][1])
 
     result = extracted(path)
@@ -336,3 +341,67 @@ def test_a_shared_formula_moves_its_relative_references_or_gives_up(formula, mov
 
 def test_a_move_off_the_top_of_the_grid_gives_up():
     assert reader.shifted("A1", -1, 0) is None
+
+
+def test_a_formula_past_column_xfd_is_not_keyed(tmp_path):
+    sheet = worksheet(row(1, cell("A1", "1"), cell("XFE1", "2", formula="A1")))
+
+    result = extracted(xlsx(tmp_path / "g.xlsx", [("S", sheet)]))
+
+    assert result.blocks[0]["refs"][0] == {"kind": "document"}
+    assert "payload" not in result.blocks[0]
+    stored(result)
+
+
+def test_a_cell_placed_in_another_row_keys_no_formula(tmp_path):
+    result = extracted(xlsx(tmp_path / "g.xlsx", [("S", worksheet(row(5, cell("A7", "1", formula="B1"))))]))
+
+    assert result.blocks[0]["refs"][0] == {"kind": "document"} and "payload" not in result.blocks[0]
+
+
+def test_a_decomposed_sheet_name_is_measured_as_the_hub_stores_it(tmp_path):
+    name = unicodedata.normalize("NFD", "가" * 31)
+
+    result = extracted(xlsx(tmp_path / "n.xlsx", [(name, worksheet(row(1, cell("A1", "1"))))]))
+
+    assert result.blocks[0]["refs"][0] == at("가" * 31, "A1")
+
+
+def test_a_shared_string_index_in_other_digits_than_ascii_is_corrupt(tmp_path):
+    sheet = worksheet(row(1, cell("A1", "x", kind="inlineStr"), cell("B1", "²", kind="s")))
+
+    with pytest.raises(Refused) as refused:
+        extracted(xlsx(tmp_path / "d.xlsx", [("S", sheet)], strings=["a"]))
+
+    assert refused.value.status is Status.CORRUPT
+
+
+def test_a_number_in_other_digits_in_a_style_or_a_row_is_read_as_none(tmp_path):
+    styles = '<numFmts count="1"><numFmt numFmtId="²" formatCode="yyyy"/></numFmts><cellXfs count="1"><xf numFmtId="²"/></cellXfs>'
+    sheet = worksheet('<row r="²">' + cell("", "45000").replace("<c>", '<c s="²">') + "</row>")
+
+    result = extracted(xlsx(tmp_path / "d.xlsx", [("S", sheet)], styles=styles))
+
+    assert rows(result) == [("table_row", "45000", {"kind": "document"})]
+
+
+def test_a_cell_without_a_value_is_an_empty_cell_whatever_its_type(tmp_path):
+    sheet = worksheet(row(1, cell("A1", "x", kind="inlineStr"), '<c r="B1" t="s"/>', '<c r="C1" t="b"/>', '<c r="D1" t="e"/>', cell("E1", "y", kind="inlineStr")))
+
+    result = extracted(xlsx(tmp_path / "e.xlsx", [("S", sheet)], strings=["a"]))
+
+    assert rows(result) == [("table_row", "x\t\t\t\ty", at("S", "A1:E1"))]
+
+
+def test_a_row_longer_than_a_block_cites_the_document_and_keeps_its_formulas_once(tmp_path):
+    limits = replace(LIMITS, max_block_text_chars=6)
+    sheet = worksheet(row(1, cell("A1", "abcd", kind="inlineStr"), cell("B1", "efgh", kind="str", formula='"efgh"')) + row(2, cell("A2", "x", kind="inlineStr")))
+
+    result = extracted(xlsx(tmp_path / "l.xlsx", [("S", sheet)]), limits)
+
+    assert [(text, ref, block.get("payload")) for (_, text, ref), block in zip(rows(result), result.blocks)] == [
+        ("abcd\te", {"kind": "document"}, {"formulas": {"B1": '"efgh"'}}),
+        ("fgh", {"kind": "document"}, None),
+        ("x", at("S", "A2"), None),
+    ]
+    stored(result, limits=limits)
