@@ -85,7 +85,7 @@ uv run campuslife-hub autostart unregister
 | `backup --to <폴더>` | 백업 세대 하나를 씀(`--keep N`) |
 | `restore --from <폴더>` | 빈 data root에 백업 세대를 복원(`--generation NAME`) |
 | `fsck` | 모든 Blob의 해시를 다시 계산하고 누락·손상·고아 Blob을 보고 |
-| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url` |
+| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 변환 도구(LibreOffice) 준비 여부와 그 이유 |
 | `stop` | 도는 Hub를 멈춤 |
 | `ls` | Capture와 Attachment 목록 |
 | `autostart xml\|register\|unregister` | 로그온 자동 시작 작업 |
@@ -217,6 +217,6 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 로그 `logs\hub.log` | 지금 파일과 이전 파일 5개(`hub.log.1`…`.5`), 각 5 MiB, 최대 30 MiB. 비밀 값과 강의 본문은 가림(E19) |
 | `staging\`의 쓰다 만 파일 | 다음 기동 때 지움 |
 | 판별·추출 결과(identify·extraction Artifact, Blob마다의 판별 형식) | 무기한. 원본을 purge하면 함께 지움. 추출기 버전이나 params가 바뀌거나 재처리해 새로 추출해도 옛 Artifact는 남음 |
-| 렌디션(rendition Artifact와 그 PDF Blob. 변환기는 아직 없음, O4) | 무기한. 원본을 purge하면 함께 지움. 변환기 버전이 바뀌어 새로 만들어도 옛 렌디션은 남음 |
+| 렌디션(rendition Artifact와 그 PDF Blob. `serve --libreoffice`가 가리키는 LibreOffice가 DOCX·PPTX·XLSX를 변환. 준비물은 #59 PR3에서 적음) | 무기한. 원본을 purge하면 함께 지움. 변환기 버전이 바뀌어 새로 만들어도 옛 렌디션은 남음 |
 | 끝난 처리 job(`processing_jobs`) | 무기한. 입력 Blob이 purge·정리로 없어지면, 그때 끝나 있던 job은 행이 이력으로 남고 `job_key`만 `released:<id>`로 풀림(다시 시도할 수 없음). 그래서 같은 바이트가 다시 들어오면 판별·추출을 다시 함. 그때 아직 대기·실행 중이던 job은 key를 지킴 |
 | `work\<job id>\`(추출 child의 작업 디렉터리) | job이 끝날 때 지움. Hub가 멈춰 남은 것은 다음 기동 때 지움 |
