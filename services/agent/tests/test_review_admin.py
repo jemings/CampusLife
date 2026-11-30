@@ -1,6 +1,7 @@
 """The Inbox and Suggestion review in the local UI (#9 PR3), over the admin app as test_admin serves it: every form is
 submitted as a browser would, Origin and all, and every write goes through the Mutation applier."""
 
+import calendar
 import json
 import re
 import unicodedata
@@ -481,56 +482,139 @@ async def test_a_suggestion_says_which_it_conflicts_with_and_that_the_user_accep
 
 
 
+LOCAL_DATE_TIME = re.compile(r"(\d{4,})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?")
+
+
+def local_date_time(value):
+    """A datetime-local input's value as a browser sends it: normalized when it is a valid local date and time string,
+    else empty (HTML, "Local Date and Time state")."""
+    match = LOCAL_DATE_TIME.fullmatch(value)
+    if match is None:
+        return ""
+    year, month, day, hour, minute, second = (int(part or 0) for part in match.groups()[:6])
+    fraction = (match.group(7) or "").rstrip("0")
+    days = [31, 29 if calendar.isleap(year) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    if year < 1 or not 1 <= month <= 12 or not 1 <= day <= days[month - 1] or hour > 23 or minute > 59 or second > 59:
+        return ""
+    seconds = f":{second:02d}" + (f".{fraction}" if fraction else "") if second or fraction else ""
+    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}{seconds}"
+
+
 class DrawnForm(HTMLParser):
-    """The controls of the form posting to action, as a browser sends them unchanged (HTML, "constructing the entry
-    list"): an input's value with CR and LF taken out, a textarea's text without the one LF that follows its start tag
-    and with CRLF line ends, the first option of a select unless one is selected, a box only when it is ticked, and no
-    button but the one pressed."""
+    """The entries a browser sends for the form posting to action when the user changes nothing and presses no button
+    (HTML, "constructing the entry list" and the parsing it rests on):
+
+    - CR and CRLF in the markup are LF before it is parsed, and a NUL in an attribute or a textarea is U+FFFD.
+    - A text input's value loses its CR and LF, a hidden one is sent as it is, a color one is lowercased or #000000, and
+      a datetime-local one is normalized or empty.
+    - A textarea's text loses the one LF right after its start tag.
+    - A checkbox or a radio is sent only when checked, as "on" when it has no value.
+    - A select sends its selected options; one that is not multiple and has none selected sends its first option. An
+      option's value is its value attribute, else its text with its whitespace collapsed.
+    - A disabled control, a button and a control without a name send nothing.
+    - A name drawn more than once sends each value in order, and every line end is sent as CRLF.
+    """
 
     def __init__(self, action):
         super().__init__(convert_charrefs=True)
-        self.action, self.inside, self.entries, self.textarea, self.select = action, False, {}, None, None
+        self.action, self.inside, self.pairs, self.textarea, self.select, self.option = action, False, [], None, None, None
+
+    def feed(self, data):
+        super().feed(data.replace("\r\n", "\n").replace("\r", "\n"))
 
     def handle_starttag(self, tag, attrs):
-        named = dict(attrs)
+        named = {key: value if value is None else value.replace("\0", "\ufffd") for key, value in attrs}
         if tag == "form":
             self.inside = named.get("action") == self.action
-        elif not self.inside or "name" not in named:
+        elif tag == "option" and self.select is not None:
+            self.option = [named.get("value"), "selected" in named, ""]
+            self.select[2].append(self.option)
+        elif not self.inside or not named.get("name") or "disabled" in named:
             return
         elif tag == "input":
-            kind = named.get("type", "text")
-            if kind in ("checkbox", "radio") and "checked" not in named or kind in ("submit", "button", "reset", "image"):
-                return
-            value = named.get("value") or ""
-            self.entries[named["name"]] = value if kind in ("hidden", "checkbox", "radio") else value.replace("\r", "").replace("\n", "")
+            self.input(named)
         elif tag == "textarea":
             self.textarea = [named["name"], ""]
         elif tag == "select":
-            self.select = named["name"]
+            self.select = (named["name"], "multiple" in named, [])
+
+    def input(self, named):
+        kind, value = (named.get("type") or "text").lower(), named.get("value") or ""
+        if kind in ("submit", "button", "reset", "image", "file") or kind in ("checkbox", "radio") and "checked" not in named:
+            return
+        if kind in ("checkbox", "radio"):
+            value = value if "value" in named else "on"
+        elif kind == "color":
+            value = value.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", value) else "#000000"
+        elif kind == "datetime-local":
+            value = local_date_time(value)
+        elif kind != "hidden":
+            value = value.replace("\r", "").replace("\n", "")
+        self.pairs.append((named["name"], value))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
 
     def handle_data(self, data):
         if self.textarea is not None:
-            self.textarea[1] += data
+            self.textarea[1] += data.replace("\0", "\ufffd")
+        elif self.option is not None:
+            self.option[2] += data
 
     def handle_endtag(self, tag):
         if tag == "form":
             self.inside = False
         elif tag == "textarea" and self.textarea is not None:
             name, text = self.textarea
-            text = text.removeprefix("\n").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
-            self.entries[name], self.textarea = text, None
-        elif tag == "select":
-            self.select = None
+            self.pairs.append((name, text.removeprefix("\n")))
+            self.textarea = None
+        elif tag == "option":
+            self.option = None
+        elif tag == "select" and self.select is not None:
+            name, multiple, options = self.select
+            chosen = [option for option in options if option[1]]
+            for value, _, text in chosen if multiple else chosen[-1:] or options[:1]:
+                self.pairs.append((name, " ".join(text.split()) if value is None else value))
+            self.select, self.option = None, None
+
+    @classmethod
+    def entries(cls, text, action):
+        """Each name the form sends with its value, or the list of its values when it sends several."""
+        form = cls(action)
+        form.feed(text)
+        form.close()
+        sent = {}
+        for name, value in form.pairs:
+            sent.setdefault(name, []).append(value.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n"))
+        return {name: values[0] if len(values) == 1 else values for name, values in sent.items()}
+
+
+@pytest.mark.parametrize(("markup", "entries"), [
+    ('<input name="a" value="x\ry\r\nz&#13;">', {"a": "xyz"}),
+    ('<input type="hidden" name="a" value="x\u0000y&#0;">', {"a": "x\ufffdy\ufffd"}),
+    ('<textarea name="a">\nx\ry\u0000</textarea>', {"a": "x\r\ny\ufffd"}),
+    ('<textarea name="a">\r\nx&#13;</textarea>', {"a": "x\r\n"}),
+    ('<textarea name="a">\n\nx</textarea>', {"a": "\r\nx"}),
+    ('<input type="checkbox" name="a"><input type="checkbox" name="b" checked><input type="radio" name="c" value="v" checked>',
+     {"b": "on", "c": "v"}),
+    ('<select name="a"><option> one\n two </option><option value="2">two</option></select>', {"a": "one two"}),
+    ('<select name="a"><option>one</option><option value="2" selected>two</option></select>', {"a": "2"}),
+    ('<select name="a" multiple><option>one</option></select>', {}),
+    ('<input name="a" value="1"><input name="a" value="2">', {"a": ["1", "2"]}),
+    ('<input name="a" value="1" disabled><textarea name="b" disabled>x</textarea><input value="no name"><button name="c">', {}),
+    ('<input type="color" name="a" value="#88AAcc"><input type="color" name="b" value="red">', {"a": "#88aacc", "b": "#000000"}),
+    ('<input type="datetime-local" name="a" value="2027-03-16 23:59:00.500">', {"a": "2027-03-16T23:59:00.5"}),
+    ('<input type="datetime-local" name="a" value="1-01-01T08:27"><input type="datetime-local" name="b" value="2027-02-29T10:00">',
+     {"a": "", "b": ""}),
+])
+def test_a_drawn_form_sends_what_a_browser_sends(markup, entries):
+    assert DrawnForm.entries(f'<form action="/f">{markup}</form><input name="outside" value="x">', "/f") == entries
 
 
 def drawn(text, action):
-    form = DrawnForm(action)
-    form.feed(text)
-    assert form.entries, f"no form posts to {action}"
-    return form.entries
+    entries = DrawnForm.entries(text, action)
+    assert entries, f"no form posts to {action}"
+    return entries
 
 
 async def sent(client, page_path, action, **typed):
@@ -550,6 +634,11 @@ OPPORTUNITY = {"kind": "opportunity", "title": "Scholarship", "fields": {"eligib
 
 @pytest.mark.parametrize("proposal", [
     TASK, EVENT, {**TASK, "body": "first\nsecond", "due_at": "2026-03-16T14:59:30.123Z"}, OPPORTUNITY,
+    {**TASK, "title": "A\rB"}, {**TASK, "title": "\rA\r"}, {**EVENT, "fields": {"category": "club", "place_text": "Hall\rRoom 1"}},
+    {**TASK, "title": "A\u0000B"}, {**TASK, "title": "A\u0000\rB", "body": "\u0000"},
+    {**TASK, "due_at": "0001-01-01T00:00:00.000Z"}, {**TASK, "due_at": "9999-12-31T14:59:59.999Z"},
+    {**TASK, "due_at": "9999-12-31T15:00:00.000Z"}, {**TASK, "starts_at": "9999-12-31T23:59:59.999Z"},
+    {**EVENT, "all_day": True, "starts_at": {"date": "2027-03-16", "tz": "Asia/Seoul"}},
 ])
 async def test_accepting_the_form_as_drawn_writes_what_was_proposed(tmp_path, proposal):
     async with hub(tmp_path) as (client, admin):
@@ -888,3 +977,189 @@ async def test_an_all_day_date_is_edited_as_its_json_not_as_a_time(tmp_path):
 
     assert '<input name="edit.due_at" value="{&quot;date&quot;: &quot;2027-03-16&quot;, &quot;tz&quot;: &quot;Asia/Seoul&quot;}">' in page.text
     assert item["due_at"] == due
+
+
+@pytest.mark.parametrize(("instant", "field", "shown"), [
+    ("0001-01-01T00:00:00.000Z", '<input type="datetime-local" name="edit.due_at" value="0001-01-01T08:27">', "0001-01-01 08:27 +08:27:52"),
+    ("9999-12-31T14:59:59.999Z", '<input type="datetime-local" name="edit.due_at" value="9999-12-31T23:59">', "9999-12-31 23:59 +09:00"),
+    ("9999-12-31T15:00:00.000Z", '<input name="edit.due_at" value="9999-12-31T15:00:00.000Z">', "9999-12-31T15:00:00.000Z"),
+    ("9999-12-31T23:59:59.999Z", '<input name="edit.due_at" value="9999-12-31T23:59:59.999Z">', "9999-12-31T23:59:59.999Z"),
+])
+async def test_an_instant_at_either_end_of_the_contract_is_shown_in_seoul_or_as_it_is(tmp_path, instant, field, shown):
+    """D11 shows instants in Asia/Seoul, and from 9999-12-31T15:00Z that is year 10000, which datetime cannot hold."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        created = await proposed(admin, artifact_id, {**TASK, "due_at": instant})
+        item_id = await an_item(admin, {**TASK, "due_at": instant})
+        patched = await proposed(admin, artifact_id, {"entity": "item", "id": item_id, "set": {
+            "due_at": {"from": instant, "to": "2027-03-16T14:59:00.000Z"}}}, action="patch_item")
+
+        pages = [await client.get(path) for path in (f"/suggestions/{created['id']}", f"/suggestions/{patched['id']}", f"/items/{item_id}")]
+
+    assert [page.status_code for page in pages] == [200, 200, 200]
+    assert field in pages[0].text
+    assert f"now {shown}" in pages[1].text
+    assert f"<dt>due_at</dt><dd>{shown}</dd>" in pages[2].text
+
+
+DUE = "2027-03-16T14:59:00.000Z"
+
+
+async def a_patch_of_due_at(admin, artifact_id, item=TASK, change=None):
+    item_id = await an_item(admin, {**item, "due_at": DUE})
+    return item_id, await proposed(admin, artifact_id, {"entity": "item", "id": item_id, "set": change or {
+        "due_at": {"from": DUE, "to": "2027-03-23T14:59:00.000Z"}}}, action="patch_item")
+
+
+@pytest.mark.parametrize("action", ["create_item", "patch_item"])
+@pytest.mark.parametrize("typed", [
+    "0001-01-01T05:00", "0001-01-01T08:27", "2027-02-30T10:00", "2027-03-16T24:00", "10000-01-01T00:00", "2027-03-16 23:59", "garbage",
+])
+async def test_a_time_typed_that_makes_no_instant_is_refused_and_clears_nothing(tmp_path, action, typed):
+    """Before 0001-01-01T08:27:52 in Seoul's mean time there is no instant, and a date that does not exist is none."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        if action == "create_item":
+            item_id, suggestion = None, await proposed(admin, artifact_id, {**TASK, "due_at": DUE})
+        else:
+            item_id, suggestion = await a_patch_of_due_at(admin, artifact_id)
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.due_at": typed})
+
+        assert answer.status_code == 409
+        assert (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"] == "open"
+        assert [item["due_at"] for item in await items(admin)] == ([] if item_id is None else [DUE])
+
+
+@pytest.mark.parametrize(("typed", "written", "shown"), [
+    ("2027-03-16T23:59:30", "2027-03-16T14:59:00.000Z", "2027-03-16 23:59 +09:00"),
+    ("2027-03-16T23:59:30.5", "2027-03-16T14:59:00.000Z", "2027-03-16 23:59 +09:00"),
+    ("1900-01-01T09:00", "1900-01-01T00:32:08.000Z", "1900-01-01 09:00 +08:27:52"),
+    ("0500-06-01T12:00", "0500-06-01T03:32:08.000Z", "0500-06-01 12:00 +08:27:52"),
+    ("0001-01-01T08:28", "0001-01-01T00:00:08.000Z", "0001-01-01 08:28 +08:27:52"),
+    ("9999-12-31T23:59", "9999-12-31T14:59:00.000Z", "9999-12-31 23:59 +09:00"),
+])
+async def test_a_typed_time_loses_its_seconds_and_reads_back_as_typed(tmp_path, typed, written, shown):
+    """The typed minute is the one shown again, also where Seoul's offset had seconds (its mean time before 1908)."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, {**TASK, "due_at": DUE})
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.due_at": typed})
+        [item] = await items(admin)
+        page = await client.get(f"/items/{item['id']}")
+
+    assert answer.status_code == 303 and item["due_at"] == written
+    assert f"<dt>due_at</dt><dd>{shown}</dd>" in page.text
+
+
+MARCH_16, MARCH_20 = {"date": "2027-03-16", "tz": "Asia/Seoul"}, {"date": "2027-03-20", "tz": "Asia/Seoul"}
+
+
+@pytest.mark.parametrize(("item", "action", "proposal", "typed", "written"), [
+    (None, "create_item", {**EVENT, "all_day": True, "starts_at": MARCH_16}, json.dumps(MARCH_20), {"all_day": True, "due_at": MARCH_20}),
+    ({**TASK, "all_day": True, "due_at": MARCH_16}, "patch_item", {"due_at": {"from": MARCH_16, "to": None}}, json.dumps(MARCH_20),
+     {"all_day": True, "due_at": MARCH_20}),
+    ({**TASK, "due_at": DUE}, "patch_item", {"all_day": {"from": None, "to": True}, "due_at": {"from": DUE, "to": None}},
+     json.dumps(MARCH_20), {"all_day": True, "due_at": MARCH_20}),
+    ({**TASK, "all_day": True, "due_at": MARCH_16}, "patch_item", {"all_day": {"from": True, "to": False}, "due_at": {"from": MARCH_16, "to": None}},
+     "2027-03-20T10:00", {"all_day": False, "due_at": "2027-03-20T01:00:00.000Z"}),
+])
+async def test_a_date_takes_a_local_date_as_json_where_all_day_holds_and_a_seoul_time_where_not(tmp_path, item, action, proposal, typed, written):
+    """E13: all_day makes starts_at and due_at local_dates. A create_item is drawn as it proposes all_day; a patch_item as
+    it sets all_day, else as the Item has it."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        if item is not None:
+            item_id = await an_item(admin, item)
+            proposal = {"entity": "item", "id": item_id, "set": proposal}
+        suggestion = await proposed(admin, artifact_id, proposal, action=action)
+
+        page, answer = await suggestion_sent(client, suggestion, **{"edit.due_at": typed})
+        [made] = await items(admin)
+
+    assert ('type="datetime-local" name="edit.due_at"' in page.text) is (written["all_day"] is False)
+    assert answer.status_code == 303
+    assert {key: made.get(key) for key in written} == written
+
+
+async def test_a_tag_form_sent_again_after_it_reused_a_tag_makes_no_tag_and_says_so(tmp_path):
+    """The first send reused "exam", so it made no Tag; sent again as "beta" it must not make one now."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        first = await an_item(admin)
+        await sent(client, f"/items/{first}", f"/items/{first}/tags", name="exam", color="#000000")
+        second = await an_item(admin)
+        form = await tag_form(client, second)
+        reused = await client.post(f"/items/{second}/tags", data={**form, "name": "exam"}, headers=ORIGIN)
+        before = await counts(admin)
+
+        again = await client.post(f"/items/{second}/tags", data={**form, "name": "beta"}, headers=ORIGIN)
+        names = await admin.core.db.read(lambda snap: [json.loads(data)["name"] for (data,) in snap.execute("SELECT data FROM tags")])
+
+        assert reused.status_code == 303 and again.status_code == 200
+        assert "not written" in again.text and "The first answer was: applied." in again.text
+        assert names == ["exam"] and await counts(admin) == before
+
+
+async def test_a_remove_form_sent_again_after_the_tag_was_added_back_leaves_it(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        await sent(client, f"/items/{item_id}", f"/items/{item_id}/tags", name="exam", color="#000000")
+        [tag_id] = await admin.core.db.read(lambda snap: [identifier for (identifier,) in snap.execute("SELECT id FROM tags")])
+        remove = f"/items/{item_id}/tags/{tag_id}/remove"
+        form = drawn((await client.get(f"/items/{item_id}")).text, remove)
+        removed = await client.post(remove, data=form, headers=ORIGIN)
+        await sent(client, f"/items/{item_id}", f"/items/{item_id}/tags", name="exam", color="#000000")
+
+        again = await client.post(remove, data=form, headers=ORIGIN)
+
+        assert removed.status_code == 303 and again.status_code == 200 and "sent before" in again.text
+        assert await row(admin, Entity.RELATION, f"item:{item_id}|tagged|tag:{tag_id}") is not None
+
+
+async def test_a_capture_form_whose_first_send_stopped_after_the_item_writes_the_rest_and_leads_to_it(tmp_path):
+    """Each Mutation of a batch is its own transaction, so a send can stop between the two; sent again, the Item is a
+    duplicate and the evidence Relation is new, and the page must not say nothing was written."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, _ = await imported(admin, tmp_path)
+        form = drawn((await client.get("/inbox")).text, f"/captures/{capture_id}/item")
+        typed = {"kind": "note", "title": "Handout notes"}
+        await mutations.apply(admin.core.db, [{"mutation_id": form["item_mutation_id"], "op": "create", "entity": "item", "id": form["item_id"],
+                                               "data": {**typed, "fields": {}}}], admin.core.hub_device)
+
+        answer = await client.post(f"/captures/{capture_id}/item", data={**form, **typed}, headers=ORIGIN)
+        relation = await row(admin, Entity.RELATION, f"item:{form['item_id']}|evidence|capture:{capture_id}")
+
+    assert answer.status_code == 303 and answer.headers["location"] == f"/items/{form['item_id']}"
+    assert relation is not None
+
+
+@pytest.mark.parametrize("proposal", [EVENT, {**TASK, "body": "one line"}])
+async def test_the_body_is_drawn_in_a_textarea_so_it_can_take_lines(tmp_path, proposal):
+    """An input cannot take a line end: Enter sends the form, and a pasted one is taken out."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, proposal)
+
+        page = await client.get(f"/suggestions/{suggestion['id']}")
+
+    assert '<textarea name="edit.body"' in page.text and '<input name="edit.body"' not in page.text
+
+
+async def test_a_json_field_too_deep_to_read_is_sent_as_text_and_refused(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT)
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.all_day": "[" * 100000})
+
+        assert answer.status_code == 409 and "schema" in answer.text and await items(admin) == []
