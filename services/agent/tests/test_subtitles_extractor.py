@@ -8,6 +8,7 @@ import pytest
 
 from campuslife_hub.extract import subtitles
 from campuslife_hub.extract.limits import Limits
+from campuslife_hub.extract.lines import lines
 
 SRT = {"format": "srt"}
 VTT = {"format": "vtt"}
@@ -146,3 +147,62 @@ def test_a_sami_cue_breaks_its_lines_at_br_alone_as_html_shows_it(tmp_path):
     data = "<SYNC Start=1000><P>오늘은\n  정렬을<BR/>배웁니다\r\n<SYNC Start=2000><P>&nbsp;"
 
     assert cues(extracted(tmp_path, data, SAMI)) == [("오늘은 정렬을\n배웁니다", 1000, 2000)]
+
+
+def test_a_sami_cue_ends_at_the_next_sync_whose_start_reads(tmp_path):
+    data = "<SYNC Start=1000><P>하나\n<SYNC Start=abc><P>깨짐\n<SYNC Start=3000><P>셋\n"
+
+    result = extracted(tmp_path, data, SAMI)
+
+    assert cues(result) == [("하나", 1000, 3000), ("셋", 3000, 3000)]
+    assert result.warnings == ["malformed_cues"]
+
+
+@pytest.mark.parametrize(("fraction", "ms"), [("5", 500), ("50", 500), ("05", 50), ("500", 500)])
+def test_a_fraction_of_fewer_than_three_digits_is_tenths_or_hundredths(tmp_path, fraction, ms):
+    data = f"1\n00:00:01,{fraction} --> 00:00:02,{fraction}\n큐\n"
+
+    assert cues(extracted(tmp_path, data, SRT)) == [("큐", 1000 + ms, 2000 + ms)]
+
+
+def test_subtitles_past_their_byte_budget_are_read_that_far_and_partial(tmp_path):
+    data = "1\n00:00:01,000 --> 00:00:02,000\n큐\n" + "\n" * 200
+
+    result = extracted(tmp_path, data, SRT, limits=Limits(max_text_chars=40))
+
+    assert cues(result) == [("큐", 1000, 2000)]
+    assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+@pytest.mark.parametrize("params", [SRT, SAMI])
+def test_a_cue_past_the_text_bound_is_not_gathered_and_reading_stops_partial(tmp_path, params):
+    if params is SRT:
+        data = "1\n00:00:00,000 --> 00:00:01,000\n앞\n\n2\n00:00:01,000 --> 00:00:02,000\n" + "ab\n" * 50 + "\n3\n00:00:02,000 --> 00:00:03,000\n뒤\n"
+    else:
+        data = "<SYNC Start=0><P>앞\n<SYNC Start=1000><P>" + "ab<br>" * 50 + "\n<SYNC Start=2000><P>뒤\n"
+
+    result = extracted(tmp_path, data, params, limits=Limits(max_text_chars=100))
+
+    assert cues(result) == [("앞", 0, 1000)]
+    assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("Q&notes R&paradise", "Q&notes R&paradise"),
+        ("&notes; &amp; &lt;b&gt; &nbsp;끝", "&notes; & <b> \N{NO-BREAK SPACE}끝"),
+        ("&#44032;&#xAC00;&#XAC00; &#0; &#xD800;", "가가가 \N{REPLACEMENT CHARACTER} \N{REPLACEMENT CHARACTER}"),
+        ("&#" + "1" * 5000 + ";", "&#" + "1" * 5000 + ";"),
+    ],
+    ids=["no semicolon", "named", "numeric", "5,000 digits"],
+)
+def test_cue_text_reads_only_the_character_references_a_semicolon_ends(tmp_path, line, shown):
+    data = f"1\n00:00:01,000 --> 00:00:02,000\n{line}\n"
+
+    assert cues(extracted(tmp_path, data, SRT)) == [(shown, 1000, 2000)]
+
+
+@pytest.mark.parametrize("text", ["", "a", "a\n", "a\n\n", "\n", "a\r\nb\rc\nd", "\r\n\r", "a\r\rb\x85c\N{LINE SEPARATOR}\r\n"])
+def test_lines_read_one_at_a_time_are_the_lines(text):
+    assert list(subtitles._each_line(text)) == lines(text)
