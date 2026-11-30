@@ -5,15 +5,23 @@ archive, it is no link, it is not encrypted, and its declared size and compressi
 table, as do the member count and their total size. Opened for its names only (identify), the total is not checked
 and a member's size and ratio wait until it is read. Reading a member is zipfile's: it stops at the size the member
 declares, so a header that lies about it cannot make a reader inflate more, and bytes that then fail the member's CRC
-end the job as corrupt. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive
-inside an archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile
-(tests/test_extract_boundary.py).
+end the job as corrupt; read with a limit, it stops there too, and a member read short of its end has no CRC
+checked. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive inside an
+archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile (tests/test_extract_boundary.py).
+
+A member's name is decoded here and nowhere else (#13 decision 6): zipfile reads a name without the UTF-8 flag as
+CP437, which the CP949 bytes a Korean Windows archiver writes are not, so those bytes are decoded again as CP949 when
+all of them decode, and kept as zipfile read them otherwise. Member.display is that name in NFC with each control
+character (C0, DEL, C1) replaced by U+FFFD: the path an archive_member Locator names (D33). Two members shown by one
+display name are refused as a name listed twice, so a Locator never points at two members.
 """
 
 from __future__ import annotations
 
 import io
+import re
 import stat
+import unicodedata
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,12 +33,27 @@ from .limits import Limits
 from .protocol import Refused, Status
 
 ENCRYPTED_FLAG = 0x1
+UTF8_FLAG = 0x800
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f]")
+REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
 
 
 @dataclass(frozen=True)
 class Member:
     name: str
+    """The name zipfile reads, by which the member is read."""
     size: int
+    display: str
+
+
+def _display(info: zipfile.ZipInfo) -> str:
+    name = info.filename
+    if not info.flag_bits & UTF8_FLAG:
+        try:
+            name = name.encode("cp437").decode("cp949")
+        except UnicodeError:
+            pass
+    return CONTROL.sub(REPLACEMENT, unicodedata.normalize("NFC", name))
 
 
 def _unsafe(reason: str) -> Refused:
@@ -61,15 +84,16 @@ def _check_bytes(info: zipfile.ZipInfo, limits: Limits) -> None:
 def _check(infos: list[zipfile.ZipInfo], limits: Limits, *, names_only: bool) -> None:
     if len(infos) > limits.zip_max_members:
         raise _unsafe(f"{len(infos)} members, more than {limits.zip_max_members}")
-    names: set[str] = set()
+    shown: set[str] = set()
     total = 0
     for info in infos:
         name = info.filename
         if _path_escapes(name):
             raise _unsafe(f"member {name!r} reaches outside the archive")
-        if name in names:
-            raise _unsafe(f"member {name!r} is listed twice")
-        names.add(name)
+        display = _display(info)
+        if display in shown:
+            raise _unsafe(f"member {display!r} is listed twice")
+        shown.add(display)
         if _is_link(info):
             raise _unsafe(f"member {name!r} is a link")
         if info.flag_bits & ENCRYPTED_FLAG:
@@ -88,14 +112,15 @@ class SafeZip:
         self._archive = archive
         self._limits = limits
         self.depth = depth
-        self.members = tuple(Member(info.filename, info.file_size) for info in archive.infolist())
+        self.members = tuple(Member(info.filename, info.file_size, _display(info)) for info in archive.infolist())
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str, limit: int | None = None) -> bytes:
+        """The member's bytes, at most limit of them when one is given; its size and ratio are checked either way."""
         info = self._archive.getinfo(name)
         _check_bytes(info, self._limits)
         try:
             with self._archive.open(info) as member:
-                return member.read()
+                return member.read(-1 if limit is None else limit)
         except (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError) as error:
             raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {error}") from None
 
