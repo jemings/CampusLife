@@ -164,13 +164,14 @@ def test_an_avif_image_has_no_tracks(tmp_path):
     ftyp() + struct.pack(">I", 99) + b"moo",
     ftyp() + struct.pack(">I4s", 1000, b"moov") + bytes(100),
     ftyp() + box(b"moov", struct.pack(">I4s", 200, b"trak") + bytes(8)),
+    ftyp() + box(b"moov", struct.pack(">I4s", 9, b"free")) + box(b"free"),
     ftyp() + movie(box(b"trak", box(b"mdia", struct.pack(">I4s", 8 + 4, b"hdlr") + bytes(4)))),
     ftyp() + movie(box(b"trak", box(b"mdia", hdlr(b"soun"), box(b"mdhd", full(0), bytes(8))))),
     ftyp() + movie(box(b"trak", box(b"mdia", hdlr(b"soun"), box(b"minf", box(b"stbl", box(b"stsd", full(0))))))),
     ftyp() + movie(box(b"trak", box(b"mdia", hdlr(b"soun"), box(b"minf", box(b"stbl", box(b"stsd", full(0), struct.pack(">I", 1), struct.pack(">I4s", 99, b"mp4a"))))))),
 ], ids=[
     "no ftyp", "ftyp not first", "size below the header", "largesize below its header", "largesize cut short", "header cut short",
-    "past the end of the file", "past the end of its parent", "hdlr cut short", "mdhd cut short", "stsd cut short", "sample entry past its stsd",
+    "past the end of the file", "past the end of its parent", "one byte past the end of its parent", "hdlr cut short", "mdhd cut short", "stsd cut short", "sample entry past its stsd",
 ])
 def test_a_box_that_breaks_the_format_makes_the_file_corrupt(tmp_path, data):
     assert refused(tmp_path, data) is Status.CORRUPT
