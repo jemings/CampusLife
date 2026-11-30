@@ -33,8 +33,13 @@ PNG = "image/png"
 JPEG = "image/jpeg"
 WEBP = "image/webp"
 HEIC = "image/heic"
+ISO_MEDIA = "application/mp4"
+"""An ISO base media file (ftyp), QuickTime's included: whether it holds video or only audio is in its tracks, which
+its extractor reads (#13 decision 7), so its name narrows it to video/mp4, audio/mp4 or video/quicktime."""
 M4A = "audio/mp4"
 MP3 = "audio/mpeg"
+AAC = "audio/aac"
+"""Raw AAC in ADTS frames."""
 WAV = "audio/wav"
 MP4 = "video/mp4"
 MOV = "video/quicktime"
@@ -60,14 +65,15 @@ FORMATS: tuple[Format, ...] = (
     *_same(
         (PDF, (".pdf",)), (DOCX, (".docx",)), (PPTX, (".pptx",)), (XLSX, (".xlsx",)), (HWPX, (".hwpx",)), (ZIP, (".zip",)),
         (PNG, (".png",)), (JPEG, (".jpg", ".jpeg")), (WEBP, (".webp",)), (HEIC, (".heic", ".heif")),
-        (M4A, (".m4a",)), (MP3, (".mp3",)), (WAV, (".wav",)), (MP4, (".mp4",)), (MOV, (".mov",)),
+        (MP3, (".mp3",)), (AAC, (".aac",)), (WAV, (".wav",)), (ISO_MEDIA, ()),
         (DOC, (".doc",)), (PPT, (".ppt",)), (XLS, (".xls",)), (HWP, (".hwp",)), (CFB, ()),
     ),
+    *_within(ISO_MEDIA, (MP4, (".mp4",)), (M4A, (".m4a",)), (MOV, (".mov",))),
     *_within(
         TEXT,
         (TEXT, (".txt", ".text")), ("text/markdown", (".md", ".markdown")), (HTML, (".html", ".htm")), (XHTML, (".xhtml",)),
         ("text/csv", (".csv",)), ("text/tab-separated-values", (".tsv",)),
-        ("application/x-subrip", (".srt",)), ("text/vtt", (".vtt",)),
+        ("application/x-subrip", (".srt",)), ("text/vtt", (".vtt",)), ("application/x-sami", (".smi",)),
         ("text/x-python", (".py",)), ("text/x-c", (".c", ".h")), ("text/x-c++", (".cpp", ".cc", ".hpp")),
         ("text/x-java", (".java",)), ("text/javascript", (".js", ".mjs")), ("text/x-typescript", (".ts",)),
         ("application/json", (".json",)), ("application/xml", (".xml",)), ("application/yaml", (".yaml", ".yml")),

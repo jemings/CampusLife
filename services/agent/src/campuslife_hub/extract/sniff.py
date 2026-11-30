@@ -8,14 +8,19 @@ opened through safe_zip for its member names to tell OOXML and HWPX from a plain
 are dangerous ends identify with unsafe_input, while one too large to read is left to its extractor. An OLE compound
 file is opened through cfb for the entries of its root storage (CFB_ROOTS), so a word in a stream's bytes says
 nothing, compared whatever their case as the compound file format compares names; a damaged one ends identify with
-corrupt. Bytes with no signature are text when a sample of them decodes,
-and application/octet-stream otherwise. UTF-16 is known only by its BOM: without one it is not guessed and reads as
+corrupt. An ISO base media file (ftyp, QuickTime's included) is application/mp4 whatever its brand, and its name
+narrows it (formats.ISO_MEDIA): encoders brand an .m4a isom or mp42 as often as M4A. ADTS, raw AAC, has twelve sync
+bits and layer 00, which no MPEG audio frame has, and is audio/aac. Bytes with no signature are text when a sample of
+them decodes, and application/octet-stream otherwise. UTF-16 is known only by its BOM: without one it is not guessed and reads as
 application/octet-stream. The version goes into the identify pipeline: a change to what this reports is a new
 version (2: the root entries of a compound file, and the PDF header within 1024 bytes). Comparing those entries whatever
 their case (#7) is no new version: it changes only a file whose root entries are written in other than their usual
 case, which Hangul and Office do not write, and a new version would keep catch-up from planning a newly added reader
 for the files the old one identified (D26), every HWP among them. #6 PR2 kept the version for a change to what
-identify reports that likewise only a hand-made file shows.
+identify reports that likewise only a hand-made file shows. Version 3 (#13): an ISO base media file is
+application/mp4 and ADTS audio/aac, which change what identify reports for every MP4, M4A, MOV and AAC file, and a ZIP
+whose member names coincide once shown (safe_zip) ends identify with unsafe_input. A file identified under 2 keeps
+its old family until the user reprocesses it (D26 decision 5).
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ from .limits import Limits
 from .protocol import Refused, Status
 from .safe_zip import open_zip
 
-VERSION = "2"
+VERSION = "3"
 
 HEAD_BYTES = 4096
 TEXT_SAMPLE_BYTES = 64 * 1024
@@ -53,7 +58,6 @@ CFB_ROOTS = (
 )
 """The root entry each format's compound file has, in the order they are looked for; a file with none is a plain
 compound file (formats.CFB)."""
-FTYP_BRANDS = {b"M4A ": formats.M4A, b"M4B ": formats.M4A, b"qt  ": formats.MOV}
 HEIF_BRANDS = frozenset({b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"})
 OOXML_PARTS = (("word/document.xml", formats.DOCX), ("ppt/presentation.xml", formats.PPTX), ("xl/workbook.xml", formats.XLSX))
 
@@ -116,8 +120,9 @@ def _signature(head: bytes) -> str | None:
     if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
         return formats.WAV
     if head[4:8] == b"ftyp":
-        brand = head[8:12]
-        return formats.HEIC if brand in HEIF_BRANDS else FTYP_BRANDS.get(brand, formats.MP4)
+        return formats.HEIC if head[8:12] in HEIF_BRANDS else formats.ISO_MEDIA
+    if len(head) > 1 and head[0] == 0xFF and head[1] & 0xF6 == 0xF0:
+        return formats.AAC
     if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
         return formats.MP3
     return None
