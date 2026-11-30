@@ -2,7 +2,10 @@
 connection, redirects, the request it sends, and what each kind of answer ends as."""
 
 import asyncio
+import shutil
 import socket
+import ssl
+import subprocess
 from dataclasses import replace
 
 import pytest
@@ -127,6 +130,15 @@ async def test_a_redirect_goes_on_with_get_and_no_referer_and_may_leave_https(tm
     assert [("referer" in dict(request.headers)) for request in server.requests] == [False, False]
 
 
+async def test_a_relative_location_is_joined_to_the_url_of_the_hop_that_sent_it(tmp_path):
+    resolver = Resolver({"a.test": [[PUBLIC]], "b.test": [[PUBLIC]]})
+    async with web_server({"/": redirect("http://b.test/x"), "/x": redirect("/y"), "/y": response(body=PAGE)}) as server:
+        got, _ = await fetched("http://a.test/", server, tmp_path, resolver=resolver)
+
+    assert got.final_url == "http://b.test/y"
+    assert [dict(request.headers)["host"] for request in server.requests] == ["a.test", "b.test", "b.test"]
+
+
 @pytest.mark.parametrize("location", ["http://user@school.test/", "//user:pw@school.test/", "ftp://school.test/", "http://school.test:22/", "http://0x100000000/"])
 async def test_a_redirect_that_breaks_the_url_rules_is_unsupported(tmp_path, location):
     async with web_server({"/": redirect(location)}) as server:
@@ -219,9 +231,10 @@ async def test_a_server_that_stalls_past_the_read_bound_is_tried_again(tmp_path)
     assert (got.outcome, got.transient) == (None, True)
 
 
-async def test_a_fetch_past_the_whole_bound_is_tried_again(tmp_path):
+async def test_a_whole_answer_that_trickles_past_the_whole_bound_is_tried_again(tmp_path):
+    """Every byte it declares comes, each within the read bound: only the whole bound ends it."""
     async def trickles(_):
-        yield b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+        yield b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
         for _ in range(10):
             await asyncio.sleep(0.1)
             yield b"x"
@@ -232,14 +245,40 @@ async def test_a_fetch_past_the_whole_bound_is_tried_again(tmp_path):
     assert (got.outcome, got.transient) == (None, True)
 
 
-async def test_a_resolver_that_hangs_past_the_connect_bound_is_tried_again(tmp_path):
+async def test_a_resolver_that_hangs_past_the_connect_bound_is_tried_again_though_the_server_answers(tmp_path):
     async def hangs(host, port):
-        await asyncio.sleep(5)
+        await asyncio.sleep(1)
         return [PUBLIC]
 
-    got = await webfetch.fetch("http://school.test/", replace(LIMITS, connect_s=0.2), tmp_path / "body", gate=Gate(hangs, Connector()))
+    async with web_server({"/": response(body=PAGE)}) as server:
+        got = await webfetch.fetch("http://school.test/", replace(LIMITS, connect_s=0.2), tmp_path / "body", gate=Gate(hangs, Connector(server)))
 
     assert (got.outcome, got.transient) == (None, True)
+
+
+def self_signed(tmp_path):
+    """A certificate for school.test that no trust store holds, made now: no key is ever committed."""
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is not installed")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "1",
+         "-subj", "/CN=school.test", "-addext", "subjectAltName=DNS:school.test"],
+        check=True, capture_output=True, timeout=60,
+    )
+    tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    tls.load_cert_chain(cert, key)
+    return tls
+
+
+async def test_a_page_behind_a_certificate_the_system_does_not_trust_is_never_saved(tmp_path):
+    async with web_server({"/": response(body=PAGE)}, tls=self_signed(tmp_path)) as server:
+        got, connector = await fetched("https://school.test/", server, tmp_path)
+
+    assert isinstance(got, Refused) and got.transient
+    assert connector.connected == [PUBLIC]
+    assert server.requests == []
+    assert not (tmp_path / "body").exists()
 
 
 def test_the_limits_are_part_of_a_pipeline_version():

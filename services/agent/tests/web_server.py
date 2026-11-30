@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import ssl
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -64,9 +65,10 @@ class WebServer:
 
 
 @asynccontextmanager
-async def web_server(routes: dict[str, Route]):
+async def web_server(routes: dict[str, Route], *, tls: ssl.SSLContext | None = None):
+    """The server, speaking TLS under tls when given."""
     server = WebServer(routes)
-    listening = await asyncio.start_server(server._serve, "127.0.0.1", 0)
+    listening = await asyncio.start_server(server._serve, "127.0.0.1", 0, ssl=tls)
     server.port = listening.sockets[0].getsockname()[1]
     try:
         yield server
