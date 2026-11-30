@@ -152,3 +152,14 @@ def test_running_out_of_memory_in_pdfium_is_not_taken_for_a_damaged_file(tmp_pat
 
     with pytest.raises(MemoryError):
         extracted(pdf(tmp_path / "a.pdf", ["자료"]))
+
+
+def test_a_mistake_of_our_own_while_reading_a_page_is_a_crash_not_a_corrupt_file(tmp_path, monkeypatch):
+    """Only what PDFium raises is the file's doing; anything else propagates and the Hub takes it for a crash."""
+    def mistaken(page):
+        raise TypeError("a bug in the reader")
+
+    monkeypatch.setattr(reader, "_page_text", mistaken)
+
+    with pytest.raises(TypeError):
+        extracted(pdf(tmp_path / "a.pdf", ["자료"]))

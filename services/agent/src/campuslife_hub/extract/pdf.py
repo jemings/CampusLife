@@ -3,9 +3,10 @@
 open_pdf opens a file and Pdf.pages reads its pages, and they hold for every reader of a PDF (#8 renders pages for OCR
 through this module) what a page is: pages are numbered from 1 in the order of the page tree, as PDFium counts them,
 whatever labels the file prints, and a page's text is what PDFium's text page holds, lines ended by a line feed. What
-PDFium raises becomes an outcome here: a file that asks for a password to open is password_required, one encrypted
-in a way PDFium does not support unsupported, and anything else that cannot be opened, or a page that cannot be
-loaded, corrupt; MemoryError alone goes on, so the child exits with EXIT_MEMORY. A file encrypted with an empty user
+PDFium reports (PdfiumError) becomes an outcome here: a file that asks for a password to open is password_required,
+one encrypted in a way PDFium does not support unsupported, and anything else that cannot be opened, or a page that
+cannot be loaded, corrupt. Anything else raised goes on: a MemoryError, so the child exits with EXIT_MEMORY, and a
+mistake of the reader's own, which the Hub takes for a crash. A file encrypted with an empty user
 password, or that carries permission flags alone, opens as in every viewer (decision 4). No form environment is
 started, so no JavaScript runs and no XFA form loads, and PDFium fetches nothing outside the file (decision 8).
 
@@ -54,10 +55,8 @@ REFUSALS = {
 def _refused_on_error(doing: str) -> Iterator[None]:
     try:
         yield
-    except (MemoryError, Refused):
-        raise
-    except Exception as error:
-        status, reason = REFUSALS.get(getattr(error, "err_code", None), (Status.CORRUPT, "it is damaged"))
+    except pypdfium2.PdfiumError as error:
+        status, reason = REFUSALS.get(error.err_code, (Status.CORRUPT, "it is damaged"))
         raise Refused(status, f"the PDF cannot be read ({doing}): {reason}: {type(error).__name__}: {error}") from None
 
 
