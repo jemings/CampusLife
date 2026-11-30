@@ -187,6 +187,7 @@ starts soffice through subprocess (#59)."""
     assert ran.returncode == 0, ran.stderr
     loaded = set(json.loads(ran.stdout)["blocks"][0]["text"].split("\n"))
     assert {"pypdfium2", "platform", "campuslife_hub.extract.office", "subprocess", "shutil"} <= loaded
+    assert {"ast", "html", "campuslife_hub.extract.code", "campuslife_hub.extract.notebook", "campuslife_hub.extract.subtitles"} <= loaded
     assert NOT_IN_THE_CHILD & loaded == set()
 
 
