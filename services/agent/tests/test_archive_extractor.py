@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import pytest
 
+import malicious_files as make
 from campuslife_hub.extract import archive, code, delimited, html, notebook, subtitles, text
 from campuslife_hub.extract.extractors import ALL, ARCHIVE, CODE, DELIMITED, HTML, NOTEBOOK, SUBTITLES, TEXT
 from campuslife_hub.extract.formats import FORMATS, TEXT as TEXT_FAMILY
@@ -325,3 +326,30 @@ def test_the_version_follows_each_member_reader_s_version_and_limits(monkeypatch
     assert before == archive.VERSION == ARCHIVE.version
     assert len({before, newer, bounded}) == 3
     assert isinstance(archive.LIMITS, Limits)
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "notes.bin"], ids=["a text member", "a member listed only"])
+def test_a_member_whose_deflate_stream_is_broken_is_listed_and_unreadable(tmp_path, name):
+    """The listing reads every member's first bytes, so a member it never parses is found unreadable there."""
+    result = archive.extract(make.broken_deflate(tmp_path / "x.zip", name), {}, archive.LIMITS)
+
+    assert places(result) == [("archive_listing", f"{name}\nok.txt", None, DOCUMENT), ("paragraph", "ok", None, member("ok.txt"))]
+    assert (result.warnings, result.partial) == (["member_unreadable"], True)
+
+
+def test_members_of_bzip2_and_lzma_are_listed_and_unreadable(tmp_path):
+    result = archive.extract(make.other_methods(tmp_path / "x.zip"), {}, archive.LIMITS)
+
+    assert places(result) == [("archive_listing", "notes.txt\ndata.bin\nok.txt", None, DOCUMENT), ("paragraph", "ok", None, member("ok.txt"))]
+    assert (result.warnings, result.partial) == (["member_unreadable"], True)
+
+
+def test_an_inner_archive_that_needs_a_zip_version_zipfile_lacks_is_unreadable_and_the_outer_one_corrupt(tmp_path):
+    inner = make.needs_version(tmp_path / "inner.zip").read_bytes()
+    result = read(tmp_path, zip_bytes([("inner.zip", inner), ("a.txt", b"a")]))
+
+    assert places(result) == [("archive_listing", "inner.zip\na.txt", None, DOCUMENT), ("paragraph", "a", None, member("a.txt"))]
+    assert (result.warnings, result.partial) == (["member_unreadable"], True)
+    with pytest.raises(Refused) as refused:
+        read(tmp_path, inner)
+    assert refused.value.status is Status.CORRUPT

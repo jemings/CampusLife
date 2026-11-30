@@ -275,3 +275,30 @@ def test_a_member_shown_by_no_name_or_by_another_members_name_is_refused(tmp_pat
 def test_a_negative_limit_is_a_programming_error(tmp_path):
     with open_zip(make.plain_zip(tmp_path / "a.zip"), LIMITS) as archive, pytest.raises(ValueError):
         archive.read("notes/week1.txt", -1)
+
+
+def test_a_member_whose_deflate_stream_is_broken_is_corrupt_to_read(tmp_path):
+    with open_zip(make.broken_deflate(tmp_path / "x.zip"), LIMITS) as archive:
+        for limit in (None, 4):
+            with pytest.raises(Refused) as refused:
+                archive.read("notes.txt", limit)
+            assert refused.value.status is Status.CORRUPT
+        assert archive.read("ok.txt") == b"ok"
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "data.bin"], ids=["bzip2", "lzma"])
+def test_a_member_of_another_method_than_stored_or_deflated_is_corrupt_and_never_inflated(tmp_path, name):
+    """zipfile would inflate bzip2 without a bound on its output, past zip_max_ratio."""
+    with open_zip(make.other_methods(tmp_path / "x.zip"), LIMITS) as archive:
+        with pytest.raises(Refused) as refused:
+            archive.read(name, 4)
+        assert refused.value.status is Status.CORRUPT
+        assert "method" in refused.value.reason
+
+
+@pytest.mark.parametrize("names_only", [False, True])
+def test_an_archive_that_needs_a_zip_version_zipfile_lacks_is_corrupt(tmp_path, names_only):
+    with pytest.raises(Refused) as refused, open_zip(make.needs_version(tmp_path / "x.zip"), LIMITS, names_only=names_only):
+        pass
+
+    assert refused.value.status is Status.CORRUPT

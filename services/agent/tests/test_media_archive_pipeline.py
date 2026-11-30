@@ -7,12 +7,14 @@ import io
 import struct
 import zipfile
 
+import malicious_files as make
 from extract_harness import hub_with, valid_body
 from media_files import LECTURE_MP4, LECTURE_PAYLOAD, adts_frame, audio_entry, box, ftyp, movie, mpeg_frames, trak, wav
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract import formats
 from campuslife_hub.extract.extractors import ARCHIVE, MEDIA, TEXT
+from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.extract.limits import MiB
 from campuslife_hub.jobs import JobState, OutcomeCode
 
@@ -164,3 +166,31 @@ async def test_a_hub_that_gains_these_readers_reads_the_files_it_already_holds(d
     assert sorted(job.job_type for job in await after.jobs() if job.job_type.startswith("extract.") and job.state is JobState.SUCCEEDED) == [
         "extract.archive", *["extract.media"] * 4,
     ]
+
+
+async def test_damaged_and_unsupported_members_leave_the_archive_partial_and_a_damaged_archive_corrupt(db, device, blob_store, tmp_path):
+    """In the real child: a member that does not inflate, one of bzip2 or LZMA, and an inner archive zipfile cannot open
+    are each listed and unreadable; an archive zipfile cannot open is corrupt from identify on."""
+    def built(make_file, name):
+        return make_file(tmp_path / name).read_bytes()
+
+    text, listed, methods = built(make.broken_deflate, "t.zip"), make.broken_deflate(tmp_path / "b.zip", "notes.bin").read_bytes(), built(make.other_methods, "m.zip")
+    versioned = built(make.needs_version, "v.zip")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as written:
+        written.writestr("inner.zip", versioned)
+        written.writestr("a.txt", b"a")
+    nested = out.getvalue()
+    hub = hub_with(db, blob_store, device, tmp_path)
+    await hub.capture(("t.zip", text), ("b.zip", listed), ("m.zip", methods), ("n.zip", nested), ("v.zip", versioned))
+
+    await hub.settle()
+
+    outcomes = {job.inputs[0]: (job.job_type, job.state, job.outcome_code) for job in await hub.jobs() if job.job_type in ("extract.archive", IDENTIFY)}
+    read = ("extract.archive", JobState.SUCCEEDED, OutcomeCode.PARTIAL)
+    assert [outcomes[sha(data)] for data in (text, listed, methods, nested, versioned)] == [
+        read, read, read, read, (IDENTIFY, JobState.FAILED, OutcomeCode.CORRUPT),
+    ]
+    bodies = await bodies_by_blob(hub)
+    assert [bodies[sha(data)]["warnings"] for data in (text, listed, methods, nested)] == [[{"code": "member_unreadable"}]] * 4
+    assert bodies[sha(methods)]["blocks"][0]["text"] == "notes.txt\ndata.bin\nok.txt"

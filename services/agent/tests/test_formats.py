@@ -164,8 +164,9 @@ def test_identify_reads_the_family_from_the_bytes(tmp_path, make_file, media_typ
         (lambda path: cfb_writer.write(path, {"ENCRYPTEDPACKAGE": b"e", "WordDocument": b"w"}), Status.PASSWORD_REQUIRED),
         (make.traversal, Status.UNSAFE_INPUT),
         (lambda path: write(path, cfb_writer.MAGIC + bytes(600)), Status.CORRUPT),
+        (make.needs_version, Status.CORRUPT),
     ],
-    ids=["encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "encrypted_in_other_case", "traversal", "damaged_cfb"],
+    ids=["encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "encrypted_in_other_case", "traversal", "damaged_cfb", "zip_version"],
 )
 def test_identify_refuses_an_encrypted_office_file_a_dangerous_archive_and_a_damaged_container(tmp_path, make_file, status):
     with pytest.raises(Refused) as refused:
@@ -219,6 +220,14 @@ def hwpx_with_mimetype(path, mimetype):
         archive.writestr("Contents/section0.xml", b"<x/>")
     path.write_bytes(buffer.getvalue())
     return path
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2], ids=["broken deflate", "bzip2"])
+def test_an_archive_whose_mimetype_cannot_be_read_is_an_archive(tmp_path, method):
+    """identify names the family; the archive extractor then lists the member as unreadable."""
+    path = make.methods_zip(tmp_path / "a.hwpx", [(b"mimetype", method, b"\xff" * 32, len(formats.HWPX)), (b"Contents/section0.xml", zipfile.ZIP_STORED, b"<x/>", 4)])
+
+    assert sniff.identify(path, Limits()) == formats.ZIP
 
 
 @pytest.mark.parametrize(
