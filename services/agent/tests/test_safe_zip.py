@@ -161,6 +161,8 @@ def test_an_archive_inside_an_archive_has_its_total_checked_when_opened(tmp_path
 
 REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
 WEEK_1 = "강의/1주차.txt"
+GA_IN_CP437 = "notes/" + "가".encode("cp949").decode("cp437") + ".txt"
+"""A name written flagged UTF-8 whose characters, in CP437, are the CP949 bytes of 가: the flag is what it is read by."""
 
 
 def nfd(text):
@@ -172,11 +174,12 @@ def nfd(text):
     [
         (WEEK_1.encode("cp949"), WEEK_1),
         (WEEK_1, WEEK_1),
+        (GA_IN_CP437, GA_IN_CP437),
         (nfd(WEEK_1), WEEK_1),
         ("notes/a\x01b\x7fc\x85.txt", f"notes/a{REPLACEMENT}b{REPLACEMENT}c{REPLACEMENT}.txt"),
         (b"notes/\x80\x80.txt", "notes/" + b"\x80\x80".decode("cp437") + ".txt"),
     ],
-    ids=["cp949 without the utf-8 flag", "utf-8 flagged", "nfd", "control characters", "neither utf-8 nor cp949"],
+    ids=["cp949 without the utf-8 flag", "utf-8 flagged", "utf-8 flagged whose cp437 bytes are cp949", "nfd", "control characters", "neither utf-8 nor cp949"],
 )
 def test_a_member_is_shown_by_its_decoded_nfc_name_without_control_characters_and_read_by_its_zip_name(tmp_path, written, display):
     with open_zip(make.named(tmp_path / "x.zip", [written]), LIMITS) as archive:
