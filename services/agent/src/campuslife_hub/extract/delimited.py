@@ -26,6 +26,10 @@ from .text import MAX_BYTES_PER_CHAR, decode
 
 VERSION = "1"
 LIMITS = Limits()
+"""The default bounds, kept as they are: reading stops at max_blocks or max_text_chars long before timeout_s or
+mem_bytes bind. Measured (local, Linux, CPython 3.12, 2026-11-30, the real child on synthetic inputs, 5 runs each: median, range in brackets, peak RSS): a 50 MiB CSV of 1.2 million short rows stopped at max_blocks in 0.23 s [0.22-0.23],
+195 MiB; 86 MiB of 200 rows of 150,000-character fields stopped at max_text_chars in 0.20 s [0.20-0.22], 127 MiB.
+Whether these bounds cut a common lecture file short is checked on real files in #60."""
 DELIMITERS = ",;\t|"
 SNIFF_SAMPLE_CHARS = 16 * 1024
 """csv.Sniffer's quote search is quadratic in its sample: on a sample of nothing but ," it took 0.37 s for 16 KiB and

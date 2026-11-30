@@ -52,7 +52,10 @@ EXTERNAL = "External"
 class OoxmlLimits(Limits):
     max_tree_part_bytes: int = 16 * MiB
     """The largest part read whole as a tree (relationships, content types, styles, a workbook, a slide); a larger
-    one is unsafe_input. A document body, a sheet and the shared strings are streamed and bound by the zip limits."""
+    one is unsafe_input. A document body, a sheet and the shared strings are streamed and bound by the zip limits.
+    Measured (local, Linux, CPython 3.12, 2026-11-30, the real pptx child on synthetic inputs): a 15.8 MiB slide part
+    of numbered text runs took 3.98 s [3.89-4.01] and 360 MiB (5 runs); one of the densest runs that still pass
+    zip_max_ratio, 381 MiB and 4.3 s (1 run). So a tree part at this bound keeps well inside mem_bytes."""
 
 
 @dataclass(frozen=True)

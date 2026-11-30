@@ -26,6 +26,11 @@ from .safe_xml import End, Start
 
 VERSION = "1"
 LIMITS = OoxmlLimits()
+"""The default bounds and OoxmlLimits', kept as they are. Measured (local, Linux, CPython 3.12, 2026-11-30, the real child on synthetic inputs, 5 runs each: median, range in brackets, peak RSS): 300,000 paragraphs (0.8 MiB packed) stopped
+at max_blocks in 0.25 s [0.25-0.25], 83 MiB; one paragraph of 2 million runs, 53 MiB of XML and 13 million
+characters, stopped at max_text_chars in 8.81 s [8.74-8.90], 170 MiB; one table of 200,000 rows, 44 MiB of XML,
+in 6.09 s [6.08-6.24], 143 MiB. Streaming a part runs at about 6 to 7 MiB of XML a second here, so one member at zip_max_member_bytes takes some
+40 s, inside timeout_s; a package whose parts together take longer ends at the timeout, unsafe_input. Real files: #60."""
 MAIN_TYPES = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml",

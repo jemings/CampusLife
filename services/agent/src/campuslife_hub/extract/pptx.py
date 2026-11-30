@@ -20,6 +20,9 @@ from .protocol import Refused, Status
 
 VERSION = "1"
 LIMITS = OoxmlLimits()
+"""The default bounds and OoxmlLimits', kept as they are. Measured (local, Linux, CPython 3.12, 2026-11-30, the real child on synthetic inputs, 5 runs each: median, range in brackets, peak RSS): 3,000 slides with notes, 9,000 blocks, in
+0.85 s [0.84-0.87], 83 MiB; one 15.8 MiB slide part read as a tree in 3.98 s [3.89-4.01], 360 MiB (OoxmlLimits).
+Real files: #60."""
 MAIN_TYPES = (
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
     "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
