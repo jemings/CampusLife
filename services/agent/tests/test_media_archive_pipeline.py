@@ -1,0 +1,166 @@
+"""The registry the Hub serves with reads audio and video containers and ZIP archives end to end (#13 PR4): identify in
+the child, refine, the media and archive extractors each in its own child under its own limits table, and a body
+the contract takes."""
+
+import hashlib
+import io
+import struct
+import zipfile
+
+from extract_harness import hub_with, valid_body
+from media_files import LECTURE_MP4, LECTURE_PAYLOAD, adts_frame, audio_entry, box, ftyp, movie, mpeg_frames, trak, wav
+from test_capture_commit import blob_store, device
+
+from campuslife_hub.extract import formats
+from campuslife_hub.extract.extractors import ARCHIVE, MEDIA, TEXT
+from campuslife_hub.extract.limits import MiB
+from campuslife_hub.jobs import JobState, OutcomeCode
+
+__all__ = ["blob_store", "device"]
+
+RECORDING = ftyp(b"isom") + movie(trak(b"soun", audio_entry(), 44100, 44100 * 90, "kor"), duration=90_000) + box(b"mdat", bytes(32))
+"""A voice recording an encoder branded with the generic isom, not M4A."""
+RECORDING_PAYLOAD = {"duration_ms": 90_000, "tracks": [{"type": "audio", "codec": "mp4a", "duration_ms": 90_000, "language": "kor", "sample_rate": 48000, "channels": 2}]}
+MOV = ftyp(b"qt  ", b"qt  ") + movie(trak(b"soun", audio_entry(b"twos", channels=1, rate=22050), 22050, 22050 * 3), duration=3000)
+ADTS = adts_frame() * 47
+MP3 = mpeg_frames(200)
+WAV = wav(seconds=2)
+WEEK = "1주차/강의 노트.txt"
+CODE = "1주차/과제.py"
+
+
+def course_zip():
+    """A Korean Windows archiver's ZIP: CP949 names without the UTF-8 flag; its stored b.txt fails its CRC."""
+    names = [WEEK.encode("cp949"), CODE.encode("cp949")]
+    placeholders = [f"{index:04d}".encode().ljust(len(name), b"~") for index, name in enumerate(names)]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as written:
+        written.writestr(placeholders[0].decode(), "정렬 노트".encode("cp949"))
+        written.writestr(placeholders[1].decode(), b"x = 1\n")
+        written.writestr(zipfile.ZipInfo("b.txt"), b"broken member")
+        written.writestr("run.sh", b"#!/bin/sh\n")
+    data = out.getvalue().replace(b"broken member", b"brokem member")
+    for placeholder, name in zip(placeholders, names, strict=True):
+        data = data.replace(placeholder, name)
+    return data
+
+
+COURSE_ZIP = course_zip()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+async def bodies_by_blob(hub):
+    found = {}
+    for artifact in await hub.artifacts("extraction"):
+        body, _ = await hub.body(artifact)
+        assert valid_body("artifact/extraction", body)
+        assert all(ref["blob"] == body["blob"] for block in body["blocks"] for ref in block["refs"])
+        found[body["blob"]] = body
+    return found
+
+
+def places(body):
+    return [
+        (block["block_type"], block.get("text"), block.get("payload"), {k: v for k, v in block["refs"][0].items() if k not in ("v", "blob")})
+        for block in body["blocks"]
+    ]
+
+
+def media_info(payload):
+    return [("media_info", None, payload, {"kind": "document"})]
+
+
+async def test_the_served_registry_reads_recordings_and_archives_into_valid_bodies(db, device, blob_store, tmp_path):
+    hub = hub_with(db, blob_store, device, tmp_path)
+    files = [
+        ("강의.mp4", LECTURE_MP4), ("녹음.m4a", RECORDING), ("clip.mov", MOV), ("강의.aac", ADTS), ("강의.mp3", MP3), ("강의.wav", WAV),
+        ("실습.zip", COURSE_ZIP), (None, LECTURE_MP4 + b"\0"),
+    ]
+    capture = await hub.capture(*files)
+
+    await hub.settle()
+
+    assert sorted((job.job_type, job.state, job.outcome_code) for job in await hub.jobs() if job.job_type.startswith("extract.")) == [
+        ("extract.archive", JobState.SUCCEEDED, OutcomeCode.PARTIAL), *[("extract.media", JobState.SUCCEEDED, None)] * 7,
+    ]
+    found = [await hub.attachment(attachment["id"]) for attachment in capture["attachments"]]
+    assert [attachment["detected_mime"] for attachment in found] == [
+        formats.MP4, formats.M4A, formats.MOV, formats.AAC, formats.MP3, formats.WAV, formats.ZIP, formats.ISO_MEDIA,
+    ]
+    assert [(await hub.db.read(lambda snap, each=each: hub.files.status(snap, each["id"]))).facts for each in found] == [()] * 8
+    bodies = await bodies_by_blob(hub)
+    assert places(bodies[sha(LECTURE_MP4)]) == places(bodies[sha(LECTURE_MP4 + b"\0")]) == media_info(LECTURE_PAYLOAD)
+    assert places(bodies[sha(RECORDING)]) == media_info(RECORDING_PAYLOAD)
+    assert places(bodies[sha(MOV)]) == media_info({"duration_ms": 3000, "tracks": [{"type": "audio", "codec": "twos", "duration_ms": 3000, "sample_rate": 22050, "channels": 1}]})
+    assert places(bodies[sha(ADTS)]) == media_info({"duration_ms": 1002, "tracks": [{"type": "audio", "sample_rate": 48000, "channels": 2, "duration_ms": 1002}]})
+    assert places(bodies[sha(MP3)]) == media_info({"duration_ms": 5224, "tracks": [{"type": "audio", "sample_rate": 44100, "channels": 2, "duration_ms": 5224}]})
+    assert places(bodies[sha(WAV)]) == media_info({"duration_ms": 2000, "tracks": [{"type": "audio", "sample_rate": 16000, "channels": 1, "duration_ms": 2000}]})
+    archive = bodies[sha(COURSE_ZIP)]
+    assert places(archive) == [
+        ("archive_listing", f"{WEEK}\n{CODE}\nb.txt\nrun.sh", {"executables": ["run.sh"]}, {"kind": "document"}),
+        ("paragraph", "정렬 노트", None, {"kind": "archive_member", "member": [WEEK]}),
+        ("code", "x = 1", None, {"kind": "archive_member", "member": [CODE]}),
+    ]
+    assert archive["warnings"] == [{"code": "member_unreadable"}]
+    assert archive["extractor"]["version"] == ARCHIVE.version
+
+
+async def test_a_recording_past_256_mib_is_identified_and_its_container_read(db, device, blob_store, tmp_path):
+    """The moov after 300 MiB of media data, as a camera writes it: identify reads the head, the media extractor
+    seeks past the mdat, and neither holds the file."""
+    moov = movie(trak(b"soun", audio_entry(), 48000, 48000 * 5025), duration=5_025_000)
+    mdat_size = 300 * MiB
+    path = tmp_path / "lecture.mp4"
+    with path.open("wb") as handle:
+        handle.write(ftyp() + struct.pack(">I4s", mdat_size, b"mdat"))
+        handle.truncate(len(ftyp()) + mdat_size)
+        handle.seek(0, io.SEEK_END)
+        handle.write(moov)
+    hub = hub_with(db, blob_store, device, tmp_path, limits=None)
+    capture = await hub.capture(("강의.mp4", path))
+
+    await hub.settle()
+
+    assert path.stat().st_size > 256 * MiB
+    [read] = await hub.jobs("extract.media")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    [body] = (await bodies_by_blob(hub)).values()
+    assert places(body) == media_info({"duration_ms": 5_025_000, "tracks": [{"type": "audio", "codec": "mp4a", "duration_ms": 5_025_000, "sample_rate": 48000, "channels": 2}]})
+    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == formats.MP4
+
+
+async def test_a_container_that_breaks_the_format_ends_corrupt_and_one_past_the_box_limit_unsafe(db, device, blob_store, tmp_path):
+    hub = hub_with(db, blob_store, device, tmp_path)
+    no_moov = ftyp() + box(b"mdat", bytes(64))
+    past_the_end = ftyp() + struct.pack(">I4s", 1000, b"moov") + bytes(16)
+    many_boxes = ftyp() + box(b"free") * 100_001 + movie()
+    no_frame = b"\xff\xf1" + bytes(64)
+    """ADTS's sync word, which identify takes it by, before a frame length of 0."""
+    await hub.capture(("a.mp4", no_moov), ("b.mp4", past_the_end), ("c.mp4", many_boxes), ("d.aac", no_frame))
+
+    await hub.settle()
+
+    outcomes = {job.inputs[0]: (job.state, job.outcome_code) for job in await hub.jobs("extract.media")}
+    assert [outcomes[sha(data)] for data in (no_moov, past_the_end, many_boxes, no_frame)] == [
+        (JobState.FAILED, OutcomeCode.CORRUPT), (JobState.FAILED, OutcomeCode.CORRUPT), (JobState.FAILED, OutcomeCode.UNSAFE_INPUT),
+        (JobState.FAILED, OutcomeCode.CORRUPT),
+    ]
+
+
+async def test_a_hub_that_gains_these_readers_reads_the_files_it_already_holds(db, device, blob_store, tmp_path):
+    before = hub_with(db, blob_store, device, tmp_path, base=(TEXT,))
+    await before.runner.catch_up()
+    await before.capture(("강의.mp4", LECTURE_MP4), ("녹음.m4a", RECORDING), (None, LECTURE_MP4 + b"\0"), ("강의.aac", ADTS), ("실습.zip", COURSE_ZIP))
+    await before.settle()
+    assert [job.job_type for job in await before.jobs() if job.job_type.startswith("extract.")] == []
+
+    after = hub_with(db, blob_store, device, tmp_path, base=(TEXT, MEDIA, ARCHIVE))
+
+    assert await after.runner.catch_up() == 5
+    await after.settle()
+    assert sorted(job.job_type for job in await after.jobs() if job.job_type.startswith("extract.") and job.state is JobState.SUCCEEDED) == [
+        "extract.archive", *["extract.media"] * 4,
+    ]

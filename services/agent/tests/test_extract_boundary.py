@@ -117,8 +117,9 @@ def test_the_child_may_parse_code_and_read_media_headers(monkeypatch):
     assert outside_the_rules(child_closure()[1]) == {}
 
 
-@pytest.mark.parametrize("module", ["ast", "struct", "wave"])
-def test_a_standard_module_the_child_may_parse_with_loads_with_the_blocked_modules_blocked(module):
+@pytest.mark.parametrize("module", ["ast", "struct", "wave", "tinytag"])
+def test_a_module_the_child_may_parse_with_loads_with_the_blocked_modules_blocked(module):
+    """tinytag too, outside the standard library: it imports nothing the child blocks (#13 decision 4)."""
     program = f"import sys\nfor name in {child.BLOCKED!r}:\n    sys.modules[name] = None\nimport {module}\n"
 
     ran = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=60)
