@@ -75,6 +75,8 @@ def test_the_url_rules_refuse(url):
     ("https://example.test/공지?쪽=1", "https://example.test/%EA%B3%B5%EC%A7%80?%EC%AA%BD=1"),
     ("https://example.test/a%20b", "https://example.test/a%20b"),
     ("https://한국.test/", "https://xn--3e0b707e.test/"),
+    ("https://faß.test/", "https://xn--fa-hia.test/"),
+    ("https://ς.test/", "https://xn--3xa.test/"),
     ("http://[2600::1]:8080/", "http://[2600::1]:8080/"),
 ])
 def test_a_url_is_kept_in_one_canonical_ascii_form(url, canonical):
