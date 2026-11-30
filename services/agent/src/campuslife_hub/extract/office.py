@@ -207,14 +207,29 @@ def extensions_command(unopkg: tuple[str, ...], profile: Path) -> list[str]:
     return [*unopkg, "list", "--shared", f"-env:UserInstallation={profile.as_uri()}"]
 
 
+UNOPKG_LEVEL = "  "
+"""What unopkg list indents a line by for each level under an extension's "Identifier:" line."""
+
+
 def listed(printed: bytes, identifier: str) -> Mapping[str, str] | None:
-    """The fields unopkg list printed of the extension identifier ("Version", "is registered", ...); None when it
-    lists none of that identifier. It prints an extension as an "Identifier: <id>" line and its fields indented under it."""
-    for block in re.split(r"^(?=Identifier: )", printed.decode("utf-8", "replace"), flags=re.MULTILINE):
-        lines = block.splitlines()
-        if lines and lines[0].strip() == f"Identifier: {identifier}":
-            return dict(line.strip().split(": ", 1) for line in lines[1:] if ": " in line)
-    return None
+    """The fields unopkg list printed of the extension identifier itself ("Version", "is registered", ...); None when
+    it lists none of that identifier.
+
+    unopkg prints an extension (printf_package in LibreOffice's unopkg_misc.cxx) as an "Identifier: <id>" line, its
+    own fields one level under it, and, for a bundle, a "bundled Packages: {" block of its items two levels under it,
+    each with a registered state of its own. Only the lines one level under the identifier are its own: an item's
+    "is registered: yes" says nothing of a bundle that is "unknown" because its items disagree."""
+    fields = None
+    for line in printed.decode("utf-8", "replace").splitlines():
+        if fields is None:
+            if line.rstrip() == f"Identifier: {identifier}":
+                fields = {}
+        elif line.strip() and not line.startswith(UNOPKG_LEVEL):
+            break
+        elif line.startswith(UNOPKG_LEVEL) and not line.startswith(UNOPKG_LEVEL * 2) and ": " in line:
+            name, value = line.strip().split(": ", 1)
+            fields[name] = value
+    return fields
 
 
 def is_whole_pdf(path: Path) -> bool:
