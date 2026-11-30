@@ -59,3 +59,15 @@ def test_trailing_bytes_no_sector_holds_leave_the_file_readable(tmp_path):
 
     with olefile.OleFileIO(str(path)) as ole:
         assert ole.listdir() == [["WordDocument"]]
+
+
+def test_olefile_reads_streams_under_the_cutoff_from_the_mini_stream_as_they_are(tmp_path):
+    streams = {"FileHeader": b"HWP Document File".ljust(256, b"\0"), "DocInfo": bytes(range(200)) * 3, "Empty": b"", "Large": b"l" * 5000}
+    path = cfb_writer.write(tmp_path / "mini.cfb", {**streams, "BodyText": {"Section0": b"s" * 70}}, mini=True)
+
+    with olefile.OleFileIO(str(path), raise_defects=olefile.DEFECT_INCORRECT) as ole:
+        for name, data in streams.items():
+            assert ole.get_size(name) == len(data)
+            assert ole.openstream(name).read() == data
+        assert ole.openstream(["BodyText", "Section0"]).read() == b"s" * 70
+        assert ole.get_size("FileHeader") < ole.minisectorcutoff
