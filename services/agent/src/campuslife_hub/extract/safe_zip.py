@@ -45,6 +45,12 @@ DISPLAY_REPLACED = re.compile(
 """Control characters, line and paragraph separators and bidirectional format characters: what the contract's one_line
 text (device/pair_request.json) leaves out, so a member is one line of an archive_listing and cannot reorder it."""
 REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
+INFLATED = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""The methods a member is read with. zipfile inflates bzip2 in one call with no bound on its output, past
+zip_max_ratio, and the lecture files an archive holds are stored or deflated."""
+UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError, OSError, RuntimeError, zlib.error)
+"""What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a header it does
+not know (NotImplementedError for a version past its own), or a read past the end (OSError, EOFError)."""
 
 
 @dataclass(frozen=True)
@@ -153,11 +159,13 @@ class SafeZip:
             raise ValueError(f"a member is read up to a limit of no fewer than 0 bytes, not {limit}")
         info = self._archive.getinfo(name)
         _check_bytes(info, self._limits)
+        if info.compress_type not in INFLATED:
+            raise Refused(Status.CORRUPT, f"member {name!r} is compressed with method {info.compress_type}, which the Hub does not inflate")
         try:
             with self._archive.open(info) as member:
                 return member.read(-1 if limit is None else limit)
-        except (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError) as error:
-            raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {error}") from None
+        except UNREADABLE as error:
+            raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {type(error).__name__}: {error}") from None
 
     @contextmanager
     def open_nested(self, name: str) -> Iterator[SafeZip]:
@@ -178,7 +186,7 @@ def open_zip(source: Path | BinaryIO, limits: Limits, *, depth: int = 1, names_o
         raise _unsafe(f"an archive nested {depth} deep, more than {limits.zip_max_depth}")
     try:
         archive = zipfile.ZipFile(source)
-    except (zipfile.BadZipFile, EOFError, ValueError) as error:
+    except UNREADABLE as error:
         raise Refused(Status.CORRUPT, f"not a readable ZIP archive: {error}") from None
     with archive:
         _check(archive.infolist(), limits, names_only=names_only)

@@ -34,7 +34,7 @@ from . import formats
 from .cfb import open_cfb
 from .limits import Limits
 from .protocol import Refused, Status
-from .safe_zip import open_zip
+from .safe_zip import SafeZip, open_zip
 
 VERSION = "3"
 
@@ -67,7 +67,7 @@ OOXML_PARTS = (("word/document.xml", formats.DOCX), ("ppt/presentation.xml", for
 def _zip_family(path: Path, limits: Limits) -> str:
     with open_zip(path, limits, names_only=True) as archive:
         sizes = {member.name: member.size for member in archive.members}
-        if sizes.get("mimetype", MIMETYPE_MAX_BYTES + 1) <= MIMETYPE_MAX_BYTES and archive.read("mimetype").strip() == formats.HWPX.encode():
+        if sizes.get("mimetype", MIMETYPE_MAX_BYTES + 1) <= MIMETYPE_MAX_BYTES and _mimetype(archive) == formats.HWPX.encode():
             return formats.HWPX
         names = set(sizes)
         if "[Content_Types].xml" in names:
@@ -75,6 +75,17 @@ def _zip_family(path: Path, limits: Limits) -> str:
                 if part in names:
                     return media_type
         return formats.ZIP
+
+
+def _mimetype(archive: SafeZip) -> bytes | None:
+    """The mimetype member's bytes, or None when it cannot be read: the archive is then a ZIP, whose extractor lists
+    that member as unreadable."""
+    try:
+        return archive.read("mimetype").strip()
+    except Refused as refused:
+        if refused.status is not Status.CORRUPT:
+            raise
+        return None
 
 
 def _cfb_family(path: Path) -> str:
