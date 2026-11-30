@@ -196,7 +196,7 @@ def _number(value: str | None) -> int | None:
 def _start(flow: Flow, name: str, attributes: Mapping[str, str], parent: str | None) -> bool:
     """Whether name opened something in flow, which its end closes."""
     if name == "hp:p":
-        flow.paragraph(attributes.get("paraPrIDRef"))
+        flow.paragraph(attributes.get("paraPrIDRef") or "")
     elif name == "hp:tbl":
         flow.table()
     elif name in BOXES:

@@ -22,6 +22,8 @@ from .document import Outline, cell_text
 MAX_COLUMNS = 256
 """The most columns a table's rows are written with: a cell addressed or spanning past it adds none. A bound on what
 a forged address makes every row hold, not Hangul's own limit."""
+UNCHANGED = object()
+"""A cell's column address() leaves as it is."""
 
 
 @dataclass
@@ -198,10 +200,10 @@ class Flow:
         self._opened(_Cell())
         return True
 
-    def address(self, *, column: int | None = None, span: int | None = None) -> None:
-        """Sets the innermost cell's column or column span."""
+    def address(self, *, column: int | None | object = UNCHANGED, span: int | None = None) -> None:
+        """Sets the innermost cell's column (None: none, placed after the cell before it) or column span."""
         if cell := self._innermost(_Cell):
-            if column is not None:
+            if column is not UNCHANGED:
                 cell.column = column
             if span is not None:
                 cell.span = max(1, min(span, MAX_COLUMNS))
