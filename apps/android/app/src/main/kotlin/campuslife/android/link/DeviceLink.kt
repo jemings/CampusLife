@@ -67,7 +67,13 @@ class DeviceLink(
      * The app opened: the kept link, with the passes that run by themselves kept when there is one, so a move to
      * another Hub cut short has a pass to finish it.
      */
-    fun opened(): Linked? = linked()?.also { schedule.keepPeriodic() }
+    fun opened(): Linked? = linked()?.also {
+        try {
+            schedule.keepPeriodic()
+        } catch (_: Exception) {
+            // WorkManager not set up: the link still shows, and the next pairing or reissue schedules the passes.
+        }
+    }
 
     /**
      * Pairs with the Hub at [hubUrl] using [secret], once: a second use makes the Hub revoke the Device it paired, so
