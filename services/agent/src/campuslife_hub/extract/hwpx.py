@@ -41,7 +41,15 @@ from .safe_zip import SafeZip, open_zip
 
 VERSION = "1"
 LIMITS = Limits()
-"""The default bounds, kept as they are: every part is streamed, so the zip bounds bind each part's size and ratio."""
+"""The default bounds, kept as they are: a part is read whole from the archive and parsed as a stream, so the zip bounds
+bind each part's size and ratio. Measured (local, Linux, CPython 3.12, 2026-11-30, the real child on synthetic inputs,
+5 runs each: median, range in brackets, peak RSS): 300,000 paragraphs (48.8 MiB of section XML) stopped at max_blocks
+in 0.26 s [0.26-0.28], 118 MiB; 100,000 paragraphs each with a footnote and an equation stopped at max_blocks in
+0.39 s [0.39-0.42], 178 MiB; one paragraph of 2 million runs (111.5 MiB) stopped at max_text_chars in 8.53 s
+[8.48-8.54], 262 MiB; one table of 170,000 rows, 251 MiB of XML just under zip_max_member_bytes, in 11.31 s
+[11.27-11.40], 525 MiB. So one section at the member bound keeps inside mem_bytes and timeout_s; sections that
+together take longer end at the timeout, unsafe_input. Synthetic markup repeated without variation deflates past
+zip_max_ratio (2 million like runs: some 300 times) and is unsafe_input. Real files' sizes and ratios: #60."""
 PACKAGE = "Contents/content.hpf"
 MANIFEST = "META-INF/manifest.xml"
 HEAD = "hh:head"
