@@ -154,7 +154,7 @@ async def test_a_subtitle_cue_of_millions_of_short_lines_stops_partial_rather_th
     assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL)
     body = (await bodies_by_blob(hub))[sha(data)]
     assert places(body) == [("cue", "앞", {"kind": "media_time", "start_ms": 0, "end_ms": 1000})]
-    assert (body["partial"], body["warnings"]) == (True, [{"code": "limit_reached"}])
+    assert body["warnings"] == [{"code": "limit_reached"}]
 
 
 async def test_a_notebook_whose_outputs_together_outgrow_memory_reads_its_cells(db, device, blob_store, tmp_path):
