@@ -137,8 +137,7 @@ def _duration_of(header: bytes) -> tuple[int | None, int]:
 
 
 def _language(packed: int) -> str | None:
-    if packed < 0x400:
-        return None
+    """A QuickTime Macintosh language number is below 0x400, so its first letter is no letter."""
     code = "".join(chr(((packed >> shift) & 0x1F) + 0x60) for shift in (10, 5, 0))
     return code if code.isascii() and code.isalpha() and code.islower() and code != "und" else None
 
