@@ -9,7 +9,8 @@ One transaction removes:
 - every Relation with an end at what it removes;
 - the fork Notes the user chose to remove with them.
 A fork Note it does not remove stays, marked with evidence_purged_at, and so does one created later
-from an Artifact it removed. Jobs still to run on what it removes end cancelled. Each removed row
+from an Artifact it removed. Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
+its web snapshot goes; that Capture's page is not fetched again (#63). Each removed row
 leaves its tombstone (E5).
 
 The purge's journal row commits with those deletions. What lives outside the database goes after the
@@ -28,6 +29,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, fields
 
 from . import conflict_records, jobs, store
+from .artifacts import WEB_SNAPSHOT
 from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, has_blob
 from .clock import now_instant
 from .db import Database, Snapshot, Tx
@@ -55,6 +57,8 @@ class PurgeTarget:
     suggestions: tuple[str, ...] = ()
     relations: tuple[str, ...] = ()
     items: tuple[str, ...] = ()
+    snapshots_of: tuple[str, ...] = ()
+    """The Captures whose web snapshot went: their pages are not fetched again (D2, U2; #63)."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -194,8 +198,22 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[Pu
         " OR json_extract(data, '$.to') IN (SELECT value FROM json_each(:ends))",
         {"ends": _listed(ends)},
     )
-    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items)))
+    snapshots_of = {
+        subject.removeprefix("capture:")
+        for (subject,) in runner.execute(
+            "SELECT json_extract(data, '$.subject_ref') FROM artifacts WHERE artifact_type = ? AND id IN (SELECT value FROM json_each(?))",
+            (WEB_SNAPSHOT, _listed(artifacts)),
+        )
+    }
+    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, snapshots_of)))
     return target, _fork_notes(runner, artifacts)
+
+
+def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:
+    """Whether a purge removed a web snapshot of the Capture."""
+    return runner.execute(
+        "SELECT 1 FROM purge_journal WHERE EXISTS (SELECT 1 FROM json_each(target, '$.snapshots_of') WHERE value = ?)", (capture_id,)
+    ).fetchone() is not None
 
 
 def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
@@ -214,16 +232,20 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
 
 
 def _cancel_jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
-    """Cancel the jobs still to run on what the purge removes: those whose subject goes, and those reading a Blob that
-    goes. Not an ingest: it reads the Capture as it is when it runs, not its inputs, and a Capture left without
-    Attachments still has its link or note to plan from."""
-    subjects = [*(f"attachment:{i}" for i in target.attachments), *(f"artifact:{i}" for i in target.artifacts)]
+    """Cancel the jobs still to run on what the purge removes: those whose subject goes, those reading a Blob that
+    goes, and those on a Capture whose web snapshot goes, a fetch that would bring the page back among them. Not an ingest: it
+    reads the Capture as it is when it runs, not its inputs, and a Capture left without Attachments still has its link
+    or note to plan from."""
+    subjects = [
+        *(f"attachment:{i}" for i in target.attachments), *(f"artifact:{i}" for i in target.artifacts),
+        *(f"capture:{i}" for i in target.snapshots_of),
+    ]
     waiting = [
         job_id
         for (job_id,) in tx.execute(
-            "SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:unfinished))"
+            "SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:unfinished)) AND job_type != :ingest"
             " AND (subject_ref IN (SELECT value FROM json_each(:subjects))"
-            " OR (job_type != :ingest AND EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs)))))"
+            " OR EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs))))"
             " ORDER BY rowid",
             {"unfinished": json.dumps(UNFINISHED_JOBS), "subjects": _listed(subjects), "ingest": INGEST, "blobs": _listed(target.blobs)},
         )

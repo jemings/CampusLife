@@ -236,15 +236,15 @@ async def test_a_catch_up_that_fails_midway_queues_nothing_and_records_nothing(d
     echo = fake("echo", {"text/markdown": {}})
     after = hub_with(db, blob_store, device, tmp_path, TEXT, echo, base=())
     files = type(after.files)
-    original, calls = files.plan, []
+    original, calls = files.plan_source, []
 
-    def second_fails(self, tx, attachment_id, reprocess=None):
-        calls.append(attachment_id)
+    def second_fails(self, tx, source, reprocess=None):
+        calls.append(source)
         if len(calls) == 2:
             raise RuntimeError("midway")
-        return original(self, tx, attachment_id, reprocess)
+        return original(self, tx, source, reprocess)
 
-    monkeypatch.setattr(files, "plan", second_fails)
+    monkeypatch.setattr(files, "plan_source", second_fails)
     with pytest.raises(RuntimeError, match="midway"):
         await after.runner.catch_up()
 

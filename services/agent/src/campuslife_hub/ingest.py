@@ -77,17 +77,17 @@ def reprocess(tx: Tx, capture_ids: Sequence[str] | None, *, now: datetime | None
 
 @dataclass(frozen=True)
 class FileStatus:
-    """What a planner says of one Attachment it plans for, for the local UI (S13)."""
+    """What a planner says of one Attachment it plans for, or of a Capture's link, for the local UI (S13)."""
 
     detected_mime: str | None
     facts: tuple[str, ...]
     """What the UI should say that no job holds, such as a name that disagrees with the bytes."""
     jobs: tuple[Job, ...]
-    """The latest job of each kind the Attachment needs, in the order they run."""
+    """The latest job of each kind it needs, in the order they run."""
 
 
 type FileStatusOf = Callable[[Snapshot, str], FileStatus | None]
-"""A planner's FileStatus of the Attachment with this id, None for one it does not plan."""
+"""A planner's FileStatus of the Attachment (or Capture) with this id, None for one it does not plan."""
 
 
 @dataclass(frozen=True)

@@ -588,7 +588,7 @@ async def test_serve_puts_the_sync_listener_on_8730_beside_the_admin_listener_an
 
     [(config, registry, sync_app)] = started
     assert registry.job_types == default_registry().job_types
-    assert [name for name, _ in registry.planners] == ["files"]
+    assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
     assert (config.admin_port, config.sync_port) == (8731, 8730)
     assert config.devices == DeviceSettings(public_url=None, dormant_after=timedelta(days=90))
     async with open_core(root, create=False, sync_roots=[]) as core:
@@ -615,6 +615,20 @@ def test_serve_takes_the_public_url_and_the_dormant_period_for_devices(tmp_path,
 
     [config] = started
     assert config.devices == DeviceSettings(public_url="https://campus-laptop.tail0a1b2c.ts.net", dormant_after=timedelta(days=30))
+
+
+def test_serve_with_no_web_snapshots_serves_a_registry_that_fetches_nothing(tmp_path, monkeypatch):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    started = []
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(registry))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+
+    assert hub(root, "serve", "--no-web-snapshots") == 0
+
+    [registry] = started
+    assert "fetch.web_snapshot" not in registry.job_types
+    assert [name for name, _ in registry.planners] == ["files"]
 
 
 def test_serve_takes_a_dormant_period_of_up_to_a_hundred_years(tmp_path, monkeypatch):

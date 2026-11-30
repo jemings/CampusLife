@@ -114,11 +114,16 @@ async def _backup_warning(admin: Admin) -> str:
 
 
 def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]]]:
+    """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id."""
     captures = latest_captures(snap, PAGE_ROWS)
     statuses = {
         attachment.id: [found for _, status in registry.statuses if (found := status(snap, attachment.id)) is not None]
         for capture in captures
         for attachment in capture.attachments
+    }
+    statuses |= {
+        capture.id: [found for _, status in registry.capture_statuses if (found := status(snap, capture.id)) is not None]
+        for capture in captures
     }
     return captures, statuses
 
@@ -135,11 +140,12 @@ def _not_identified(identify_jobs: Sequence[Job]) -> str:
     return "not identified yet" if all(job.state in CANCELLABLE for job in identify_jobs) else "not identified"
 
 
-def _file_status(statuses: Sequence[FileStatus], redactor: Redactor) -> str:
-    """Where an Attachment's processing stands: its media type and jobs on one line, and what refine found under it."""
+def _file_status(statuses: Sequence[FileStatus], redactor: Redactor, unknown: Callable[[Sequence[Job]], str] = _not_identified) -> str:
+    """Where an Attachment's processing stands, or a link Capture's page's: its media type (unknown, until refine
+    finds it) and jobs on one line, and what refine found under it."""
     lines = []
     for status in statuses:
-        parts = [escape(status.detected_mime or _not_identified(status.jobs)), *(_job_status(job, redactor) for job in status.jobs)]
+        parts = [escape(status.detected_mime or unknown(status.jobs)), *(_job_status(job, redactor) for job in status.jobs)]
         lines.append(f"<small>{' · '.join(parts)}</small>")
         lines += [f'<small class="fact">{escape(fact)}</small>' for fact in status.facts]
     return "".join(f"<br>{line}" for line in lines)
@@ -159,6 +165,8 @@ async def captures_page(request: Request) -> Response:
             + _file_status(statuses[attachment.id], admin.redactor)
             for attachment in capture.attachments
         )
+        link = _file_status(statuses[capture.id], admin.redactor, unknown=lambda _: "page")
+        files = f"{files}{link}" if files else link.removeprefix("<br>")
         again = f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
         rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
     notice = f'<p class="notice">Imported as Capture <code>{escape(imported)}</code>.</p>' if imported else ""

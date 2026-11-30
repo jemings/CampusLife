@@ -197,6 +197,10 @@ def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argpar
         "--dormant-after-days", type=_dormant_days, default=DEFAULT_DORMANT_AFTER.days if defaults else None,
         help=f"a device unseen for longer than this many days is dormant until approved (default {DEFAULT_DORMANT_AFTER.days})",
     )
+    parser.add_argument(
+        "--no-web-snapshots", action="store_true",
+        help="do not fetch the page a link Capture names (by default the Hub fetches it once and keeps it)",
+    )
     return parser
 
 
@@ -458,7 +462,8 @@ def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
         ("--backup-keep", arguments.backup_keep), ("--backup-warn-days", arguments.backup_warn_days),
         ("--public-url", arguments.public_url), ("--dormant-after-days", arguments.dormant_after_days),
     ) if value is not None]
-    serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))]]
+    switches = ["--no-web-snapshots"] if arguments.no_web_snapshots else []
+    serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))], *switches]
     return LogonTask(str(autostart.launcher()), tuple(serve), str(layout.root), autostart.this_user())
 
 
@@ -486,7 +491,7 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
             settings = BackupSettings(keep=arguments.backup_keep, warn_after=timedelta(days=arguments.backup_warn_days))
             device_settings = DeviceSettings(public_url=arguments.public_url, dormant_after=timedelta(days=arguments.dormant_after_days))
             config = HostConfig(admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings)
-            host.run(host.run_hub(root, config, registry=pipelines.default_registry(), sync_app=sync_devices.sync_app))
+            host.run(host.run_hub(root, config, registry=pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots), sync_app=sync_devices.sync_app))
         case "open":
             _open(root, not arguments.no_browser)
         case "import":

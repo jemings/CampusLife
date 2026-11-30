@@ -107,3 +107,32 @@ async def test_an_artifact_the_contract_or_the_blob_store_cannot_hold_is_refused
         await record(db, job, artifact_type, content_blob)
 
     assert await artifact_rows(db) == []
+
+
+async def test_a_web_snapshot_records_what_was_fetched(db, blob_store, tmp_path):
+    job = await queued(db, inputs=(), pipeline=Pipeline("web_snapshot-1"), job_type="fetch.web_snapshot")
+    fetched = {"final_url": "https://school.test/notice", "media_type": "text/html"}
+
+    content = await stored(blob_store, tmp_path, b"<html>")
+
+    artifact = await db.write(lambda tx: artifacts.record(tx, job, "web_snapshot", content, fetched=fetched, now=NOW))
+
+    assert validate("artifact/artifact", artifact) == []
+    assert (artifact["fetched"], artifact["input_hashes"]) == (fetched, [])
+    assert [data for _, _, data in await artifact_rows(db)] == [artifact]
+
+
+@pytest.mark.parametrize("fetched", [
+    {"final_url": "HTTPS://school.test/", "media_type": "text/html"},
+    {"final_url": "https://school.test/a b", "media_type": "text/html"},
+    {"final_url": "https://school.test/", "media_type": "Text/HTML"},
+    {"final_url": "https://school.test/", "media_type": "text/html; charset=utf-8"},
+])
+async def test_a_fetched_member_the_contract_refuses_breaks_the_contract(db, blob_store, tmp_path, fetched):
+    job = await queued(db, inputs=(), pipeline=Pipeline("web_snapshot-1"), job_type="fetch.web_snapshot")
+    content = await stored(blob_store, tmp_path, b"<html>")
+
+    with pytest.raises(artifacts.BreaksContract):
+        await db.write(lambda tx: artifacts.record(tx, job, "web_snapshot", content, fetched=fetched, now=NOW))
+
+    assert await artifact_rows(db) == []
