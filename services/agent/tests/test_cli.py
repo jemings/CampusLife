@@ -28,7 +28,7 @@ from campuslife_hub.core import open_core
 from campuslife_hub.data_root import Layout
 from campuslife_hub.devices import ClientPlatform, DeviceSettings, DeviceState, PairingLimiter, PairRequest
 from campuslife_hub.host import Hosted
-from campuslife_hub.lock import HubLock
+from campuslife_hub.lock import AlreadyRunning, HubLock
 from campuslife_hub.pipelines import default_registry
 from campuslife_hub.redaction import Redactor
 
@@ -271,6 +271,33 @@ def served(root, *options):
             pytest.fail(f"serve did not start: {(root.parent / 'serve.out').read_text(encoding='utf-8', errors='replace')}")
         time.sleep(0.05)
     return process
+
+
+def until_lock_is_free(lock_file, timeout=30):
+    """Returns once lock_file can be taken, failing at the deadline; Windows frees a killed process's lock after wait() returns."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            HubLock.acquire(lock_file).release()
+            return
+        except AlreadyRunning:
+            if time.monotonic() > deadline:
+                pytest.fail(f"{lock_file} was still held after {timeout} seconds")
+            time.sleep(0.05)
+
+
+def test_waiting_for_a_lock_lasts_while_it_is_held_and_ends_when_it_is_released(tmp_path):
+    lock_file = tmp_path / "hub.lock"
+    with HubLock.acquire(lock_file):
+        started = time.monotonic()
+        with pytest.raises(pytest.fail.Exception, match="still held"):
+            until_lock_is_free(lock_file, timeout=0.3)
+        assert time.monotonic() - started >= 0.3
+
+    started = time.monotonic()
+    until_lock_is_free(lock_file, timeout=0.3)
+    assert time.monotonic() - started < 0.3
+    HubLock.acquire(lock_file).release()
 
 
 def until_logged(path, pattern):
@@ -827,6 +854,7 @@ def test_a_port_a_killed_hub_left_is_removed_and_nothing_is_sent_to_whatever_hol
     process = served(root)
     process.kill()
     process.wait()
+    until_lock_is_free(root / "hub.lock")
     assert (root / "admin.port").exists()
     capsys.readouterr()
 
