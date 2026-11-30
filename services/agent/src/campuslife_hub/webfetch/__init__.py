@@ -132,8 +132,6 @@ class Gate(httpcore.AsyncNetworkBackend):
         self, host: str, port: int, timeout: float | None = None, local_address: str | None = None, socket_options: Iterable | None = None,
     ) -> httpcore.AsyncNetworkStream:
         found = await self._addresses(host.strip("[]"), port, timeout)
-        if not found:
-            raise OSError(f"{host} resolved to no address")
         denied = [address for address in found if not addresses.allowed(ip_address(address.partition("%")[0]))]
         if denied:
             raise Denied(f"{host} resolves to {', '.join(denied)}, which the Hub does not connect to")
@@ -173,9 +171,6 @@ def _media_type(headers: Sequence[tuple[bytes, bytes]]) -> str:
 
 
 async def _save(response: httpcore.Response, dest: Path, max_bytes: int) -> None:
-    declared = _header(response.headers, b"content-length")
-    if declared is not None and declared.isdigit() and int(declared) > max_bytes:
-        raise _Unsafe(f"the page declares {declared} bytes, more than {max_bytes}")
     size = 0
     with dest.open("wb") as handle:
         async for chunk in response.aiter_stream():
