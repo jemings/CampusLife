@@ -117,6 +117,20 @@ def test_a_unit_is_cut_between_lines_before_it_passes_the_block_text_bound(tmp_p
     assert spans(result) == [("code", "aaaa\nbbbb", 1, 2), ("code", "cccc", 3, 3)]
 
 
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("aaaa\nbbbb\ncccc\ndddd\n", [("code", "aaaa\nbbbb", 1, 2), ("code", "cccc\ndddd", 3, 4)]),
+        ("aaaa\nbbbb\ncccc\nddddd\n", [("code", "aaaa\nbbbb", 1, 2), ("code", "cccc", 3, 3), ("code", "ddddd", 4, 4)]),
+    ],
+    ids=["at the bound", "one past it"],
+)
+def test_each_block_after_a_cut_is_measured_alike(tmp_path, source, found):
+    result = extracted(tmp_path, source, LINES, limits=code.CodeLimits(max_block_text_chars=9))
+
+    assert spans(result) == found
+
+
 def test_a_line_longer_than_a_block_is_cut_into_blocks_of_that_line(tmp_path):
     result = extracted(tmp_path, "a" * 10 + "\nb\n", LINES, limits=code.CodeLimits(max_block_text_chars=4))
 
