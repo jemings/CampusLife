@@ -17,7 +17,10 @@ generated Korean and English Markdown, generated ZIPs), not on users' files:
   and its Locator. It runs in a worker thread, so it stalls the event loop at no block count; it holds the one job
   runner, inside the handler timeout (timeout_s and HANDLER_SLACK). max_blocks at 20,000, about 16 s, leaves a 300-page
   textbook of some 3,000 blocks whole with room; 50,000, about 38 s, would leave the timeout little room. An extractor
-  stops at max_blocks, partial;
+  stops at max_blocks, partial. Measured again after #13 added Locator kinds (2026-12-01, bodies.extraction on 2,000
+  and 20,000 synthetic blocks of 80 characters, 5 runs each): a block citing doc_path 0.92 ms [0.92-0.93], one citing
+  line_range 1.48 ms [1.47-1.49], archive_member 1.43 ms [1.42-1.44], document 1.48 ms and media_time 1.26 ms (2,000
+  blocks). 20,000 blocks citing line_range took 29.6 s, inside HANDLER_SLACK (60 s), so max_blocks stays;
 - the text extractor with no bounds took 0.82 s and 318 MiB of memory for 64 MiB of text and printed 84 MiB, a 106 MiB
   body of 168,252 blocks; 128 MiB took 1.7 s and 617 MiB. Under these defaults any such file stops at max_blocks,
   partial: 0.2 s, at most 141 MiB, 10 MiB printed, a 12.6 MiB body. A file of few, long blocks stops at

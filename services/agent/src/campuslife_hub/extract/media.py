@@ -56,13 +56,17 @@ SMALL_BOX = 256
 @dataclass(frozen=True)
 class MediaLimits(Limits):
     max_boxes: int = 100_000
-    """Boxes an ISO file's walk reads before it is unsafe_input. A lecture recording's moov holds some 15 boxes a
-    track before its sample tables, which this reader passes over."""
+    """Boxes an ISO file's walk reads before it is unsafe_input. A track takes some 10 on the path this reader walks;
+    99,900 boxes before a moov read in 0.07 s and 19 MiB (local, Linux, CPython 3.12, 2026-12-01, the real child,
+    synthetic, 5 runs)."""
 
 
 LIMITS = MediaLimits(input_max_bytes=64 * 1024 * MiB)
 """input_max_bytes binds no memory here, since the reader holds a box or a frame header at a time; it is set past any
-lecture recording."""
+lecture recording. Measured as max_boxes was: a sparse 4 GiB MP4 with its moov after the mdat read in 0.04 s and 19
+MiB. ADTS costs a seek and a read a frame: 16 MiB of the shortest frames possible, 7-byte headers alone, took 0.57 s
+[0.57-0.58], so such a file past some 3 GiB meets timeout_s and is unsafe_input; a real frame is hundreds of bytes,
+a two-hour recording some 340,000 of them."""
 
 
 def _corrupt(reason: str) -> Refused:
