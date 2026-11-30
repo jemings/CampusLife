@@ -1461,9 +1461,13 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이 정의는 `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`와 다릅니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 줄을 끊지만, 이 정의는 끊지 않습니다.
   - 근거(#13 PR1 리뷰): `ast`의 lineno와 Kotlin `lines()`가 이 정의와 같습니다. form feed나 U+2028이 든 소스를 splitlines로 세면 줄 번호가 편집기와 어긋나 밀립니다. 버린 안: splitlines 의미.
 - **새 kind `archive_member{blob, member:[경로…]}`:** `blob`은 압축 파일이고 `member`는 그 안의 멤버 경로입니다. 폴더는 `/`로 나눕니다. 압축 파일 안의 압축 파일에 든 멤버는 바깥 경로 뒤에 안쪽 경로를 잇습니다. 멤버 안의 위치는 이 kind에 아직 없고, 나중에 멤버를 더해 넓힙니다(additive).
-  - **이름 규칙(#13 PR1 리뷰):** 경로는 Hub가 디코드한 이름을 NFC로 바꾸고(D20 U2), 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것입니다. 스키마가 제어 문자를 거부합니다(invalid `archive_member_with_nul`·`archive_member_with_line_feed`).
+  - **이름 규칙(#13 PR1 리뷰):** 경로는 Hub가 디코드한 이름을 NFC로 바꾸고(D20 U2), 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것입니다. 스키마가 제어 문자를 거부합니다(invalid `archive_member_with_nul`·`archive_member_with_line_feed`). *(#13 PR2 리뷰로 넓힘: Hub는 줄·문단 구분자(U+2028·U+2029)와 양방향 서식 문자(U+202A–U+202E, U+2066–U+2069)도 U+FFFD로 바꿉니다. `device/pair_request.json`의 `$defs/one_line`이 막는 범위와 같습니다. `\`는 플랫폼과 상관없이 `/`로 바꿉니다. 스키마는 제어 문자만 거부하는 채로 둡니다)*
   - 이 규칙을 거친 경로가 두 멤버에서 같아지면, 원래 이름이 겹칠 때와 같은 outcome인 `unsafe_input`입니다. 지금 `safe_zip`은 같은 이름이 두 번 나오면 `unsafe_input`(`member … is listed twice`, `extract/safe_zip.py`의 `_check`)을 냅니다.
-  - **구현(#13 PR2):** `safe_zip`이 이 규칙의 유일한 구현입니다. UTF-8 플래그(0x800)가 없는 이름은 zipfile이 CP437로 읽은 바이트를 CP949로 엄격히 다시 디코드하고, 실패하면 CP437로 읽은 이름을 그대로 씁니다. 그 결과를 NFC로 바꾸고 제어 문자를 U+FFFD로 바꾼 것이 `Member.display`이고, `Member.name`은 멤버를 읽는 zipfile 키로 남습니다. 겹침 검사는 `display`로 하므로 원래 이름의 중복도 같은 검사에 걸리고, identify(names_only)에서도 `unsafe_input`입니다.
+  - **구현(#13 PR2):** `safe_zip`이 이 규칙의 유일한 구현입니다.
+    - 다시 디코드하는 것은 이름이 헤더 바이트에서 왔을 때뿐입니다. UTF-8 플래그(0x800)가 있는 이름과, zipfile이 Info-ZIP Unicode Path 필드(0x7075, 버전 1, 헤더 이름 바이트의 CRC가 맞음)로 읽은 이름은 그대로 씁니다.
+    - 그 밖의 이름은 원 바이트(`orig_filename`을 CP437로 되돌린 것, 첫 NUL 앞까지)를 UTF-8 → CP949 순서로 엄격히 디코드합니다. 둘 다 실패하면 zipfile이 CP437로 읽은 이름입니다. UTF-8을 먼저 하는 근거는 #13 본문 "PR2(#102) 구현 보고에서 정한 것"에 있습니다. 둘 다로 디코드되는 바이트는 UTF-8로 읽습니다(시험이 고정).
+    - 그 결과의 `\`를 `/`로, NFC로 바꾸고, 위 범위의 문자를 U+FFFD로 바꾼 것이 `Member.display`입니다. `Member.name`은 멤버를 읽는 zipfile 키로 남습니다.
+    - 빈 `display`(빈 이름, NUL로 시작하는 이름)와 겹치는 `display`는 `unsafe_input`입니다. 원래 이름의 중복도 같은 검사에 걸리고, identify(names_only)에서도 같습니다.
     - 플래그가 있는 이름은 다시 디코드하지 않습니다. 그 문자가 CP437로 CP949 바이트가 되더라도(`░í` → `가`) 플래그대로 읽습니다.
     - 근거: Locator 하나가 멤버 둘을 가리키면 안 되고, `archive_listing`은 한 줄에 멤버 하나입니다. #7의 대소문자 겹침 → `corrupt`와 같은 축입니다.
     - 버린 안: 겹치는 이름을 `document`로 인용하기. 출처가 모호해집니다.
