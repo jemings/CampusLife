@@ -79,6 +79,7 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
                 onClick = {
                     mode = Mode.SCANNING
                     scans++
+                    model.rescan()
                 },
                 enabled = !state.busy,
             ) { Text(stringResource(R.string.pairing_scan)) }

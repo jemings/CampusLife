@@ -31,5 +31,5 @@
     <string name="notice_reissued">새 토큰을 받았습니다.</string>
     <string name="notice_reissue_refused">Hub가 토큰을 다시 주지 않았습니다. Hub와 다시 연결하세요.</string>
     <string name="notice_reissue_not_reached">Hub에 닿지 못했습니다. 나중에 다시 하세요.</string>
-    <string name="notice_try_later">연결 시도가 많았습니다. %1$d분 뒤에 같은 코드로 다시 하세요.</string>
+    <string name="notice_try_later">%1$d분 뒤에 다시 하세요. 코드가 만료됐으면 Hub에서 새 코드를 받으세요.</string>
 </resources>

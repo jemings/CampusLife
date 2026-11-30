@@ -56,6 +56,9 @@ class PairingModel(
     private val current = MutableStateFlow(State())
     private val lock = Any()
     private val sentHere = mutableSetOf<String>()
+
+    /** Secrets of QR codes the Hub put off: the camera keeps reading them, and only the user's next scan sends one. */
+    private val putOff = mutableSetOf<String>()
     private var other: DeviceLink.Paired.OtherHub? = null
 
     /** When the Hub takes a pairing again after it put one off (Retry-After), in [now]'s milliseconds. */
@@ -110,6 +113,7 @@ class PairingModel(
 
     /** The user tapped to scan again: a QR code the Hub put off may go once more. */
     fun rescan() {
+        synchronized(lock) { putOff.clear() }
     }
 
     fun reissue() {
@@ -138,7 +142,7 @@ class PairingModel(
         synchronized(lock) {
             if (waiting()) return
             if (retryAt > now()) return note(Notice.TRY_LATER)
-            if (quiet && secret in sentHere) return
+            if (quiet && (secret in sentHere || secret in putOff)) return
             val fresh = try {
                 sent.add(secret)
             } catch (_: IOException) {
@@ -146,6 +150,7 @@ class PairingModel(
             }
             if (!fresh) return note(Notice.SECRET_SENT)
             sentHere += secret
+            putOff -= secret
             current.update { it.copy(busy = true, notice = null) }
         }
         finish {
@@ -165,6 +170,7 @@ class PairingModel(
                 // The Hub put the attempt off before it judged the secret, which is still good.
                 synchronized(lock) {
                     sentHere -= secret
+                    putOff += secret
                     retryAt = now() + seconds * 1000
                     try {
                         sent.remove(secret)
