@@ -35,7 +35,7 @@ uv run campuslife-hub open
    - 작업은 `.venv\Scripts\campuslife-hubw.exe --root <data root> serve`를 실행합니다. 콘솔 창이 없으므로 Hub의 로그와, 기동을 거부한 이유(Store Python, 더 새 DB, 맞지 않는 SQLite, 이미 도는 Hub, 쓰고 있는 포트, 동기화 폴더 등)는 `<data root>\logs\hub.log`에 남습니다. 이유가 남는 것은 data root에 Hub(`database\campuslife.sqlite3`)가 있을 때뿐입니다. Hub가 없는 root에는 파일을 만들지 않습니다. 이 파일은 5 MiB가 차면 `hub.log.1`…`hub.log.5`로 밀려나 최대 6개(30 MiB)를 둡니다.
    - 작업이 곧바로 끝났는데 `hub.log`에 이유가 없으면(data root에 Hub가 없는 경우, 로그 폴더를 쓸 수 없는 경우 등) 콘솔에서 같은 명령 `uv run campuslife-hub --root <data root> serve`를 실행해 이유를 봅니다.
    - 시간 제한 없음, 배터리 사용 중에도 시작·유지, 이미 돌고 있으면 새 시작은 무시합니다.
-   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
+   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
 5. `schtasks /Run`은 다음 로그온을 기다리지 않고 지금 시작합니다. 로그아웃 후 다시 로그인해도 됩니다. 기동에 몇 초가 걸리므로 `status`가 서빙하는 Hub가 없다고 하면 잠시 뒤 다시 실행합니다.
 6. `open`은 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
@@ -78,7 +78,7 @@ uv run campuslife-hub autostart unregister
 | 명령 | 하는 일 |
 |---|---|
 | `init` | data root, DB, Hub 신원을 만듦 |
-| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`). 보통은 작업이 실행함 |
+| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--no-web-snapshots`). 보통은 작업이 실행함 |
 | `open` | 로컬 UI를 1회용 로그인 링크로 엶 |
 | `import <파일…>` | 파일들을 Capture 하나로 가져옴(`--policy`, `--link item:<id>`) |
 | `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로) |
@@ -100,11 +100,19 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 
 ### 파일 처리 (D26)
 
-- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다. PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
+- Capture가 들어오면 Hub가 파일마다 형식을 판별(identify)하고, 그 형식을 읽는 추출기(텍스트·Markdown의 `text`, CSV·TSV의 `delimited`, `docx`, `pptx`, `xlsx`, `pdf`, HTML·XHTML의 `html`)로 extraction Artifact를 만듭니다. 구형 .doc·.ppt·.xls는 읽는 추출기가 없습니다. PDF는 쪽마다 블록 하나이고, 텍스트 층이 없는 쪽(스캔)은 글 없이 `no_text_layer` 경고와 함께 남아 OCR(#8)을 기다립니다. 열기 비밀번호가 있는 PDF는 `password_required`로 끝나고 비밀번호를 받지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 읽습니다. Windows가 `.csv`를 `application/vnd.ms-excel`로 신고해도 CSV로 읽고 형식이 어긋났다고 하지 않습니다. 판별·추출은 Hub 밖 child 프로세스에서 상한 표(FILE-INGESTION §10) 안에서 돌고, 하나가 죽거나 멈춰도 Hub와 다른 파일 처리는 계속됩니다.
 - 로컬 UI의 **Captures**가 파일마다 판별 형식, job 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 이름이 바이트와 다른 형식을 말하거나 읽는 추출기가 없으면 그것도 적습니다. 더 자세한 job 목록은 **Jobs**에 있습니다.
 - 가져오기 폼에서 강의 세션을 고르면 가져온 파일이 모두 그 LectureSession에 연결됩니다. CLI는 `import --link item:<id>`입니다.
 - **재처리:** Captures의 **Reprocess**(Capture 하나)나 **Reprocess every Capture**, 또는 `campuslife-hub reprocess --capture <id> | --all`. 판별부터 다시 하고 새 Artifact를 만들며, 원본과 옛 Artifact는 그대로 둡니다. 같은 추출기 버전이면 block id가 같습니다. Hub를 업데이트해 추출기의 버전이 바뀌어도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 업데이트로 새 추출기·변환기가 생기면 Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 읽는 파일에 job을 넣습니다(예: `pdf` 추출기가 생긴 업데이트 뒤 첫 시작은 이미 가진 PDF를 모두 읽음). 같은 업데이트가 identify 규칙도 바꾸면(예: #6의 `sniff.VERSION` 2) 기존 파일은 이 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26). Hub가 돌지 않을 때 실행하면 job만 쌓이고 다음 `serve`에서 돕니다.
 - 실패한 job은 **Jobs**의 Retry로 같은 job을 다시 시도합니다. 원본이 purge된 뒤의 job은 Retry가 없습니다.
+
+### 웹 스냅샷 (D30)
+
+- `url`이 있는 Capture(공유한 링크)가 들어오면 Hub가 그 페이지를 한 번 가져와 `web_snapshot` Artifact로 보관하고, 파일처럼 판별·추출합니다(HTML·XHTML은 `html`, 텍스트는 `text`, PDF는 `pdf`). 로컬 UI의 **Captures**는 Capture에 붙은 줄에 가져오기 job과 그 뒤의 판별·추출 job을 보여 줍니다.
+- 가져오는 것은 그 URL 하나뿐입니다. 하위 리소스(이미지·CSS·스크립트), robots.txt, 주기적 재수집은 없고, 쿠키·인증 헤더 없이 GET만 보냅니다. 내부 주소(loopback, 사설, tailnet 등)로 가는 URL과 리다이렉트는 거부되고, 프록시 설정은 무시합니다. 자세한 규칙과 상한은 FILE-INGESTION §10입니다.
+- 받은 페이지가 있으면 다시 가져오지 않습니다. 재처리는 보관한 페이지를 다시 추출하기만 합니다. 가져오기가 실패한 Capture는 재처리하면 한 번 더 가져옵니다. 스냅샷을 purge하면 그 추출 결과도 지워지고, 재처리해도 다시 가져오지 않습니다. v1에는 "새로 가져오기"가 없습니다.
+- 연결 오류·시간 초과·5xx·429는 job runner가 재시도하므로, Hub가 오프라인이면 약 73분 뒤 failed가 됩니다. 허용하지 않는 형식(`application/octet-stream`으로 오는 PDF·HWP 링크 포함), 내부 주소, 32 MiB 초과는 재시도 없이 실패합니다.
+- **끄기:** `serve --no-web-snapshots`로 실행하면 아무것도 가져오지 않습니다. 자동 시작에도 넣으려면 `autostart register --no-web-snapshots`로 다시 등록합니다. **주의:** GET만으로 소비되는 링크(일회용 로그인, 비밀번호 재설정, 구독 해지 링크)를 공유하면 Hub가 먼저 열어 그 링크가 쓰일 수 있습니다. 이런 링크는 공유하지 않거나 이 옵션으로 끕니다.
 
 ### Inbox와 Suggestion 검토 (D28)
 
