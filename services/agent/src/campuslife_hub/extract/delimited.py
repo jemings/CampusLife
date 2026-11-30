@@ -1,0 +1,88 @@
+"""The delimited extractor (#6 decision 6): CSV and TSV, one sheet without a name, with the standard library only.
+
+The bytes decode as text.decode does (a BOM's UTF-8 or UTF-16, then UTF-8, then CP949, else UTF-8 with U+FFFD and a
+replaced_characters warning). The delimiter is the one csv.Sniffer finds among , ; tab and | in the first
+SNIFF_SAMPLE_CHARS characters, so a blank between words is never one; without one the params' fallback_delimiter
+holds (, for CSV, tab for TSV). Quoting is the standard double quote whatever the sniffer guesses. Each record is a
+row, numbered from 1 as a spreadsheet opening the file numbers it, a blank line included; sheet.Rows makes its block.
+A field longer than max_block_text_chars ends the reading there, partial with limit_reached, as does a file longer
+than max_text_chars characters can take, which is read to its last whole line.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+
+from .document import LIMIT_REACHED, Outline
+from .extracted import Extracted
+from .limits import Limits
+from .sheet import Cell, Rows
+from .text import MAX_BYTES_PER_CHAR, decode
+
+VERSION = "1"
+LIMITS = Limits()
+DELIMITERS = ",;\t|"
+SNIFF_SAMPLE_CHARS = 16 * 1024
+"""csv.Sniffer's quote search is quadratic in its sample: on a sample of nothing but ," it took 0.37 s for 16 KiB and
+5.9 s for 64 KiB (local, synthetic, one run each)."""
+NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _delimiter(sample: str, fallback: str) -> str:
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=DELIMITERS).delimiter
+    except csv.Error:
+        return fallback
+
+
+@contextmanager
+def _fields_up_to(chars: int) -> Iterator[None]:
+    """csv's field limit is the process's; the child reads one file, a test reads many."""
+    before = csv.field_size_limit(chars)
+    try:
+        yield
+    finally:
+        csv.field_size_limit(before)
+
+
+def _cell(field: str) -> Cell:
+    return Cell(field, typed=NUMBER.fullmatch(field.strip()) is not None)
+
+
+def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
+    budget = limits.max_text_chars * MAX_BYTES_PER_CHAR
+    with open(path, "rb") as source:
+        data = source.read(budget + 1)
+    cut = len(data) > budget
+    text, replaced = decode(data[:budget], final=not cut)
+    outline = Outline(limits)
+    result = outline.result
+    if replaced:
+        result.warn("replaced_characters")
+    if cut:
+        text = text[:text.rfind("\n") + 1]
+    rows = Rows(outline, None)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text[:SNIFF_SAMPLE_CHARS], str(params["fallback_delimiter"])))
+    with _fields_up_to(limits.max_block_text_chars):
+        try:
+            for number, fields in enumerate(reader, 1):
+                if not rows.row(number, {column: _cell(field) for column, field in enumerate(fields, 1)}):
+                    return result
+        except csv.Error:
+            rows.end()
+            return _stopped(result)
+    rows.end()
+    if cut:
+        _stopped(result)
+    return result
+
+
+def _stopped(result: Extracted) -> Extracted:
+    result.partial = True
+    result.warn(LIMIT_REACHED)
+    return result

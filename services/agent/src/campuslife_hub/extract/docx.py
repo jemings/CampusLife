@@ -1,0 +1,223 @@
+"""The docx extractor (#6): a word-processing document's body, streamed through ooxml with the standard library only.
+
+The body comes in reading order: a paragraph is a paragraph block, or a heading block when its outline level says
+so, and a table a table block (document.Outline makes their doc_path and cuts them). A paragraph's outline level is
+its own w:outlineLvl, else its style's, else that of the built-in heading style it is ("heading 1" to "heading 9"),
+else that of the style it is based on; level 9 is body text. Nothing else makes a heading: no font size or numbering
+is taken for one (D13). The text of a paragraph is its runs' w:t, a tab or a line break where the run has one; deleted
+and moved-away text and field codes are left out. Hyperlinks, content controls and insertions are read through. A
+text box is read from the first branch of its markup (ooxml), its paragraphs after the paragraph it is anchored in.
+In a table, a cell's paragraphs join by a line feed, so by a space in the table's text; a merged cell is written at
+its top-left cell, and a table inside a cell is flattened into the cell. Images, charts, diagrams and embedded objects
+are left out with objects_skipped. Headers, footers, footnotes and comments are other parts and not read.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .document import OBJECTS_SKIPPED, Outline
+from .extracted import Extracted
+from .ooxml import OoxmlLimits, Package, open_package
+from .safe_xml import End, Start
+
+VERSION = "1"
+LIMITS = OoxmlLimits()
+MAIN_TYPES = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml",
+    "application/vnd.ms-word.document.macroEnabled.main+xml",
+    "application/vnd.ms-word.template.macroEnabledTemplate.main+xml",
+)
+BUILT_IN_HEADING = re.compile(r"heading ([1-9])", re.IGNORECASE)
+BODY_TEXT_LEVEL = 9
+MAX_COLUMNS = 63
+"""The most columns a Word table has; a cell spanning more is taken to span that many."""
+RUN_CHARACTERS = {"w:tab": "\t", "w:br": "\n", "w:cr": "\n", "w:noBreakHyphen": "-"}
+"""What an element inside a run writes."""
+LEFT_OUT = frozenset({"w:moveFrom"})
+"""Elements whose text is not the document's: moved-away text (deleted text and field codes are no w:t)."""
+OBJECTS = frozenset({"pic:pic", "v:imagedata", "c:chart", "dgm:relIds", "o:OLEObject", "w:object"})
+
+
+def _outline_level(value: str | None) -> int | None:
+    """A w:outlineLvl value as a heading level from 1; None for body text or a value that is no level."""
+    if value is None or not value.isdigit() or int(value) >= BODY_TEXT_LEVEL:
+        return None
+    return int(value) + 1
+
+
+def _levels(package: Package, document: str) -> dict[str, int]:
+    """The heading level of each paragraph style that has one, by style id."""
+    parts = package.related(document, "styles")
+    if not parts:
+        return {}
+    own: dict[str, tuple[str | None, str | None, str | None]] = {}
+    for style in package.tree(parts[0]).findall("w:style"):
+        if style.get("w:type", "paragraph") != "paragraph":
+            continue
+        name, based_on = style.find("w:name"), style.find("w:basedOn")
+        properties = style.find("w:pPr")
+        outline = properties.find("w:outlineLvl") if properties is not None else None
+        own[style.get("w:styleId", "")] = (
+            outline.get("w:val") if outline is not None else None,
+            name.get("w:val") if name is not None else None,
+            based_on.get("w:val") if based_on is not None else None,
+        )
+
+    def level(style_id: str, seen: frozenset[str]) -> int | None:
+        if style_id not in own or style_id in seen:
+            return None
+        outline, name, based_on = own[style_id]
+        if outline is not None:
+            return _outline_level(outline)
+        built_in = BUILT_IN_HEADING.fullmatch(name or "")
+        if built_in:
+            return int(built_in[1])
+        return level(based_on, seen | {style_id}) if based_on else None
+
+    return {style_id: found for style_id in own if (found := level(style_id, frozenset())) is not None}
+
+
+@dataclass
+class _Paragraph:
+    max_chars: int
+    style: str | None = None
+    own_level: str | None = None
+    pieces: list[str] = field(default_factory=list)
+    length: int = 0
+    after: list[str] = field(default_factory=list)
+    """The paragraphs of text boxes anchored in it, read after it."""
+
+    def add(self, text: str) -> None:
+        if self.length <= self.max_chars:
+            self.pieces.append(text)
+            self.length += len(text)
+
+    @property
+    def text(self) -> str:
+        return "".join(self.pieces)
+
+
+@dataclass
+class _Cell:
+    pieces: list[str] = field(default_factory=list)
+    span: int = 1
+    continued: bool = False
+    """A vertically merged cell below the one that holds the text."""
+
+
+@dataclass
+class _Table:
+    rows: list[list[str]] = field(default_factory=list)
+    row: list[str] | None = None
+
+    def flattened(self) -> str:
+        return " ".join(cell for row in self.rows for cell in row if cell)
+
+
+class _Body:
+    """The open paragraphs, tables and cells as the body's events come, innermost last."""
+
+    def __init__(self, outline: Outline, levels: Mapping[str, int], max_chars: int):
+        self._outline = outline
+        self._levels = levels
+        self._max_chars = max_chars
+        self._open: list[_Paragraph | _Table | _Cell] = []
+        self.reading = True
+
+    def _innermost(self, kind: type) -> object | None:
+        return self._open[-1] if self._open and isinstance(self._open[-1], kind) else None
+
+    def start(self, name: str, attributes: Mapping[str, str], parent: str | None) -> None:
+        if name == "w:p":
+            self._open.append(_Paragraph(self._max_chars))
+        elif name == "w:tbl":
+            self._open.append(_Table())
+        elif name == "w:tr" and (table := self._innermost(_Table)):
+            table.row = []
+        elif name == "w:tc" and self._innermost(_Table):
+            self._open.append(_Cell())
+        elif name == "w:pStyle" and parent == "w:pPr" and (paragraph := self._innermost(_Paragraph)):
+            paragraph.style = attributes.get("w:val")
+        elif name == "w:outlineLvl" and parent == "w:pPr" and (paragraph := self._innermost(_Paragraph)):
+            paragraph.own_level = attributes.get("w:val")
+        elif name == "w:gridSpan" and parent == "w:tcPr" and (cell := self._innermost(_Cell)):
+            span = attributes.get("w:val", "1")
+            cell.span = max(1, min(int(span), MAX_COLUMNS)) if span.isdigit() else 1
+        elif name == "w:vMerge" and parent == "w:tcPr" and (cell := self._innermost(_Cell)):
+            cell.continued = attributes.get("w:val", "continue") == "continue"
+        elif name in RUN_CHARACTERS and parent == "w:r" and (paragraph := self._innermost(_Paragraph)):
+            paragraph.add(RUN_CHARACTERS[name])
+
+    def text(self, data: str) -> None:
+        if paragraph := self._innermost(_Paragraph):
+            paragraph.add(data)
+
+    def end(self, name: str) -> None:
+        if name == "w:p" and self._innermost(_Paragraph):
+            self._paragraph_ends(self._open.pop())
+        elif name == "w:tc" and (cell := self._innermost(_Cell)):
+            self._open.pop()
+            if table := self._innermost(_Table):
+                table.row = (table.row or []) + ["" if cell.continued else "\n".join(cell.pieces)] + [""] * (cell.span - 1)
+        elif name == "w:tr" and (table := self._innermost(_Table)):
+            table.rows.append(table.row or [])
+            table.row = None
+        elif name == "w:tbl" and self._innermost(_Table):
+            self._table_ends(self._open.pop())
+
+    def _paragraph_ends(self, paragraph: _Paragraph) -> None:
+        texts = [paragraph.text, *paragraph.after]
+        if outer := self._innermost(_Paragraph):
+            outer.after.extend(text for text in texts if text.strip())
+        elif cell := self._innermost(_Cell):
+            cell.pieces.extend(text for text in texts if text.strip())
+        else:
+            level = _outline_level(paragraph.own_level) if paragraph.own_level is not None else self._levels.get(paragraph.style or "")
+            if level is not None:
+                self.reading = self._outline.heading(level, paragraph.text)
+            elif paragraph.text.strip():
+                self.reading = self._outline.block("paragraph", paragraph.text)
+            for text in paragraph.after:
+                self.reading = self.reading and self._outline.block("paragraph", text)
+
+    def _table_ends(self, table: _Table) -> None:
+        if cell := self._innermost(_Cell):
+            cell.pieces.append(table.flattened())
+        elif paragraph := self._innermost(_Paragraph):
+            paragraph.after.append(table.flattened())
+        else:
+            self.reading = self._outline.table(table.rows)
+
+
+def extract(path: Path, params: Mapping[str, object], limits: OoxmlLimits) -> Extracted:
+    with open_package(path, limits) as package:
+        document = package.main_part(MAIN_TYPES)
+        outline = Outline(limits)
+        body = _Body(outline, _levels(package, document), limits.max_text_chars)
+        current: list[str] = []
+        left_out = 0
+        for event in package.events(document):
+            if isinstance(event, Start):
+                if left_out or event.name in LEFT_OUT:
+                    left_out += 1
+                elif event.name in OBJECTS:
+                    outline.result.warn(OBJECTS_SKIPPED)
+                else:
+                    body.start(event.name, event.attributes, current[-1] if current else None)
+                current.append(event.name)
+            elif isinstance(event, End):
+                current.pop()
+                if left_out:
+                    left_out -= 1
+                else:
+                    body.end(event.name)
+            elif not left_out and current and current[-1] == "w:t":
+                body.text(event.data)
+            if not body.reading:
+                break
+        return outline.result
