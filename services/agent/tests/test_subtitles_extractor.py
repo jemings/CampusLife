@@ -138,3 +138,9 @@ def test_a_cue_built_to_make_a_pattern_backtrack_reads_in_linear_time(tmp_path, 
     extracted(tmp_path, data, params)
 
     assert time.perf_counter() - started < 2
+
+
+def test_a_sami_cue_breaks_its_lines_at_br_alone_as_html_shows_it(tmp_path):
+    data = "<SYNC Start=1000><P>오늘은\n  정렬을<BR/>배웁니다\r\n<SYNC Start=2000><P>&nbsp;"
+
+    assert cues(extracted(tmp_path, data, SAMI)) == [("오늘은 정렬을\n배웁니다", 1000, 2000)]
