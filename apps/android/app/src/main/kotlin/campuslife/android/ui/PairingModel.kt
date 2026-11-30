@@ -160,9 +160,13 @@ class PairingModel(
                 val seconds = refused.retryAfterSeconds ?: return@finish Notice.REFUSED
                 // The Hub put the attempt off before it judged the secret, which is still good.
                 synchronized(lock) {
-                    sent.remove(secret)
                     sentHere -= secret
                     retryAt = now() + seconds * 1000
+                    try {
+                        sent.remove(secret)
+                    } catch (_: IOException) {
+                        // Still kept as sent on disk: after a restart the user needs a new code, and nothing is revoked.
+                    }
                 }
                 Notice.TRY_LATER
             } catch (_: HubTrouble.OtherHub) {
@@ -199,7 +203,7 @@ class PairingModel(
 
     /** The whole minutes, rounded up, until the Hub takes a pairing again; only [Notice.TRY_LATER] has them. */
     private fun minutesFor(notice: Notice?): Long? =
-        if (notice == Notice.TRY_LATER) maxOf(1, (retryAt - now() + MINUTE - 1) / MINUTE) else null
+        if (notice == Notice.TRY_LATER) maxOf(1L, (retryAt - now() + MINUTE - 1) / MINUTE) else null
 
     private companion object {
         const val MINUTE = 60_000L
