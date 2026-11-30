@@ -50,19 +50,19 @@ class PairingCameraTest {
 
     @Test
     fun `scanning again after the camera was refused asks for it again`() {
-        compose.onNodeWithText(text(R.string.pairing_scan)).performClick()
+        scan()
         val asked = shadowOf(compose.activity).lastRequestedPermission
         assertEquals(listOf(Manifest.permission.CAMERA), asked.requestedPermissions.toList())
         refuse(asked.requestCode)
 
-        compose.onNodeWithText(text(R.string.pairing_scan)).performClick()
+        scan()
 
         assertNotSame(asked, shadowOf(compose.activity).lastRequestedPermission)
     }
 
     @Test
     fun `a camera refused for good points to the settings`() {
-        compose.onNodeWithText(text(R.string.pairing_scan)).performClick()
+        scan()
 
         refuse(shadowOf(compose.activity).lastRequestedPermission.requestCode)
 
@@ -72,7 +72,7 @@ class PairingCameraTest {
 
     @Test
     fun `a camera allowed in the settings is used once the app is back`() {
-        compose.onNodeWithText(text(R.string.pairing_scan)).performClick()
+        scan()
         compose.onNodeWithText(SCANNER).assertDoesNotExist()
 
         shadowOf(compose.activity.application).grantPermissions(Manifest.permission.CAMERA)
@@ -80,6 +80,12 @@ class PairingCameraTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
 
         compose.onNodeWithText(SCANNER).assertIsDisplayed()
+    }
+
+    /** Taps "QR 스캔" and lets the effects it starts run, as a permission request is one. */
+    private fun scan() {
+        compose.onNodeWithText(text(R.string.pairing_scan)).performClick()
+        compose.waitForIdle()
     }
 
     /** The user refused the camera in the dialog; Robolectric shows no rationale, as for a refusal for good. */
