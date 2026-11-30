@@ -27,12 +27,14 @@ GATES = {
     "olefile": "extract/cfb.py",
     "pypdfium2": "extract/pdf.py",
     "subprocess": "extract/office.py",
+    "httpcore": "webfetch/__init__.py",
 }
 """A module only its gate imports in the extractor package. subprocess is the converter's (#59): in the child, only
 extract/office.py starts a program, soffice; extract/office.py is #59's to add. The Hub side outside the package uses
-xml and subprocess for its own ends (autostart, the CLI)."""
-GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2"})
-"""Archives, compound files and PDFs are untrusted input wherever they are opened."""
+xml and subprocess for its own ends (autostart, the CLI). httpcore is the address gate's (#63): the Hub opens a
+connection to a page only through it."""
+GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2", "httpcore"})
+"""Archives, compound files and PDFs are untrusted input wherever they are opened, and a URL wherever it is fetched."""
 
 
 def module_path(name: str) -> Path:
