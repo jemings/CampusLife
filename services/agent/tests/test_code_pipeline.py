@@ -5,12 +5,14 @@ import base64
 import codecs
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
-from extract_harness import hub_with, valid_body
+from extract_harness import TEST_LIMITS, hub_with, valid_body
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract.extractors import CODE, NOTEBOOK, SUBTITLES, TEXT
+from campuslife_hub.extract.limits import MiB
 from campuslife_hub.jobs import JobState, OutcomeCode
 
 __all__ = ["blob_store", "device"]
@@ -84,8 +86,10 @@ async def test_the_served_registry_reads_code_a_notebook_and_subtitles_into_vali
         ("스택.py", ("-" * 200_000 + "1\n").encode(), None, [{"code": "syntax_error"}]),
         ("널.py", b"x = 1\n" * 20_000 + b"\x00\n", None, [{"code": "syntax_error"}]),
         ("폭탄.ipynb", ("[" * 100_000 + "]" * 100_000).encode(), OutcomeCode.CORRUPT, None),
+        ("깊은.ipynb", ('{"nbformat": 4, "cells": [{"cell_type": "code", "source": ' + "[" * 1200 + "]" * 1200 + "}]}").encode(), OutcomeCode.CORRUPT, None),
+        ("레벨.ipynb", ('{"nbformat": 3, "worksheets": [{"cells": [{"cell_type": "heading", "source": "제목", "level": ' + "[" * 1000 + "]" * 1000 + "}]}]}").encode(), OutcomeCode.CORRUPT, None),
     ],
-    ids=["deep parentheses", "parser stack", "nul past the identify sample", "json nesting bomb"],
+    ids=["deep parentheses", "parser stack", "nul past the identify sample", "json nesting bomb", "deep source", "deep level"],
 )
 async def test_hostile_code_and_notebooks_end_with_their_outcome(db, device, blob_store, tmp_path, name, data, outcome, warnings):
     hub = hub_with(db, blob_store, device, tmp_path)
@@ -124,3 +128,45 @@ async def test_a_hub_that_gains_these_readers_reads_the_files_it_already_holds(d
     assert sorted(job.job_type for job in await after.jobs() if job.job_type.startswith("extract.") and job.state is JobState.SUCCEEDED) == [
         "extract.code", "extract.notebook", "extract.subtitles",
     ]
+
+
+async def test_a_sami_file_of_200_000_syncs_reads_in_a_few_seconds(db, device, blob_store, tmp_path):
+    syncs = "".join(f"<SYNC Start={start}><P>&nbsp;\n" for start in range(1, 200_000))
+    data = f"<SAMI><BODY><SYNC Start=0><P>시작\n{syncs}</BODY></SAMI>".encode()
+    hub = hub_with(db, blob_store, device, tmp_path, limits=replace(TEST_LIMITS, timeout_s=5.0))
+    await hub.capture(("긴.smi", data))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.subtitles")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    assert places((await bodies_by_blob(hub))[sha(data)]) == [("cue", "시작", {"kind": "media_time", "start_ms": 0, "end_ms": 1})]
+
+
+async def test_a_subtitle_cue_of_millions_of_short_lines_stops_partial_rather_than_running_out_of_memory(db, device, blob_store, tmp_path):
+    data = ("1\n00:00:00,000 --> 00:00:01,000\n앞\n\n2\n00:00:01,000 --> 00:00:02,000\n" + "ab\n" * 10_600_000).encode()
+    hub = hub_with(db, blob_store, device, tmp_path, limits=None)
+    await hub.capture(("긴.srt", data))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.subtitles")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    body = (await bodies_by_blob(hub))[sha(data)]
+    assert places(body) == [("cue", "앞", {"kind": "media_time", "start_ms": 0, "end_ms": 1000})]
+    assert (body["partial"], body["warnings"]) == (True, [{"code": "limit_reached"}])
+
+
+async def test_a_notebook_whose_outputs_together_outgrow_memory_reads_its_cells(db, device, blob_store, tmp_path):
+    """Short lines of output take some eight times their bytes once parsed: all 48 cells' at once would not fit."""
+    output = {"output_type": "stream", "name": "stdout", "text": ["0.1\n"] * (MiB // 10)}
+    cells = [{"cell_type": "code", "metadata": {}, "source": f"step({n})", "outputs": [output]} for n in range(48)]
+    data = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells}).encode()
+    hub = hub_with(db, blob_store, device, tmp_path, limits=replace(TEST_LIMITS, mem_bytes=256 * MiB))
+    await hub.capture(("출력.ipynb", data))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.notebook")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    assert len((await bodies_by_blob(hub))[sha(data)]["blocks"]) == 48
