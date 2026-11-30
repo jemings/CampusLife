@@ -25,7 +25,7 @@
     "blob": { "description": "The Blob the place is in.", "$ref": "../common/sha256.json" },
     "ordinal": { "description": "Counted from 1, as the user sees it; PDFKit's 0-based pages are converted at the client.", "$ref": "../common/int64.json", "minimum": 1 },
     "known": {
-      "description": "The known kinds as a discriminated union. Each branch is open to new members.",
+      "description": "The known kinds as a discriminated union. Each branch is open to new members. Every branch has its blob as the anchor except media_time, which has exactly one of capture and blob.",
       "type": "object",
       "required": ["v", "kind"],
       "properties": {
@@ -157,7 +157,7 @@
       }
     },
     "line_range": {
-      "description": "Lines of a text file such as source code, from start_line to end_line, both included. Lines count from 1 in the decoded text, each ending at LF, CR LF or CR.",
+      "description": "Lines of a text file such as source code, from start_line to end_line, both included. Lines count from 1 in the decoded text, each ending at LF, CR LF or CR and at nothing else: not as str.splitlines, the Hub's document.LINE_BREAK or Swift's .newlines count them, which also break at VT, FF, U+001C to U+001E, U+0085, U+2028 and U+2029.",
       "type": "object",
       "required": ["v", "kind", "blob", "start_line", "end_line"],
       "properties": {
@@ -178,10 +178,10 @@
         "kind": { "const": "archive_member" },
         "blob": { "$ref": "#/$defs/blob" },
         "member": {
-          "description": "The member's path in the archive, as the Hub decoded its name, folders separated by /; for a member of an archive inside the archive, the inner archive's path followed by the member's path in it, and so on.",
+          "description": "The member's path in the archive, folders separated by /; for a member of an archive inside the archive, the inner archive's path followed by the member's path in it, and so on, from the outermost. Each path is the member's name as the Hub decoded it, NFC-normalized, with every control character (U+0000 to U+001F, U+007F to U+009F) replaced by U+FFFD. Only a path the Hub's archive gate let through is here: no .. part, not absolute, no drive letter. Two members of one archive never have the same path: names that would become the same are refused as the same name twice is.",
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$" }
         }
       }
     },
