@@ -93,13 +93,15 @@ async def test_a_deck_renders_one_page_a_slide_hidden_ones_too_under_the_childs_
     assert pages(pdf) == 3
 
 
-def test_without_the_hidden_slides_option_soffice_leaves_the_hidden_slide_out(tmp_path, soffice):
-    """The deck's second slide is hidden indeed: the option above is what puts it in."""
+@pytest.mark.parametrize("conversion", [office.PPTX, office.PPT], ids=["pptx", "ppt"])
+def test_without_the_hidden_slides_option_soffice_leaves_the_hidden_slide_out(tmp_path, soffice, conversion):
+    """The deck's second slide is hidden indeed, in the .ppt soffice saves of it too: the option is what puts it in."""
     (tmp_path / "work").mkdir()
-    source = tmp_path / "deck.pptx"
-    source.write_bytes(deck(tmp_path))
+    source = tmp_path / f"deck{conversion.ext}"
+    data = deck(tmp_path)
+    source.write_bytes(data if conversion is office.PPTX else saved_as(tmp_path, soffice, tmp_path / "deck.pptx", ".ppt"))
     out = tmp_path / "work" / "rendition.pdf"
-    without = {**office.PPTX.params(), "export_options": {}}
+    without = {**conversion.params(), "export_options": {}}
 
     office.render(source, without, office.LIMITS, out, (soffice,))
 

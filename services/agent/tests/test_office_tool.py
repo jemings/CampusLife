@@ -205,6 +205,7 @@ async def test_unopkg_lists_the_shared_extensions_in_a_profile_of_its_own_with_n
     ("none", "unopkg list --shared does not list ebandal.libreoffice.H2Orestart"),
     ("other", "unopkg list --shared does not list ebandal.libreoffice.H2Orestart"),
     ("unregistered", "is registered: no"),
+    ("partly", "is registered: unknown"),
     ("no_version", "printed no version of H2Orestart"),
     ("bad_version", "printed a version of H2Orestart this Hub cannot use"),
     ("fail", "unopkg list --shared exited 1: ERROR: unopkg failed"),
@@ -275,3 +276,70 @@ async def test_an_hwp_gets_a_rendition_when_the_probe_found_h2orestart_and_none_
     await hub.settle()
 
     assert len(await hub.artifacts("rendition")) == renditions
+
+
+PARTLY_REGISTERED = """All deployed shared extensions:
+
+Identifier: ebandal.libreoffice.H2Orestart
+  Version: 0.8.1
+  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt
+  is registered: unknown
+  Media-Type: application/vnd.sun.star.package-bundle
+  Description: HWP and HWPX import
+  bundled Packages: {
+    URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt/H2Orestart.jar
+    is registered: no
+    Media-Type: application/vnd.sun.star.uno-component;type=Java
+    Description:
+
+    URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt/registry/H2Orestart_filters.xcu
+    is registered: yes
+    Media-Type: application/vnd.sun.star.configuration-data
+    Description:
+
+  }
+
+"""
+"""A bundle whose items disagree is "unknown" (its Java component unregistered, its filters registered); each item
+prints its own registered line two levels under it, the last one "yes"."""
+
+
+def test_the_fields_of_an_extension_are_its_own_and_not_its_bundled_items():
+    fields = office.listed(PARTLY_REGISTERED.encode(), office.H2ORESTART)
+
+    assert (fields["is registered"], fields["Version"]) == ("unknown", "0.8.1")
+
+
+async def test_a_partly_registered_h2orestart_is_not_ready(tmp_path):
+    probed = await office_tool.probe(tool(tmp_path, "pdf"), printing(tmp_path, PARTLY_REGISTERED))
+
+    assert probed.ready
+    assert not probed.hwp_ready, probed.hwp_said
+    assert "is registered: unknown" in probed.hwp_said
+
+
+async def test_an_h2orestart_registered_itself_is_ready_whatever_its_last_item_says(tmp_path):
+    probed = await office_tool.probe(tool(tmp_path, "pdf"), extensions(tmp_path, "items_disagree"))
+
+    assert probed.hwp_ready, probed.hwp_said
+    assert probed.tool.h2orestart == "0.8.1"
+
+
+async def test_an_unopkg_run_that_breaks_leaves_hwp_without_a_converter_and_the_hub_starting(tmp_path, monkeypatch):
+    """The probe's rule for soffice (PR2) holds for unopkg: whatever goes wrong costs HWP only."""
+    run = office_tool.isolate.run
+    calls = []
+
+    async def second_breaks(argv, **options):
+        calls.append(argv)
+        if len(calls) == 2:
+            raise RuntimeError("unopkg broke")
+        return await run(argv, **options)
+
+    monkeypatch.setattr(office_tool.isolate, "run", second_breaks)
+
+    probed = await office_tool.probe(tool(tmp_path, "pdf"), extensions(tmp_path, "h2orestart"))
+
+    assert probed.ready and not probed.hwp_ready
+    assert "RuntimeError: unopkg broke" in probed.hwp_said
+    pipelines.default_registry(web_snapshots=False, office=probed)

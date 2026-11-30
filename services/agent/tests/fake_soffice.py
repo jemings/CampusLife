@@ -84,45 +84,59 @@ def version(behavior: str) -> int:
     return 0
 
 
-OTHER = """Identifier: org.example.dictionary
-  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/a.tmp_/dictionary.oxt
-  is registered: yes
-  Media-Type: application/vnd.sun.star.package-bundle
-  Description: a dictionary
-  Version: 2.1
-"""
+def bundled(*registered: str) -> str:
+    """The items of a bundle, as unopkg prints them two levels under it, each with its own registered line."""
+    items = "".join(
+        f"""    URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt/item{at}
+    is registered: {state}
+    Media-Type: application/vnd.sun.star.configuration-data
+    Description:
+
+""" for at, state in enumerate(registered))
+    return "  bundled Packages: {\n" + items + "  }\n"
 
 
-def h2orestart(registered="yes", version="  Version: 0.8.1\n"):
-    return f"""Identifier: ebandal.libreoffice.H2Orestart
-  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/H2Orestart.oxt
-  is registered: {registered}
-  Media-Type: application/vnd.sun.star.package-bundle
-  Description: HWP and HWPX import
-{version}"""
+def extension(identifier: str, registered: str, version: str | None = "0.8.1", items: tuple[str, ...] = ("yes", "yes")) -> str:
+    """An extension as unopkg list prints it (printf_package in LibreOffice's unopkg_misc.cxx): its identifier, then
+    one level under it its version, URL, registered state, media type and description, then its bundled items."""
+    version_line = "" if version is None else f"  Version: {version}\n"
+    return (
+        f"Identifier: {identifier}\n{version_line}"
+        f"  URL: vnd.sun.star.expand:$UNO_SHARED_PACKAGES_CACHE/uno_packages/b.tmp_/{identifier}.oxt\n"
+        f"  is registered: {registered}\n"
+        "  Media-Type: application/vnd.sun.star.package-bundle\n"
+        "  Description: an extension\n"
+        + bundled(*items) + "\n"
+    )
 
+
+H2ORESTART = "ebandal.libreoffice.H2Orestart"
+OTHER = extension("org.example.dictionary", "no", "2.1", ("no",))
+"""Listed after H2Orestart, unregistered: its lines are not H2Orestart's."""
 
 LISTINGS = {
-    "h2orestart": [OTHER, h2orestart()],
+    "h2orestart": [extension(H2ORESTART, "yes"), OTHER],
     "none": ["<none>\n"],
     "other": [OTHER],
-    "unregistered": [h2orestart(registered="no")],
-    "no_version": [h2orestart(version="")],
-    "bad_version": [h2orestart(version="  Version: 0.8.1 beta\n")],
+    "unregistered": [extension(H2ORESTART, "no", items=("no", "no"))],
+    "partly": [extension(H2ORESTART, "unknown", items=("no", "yes"))],
+    "items_disagree": [extension(H2ORESTART, "yes", items=("yes", "n/a"))],
+    "no_version": [extension(H2ORESTART, "yes", version=None)],
+    "bad_version": [extension(H2ORESTART, "yes", version="0.8.1 beta")],
 }
 
 
 def extensions(behavior: str) -> int:
     """unopkg list --shared, as the Hub asks it at start which extensions every user of LibreOffice has."""
     if behavior in LISTINGS:
-        print("All deployed shared extensions:\n\n" + "\n".join(LISTINGS[behavior]))
+        print("All deployed shared extensions:\n\n" + "".join(LISTINGS[behavior]))
     elif behavior == "fail":
         print("ERROR: unopkg failed", file=sys.stderr)
         return 1
     elif behavior == "hog":
         held = bytearray(HOG_BYTES)
         held[-1] = 1
-        print("All deployed shared extensions:\n\n" + h2orestart())
+        print("All deployed shared extensions:\n\n" + extension(H2ORESTART, "yes"))
     elif behavior == "hang":
         while True:
             time.sleep(1)
