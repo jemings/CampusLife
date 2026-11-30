@@ -1,13 +1,12 @@
 """Finding the LibreOffice to convert with (#59 decision 2): serve --libreoffice names soffice, the Hub asks it its
 version once at start, and registers the converter only when it answers. A fake tool stands in for soffice."""
 
-import sys
 from pathlib import Path
 
 import pytest
 from extract_harness import hub_with
 from test_capture_commit import blob_store, device
-from test_office_converter import deck, seen, tool
+from test_office_converter import deck, expected_env, seen, tool
 
 from campuslife_hub import office_tool, pipelines
 from campuslife_hub.extract.extractors import ALL
@@ -16,7 +15,8 @@ from campuslife_hub.office_tool import NOT_SET, OfficeTool
 
 __all__ = ["blob_store", "device"]
 
-WINDOWS = sys.platform == "win32"
+LAUNCHER_LOCALE = "LC_CTYPE"
+"""isolate starts a program on POSIX through a Python launcher, whose locale coercion (PEP 538) sets LC_CTYPE."""
 
 
 async def test_a_soffice_that_says_its_version_is_the_tool_the_hub_converts_with(tmp_path):
@@ -27,15 +27,18 @@ async def test_a_soffice_that_says_its_version_is_the_tool_the_hub_converts_with
     assert "LibreOffice 7.6.4.1" in probed.said
 
 
-async def test_the_probe_runs_soffice_in_a_profile_of_its_own_that_goes_after_it(tmp_path):
+async def test_the_probe_runs_soffice_in_a_profile_of_its_own_with_no_env_of_the_hub_and_removes_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMPUSLIFE_SECRET", "hub only")
+
     await office_tool.probe(tool(tmp_path, "pdf"))
 
     run = seen(tmp_path)
-    assert run["argv"][-1] == "--version"
-    [profile] = [argument.partition("=")[2] for argument in run["argv"] if argument.startswith("-env:UserInstallation=")]
-    assert profile.startswith("file:")
-    assert "HOME" in run["env"] or WINDOWS
-    assert not Path(run["cwd"]).exists()
+    work = Path(run["cwd"])
+    assert run["argv"] == [
+        "--headless", "--norestore", "--nolockcheck", f"-env:UserInstallation={(work / 'profile').as_uri()}", "--version",
+    ]
+    assert {name: value for name, value in run["env"].items() if name != LAUNCHER_LOCALE} == expected_env(work)
+    assert not work.exists()
 
 
 @pytest.mark.parametrize(("make", "said"), [
