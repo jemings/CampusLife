@@ -254,9 +254,17 @@ class _CellReading:
     shared_index: str = ""
 
 
-def _range_end(span: str) -> tuple[int, int] | None:
-    found = CELL_REF.fullmatch(span.rpartition(":")[2])
+def _corner(reference: str) -> tuple[int, int] | None:
+    found = CELL_REF.fullmatch(reference)
     return (column_number(found[1]), int(found[2])) if found else None
+
+
+def _range_start(span: str) -> tuple[int, int] | None:
+    return _corner(span.partition(":")[0])
+
+
+def _range_end(span: str) -> tuple[int, int] | None:
+    return _corner(span.rpartition(":")[2])
 
 
 class _Sheet:
@@ -309,6 +317,8 @@ class _Sheet:
             if master is None or not (master.row <= reading.row <= master.last_row and master.column <= reading.column <= master.last_column):
                 return None
             return shifted(master.formula, reading.row - master.row, reading.column - master.column)
+        if reading.formula_kind == "array" and reading.formula_range and _range_start(reading.formula_range) != (reading.column, reading.row):
+            return None
         return text or None
 
 
