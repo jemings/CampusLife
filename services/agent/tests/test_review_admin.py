@@ -872,3 +872,19 @@ async def test_a_suggestion_of_an_action_this_hub_does_not_know_can_only_be_dism
 ])
 def test_a_key_is_text_as_the_contract_types_it_through_its_references(kind, key, text):
     assert review_admin.text_keys(kind)(key) is text
+
+
+async def test_an_all_day_date_is_edited_as_its_json_not_as_a_time(tmp_path):
+    """E13: with all_day the date columns are local_dates, which a datetime-local field cannot hold."""
+    due = {"date": "2027-03-16", "tz": "Asia/Seoul"}
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, {**TASK, "all_day": True, "due_at": due})
+
+        page = await client.get(f"/suggestions/{suggestion['id']}")
+        await suggestion_sent(client, suggestion)
+        [item] = await items(admin)
+
+    assert '<input name="edit.due_at" value="{&quot;date&quot;: &quot;2027-03-16&quot;, &quot;tz&quot;: &quot;Asia/Seoul&quot;}">' in page.text
+    assert item["due_at"] == due
