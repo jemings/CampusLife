@@ -4,7 +4,7 @@ lines (line_range, D33)."""
 import pytest
 
 from campuslife_hub.extract import code
-from campuslife_hub.extract.limits import Limits
+from campuslife_hub.extract.lines import lines
 
 PYTHON = {"syntax": "python"}
 LINES = {"syntax": "lines"}
@@ -91,12 +91,13 @@ def test_python_that_does_not_parse_reads_as_lines_with_a_syntax_error_warning(t
     assert (result.warnings, result.partial) == (["syntax_error"], False)
 
 
-def test_python_longer_than_it_parses_reads_as_lines_without_a_warning(tmp_path):
-    source = "def f():\n    pass\n\nx = 1\n"
+@pytest.mark.parametrize(("bound", "found"), [(0, [(1, 3)]), (1, [(1, 1), (2, 3)])], ids=["past the bound", "at the bound"])
+def test_python_longer_than_it_parses_reads_as_lines_without_a_warning(tmp_path, bound, found):
+    source = "x = 1\ndef f():\n    pass\n"
 
-    result = extracted(tmp_path, source, limits=code.CodeLimits(max_parse_chars=len(source) - 1))
+    result = extracted(tmp_path, source, limits=code.CodeLimits(max_parse_chars=len(source) - 1 + bound))
 
-    assert spans(result) == [("code", "def f():\n    pass", 1, 2), ("code", "x = 1", 4, 4)]
+    assert [(start, end) for _, _, start, end in spans(result)] == found
     assert result.warnings == []
 
 
@@ -134,3 +135,19 @@ def test_a_file_past_the_text_bound_is_read_that_far_as_lines(tmp_path):
 def test_cp949_source_decodes_and_an_empty_file_has_no_blocks(tmp_path):
     assert spans(extracted(tmp_path, "# 주석\nx = 1\n".encode("cp949"))) == [("code", "# 주석\nx = 1", 1, 2)]
     assert spans(extracted(tmp_path, b"")) == []
+
+
+def test_a_file_cut_at_its_byte_budget_is_partial_even_when_its_text_fits(tmp_path):
+    """Four bytes a character: the budget's bytes decode to exactly max_text_chars characters."""
+    result = extracted(tmp_path, "\N{GRINNING FACE}" * 3, LINES, limits=code.CodeLimits(max_text_chars=2))
+
+    assert spans(result) == [("code", "\N{GRINNING FACE}" * 2, 1, 1)]
+    assert (result.warnings, result.partial) == (["limit_reached"], True)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [("", []), ("a", ["a"]), ("a\n", ["a"]), ("a\n\n", ["a", ""]), ("a\r\nb\rc\nd", ["a", "b", "c", "d"]), ("\r\n\r", ["", ""])],
+)
+def test_a_line_end_at_the_end_starts_no_further_line(text, found):
+    assert lines(text) == found
