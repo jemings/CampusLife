@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from . import delimited, docx, formats, html, hwp, hwpx, office, pdf, pptx, text, xlsx
+from . import code, delimited, docx, formats, html, hwp, hwpx, notebook, office, pdf, pptx, subtitles, text, xlsx
 from .formats import Reader
 from .limits import DEFAULT_LIMITS, RENDITION_LIMITS, Limits
 from .protocol import ENTRY_PREFIX
@@ -84,7 +84,24 @@ HTML = Extractor("html", html.VERSION, "campuslife_hub.extract.html:extract", {f
 HWPX = Extractor("hwpx", hwpx.VERSION, "campuslife_hub.extract.hwpx:extract", {formats.HWPX: {}}, limits=hwpx.LIMITS)
 HWP = Extractor("hwp", hwp.VERSION, "campuslife_hub.extract.hwp:extract", {formats.HWP: {}}, limits=hwp.LIMITS)
 
-ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML, HWPX, HWP)
+CODE = Extractor(
+    "code", code.VERSION, "campuslife_hub.extract.code:extract",
+    {
+        "text/x-python": {"syntax": "python"},
+        **{media_type: {"syntax": "lines"} for media_type in (
+            "text/x-c", "text/x-c++", "text/x-java", "text/javascript", "text/x-typescript", "application/json", "application/xml", "application/yaml",
+        )},
+    },
+    limits=code.LIMITS,
+)
+NOTEBOOK = Extractor("notebook", notebook.VERSION, "campuslife_hub.extract.notebook:extract", {"application/x-ipynb+json": {}}, limits=notebook.LIMITS)
+SUBTITLES = Extractor(
+    "subtitles", subtitles.VERSION, "campuslife_hub.extract.subtitles:extract",
+    {"application/x-subrip": {"format": "srt"}, "text/vtt": {"format": "vtt"}, "application/x-sami": {"format": "sami"}},
+    limits=subtitles.LIMITS,
+)
+
+ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML, HWPX, HWP, CODE, NOTEBOOK, SUBTITLES)
 
 LIBREOFFICE_ID = "libreoffice"
 LIBREOFFICE_ENTRY = "campuslife_hub.extract.office:render"
