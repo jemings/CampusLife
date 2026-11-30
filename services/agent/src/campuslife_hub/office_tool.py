@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import isolate
-from .extract import office
+from .extract import extractors, office
 from .job_runner import ToolStatus
 
 NAME = "libreoffice"
@@ -61,19 +61,33 @@ def _not_used(tool: tuple[str, ...], why: str) -> Probed:
     return Probed(None, f"LibreOffice at {_named(tool)} is not used, so Office files get no PDF rendition: {why}")
 
 
-async def probe(tool: tuple[str, ...] | None) -> Probed:
-    """Ask the soffice tool starts its version; NOT_SET for no tool."""
-    if tool is None:
-        return NOT_SET
+class CannotStart(Exception):
+    """The tool is not there, not executable or not a program."""
+
+
+async def _ask_version(tool: tuple[str, ...]) -> isolate.RunResult:
     with tempfile.TemporaryDirectory(prefix="campuslife-soffice-", ignore_cleanup_errors=True) as scratch:
         work = Path(scratch).absolute()
         try:
-            ran = await isolate.run(
+            return await isolate.run(
                 office.version_command(tool, work / "profile"), stdin=None, timeout_s=PROBE_TIMEOUT_S,
                 mem_bytes=office.LIMITS.mem_bytes, stdout_max_bytes=PROBE_STDOUT_MAX_BYTES, cwd=work, env=office.tool_env(work),
             )
         except OSError as error:
-            return _not_used(tool, f"it cannot be started: {error}")
+            raise CannotStart(str(error)) from error
+
+
+async def probe(tool: tuple[str, ...] | None) -> Probed:
+    """Ask the soffice tool starts its version; NOT_SET for no tool. The converter is optional, so whatever goes wrong
+    here leaves the Hub without it, saying why, and never stops the Hub from starting."""
+    if tool is None:
+        return NOT_SET
+    try:
+        ran = await _ask_version(tool)
+    except CannotStart as error:
+        return _not_used(tool, f"it cannot be started: {error}")
+    except Exception as error:
+        return _not_used(tool, f"--version could not be run: {type(error).__name__}: {error}")
     if ran.timed_out:
         return _not_used(tool, f"--version did not answer within {PROBE_TIMEOUT_S}s")
     if ran.exit_code != 0:
@@ -82,4 +96,8 @@ async def probe(tool: tuple[str, ...] | None) -> Probed:
     version = office.version_of(ran.stdout)
     if version is None:
         return _not_used(tool, "--version printed no LibreOffice version")
+    try:
+        extractors.libreoffice(tool, version)
+    except ValueError as error:
+        return _not_used(tool, f"--version printed a version this Hub cannot use: {error}")
     return Probed(OfficeTool(tool, version), f"LibreOffice {version} at {_named(tool)}: renders DOCX, PPTX and XLSX as PDF")
