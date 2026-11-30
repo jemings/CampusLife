@@ -1,0 +1,48 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "media",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "0f63f04dcfa9a9297b22b12393080fa8bd5e97a4a3ec768d4982fafa28a16423",
+      "block_type": "media_info",
+      "payload": {
+        "duration_ms": 5025000,
+        "tracks": [
+          {
+            "type": "video",
+            "codec": "avc1",
+            "duration_ms": 5025000,
+            "width": 1280,
+            "height": 720
+          },
+          {
+            "type": "audio",
+            "codec": "mp4a",
+            "duration_ms": 5024980,
+            "language": "kor",
+            "sample_rate": 48000,
+            "channels": 2
+          },
+          {
+            "type": "subtitle",
+            "codec": "tx3g",
+            "duration_ms": 5025000,
+            "language": "kor"
+          }
+        ]
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    }
+  ]
+}

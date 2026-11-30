@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "block_type": "media_info",
+      "payload": {
+        "duration_ms": 1000,
+        "tracks": {
+          "type": "audio"
+        }
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    }
+  ]
+}

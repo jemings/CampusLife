@@ -296,6 +296,8 @@ REQUIRED = {
     "artifact/body#": {"v", "blocks"},
     "artifact/body#/$defs/block": {"id", "block_type", "refs"},
     "artifact/body#/$defs/heading_payload": {"level"},
+    "artifact/body#/$defs/media_info_payload": {"duration_ms", "tracks"},
+    "artifact/body#/$defs/media_info_track": {"type"},
     "artifact/extraction#": {"v", "blob", "extractor", "blocks"},
     "artifact/extraction#/properties/extractor": {"id", "version", "params"},
     "artifact/extraction#/$defs/warning": {"code"},
@@ -402,4 +404,5 @@ LENGTHS = {
     "locator/locator#/$defs/sheet_range/properties/sheet": {("minLength", 1), ("maxLength", 31)},
     "locator/locator#/$defs/archive_member/properties/member": {("minItems", 1)},
     "locator/locator#/$defs/archive_member/properties/member/items": NON_EMPTY,
+    "artifact/body#/$defs/media_info_track/properties/codec": NON_EMPTY,
 }
