@@ -44,7 +44,12 @@ pages of 40 lines of Korean text, an image on every fifth, a 1.9 MiB file, in 0.
 46 MiB of address space; 5,000 such pages in 1.85 s [1.83-1.90], 108 MiB and 122 MiB, most of it the 21 MiB it
 prints; a page tree of 1,000,000 blank pages stopped at max_blocks in 0.28 s [0.28-0.31], 38 MiB and 51 MiB. The
 smallest RLIMIT_AS under which the child read the 500 pages was 47 MiB (8 MiB steps, 1 run), so POSIX mem_bytes holds
-PDFium with room. At about 0.4 ms a page, max_blocks pages take some 8 s, inside timeout_s. Real files: #60."""
+PDFium with room. At about 0.4 ms a page, max_blocks pages take some 8 s, inside timeout_s. A page with no text but
+many objects (text drawn as outlines, a dense chart) costs more, since telling it has no text layer visits every
+object, about 1.35 us each: 10 pages of 100,000 paths took 1.74 s [1.73-1.78] (in process, 5 runs), 0.39 s of it
+loading the pages, so text-less pages of some 90 million objects together reach timeout_s and end unsafe_input.
+Walking the objects through pypdfium2.raw was about 3 times faster (1 run) but as linear, so the helper stays. Real
+files: #60."""
 NO_TEXT_LAYER = "no_text_layer"
 """A page without a text object, left to OCR (#8)."""
 REFUSALS = {
