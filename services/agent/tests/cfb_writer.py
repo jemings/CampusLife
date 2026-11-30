@@ -113,9 +113,9 @@ def write(
 ) -> Path:
     """Write the compound file of tree, {name: stream bytes | {child tree}} under the root, to path.
 
-    links: by a stream's path ("BodyText/Section0"), the FAT entry of its nth sector, as the sector that many after
-    the stream's first (0 loops back to it, a large one points past the file). sizes: by a stream's path, the size
-    its directory entry declares in place of its own."""
+    links: by a stream's path ("BodyText/Section0"; "" the root entry's, the mini stream), the FAT entry of its nth
+    sector, as the sector that many after the stream's first (0 loops back to it, a large one points past the file).
+    sizes: by a stream's path ("" the root entry's), the size its directory entry declares in place of its own."""
     root = _Entry("Root Entry", ROOT)
     entries = [root]
     _flatten(tree, entries, root)
@@ -153,6 +153,8 @@ def write(
     first_minifat = _chain(fat, _sectors(len(minifat_bytes))) if minifat else ENDOFCHAIN
     body += minifat_bytes
     root.start = _chain(fat, _sectors(len(root.data))) if root.data else ENDOFCHAIN
+    for nth, after in (links or {}).get("", {}).items():
+        fat[root.start + nth] = root.start + after
     body += root.data.ljust(_sectors(len(root.data)) * SECTOR, b"\0")
     fat_bytes = struct.pack(f"<{len(fat)}I", *fat).ljust(fat_sectors * SECTOR, b"\xff")
     free = directory_sectors * SECTOR // 128 - len(entries)

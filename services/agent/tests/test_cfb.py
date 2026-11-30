@@ -108,3 +108,15 @@ def test_the_entries_are_every_streams_and_storages_path(tmp_path):
 
     with open_cfb(path) as compound:
         assert sorted(compound.entries()) == [("BodyText",), ("BodyText", "Section0"), ("BodyText", "Section1"), ("FileHeader",)]
+
+
+def test_a_root_entry_declaring_more_bytes_than_the_file_holds_is_corrupt_before_the_mini_stream_is_read(tmp_path):
+    """olefile reads the whole mini stream, the root entry's, before a small stream in it: under a large size and a
+    looping chain that would be the looped sector again up to that size (the review's case: 3 KiB, 0x7FFFFFC0)."""
+    path = cfb_writer.write(tmp_path / "a.hwp", {"FileHeader": b"h" * 300}, mini=True, sizes={"": 64 << 20}, links={"": {0: 0}})
+
+    with pytest.raises(Refused, match="root entry") as refused, open_cfb(path) as compound:
+        compound.read(["FileHeader"], max_bytes=4096)
+
+    assert refused.value.status is Status.CORRUPT
+    assert path.stat().st_size < 4096
