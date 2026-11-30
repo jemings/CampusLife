@@ -5,11 +5,13 @@ so, and a table a table block (document.Outline makes their doc_path and cuts th
 its own w:outlineLvl, else its style's, else that of the built-in heading style it is ("heading 1" to "heading 9"),
 else that of the style it is based on; level 9 is body text. Nothing else makes a heading: no font size or numbering
 is taken for one (D13). The text of a paragraph is its runs' w:t, a tab or a line break where the run has one; deleted
-and moved-away text and field codes are left out. Hyperlinks, content controls and insertions are read through. A
-text box is read from the first branch of its markup (ooxml), its paragraphs after the paragraph it is anchored in.
-In a table, a cell's paragraphs join by a line feed, so by a space in the table's text; a merged cell is written at
-its top-left cell, and a table inside a cell is flattened into the cell. Images, charts, diagrams and embedded objects
-are left out with objects_skipped. Headers, footers, footnotes and comments are other parts and not read.
+and moved-away text and field codes are left out. Hyperlinks, content controls and insertions are read through. Of a
+tracked formatting change only the properties as they stand are read: the old ones it keeps (w:pPrChange, w:tcPrChange
+and their kin) set no style, level, merge or span. A text box is read from the first branch of its markup (ooxml), its
+paragraphs after the paragraph it is anchored in. In a table, a cell's paragraphs join by a line feed, so by a space
+in the table's text; a merged cell is written at its top-left cell, and a table inside a cell is flattened into the
+cell. Images, charts, diagrams, embedded objects and equations (OMML, whatever text they hold) are left out with
+objects_skipped. Headers, footers, footnotes and comments are other parts and not read.
 """
 
 from __future__ import annotations
