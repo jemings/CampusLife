@@ -15,6 +15,7 @@ from urllib.request import url2pathname
 
 PROFILE = "-env:UserInstallation="
 XCU = Path("user", "registrymodifications.xcu")
+VERSION_LINE = "LibreOffice 7.6.4.1 60(Build:1)"
 STDOUT_NOISE = 400
 """soffice prints a line per file to stdout, with both paths; the fake prints more than a failure keeps, after its
 stderr."""
@@ -46,12 +47,31 @@ def main() -> int:
         "xcu": xcu.read_text(encoding="utf-8") if xcu and xcu.is_file() else None,
         "input": source.read_bytes().hex() if source.is_file() else None,
     }), encoding="utf-8")
+    if "--version" in arguments:
+        return version(behavior)
     pdf = Path(after(arguments, "--outdir")) / (source.stem + ".pdf")
     print(f"fake soffice: {behavior}", file=sys.stderr, flush=True)
     try:
         return act(behavior, source, pdf)
     finally:
         print(f"convert {source} -> {pdf} using filter : (fake)\n" + "." * STDOUT_NOISE, flush=True)
+
+
+def version(behavior: str) -> int:
+    """soffice --version, as the Hub probes it at start."""
+    if behavior == "pdf":
+        print(VERSION_LINE)
+    elif behavior == "fail":
+        print("soffice.bin: fatal error", file=sys.stderr)
+        return 3
+    elif behavior == "no_version":
+        print("Usage: soffice [argument...]")
+    elif behavior == "hang":
+        while True:
+            time.sleep(1)
+    else:
+        raise ValueError(f"no behavior {behavior!r} for --version")
+    return 0
 
 
 def act(behavior: str, source: Path, pdf: Path) -> int:
