@@ -274,8 +274,7 @@ def _after_id3(source: BinaryIO) -> int | None:
     """Where the audio after an ID3v2 tag starts: its 10-byte header, the size it states (a synchsafe integer, 7 bits
     a byte) and a footer when its flags say so; None without a tag."""
     header = source.read(ID3_HEADER)
-    source.seek(0)
-    if len(header) < ID3_HEADER or not header.startswith(b"ID3") or any(byte & 0x80 for byte in header[6:10]):
+    if len(header) < ID3_HEADER or not header.startswith(b"ID3"):
         return None
     size = sum(byte << shift for byte, shift in zip(header[6:10], (21, 14, 7, 0), strict=True))
     return ID3_HEADER + size + (ID3_HEADER if header[5] & ID3_FOOTER else 0)
@@ -290,7 +289,6 @@ def _mpeg(source: BinaryIO, max_bytes: int) -> dict:
         if _adts_header(source.read(ADTS_HEADER)) is not None:
             source.seek(start)
             return _adts(source)
-        source.seek(0)
     return _tagged(source, max_bytes)
 
 

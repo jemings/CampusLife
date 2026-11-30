@@ -50,9 +50,10 @@ INFLATED = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 """The methods a member is read with. zipfile inflates bzip2 in one call with no bound on its output, past
 zip_max_ratio, and the lecture files an archive holds are stored or deflated."""
 SPILL_CHUNK = 1 << 20
-UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError, OSError, RuntimeError, zlib.error)
-"""What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a header it does
-not know (NotImplementedError for a version past its own), or a read past the end (OSError, EOFError)."""
+UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, OSError, RuntimeError, zlib.error)
+"""What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a version or flag
+it does not know (NotImplementedError, a RuntimeError), or a seek before the file's start or a read past its end
+(OSError, EOFError)."""
 
 
 @dataclass(frozen=True)
