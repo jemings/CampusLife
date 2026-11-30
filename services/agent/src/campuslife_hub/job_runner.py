@@ -62,6 +62,7 @@ class JobRegistry:
         self._handlers: dict[str, tuple[Pipeline, Handler]] = {}
         self._planners: dict[str, Planner] = {}
         self._statuses: dict[str, FileStatusOf] = {}
+        self._capture_statuses: dict[str, FileStatusOf] = {}
         self._catch_ups: dict[str, CatchUp] = {}
         self.handle(INGEST, INGEST_PIPELINE, run_ingest)
 
@@ -91,9 +92,13 @@ class JobRegistry:
         self._entry(job_type)
         return self._timeouts[job_type]
 
-    def plan(self, name: str, planner: Planner, *, status: FileStatusOf | None = None, catch_up: CatchUp | None = None) -> None:
-        """status, when given, tells the local UI where each Attachment the planner plans for stands; catch_up, when
-        given, runs when the runner starts."""
+    def plan(
+        self, name: str, planner: Planner, *, status: FileStatusOf | None = None, catch_up: CatchUp | None = None,
+        capture_status: FileStatusOf | None = None,
+    ) -> None:
+        """status, when given, tells the local UI where each Attachment the planner plans for stands, and
+        capture_status where a Capture's own processing stands (its link's fetch); catch_up, when given, runs when the
+        runner starts."""
         if name in self._planners:
             raise ValueError(f"a planner named {name} is already registered")
         self._planners[name] = planner
@@ -101,6 +106,8 @@ class JobRegistry:
             self._statuses[name] = status
         if catch_up is not None:
             self._catch_ups[name] = catch_up
+        if capture_status is not None:
+            self._capture_statuses[name] = capture_status
 
     @property
     def planners(self) -> tuple[tuple[str, Planner], ...]:
@@ -111,6 +118,11 @@ class JobRegistry:
     def statuses(self) -> tuple[tuple[str, FileStatusOf], ...]:
         """The planners that report a FileStatus, in the order they were registered."""
         return tuple(self._statuses.items())
+
+    @property
+    def capture_statuses(self) -> tuple[tuple[str, FileStatusOf], ...]:
+        """The planners that report a FileStatus of a Capture by its id, in the order they were registered."""
+        return tuple(self._capture_statuses.items())
 
     @property
     def catch_ups(self) -> tuple[tuple[str, CatchUp], ...]:
