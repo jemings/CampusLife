@@ -187,10 +187,19 @@ def test_a_cue_past_the_text_bound_is_not_gathered_and_reading_stops_partial(tmp
     assert (result.warnings, result.partial) == (["limit_reached"], True)
 
 
+def test_the_cue_bound_is_each_cues_own(tmp_path):
+    data = "".join(f"{n}\n00:00:0{n},000 --> 00:00:0{n},500\n큐 {n}\n\n" for n in range(1, 6))
+
+    result = extracted(tmp_path, data, SRT, limits=Limits(max_text_chars=100))
+
+    assert [text for text, _, _ in cues(result)] == ["큐 1", "큐 2", "큐 3", "큐 4", "큐 5"]
+    assert (result.warnings, result.partial) == ([], False)
+
+
 @pytest.mark.parametrize(
     ("line", "shown"),
     [
-        ("Q&notes R&paradise", "Q&notes R&paradise"),
+        ("Q&notes R&paradise &amp 끝", "Q&notes R&paradise &amp 끝"),
         ("&notes; &amp; &lt;b&gt; &nbsp;끝", "&notes; & <b> \N{NO-BREAK SPACE}끝"),
         ("&#44032;&#xAC00;&#XAC00; &#0; &#xD800;", "가가가 \N{REPLACEMENT CHARACTER} \N{REPLACEMENT CHARACTER}"),
         ("&#" + "1" * 5000 + ";", "&#" + "1" * 5000 + ";"),
