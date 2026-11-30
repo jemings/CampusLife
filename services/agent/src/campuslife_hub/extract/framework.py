@@ -366,6 +366,6 @@ class Files:
                     raise bodies.Rejected(f"the converter's {RENDITION} is not a PDF")
             return out, lambda tx, content: artifacts.record(tx, job, "rendition", content)
 
-        request = {"op": "render", "entry": converter.entry, "params": reading(job.params), "out": str(out)}
+        request = {"op": "render", "entry": converter.entry, "params": reading(job.params), "out": str(out), "tool": list(converter.tool)}
         return await self._read(job, context, request, made, converter.limits)
 

@@ -50,7 +50,7 @@ def respond(request: dict) -> dict:
         if op is Op.IDENTIFY:
             return {"status": Status.OK, "media_type": sniff.identify(path, limits)}
         if op is Op.RENDER:
-            _entry(request["entry"])(path, request["params"], limits, Path(request["out"]))
+            _entry(request["entry"])(path, request["params"], limits, Path(request["out"]), tuple(request["tool"]))
             return {"status": Status.OK}
         extracted: Extracted = _entry(request["entry"])(path, request["params"], limits)
     except Refused as refused:

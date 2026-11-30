@@ -118,33 +118,33 @@ def zip_walk(path: Path, params: Mapping, limits: Limits) -> Extracted:
     return Extracted([{"block_type": "paragraph", "text": name, "refs": [{"kind": "document"}]} for name in names])
 
 
-def pdf(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def pdf(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter (kind render) writing a small PDF made of the params it was handed and the input's bytes, as
     LibreOffice (O4) would one of a deck."""
     out.write_bytes(b"%PDF-1.7\n%" + json.dumps(dict(params), sort_keys=True).encode() + b"\n" + path.read_bytes() + b"\n%%EOF\n")
 
 
-def pdf_of_limits(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def pdf_of_limits(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter writing a small PDF that holds the table its child was handed."""
     out.write_bytes(b"%PDF-1.7\n%" + repr(limits).encode() + b"\n%%EOF\n")
 
 
-def not_pdf(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def not_pdf(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     out.write_bytes(b"<html>not a PDF</html>")
 
 
-def no_pdf(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def no_pdf(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter that says it converted and wrote nothing."""
 
 
-def pdf_link(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def pdf_link(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter that leaves a link to a PDF where the PDF should be."""
     elsewhere = out.with_name("elsewhere.pdf")
-    pdf(path, params, limits, elsewhere)
+    pdf(path, params, limits, elsewhere, tool)
     out.symlink_to(elsewhere)
 
 
-def refuse_render(path: Path, params: Mapping, limits: Limits, out: Path) -> None:
+def refuse_render(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     raise Refused(Status(params["status"]), "the fake converter refused")
 
 

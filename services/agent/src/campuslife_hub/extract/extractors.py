@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from . import delimited, docx, formats, html, pdf, pptx, text, xlsx
+from . import delimited, docx, formats, html, office, pdf, pptx, text, xlsx
 from .formats import Reader
 from .limits import DEFAULT_LIMITS, RENDITION_LIMITS, Limits
 from .protocol import ENTRY_PREFIX
@@ -29,7 +29,7 @@ class Extractor:
     version: str
     entry: str
     """module:function in campuslife_hub.extract. An extract function takes (path, params, limits) and returns
-    Extracted; a render function takes (path, params, limits, out) and writes a PDF to out."""
+    Extracted; a render function takes (path, params, limits, out, tool) and writes a PDF to out."""
     accepts: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     """The params it takes for each media type it reads, as refine returns them."""
     kind: str = "extract"
@@ -37,6 +37,9 @@ class Extractor:
     limits: Limits | None = None
     """The bounds its jobs run under; DEFAULT_LIMITS for an extractor and RENDITION_LIMITS for a converter when None.
     Their hash is part of its pipeline version and their timeout_s sets its jobs' timeout."""
+    tool: tuple[str, ...] = ()
+    """A converter's program, as the argv prefix that starts it, handed to its render function in the child (#59
+    decision 13): where the program is installed is the Hub's setting, not part of the pipeline version."""
 
     def __post_init__(self) -> None:
         if not ID.fullmatch(self.id) or len(self.id) > 64:
@@ -49,6 +52,11 @@ class Extractor:
         if self.kind not in KINDS:
             raise ValueError(f"an extractor's kind is one of {', '.join(KINDS)}, not {self.kind!r}")
         object.__setattr__(self, "accepts", MappingProxyType({media: MappingProxyType(dict(params)) for media, params in self.accepts.items()}))
+        if self.tool and self.kind != "render":
+            raise ValueError(f"only a converter runs a tool, not {self.job_type}")
+        if not all(isinstance(part, str) and part for part in self.tool):
+            raise ValueError(f"a tool is an argv prefix of strings, not {self.tool!r}")
+        object.__setattr__(self, "tool", tuple(self.tool))
         if self.limits is None:
             object.__setattr__(self, "limits", RENDITION_LIMITS if self.kind == "render" else DEFAULT_LIMITS)
 
@@ -76,3 +84,15 @@ PDF = Extractor("pdf", pdf.VERSION, "campuslife_hub.extract.pdf:extract", {forma
 HTML = Extractor("html", html.VERSION, "campuslife_hub.extract.html:extract", {formats.HTML: {}, formats.XHTML: {}}, limits=html.LIMITS)
 
 ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML)
+
+LIBREOFFICE_ID = "libreoffice"
+LIBREOFFICE_ENTRY = "campuslife_hub.extract.office:render"
+
+
+def libreoffice(tool: tuple[str, ...], tool_version: str, limits: Limits = office.LIMITS) -> Extractor:
+    """The LibreOffice converter of DOCX, PPTX and XLSX, run by tool, the soffice of tool_version: that version is
+    part of its pipeline version (#59 decision 10), so another LibreOffice renders the files again on a reprocess."""
+    if not tool:
+        raise ValueError("the LibreOffice converter needs the argv prefix of soffice")
+    accepts = {formats.DOCX: office.DOCX.params(), formats.PPTX: office.PPTX.params(), formats.XLSX: office.XLSX.params()}
+    return Extractor(LIBREOFFICE_ID, f"{office.VERSION}_{tool_version}", LIBREOFFICE_ENTRY, accepts, "render", limits, tool)
