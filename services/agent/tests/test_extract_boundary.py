@@ -21,10 +21,10 @@ CHILD_ROOTS = (
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "shutil", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "olefile", "pypdfium2",
+    "ast", "wave", "olefile", "pypdfium2", "tinytag",
 })
-"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile and pypdfium2
-are the libraries outside the standard one."""
+"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
+and tinytag are the libraries outside the standard one."""
 GATES = {
     "zipfile": "extract/safe_zip.py",
     "xml": "extract/safe_xml.py",
@@ -107,6 +107,23 @@ def test_the_check_sees_a_forbidden_import(monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "imports", lambda name: {"sqlite3"} if name == "campuslife_hub.extract.child" else set())
 
     assert outside_the_rules(child_closure()[1]) == {"sqlite3": {"campuslife_hub.extract.child"}}
+
+
+def test_the_child_may_parse_code_and_read_media_headers(monkeypatch):
+    """#13: ast splits Python code, struct and wave read container headers, tinytag reads audio tags."""
+    readers = {"ast", "struct", "wave", "tinytag"}
+    monkeypatch.setattr(sys.modules[__name__], "imports", lambda name: readers if name == "campuslife_hub.extract.child" else set())
+
+    assert outside_the_rules(child_closure()[1]) == {}
+
+
+@pytest.mark.parametrize("module", ["ast", "struct", "wave"])
+def test_a_standard_module_the_child_may_parse_with_loads_with_the_blocked_modules_blocked(module):
+    program = f"import sys\nfor name in {child.BLOCKED!r}:\n    sys.modules[name] = None\nimport {module}\n"
+
+    ran = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=60)
+
+    assert ran.returncode == 0, ran.stderr
 
 
 def test_the_check_lets_the_child_start_a_program_from_the_office_gate_only():

@@ -49,6 +49,18 @@ READERS = (TEXT_READER, CSV_READER)
         (formats.DOCX, "report.zip", None, formats.DOCX, [], True),
         (formats.UNKNOWN, "photo.heic", None, formats.UNKNOWN, [], True),
         (formats.UNKNOWN, "data.bin", None, formats.UNKNOWN, [], False),
+        ("application/mp4", "강의.m4a", None, "audio/mp4", [], False),
+        ("application/mp4", "강의.mp4", None, "video/mp4", [], False),
+        ("application/mp4", "clip.mov", None, "video/quicktime", [], False),
+        ("application/mp4", "강의.m4a", "audio/mp4", "audio/mp4", [], False),
+        ("application/mp4", "녹음", "audio/mp4", "audio/mp4", [], False),
+        ("application/mp4", None, None, "application/mp4", [], False),
+        ("application/mp4", "강의.mp3", None, "application/mp4", [], True),
+        ("audio/aac", "강의.aac", None, "audio/aac", [], False),
+        ("audio/aac", "강의.mp3", None, "audio/aac", [], True),
+        ("text/plain", "1주차.smi", None, "application/x-sami", [], False),
+        ("text/plain", "1주차.srt", None, "application/x-subrip", [], False),
+        ("text/plain", "1주차.ipynb", None, "application/x-ipynb+json", [], False),
     ],
 )
 def test_refine_narrows_the_bytes_family_by_the_declared_mime_then_the_name_and_the_bytes_win(family, filename, declared, detected, jobs, mismatch):
@@ -75,7 +87,7 @@ def test_the_extension_is_the_last_suffix_of_the_last_path_part(filename, suffix
 
 def test_the_table_lists_every_format_of_file_ingestion_section_3_and_each_extension_once():
     listed = [suffix for each in formats.FORMATS for suffix in each.extensions]
-    section_3 = ".pdf .pptx .ppt .docx .doc .hwpx .hwp .xlsx .csv .tsv .jpg .png .heic .webp .m4a .mp3 .wav .mp4 .mov .srt .vtt .txt .md .html .zip .py .c .cpp .java .js .ts .json .xml .yaml .ipynb"
+    section_3 = ".smi .aac .pdf .pptx .ppt .docx .doc .hwpx .hwp .xlsx .csv .tsv .jpg .png .heic .webp .m4a .mp3 .wav .mp4 .mov .srt .vtt .txt .md .html .zip .py .c .cpp .java .js .ts .json .xml .yaml .ipynb"
 
     assert set(section_3.split()) <= set(listed)
     assert len(listed) == len(set(listed))
@@ -123,10 +135,14 @@ def write(path, data):
         (lambda path: write(path, b"RIFF\0\0\0\0WEBPVP8 "), formats.WEBP),
         (lambda path: write(path, b"RIFF\0\0\0\0WAVEfmt "), formats.WAV),
         (lambda path: write(path, b"\0\0\0\x18ftypheic" + bytes(8)), formats.HEIC),
-        (lambda path: write(path, b"\0\0\0\x18ftypM4A " + bytes(8)), formats.M4A),
-        (lambda path: write(path, b"\0\0\0\x18ftypqt  " + bytes(8)), formats.MOV),
-        (lambda path: write(path, b"\0\0\0\x18ftypisom" + bytes(8)), formats.MP4),
+        (lambda path: write(path, b"\0\0\0\x18ftypM4A " + bytes(8)), "application/mp4"),
+        (lambda path: write(path, b"\0\0\0\x18ftypqt  " + bytes(8)), "application/mp4"),
+        (lambda path: write(path, b"\0\0\0\x18ftypisom" + bytes(8)), "application/mp4"),
+        (lambda path: write(path, b"\0\0\0\x18ftypmp42" + bytes(8)), "application/mp4"),
         (lambda path: write(path, b"ID3\x04" + bytes(16)), formats.MP3),
+        (lambda path: write(path, b"\xff\xfb\x90\x64" + bytes(16)), formats.MP3),
+        (lambda path: write(path, b"\xff\xf1\x50\x80" + bytes(16)), "audio/aac"),
+        (lambda path: write(path, b"\xff\xf9\x50\x80" + bytes(16)), "audio/aac"),
         (lambda path: write(path, b"\x00\x01binary\x00"), formats.UNKNOWN),
         (lambda path: write(path, "본문 without a BOM".encode("utf-16-le")), formats.UNKNOWN),
         (lambda path: write(path, b"\xc3\x28 not utf-8 nor cp949 \x80\xff"), formats.UNKNOWN),

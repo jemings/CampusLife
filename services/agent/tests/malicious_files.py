@@ -140,6 +140,21 @@ def nul_in_name(path: Path) -> Path:
     return path
 
 
+def named(path: Path, names: list[str | bytes]) -> Path:
+    """An archive of one small member per name: a str as zipfile writes it (UTF-8 flagged when not ASCII), bytes as
+    they are, with no UTF-8 flag, as a Korean Windows archiver writes CP949."""
+    placeholders = [f"{index:04d}".encode().ljust(len(name), b"~") if isinstance(name, bytes) else None for index, name in enumerate(names)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _zip(path, [(placeholder.decode() if placeholder else name, b"x") for placeholder, name in zip(placeholders, names)])
+    data = path.read_bytes()
+    for placeholder, name in zip(placeholders, names):
+        if placeholder:
+            data = data.replace(placeholder, name)
+    path.write_bytes(data)
+    return path
+
+
 def encrypted_ooxml(path: Path) -> Path:
     """The shape of a password-protected .docx ([MS-OFFCRYPTO]): a compound file whose root holds EncryptionInfo,
     EncryptedPackage and the \\x06DataSpaces storage."""
