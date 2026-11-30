@@ -7,7 +7,8 @@ with EXIT_MEMORY and the input is taken for one that needs more memory than the 
 FAT as it finds it: it follows a chain that loops until the stream's declared size and stops at a sector out of range
 with what it has read. So a stream is read whole only when its declared size keeps within the caller's bound
 (unsafe_input past it) and within the file (corrupt past it: no stream holds more than the file, and a loop costs no
-more than that), and one that comes back shorter than it declares is corrupt. What a looping chain repeats is the
+more than that), as must the root entry's, the mini stream olefile reads whole for a small stream; one that comes back
+shorter than it declares is corrupt. What a looping chain repeats is the
 format reader's to judge. Only this module imports olefile (tests/test_extract_boundary.py).
 """
 
@@ -55,6 +56,8 @@ class Compound:
                 raise Refused(Status.UNSAFE_INPUT, f"stream {name} declares {size} bytes, more than {max_bytes}")
             if size > self._file_bytes:
                 raise Refused(Status.CORRUPT, f"stream {name} declares {size} bytes, more than the file's {self._file_bytes}")
+            if self._ole.root.size > self._file_bytes:
+                raise Refused(Status.CORRUPT, f"the root entry declares {self._ole.root.size} bytes, more than the file's {self._file_bytes}")
             with self._ole.openstream(list(path)) as stream:
                 data = stream.read()
         if len(data) < size:
