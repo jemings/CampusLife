@@ -13,7 +13,8 @@ no moov, are corrupt; but a file whose brands say it is an AVIF image has no moo
 with no tracks. A track of another handler than audio, video or subtitles (tmcd, hint, meta) is left out.
 
 ADTS (format adts), raw AAC, is read frame header by frame header to its end or its first byte that starts no
-frame, so a tag after the frames ends nothing; a file whose first frame does not read is corrupt. Each frame holds
+frame, so a tag after the frames ends nothing; a file whose first frame does not read is corrupt. A file identify
+calls MP3 because it starts with an ID3v2 tag is read as ADTS when ADTS follows the tag. Each frame holds
 1,024 samples per raw data block. MP3 (format mp3) and WAV (format wav) are read by tinytag (MIT, pure Python), an
 MP3's duration as tinytag estimates it from its first frames; whatever tinytag fails on is corrupt, but memory
 running out is that, not a bad file. A file without a container of tracks has one audio track.
@@ -49,6 +50,8 @@ IMAGE_BRANDS = frozenset({b"avif"})
 """An ISO file of one of these brands is an image (identify leaves HEIF's own brands to image/heic)."""
 ADTS_RATES = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
 ADTS_HEADER = 7
+ID3_HEADER = 10
+ID3_FOOTER = 0x10
 SMALL_BOX = 256
 """What of a box this reader reads: every field it reads lies in a box's first bytes."""
 
@@ -259,6 +262,30 @@ def _adts(source: BinaryIO) -> dict:
     return {"duration_ms": track["duration_ms"], "tracks": [track]}
 
 
+def _after_id3(source: BinaryIO) -> int | None:
+    """Where the audio after an ID3v2 tag starts: its 10-byte header, the size it states (a synchsafe integer, 7 bits
+    a byte) and a footer when its flags say so; None without a tag."""
+    header = source.read(ID3_HEADER)
+    source.seek(0)
+    if len(header) < ID3_HEADER or not header.startswith(b"ID3") or any(byte & 0x80 for byte in header[6:10]):
+        return None
+    size = sum(byte << shift for byte, shift in zip(header[6:10], (21, 14, 7, 0), strict=True))
+    return ID3_HEADER + size + (ID3_HEADER if header[5] & ID3_FOOTER else 0)
+
+
+def _mpeg(source: BinaryIO) -> dict:
+    """An audio/mpeg file: ADTS after an ID3 tag (identify calls any file that starts with one MPEG audio), or else
+    what tinytag reads."""
+    start = _after_id3(source)
+    if start is not None:
+        source.seek(start)
+        if _adts_header(source.read(ADTS_HEADER)) is not None:
+            source.seek(start)
+            return _adts(source)
+        source.seek(0)
+    return _tagged(source)
+
+
 def _tagged(source: BinaryIO) -> dict:
     try:
         tag = TinyTag.get(file_obj=source, tags=False, duration=True)
@@ -286,6 +313,8 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
             payload = _iso(source, limits)
         elif form == "adts":
             payload = _adts(source)
+        elif form == "mp3":
+            payload = _mpeg(source)
         else:
             payload = _tagged(source)
     outline = Outline(limits)
