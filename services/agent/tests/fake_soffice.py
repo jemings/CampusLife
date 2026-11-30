@@ -16,6 +16,8 @@ from urllib.request import url2pathname
 PROFILE = "-env:UserInstallation="
 XCU = Path("user", "registrymodifications.xcu")
 VERSION_LINE = "LibreOffice 7.6.4.1 60(Build:1)"
+HOG_BYTES = 512 << 20
+"""What --version takes in the hog behavior: more than a test's 256 MiB bound."""
 STDOUT_NOISE = 400
 """soffice prints a line per file to stdout, with both paths; the fake prints more than a failure keeps, after its
 stderr."""
@@ -62,8 +64,13 @@ def version(behavior: str) -> int:
     if behavior == "pdf":
         print(VERSION_LINE)
     elif behavior == "fail":
+        print(VERSION_LINE)
         print("soffice.bin: fatal error", file=sys.stderr)
         return 3
+    elif behavior == "hog":
+        held = bytearray(HOG_BYTES)
+        held[-1] = 1
+        print(VERSION_LINE)
     elif behavior == "no_version":
         print("Usage: soffice [argument...]")
     elif behavior == "hang":

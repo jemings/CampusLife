@@ -106,14 +106,44 @@ async def test_a_document_and_a_workbook_render_with_no_export_options(db, devic
     assert pages(pdf) >= 1
 
 
-async def test_a_conversion_leaves_no_libreoffice_profile_in_the_users_home(db, device, blob_store, tmp_path, soffice):
-    profile = Path.home() / ".config" / "libreoffice"
-    before = profile.exists()
+def converted(tmp_path, soffice):
+    """The work directory office.render leaves after converting the deck: render is the child's, and the Hub empties
+    the directory after it."""
+    work = tmp_path / "work"
+    work.mkdir()
+    source = tmp_path / "deck.pptx"
+    source.write_bytes(deck(tmp_path))
+    office.render(source, office.PPTX.params(), office.LIMITS, work / "rendition.pdf", (soffice,))
+    return work
 
-    await rendition_of(db, blob_store, device, tmp_path, soffice, "deck.pptx", deck(tmp_path))
 
-    assert profile.exists() is before
-    assert not any((tmp_path / "work").iterdir())
+def profile_items(work):
+    """(path, name) of each item of the job's profile, as LibreOffice left registrymodifications.xcu."""
+    xcu = work / "profile" / "user" / "registrymodifications.xcu"
+    return {(item.get(f"{OOR}path"), prop.get(f"{OOR}name")) for item in ElementTree.parse(xcu).getroot().iter("item") for prop in item.iter("prop")}
+
+
+def test_soffice_keeps_its_profile_in_the_jobs_profile_directory_with_the_settings_written_first(tmp_path, soffice):
+    """LibreOffice rewrites the profile it ran in: items it added sit beside ours, which it kept. Its default profile,
+    under HOME (the work directory), is never made."""
+    work = converted(tmp_path, soffice)
+
+    items = profile_items(work)
+    ours = {(path, name) for path, name, _ in office.SETTINGS}
+    assert ours <= items
+    assert items - ours
+    assert not (work / ".config").exists()
+
+
+def test_without_the_profile_argument_soffice_makes_its_default_profile_under_home(tmp_path, soffice, monkeypatch):
+    """The test above can tell: with no -env:UserInstallation soffice ignores the profile render wrote."""
+    command = office.command
+    monkeypatch.setattr(office, "command", lambda *given: [part for part in command(*given) if not part.startswith("-env:UserInstallation=")])
+
+    work = converted(tmp_path, soffice)
+
+    assert profile_items(work) == {(path, name) for path, name, _ in office.SETTINGS}
+    assert (work / ".config").is_dir()
 
 
 def schema_items(soffice):
