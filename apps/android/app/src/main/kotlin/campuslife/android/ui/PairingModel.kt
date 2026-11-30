@@ -108,6 +108,10 @@ class PairingModel(
         }
     }
 
+    /** The user tapped to scan again: a QR code the Hub put off may go once more. */
+    fun rescan() {
+    }
+
     fun reissue() {
         synchronized(lock) {
             if (waiting()) return
