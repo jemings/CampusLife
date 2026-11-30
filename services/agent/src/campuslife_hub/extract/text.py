@@ -67,7 +67,7 @@ def _heading(line: str) -> tuple[int, str] | None:
     return (len(found.group(1)), text) if text else None
 
 
-def _units(lines: list[str], markdown: bool) -> Iterator[tuple[int | None, str]]:
+def units(lines: list[str], markdown: bool) -> Iterator[tuple[int | None, str]]:
     """(heading level, text) for a heading, (None, text) for a paragraph or a fenced block, in order."""
     paragraph: list[str] = []
     fence: str | None = None
@@ -108,7 +108,7 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
     if len(data) > budget:
         result.warn(LIMIT_REACHED)
         result.partial = True
-    for level, unit in _units(text.splitlines(), markdown):
+    for level, unit in units(text.splitlines(), markdown):
         if not (outline.heading(level, unit) if level is not None else outline.block("paragraph", unit)):
             break
     return result

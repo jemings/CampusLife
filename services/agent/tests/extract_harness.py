@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 
 from campuslife_contracts import validate
 from test_capture_commit import apply, commit, new_id, store_bytes
@@ -16,6 +17,7 @@ from campuslife_hub.blobs import BlobStore
 from campuslife_hub.data_root import Layout
 from campuslife_hub.db import Database
 from campuslife_hub.devices import ensure_hub_device
+from campuslife_hub.extract import formats
 from campuslife_hub.extract.extractors import ALL
 from campuslife_hub.extract.limits import IDENTIFY_LIMITS, Limits
 from campuslife_hub.identity import ensure_identity
@@ -26,6 +28,16 @@ from campuslife_hub.pipelines import build_registry
 from campuslife_hub.store import Entity, EntityRef
 
 TEST_LIMITS = Limits(timeout_s=30.0, mem_bytes=512 << 20)
+UNREAD = "application/x-campuslife-unread"
+"""A type of the text family that the format table lacks, so that no reader of any format reads it."""
+
+
+def add_unread_type(monkeypatch) -> tuple[str, bytes]:
+    """Give the format table UNREAD for the test, the type refine picks for a text file named .unread; such a file."""
+    unread = formats.Format(UNREAD, formats.TEXT, (".unread",))
+    monkeypatch.setattr(formats, "BY_MEDIA_TYPE", MappingProxyType({**formats.BY_MEDIA_TYPE, UNREAD: unread}))
+    monkeypatch.setattr(formats, "BY_EXTENSION", MappingProxyType({**formats.BY_EXTENSION, ".unread": unread}))
+    return "notes.unread", b"plain text\n"
 
 
 @dataclass

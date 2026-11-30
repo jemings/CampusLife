@@ -2,7 +2,7 @@ import hashlib
 from datetime import timedelta
 
 import pytest
-from extract_harness import TEST_LIMITS, fresh_hub, hub_with, valid_body
+from extract_harness import TEST_LIMITS, UNREAD, add_unread_type, fresh_hub, hub_with, valid_body
 from test_capture_commit import blob_store, device, feed
 
 from campuslife_hub import jobs, purge
@@ -145,14 +145,15 @@ async def test_a_name_the_bytes_disagree_with_does_not_choose_the_reader(db, dev
     assert detected == ["application/pdf", "text/plain"]
 
 
-async def test_a_type_no_extractor_reads_is_identified_and_nothing_more(db, device, blob_store, tmp_path):
+async def test_a_type_no_extractor_reads_is_identified_and_nothing_more(db, device, blob_store, tmp_path, monkeypatch):
+    unread = add_unread_type(monkeypatch)
     hub = hub_with(db, blob_store, device, tmp_path)
-    capture = await hub.capture(("grades.json", b'{"kim": 90}'))
+    capture = await hub.capture(unread)
 
     await hub.settle()
 
     assert [(job.job_type, job.state) for job in await hub.jobs()] == [(INGEST, JobState.SUCCEEDED), (IDENTIFY, JobState.SUCCEEDED)]
-    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == "application/json"
+    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == UNREAD
 
 
 @pytest.mark.parametrize("role", ["photo", "audio_segment"])

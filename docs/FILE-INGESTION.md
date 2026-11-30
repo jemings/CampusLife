@@ -159,12 +159,15 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - ZIP은 내부 엔트리 목록, 압축 해제 크기, 중첩 수준, 파일 수를 확인합니다.
 - path traversal, symlink, 압축 폭탄을 차단합니다.
 - 소스코드/노트북은 텍스트와 구조만 분석하며 실행하거나 package install을 하지 않습니다.
+  - 소스 코드·JSON·XML·YAML(D33, #13 PR3): `code` 추출기가 읽습니다. Python은 `ast`로 최상위 def·class마다, 나머지는 빈 줄로 끊은 줄 묶음마다 `code` 블록이 되고, 블록은 `line_range`로 줄을 인용합니다. 파싱되지 않는 Python은 `syntax_error` warning과 함께 줄 묶음으로 읽습니다.
+  - Jupyter Notebook(nbformat 4 이상과 3, #13 PR3): `notebook` 추출기가 셀 순서대로 읽습니다. markdown 셀의 제목이 `doc_path`가 되고, 셀 출력과 첨부는 빼며 `outputs_skipped` warning을 답니다. JSON이 아니거나 노트북 모양이 아니면 `corrupt`입니다. 파일을 통째로 파싱하므로 48 MiB보다 큰 노트북은 읽지 않습니다(D33).
 - 실행 가능 파일은 실행하지 않고 격리/메타데이터만 기록합니다.
 
 ### Video
 - 오디오 트랙과 자막을 우선 추출합니다.
 - 전체 프레임을 무차별 전송하지 않고 scene/keyframe sampling을 사용합니다.
 - 시간 정보를 보존해 자막/전사/프레임을 연결합니다.
+- 자막 파일(SRT, WebVTT, SAMI, #13 PR3): `subtitles` 추출기가 큐마다 `cue` 블록을 만들고, 블록은 자막 파일 Blob의 `media_time`으로 큐의 시각을 인용합니다. 시각을 읽지 못한 큐는 빼고 `malformed_cues` warning을 답니다.
 
 ## 7. 강의 전체 자료 통합 분석
 
@@ -220,7 +223,7 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 |---|---|---|
 | `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(D31)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
 | `mem_bytes` (child 메모리: POSIX 주소 공간, Windows commit) | 1 GiB | 위와 같음 |
-| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래) |
+| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `notebook`만 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
 | `rendition_max_bytes` (변환기가 쓴 PDF) | 512 MiB | 위와 같음 |
 | `stdout_max_bytes` (child 출력) | 64 MiB | text 추출기 측정: `max_blocks`에서 멈춘 출력이 약 10 MiB, 긴 블록 몇 개짜리 한국어 텍스트가 `max_text_chars`에서 멈추면 약 24 MiB |
 | `max_blocks` (본문 하나의 블록) | 20,000 | Hub가 본문을 만들고 검증하는 데 블록당 약 0.78 ms(20,000이면 약 16 s, handler timeout 안). 300쪽 교재 하나(약 3,000블록)를 자르지 않음. 50,000(약 38 s)은 timeout 여유가 적음 |

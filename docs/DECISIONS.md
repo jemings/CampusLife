@@ -1497,6 +1497,25 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **warning code:** `syntax_error`(소스나 구조화 텍스트가 파싱되지 않아 구조 없이 줄로 읽음), `outputs_skipped`(노트북 셀 출력을 뺌), `member_unreadable`(압축 파일 멤버를 읽지 못해 목록에만 둠, 본문은 partial), `malformed_cues`(시각을 읽지 못한 자막 큐를 뺌).
 - **받아들인 단점:** 알려진 Locator 갈래(`oneOf`)가 늘어 블록당 검증 비용이 늘 수 있습니다. #13 PR4가 로컬 합성 입력으로 다시 재서 상한 docstring에 적습니다. 이 PR은 수치를 주장하지 않습니다.
 - **첫 배포 전 변경:** `media_time`의 `capture` 필수를 푸는 것은 깨는 변경이 아닙니다. 하지만 둘 다 든 값을 거부하는 것은 깨는 변경이라 첫 클라이언트 배포(D20) 전에 넣습니다. 클라이언트는 Locator를 JSON으로 보존하므로(#3 결정 3) 앱 모델은 바뀌지 않습니다.
+- **code·notebook·subtitles 추출기(#13 PR3 구현자 결정):** 근거와 측정은 각 모듈 docstring(`extract/code.py`·`notebook.py`·`subtitles.py`)에 있습니다.
+  - `line_range`와 자막 큐의 줄은 `extract/lines.py` 한 곳에서 셉니다(LF·CR LF·CR). `code`와 `subtitles`가 이것을 씁니다. `notebook`의 markdown 셀은 `line_range`를 내지 않으므로 text 추출기가 Markdown 파일을 읽는 방식(`str.splitlines`)을 그대로 씁니다.
+  - `code`: Python은 `ast`로 최상위 def·class(데코레이터 포함)마다 단위 하나이고, 나머지 줄과 다른 언어는 빈 줄로 끊은 줄 묶음입니다. 단위는 줄 사이에서 `max_block_lines`(200)와 `max_block_text_chars`로 나누고, 그보다 긴 한 줄은 그 줄만으로 여러 블록이 됩니다.
+    - `ast`가 파싱하지 못하는 Python(SyntaxError, NUL, VT, 괄호 중첩, 재귀 한계, 파서 스택 넘침의 MemoryError)은 `syntax_error`와 함께 줄 묶음으로 읽습니다. 결과는 `ok`이고 partial이 아닙니다. 내용은 다 읽었기 때문입니다.
+    - `max_parse_chars`(256 Ki 글자)보다 긴 Python은 warning 없이 줄 묶음으로 읽습니다. 근거: 트리가 글자당 최대 약 950바이트라(로컬 합성 측정) 백만 글자면 `mem_bytes`를 넘습니다. 버린 안: 큰 파일을 `unsafe_input`으로 끝내기. 읽을 수 있는 소스를 잃습니다.
+    - 받아들인 단점: 결과만 보고는 그 파일이 구조(def·class 단위) 없이 읽혔는지 구별할 수 없습니다. warning을 더하지 않은 근거: 새 warning 코드는 계약 변경이고, 첫 배포 전이라 필요해지면 나중에 additive로 더할 수 있습니다(PR3 리뷰 결정).
+    - JSON·XML·YAML은 파싱하지 않고 줄 묶음으로 읽습니다. 그래서 json 중첩 폭탄은 이 추출기에 위험이 아닙니다.
+  - `notebook`: nbformat 4 이상과 nbformat 3(worksheets, heading 셀)을 읽습니다. 셀 출력과 첨부는 내용과 상관없이 빼고, 출력이 있었으면 `outputs_skipped`를 답니다. 둘은 `json.loads`의 `object_hook`으로 셀마다 파싱되는 즉시 버립니다. 여러 셀의 출력이 한꺼번에 메모리에 있지 않게 하기 위해서입니다.
+    - JSON이 아니거나, 재귀 한계를 넘게 중첩됐거나, 노트북 모양이 아니면(`source`가 문자열이나 문자열 리스트가 아님, heading `level`이 리스트나 객체) `corrupt`입니다. corrupt 사유에 인용하는 값은 80글자로 자릅니다.
+    - JSON 이스케이프로 쓴 lone surrogate는 U+FFFD로 바꾸고 `replaced_characters`를 답니다. child가 결과를 UTF-8로 쓰지 못해 crash하지 않게 하기 위해서입니다.
+    - heading 셀은 줄바꿈과 줄 구분자를 공백으로 바꾼 한 줄입니다. level이 1–6의 정수가 아니면 1입니다.
+    - notebook `input_max_bytes`는 48 MiB입니다. 파일을 통째로 파싱하므로, 최악 모양(한 셀의 짧은 문자열 리스트, 파일 바이트의 약 16배)이 `mem_bytes` 안에 들게 낮췄습니다. 수치(로컬 합성, 실제 child)는 `notebook.LIMITS` docstring에 있습니다. 받아들인 단점: 48 MiB가 넘는 노트북(출력 이미지가 많은 것 등)은 읽지 않습니다.
+    - 받아들인 단점(PR3 재리뷰 결정): minify한 빽빽한 객체·배열 JSON(`[{},{},…]`·`[[],…]`, 파일 바이트의 21–25배)은 48 MiB 안에서도 메모리가 모자라 `unsafe_input`으로 끝납니다. 이것을 `metadata`에 담으면 유효한 노트북입니다. 상한을 더 낮추지 않은 근거: 정상 노트북을 잃고, 넘는 경우의 결과는 crash가 아니라 깨끗한 `unsafe_input`입니다.
+  - `subtitles`: SRT와 WebVTT는 한 파서로 읽습니다. SAMI 큐는 SYNC부터 다음 SYNC까지이고, 끝 시각은 Start를 읽을 수 있는 다음 SYNC의 시각입니다(없으면 시작과 같음). 줄은 `<br>`에서만 바뀝니다. 태그는 빼고, 세미콜론으로 끝나는 문자 참조만 읽습니다(`&notes`의 `&not`은 그대로 둠).
+    - 큐 하나의 줄(SAMI는 마크업)이 `max_text_chars`를 넘으면 그 큐를 더 모으지 않고 partial(`limit_reached`)로 멈춥니다. 짧은 줄 수백만 개짜리 큐가 메모리를 다 쓰지 않게 하기 위해서입니다.
+      - 받아들인 의미(PR3 재리뷰 결정): 상한을 넘는 큐는 통째로 담지 않습니다. 줄은 줄 끝까지 셉니다. NOTE·STYLE·REGION처럼 큐가 아닌 빈 줄 묶음도 상한에 셉니다. 결과는 앞서 읽은 큐를 남긴 partial과 `limit_reached`입니다. 근거: 8M 글자 상한에서만 일어나는 일입니다.
+    - SAMI의 메모리 최악은 가장 짧은 `<sync>` 태그 533만 개(바이트 예산 32 MB를 채움)로, 실제 child에서 940 MiB이고 `mem_bytes` 대비 여유가 약 8%입니다(로컬 합성, `subtitles.LIMITS`). 코드는 그대로 둡니다. 근거: 넘어도 결과는 깨끗한 `unsafe_input`이고, 정상 자막에는 없는 모양입니다. 버린 안: 위치를 `array('q')`로 들기. 줄어드는 것은 여유뿐이고 코드가 늘어납니다.
+    - 시각을 읽지 못한 큐는 빼고 `malformed_cues`를 답니다. 결과는 partial이 아닙니다.
+    - 정규식은 `<`가 많은 줄에서도 선형이 되게 썼습니다(`[^<>]*`). 20자리가 넘는 숫자는 int64를 넘으므로 `int()`에 넘기지 않습니다.
 
 **결과:**
 - 계약은 `schemas/locator/locator.json`(`media_time` 앵커, `line_range`, `archive_member`), `schemas/artifact/body.json`(블록 type, `media_info_payload`, `media_info_track`), `schemas/artifact/extraction.json`(warning code)에 있습니다. 블록 규칙은 `HARNESS.md`의 "Artifact 본문"에 있습니다.

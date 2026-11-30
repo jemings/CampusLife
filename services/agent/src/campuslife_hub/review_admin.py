@@ -192,6 +192,9 @@ def locator_text(locator: dict) -> str:
             return "part of the image"
         case "web_snapshot":
             return locator["url"] + (f"#{locator['anchor']}" if "anchor" in locator else "")
+        case "line_range":
+            start, end = locator["start_line"], locator["end_line"]
+            return f"L{start}" if start == end else f"L{start}–{end}"
         case "archive_member":
             return " › ".join(locator["member"])
         case "document":

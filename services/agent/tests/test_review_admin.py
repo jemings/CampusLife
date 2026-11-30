@@ -419,6 +419,9 @@ SHA = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
     ({"v": 1, "kind": "document", "blob": SHA}, "the whole file"),
     ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["실습/lab1.zip", "src/main.py"]}, "실습/lab1.zip › src/main.py"),
     ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["README.md"]}, "README.md"),
+    ({"v": 1, "kind": "line_range", "blob": SHA, "start_line": 3, "end_line": 9}, "L3–9"),
+    ({"v": 1, "kind": "line_range", "blob": SHA, "start_line": 12, "end_line": 12}, "L12"),
+    ({"v": 1, "kind": "media_time", "blob": SHA, "start_ms": 5000, "end_ms": 6000}, "00:00:05–00:00:06"),
     ({"v": 2, "kind": "annotation", "blob": SHA}, "a place of kind annotation this Hub cannot show"),
 ])
 def test_a_locator_reads_as_a_place_in_the_original(locator, text):

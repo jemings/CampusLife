@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import pytest
-from extract_harness import TEST_LIMITS, hub_with
+from extract_harness import TEST_LIMITS, UNREAD, add_unread_type, hub_with
 from test_capture_commit import blob_store, device
 
 from campuslife_hub import ingest
@@ -70,14 +70,14 @@ async def test_a_name_the_bytes_disagree_with_is_said(db, device, blob_store, tm
     assert kinds(found)[1][:2] == ("extract.text", {"syntax": "plain"})
 
 
-async def test_a_type_no_extractor_reads_is_said(db, device, blob_store, tmp_path):
+async def test_a_type_no_extractor_reads_is_said(db, device, blob_store, tmp_path, monkeypatch):
     hub = hub_with(db, blob_store, device, tmp_path)
-    capture = await hub.capture(("grades.json", b'{"kim": 90}'))
+    capture = await hub.capture(add_unread_type(monkeypatch))
     await hub.settle()
 
     found = await status(hub, capture["attachments"][0])
 
-    assert found.facts == ("no extractor reads application/json",)
+    assert found.facts == (f"no extractor reads {UNREAD}",)
     assert kinds(found) == [(IDENTIFY, {}, JobState.SUCCEEDED, None)]
 
 
@@ -148,12 +148,12 @@ async def test_a_file_read_under_the_current_rules_has_no_rules_fact(db, device,
     assert RULES_CHANGED not in (await status(hub, capture["attachments"][0])).facts
 
 
-async def test_a_file_an_extractor_added_since_could_read_says_so_and_nothing_is_queued(db, device, blob_store, tmp_path):
+async def test_a_file_an_extractor_added_since_could_read_says_so_and_nothing_is_queued(db, device, blob_store, tmp_path, monkeypatch):
     hub = hub_with(db, blob_store, device, tmp_path)
-    capture = await hub.capture(("a.json", b'{"a": 1}'))
+    capture = await hub.capture(add_unread_type(monkeypatch))
     await hub.settle()
     queued = len(await hub.jobs())
-    upgraded = hub_with(db, blob_store, device, tmp_path, fake("echo", {"application/json": {}}))
+    upgraded = hub_with(db, blob_store, device, tmp_path, fake("echo", {UNREAD: {}}))
 
     found = await status(upgraded, capture["attachments"][0])
     await upgraded.settle()
