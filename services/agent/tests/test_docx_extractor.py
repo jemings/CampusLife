@@ -166,6 +166,14 @@ def test_a_macro_project_and_external_relationships_are_never_read(tmp_path):
     assert texts(extracted(path)) == ["매크로 문서"]
 
 
+def test_a_part_named_by_an_external_relationship_is_never_read(tmp_path):
+    external_styles = [("rIdOutside", "styles", "https://example.invalid/styles.xml", "External")]
+
+    result = extracted(docx(tmp_path / "a.docx", paragraph("제목처럼", "Heading1"), styles=None, document_relationships=external_styles))
+
+    assert places(result) == [("paragraph", "제목처럼", [], 0)]
+
+
 def test_a_document_without_styles_has_paragraphs_alone(tmp_path):
     result = extracted(docx(tmp_path / "a.docx", paragraph("제목처럼", "Heading1"), styles=None))
 

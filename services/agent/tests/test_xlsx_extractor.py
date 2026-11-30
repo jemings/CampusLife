@@ -174,12 +174,13 @@ def test_a_shared_formula_is_moved_to_each_dependent_cell_or_left_out_where_it_c
 def test_an_array_formula_is_kept_at_the_first_cell_of_its_range_alone(tmp_path):
     sheet = worksheet(
         row(2, cell("D2", "3", formula="A2:A3*B2:B3", formula_attributes=' t="array" ref="D2:D3"'))
-        + row(3, cell("D3", "8"))
+        + row(3, cell("D3", "8", formula="A2:A3*B2:B3", formula_attributes=' t="array" ref="D2:D3"'))
+        + row(4, cell("D4", "9", formula="A4", formula_attributes=' t="array"'))
     )
 
     result = extracted(xlsx(tmp_path / "f.xlsx", [("S", sheet)]))
 
-    assert [block.get("payload") for block in result.blocks] == [{"formulas": {"D2": "A2:A3*B2:B3"}}, None]
+    assert [block.get("payload") for block in result.blocks] == [{"formulas": {"D2": "A2:A3*B2:B3"}}, None, {"formulas": {"D4": "A4"}}]
 
 
 def test_formula_keys_are_cells_of_the_blocks_own_row(tmp_path):
