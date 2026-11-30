@@ -76,6 +76,7 @@ source = { editable = "." }
 dependencies = [
     { name = "campuslife-contracts" },
     { name = "fastapi" },
+    { name = "httpcore" },
     { name = "olefile" },
     { name = "pypdfium2" },
     { name = "python-multipart" },
@@ -95,6 +96,7 @@ dev = [
 requires-dist = [
     { name = "campuslife-contracts", editable = "../../packages/api-contracts" },
     { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "olefile", specifier = "==0.47" },
     { name = "pypdfium2", specifier = "==5.15.2" },
     { name = "python-multipart", specifier = ">=0.0.34" },
