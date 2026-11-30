@@ -183,16 +183,22 @@ def test_a_member_s_warnings_are_the_archive_s(tmp_path):
     assert result.partial is False
 
 
-def test_a_notebook_larger_than_its_reader_reads_is_listed_and_left_out(tmp_path, monkeypatch):
-    reader, params = archive.READERS["application/x-ipynb+json"]
-    small = replace(reader, limits=replace(reader.limits, input_max_bytes=10))
-    monkeypatch.setattr(archive, "READERS", {**archive.READERS, "application/x-ipynb+json": (small, params)})
+@pytest.mark.parametrize("over", [0, 1])
+def test_a_notebook_larger_than_its_reader_reads_is_listed_and_left_out(tmp_path, monkeypatch, over):
     notebook_file = json.dumps({"nbformat": 4, "cells": [{"cell_type": "markdown", "source": "# 큰 노트북"}]}).encode()
+    reader, params = archive.READERS["application/x-ipynb+json"]
+    small = replace(reader, limits=replace(reader.limits, input_max_bytes=len(notebook_file) - over))
+    monkeypatch.setattr(archive, "READERS", {**archive.READERS, "application/x-ipynb+json": (small, params)})
 
     result = read(tmp_path, zip_bytes([("lab.ipynb", notebook_file), ("a.txt", b"a")]))
 
-    assert places(result) == [("archive_listing", "lab.ipynb\na.txt", None, DOCUMENT), ("paragraph", "a", None, member("a.txt"))]
-    assert (result.warnings, result.partial) == (["limit_reached"], True)
+    listing = ("archive_listing", "lab.ipynb\na.txt", None, DOCUMENT)
+    if over:
+        assert places(result) == [listing, ("paragraph", "a", None, member("a.txt"))]
+        assert (result.warnings, result.partial) == (["limit_reached"], True)
+    else:
+        assert places(result) == [listing, ("heading", "큰 노트북", {"level": 1}, member("lab.ipynb")), ("paragraph", "a", None, member("a.txt"))]
+        assert (result.warnings, result.partial) == ([], False)
 
 
 def test_a_long_listing_is_cut_between_its_lines_each_block_naming_its_own_executables(tmp_path):

@@ -177,11 +177,13 @@ def test_a_box_that_breaks_the_format_makes_the_file_corrupt(tmp_path, data):
 
 
 def test_past_max_boxes_the_file_is_unsafe(tmp_path):
+    """The ftyp, the moov and its mvhd and trak, the trak's 2 boxes, its mdia's 3, minf's 2 and stbl's 2: 13 besides
+    the free boxes."""
     limits = media.MediaLimits(max_boxes=50)
-    within = ftyp() + box(b"free") * 30 + movie(trak(b"soun", None, 1000, 1000))
+    track = trak(b"soun", None, 1000, 1000)
 
-    assert read(tmp_path, within, limits=limits)["tracks"] == [{"type": "audio", "duration_ms": 1000}]
-    assert refused(tmp_path, ftyp() + box(b"free") * 60 + movie(), limits=limits) is Status.UNSAFE_INPUT
+    assert read(tmp_path, ftyp() + box(b"free") * 37 + movie(track), limits=limits)["tracks"] == [{"type": "audio", "duration_ms": 1000}]
+    assert refused(tmp_path, ftyp() + box(b"free") * 38 + movie(track), limits=limits) is Status.UNSAFE_INPUT
     assert refused(tmp_path, ftyp() + box(b"moov", box(b"udta") * 60), limits=limits) is Status.UNSAFE_INPUT
 
 
