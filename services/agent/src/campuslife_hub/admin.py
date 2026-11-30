@@ -113,6 +113,11 @@ async def _backup_warning(admin: Admin) -> str:
     return f'<p class="warning">{said} <a href="/backup">Back up to a drive</a>.</p>'
 
 
+def _missing_tools(registry: JobRegistry) -> str:
+    """A line for each converter the Hub runs without, and why (#59 decision 2)."""
+    return "".join(f'<p class="fact">{escape(tool.said)}</p>' for tool in registry.tools.values() if not tool.ready)
+
+
 def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]]]:
     """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id."""
     captures = latest_captures(snap, PAGE_ROWS)
@@ -179,7 +184,7 @@ async def captures_page(request: Request) -> Response:
         if rows
         else "<p>No Captures yet.</p>"
     )
-    return page("Captures", await _backup_warning(admin) + notice + table)
+    return page("Captures", await _backup_warning(admin) + _missing_tools(registry) + notice + table)
 
 
 async def _reprocess(admin: Admin, capture_ids: Sequence[str] | None) -> ingest.Reprocessed:
@@ -566,6 +571,7 @@ async def api_status(request: Request) -> Response:
             },
             "devices": {"public_url": admin.device_settings.public_url, "dormant_after_days": admin.device_settings.dormant_after.days},
             "conflicts": {"open": open_conflicts},
+            "tools": {name: asdict(tool) for name, tool in admin.runner.context.registry.tools.items()},
             **admin.status(),
         }
     )

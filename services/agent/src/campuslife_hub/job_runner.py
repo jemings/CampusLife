@@ -52,6 +52,14 @@ type CatchUp = Callable[[JobContext], Awaitable[int]]
 """Queues what a planner's jobs lack for the files the Hub holds, and says how many jobs it queued."""
 
 
+@dataclass(frozen=True)
+class ToolStatus:
+    """Whether the program a converter needs was found when the Hub started, and what to say of it (#59 decision 2)."""
+
+    ready: bool
+    said: str
+
+
 class UnknownJobType(LookupError):
     pass
 
@@ -64,6 +72,7 @@ class JobRegistry:
         self._statuses: dict[str, FileStatusOf] = {}
         self._capture_statuses: dict[str, FileStatusOf] = {}
         self._catch_ups: dict[str, CatchUp] = {}
+        self._tools: dict[str, ToolStatus] = {}
         self.handle(INGEST, INGEST_PIPELINE, run_ingest)
 
     def handle(self, job_type: str, pipeline: Pipeline, handler: Handler, *, timeout: timedelta = HANDLER_TIMEOUT) -> None:
@@ -128,6 +137,17 @@ class JobRegistry:
     def catch_ups(self) -> tuple[tuple[str, CatchUp], ...]:
         """The planners that catch up when the runner starts, in the order they were registered."""
         return tuple(self._catch_ups.items())
+
+    def tool(self, name: str, status: ToolStatus) -> None:
+        """Record what the composition root found of a converter's program: the converter is registered only when
+        it is ready, and status and the local UI say which, and why not."""
+        if name in self._tools:
+            raise ValueError(f"the tool {name} is already recorded")
+        self._tools[name] = status
+
+    @property
+    def tools(self) -> dict[str, ToolStatus]:
+        return dict(self._tools)
 
     def enqueue(self, tx: Tx, spec: JobSpec, *, now: datetime | None = None) -> Job:
         """jobs.enqueue under the Pipeline registered for spec's job type."""
