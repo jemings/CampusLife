@@ -949,6 +949,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **Outline(#6 PR2):** heading 스택·`doc_path`·자르기·정지를 `extract/document.py`가 맡고 text도 이것을 씁니다. 빈 heading은 빼고, `max_block_text_chars`보다 긴 heading은 그 길이로 자릅니다. text `VERSION`은 1로 둡니다. v1이 저장할 수 있던 출력은 하나도 바뀌지 않았고(#81 재리뷰의 무작위 4,000건 차분 시험), 바뀐 것은 v1이 너무 긴 heading으로 내 Hub가 거절하던 입력뿐이기 때문입니다.
   - **추출기별 상한(#6 PR2, 세 추출기 이슈 공통 결정, 2026-11-28):** descriptor가 상한 표를 가집니다(`Extractor.limits`, 없으면 추출기는 `DEFAULT_LIMITS`, 변환기는 `RENDITION_LIMITS`). identify는 `IDENTIFY_LIMITS`로 돕니다. pipeline 해시와 handler timeout도 그 reader의 표에서 나옵니다. 그래서 한 형식의 상한을 바꾸면 그 형식의 pipeline만 은퇴하고, 프레임워크는 형식을 모릅니다. 형식에만 있는 상한(쪽 수 등)은 그 모듈이 `Limits`의 subclass로 둡니다. 표는 타입 이름(`campuslife_hub.extract.` 아래의 `module:qualname`)과 함께 child에 가고, child는 그 타입으로 되살립니다. 해시는 타입을 빼고 값만 보므로, 평범한 `Limits`의 해시는 전과 같습니다. 버린 안은 전역 `Limits`에 형식별 필드를 더하는 것입니다(#6 본문).
   - 이 변경으로 판별 결과가 바뀌는 입력이 있지만 `sniff.VERSION`은 올리지 않았습니다. 전에 판별에 실패하던 입력만 바뀐 것은 아닙니다. `mimetype` 멤버를 공백·줄바꿈으로 256바이트 넘게 채운 HWPX는 전에 HWPX였고 이제 ZIP입니다. 그런 파일은 사람이 일부러 만들지 않으면 생기지 않고 첫 배포 전이라 다시 판별할 Blob이 없으므로 버전을 그대로 둡니다.
+    - #7 PR2도 같은 근거로 `sniff.VERSION`을 2로 두었습니다. CFB 루트 항목을 대소문자 없이 비교하게 되어 `FILEHEADER`처럼 정규형이 아닌 대소문자로 쓴 HWP가 CFB에서 HWP로 바뀝니다. 한컴·Office는 그렇게 쓰지 않습니다. 올렸다면 업그레이드 뒤 catch-up이 이미 가진 HWP를 계획하지 않았을 것입니다(D32).
 - **상한 표·판별기가 바뀐 뒤의 상태:** 지금 identify pipeline으로 판별된 것이 없으면, 로컬 UI는 마지막으로 성공한 판별(`blob_media`)로 그때의 job과 실패 사유를 보여 주고 "처리 규칙이 바뀌었으니 다시 처리하면 새 규칙으로 읽는다"는 사실을 더합니다. 자동으로 다시 계획하지는 않습니다(결정 5). 판별은 그대로이고 읽는 쪽만 바뀐 경우(새 추출기나 새 버전이 생겨, `refine`이 고른 추출기에 지금 pipeline의 job이 하나도 없음)에도 그 추출기마다 "이 Hub는 이제 이 추출기로 읽을 수 있으니 다시 처리하면 읽는다"는 사실을 더하고, 역시 자동으로 계획하지 않습니다 *(#6 PR2로 바뀜: 새로 생긴 읽기, 곧 지난 읽기 표에 없던 `(추출기, 형식)`은 Hub가 시작할 때 계획함. 아래 "새 reader 자동 계획". 이 사실은 버전·상한·params만 바뀐 추출기와, 형식 표가 기존 형식에 확장자를 새로 매핑해 refine이 고른 형식이 바뀐 파일에 남음)*. 처리 규칙이 바뀌었다는 사실이 있으면 그것 하나만 보입니다. 재처리 한 번이 둘 다 풀기 때문입니다.
 - **재처리는 nonce입니다(결정 5).** `campuslife-hub reprocess --capture <id> | --all`과 로컬 UI 버튼이 `capture.ingest`를 params `reprocess: <nonce>`로 다시 넣습니다(#8의 nonce 관례).
   - planner는 같은 nonce를 identify·extract·render job params에 넣습니다. job_key가 새로 생기므로 다시 돌고, 한 번의 재처리 안에서는 key가 같으므로 여러 Capture가 가진 같은 파일은 한 번만 읽습니다.
@@ -1331,6 +1332,109 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 준비물과 운영은 `services/agent/README.md`, 형식·상한은 FILE-INGESTION §5·§10, 남은 위험은 PRIVACY-SECURITY가 적습니다.
 - 범위 밖: Windows 경로 자동 탐지, 운영 중 쪽 수 검사, blocked 일괄 Retry, Android·iPad 열람(#76, #16), pin된 렌디션의 우선 표시(#17), HWP 텍스트 추출(#7), 실제 설치와 충실도 확인([사내] #60).
 
+## D32. HWP·HWPX 추출기 (#7, 2026-11-28 ~ 2026-12-01)
+
+**문제:** 국내 강의안·공지·행정 문서는 HWP 5 바이너리와 HWPX로 옵니다. D31로 열람용 렌디션은 생겼지만, 텍스트 추출 도구(O4의 HWP 추출 쪽)는 정해지지 않았습니다. 정해야 할 것은 다섯 가지였습니다.
+- 무엇으로 읽을지.
+- 어떤 블록을 낼지.
+- 암호·배포용·DRM·손상·폭탄 입력이 어떤 outcome으로 끝나는지.
+- 작은 파일이 child의 메모리 상한에 닿지 않게 하는 방법.
+- 추출이 렌디션과 다른 내용을 읽지 않게 하는 방법.
+
+각 결정의 근거와 버린 안은 #7 본문에 있습니다. 해당 절은 "계약서", "세 추출기 이슈(#6·#7·#13) 공통 결정", "경계 추가", "PR1(#98) 리뷰에서 정한 것", "PR2(#99) 리뷰에서 정한 것"입니다.
+
+**검토한 안 (O4의 HWP 추출 쪽):** 기준은 세 가지였습니다. 합성 fixture에서 한글·표·각주·수식을 보존하는지, 라이선스, Windows 설치 난이도입니다.
+
+| 안 | 판단 |
+|---|---|
+| pyhwp, pyhwp2 | AGPLv3+라 쓰지 않음(D29) |
+| libhwp | wheel이 cp311까지만 있어 Hub(Python ≥ 3.12)에 설치할 수 없음 |
+| python-hwpx | HWPX만 읽고, 네이티브 lxml에 의존함. `safe_xml` 관문 밖에서 XML을 파싱하게 됨 |
+| 한컴오피스 COM 자동화 | 한컴 설치가 필요하고 Windows 전용이라 CI에서 돌릴 수 없음. 별도 프로그램을 띄움 |
+| H2Orestart 렌디션(D31) PDF에서 읽기 | "추출 입력은 Blob과 params뿐이고, 변환본에서 추출하는 사슬은 없다"는 공통 결정에 어긋남. LibreOffice와 JRE도 있어야 함 |
+| **표준 라이브러리 + olefile로 직접 읽기(채택)** | 새 의존성이 없음(olefile 0.47은 BSD·순수 Python이고 #6의 `cfb` 관문이 이미 씀). Windows에 따로 설치할 것이 없고, CI(ubuntu·windows)에서 돎. 아래 블록을 시험 생성기의 합성 파일로 검증함 |
+
+**결정** (오케스트레이터 결정, 2026-11-28 ~ 2026-12-01, 사용자가 결정을 위임)
+- **HWPX(#7 결정 1, `extract/hwpx.py`):**
+  - 읽는 길은 `open_zip` → `Contents/content.hpf`의 spine 순서 → 파트마다 `safe_xml` 스트리밍입니다. DOCTYPE은 확장하기 전에 `unsafe_input`입니다.
+  - `META-INF/manifest.xml`에 encryption-data가 있으면 `password_required`이고, 다른 것을 대신 읽지 않습니다. manifest는 spine보다 먼저 봅니다(PR1 리뷰: 암호화된 `content.hpf`를 먼저 열면 `corrupt`로 끝남).
+  - spine이 없거나, 패키지에 없는 항목이나 파트를 가리키거나, 구역이 하나도 없으면 `corrupt`입니다.
+  - spine에서 반복되는 idref는 한 번만 읽습니다(PR1 리뷰). 같은 파트를 여러 번 풀면 `zip_max_total_bytes`를 우회하고 블록이 중복되기 때문입니다. 버린 안: `corrupt`로 거부. 사용자가 얻는 것이 없습니다.
+  - 대소문자만 다른 멤버 이름이 둘이면, 정확히 일치하는 이름이 있어도 `corrupt`입니다(PR1 리뷰).
+    - 근거: 어느 멤버를 읽느냐가 렌디션(D31)과 갈릴 수 있습니다.
+    - 버린 안: 정확히 일치하는 이름을 먼저 찾기. 겹침을 보지 않게 되어 그 위험이 남습니다.
+- **HWP 5(#7 결정 2, `extract/hwp.py`):** 읽는 길은 `cfb` 관문 → FileHeader → DocInfo → BodyText 구역입니다.
+  - **항목 수:** 상한은 `HwpLimits.cfb_max_entries` 10,000이고, 넘으면 `unsafe_input`입니다.
+    - 근거: olefile은 스트림을 찾을 때 그 storage의 항목을 차례로 훑습니다. 그래서 구역을 모두 읽는 비용이 항목 수의 제곱에 비례합니다.
+    - 측정(로컬 합성): 10,000 항목은 4.10 s입니다. 상한을 풀면 25,000 항목이 20.2 s에 `max_blocks`에서 멈춥니다.
+  - **대소문자 겹침:** 경로가 대소문자만 다른 항목이 둘이면 `corrupt`입니다. CFB는 둘을 한 이름으로 보므로, 렌디션이 어느 쪽을 읽을지 알 수 없습니다(HWPX 멤버 이름과 같은 원칙).
+  - **버전:** FileHeader의 서명과 버전 5를 봅니다. 다른 버전은 `unsupported`입니다. 버전 3을 적은 CFB와 버전 6도 마찬가지입니다.
+  - **보호 비트 순서:**
+    - DRM(bit 4)·인증서 DRM(bit 10)·인증서 암호화(bit 8)를 먼저 보고, 이들은 `unsupported`입니다. 어떤 비밀번호로도 열리지 않으므로 비밀번호를 묻는 것은 틀린 안내이기 때문입니다.
+    - 그다음 암호(bit 1)와 배포용(bit 2)을 보고, 둘 다 `password_required`입니다. 둘의 구분은 job error 사유에 남습니다.
+    - `PrvText`(미리 보기 텍스트)로 대신 읽지 않습니다(우회 금지).
+    - 받아들인 단점: 배포용 문서는 뷰어에서 열리므로 "암호 필요"가 어색합니다.
+  - **구역 개수(PR2 리뷰):** DocInfo의 첫 DOCUMENT_PROPERTIES record의 첫 UINT16이 구역 개수입니다(한글 문서 파일 형식 5.0). `BodyText/Section0`…`Section{n-1}`을 그 순서로 읽고, 다른 스트림은 읽지 않습니다.
+    - 선언하지 않은 `Section7`, 앞에 0이 붙은 `Section00`은 읽지 않습니다.
+    - 선언한 구역이 없거나 개수가 0이면 `corrupt`입니다. DOCUMENT_PROPERTIES가 없거나 2바이트보다 짧은 경우도 개수 0으로 봅니다.
+    - 근거: 렌디션(H2Orestart의 hwplib)도 구역 개수만큼 읽는 것으로 압니다. 추출과 렌디션이 다른 구역을 읽지 않게 합니다.
+    - 버린 안: 이름이 `Section<숫자>`인 스트림을 모두 숫자 순서로 읽기.
+  - **압축 해제:** 압축 비트가 서 있으면 각 스트림을 raw deflate로 풉니다. 이 추출기 상한 표의 ZIP 상한을 그대로 씁니다. 스트림 하나는 `zip_max_member_bytes`·`zip_max_ratio`, 읽은 스트림의 합계는 압축하지 않은 문서도 `zip_max_total_bytes`이고, 넘으면 `unsafe_input`입니다.
+    - 풀리지 않는 스트림은 `corrupt`입니다.
+    - deflate 끝 블록 전에 끝나는 스트림도 `corrupt`입니다. 잘린 스트림을 끝까지 읽은 것처럼 내지 않기 위해서입니다.
+    - 받아들인 위험: 한컴 저장본이 끝 블록 없이 끝나는 일이 있다면 그 파일은 거부됩니다. 확인은 [사내] #60입니다.
+  - **record:** 길이가 스트림을 넘는 record는 `corrupt`입니다. 문단 글은 UTF-16이고, 짝 없는 surrogate는 U+FFFD와 `replaced_characters`입니다.
+  - **메모리(PR2 리뷰, PR1 리뷰와 같은 종류):** 작은 파일이 child의 1 GiB를 넘지 않게 합니다.
+    - 제어 문자 없는 긴 PARA_TEXT는 남은 글자 수까지만 디코드하고, surrogate 쌍은 자르지 않습니다. 고치기 전에는 1.7 MB 파일이 1 GiB를 넘었습니다.
+    - 문단 모양은 문단이 가리킬 수 있는 `0xFFFF`번까지만 보관합니다. PARA_HEADER가 모양 번호를 16비트로 담기 때문입니다. 고치기 전에는 0.7 MB 파일이 1 GiB를 넘었습니다.
+    - record는 복사하지 않고 풀린 스트림의 view로 넘깁니다. 최대 메모리가 약 266 MB 줄어듭니다.
+- **`cfb` 관문(#7 PR2, #6 PR2의 "선언된 크기만 상한과 견줌"을 좁힘):** olefile이 오류 없이 넘기던 세 경우를 `corrupt`로 둡니다.
+  - 파일보다 큰 크기를 선언한 스트림. FAT 고리가 그 크기까지 같은 sector를 되풀이해 읽히는 경우입니다.
+  - 선언보다 짧게 돌아온 스트림. 범위 밖 sector나 잘린 파일입니다.
+  - 파일보다 큰 Root Entry 크기. mini stream이 거기에 들어 있습니다.
+
+  판별(identify)은 디렉터리만 읽으므로 이 검사를 거치지 않습니다.
+- **블록(#7 결정 3, PR1 리뷰):** HWPX와 HWP는 같은 배치 규칙(`extract/flow.py`)을 씁니다. 위치는 모두 `doc_path`(heading_path, block_index)이고 새 Locator kind는 없습니다. HWP는 쪽 나눔을 저장하지 않기 때문입니다.
+  - **heading:** 문단 모양에 개요 수준이 있을 때만 heading입니다(D13). HWPX는 `hh:heading type=OUTLINE`, HWP는 PARA_SHAPE의 개요 머리를 봅니다. 글자 크기나 "1." 같은 패턴으로 추정하지 않습니다. 받아들인 단점: 개요 스타일이 없는 공지는 heading_path가 비고 block_index만 남습니다.
+  - **paragraph:** 문단 글에 탭·줄바꿈·하이픈과 두 가지 고정 빈칸을 씁니다. 자동 번호는 합성하지 않습니다.
+  - **table:** #6의 정의를 씁니다. 칸은 주소대로 놓고, 병합 칸은 왼쪽 위에 씁니다. 열은 `MAX_COLUMNS` 256까지이고, 그 밖 주소의 칸은 열을 더하지 않습니다.
+    - 행 보관 상한(PR1 리뷰): 행을 표 폭만큼 미리 만들지 않고 탭으로 이은 줄로 보관합니다. 출력이 `max_text_chars`를 넘는 행에서 더 보관하지 않습니다. 고치기 전에는 빈 행 하나가 256칸이 되어 252 KiB 합성 파일이 1 GiB를 넘었습니다.
+  - **footnote·equation(새 블록 type):** `footnote`는 각주·미주이고, 문단을 줄바꿈으로 잇습니다. `equation`은 한컴 수식 스크립트 텍스트입니다.
+    - 둘 다 그 문단과, 그 문단에서 그보다 먼저 시작한 표·글상자·각주 뒤에 놓입니다. 표 칸 안에 있으면 그 표 뒤에 놓입니다.
+  - **글상자와 캡션:** 글상자와 표·그림 캡션은 문단마다 paragraph 블록으로 냅니다(PR1 리뷰). 강의 자료의 "표 1. …"은 사용자가 찾는 텍스트이기 때문입니다. 버린 안: 빼고 문서에 적기.
+  - **빼는 것:** 머리말·꼬리말·숨은 설명·필드 지시문은 담은 것째로 뺍니다. 그림·OLE·차트·동영상은 블록 없이 `objects_skipped`로 남깁니다.
+  - 버린 안: 칸마다 블록과 `doc_path.cell`. 블록 수가 폭증하고 Locator 계약이 바뀝니다.
+- **판별(#6 PR2 경계 추가, PR2 리뷰):** `sniff`는 CFB 루트 항목을 대소문자 없이 비교합니다(MS-CFB의 이름 비교와 같음). 그래서 `FILEHEADER`로 쓴 HWP도 HWP입니다.
+  - **`sniff.VERSION`은 2를 유지합니다.**
+    - 근거: 판별이 바뀌는 입력은 루트 항목을 정규형이 아닌 대소문자로 쓴 파일뿐이고, 한컴·Office는 그렇게 쓰지 않습니다. #6 PR2가 사람이 일부러 만들지 않으면 생기지 않는 판별 변화에 버전을 유지한 선례(D26 "추출기별 상한")와 같습니다.
+    - 올렸다면 업그레이드 뒤 catch-up이 옛 identify로 판별된 HWP를 훑지 않았을 것입니다(D26 "새 reader 자동 계획"). 이미 가진 HWP를 새 추출기가 자동으로 읽지 못했고, 모든 형식의 기존 Attachment가 "처리 규칙이 바뀌었다"는 사실을 보였을 것입니다. PR2 리뷰가 이것을 재현했습니다(`QUEUED 0`).
+    - 받아들인 단점: 정규형이 아닌 대소문자의 HWP를 이미 CFB로 판별한 Hub에서는, 그 파일을 재처리해야 HWP로 읽힙니다.
+    - 버린 안: 올리고 `reprocess --all`을 안내하기.
+  - **새 reader의 자동 계획(D26):** `hwpx`·`hwp`는 새로 생긴 `(job type, 형식)`입니다. 그래서 그것이 든 Hub의 첫 시작에서 이미 판별된 HWPX·HWP가 계획됩니다. 업그레이드 시험이 VERSION 2를 고정한 이전 Hub에서 이 경로를 봅니다.
+- **HWP 3.x는 지원하지 않습니다(#7 결정 5).**
+  - 실제 HWP 3 파일은 CFB가 아닙니다. 그래서 identify에서 `application/octet-stream`으로 판별되고, 읽는 추출기도 렌디션도 없습니다. 로컬 UI에는 이름(`.hwp`)이 바이트와 다른 형식을 말한다는 불일치와 "읽는 추출기 없음"만 남습니다. outcome도 job도 없습니다.
+  - 버전 3을 적은 CFB는 `unsupported`이고, 사유는 "HWPX로 저장해 다시 넣기"를 안내합니다.
+  - 안내: 한글에서 HWPX로 저장해 다시 넣습니다(`services/agent/README.md` "파일 처리").
+- **상한(measure):** `hwpx`는 기본 `Limits`를, `hwp`는 기본값에 `cfb_max_entries`만 더한 `HwpLimits`를 씁니다. 측정은 각 모듈의 `LIMITS` docstring에 있고, 로컬 Linux, CPython 3.12, 실제 child, 합성 입력, 5회 중앙값입니다.
+  - 가장 큰 메모리는 HWPX의 251 MiB XML 표가 525 MiB, HWP의 1.33억 자 문단이 529 MiB, `zip_max_member_bytes` 가까이 풀리는 248 MiB 구역이 518 MiB입니다.
+  - HWP는 구역을 통째로 푼 뒤 record를 읽으므로 `zip_max_member_bytes`와 `mem_bytes`가 함께 갑니다.
+  - 실제 강의 파일의 크기·비율은 [사내] #60입니다.
+- **실제 파일로만 확인할 해석은 [사내] #60에 넘깁니다.**
+  - HWPX: `hp:switch`, `hh:heading level="0"` = 개요 1, head 파트의 적용 범위, `zip_max_ratio`, 캡션 모양.
+  - HWP: deflate 끝 블록, 인증서 암호화 bit 8, bit 13(개인 정보 보안 문서), 개요 수준 비트 25–27의 0 기준, 칸 주소 offset 8, 구역 개수 위치.
+  - 둘 다: H2Orestart 렌디션과 같은 구역·멤버를 읽는지.
+
+**결과:**
+- 계약은 `schemas/artifact/body.json`(`footnote`·`equation`)과 `HARNESS.md`의 "Artifact 본문"에 있습니다(#7 PR1).
+- 코드는 `services/agent/src/campuslife_hub/extract/` 아래에 있습니다.
+  - 추출기: `hwpx`, `hwp`(`HwpLimits`).
+  - 공통 흐름: `flow`.
+  - 관문과 판별: `cfb`(크기 검사), `sniff`(대소문자 없는 루트 항목).
+  - 등록: `extractors.ALL`.
+- 시험용 파일은 시험이 만듭니다(`tests/hwp_files.py`, `tests/cfb_writer.py`의 mini stream과 FAT 손상). 바이너리는 커밋하지 않습니다(S16). #14의 "합성 HWPX fixture"는 이 생성 함수로 대신합니다.
+- 형식별 정책은 FILE-INGESTION §3·§5·§6·§10에, 운영 방법은 `services/agent/README.md`의 "파일 처리"에 있습니다.
+- 범위 밖: 렌디션(D31), HWP 3.x, 그림 OCR(#8), 칸 단위 인용, 실제 자료 확인([사내] #60).
+
 ---
 
 ## 미결 결정
@@ -1342,7 +1446,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 | O1 | 로컬 STT(faster-whisper, whisper.cpp 등)를 MVP에 넣을지 | 대상 노트북에서 60분 한국어 강의 음원 처리 시간 ≤ 녹음 길이, cloud STT 대비 CER 차이 ≤ 5%p면 `local_only` 기본 provider로 탑재 |
 | O2 | 한국어 전문 검색 분석기 | **D27로 닫힘**(#11): 한글·CJK 겹침 2-gram 선토큰화 `hangul-bigram@1` + `unicode61`, 1글자 질의는 원문 LIKE |
 | O3 | Android 녹음 구현 수단(D15 a/b/c)과 세그먼트 길이 | 강제 종료·전원 차단 후 복구율, 세그먼트 경계 공백 ≤ 100 ms, 60분 배터리·CPU, 접힘·화면 꺼짐·Samsung 절전에서 FGS 생존 |
-| O4 | HWP 5 변환 도구, Office → PDF 렌디션 도구 | **렌디션 쪽은 D31로 닫힘**(#59): LibreOffice headless, HWP·HWPX는 그 확장 H2Orestart. 실제 자료의 표·수식 보존률과 Windows 설치 확인은 [사내] #60. 남은 것은 HWP 5 텍스트 추출 도구(#7)이고, 기준은 합성·공개 fixture에서 표·수식 보존률, 라이선스, Windows 설치 난이도 |
+| O4 | HWP 5 변환 도구, Office → PDF 렌디션 도구 | **D31·D32로 닫힘.** 렌디션은 D31(#59): LibreOffice headless, HWP·HWPX는 그 확장 H2Orestart. HWP·HWPX 텍스트 추출은 D32(#7): 표준 라이브러리와 olefile(`cfb` 관문)로 직접 읽음. 실제 자료의 표·수식 보존률과 Windows 설치 확인은 [사내] #60 |
 | O5 | `cloud_redacted` 도입 | 한국어 PII(학번, 전화, 이름) 탐지 재현율 ≥ 0.98일 때만 값 추가. 닫힌 enum이므로 첫 배포 뒤에는 계약 버전을 올려야 함(D20) |
 | O6 | Hub가 켜진 뒤 업로드가 시작되기까지의 지연, 푸시 깨우기 필요성 | Doze 포함 지연 중앙값이 15분을 넘으면 FCM/APNs 깨우기 검토(외부 의존·비용 평가 포함) |
 | O7 | iPad 배포·서명 | 무료 Apple 계정의 프로비저닝 유효기간, App Group·Background Modes·Share Extension 사용 가능 여부. #16 착수 전에 배포 방식 확정 |
