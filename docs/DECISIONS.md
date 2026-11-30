@@ -1300,7 +1300,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 형식 표(`formats.py`)는 바꾸지 않았습니다. refine이 descriptor의 `accepts`만으로 .hwp·.hwpx·.ppt 등을 고릅니다.
 - **설정과 probe(결정 2·7):**
   - Hub가 시작할 때 soffice에 `--version`을 한 번 묻습니다. 이어서 soffice와 같은 폴더의 unopkg(`soffice.exe`면 `unopkg.exe`)에 `list --shared`를 묻습니다. 둘 다 변환과 같은 상한(isolate, 1 GiB)과 env로, probe만의 임시 프로필에서 돕니다. 시간 한도 60 s는 측정하지 않은 값입니다.
-  - soffice가 답하지 않으면(시작할 수 없음, exit≠0, 버전 없음, 시간 초과, Hub가 쓸 수 없는 버전) 두 변환기 모두 등록하지 않습니다. unopkg가 H2Orestart(`ebandal.libreoffice.H2Orestart`)를 `is registered: yes`와 버전으로 나열하지 않으면 `libreoffice_hwp`만 등록하지 않습니다.
+  - soffice가 답하지 않으면(시작할 수 없음, exit≠0, 버전 없음, 시간 초과, Hub가 쓸 수 없는 버전) 두 변환기 모두 등록하지 않습니다. H2Orestart(`ebandal.libreoffice.H2Orestart`) 확장 자신이 `is registered: yes`와 버전으로 나열되지 않으면 `libreoffice_hwp`만 등록하지 않습니다. 확장 자신의 줄은 `Identifier:` 바로 아래 단계의 줄뿐입니다. `bundled Packages` 아래 하위 항목은 저마다 `is registered`를 찍으므로 보지 않습니다. 하위 항목이 엇갈려 일부만 등록된 확장은 `unknown`이고, 준비되지 않은 것으로 봅니다(PR3 리뷰).
   - 결과는 registry의 도구 줄 둘(`libreoffice`, `h2orestart`)이고, `/api/status`의 `tools`, `campuslife-hub status`, 로컬 UI Captures 화면(준비되지 않은 것만)에 보입니다. probe가 어떻게 실패해도 Hub 기동은 막지 않습니다.
   - 전제: H2Orestart는 모든 사용자용(`--shared`)으로 설치합니다. job 프로필은 늘 새것이라 한 사용자에게만 설치한 확장은 변환에 보이지 않습니다. H2Orestart는 Java이므로 JRE가 있어야 하는데, probe는 JRE를 확인하지 않습니다. JRE가 없으면 HWP job이 실패로 끝납니다.
   - 설정을 바꾸거나 LibreOffice·H2Orestart를 설치·업그레이드하면 Hub를 다시 시작해야 반영됩니다. 다시 시작하면 새로 생긴 변환기가 이미 가진 파일을 렌디션합니다(D26 새 reader 자동 계획). 실행 중에 soffice가 사라지면 job마다 `blocked`(`needs_conversion`)이고, 고친 뒤 Retry로 풉니다.

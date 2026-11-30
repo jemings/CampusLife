@@ -93,7 +93,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - HTML·XHTML: 표준 라이브러리 `html.parser`(`extract/html.py`, D30). EPUB: 추출기 없음
 - 열람용 PDF 변환: LibreOffice headless(MPL-2.0)와, HWP·HWPX는 그 확장 H2Orestart(GPL-3.0, Java)(D31). Hub는 둘을 배포하거나 내려받지 않고, 사용자가 설치한 soffice를 `serve --libreoffice PATH`로 가리킵니다
   - 변환기 `libreoffice`는 DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS를, `libreoffice_hwp`는 HWP(5)·HWPX를 렌디션합니다. 둘 다 child가 soffice를 띄우고(`extract/office.py` 한 곳), job마다 새 프로필과 입력 사본으로 돕니다
-  - 형식마다 `--infilter`로 필터를 강제합니다(구형은 "MS Word 97"·"MS PowerPoint 97"·"MS Excel 97", HWP·HWPX는 H2Orestart의 `Hwp2002_Reader`). soffice는 자기에게 없는 필터 이름을 버리고 형식을 스스로 판별하므로, H2Orestart가 없는 soffice에는 HWP를 보내지 않습니다. 그래서 `libreoffice_hwp`는 Hub가 시작할 때 `unopkg list --shared`가 H2Orestart를 등록된 것으로 나열할 때만 등록됩니다
+  - 형식마다 `--infilter`로 필터를 강제합니다(구형은 "MS Word 97"·"MS PowerPoint 97"·"MS Excel 97", HWP·HWPX는 H2Orestart의 `Hwp2002_Reader`). soffice는 자기에게 없는 필터 이름을 버리고 형식을 스스로 판별하므로, H2Orestart가 없는 soffice에는 HWP를 보내지 않습니다. 그래서 `libreoffice_hwp`는 Hub가 시작할 때 `unopkg list --shared`에서 H2Orestart 확장 자신이 `is registered: yes`로 나열될 때만 등록됩니다(하위 항목의 등록 상태는 보지 않음, 일부만 등록된 `unknown`은 등록 안 함)
   - 슬라이드는 숨김 슬라이드도 쪽으로 넣어 슬라이드 N이 N쪽입니다
   - 결과: 도구를 시작할 수 없으면 blocked `needs_conversion`, exit 0인데 온전한 PDF가 없으면 `unsupported`(stderr 꼬리 200자), exit≠0은 한 번 더 시도한 뒤 실패, 시간 초과는 `unsafe_input`. 메모리 초과는 아래 §10
 
