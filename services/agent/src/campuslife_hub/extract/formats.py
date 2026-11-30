@@ -18,6 +18,8 @@ ZIP = "application/zip"
 CFB = "application/x-cfb"
 """An OLE compound file whose root entries name none of .doc, .ppt, .xls and .hwp (sniff.CFB_ROOTS)."""
 TEXT = "text/plain"
+HTML = "text/html"
+XHTML = "application/xhtml+xml"
 UNKNOWN = "application/octet-stream"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -60,7 +62,7 @@ FORMATS: tuple[Format, ...] = (
     ),
     *_within(
         TEXT,
-        (TEXT, (".txt", ".text")), ("text/markdown", (".md", ".markdown")), ("text/html", (".html", ".htm")),
+        (TEXT, (".txt", ".text")), ("text/markdown", (".md", ".markdown")), (HTML, (".html", ".htm")), (XHTML, (".xhtml",)),
         ("text/csv", (".csv",)), ("text/tab-separated-values", (".tsv",)),
         ("application/x-subrip", (".srt",)), ("text/vtt", (".vtt",)),
         ("text/x-python", (".py",)), ("text/x-c", (".c", ".h")), ("text/x-c++", (".cpp", ".cc", ".hpp")),

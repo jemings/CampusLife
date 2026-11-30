@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from . import delimited, docx, formats, pdf, pptx, text, xlsx
+from . import delimited, docx, formats, html, pdf, pptx, text, xlsx
 from .formats import Reader
 from .limits import DEFAULT_LIMITS, RENDITION_LIMITS, Limits
 from .protocol import ENTRY_PREFIX
@@ -73,5 +73,6 @@ DOCX = Extractor("docx", docx.VERSION, "campuslife_hub.extract.docx:extract", {f
 PPTX = Extractor("pptx", pptx.VERSION, "campuslife_hub.extract.pptx:extract", {formats.PPTX: {}}, limits=pptx.LIMITS)
 XLSX = Extractor("xlsx", xlsx.VERSION, "campuslife_hub.extract.xlsx:extract", {formats.XLSX: {}}, limits=xlsx.LIMITS)
 PDF = Extractor("pdf", pdf.VERSION, "campuslife_hub.extract.pdf:extract", {formats.PDF: {}}, limits=pdf.LIMITS)
+HTML = Extractor("html", html.VERSION, "campuslife_hub.extract.html:extract", {formats.HTML: {}, formats.XHTML: {}}, limits=html.LIMITS)
 
-ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF)
+ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML)
