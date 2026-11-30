@@ -227,20 +227,47 @@ def test_a_text_box_is_read_after_its_paragraph_and_into_a_cell_it_sits_in(tmp_p
     ]
 
 
-def test_headers_footers_hidden_comments_field_instructions_and_numbers_are_left_out(tmp_path):
-    field = run('<hp:ctrl><hp:fieldBegin type="HYPERLINK" name=""><hp:parameters><hp:stringParam name="Path">https://campuslife.invalid/</hp:stringParam></hp:parameters>'
-                + sub_list(paragraph("필드 안")) + '</hp:fieldBegin></hp:ctrl>')
+def test_headers_footers_hidden_comments_and_field_instructions_are_left_out_with_all_they_hold(tmp_path):
+    def holding(value):
+        return paragraph(text(value), equation("y"), picture())
+
+    field = run(
+        '<hp:ctrl><hp:fieldBegin type="HYPERLINK" name=""><hp:parameters><hp:stringParam name="Path">https://campuslife.invalid/</hp:stringParam>'
+        f'</hp:parameters>{sub_list(holding("필드 안"))}</hp:fieldBegin></hp:ctrl>'
+    )
     body = section(
-        paragraph(page_header("머리말"), page_header("꼬리말", "footer"), text("본문")),
+        paragraph(page_header(holding("머리말")), page_header(holding("꼬리말"), kind="footer"), text("본문")),
         paragraph(text("링크"), field, text(" 끝")),
-        paragraph(hidden_comment("숨은 설명"), text("둘째")),
+        paragraph(hidden_comment(holding("숨은 설명")), text("둘째")),
         paragraph(run('<hp:ctrl><hp:autoNum num="3" numType="PAGE"/></hp:ctrl>'), text("쪽")),
     )
 
     result = extracted(hwpx(tmp_path / "a.hwpx", [body]))
 
-    assert [block["text"] for block in result.blocks] == ["본문", "링크 끝", "둘째", "쪽"]
+    assert [(block["block_type"], block["text"]) for block in result.blocks] == [("paragraph", "본문"), ("paragraph", "링크 끝"), ("paragraph", "둘째"), ("paragraph", "쪽")]
     assert result.warnings == []
+
+
+def test_text_outside_a_runs_text_is_not_the_paragraphs(tmp_path):
+    indented = '<hp:p paraPrIDRef="0">\n  <hp:run charPrIDRef="0">\n    <hp:t>본문</hp:t>\n  </hp:run>\n</hp:p>'
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(indented, paragraph(text("그림"), picture(), equation("x+1")))]))
+
+    assert [(block["block_type"], block["text"]) for block in result.blocks] == [("paragraph", "본문"), ("paragraph", "그림"), ("equation", "x+1")]
+
+
+def test_a_cell_spanning_columns_no_other_cell_starts_in_keeps_their_places(tmp_path):
+    rows = [[("제목", 0, 0, 2, 1)], [("본문", 0, 1, 2, 1)]]
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(table_paragraph(rows))]))
+
+    assert result.blocks[0]["text"] == "제목\t\n본문\t"
+
+
+def test_once_reading_stops_the_parts_after_are_not_read(tmp_path):
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(paragraph("가"), paragraph("나")), b"<hs:sec"]), replace(LIMITS, max_blocks=1))
+
+    assert ([block["text"] for block in result.blocks], result.partial) == (["가"], True)
 
 
 def test_pictures_and_ole_objects_are_left_out_with_objects_skipped(tmp_path):

@@ -92,8 +92,7 @@ def equation(script: str) -> str:
 
 
 def text_box(*paragraphs: str) -> str:
-    body = [each if each.startswith("<") else paragraph(each) for each in paragraphs]
-    return run(f'<hp:rect id="3"><hp:shapeComment>사각형입니다.</hp:shapeComment><hp:drawText lastWidth="1" name="" editable="0">{sub_list(*body)}</hp:drawText></hp:rect>')
+    return run(f'<hp:rect id="3"><hp:shapeComment>사각형입니다.</hp:shapeComment><hp:drawText lastWidth="1" name="" editable="0">{_paragraphs(paragraphs)}</hp:drawText></hp:rect>')
 
 
 def picture() -> str:
@@ -104,13 +103,18 @@ def ole() -> str:
     return run('<hp:ole id="5" binaryItemIDRef="ole1"/>')
 
 
-def page_header(value: str, kind: str = "header") -> str:
-    """A header (kind footer: a footer) control, which Hangul writes in the first paragraph of a section."""
-    return run(f'<hp:ctrl><hp:{kind} id="6" applyPageType="BOTH">{sub_list(paragraph(value))}</hp:{kind}></hp:ctrl>')
+def _paragraphs(paragraphs) -> str:
+    return sub_list(*(each if each.startswith("<") else paragraph(each) for each in paragraphs))
 
 
-def hidden_comment(value: str) -> str:
-    return run(f'<hp:ctrl><hp:hiddenComment>{sub_list(paragraph(value))}</hp:hiddenComment></hp:ctrl>')
+def page_header(*paragraphs: str, kind: str = "header") -> str:
+    """A header (kind footer: a footer) control, which Hangul writes in the first paragraph of a section; a str that is
+    no markup is a paragraph of that text."""
+    return run(f'<hp:ctrl><hp:{kind} id="6" applyPageType="BOTH">{_paragraphs(paragraphs)}</hp:{kind}></hp:ctrl>')
+
+
+def hidden_comment(*paragraphs: str) -> str:
+    return run(f"<hp:ctrl><hp:hiddenComment>{_paragraphs(paragraphs)}</hp:hiddenComment></hp:ctrl>")
 
 
 def section(*paragraphs: str) -> str:
