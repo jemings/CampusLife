@@ -7,7 +7,9 @@ import unicodedata
 import uuid
 
 import pytest
-from test_admin import ORIGIN, hub, log_in, source, submitted
+from html.parser import HTMLParser
+
+from test_admin import ORIGIN, browser_origin, hub, log_in, source, submitted
 
 from campuslife_hub import artifacts, inbox, jobs, mutations, purge, review_admin, store, suggestions
 from campuslife_hub.jobs import JobSpec, Pipeline
@@ -246,10 +248,8 @@ async def test_a_patch_item_suggestion_is_edited_by_its_to_and_accepted(tmp_path
         path = f"/suggestions/{suggestion['id']}"
         page = await client.get(path)
 
-        assert "2026-03-16T14:59:00.000Z" in page.text and 'name="edit.title"' not in page.text
-        _, answer = await submitted(client, path, f"{path}/accept", data={
-            "mutation_id": MUTATION_ID.search(page.text).group(1), "edit.due_at": "2026-03-30T14:59:00.000Z",
-        })
+        assert "now 2026-03-16 23:59 +09:00" in page.text and 'name="edit.title"' not in page.text
+        _, answer = await sent(client, path, f"{path}/accept", **{"edit.due_at": "2026-03-30T23:59"})
 
         assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item_id}"
         assert (await row(admin, Entity.ITEM, item_id))["due_at"] == "2026-03-30T14:59:00.000Z"
@@ -478,3 +478,387 @@ async def test_a_suggestion_says_which_it_conflicts_with_and_that_the_user_accep
 
     assert f'Conflicts with <a href="/suggestions/{first["id"]}">Due Monday</a></p>' in before.text
     assert f'Conflicts with <a href="/suggestions/{first["id"]}">Due Monday</a> You accepted it.' in after.text
+
+
+
+class DrawnForm(HTMLParser):
+    """The controls of the form posting to action, as a browser sends them unchanged (HTML, "constructing the entry
+    list"): an input's value with CR and LF taken out, a textarea's text without the one LF that follows its start tag
+    and with CRLF line ends, the first option of a select unless one is selected, a box only when it is ticked, and no
+    button but the one pressed."""
+
+    def __init__(self, action):
+        super().__init__(convert_charrefs=True)
+        self.action, self.inside, self.entries, self.textarea, self.select = action, False, {}, None, None
+
+    def handle_starttag(self, tag, attrs):
+        named = dict(attrs)
+        if tag == "form":
+            self.inside = named.get("action") == self.action
+        elif not self.inside or "name" not in named:
+            return
+        elif tag == "input":
+            kind = named.get("type", "text")
+            if kind in ("checkbox", "radio") and "checked" not in named or kind in ("submit", "button", "reset", "image"):
+                return
+            value = named.get("value") or ""
+            self.entries[named["name"]] = value if kind in ("hidden", "checkbox", "radio") else value.replace("\r", "").replace("\n", "")
+        elif tag == "textarea":
+            self.textarea = [named["name"], ""]
+        elif tag == "select":
+            self.select = named["name"]
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_data(self, data):
+        if self.textarea is not None:
+            self.textarea[1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.inside = False
+        elif tag == "textarea" and self.textarea is not None:
+            name, text = self.textarea
+            text = text.removeprefix("\n").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+            self.entries[name], self.textarea = text, None
+        elif tag == "select":
+            self.select = None
+
+
+def drawn(text, action):
+    form = DrawnForm(action)
+    form.feed(text)
+    assert form.entries, f"no form posts to {action}"
+    return form.entries
+
+
+async def sent(client, page_path, action, **typed):
+    """The page at page_path and the answer to its form sent to action as a browser sends it, with what the user
+    typed over the drawn values: typed["edit.x"] is a field's new text."""
+    page = await client.get(page_path)
+    return page, await client.post(action, data={**drawn(page.text, action), **typed}, headers={"origin": browser_origin(page, action)})
+
+
+async def suggestion_sent(client, suggestion, **typed):
+    path = f"/suggestions/{suggestion['id']}"
+    return await sent(client, path, f"{path}/accept", **typed)
+
+
+OPPORTUNITY = {"kind": "opportunity", "title": "Scholarship", "fields": {"eligibility_text": "Undergraduates\nGPA 3.0 or more"}}
+
+
+@pytest.mark.parametrize("proposal", [
+    TASK, EVENT, {**TASK, "body": "first\nsecond", "due_at": "2026-03-16T14:59:30.123Z"}, OPPORTUNITY,
+])
+async def test_accepting_the_form_as_drawn_writes_what_was_proposed(tmp_path, proposal):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, proposal)
+
+        _, answer = await suggestion_sent(client, suggestion)
+        [item] = await items(admin)
+
+    assert answer.status_code == 303
+    assert {key: item[key] for key in proposal} == proposal
+
+
+async def test_text_of_several_lines_is_drawn_in_a_textarea_that_keeps_its_first_line(tmp_path):
+    """An input's value loses its line ends in the browser, and the parser drops the LF right after <textarea>."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, {**OPPORTUNITY, "fields": {"eligibility_text": "\nAfter a blank line"}})
+
+        page = await client.get(f"/suggestions/{suggestion['id']}")
+        await suggestion_sent(client, suggestion)
+        [item] = await items(admin)
+
+    assert '<textarea name="edit.fields.eligibility_text"' in page.text
+    assert item["fields"]["eligibility_text"] == "\nAfter a blank line"
+
+
+@pytest.mark.parametrize(("proposal", "action", "emptied", "kept"), [
+    ({**TASK, "body": "Pages 10-20"}, "create_item", "edit.body", ("body", "Pages 10-20")),
+    ({**TASK, "due_at": "2026-03-16T14:59:00.000Z"}, "create_item", "edit.due_at", ("due_at", "2026-03-16T14:59:00.000Z")),
+    (None, "patch_item", "edit.due_at", ("due_at", "2026-03-23T14:59:00.000Z")),
+])
+async def test_an_emptied_field_keeps_what_was_proposed(tmp_path, proposal, action, emptied, kept):
+    """Orchestrator decision 2026-11-30: clearing a column is #10's Item editing, not an accept."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        if action == "patch_item":
+            item_id = new_id()
+            await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": item_id,
+                                                   "data": {**TASK, "due_at": "2026-03-16T14:59:00.000Z"}}], admin.core.hub_device)
+            proposal = {"entity": "item", "id": item_id, "set": {"due_at": {"from": "2026-03-16T14:59:00.000Z", "to": "2026-03-23T14:59:00.000Z"}}}
+        suggestion = await proposed(admin, artifact_id, proposal, action=action)
+
+        _, answer = await suggestion_sent(client, suggestion, **{emptied: ""})
+        [item] = await items(admin)
+
+    assert answer.status_code == 303
+    assert item[kept[0]] == kept[1]
+
+
+async def test_a_time_is_shown_and_read_in_asia_seoul(tmp_path):
+    """D11: an instant is kept in UTC and shown in Asia/Seoul; a field left as drawn keeps the instant to the millisecond."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        kept = await proposed(admin, artifact_id, {**TASK, "title": "Kept", "due_at": "2027-03-16T14:59:30.123Z"})
+        typed = await proposed(admin, artifact_id, {**TASK, "title": "Typed", "due_at": "2027-03-10T05:00:00.000Z"})
+
+        page = await client.get(f"/suggestions/{kept['id']}")
+        await suggestion_sent(client, kept)
+        await suggestion_sent(client, typed, **{"edit.due_at": "2027-03-16T23:59"})
+        made = {item["title"]: item for item in await items(admin)}
+        shown = await client.get(f"/items/{made['Kept']['id']}")
+
+    assert '<input type="datetime-local" name="edit.due_at" value="2027-03-16T23:59">' in page.text and "+09:00" in page.text
+    assert made["Kept"]["due_at"] == "2027-03-16T14:59:30.123Z"
+    assert made["Typed"]["due_at"] == "2027-03-16T14:59:00.000Z"
+    assert "<dt>due_at</dt><dd>2027-03-16 23:59 +09:00</dd>" in shown.text
+
+
+@pytest.mark.parametrize(("typed", "written"), [
+    ({"edit.title": "123"}, ("title", "123")),
+    ({"edit.title": "null"}, ("title", "null")),
+    ({"edit.fields.place_text": "301"}, ("fields", {"category": "club", "place_text": "301"})),
+    ({"edit.fields.place_text": "true"}, ("fields", {"category": "club", "place_text": "true"})),
+    ({"edit.body": "42"}, ("body", "42")),
+    ({"edit.all_day": "false"}, ("all_day", False)),
+])
+async def test_a_field_the_contract_types_as_text_takes_what_is_typed_and_another_reads_json(tmp_path, typed, written):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT)
+
+        _, answer = await suggestion_sent(client, suggestion, **typed)
+        [item] = await items(admin)
+
+    assert answer.status_code == 303 and item[written[0]] == written[1]
+
+
+async def test_a_field_not_of_text_that_reads_as_no_json_is_sent_as_text_and_refused(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT)
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.all_day": "{bad"})
+
+        assert answer.status_code == 409 and "schema" in answer.text and await items(admin) == []
+
+
+async def test_a_patch_shows_each_key_as_the_item_has_it_now(tmp_path):
+    """A text column's change carries a hash, not the old text, so the page reads the Item."""
+    from campuslife_contracts import text_hash
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        item_id = new_id()
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": item_id,
+                                               "data": {**TASK, "body": "the <b>original</b> body"}}], admin.core.hub_device)
+        suggestion = await proposed(admin, artifact_id, {"entity": "item", "id": item_id, "set": {
+            "body": {"from_hash": text_hash("the <b>original</b> body"), "to": "new body"}}}, action="patch_item")
+
+        page = await client.get(f"/suggestions/{suggestion['id']}")
+
+    assert "now the &lt;b&gt;original&lt;/b&gt; body" in page.text
+
+
+async def tag_form(client, item_id):
+    page = await client.get(f"/items/{item_id}")
+    return drawn(page.text, f"/items/{item_id}/tags")
+
+
+async def an_item(admin, data=TASK):
+    item_id = new_id()
+    await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": item_id, "data": data}],
+                          admin.core.hub_device)
+    return item_id
+
+
+async def counts(admin):
+    def counted(snap):
+        tables = [name for (name,) in snap.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        return {table: snap.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0] for table in tables}
+    return await admin.core.db.read(counted)
+
+
+async def test_a_form_sent_again_with_other_values_says_it_was_sent_and_changes_nothing(tmp_path):
+    """The back button gives the page with the ids it drew; what the second send says is not written."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id)
+        item_id = await an_item(admin)
+        tags = await tag_form(client, item_id)
+        capture = drawn((await client.get("/inbox")).text, f"/captures/{capture_id}/item")
+        accept = drawn((await client.get(f"/suggestions/{suggestion['id']}")).text, f"/suggestions/{suggestion['id']}/accept")
+
+        answers = []
+        for action, form, first, second in [
+            (f"/items/{item_id}/tags", tags, {"name": "alpha", "color": "#000000"}, {"name": "beta", "color": "#000000"}),
+            (f"/captures/{capture_id}/item", capture, {"kind": "note", "title": "first"}, {"kind": "event", "title": "second"}),
+            (f"/suggestions/{suggestion['id']}/accept", accept, {}, {"edit.title": "Other title"}),
+        ]:
+            await client.post(action, data={**form, **first}, headers=ORIGIN)
+            answers.append(await client.post(action, data={**form, **second}, headers=ORIGIN))
+        names = await admin.core.db.read(lambda snap: [json.loads(data)["name"] for (data,) in snap.execute("SELECT data FROM tags")])
+        titles = sorted(item["title"] for item in await items(admin))
+        created = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["created_item_id"]
+
+    assert [answer.status_code for answer in answers] == [200, 200, 200]
+    assert all("sent before" in answer.text for answer in answers)
+    assert f'href="/items/{created}"' in answers[2].text
+    assert names == ["alpha"] and titles == ["Read chapter 3", "Read chapter 3", "first"]
+
+
+@pytest.mark.parametrize(("item_part", "tag_part", "status"), [
+    ("nope", "{tag}", 400), ("{item}", "nope", 400), ("{item}", "{other}", 404),
+])
+async def test_removing_a_tag_the_item_does_not_have_is_refused_with_nothing_written(tmp_path, item_part, tag_part, status):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        await sent(client, f"/items/{item_id}", f"/items/{item_id}/tags", name="exam", color="#000000")
+        [tag_id] = await admin.core.db.read(lambda snap: [identifier for (identifier,) in snap.execute("SELECT id FROM tags")])
+        before = await counts(admin)
+
+        path = f"/items/{item_part}/tags/{tag_part}/remove".format(item=item_id, tag=tag_id, other=new_id())
+        answer = await client.post(path, data={"mutation_id": new_id()}, headers=ORIGIN)
+        bad_id = await client.post(f"/items/{item_id}/tags/{tag_id}/remove", data={"mutation_id": "x"}, headers=ORIGIN)
+
+        assert (answer.status_code, bad_id.status_code) == (status, 400)
+        assert await counts(admin) == before
+
+
+async def test_a_tag_form_needs_its_ids_a_name_and_a_color(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        form = await tag_form(client, item_id)
+        before = await counts(admin)
+
+        answers = [await client.post(f"/items/{item_id}/tags", data=data, headers=ORIGIN) for data in (
+            {**form, "tag_id": "x", "name": "exam", "color": "#000000"},
+            {**form, "name": "exam", "color": "red"},
+            {**form, "name": "   ", "color": "#000000"},
+        )]
+
+        assert [answer.status_code for answer in answers] == [400, 400, 400]
+        assert await counts(admin) == before
+
+
+async def test_a_tag_name_is_stripped_kept_nfc_and_escaped(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+
+        await sent(client, f"/items/{item_id}", f"/items/{item_id}/tags", name="  <b>exam</b>  ", color="#000000")
+        [tag] = await admin.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM tags")])
+        page = await client.get(f"/items/{item_id}")
+
+    assert tag["name"] == "<b>exam</b>"
+    assert "&lt;b&gt;exam&lt;/b&gt;" in page.text and "<b>exam</b>" not in page.text
+
+
+async def test_an_item_of_a_capture_takes_a_stripped_nfc_title(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, _ = await imported(admin, tmp_path)
+
+        await sent(client, "/inbox", f"/captures/{capture_id}/item", kind="note", title=f"  {unicodedata.normalize('NFD', HOMEWORK)}  ")
+        [item] = await items(admin)
+
+    assert item["title"] == HOMEWORK
+
+
+async def test_an_item_of_a_capture_the_hub_does_not_have_is_not_found(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, _ = await imported(admin, tmp_path)
+        form = drawn((await client.get("/inbox")).text, f"/captures/{capture_id}/item")
+        before = await counts(admin)
+
+        answer = await client.post(f"/captures/{new_id()}/item", data={**form, "kind": "note", "title": "t"}, headers=ORIGIN)
+
+        assert answer.status_code == 404 and await counts(admin) == before
+
+
+async def test_a_batch_the_applier_refuses_shows_each_answer(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, _ = await imported(admin, tmp_path)
+        form = drawn((await client.get("/inbox")).text, f"/captures/{capture_id}/item")
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": form["item_id"],
+                                               "data": {**TASK, "title": "Taken"}}], admin.core.hub_device)
+
+        answer = await client.post(f"/captures/{capture_id}/item", data={**form, "kind": "note", "title": "Mine"}, headers=ORIGIN)
+
+        assert answer.status_code == 409 and "Not done" in answer.text
+        assert [item["title"] for item in await items(admin)] == ["Taken"]
+
+
+MARKUP = "<i>x</i>"
+SHEET = "<img src=x onerror=1>"
+"""Markup a sheet name may carry: it may not hold a slash."""
+
+
+async def test_what_a_capture_an_item_a_locator_and_a_conflicting_pair_carry_is_escaped(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, attachment, artifact_id = await grounds(admin, tmp_path)
+        capture = await row(admin, Entity.CAPTURE, capture_id)
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.CAPTURE, capture_id),
+                                                         {**capture, "url": f"https://example.invalid/{MARKUP}", "user_note": MARKUP}))
+        sha = attachment["blob_sha256"]
+        first = await proposed(admin, artifact_id, {**TASK, "title": f"first {MARKUP}"}, [
+            {"v": 1, "kind": "doc_path", "blob": sha, "heading_path": [MARKUP], "block_index": 0},
+            {"v": 1, "kind": "sheet_range", "blob": sha, "sheet": SHEET, "a1": "A1"},
+        ])
+        await admin.core.db.write(lambda tx: suggestions.propose(
+            tx, artifact_id, "create_item", {**TASK, "title": "second"}, [], conflicts_with=[first["id"]]))
+        item_id = await an_item(admin, {**EVENT, "body": MARKUP, "fields": {"category": "club", "place_text": MARKUP}})
+
+        pages = [await client.get("/inbox"), await client.get(f"/items/{item_id}")]
+        _, decided = await submitted(client, "/inbox", "/inbox/decide", data=await chosen_form(client, [first], "chosen:accept"))
+        pages.append(decided)
+
+    for page in pages:
+        assert MARKUP not in page.text and SHEET not in page.text
+    assert pages[0].text.count("&lt;i&gt;x&lt;/i&gt;") == 5 and "&lt;img src=x onerror=1&gt;!A1" in pages[0].text
+    assert pages[1].text.count("&lt;i&gt;x&lt;/i&gt;") == 2
+    assert "first &lt;i&gt;x&lt;/i&gt;" in decided.text
+
+
+async def test_the_inbox_draws_two_hundred_of_each_part_and_says_how_many_more(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        await admin.core.db.write(lambda tx: [suggestions.propose(tx, artifact_id, "create_item", {**TASK, "title": f"Task {n}"}, [])
+                                              for n in range(review_admin.INBOX_ROWS + 1)])
+
+        page = await client.get("/inbox", params={"show": "suggestions"})
+
+    assert page.text.count('name="chosen"') == review_admin.INBOX_ROWS
+    assert "1 more" in page.text
+
+
+async def test_a_suggestion_of_an_action_this_hub_does_not_know_can_only_be_dismissed(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id)
+        newer = {**suggestion, "action": "split_item"}
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]), newer))
+
+        page = await client.get("/inbox")
+
+    assert f'value="{suggestion["id"]}:dismiss"' in page.text and f'value="{suggestion["id"]}:accept"' not in page.text
+    assert "this Hub can only dismiss it" in page.text
