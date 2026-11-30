@@ -94,7 +94,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 확장자 + MIME + magic bytes 기반 형식 탐지, extractor subprocess 격리
 - PDF 텍스트·스캔 OCR, PPTX, DOCX, XLSX/CSV (#6)
 - PDF 렌디션(rendition Artifact, D26, 변환기는 LibreOffice와 H2Orestart, D31)
-- HWP/HWPX adapter와 미지원 fallback (#7)
+- HWPX·HWP 5 추출기, HWP 3.x는 미지원으로 HWPX 저장을 안내 (#7 완료, D32. 실제 한컴 저장본 확인은 [사내] #60)
 - ZIP 안전 검사, 코드/Jupyter, 오디오/비디오/자막 (#13)
 - 결정적 ContentBlock id와 공통 Locator (D13)
 - 여러 파일 간 통합 요약, 상충 지시는 `conflicts_with` Suggestion 쌍 (#8 확장)
