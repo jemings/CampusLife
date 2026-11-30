@@ -104,7 +104,7 @@ def test_a_table_is_one_block_of_rows_and_cells_with_a_merged_cell_written_once(
         "<w:tbl><w:tblPr/>"
         f"<w:tr>{cell(paragraph('주차', 'Heading1'))}{cell(paragraph('주제'))}{cell(paragraph('비고'))}</w:tr>"
         f"<w:tr>{cell(paragraph('1') + paragraph('둘째 줄'), '<w:vMerge w:val=\"restart\"/>')}{cell(paragraph('합친 칸'), '<w:gridSpan w:val=\"2\"/>')}</w:tr>"
-        f"<w:tr>{cell(paragraph(''), '<w:vMerge/>')}{cell(nested)}{cell('<w:p><w:r><w:t>탭</w:t><w:tab/><w:t>칸</w:t></w:r></w:p>')}</w:tr>"
+        f"<w:tr>{cell(paragraph('가려진'), '<w:vMerge/>')}{cell(nested)}{cell('<w:p><w:r><w:t>탭</w:t><w:tab/><w:t>칸</w:t></w:r></w:p>')}</w:tr>"
         "</w:tbl>"
     )
 
