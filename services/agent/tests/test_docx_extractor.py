@@ -246,7 +246,10 @@ def test_a_tracked_property_change_keeps_the_paragraphs_present_style(tmp_path):
     [
         '<w:p><w:pPr><w:outlineLvl w:val="¹"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>',
         f'<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="²"/></w:tcPr>{paragraph("x")}</w:tc></w:tr></w:tbl>',
+        f'<w:p><w:pPr><w:outlineLvl w:val="{chr(0x660)}"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>',
+        f'<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="{chr(0x663)}"/></w:tcPr>{paragraph("x")}</w:tc></w:tr></w:tbl>',
     ],
+    ids=["superscript level", "superscript span", "arabic-indic level", "arabic-indic span"],
 )
 def test_a_number_written_in_other_digits_than_ascii_is_no_number(tmp_path, body):
     result = extracted(docx(tmp_path / "a.docx", body))
@@ -271,4 +274,34 @@ def test_an_equation_is_left_out_with_a_warning(tmp_path):
     result = extracted(docx(tmp_path / "a.docx", body))
 
     assert texts(result) == ["식: "]
+    assert result.warnings == [OBJECTS_SKIPPED]
+
+
+def test_a_tracked_cell_change_keeps_the_cells_present_merge_and_span(tmp_path):
+    """The old w:vMerge and w:gridSpan a w:tcPrChange keeps neither hide the cell's text nor widen it."""
+    change = '<w:tcPrChange w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"><w:tcPr><w:vMerge/><w:gridSpan w:val="3"/></w:tcPr></w:tcPrChange>'
+    body = f'<w:tbl><w:tr><w:tc>{paragraph("위")}</w:tc></w:tr><w:tr><w:tc><w:tcPr>{change}</w:tcPr>{paragraph("A")}</w:tc><w:tc>{paragraph("B")}</w:tc></w:tr></w:tbl>'
+
+    assert texts(extracted(docx(tmp_path / "a.docx", body))) == ["위\nA\tB"]
+
+
+def test_an_inline_equation_is_left_out_with_a_warning(tmp_path):
+    body = '<w:p><w:r><w:t>식 </w:t></w:r><m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath><w:r><w:t>끝</w:t></w:r></w:p>'
+
+    result = extracted(docx(tmp_path / "a.docx", body))
+
+    assert texts(result) == ["식 끝"]
+    assert result.warnings == [OBJECTS_SKIPPED]
+
+
+@pytest.mark.parametrize("equation", ["m:oMath", "m:oMathPara"])
+def test_word_text_inside_an_equation_is_left_out_with_it(tmp_path, equation):
+    """An equation's run may carry w:t (Word's own run properties around math text); it is the equation's, not the paragraph's."""
+    inner = '<m:oMath><m:r><w:rPr/><w:t>leak</w:t></m:r></m:oMath>'
+    math = inner if equation == "m:oMath" else f"<m:oMathPara>{inner}</m:oMathPara>"
+    body = f'<w:p><w:r><w:t>a</w:t></w:r>{math}</w:p>'
+
+    result = extracted(docx(tmp_path / "a.docx", body))
+
+    assert texts(result) == ["a"]
     assert result.warnings == [OBJECTS_SKIPPED]

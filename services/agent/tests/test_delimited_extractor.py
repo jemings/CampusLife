@@ -193,6 +193,30 @@ def test_a_file_cut_at_the_byte_budget_is_partial_even_when_its_text_fits(tmp_pa
     assert result.partial and result.warnings == ["limit_reached"]
 
 
+@pytest.mark.parametrize("end", ["\n", "\r"])
+def test_a_file_cut_mid_line_at_the_byte_budget_keeps_its_whole_lines_and_its_last_record_cites_the_document(tmp_path, end):
+    """Nine bytes a line, so the byte budget (400 bytes) falls inside the 45th line, after one of its characters."""
+    face = chr(0x1F600)
+
+    result = extracted(tmp_path, (face * 2 + end).encode() * 100, limits=Limits(max_text_chars=100))
+
+    assert [text for _, text, _ in rows(result)] == [face * 2] * 44
+    assert [ref for _, _, ref in rows(result)] == [at(f"A{number}") for number in range(1, 44)] + [{"kind": "document"}]
+    assert result.partial and result.warnings == ["limit_reached"]
+
+
+@pytest.mark.parametrize("end", ["\n", "\r"])
+def test_a_quoted_field_cut_at_the_byte_budget_does_not_cite_a_range(tmp_path, end):
+    """The cut falls inside a quoted field, after a line end in it: the unfinished field is the last record's, whose
+    range is unknown (the orchestrator's decision on the PR3 re-review); its text is kept."""
+    data = f'a,b,c\n1,"xx{end}'.encode() + b"y" * 200 + b'",3\n'
+
+    result = extracted(tmp_path, data, limits=Limits(max_text_chars=20))
+
+    assert rows(result) == [("table_header", "a\tb\tc", at("A1:C1")), ("table_row", "1\txx ", {"kind": "document"})]
+    assert result.partial
+
+
 def test_a_file_of_carriage_returns_alone_cut_at_the_byte_budget_keeps_its_whole_lines(tmp_path):
     result = extracted(tmp_path, b"a,b\r" + b"1,2\r" * 20, limits=Limits(max_text_chars=8))
 
