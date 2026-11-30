@@ -20,7 +20,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from .document import LIMIT_REACHED, Outline
+from .document import LIMIT_REACHED, REPLACED_CHARACTERS, Outline
 from .extracted import Extracted
 from .limits import Limits
 from .sheet import Cell, Rows
@@ -69,7 +69,7 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
     outline = Outline(limits)
     result = outline.result
     if replaced:
-        result.warn("replaced_characters")
+        result.warn(REPLACED_CHARACTERS)
     if cut:
         text = text[:max(text.rfind("\n"), text.rfind("\r")) + 1]
     rows = Rows(outline, None)
