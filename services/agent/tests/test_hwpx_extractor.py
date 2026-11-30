@@ -7,6 +7,7 @@ import malicious_files
 import pytest
 from extracted_bodies import stored
 from hwp_files import (
+    BODY,
     captioned_picture,
     captioned_table,
     cell,
@@ -472,3 +473,22 @@ def test_a_table_keeps_no_rows_past_the_text_reading_could_return():
     table.end_row()
 
     assert table.lines == ["000\t값", "001\t값"]
+
+
+def test_a_paragraph_without_a_shape_reference_takes_the_shape_whose_id_is_empty(tmp_path):
+    """As before the flow was shared with HWP: a missing paraPrIDRef looks up the shape of id ""."""
+    header = header_part({"": ("OUTLINE", 0), BODY: ("NONE", 0)})
+    body = section('<hp:p id="0">' + run(text("모양 없는 제목")) + "</hp:p>", paragraph("본문"))
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [body], header=header))
+
+    assert places(result) == [("heading", "모양 없는 제목", [], 0), ("paragraph", "본문", ["모양 없는 제목"], 0)]
+
+
+def test_a_later_cell_address_that_is_no_number_clears_the_one_before(tmp_path):
+    """As before the flow was shared with HWP: the last cellAddr of a cell is its address, unreadable or not."""
+    cell_markup = cell(paragraph("칸"), col=1, row=0).replace("<hp:cellSpan", '<hp:cellAddr colAddr="x" rowAddr="0"/><hp:cellSpan')
+
+    result = extracted(hwpx(tmp_path / "a.hwpx", [section(table_paragraph([[cell_markup]]))]))
+
+    assert result.blocks[0]["text"] == "칸"
