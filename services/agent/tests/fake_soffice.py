@@ -63,8 +63,19 @@ def act(behavior: str, source: Path, pdf: Path) -> int:
         pdf.write_bytes(b"<html>not a PDF</html>\n%%EOF\n")
     elif behavior == "empty":
         pdf.write_bytes(b"")
+    elif behavior == "early_eof":
+        pdf.write_bytes(b"%PDF-1.7\n%%EOF\n" + b"0" * 2048)
+    elif behavior == "link":
+        elsewhere = pdf.with_name("elsewhere.pdf")
+        elsewhere.write_bytes(b"%PDF-1.7\n%" + source.read_bytes() + b"\n%%EOF\n")
+        pdf.symlink_to(elsewhere)
     elif behavior == "no_pdf":
         print("Error: source file could not be loaded", file=sys.stderr)
+    elif behavior == "long_stderr":
+        print("w" * 500 + "\nError: source file could not be loaded", file=sys.stderr)
+    elif behavior == "hog":
+        held = bytearray(1 << 33)
+        held[-1] = 1
     elif behavior == "fail":
         print("soffice.bin: fatal error", file=sys.stderr)
         return 3

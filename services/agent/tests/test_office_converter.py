@@ -4,6 +4,7 @@ on a copy of the Blob, and what it does maps to one outcome. A fake tool stands 
 import hashlib
 import json
 import os
+import signal
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -14,13 +15,16 @@ from extract_harness import TEST_LIMITS, hub_with
 from office_files import cell, docx, paragraph, pptx, row, shape, worksheet, xlsx
 from test_capture_commit import blob_store, device, feed
 
+from campuslife_hub.extract import office
 from campuslife_hub.extract.extractors import Extractor, libreoffice
 from campuslife_hub.extract.framework import Files
+from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode
 
 __all__ = ["blob_store", "device"]
 
 FAKE = Path(__file__).with_name("fake_soffice.py")
+WINDOWS = sys.platform == "win32"
 
 
 def sha(data):
@@ -132,11 +136,37 @@ async def test_a_tool_that_is_not_there_blocks_the_job_as_needing_a_conversion(d
     assert await hub.artifacts("rendition") == []
 
 
+def program_file(path, mode):
+    path.write_bytes(b"not a program\n")
+    path.chmod(mode)
+    return (str(path),)
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(lambda tmp_path: program_file(tmp_path / "soffice", 0o644), id="not executable"),
+    pytest.param(
+        lambda tmp_path: program_file(tmp_path / "soffice", 0o755), id="not a program",
+        marks=pytest.mark.skipif(WINDOWS, reason="Windows has no execute bit: the case above is this one there"),
+    ),
+])
+async def test_a_tool_that_cannot_be_started_blocks_the_job_as_needing_a_conversion(db, device, blob_store, tmp_path, make):
+    hub = hub_with(db, blob_store, device, tmp_path, libreoffice(make(tmp_path), "7.6.4.1"), base=())
+    await hub.capture(("deck.pptx", deck(tmp_path)))
+
+    await hub.settle()
+
+    [job] = await hub.jobs("render.libreoffice")
+    assert (job.state, job.outcome_code, job.attempts) == (JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION, 1)
+
+
 @pytest.mark.parametrize(("behavior", "said"), [
     ("no_pdf", "Error: source file could not be loaded"),
+    ("long_stderr", "Error: source file could not be loaded"),
     ("empty", "fake soffice: empty"),
     ("not_pdf", "fake soffice: not_pdf"),
     ("no_eof", "fake soffice: no_eof"),
+    ("early_eof", "fake soffice: early_eof"),
+    pytest.param("link", "fake soffice: link", marks=pytest.mark.skipif(WINDOWS, reason="a symbolic link needs a privilege on Windows")),
 ])
 async def test_soffice_that_exits_0_without_a_whole_pdf_fails_the_job_as_unsupported(db, device, blob_store, tmp_path, behavior, said):
     hub = converting(db, blob_store, device, tmp_path, behavior)
@@ -174,6 +204,39 @@ async def test_soffice_that_runs_past_the_time_limit_fails_the_job_as_unsafe(db,
     [job] = await hub.jobs("render.libreoffice")
     assert (job.state, job.outcome_code) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT)
     assert seen(tmp_path)["argv"][-1].endswith("source.pptx")
+    assert not (tmp_path / "work" / job.id).exists()
+    if not WINDOWS:
+        assert still_running(str(tmp_path / "seen.json")) == []
+
+
+def still_running(marker):
+    """POSIX: the processes whose command line names marker, killed so that none outlives the test."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit() and marker.encode() in (entry / "cmdline").read_bytes() and b"\0State:\tZ" not in b"\0" + (entry / "status").read_bytes():
+                found.append(int(entry.name))
+        except OSError:
+            pass
+    for pid in found:
+        os.kill(pid, signal.SIGKILL)
+    return found
+
+
+async def test_soffice_that_needs_more_memory_than_the_limit_fails_the_job(db, device, blob_store, tmp_path):
+    """Unsafe input on Windows, where the Job Object sees soffice break the limit; on POSIX it dies of the child's
+    RLIMIT_AS with a non-zero exit, which the child cannot tell from a crash (accepted, as for PDFium, #90)."""
+    hub = converting(db, blob_store, device, tmp_path, "hog")
+    await hub.capture(("deck.pptx", deck(tmp_path)))
+
+    await hub.settle()
+    await hub.settle(retries=1)
+
+    [job] = await hub.jobs("render.libreoffice")
+    if WINDOWS:
+        assert (job.state, job.outcome_code, job.attempts) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT, 1)
+    else:
+        assert (job.state, job.outcome_code, job.attempts) == (JobState.FAILED, None, 2)
 
 
 def document(tmp_path):
@@ -208,6 +271,17 @@ def test_where_soffice_is_installed_is_not_part_of_the_pipeline_and_its_version_
     assert Files.pipeline(here) == Files.pipeline(there)
     assert Files.pipeline(here) != Files.pipeline(newer)
     assert here.job_type == "render.libreoffice"
+
+
+def test_the_libreoffice_converter_runs_under_its_own_unmeasured_bounds():
+    assert libreoffice(("soffice",), "7.6.4.1").limits == office.LIMITS == Limits(timeout_s=120.0, mem_bytes=1 << 30)
+
+
+def test_a_tool_is_a_tuple_and_never_a_string_split_into_letters():
+    with pytest.raises(ValueError, match="argv prefix"):
+        Extractor("convert", "1", "campuslife_hub.extract.office:render", {}, "render", tool="soffice")
+    with pytest.raises(ValueError, match="argv prefix"):
+        Extractor("convert", "1", "campuslife_hub.extract.office:render", {}, "render", tool=["soffice"])
 
 
 def test_only_a_converter_runs_a_tool_and_the_libreoffice_converter_needs_one():
