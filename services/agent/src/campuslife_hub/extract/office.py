@@ -12,11 +12,12 @@ render lays out the job's work directory, the parent of out, as soffice needs it
 - in/source<ext>: a copy of the Blob, so soffice's lock file and its output's name stay in the work directory and the
   Blob's file keeps its attributes (decision 4);
 - out/: where soffice writes source.pdf, which render moves to out;
-- soffice.log: what soffice prints, on stdout or stderr, kept out of the child's own stdout, which carries its result.
+- soffice.err: what soffice prints on stderr. Its stdout, a line per file naming both paths, is dropped: neither
+  reaches the child's own stdout, which carries its result.
 
 What soffice did maps to one result (decision 6): a tool that cannot be started blocks the job, needs_conversion; a
 non-zero exit is a crash, tried once more; an exit 0 that leaves no whole PDF (its head %PDF-, %%EOF in its last
-KiB) fails it, unsupported, with the tail of soffice.log. unsupported takes in damaged and encrypted files alike.
+KiB) fails it, unsupported, with the tail of soffice.err. unsupported takes in damaged and encrypted files alike.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ PDF_END = b"%%EOF"
 END_WINDOW = 1024
 """The last bytes of a PDF that must hold PDF_END."""
 REASON_CHARS = 200
-"""How much of soffice's output a failure keeps."""
+"""How much of soffice's stderr a failure keeps."""
 EXTENSION = re.compile(r"\.[a-z0-9]{1,8}")
 SETTINGS = (
     ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true"),
@@ -124,8 +125,8 @@ class Workspace:
         return self.root / "out"
 
     @property
-    def log(self) -> Path:
-        return self.root / "soffice.log"
+    def stderr(self) -> Path:
+        return self.root / "soffice.err"
 
     def source(self, conversion: Conversion) -> Path:
         return self.root / "in" / f"source{conversion.ext}"
@@ -172,9 +173,9 @@ def is_whole_pdf(path: Path) -> bool:
         return head == PDF_MAGIC and PDF_END in handle.read(END_WINDOW)
 
 
-def output_tail(log: Path) -> str:
-    with log.open("rb") as handle:
-        handle.seek(max(0, log.stat().st_size - 4 * REASON_CHARS))
+def stderr_tail(stderr: Path) -> str:
+    with stderr.open("rb") as handle:
+        handle.seek(max(0, stderr.stat().st_size - 4 * REASON_CHARS))
         return handle.read().decode("utf-8", "replace").strip()[-REASON_CHARS:]
 
 
@@ -189,15 +190,15 @@ def render(path: Path, params: Mapping[str, object], limits: Limits, out: Path, 
     work.settings.write_text(settings_xcu(), encoding="utf-8")
     work.outdir.mkdir()
     try:
-        with work.log.open("wb") as log:
+        with work.stderr.open("wb") as stderr:
             ran = subprocess.run(
-                command(tool, conversion, work), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                command(tool, conversion, work), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
                 cwd=work.root, env=tool_env(work.root),
             )
     except (FileNotFoundError, PermissionError) as error:
         raise Refused(Status.NEEDS_CONVERSION, f"the converter's tool {tool[0]!r} cannot be started: {error}") from error
     if ran.returncode != 0:
-        raise SofficeFailed(f"soffice exited {ran.returncode}: {output_tail(work.log)}")
+        raise SofficeFailed(f"soffice exited {ran.returncode}: {stderr_tail(work.stderr)}")
     if not is_whole_pdf(work.pdf(conversion)):
-        raise Refused(Status.UNSUPPORTED, f"soffice exited 0 and wrote no whole PDF: {output_tail(work.log)}")
+        raise Refused(Status.UNSUPPORTED, f"soffice exited 0 and wrote no whole PDF: {stderr_tail(work.stderr)}")
     os.replace(work.pdf(conversion), out)
