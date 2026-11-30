@@ -1456,20 +1456,36 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - `blob`이면 그 Blob 자신의 타임라인을 처음부터 잽니다. 오디오·비디오 파일이면 그 파일의 시각이고, 자막 파일이면 자막이 큐에 적은 시각입니다.
   - extraction 규칙 `block_anchor`는 그대로입니다. 모든 ref의 `blob`이 본문의 `blob`이고 `capture`가 없어야 합니다. 그래서 추출 블록의 `media_time`은 `blob` 앵커만 씁니다. Hub는 이것을 다시 구현하지 않고 `validate()`로 판정합니다.
   - D13·E17의 `media_time` 문장을 대체합니다. invalid fixture `media_time_by_blob`은 valid로 옮겼습니다.
-- **새 kind `line_range{blob, start_line, end_line}`:** 텍스트 파일(소스 코드 등)의 줄 범위이고 양 끝을 포함합니다. 줄은 디코드한 텍스트에서 1부터 세고, LF·CR LF·CR이 줄을 끝냅니다. `start_line` ≤ `end_line`입니다(규칙 `range_order`).
-- **새 kind `archive_member{blob, member:[경로…]}`:** `blob`은 압축 파일이고 `member`는 그 안의 멤버 경로입니다. 경로는 Hub가 디코드한 이름이고(NFC, D20 U2), 폴더는 `/`로 나눕니다. 압축 파일 안의 압축 파일에 든 멤버는 바깥 경로 뒤에 안쪽 경로를 잇습니다. 멤버 안의 위치는 이 kind에 아직 없고, 나중에 멤버를 더해 넓힙니다(additive).
+- **새 kind `line_range{blob, start_line, end_line}`:** 텍스트 파일(소스 코드 등)의 줄 범위이고 양 끝을 포함합니다. 줄은 디코드한 텍스트에서 1부터 세고, LF·CR LF·CR만 줄을 끝냅니다. `start_line` ≤ `end_line`입니다(규칙 `range_order`).
+  - 이 정의는 `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`와 다릅니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 줄을 끊지만, 이 정의는 끊지 않습니다.
+  - 근거(#13 PR1 리뷰): `ast`의 lineno와 Kotlin `lines()`가 이 정의와 같습니다. form feed나 U+2028이 든 소스를 splitlines로 세면 줄 번호가 편집기와 어긋나 밀립니다. 버린 안: splitlines 의미.
+- **새 kind `archive_member{blob, member:[경로…]}`:** `blob`은 압축 파일이고 `member`는 그 안의 멤버 경로입니다. 폴더는 `/`로 나눕니다. 압축 파일 안의 압축 파일에 든 멤버는 바깥 경로 뒤에 안쪽 경로를 잇습니다. 멤버 안의 위치는 이 kind에 아직 없고, 나중에 멤버를 더해 넓힙니다(additive).
+  - **이름 규칙(#13 PR1 리뷰):** 경로는 Hub가 디코드한 이름을 NFC로 바꾸고(D20 U2), 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것입니다. 스키마가 제어 문자를 거부합니다(invalid `archive_member_with_nul`·`archive_member_with_line_feed`).
+  - 이 규칙을 거친 경로가 두 멤버에서 같아지면, 원래 이름이 겹칠 때와 같은 outcome인 `unsafe_input`입니다. 지금 `safe_zip`은 같은 이름이 두 번 나오면 `unsafe_input`(`member … is listed twice`, `extract/safe_zip.py`의 `_check`)을 냅니다.
+    - 근거: Locator 하나가 멤버 둘을 가리키면 안 되고, `archive_listing`은 한 줄에 멤버 하나입니다. #7의 대소문자 겹침 → `corrupt`와 같은 축입니다.
+    - 버린 안: 겹치는 이름을 `document`로 인용하기. 출처가 모호해집니다.
+  - `member`에는 `safe_zip`을 통과한 경로만 들어갑니다. `..` 부분, `/`·`\`로 시작하는 절대 경로, 드라이브 문자(`C:`)는 `safe_zip`이 `unsafe_input`으로 거부합니다.
 - **노트북의 위치:** `doc_path`입니다. markdown 셀의 heading이 `heading_path`가 됩니다. 새 kind를 두지 않습니다.
 - **블록 type(D20: examples가 규범 목록):**
   - `code`: 소스 파일·구조화 텍스트(JSON, XML, YAML)·노트북 셀의 한 부분입니다. 실행하지 않고 읽기만 합니다. ref는 보통 `line_range`이고, 노트북은 `doc_path`입니다.
   - `cue`: 자막 큐 하나(SRT, VTT, SMI)입니다. 큐의 줄을 LF로 잇습니다. ref는 보통 자막 파일의 `media_time`(큐의 시작에서 끝까지)입니다.
-  - `archive_listing`: 압축 파일의 멤버 경로를 압축 파일 순서대로 한 줄에 하나씩 적습니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다.
+  - `archive_listing`: 압축 파일의 멤버 경로(`archive_member`와 같은 경로)를 압축 파일 순서대로 한 줄에 하나씩 적습니다. 안쪽 압축 파일의 멤버는 `member` 배열 순서대로, 바깥부터 적습니다. 블록 상한을 넘으면 `table`처럼 줄 사이에서 여러 블록으로 나눕니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다.
   - `media_info`: 오디오·비디오 파일의 컨테이너가 적은 정보입니다. ref는 보통 `document`입니다.
-- **`media_info` payload `{duration_ms, tracks[]}`:**
-  - 둘 다 필수입니다. `duration_ms`는 컨테이너가 적은 길이(0 이상)입니다. `tracks`는 컨테이너 순서이고 비어 있을 수 있습니다. 트랙 컨테이너가 없는 파일(MP3, AAC, WAV)은 오디오 트랙 하나입니다.
+- **`media_info` payload `{duration_ms?, tracks[]}`:**
+  - `tracks`는 필수이고, 컨테이너 순서이며 비어 있을 수 있습니다.
+  - `duration_ms`는 컨테이너가 적은 길이(0 이상)입니다. 컨테이너가 적지 않았거나 읽을 수 없으면(fragmented MP4의 mvhd 0, timescale 0) 없습니다. 트랙의 `duration_ms`와 같은 규칙입니다(#13 PR1 리뷰).
+    - 근거: 필수로 두면 길이를 모르는 파일에 남는 길이 둘뿐입니다. 거짓 `0`을 쓰면 클라이언트가 00:00:00을 보이고, payload를 통째로 빼면 트랙 정보를 잃습니다.
+    - 버린 안: 필수로 두고 길이를 모르면 `corrupt`. 재생되는 파일을 실패로 만듭니다.
+  - 트랙 컨테이너가 없는 파일 트랙 컨테이너가 없는 파일(MP3, AAC, WAV)은 오디오 트랙 하나입니다.
   - 트랙은 열린 객체 `{type, codec?, duration_ms?, language?, sample_rate?, channels?, width?, height?}`입니다. 파일이 적지 않은 멤버는 없습니다.
-  - `type`은 열린 값(`audio`, `video`, `subtitle`)입니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다.
-  - `language`는 ISO 639-2 세 글자이고, 미정(`und`)이면 없습니다. `codec`은 컨테이너가 부르는 이름(MP4 sample entry의 네 글자 코드 `mp4a`, `avc1` 등)입니다.
+    - 근거: MP4의 mdhd·stsd와 tinytag가 그대로 주는 값만 골랐습니다. #8이 STT·프레임 job을 고를 때 쓰는 것은 `type`이고, 나머지는 사용자에게 보이는 사실입니다.
+    - 버린 안: 멤버를 정하지 않고 열린 객체만 두기. PR4와 클라이언트가 같은 이름을 쓸 근거가 없어집니다.
+  - `type`은 열린 값(`audio`, `video`, `subtitle`)입니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다. handler가 이 셋이 아닌 트랙(MP4의 tmcd·hint·meta)은 내지 않습니다. 열린 값이므로 나중에 type을 더할 수 있습니다.
+  - `language`는 ISO 639-2/T 소문자 세 글자이고(MP4 mdhd와 같음), `und`(미정)와 MOV의 숫자 언어 코드이면 없습니다.
+    - 근거: `und`는 값이 없는 것과 같은 뜻이라, 클라이언트가 "und"를 언어로 보이지 않게 합니다. 버린 안: `und`를 그대로 두기.
+  - `codec`은 컨테이너가 부르는 이름(MP4 sample entry의 네 글자 코드 `mp4a`, `avc1` 등)입니다. 출력 가능한 ASCII만 받고 양 끝 공백은 trim합니다. 출력 가능한 ASCII가 아니면 없습니다.
   - payload가 있으면 이 모양을 검사합니다. heading처럼 payload 자체는 필수가 아닙니다(#6 PR1 선례).
+    - 근거: payload 검사는 block_type마다 "있으면 모양을 본다" 한 가지 규칙입니다(`payload_of_type`). 버린 안: `media_info`만 payload 필수. block_type별 규칙이 하나 더 생기고 heading·table_row와 어긋납니다.
   - 전사와 프레임은 추출이 아니므로 이 블록에 없습니다(#8).
 - **warning code:** `syntax_error`(소스나 구조화 텍스트가 파싱되지 않아 구조 없이 줄로 읽음), `outputs_skipped`(노트북 셀 출력을 뺌), `member_unreadable`(압축 파일 멤버를 읽지 못해 목록에만 둠, 본문은 partial), `malformed_cues`(시각을 읽지 못한 자막 큐를 뺌).
 - **받아들인 단점:** 알려진 Locator 갈래(`oneOf`)가 늘어 블록당 검증 비용이 늘 수 있습니다. #13 PR4가 로컬 합성 입력으로 다시 재서 상한 docstring에 적습니다. 이 PR은 수치를 주장하지 않습니다.
