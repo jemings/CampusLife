@@ -1,8 +1,11 @@
 """The registry the Hub serves with reads a PDF end to end (#6 PR4): identify in the child, refine, the pdf extractor
 in its own child under its own limits table (on POSIX, under RLIMIT_AS), and a body the contract takes."""
 
-from extract_harness import hub_with, valid_body
-from pdf_files import IMAGE, Encryption, pdf_bytes
+import sys
+from dataclasses import replace
+
+from extract_harness import TEST_LIMITS, hub_with, valid_body
+from pdf_files import IMAGE, Encryption, Page, pdf_bytes
 from test_capture_commit import blob_store, device
 
 from campuslife_hub.extract.extractors import TEXT
@@ -60,3 +63,21 @@ async def test_a_hub_that_gains_the_pdf_reader_reads_every_pdf_it_already_holds(
     assert sorted((job.state, job.outcome_code) for job in await after.jobs("extract.pdf")) == sorted([
         (JobState.SUCCEEDED, None), (JobState.SUCCEEDED, None), (JobState.FAILED, OutcomeCode.PASSWORD_REQUIRED),
     ])
+
+
+async def test_a_pdf_that_needs_more_memory_than_mem_bytes_fails_unsafe_input_on_windows(db, device, blob_store, tmp_path):
+    """PDFium does not raise MemoryError when an allocation fails: it aborts. On Windows, where the Hub runs, the Job
+    Object reports the breach and the job fails unsafe_input. On POSIX the child dies by a signal under RLIMIT_AS,
+    which the Hub cannot tell from a crash: it is tried once more and fails without an outcome (accepted, D29). A
+    million text objects need about 520 MiB of PDFium (local, Linux), twice the bound here."""
+    hub = hub_with(db, blob_store, device, tmp_path, limits=replace(TEST_LIMITS, mem_bytes=256 << 20))
+    await hub.capture(("bomb.pdf", pdf_bytes([Page(text="가", repeat=1_000_000)])))
+
+    await hub.settle(retries=1)
+
+    [read] = await hub.jobs("extract.pdf")
+    if sys.platform == "win32":
+        assert (read.state, read.outcome_code, read.attempts) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT, 1)
+    else:
+        assert (read.state, read.outcome_code, read.attempts) == (JobState.FAILED, None, 2)
+    assert await hub.artifacts("extraction") == []

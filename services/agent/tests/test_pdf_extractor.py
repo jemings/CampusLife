@@ -144,7 +144,8 @@ def test_a_page_past_the_stop_adds_no_warning_of_its_own(tmp_path):
     assert result.warnings == [LIMIT_REACHED]
 
 
-def test_running_out_of_memory_in_pdfium_is_not_taken_for_a_damaged_file(tmp_path, monkeypatch):
+def test_a_memory_error_on_the_python_side_is_not_taken_for_a_damaged_file(tmp_path, monkeypatch):
+    """pypdfium2's own Python code may raise MemoryError; PDFium itself aborts instead (test_pdf_pipeline)."""
     def exhausted(*args, **kwargs):
         raise MemoryError
 

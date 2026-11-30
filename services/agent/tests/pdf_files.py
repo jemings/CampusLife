@@ -12,6 +12,7 @@ bytes.
 from __future__ import annotations
 
 import hashlib
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,9 @@ class Page:
     font_size: int = 12
     in_form: bool = False
     """The text is drawn inside a form XObject the page draws."""
+    repeat: int = 1
+    """The page's operators drawn this many times over, in a Flate-compressed content stream when more than once: a
+    few hundred KiB that PDFium parses into as many text objects, a memory bomb."""
 
 
 IMAGE = Page(image=True)
@@ -122,7 +126,7 @@ def _content(page: Page, codes: dict[str, int]) -> bytes:
         parts.append("q 200 0 0 200 100 400 cm /Im1 Do Q")
     if page.text is not None:
         parts.append("/Fm1 Do" if page.in_form else _text_operators(page, codes))
-    return "\n".join(parts).encode("ascii")
+    return ("\n".join(parts) + "\n").encode("ascii") * page.repeat
 
 
 class _Writer:
@@ -179,7 +183,8 @@ def pdf_bytes(pages: list[Page | str], *, encrypt: Encryption | None = None) -> 
     kids = []
     fonts = f"/Font << /F1 {font} 0 R >>"
     for page in pages:
-        content = stream(_content(page, codes))
+        operators = _content(page, codes)
+        content = stream(zlib.compress(operators, 9), "/Filter /FlateDecode ") if page.repeat > 1 else stream(operators)
         forms = ""
         if page.in_form and page.text is not None:
             form = stream(_text_operators(page, codes).encode("ascii"), f"/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << {fonts} >> ")

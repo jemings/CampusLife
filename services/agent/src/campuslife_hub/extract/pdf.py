@@ -5,8 +5,11 @@ through this module) what a page is: pages are numbered from 1 in the order of t
 whatever labels the file prints, and a page's text is what PDFium's text page holds, lines ended by a line feed. What
 PDFium reports (PdfiumError) becomes an outcome here: a file that asks for a password to open is password_required,
 one encrypted in a way PDFium does not support unsupported, and anything else that cannot be opened, or a page that
-cannot be loaded, corrupt. Anything else raised goes on: a MemoryError, so the child exits with EXIT_MEMORY, and a
-mistake of the reader's own, which the Hub takes for a crash. A file encrypted with an empty user
+cannot be loaded, corrupt. Anything else raised goes on: a MemoryError of pypdfium2's Python side, so the child exits
+with EXIT_MEMORY, and a mistake of the reader's own, which the Hub takes for a crash. PDFium itself does not raise
+when an allocation fails past mem_bytes; it aborts the child. On Windows, where the Hub runs, the Job Object reports
+the breach and the job fails unsafe_input; under POSIX RLIMIT_AS the child dies by a signal the Hub cannot tell from
+a crash, so the job is tried once more and fails without an outcome (accepted, D29). A file encrypted with an empty user
 password, or that carries permission flags alone, opens as in every viewer (decision 4). No form environment is
 started, so no JavaScript runs and no XFA form loads, and PDFium fetches nothing outside the file (decision 8).
 
