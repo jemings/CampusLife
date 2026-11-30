@@ -147,12 +147,12 @@ async def test_a_name_the_bytes_disagree_with_does_not_choose_the_reader(db, dev
 
 async def test_a_type_no_extractor_reads_is_identified_and_nothing_more(db, device, blob_store, tmp_path):
     hub = hub_with(db, blob_store, device, tmp_path)
-    capture = await hub.capture(("grades.csv", b"name,score\nkim,90\n"))
+    capture = await hub.capture(("grades.json", b'{"kim": 90}'))
 
     await hub.settle()
 
     assert [(job.job_type, job.state) for job in await hub.jobs()] == [(INGEST, JobState.SUCCEEDED), (IDENTIFY, JobState.SUCCEEDED)]
-    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == "text/csv"
+    assert (await hub.attachment(capture["attachments"][0]["id"]))["detected_mime"] == "application/json"
 
 
 @pytest.mark.parametrize("role", ["photo", "audio_segment"])
