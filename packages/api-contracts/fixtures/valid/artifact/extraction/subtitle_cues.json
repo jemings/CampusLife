@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "subtitles",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "367620d47eff04df2e283f5df3fd56101bbdd0902c618513fe5b138ddb3252a4",
+      "block_type": "cue",
+      "text": "오늘은 정렬을 다룹니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_ms": 1000,
+          "end_ms": 3500
+        }
+      ]
+    },
+    {
+      "id": "03901022ba1775150d6de2528a933e460f5344beddbcc10bba3bb4b6db89bcad",
+      "block_type": "cue",
+      "text": "먼저 삽입 정렬부터\n보겠습니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_ms": 3500,
+          "end_ms": 7250
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "code": "malformed_cues"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "media",
+    "version": "2",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "f08044084a3970cc652f204233e33a75c7e9b8565638aeab397ee67a607e69c6",
+      "block_type": "paragraph",
+      "text": "1장",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "chapter",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "capture": "16fd2706-8baf-433b-82eb-8c7fada847da",
+          "chapter": 1
+        }
+      ]
+    }
+  ]
+}

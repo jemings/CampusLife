@@ -1,0 +1,49 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "notebook",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "1bcdc4ba548bfe072809969631a251bea1c0dcdd7c657929ff07c4da25265553",
+      "block_type": "heading",
+      "text": "3주차 실습",
+      "payload": {
+        "level": 1
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "doc_path",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "heading_path": [],
+          "block_index": 0
+        }
+      ]
+    },
+    {
+      "id": "c9b4cbd2f36538aa6ffc9a81eb235c4df551d35dc5ae10c955dd9f11cd2225e5",
+      "block_type": "code",
+      "text": "scores = [90, 85, 77]\nprint(sum(scores))",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "doc_path",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "heading_path": [
+            "3주차 실습"
+          ],
+          "block_index": 0
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "code": "outputs_skipped"
+    }
+  ]
+}

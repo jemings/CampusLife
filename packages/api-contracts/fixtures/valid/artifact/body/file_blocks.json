@@ -149,6 +149,83 @@
           "block_index": 2
         }
       ]
+    },
+    {
+      "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "block_type": "code",
+      "text": "def mean(values):\n    return sum(values) / len(values)",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "line_range",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_line": 5,
+          "end_line": 6
+        }
+      ]
+    },
+    {
+      "id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "block_type": "cue",
+      "text": "오늘은 정렬을 다룹니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_ms": 1000,
+          "end_ms": 3500
+        }
+      ]
+    },
+    {
+      "id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+      "block_type": "archive_listing",
+      "text": "실습/main.py\n실습/slides.pdf",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    },
+    {
+      "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+      "block_type": "media_info",
+      "payload": {
+        "duration_ms": 5025000,
+        "tracks": [
+          {
+            "type": "video",
+            "codec": "avc1",
+            "duration_ms": 5025000,
+            "width": 1280,
+            "height": 720
+          },
+          {
+            "type": "audio",
+            "codec": "mp4a",
+            "duration_ms": 5024980,
+            "language": "kor",
+            "sample_rate": 48000,
+            "channels": 2
+          },
+          {
+            "type": "subtitle",
+            "codec": "tx3g",
+            "duration_ms": 5025000,
+            "language": "kor"
+          }
+        ]
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
     }
   ]
 }

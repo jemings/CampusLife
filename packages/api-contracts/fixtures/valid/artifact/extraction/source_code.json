@@ -1,0 +1,39 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "code",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "e9b28042e57ae29aacbe3ecb41c1402d5ba144b162ea59886fc917e68aab8f2f",
+      "block_type": "code",
+      "text": "import sys\n\nLIMIT = 10",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "line_range",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_line": 1,
+          "end_line": 3
+        }
+      ]
+    },
+    {
+      "id": "a4cbc81cac5a091fe46358327a9aa4cd8f09b0497c5057f5095c1f8bafe36024",
+      "block_type": "code",
+      "text": "def mean(values):\n    return sum(values) / len(values)",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "line_range",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "start_line": 5,
+          "end_line": 6
+        }
+      ]
+    }
+  ]
+}

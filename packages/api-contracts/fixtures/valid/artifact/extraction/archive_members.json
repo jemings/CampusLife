@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "archive",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "cc6390e89ad91b263ecfb9d643851ba6cc16de5e3e924a3e77aeba795dca75b0",
+      "block_type": "archive_listing",
+      "text": "실습/README.txt\n실습/main.py\n실습/data.json\n실습/slides.pdf",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    },
+    {
+      "id": "c2c415e8bdeed3c699696a44205c718c39071f9d79669eb6f5879690f3a8b41b",
+      "block_type": "paragraph",
+      "text": "main.py를 고쳐 제출합니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "archive_member",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "member": [
+            "실습/README.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7a011ad2e86eee78af58b1f4e0a5c2b9b53f4bb79674afdb3ba6c98556907294",
+      "block_type": "code",
+      "text": "print('hello')",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "archive_member",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "member": [
+            "실습/main.py"
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "code": "member_unreadable"
+    },
+    {
+      "code": "syntax_error"
+    }
+  ]
+}

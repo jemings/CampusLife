@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "media",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "0f63f04dcfa9a9297b22b12393080fa8bd5e97a4a3ec768d4982fafa28a16423",
+      "block_type": "media_info",
+      "payload": {
+        "tracks": []
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "document",
+          "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ]
+    }
+  ]
+}

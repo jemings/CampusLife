@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/locator/locator.json",
   "title": "Locator",
-  "description": "One place in an original (D13, E17): the single shape every citation, Suggestion evidence and evidence Relation uses. Anchored to a Blob by its sha256, or for media_time to a Capture's recording timeline. Pages and slides count from 1; other indexes count from 0. When the precise place is unknown the Hub writes document and does not guess. The Hub makes Locators: an LLM cites only the ContentBlock ids it was given, and the Hub checks those ids and turns them into Locators. Open, as the Hub sends it: a known kind is checked by its branch (known), and an unknown kind matching the name pattern is kept with whatever members it has, except that blob (a sha256), capture (a UUID) and box keep their type in every kind; a client shows it as document-level evidence when it has a blob and as evidence of unknown place otherwise. v is at least 1 and may grow. Input that carries a Locator uses the closed view input (D20); that view closes only kind and v, so the members are closed by the input schema that carries the Locator.",
+  "description": "One place in an original (D13, E17): the single shape every citation, Suggestion evidence and evidence Relation uses. Anchored to a Blob by its sha256; media_time is anchored to a Blob or to a Capture's recording timeline. Pages and slides count from 1; other indexes count from 0. When the precise place is unknown the Hub writes document and does not guess. The Hub makes Locators: an LLM cites only the ContentBlock ids it was given, and the Hub checks those ids and turns them into Locators. Open, as the Hub sends it: a known kind is checked by its branch (known), and an unknown kind matching the name pattern is kept with whatever members it has, except that blob (a sha256), capture (a UUID) and box keep their type in every kind; a client shows it as document-level evidence when it has a blob and as evidence of unknown place otherwise. v is at least 1 and may grow. Input that carries a Locator uses the closed view input (D20); that view closes only kind and v, so the members are closed by the input schema that carries the Locator.",
   "type": "object",
   "required": ["v", "kind"],
   "properties": {
@@ -11,7 +11,7 @@
       "description": "Known kinds are the examples; a newer Hub may send others (#17 adds annotation).",
       "type": "string",
       "pattern": "^[a-z][a-z_]*$",
-      "examples": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "document"],
+      "examples": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document"],
       "x-open": true
     },
     "blob": { "$ref": "#/$defs/blob" },
@@ -25,11 +25,11 @@
     "blob": { "description": "The Blob the place is in.", "$ref": "../common/sha256.json" },
     "ordinal": { "description": "Counted from 1, as the user sees it; PDFKit's 0-based pages are converted at the client.", "$ref": "../common/int64.json", "minimum": 1 },
     "known": {
-      "description": "The known kinds as a discriminated union. Each branch is open to new members.",
+      "description": "The known kinds as a discriminated union. Each branch is open to new members. Every branch has its blob as the anchor except media_time, which has exactly one of capture and blob.",
       "type": "object",
       "required": ["v", "kind"],
       "properties": {
-        "kind": { "enum": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "document"] }
+        "kind": { "enum": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document"] }
       },
       "oneOf": [
         { "$ref": "#/$defs/pdf_page" },
@@ -39,6 +39,8 @@
         { "$ref": "#/$defs/media_time" },
         { "$ref": "#/$defs/image_region" },
         { "$ref": "#/$defs/web_snapshot" },
+        { "$ref": "#/$defs/line_range" },
+        { "$ref": "#/$defs/archive_member" },
         { "$ref": "#/$defs/document" }
       ],
       "discriminator": {
@@ -51,6 +53,8 @@
           "media_time": "#/$defs/media_time",
           "image_region": "#/$defs/image_region",
           "web_snapshot": "#/$defs/web_snapshot",
+          "line_range": "#/$defs/line_range",
+          "archive_member": "#/$defs/archive_member",
           "document": "#/$defs/document"
         }
       }
@@ -115,16 +119,18 @@
       }
     },
     "media_time": {
-      "description": "A span, or with start_ms = end_ms an instant, of a Capture's recording timeline: the segments joined in order (D15), not a processing chunk's offset.",
+      "description": "A span, or with start_ms = end_ms an instant, of a timeline anchored by exactly one of capture and blob. With capture it is the Capture's recording timeline: the segments joined in order (D15), not a processing chunk's offset. With blob it is the timeline of that Blob itself, from its start, as the file states it: an audio or video file's, or the times a subtitle file gives its cues.",
       "type": "object",
-      "required": ["v", "kind", "capture", "start_ms", "end_ms"],
+      "required": ["v", "kind", "start_ms", "end_ms"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "kind": { "const": "media_time" },
         "capture": { "$ref": "../common/uuid.json" },
+        "blob": { "$ref": "#/$defs/blob" },
         "start_ms": { "$ref": "../common/int64.json#/$defs/non_negative" },
         "end_ms": { "$ref": "../common/int64.json#/$defs/non_negative" }
       },
+      "oneOf": [{ "required": ["capture"] }, { "required": ["blob"] }],
       "x-range-order": [{ "start": "start_ms", "end": "end_ms" }]
     },
     "image_region": {
@@ -148,6 +154,35 @@
         "blob": { "description": "The snapshot.", "$ref": "../common/sha256.json" },
         "url": { "description": "The page the snapshot was taken from, in the form Capture url takes.", "$ref": "../capture/capture.json#/properties/url" },
         "anchor": { "description": "A fragment id inside the page, without #.", "type": "string", "pattern": "^[^#\\s\\u0000-\\u001f\\u007f-\\u009f]+$" }
+      }
+    },
+    "line_range": {
+      "description": "Lines of a text file such as source code, from start_line to end_line, both included. Lines count from 1 in the decoded text, each ending at LF, CR LF or CR and at nothing else: not as str.splitlines, the Hub's document.LINE_BREAK or Swift's .newlines count them, which also break at VT, FF, U+001C to U+001E, U+0085, U+2028 and U+2029.",
+      "type": "object",
+      "required": ["v", "kind", "blob", "start_line", "end_line"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "kind": { "const": "line_range" },
+        "blob": { "$ref": "#/$defs/blob" },
+        "start_line": { "$ref": "#/$defs/ordinal" },
+        "end_line": { "$ref": "#/$defs/ordinal" }
+      },
+      "x-range-order": [{ "start": "start_line", "end": "end_line" }]
+    },
+    "archive_member": {
+      "description": "A member of an archive (ZIP), the Blob being the archive. A place inside the member is not part of this kind yet; it may be added as new members.",
+      "type": "object",
+      "required": ["v", "kind", "blob", "member"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "kind": { "const": "archive_member" },
+        "blob": { "$ref": "#/$defs/blob" },
+        "member": {
+          "description": "The member's path in the archive, folders separated by /; for a member of an archive inside the archive, the inner archive's path followed by the member's path in it, and so on, from the outermost. Each path is the member's name as the Hub decoded it, NFC-normalized, with every control character (U+0000 to U+001F, U+007F to U+009F) replaced by U+FFFD. Only a path the Hub's archive gate let through is here: no .. part, not absolute, no drive letter. Two members of one archive never have the same path: names that would become the same are refused as the same name twice is.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$" }
+        }
       }
     },
     "document": {

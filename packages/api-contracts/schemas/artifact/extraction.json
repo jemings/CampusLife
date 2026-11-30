@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/artifact/extraction.json",
   "title": "Extraction body",
-  "description": "The body of an extraction Artifact (#5 decision 1): what one extractor version read from one Blob, as ordered ContentBlocks. The Artifact's subject_ref is blob:<blob>. Every block id is derived from the blob, the extractor's id, version and params and the block's ordinal (rule block_id), and every ref, of any kind, names that blob and no capture (rule block_anchor): the Hub builds both itself and does not take them from the extractor. Open, as artifact/body.",
+  "description": "The body of an extraction Artifact (#5 decision 1): what one extractor version read from one Blob, as ordered ContentBlocks. The Artifact's subject_ref is blob:<blob>. Every block id is derived from the blob, the extractor's id, version and params and the block's ordinal (rule block_id), and every ref, of any kind, names that blob and no capture, a media_time too (rule block_anchor): the Hub builds both itself and does not take them from the extractor. Open, as artifact/body.",
   "$ref": "body.json",
   "type": "object",
   "required": ["v", "blob", "extractor", "blocks"],
@@ -37,10 +37,10 @@
       "required": ["code"],
       "properties": {
         "code": {
-          "description": "no_text_layer: pages without text, left to OCR; limit_reached: reading stopped at a limit, the rest is missing; replaced_characters: bytes that were not text in the detected encoding were replaced; objects_skipped: images, drawings or embedded objects were left out without a block. Known codes are the examples; a newer Hub may send others.",
+          "description": "no_text_layer: pages without text, left to OCR; limit_reached: reading stopped at a limit, the rest is missing; replaced_characters: bytes that were not text in the detected encoding were replaced; objects_skipped: images, drawings or embedded objects were left out without a block; syntax_error: source code or a structured text file (JSON, a notebook) did not parse, so its lines were read without its structure; outputs_skipped: a notebook's cell outputs were left out; member_unreadable: an archive member could not be read and is only listed, the body being partial; malformed_cues: subtitle cues whose timing could not be read were left out. Known codes are the examples; a newer Hub may send others.",
           "type": "string",
           "pattern": "^[a-z][a-z_]*$",
-          "examples": ["no_text_layer", "limit_reached", "replaced_characters", "objects_skipped"],
+          "examples": ["no_text_layer", "limit_reached", "replaced_characters", "objects_skipped", "syntax_error", "outputs_skipped", "member_unreadable", "malformed_cues"],
           "x-open": true
         }
       }

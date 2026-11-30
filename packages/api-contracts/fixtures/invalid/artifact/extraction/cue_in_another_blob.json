@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "extractor": {
+    "id": "subtitles",
+    "version": "1",
+    "params": {}
+  },
+  "blocks": [
+    {
+      "id": "367620d47eff04df2e283f5df3fd56101bbdd0902c618513fe5b138ddb3252a4",
+      "block_type": "cue",
+      "text": "오늘은 정렬을 다룹니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+          "start_ms": 1000,
+          "end_ms": 3500
+        }
+      ]
+    }
+  ]
+}

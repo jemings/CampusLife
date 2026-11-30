@@ -360,6 +360,8 @@ def test_the_open_samples_reach_the_nested_feed_shapes():
         ("sync/changes_page", ("changes", "data", "resolved")),
         ("artifact/body", ("blocks", "payload")),
         ("artifact/extraction", ("blocks", "payload")),
+        ("artifact/body", ("blocks", "payload", "tracks")),
+        ("artifact/extraction", ("blocks", "payload", "tracks")),
     } <= shapes
 
 
@@ -388,10 +390,16 @@ def test_an_open_union_names_its_known_branches_as_examples(schema_id, name):
     assert document["properties"][name]["examples"] == known["properties"][name]["enum"] == list(known["discriminator"]["mapping"])
 
 
-KNOWN_BLOCK_TYPES = ["heading", "paragraph", "page", "table", "table_row", "table_header", "notes", "footnote", "equation"]
-"""#6 fixes the document extractors' vocabulary, #7 adds footnote and equation, before #13 adds its own (D20: the examples
-are the known values)."""
-KNOWN_WARNING_CODES = ["no_text_layer", "limit_reached", "replaced_characters", "objects_skipped"]
+KNOWN_BLOCK_TYPES = [
+    "heading", "paragraph", "page", "table", "table_row", "table_header", "notes", "footnote", "equation",
+    "code", "cue", "archive_listing", "media_info",
+]
+"""#6 fixes the document extractors' vocabulary, #7 adds footnote and equation, #13 code, cue, archive_listing and
+media_info (D20: the examples are the known values)."""
+KNOWN_WARNING_CODES = [
+    "no_text_layer", "limit_reached", "replaced_characters", "objects_skipped",
+    "syntax_error", "outputs_skipped", "member_unreadable", "malformed_cues",
+]
 
 
 def test_the_known_block_types_and_warning_codes_are_the_ones_listed_here():
@@ -403,7 +411,7 @@ def test_the_known_block_types_and_warning_codes_are_the_ones_listed_here():
 def test_the_block_types_with_a_payload_shape_are_known_ones():
     body = schema("artifact/body")["$defs"]
     shaped = {branch["if"]["$ref"].rsplit("/", 1)[1] for branch in body["payload_of_type"]["allOf"]}
-    assert shaped == set(body["block_type_is"]) == {"heading", "table_row"}
+    assert shaped == set(body["block_type_is"]) == {"heading", "table_row", "media_info"}
     assert shaped <= set(KNOWN_BLOCK_TYPES)
 
 
