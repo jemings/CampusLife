@@ -166,3 +166,18 @@ def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(
     loaded = set(json.loads(ran.stdout)["blocks"][0]["text"].split("\n"))
     assert {"pypdfium2", "platform"} <= loaded
     assert NOT_IN_THE_CHILD & loaded == set()
+
+
+@pytest.mark.parametrize("module", ["socket"])
+def test_a_child_that_loaded_a_blocked_module_before_main_refuses_to_run(tmp_path, module):
+    """Blocking cannot unload a module: the child's own imports run before main, so one of them loading a blocked
+    module (olefile, imported through sniff, is one such import) must stop the child rather than be hidden."""
+    (tmp_path / "input").write_bytes(b"synthetic")
+    request = {"op": "extract", "path": str(tmp_path / "input"), "limits": Limits().to_json(), "entry": f"{fakes.ENTRY}:modules", "params": {}}
+    program = f"import {module}, runpy\nrunpy.run_module('campuslife_hub.extract.child', run_name='__main__', alter_sys=True)\n"
+
+    ran = subprocess.run([sys.executable, "-I", "-c", program], input=json.dumps(request), capture_output=True, text=True, timeout=60)
+
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert "before it could block them" in ran.stderr
+    assert module in ran.stderr.rpartition("the child loaded ")[2].partition(" before")[0].split(", ")
