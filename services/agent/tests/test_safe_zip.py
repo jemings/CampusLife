@@ -302,3 +302,14 @@ def test_an_archive_that_needs_a_zip_version_zipfile_lacks_is_corrupt(tmp_path, 
         pass
 
     assert refused.value.status is Status.CORRUPT
+
+
+@pytest.mark.parametrize("case", [
+    lambda path: make.flagged(path, 0x20), lambda path: make.flagged(path, 0x40), make.before_its_start, make.bad_local_header,
+], ids=["patched data", "strong encryption", "before the file starts", "a bad local header"])
+def test_a_member_zipfile_will_not_open_is_corrupt_to_read(tmp_path, case):
+    with open_zip(case(tmp_path / "x.zip"), LIMITS) as archive:
+        with pytest.raises(Refused) as refused:
+            archive.read("notes/week1.txt", 4)
+
+    assert refused.value.status is Status.CORRUPT

@@ -363,3 +363,10 @@ def test_an_inner_archive_that_needs_a_zip_version_zipfile_lacks_is_unreadable_a
     with pytest.raises(Refused) as refused:
         read(tmp_path, inner)
     assert refused.value.status is Status.CORRUPT
+
+
+def test_an_inner_archive_whose_deflate_stream_is_broken_is_listed_and_unreadable(tmp_path):
+    result = archive.extract(make.broken_deflate(tmp_path / "x.zip", "inner.zip"), {}, archive.LIMITS)
+
+    assert places(result) == [("archive_listing", "inner.zip\nok.txt", None, DOCUMENT), ("paragraph", "ok", None, member("ok.txt"))]
+    assert (result.warnings, result.partial) == (["member_unreadable"], True)

@@ -165,8 +165,12 @@ def test_identify_reads_the_family_from_the_bytes(tmp_path, make_file, media_typ
         (make.traversal, Status.UNSAFE_INPUT),
         (lambda path: write(path, cfb_writer.MAGIC + bytes(600)), Status.CORRUPT),
         (make.needs_version, Status.CORRUPT),
+        (lambda path: make.methods_zip(path, [(b"mimetype", zipfile.ZIP_DEFLATED, b"\x03", sniff.MIMETYPE_MAX_BYTES)]), Status.UNSAFE_INPUT),
     ],
-    ids=["encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "encrypted_in_other_case", "traversal", "damaged_cfb", "zip_version"],
+    ids=[
+        "encrypted_package", "data_spaces", "encrypted_beside_a_word_stream", "encrypted_in_other_case", "traversal", "damaged_cfb", "zip_version",
+        "mimetype_past_the_ratio",
+    ],
 )
 def test_identify_refuses_an_encrypted_office_file_a_dangerous_archive_and_a_damaged_container(tmp_path, make_file, status):
     with pytest.raises(Refused) as refused:

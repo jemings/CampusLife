@@ -235,3 +235,33 @@ def needs_version(path: Path, version: int = 99) -> Path:
     _patched(data, b"PK\x01\x02", 6, bytes([version]))
     path.write_bytes(bytes(data))
     return path
+
+
+def flagged(path: Path, bits: int) -> Path:
+    """A plain archive whose first member's central directory sets general purpose bits zipfile refuses to open: 0x20
+    (compressed patched data) or 0x40 (strong encryption, without bit 0)."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    _patched(data, b"PK\x01\x02", 8, bits.to_bytes(2, "little"))
+    path.write_bytes(bytes(data))
+    return path
+
+
+def before_its_start(path: Path) -> Path:
+    """A plain archive whose end record puts the central directory 100 bytes past where it is, so zipfile takes the
+    archive to start 100 bytes before the file does and seeks to a member before byte 0 (OSError on a file)."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    at = data.rfind(b"PK\x05\x06")
+    struct.pack_into("<I", data, at + 16, struct.unpack_from("<I", data, at + 16)[0] + 100)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def bad_local_header(path: Path) -> Path:
+    """A plain archive whose first member's local header lost its signature."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    _patched(data, b"PK\x03\x04", 0, b"PK\x00\x00")
+    path.write_bytes(bytes(data))
+    return path

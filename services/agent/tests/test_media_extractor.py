@@ -281,6 +281,11 @@ def test_adts_after_an_id3_tag_reads_as_adts(tmp_path, tag, after):
     }
 
 
+@pytest.mark.parametrize("data", [b"ID3", b"ID3\x04\x00\x00\x00\x00"], ids=["the magic alone", "short of a header"])
+def test_a_file_too_short_for_an_id3_header_is_left_to_tinytag(tmp_path, data):
+    assert read(tmp_path, data, {"format": "mp3"}) == {"tracks": [{"type": "audio"}]}
+
+
 def test_mpeg_frames_after_an_id3_tag_read_through_tinytag(tmp_path):
     assert read(tmp_path, id3(20) + bytes(20) + mpeg_frames(200), {"format": "mp3"})["tracks"][0]["sample_rate"] == 44100
 
