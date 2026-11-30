@@ -142,3 +142,13 @@ def test_a_page_past_the_stop_adds_no_warning_of_its_own(tmp_path):
 
     assert rows(result) == [("page", "글", page(1))]
     assert result.warnings == [LIMIT_REACHED]
+
+
+def test_running_out_of_memory_in_pdfium_is_not_taken_for_a_damaged_file(tmp_path, monkeypatch):
+    def exhausted(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(reader.pypdfium2, "PdfDocument", exhausted)
+
+    with pytest.raises(MemoryError):
+        extracted(pdf(tmp_path / "a.pdf", ["자료"]))
