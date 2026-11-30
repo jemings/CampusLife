@@ -15,7 +15,7 @@ from campuslife_hub.extract.limits import Limits
 PACKAGE = Path(campuslife_hub.__file__).parent
 CHILD_ROOTS = ("campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}), fakes.ENTRY)
 CHILD_ALLOWED = frozenset({
-    "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "importlib", "io", "json",
+    "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
     "olefile", "pypdfium2",
 })

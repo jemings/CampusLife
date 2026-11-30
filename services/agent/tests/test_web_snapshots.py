@@ -13,7 +13,7 @@ from web_server import PUBLIC, Connector, Resolver, redirect, response, web_serv
 
 from campuslife_hub import artifacts, changes, ingest, jobs, purge, web_snapshots, webfetch
 from campuslife_hub.artifacts import WEB_SNAPSHOT
-from campuslife_hub.extract.fakes import fake
+from campuslife_hub.extract.extractors import ALL, HTML
 from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.ingest import INGEST, REPROCESS
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
@@ -27,6 +27,7 @@ __all__ = ["blob_store", "device"]
 NOTICE = "장학금 신청 안내\n\n마감은 금요일입니다.".encode()
 PAGE = "<html><body><h1>모집</h1><p>신청하세요</p></body></html>".encode()
 LIMITS = replace(FETCH_LIMITS, connect_s=2.0, read_s=2.0, total_s=10.0)
+WITHOUT_HTML = tuple(extractor for extractor in ALL if extractor is not HTML)
 URL = "http://school.test/notice"
 
 
@@ -85,9 +86,52 @@ async def test_a_link_capture_is_fetched_kept_as_a_web_snapshot_extracted_and_se
     assert server.requests[0].target == "/notice"
 
 
+async def test_an_html_page_is_fetched_kept_and_its_text_extracted_by_its_headings_into_the_feed(db, device, blob_store, tmp_path):
+    """The page is EUC-KR, as its meta and Content-Type say; neither reaches the extractor, which reads it as CP949
+    once it is not UTF-8."""
+    page = (
+        '<html><head><meta charset="euc-kr"><title>학사 공지</title><script>track()</script></head>'
+        "<body><h1>장학금</h1><p>신청은 금요일까지</p><h2>서류</h2><p>신청서</p></body></html>"
+    ).encode("cp949")
+    async with web_server({"/notice": response(body=page, headers=(("Content-Type", "text/html; charset=euc-kr"),))}) as server:
+        hub = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        capture = await hub.capture(url=URL)
+        await hub.settle()
+
+    [snapshot] = await hub.artifacts("web_snapshot")
+    assert (snapshot["content_blob"], snapshot["fetched"]) == (sha(page), {"final_url": URL, "media_type": "text/html"})
+    [read] = await hub.jobs("extract.html")
+    assert (read.subject_ref, read.inputs, read.params, read.state) == (f"blob:{sha(page)}", (sha(page),), {}, JobState.SUCCEEDED)
+    [extraction] = await hub.artifacts("extraction")
+    body, _ = await hub.body(extraction)
+    assert validate("artifact/extraction", body) == []
+    assert [(block["block_type"], block["text"], block["refs"][0]["heading_path"]) for block in body["blocks"]] == [
+        ("paragraph", "학사 공지", []), ("heading", "장학금", []), ("paragraph", "신청은 금요일까지", ["장학금"]),
+        ("heading", "서류", ["장학금"]), ("paragraph", "신청서", ["장학금", "서류"]),
+    ]
+    assert all(block["refs"][0]["blob"] == sha(page) for block in body["blocks"])
+    assert {(row["artifact_type"], row["id"]) for row in await feed_artifacts(hub)} >= {("web_snapshot", snapshot["id"]), ("extraction", extraction["id"])}
+    said = await status(hub, capture)
+    assert (said.detected_mime, said.facts) == ("text/html", ())
+
+
+async def test_an_xhtml_page_is_read_by_the_html_extractor(db, device, blob_store, tmp_path):
+    page = b'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>T</h1><p>body<br/>text</p></body></html>'
+    async with web_server({"/notice": response(body=page, headers=(("Content-Type", "application/xhtml+xml"),))}) as server:
+        hub = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        await hub.capture(url=URL)
+        await hub.settle()
+
+    assert [job.state for job in await hub.jobs("extract.html")] == [JobState.SUCCEEDED]
+    assert await hub.jobs("extract.text") == []
+    [extraction] = await hub.artifacts("extraction")
+    body, _ = await hub.body(extraction)
+    assert [block["text"] for block in body["blocks"]] == ["T", "body\ntext"]
+
+
 async def test_a_page_no_extractor_reads_is_kept_and_its_status_says_so(db, device, blob_store, tmp_path):
     async with web_server({"/notice": response(body=PAGE, headers=(("Content-Type", "TEXT/HTML; Charset=UTF-8"),))}) as server:
-        hub = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        hub = hub_with(db, blob_store, device, tmp_path, base=WITHOUT_HTML, web=fetching(server))
         capture = await hub.capture(url=URL)
         await hub.settle()
 
@@ -112,18 +156,23 @@ async def test_the_url_a_redirect_ends_at_is_recorded_in_its_canonical_form(db, 
 
 
 async def test_a_reader_the_hub_gains_catches_up_on_the_snapshots_it_holds(db, device, blob_store, tmp_path):
+    """A Hub that held HTML snapshots before it had the html extractor reads each of them once when it gains it."""
     async with web_server({"/notice": response(body=PAGE)}) as server:
-        before = hub_with(db, blob_store, device, tmp_path, web=fetching(server))
+        before = hub_with(db, blob_store, device, tmp_path, base=WITHOUT_HTML, web=fetching(server))
         await before.runner.catch_up()
         await before.capture(url=URL)
         await before.settle()
-    html = fake("echo", {"text/html": {}})
-    after = hub_with(db, blob_store, device, tmp_path, html, web=fetching(None))
+    assert await before.jobs("extract.html") == []
+    after = hub_with(db, blob_store, device, tmp_path, web=fetching(None))
 
     assert await after.runner.catch_up() == 1
     await after.settle()
-    [read] = await after.jobs("extract.fake_echo")
+    assert await after.runner.catch_up() == 0
+    [read] = await after.jobs("extract.html")
     assert (read.subject_ref, read.state) == (f"blob:{sha(PAGE)}", JobState.SUCCEEDED)
+    [extraction] = await after.artifacts("extraction")
+    body, _ = await after.body(extraction)
+    assert [block["text"] for block in body["blocks"]] == ["모집", "신청하세요"]
 
 
 async def test_a_capture_without_a_url_plans_no_fetch_and_has_no_link_status(db, device, blob_store, tmp_path):

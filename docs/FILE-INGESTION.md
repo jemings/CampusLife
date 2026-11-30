@@ -90,7 +90,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - HWP: `cfb` 관문 위의 reader 또는 검증된 Hancom/LibreOffice 변환 adapter(#7·#59). 학교 문서 샘플로 한글·표·수식 보존을 검증
 - 이미지: Pillow + OCR/Vision provider
 - Audio/Video: FFmpeg 기반 metadata/audio extraction, STT/Vision adapter
-- HTML/EPUB: 표준 parser 및 안전한 콘텐츠 추출
+- HTML·XHTML: 표준 라이브러리 `html.parser`(`extract/html.py`, D30). EPUB: 추출기 없음
 - 열람용 PDF 변환: LibreOffice headless 등 (Windows 설치·라이선스 확인)
 
 ## 6. 파일별 처리 정책
@@ -117,6 +117,14 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - 수식과 계산된 표시값을 구분합니다.
 - 수치 데이터가 클 경우 전체 셀을 LLM에 보내지 않고 표 구조/통계/선택 범위로 요약합니다.
 - 민감하거나 개인 식별 가능한 열은 cloud policy를 확인합니다.
+
+### HTML (웹 스냅샷과 첨부, D30)
+- 링크 Capture(`url`이 있는 Capture)의 페이지는 Hub가 한 번 가져와 `web_snapshot` Artifact로 둡니다. 스냅샷의 Blob은 Attachment처럼 identify·refine을 거치고, 서버가 보낸 media type이 신고 MIME 자리에 섭니다. 가져오는 규칙은 §10의 "웹 스냅샷"입니다.
+- `text/html`·`application/xhtml+xml`은 `html` 추출기가 읽습니다. 클라이언트가 올린 `.html`·`.htm`·`.xhtml` 파일도 같습니다.
+- 문자셋은 text 추출기와 같습니다. BOM → UTF-8(엄격) → CP949 순이고, 어느 것으로도 읽히지 않는 바이트는 U+FFFD와 `replaced_characters`입니다. `<meta>` charset, HTTP `Content-Type`의 charset, XHTML의 `<?xml encoding=…?>`은 읽지 않습니다. 옛 `euc-kr` meta가 남은 UTF-8 페이지가 흔하기 때문입니다. 근거는 로컬 합성 측정입니다. CP949 학사 문장이 UTF-8로도 유효한 경우는 길이별 20,000개씩 모두 0개였고, 반대로 UTF-8 한국어가 CP949로도 유효한 경우는 20,000개 중 1,783개였습니다(D30). EUC-KR 페이지는 CP949 차례에서 읽힙니다. 한국어 밖의 레거시 문자셋(Latin-1, Shift_JIS 등)은 읽지 않습니다.
+- script·style의 글은 버립니다. h1–h6는 heading이 되어 `doc_path`를 이룹니다. 블록 요소(문단, 목록 항목, div 등)마다 문단 블록 하나이고, `br`은 문단 안의 줄바꿈입니다. 한 줄 안의 연속 공백은 인라인 요소를 사이에 두어도 공백 하나입니다.
+- 표는 행마다 문단 블록 하나이고 셀은 탭으로 잇습니다. docx·pptx의 `table` 블록과 다른데, 학교 사이트에 흔한 레이아웃용 중첩 표가 쓸모없는 표 블록이 되지 않게 하려는 것입니다(D30).
+- 정화와 boilerplate 제거는 하지 않으므로 메뉴·바닥글 문구도 색인됩니다. 원본 HTML은 E18 방식(attachment, nosniff, CSP sandbox)으로만 내보냅니다.
 
 ### ZIP 및 개발 자료
 - ZIP은 내부 엔트리 목록, 압축 해제 크기, 중첩 수준, 파일 수를 확인합니다.
@@ -163,7 +171,7 @@ locator를 추출할 수 없으면 파일명/문서 단위 근거로 표시하�
 
 한 강의 세션의 파일 일부가 실패해도 성공한 파일의 분석은 진행합니다. 화면의 요약 상태는 Hub가 job을 집계한 `processing_summary`이며 따로 저장하지 않습니다.
 
-Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 판별 결과로 고른 extract·render)의 최근 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 이름과 바이트의 불일치, "읽는 추출기 없음", 처리 규칙이 바뀌었거나 새 추출기·새 버전이 이 파일을 읽을 수 있다는 사실은 저장하지 않고 화면을 그릴 때 계산합니다.
+Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 판별 결과로 고른 extract·render)의 최근 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 링크 Capture는 Capture에 붙은 줄 하나가 fetch job과 스냅샷의 identify·extract job을 같은 방식으로 보여 줍니다(D30). 이름과 바이트의 불일치, "읽는 추출기 없음", 처리 규칙이 바뀌었거나 새 추출기·새 버전이 이 파일을 읽을 수 있다는 사실은 저장하지 않고 화면을 그릴 때 계산합니다.
 
 **재처리:** `reprocess`는 `capture.ingest`를 nonce와 함께 다시 넣고, 그 nonce가 identify·extract·render job params에 들어가 다시 돕니다. 원본 Blob은 바꾸지 않고, 같은 추출기 버전이면 block id가 같습니다. 추출기를 올려도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 새로 생긴 추출기·변환기는 다릅니다. Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 한 번도 읽지 않은 파일에 job을 넣습니다. 같은 업데이트가 identify 규칙(`sniff.VERSION`이나 identify 상한)도 바꾸면 기존 파일은 그 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26).
 
@@ -198,7 +206,22 @@ identify는 Blob을 통째로 메모리에 올리지 않으므로 파일 크기�
 측정은 모두 로컬(Linux, CPython 3.12, 2026-11-28)에서 시험이 만든 합성 입력(한국어·영어 Markdown, ZIP)으로 했고, 사용자 파일이나 운영 데이터가 아닙니다. 수치와 측정 방법은 `limits.py` docstring에 있습니다.
 
 형식별 추출기(`delimited`·`docx`·`pptx`·`xlsx`·`pdf`)는 위 기본값을 그대로 쓰고(OOXML 셋은 `max_tree_part_bytes` 16 MiB를 더함), 각 모듈의 `LIMITS` docstring이 그 형식의 합성 입력으로 실제 child를 5회 잰 중앙값과 범위를 적습니다(로컬, 2026-11-30). 예: 500쪽 합성 PDF가 0.23 s, 상주 메모리 34 MiB, 주소 공간 46 MiB였고, 500쪽을 읽는 가장 작은 RLIMIT_AS는 47 MiB였습니다. 실제 강의 파일로 하는 확인은 #60([사내])이 맡습니다.
+- `html` 추출기는 위 기본값을 그대로 씁니다. 페이지는 `max_text_chars` × 4 = 32,000,000바이트(마크업 포함)까지 읽고, 그 뒤는 `limit_reached`로 partial입니다. 웹 스냅샷 상한 32 MiB보다 조금 작습니다. 로컬 합성 측정(Linux, CPython 3.12, 2026-11-30, 32 MiB 합성 페이지를 실제 child로 5회, 중앙값): 짧은 문단은 `max_blocks`에서 0.21 s·109 MiB, 긴 한국어 문단은 `max_text_chars`에서 0.17 s·119 MiB, 마크업뿐인 페이지는 바이트 상한까지 읽어 2.97–7.39 s·111–326 MiB, 메모리가 가장 컸던 경우(단어와 `<`만 있는 글)는 5.26 s·468 MiB였습니다. 실제 페이지로는 측정하지 않았습니다. 수치는 `extract/html.py`의 `LIMITS` docstring에 있습니다.
 - 손상 자료와 열기 비밀번호·DRM은 우회하지 않습니다. 빈 열기 비밀번호로 암호화했거나 권한 플래그만 있는 PDF는 모든 뷰어처럼 열어 읽습니다(D29).
+- **웹 스냅샷(D30):** 링크 Capture의 페이지는 **주소 관문**(`webfetch` 모듈 하나)으로만 가져옵니다. 관문은 httpcore의 연결 지점에서 이름을 한 번 풀고, 받은 주소를 모두 거부 표로 판정하고, 판정한 주소로 연결합니다. 리다이렉트 hop마다 다시 풀고 다시 판정하므로 DNS rebinding도 막히고, 답 가운데 하나라도 거부 주소면 전부 거부합니다.
+  - 거부 표: IPv4는 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4. IPv6는 2000::/3만 허용하고 그 안의 2001::/23(Teredo 포함)·2001:db8::/32·2002::/16(6to4)은 거부. 그래서 **tailnet 두 범위**(100.64.0.0/10, fd7a:115c:a1e0::/48), loopback, 사설, link-local, IPv4-mapped, NAT64, 멀티캐스트가 모두 막힙니다.
+  - URL 규칙(hop마다): http/https만, userinfo가 있으면 `unsupported`, 포트는 1–65535 가운데 Fetch 표준의 bad port만 거부. host는 UTS46으로 매핑한 뒤 ASCII label은 그대로 두고(브라우저처럼 `r3---sn-x`, `foo-`, 밑줄을 받음) 비ASCII label만 IDNA2008로 바꿉니다(`faß.test` → `xn--fa-hia.test`). 이모지 label은 `unsupported`라 브라우저보다 엄격합니다. 숫자로 끝나는 host(`2130706433`, `0x7f.1`, `127.1`, `0177.0.0.1`)는 URL 표준대로 IPv4로 읽어 표가 판정합니다.
+  - 요청: 프록시를 쓰지 않음(환경 변수 무시). GET만, 리다이렉트 20회, Referer 없음. 헤더는 `User-Agent: CampusLife-Hub/<ver>`, `Accept`, `Accept-Encoding: identity`뿐이고 쿠키·인증 헤더는 없습니다. identity가 아닌 `Content-Encoding`은 `unsupported`(압축 폭탄). 하위 리소스는 받지 않습니다.
+  - outcome: URL 규칙 위반, 허용하지 않는 타입(`text/html`, `application/xhtml+xml`, `text/plain`, `application/pdf` 밖)·인코딩은 `unsupported`, 거부 주소·크기 초과·리다이렉트 초과는 `unsafe_input`, DNS 실패·연결 오류·시간 초과·5xx·408·429는 재시도, 그 밖의 4xx는 `http <code>`로 실패. 200 응답만 저장합니다.
+
+| 웹 스냅샷 상한 (`webfetch.FetchLimits`) | 기본값 | 출처 |
+|---|---|---|
+| `max_bytes` (본문) | 32 MiB | 측정 안 함. 공지 페이지나 학교가 거는 PDF의 여유값. 실측은 [사내] #72 |
+| `connect_s` (이름 풀이와 연결) | 10 s | 측정 안 함 |
+| `read_s` (두 읽기 사이) | 30 s | 측정 안 함 |
+| `total_s` (모든 hop을 합친 전체) | 120 s | 측정 안 함. handler timeout은 이것 + 60 s |
+| `max_redirects` | 20 | Fetch 표준과 같음 |
+
 - 외부 AI 전송은 `ProviderGateway` 하나를 거치며, 입력의 가장 엄격한 cloud policy(D8)를 그 자리에서 확인합니다.
 - `confirm_each_send`를 켜면 보낼 내용과 예상 비용을 확인한 뒤 전송하고, 모든 전송은 audit_log에 남습니다.
 - AI 결과는 원본을 대체하지 않으며 source reference와 model/prompt 버전을 보존합니다.

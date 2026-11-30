@@ -1209,6 +1209,67 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 형식별 정책은 FILE-INGESTION §5·§6·§10, 운영 방법은 `services/agent/README.md`의 "파일 처리"가 적습니다.
 - 범위 밖: 렌디션(#59), OCR과 인용(#8), PDF 표·이미지, 구형 Office 추출, display 서식, HWP·HWPX(#7), ZIP 멤버·미디어(#13), 실제 자료 확인(#60).
 
+## D30. 링크 Capture의 웹 스냅샷과 html 추출기 (#63, 2026-11-28 ~ 2026-11-30)
+
+**문제:** 링크로 수집한 Capture(`url`이 있는 Capture, "링크 Capture")의 공지·모집 글이 바뀌거나 사라지면 근거가 남지 않습니다. 페이지를 누가 가져와 보존하는지 정한 곳이 없었습니다(#9 grilling). Hub가 임의 URL을 가져오면 SSRF 위험이 있습니다. Hub 가까이에 127.0.0.1의 admin 포트(8731)와 tailnet 장치가 있기 때문입니다. `text/html` 추출기도 없었습니다.
+
+각 결정의 근거와 버린 안은 #63 본문의 "계약서", "PR1(#75) 리뷰에서 넘어온 것", "PR2(#91) 리뷰에서 정한 것"에 있습니다.
+
+**결정** (오케스트레이터 결정, 2026-11-28 ~ 2026-11-30, 사용자가 결정을 위임)
+- **표현은 Artifact입니다(#63 결정 12·13, D1):**
+  - Hub가 가져온 페이지는 `web_snapshot` Artifact입니다. subject는 `capture:<id>`, `content_blob`은 받은 본문 바이트 그대로이고, 입력 Blob이 없으므로 `input_hashes`는 빈 배열입니다. 가져온 시각은 `created_at`이고, `fetched{final_url, media_type}`에 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type을 둡니다. 200 응답만 저장하므로 상태 코드는 없습니다. 사용자가 준 URL은 Capture `url`에 그대로 남습니다.
+  - 버린 안: Hub가 Capture에 Attachment(role `web_snapshot`)를 덧붙이는 안. Attachment 생성은 commit Mutation의 몫이고, 사용자 소유인 `cloud_policy`를 파이프라인이 처음 정하게 되며, 봉인된 Capture가 자랍니다.
+  - 용어: `web_snapshot`은 세 곳에 씁니다. Attachment role은 클라이언트가 올린 사본, `artifact_type`은 Hub가 가져온 것(이 결정의 산출물), Locator kind는 근거 위치(#8)입니다.
+- **주소 관문(`webfetch`, 결정 1·2, boundary):**
+  - httpcore 네트워크 backend의 `connect_tcp`가 이름을 한 번 풀고, 받은 주소를 모두 거부 표로 판정하고, 판정한 주소로 연결합니다. SNI와 인증서 검증은 httpcore가 원래 host로 합니다. 해석과 연결이 한 호출이라 그 사이에 끼어들 틈이 없습니다.
+  - 리다이렉트 hop마다 새 연결이므로 다시 풀고 다시 판정합니다. 두 번째 해석이 사설 주소를 주는 DNS rebinding도 표를 다시 만납니다. 답 가운데 하나라도 거부 주소면 전부 거부합니다.
+  - 표는 데이터이고 `ipaddress.is_global`에 맡기지 않습니다. `is_global`은 멀티캐스트(224.0.0.1)와 loopback을 가리키는 NAT64(`64:ff9b::7f00:1`)를 global로 봅니다. IPv4는 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4를 거부합니다. IPv6는 2000::/3만 허용하고 그 안의 2001::/23(Teredo 포함), 2001:db8::/32, 2002::/16(6to4)을 거부합니다. 그래서 loopback, IPv4-mapped, NAT64, ULA, link-local, 멀티캐스트가 빠지고, **tailnet 두 범위**(100.64.0.0/10, fd7a:115c:a1e0::/48)가 모두 막힙니다.
+  - 받아들인 단점: httpcore 1.x API에 기댑니다. 학내 split-DNS가 사설 주소를 주는 사이트는 학내에서 실패합니다([사내] #72에서 확인).
+  - 버린 안: httpx event hook(해석이 hook 뒤라 검사와 사용 사이에 틈), 호출자가 IP URL에 `sni_hostname`을 붙이는 안(호출하는 곳마다 되풀이).
+- **URL 규칙(결정 3, PR2 리뷰), hop마다:**
+  - http/https만 받고, userinfo가 있으면 `unsupported`입니다. 포트는 1–65535이고 Fetch 표준의 bad port만 거부합니다(학교 포털의 :8080·:8443은 받음).
+  - host는 UTS46으로 매핑한 뒤, ASCII label은 브라우저처럼 그대로 둡니다(`r3---sn-…`, `foo-`, 밑줄). 비ASCII label만 IDNA2008로 바꿉니다(`faß.test`는 IDNA2003의 `fass.test`가 아니라 `xn--fa-hia.test`). 이모지·기호 label은 IDNA2008이 허용하지 않아 `unsupported`입니다. 이 점은 브라우저보다 엄격합니다. 주소 판정은 해석된 IP로 하므로 host 문자 규칙을 넓혀도 SSRF 면은 늘지 않습니다.
+  - 숫자로 끝나는 host는 URL 표준대로 IPv4로 읽습니다(`2130706433`, `0x7f.1`, `127.1`, `0177.0.0.1`). 그래서 시스템 resolver가 무엇을 하든 표가 그 주소를 판정합니다.
+- **요청(결정 4·5·6·14·16):**
+  - 프록시를 쓰지 않고 환경 변수를 무시합니다. 이름으로 프록시를 거치면 주소 판정이 의미를 잃습니다. 배포 환경의 프록시 여부는 [사내] #72가 봅니다.
+  - 리다이렉트는 20회까지 직접 따르고 GET만 씁니다. Referer는 보내지 않고 https→http는 허용합니다.
+  - 요청 헤더는 `User-Agent: CampusLife-Hub/<ver>`(사용자를 식별하지 않음), `Accept`, `Accept-Encoding: identity`뿐입니다. 쿠키와 인증 헤더는 없습니다. identity가 아닌 `Content-Encoding`은 압축 폭탄을 막으려고 `unsupported`입니다. TLS는 `ssl.create_default_context()`입니다.
+  - 하위 리소스(이미지, CSS, 스크립트)는 받지 않습니다. 근거 앵커는 Blob 하나이고(D13), 하위 요청마다 SSRF 면이 늘며, 추적 픽셀이 Hub IP를 알립니다. robots.txt는 보지 않습니다. 사용자가 연 URL 하나만 가져오고 링크를 따라가지 않기 때문입니다.
+  - provider 호출이 아니므로(D8) gateway와 audit_log를 거치지 않습니다. job 행과 Artifact가 기록입니다.
+- **상한과 outcome(결정 9·10):**
+  - 허용 타입은 `text/html`, `application/xhtml+xml`, `text/plain`, `application/pdf`입니다. `application/octet-stream`으로 오는 PDF·HWP 링크는 거부됩니다(받아들인 단점).
+  - 상한은 크기 32 MiB, 연결 10 s, 읽기 30 s, 전체 120 s이고 handler timeout은 전체 + 60 s입니다. 모두 측정하지 않은 여유값이고, 실측은 [사내] #72입니다.
+  - URL 규칙 위반, 허용하지 않는 타입·인코딩은 `Failed(unsupported)`입니다. 거부 주소, 크기 초과, 리다이렉트 초과는 `Failed(unsafe_input)`입니다. DNS 실패, 연결 오류, timeout, 5xx, 408, 429는 재시도하고(오프라인이면 약 73분 뒤 failed), 그 밖의 4xx는 `Failed("http <code>")`입니다. Windows에서는 오프라인과 NXDOMAIN이 같은 오류라 DNS 실패를 일시 오류로 봅니다.
+  - 기록 전에 scheme을 소문자로, 비ASCII를 percent-encode하고, media type을 소문자로 바꾸고 매개변수를 뺍니다. 그래도 계약에 맞지 않으면 `Failed(unsupported)`로 끝내고 재시도하지 않습니다(PR1 리뷰).
+- **job과 수렴(결정 8·11, PR1·PR2 리뷰):**
+  - `capture.ingest`의 planner가 `fetch.web_snapshot`을 계획합니다. subject는 `capture:<id>`, 입력 Blob은 없고, capture id는 params에 둡니다(`job_key`에 subject가 들어가지 않음). URL은 Capture에서 읽습니다. pipeline은 `web_snapshot-<v>+L<hash8>`입니다.
+  - 수렴형입니다. Capture에 `web_snapshot` Artifact가 없고 그 스냅샷을 purge한 기록도 없을 때만 계획합니다. 스냅샷이 있으면 reprocess는 추출만 다시 합니다. purge한 페이지는 다시 가져오지 않고(D2, U2), purge는 아직 돌지 않은 fetch job도 취소합니다. handler는 받기 전과 기록 트랜잭션 안에서 이것을 다시 봅니다. 재시도 대기 중에 reprocess하거나 두 job이 동시에 돌아도 스냅샷이 둘 생기지 않습니다.
+  - 주기적으로 다시 가져오지 않고, v1에는 "새로 가져오기"가 없습니다. 받아들인 단점: 바뀐 공지를 새로 받을 수 없습니다.
+  - Hub 프로세스 안에서 async로 받습니다. 추출 child는 네트워크를 쓰지 못합니다. 본문은 `work/<job id>/`에 상한을 걸고 스트리밍한 뒤 Blob으로 저장하고, 파싱은 추출 child가 합니다.
+  - 전역 `serve --no-web-snapshots`로 끕니다. 기본은 켬이고 autostart 인자에 들어갑니다(D23 선례). Capture별 스위치는 닫힌 commit 입력을 바꿔야 해서 두지 않습니다. 받아들인 단점: 일회용 로그인·구독 해지 링크를 GET이 소비할 수 있습니다.
+- **추출(결정 12·15, PR3):**
+  - 스냅샷은 file pipeline의 계획 단위 `Source(sha256, attachment_id 없음, media_type)`입니다. identify와 refine을 Attachment처럼 거치고, 보낸 media type이 신고 MIME 자리에 섭니다.
+  - html 추출기(`extract/html.py`)는 표준 `html.parser`로 child에서 읽습니다.
+  - 문자셋은 text 추출기와 같은 `text.decode`로 정합니다. BOM → UTF-8(엄격) → CP949 → UTF-8(대체 문자와 `replaced_characters`) 순입니다. 처음 정한 결정 15는 "BOM → meta → UTF-8 → CP949"였는데, PR3 리뷰에서 meta 단계를 뺐습니다.
+    - 이유: meta 단계가 결과를 바꾸는 경우는 meta가 EUC-KR이라 하는데 바이트가 UTF-8로도 유효할 때뿐입니다. meta가 없어도 UTF-8이 실패하면 CP949가 다음 차례이기 때문입니다. 그런데 그 경우는 거의 언제나 meta가 틀린 UTF-8 페이지입니다. 사이트를 UTF-8로 옮기면서 옛 `euc-kr` meta를 남기거나 주석 처리한 경로가 흔하고, 그러면 `마감 강의`가 경고 없이 깨진 글자로 읽혔습니다.
+    - 근거(로컬 합성, 1회): 흔한 학사 단어 30개로 만든 CP949 문장(1·2·3·5·10단어 각 20,000개) 가운데 UTF-8로 엄격 디코드되는 것은 0개였습니다. 한글 음절 하나만 놓으면 11,172자 중 345자가 UTF-8로도 유효합니다. 반대로 UTF-8 한국어 문장(1~5단어)은 20,000개 중 1,783개가 CP949로도 엄격 디코드됩니다. 그래서 "UTF-8로 유효하면 UTF-8"이 meta보다 정확합니다.
+    - 받아들인 단점: 한국어 밖의 레거시 문자셋(Latin-1, windows-1252, Shift_JIS 등)과 XHTML의 `<?xml encoding=…?>` 선언은 읽지 않습니다. 그런 페이지는 U+FFFD와 `replaced_characters`로 표시되거나, identify가 텍스트로 보지 않으면 읽는 추출기가 없습니다.
+    - 버린 안: meta를 유지하되 주석은 무시하고 "UTF-8로 유효하면 UTF-8"을 앞에 두는 안(결과가 meta 없는 순서와 같아 코드만 남음), WHATWG 라벨 → codec 허용 표(관찰된 쓰임이 없음).
+  - HTTP `Content-Type`의 charset은 PR2가 정규화하며 버리므로 추출기에 오지 않고, 계약을 넓혀 싣지도 않습니다. 추출기는 Blob 바이트와 params만 읽고, 같은 Blob·추출기·params가 job 하나이기 때문입니다(D2). EUC-KR로 보낸 페이지는 UTF-8이 실패한 뒤 CP949 차례에서 읽힙니다.
+  - script·style의 글은 버리고, h1–h6는 그 수준의 heading이 되어 아래 블록의 `doc_path`를 이룹니다. 블록 요소의 시작과 끝이 문단을 끊고, `br`은 문단 안의 줄바꿈입니다. 한 줄(표에서는 한 셀) 안의 연속 공백은 사이에 인라인 요소가 있어도 공백 하나로 접힙니다. 버릴 요소, heading 수준, 끊는 요소는 표(`DROPPED`, `HEADINGS`, `BREAKS`)입니다.
+  - HTML 표는 행마다 문단 블록 하나이고 셀은 탭으로 잇습니다. docx·pptx가 내는 `table` 블록과 다릅니다. 학교 사이트에 흔한 레이아웃용 중첩 표를 `table` 블록으로 내면 쓸모없는 표가 되기 때문입니다(PR3 리뷰). 버린 안: `Outline.table`로 표 블록 내기.
+  - 정화와 boilerplate 제거는 하지 않습니다. 남기는 것은 텍스트이고 원본은 E18 방식으로만 내보내기 때문입니다. 받아들인 단점: 메뉴 문구도 색인됩니다.
+  - `application/xhtml+xml`(`.xhtml`)을 형식 표의 텍스트 계열에 더했습니다. 그래야 XHTML로 온 스냅샷이 text 추출기가 아니라 html 추출기로 갑니다. 클라이언트가 올린 `.html`·`.htm` 파일도 같은 추출기로 읽습니다.
+  - 새로 생긴 reader이므로, 그것이 든 Hub의 첫 시작에서 이미 판별된 HTML(스냅샷과 첨부)이 한 번 계획됩니다(D26). 이전 Hub가 `.xhtml` 첨부를 `text/plain`으로 보고 text 추출기로 읽었다면, 업그레이드 뒤 catch-up이 html extraction을 하나 더 만들고 text extraction도 남습니다. D26의 의미상 허용되며, 색인에서 중복을 처리하는 것은 #11의 몫입니다(PR3 리뷰).
+- **동기화(결정 17):** Artifact 행 둘(web_snapshot, extraction)이 피드로 갑니다. 바이트는 필요할 때 `GET /v1/blobs/{sha}`로 받습니다(D3).
+
+**결과:**
+- 계약은 `schemas/artifact/artifact.json`(`fetched`, `input_hashes` minItems 0)과 `HARNESS.md`에 있습니다(PR1).
+- 코드는 `services/agent/src/campuslife_hub/`의 `webfetch/`(관문, 거부 표, URL 규칙), `web_snapshots.py`(job, planner, 수렴), `extract/framework.py`(`Source`), `extract/html.py`에 있습니다. 시험은 127.0.0.1 시험 서버와 가짜 resolver·connector만 쓰고 실제 네트워크에 닿지 않습니다.
+- 정책은 FILE-INGESTION §6·§10과 PRIVACY-SECURITY "웹 스냅샷", 운영 방법은 `services/agent/README.md`의 "웹 스냅샷"이 적습니다.
+- 경계: 스냅샷의 유효 정책 입력은 subject Capture이고 `web_snapshot` Locator는 #8이 만듭니다. 색인 소속은 "스냅샷 Blob → Artifact의 subject Capture"입니다(#11). 스냅샷에는 Attachment가 없으므로 근거 표시는 `fetched.final_url`과 추출 텍스트로 하고, raw HTML을 JS가 켜진 WebView로 열지 않습니다(#9, #64, #16).
+- 범위 밖: 프록시 지원([사내] #72 뒤 후속), "새로 가져오기", 하위 리소스, robots.txt, 주기적 재수집, boilerplate 제거, Capture별 스위치, 실제 네트워크 확인([사내] #72).
+
 ---
 
 ## 미결 결정
