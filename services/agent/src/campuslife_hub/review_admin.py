@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from campuslife_contracts import contract_root
+from campuslife_contracts.jsonio import NotStrictJson, loads_strict
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
@@ -59,6 +60,8 @@ INSTANT_COLUMNS = frozenset({"starts_at", "due_at"})
 """An instant unless all_day makes them a local_date (E13)."""
 DISPLAY_ZONE = ZoneInfo("Asia/Seoul")
 """The zone instants are shown and typed in (D11); there is no setting for it yet."""
+REVIEW_JSON_DEPTH = 64
+"""How deep the objects and lists of an edit may nest before it is sent as text."""
 HOW_EDITS_READ = (
     "A field left empty keeps what was proposed. A field the contract types as text is written as typed; any other is "
     "read as JSON (a number, true, false, null, an object or a list) when it reads as one. Times are Asia/Seoul; with "
@@ -446,11 +449,20 @@ def _as_sent(held: str) -> str:
     return normalized(held).replace("\0", "\ufffd")
 
 
+def _nested_past(value: object, room: int) -> bool:
+    if not isinstance(value, dict | list):
+        return False
+    return room == 0 or any(_nested_past(member, room - 1) for member in (value.values() if isinstance(value, dict) else value))
+
+
 def _json_or_text(text: str) -> object:
+    """Text read as JSON the way sync reads a body (loads_strict), else as itself; so is JSON nested past
+    REVIEW_JSON_DEPTH, which the applier's checks would recurse through."""
     try:
-        return json.loads(text)
-    except (ValueError, RecursionError):
+        value = loads_strict(text)
+    except NotStrictJson:
         return text
+    return text if _nested_past(value, REVIEW_JSON_DEPTH) else value
 
 
 LOCAL_DATE_HINT = escape('a local_date, as {"date": "2027-03-16", "tz": "Asia/Seoul"}')
@@ -705,8 +717,9 @@ async def _applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Respo
 
 @router.post("/items/{item_id}/tags")
 async def add_tag_form(request: Request, item_id: str) -> Response:
-    """Whether the batch makes a Tag depends on the names the Hub has now, so a form sent before is known by its
-    mutation_ids before that is chosen: sent again with another name, it would otherwise make that Tag."""
+    """Whether the batch makes a Tag depends on the names the Hub has now, so a form whose Relation was sent before is
+    known by its mutation_id before that is chosen: sent again with another name, it would otherwise make that Tag. A
+    first send that stopped after the Tag is sent again, and its Relation goes to that Tag."""
     admin = _admin(request)
     form = await request.form()
     ids = _ids(form, "tag_id", "tag_mutation_id", "relation_mutation_id")
@@ -716,9 +729,9 @@ async def add_tag_form(request: Request, item_id: str) -> Response:
     if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id))) is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
     tag_id, tag_mutation_id, relation_mutation_id = ids
-    firsts = await admin.core.db.read(lambda snap: [first for mid in (tag_mutation_id, relation_mutation_id) if (first := mutations.first_result(snap, mid))])
-    if firsts:
-        return _sent_before(firsts, f"/items/{item_id}" if _done(firsts) else None)
+    first = await admin.core.db.read(lambda snap: mutations.first_result(snap, relation_mutation_id))
+    if first is not None:
+        return _sent_before([first], f"/items/{item_id}")
     same = await admin.core.db.read(lambda snap: _tag_named(snap, name))
     batch = [] if same else [{"mutation_id": tag_mutation_id, "op": "create", "entity": "tag", "id": tag_id, "data": {"name": name, "color": color}}]
     tag_id = same["id"] if same else tag_id
