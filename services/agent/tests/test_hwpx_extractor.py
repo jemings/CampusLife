@@ -459,3 +459,15 @@ def test_a_paragraph_keeps_no_more_text_than_reading_could_return():
         paragraph_text.add(piece)
 
     assert paragraph_text.text == "가나다라마바"
+
+
+def test_a_table_keeps_no_rows_past_the_text_reading_could_return():
+    """Memory only, as for a paragraph: the rows after the cut are never written out."""
+    table = reader._Table(max_chars=10)
+    for number in range(100):
+        table.next_row()
+        table.place(reader._Cell(pieces=[f"{number:03}"], column=0))
+        table.place(reader._Cell(pieces=["값"], column=1))
+    table.end_row()
+
+    assert table.lines == ["000\t값", "001\t값"]
