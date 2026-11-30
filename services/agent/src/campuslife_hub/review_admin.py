@@ -139,7 +139,7 @@ def _typed_instant(text: str) -> str | None:
             local = datetime.strptime(text, shape)
         except ValueError:
             continue
-        moment = local.replace(second=0, microsecond=0, tzinfo=DISPLAY_ZONE).astimezone(UTC)
+        moment = local.replace(tzinfo=DISPLAY_ZONE).astimezone(UTC)
         return f"{moment:%Y-%m-%dT%H:%M}:00.000Z"
     return None
 
