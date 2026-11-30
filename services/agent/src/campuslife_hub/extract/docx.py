@@ -49,8 +49,10 @@ LEFT_OUT = frozenset({
 })
 """Elements that are not the document as it stands: moved-away text, and the old properties a tracked change keeps,
 which would otherwise set a paragraph's style or level (deleted text and field codes are no w:t)."""
-OBJECTS = frozenset({"pic:pic", "v:imagedata", "c:chart", "dgm:relIds", "o:OLEObject", "w:object", "m:oMath", "m:oMathPara"})
-"""Left out with objects_skipped. An equation too: OMML has no linear text form, and its runs joined would read
+OBJECTS = frozenset({"pic:pic", "v:imagedata", "c:chart", "dgm:relIds", "o:OLEObject", "w:object"})
+"""Left out with objects_skipped."""
+EQUATIONS = frozenset({"m:oMath", "m:oMathPara"})
+"""Left out with objects_skipped, all they hold, w:t too: OMML has no linear text form, and its runs joined would read
 otherwise than it means (the orchestrator's decision on the PR3 review)."""
 
 
@@ -226,6 +228,9 @@ def extract(path: Path, params: Mapping[str, object], limits: OoxmlLimits) -> Ex
         for event in package.events(document):
             if isinstance(event, Start):
                 if left_out or event.name in LEFT_OUT:
+                    left_out += 1
+                elif event.name in EQUATIONS:
+                    outline.result.warn(OBJECTS_SKIPPED)
                     left_out += 1
                 elif event.name in OBJECTS:
                     outline.result.warn(OBJECTS_SKIPPED)
