@@ -596,7 +596,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **오케스트레이터 결정: 배치와 기동** (2026-11-26, "결정")
 - **E1. 배치:** `services/agent/`(패키지 `campuslife_hub`), `.python-version` 3.12, `uv.lock` 커밋. 계약 패키지는 editable path 의존입니다(non-editable이면 패키지 밖 `schemas/`를 찾지 못함). 루트 uv workspace는 쓰지 않습니다(#20의 패키지별 lock·CI와 충돌).
-- **E2. SQLite 기동 검사:** 하한 3.35(RETURNING)와 기능 probe(fts5, trigram, json_extract, generated column). 실패하면 이유를 출력하고 기동을 거부합니다. 빌드의 버전 번호만으로는 어떤 모듈을 넣고 빌드했는지 알 수 없어서 실제로 시도해 봅니다. WAL, `synchronous=FULL`은 항상입니다. `secure_delete`를 켜지 못하는 빌드도 기동을 거부합니다.
+- **E2. SQLite 기동 검사:** 하한 3.35(RETURNING)와 기능 probe(fts5, trigram, json_extract, generated column, FTS5 `secure-delete` 옵션(3.44)과 `contentless_delete`(3.43), D27). 실패하면 이유를 출력하고 기동을 거부합니다. 빌드의 버전 번호만으로는 어떤 모듈을 넣고 빌드했는지 알 수 없어서 실제로 시도해 봅니다. WAL, `synchronous=FULL`은 항상입니다. `secure_delete`를 켜지 못하는 빌드도 기동을 거부합니다.
 - **E3. 마이그레이션:** 번호 붙인 SQL 파일과 `PRAGMA user_version`. DB가 코드보다 새로우면 기동을 거부합니다. alembic·ORM은 쓰지 않습니다.
 - **E11. 단일 인스턴스:** `<root>/hub.lock`(`msvcrt.locking`/`fcntl.flock`). 두 번째 실행은 메시지와 함께 0이 아닌 코드로 끝납니다. 쓰기 CLI는 서빙 중인 Hub의 admin API를 거치고, Hub가 없으면 lock을 직접 잡습니다. restore는 채울 빈 root의 lock을 잡습니다.
   - 읽기 명령(`ls`, `fsck`)은 DB에 쓰지 않습니다(2026-11-26, "PR #28 1차"). migrate·신원 발급을 하지 않고, 스키마가 코드와 다르면 거부합니다. 근거: lock을 쥔 옛 Hub가 있는데 새 checkout의 읽기 명령이 DB를 새 버전으로 올리면 옛 Hub가 깨집니다.
@@ -666,7 +666,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 세대의 Blob 하나라도 없거나 손상됐으면 전체를 거부합니다. `--allow-missing`은 만들지 않습니다(부분 복원은 조용한 데이터 손실). 다른 세대·다른 드라이브를 씁니다.
   - DB를 놓은 뒤 기록 전에 크래시하면 그 세대의 `backups` 행과 `backed_up_at`이 빠집니다. 다음 백업이 다시 찍고 데이터는 잃지 않으므로 받아들입니다.
   - 복원 안내는 "모든 장치를 다시 승인, 분실·revoke한 장치는 승인하지 말 것"과 "백업 뒤에 한 purge는 되돌려졌으니 다시 purge"를 출력합니다.
-- **E16. purge:** durable `purge_journal`과 `purge.register(name, fn)` 훅입니다. 행 삭제와 journal 행을 한 트랜잭션에 commit하고, 그 뒤 훅과 파일 삭제를 멱등으로 실행하며, 기동 때 끝나지 않은 것을 재개합니다(FTS는 별도 DB라 한 트랜잭션에 묶을 수 없음).
+- **E16. purge:** durable `purge_journal`과 `PurgeHooks.register(name, fn)` 훅입니다. 훅 모음은 Core마다 있고, `purge_blob`·`finish_unfinished`는 그것을 꼭 받습니다(기본값 없음, D27). 행 삭제와 journal 행을 한 트랜잭션에 commit하고, 그 뒤 훅과 파일 삭제를 멱등으로 실행하며, 기동 때 끝나지 않은 것을 재개합니다(FTS는 별도 DB라 한 트랜잭션에 묶을 수 없음).
   - 지워지는 Blob·Attachment·Artifact·Suggestion과 고른 fork Note를 끝으로 가진 Relation도 함께 지웁니다(2026-11-27, "PR #36 1차" 경계 메모·"PR7 첫 할 일").
   - 폐쇄는 실제로 지워질 content Blob만 따라가는 고정점입니다. 남는 계보와 바이트를 공유하는 Artifact에서 만든 것은 남습니다.
   - 지워지는 것을 subject로 가진 job과, 지워지는 Blob을 입력으로 가진 job은 취소합니다. `capture.ingest`는 취소하지 않습니다. 실행할 때 live 상태를 다시 읽고, Attachment 없는 Capture도 ingest 대상이기 때문입니다.
@@ -934,21 +934,30 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - planner는 하나이고 수렴합니다. Attachment의 지금 상태를 보고 빠진 다음 job(identify, 또는 `extract.<id>`·`render.<id>`)만 냅니다. identify가 끝나면 그 Blob의 모든 Attachment를 다시 계획합니다.
   - job은 Attachment를 싣지 않습니다. subject는 `blob:<sha>`입니다.
 - **child 경계:** 추출기·변환기는 `[sys.executable, -I, -m, campuslife_hub.extract.child]`로 돌고, stdin 요청 JSON과 stdout 결과 JSON으로만 Hub와 말합니다. child는 DB·네트워크·provider를 쓰지 않습니다. ZIP 계열은 `extract/safe_zip.py` 한 곳만 엽니다. 결과 매핑은 `extract/running.py`가 소유합니다(시간·메모리·출력 상한 초과 → `unsafe_input`, 재시도 없음).
-- **상한 표:** 시간·메모리·출력·블록 수·텍스트·본문·렌디션·ZIP 상한은 frozen dataclass 하나(`extract/limits.py`)입니다. 요청에 실리고 해시가 pipeline 버전에 들어갑니다. 기본값과 출처는 FILE-INGESTION §10에 있습니다.
-  - 바이트 상한은 Blob이나 그 멤버를 통째로 읽는 extract·render job에만 겁니다. identify는 파일을 통째로 메모리에 올리지 않습니다. 앞부분을 읽고, ZIP은 멤버 이름만 보며(`safe_zip`의 names_only: 경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 고정 크기 조각으로 훑어 `EncryptedPackage` 표식을 찾습니다. 그래서 큰 강의 영상·ZIP·OLE 문서도 판별하고, 그 Blob을 읽는 추출기 쪽에서 상한에 걸립니다. 전체 바이트 상한은 추출기가 아카이브를 열 때, 멤버 바이트 상한과 압축 비율은 멤버를 읽을 때 겁니다(2026-11-28, #13 grilling과 PR #61 리뷰가 찾은 결함: 전에는 `input_max_bytes`, ZIP 멤버·전체 바이트, child 메모리에 막혀 identify가 `unsafe_input`으로 끝나고 그 Blob이 다시 계획되지 않았음). 형식별·추출기별 상한을 어떤 모양으로 둘지는 정하지 않았습니다(#13). OLE 디렉터리 섹터를 읽는 판별은 #6의 `cfb` 관문이 맡습니다.
+- **상한 표:** 시간·메모리·출력·블록 수·텍스트·본문·렌디션·ZIP 상한은 frozen dataclass 하나(`extract/limits.py`)입니다 *(#6 PR2로 바뀜: reader마다 표 하나와 identify의 표 하나. 아래 "추출기별 상한")*. 요청에 실리고 해시가 pipeline 버전에 들어갑니다. 기본값과 출처는 FILE-INGESTION §10에 있습니다.
+  - 바이트 상한은 Blob이나 그 멤버를 통째로 읽는 extract·render job에만 겁니다. identify는 파일을 통째로 메모리에 올리지 않습니다. 앞부분을 읽고, ZIP은 멤버 이름만 보며(`safe_zip`의 names_only: 경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 고정 크기 조각으로 훑어 `EncryptedPackage` 표식을 찾습니다 *(#6 PR2로 대체됨: `extract/cfb.py` 관문으로 FAT와 디렉터리만 읽어 루트 디렉터리 항목으로 판별함, `sniff.VERSION` 2)*. 그래서 큰 강의 영상·ZIP·OLE 문서도 판별하고, 그 Blob을 읽는 추출기 쪽에서 상한에 걸립니다. 전체 바이트 상한은 추출기가 아카이브를 열 때, 멤버 바이트 상한과 압축 비율은 멤버를 읽을 때 겁니다(2026-11-28, #13 grilling과 PR #61 리뷰가 찾은 결함: 전에는 `input_max_bytes`, ZIP 멤버·전체 바이트, child 메모리에 막혀 identify가 `unsafe_input`으로 끝나고 그 Blob이 다시 계획되지 않았음). 형식별·추출기별 상한을 어떤 모양으로 둘지는 정하지 않았습니다(#13). OLE 디렉터리 섹터를 읽는 판별은 #6의 `cfb` 관문이 맡습니다. *(#6 PR2가 정함, 아래 "추출기별 상한")*
+  - **Outline(#6 PR2):** heading 스택·`doc_path`·자르기·정지를 `extract/document.py`가 맡고 text도 이것을 씁니다. 빈 heading은 빼고, `max_block_text_chars`보다 긴 heading은 그 길이로 자릅니다. text `VERSION`은 1로 둡니다. v1이 저장할 수 있던 출력은 하나도 바뀌지 않았고(#81 재리뷰의 무작위 4,000건 차분 시험), 바뀐 것은 v1이 너무 긴 heading으로 내 Hub가 거절하던 입력뿐이기 때문입니다.
+  - **추출기별 상한(#6 PR2, 세 추출기 이슈 공통 결정, 2026-11-28):** descriptor가 상한 표를 가집니다(`Extractor.limits`, 없으면 추출기는 `DEFAULT_LIMITS`, 변환기는 `RENDITION_LIMITS`). identify는 `IDENTIFY_LIMITS`로 돕니다. pipeline 해시와 handler timeout도 그 reader의 표에서 나옵니다. 그래서 한 형식의 상한을 바꾸면 그 형식의 pipeline만 은퇴하고, 프레임워크는 형식을 모릅니다. 형식에만 있는 상한(쪽 수 등)은 그 모듈이 `Limits`의 subclass로 둡니다. 표는 타입 이름(`campuslife_hub.extract.` 아래의 `module:qualname`)과 함께 child에 가고, child는 그 타입으로 되살립니다. 해시는 타입을 빼고 값만 보므로, 평범한 `Limits`의 해시는 전과 같습니다. 버린 안은 전역 `Limits`에 형식별 필드를 더하는 것입니다(#6 본문).
   - 이 변경으로 판별 결과가 바뀌는 입력이 있지만 `sniff.VERSION`은 올리지 않았습니다. 전에 판별에 실패하던 입력만 바뀐 것은 아닙니다. `mimetype` 멤버를 공백·줄바꿈으로 256바이트 넘게 채운 HWPX는 전에 HWPX였고 이제 ZIP입니다. 그런 파일은 사람이 일부러 만들지 않으면 생기지 않고 첫 배포 전이라 다시 판별할 Blob이 없으므로 버전을 그대로 둡니다.
-- **상한 표·판별기가 바뀐 뒤의 상태:** 지금 identify pipeline으로 판별된 것이 없으면, 로컬 UI는 마지막으로 성공한 판별(`blob_media`)로 그때의 job과 실패 사유를 보여 주고 "처리 규칙이 바뀌었으니 다시 처리하면 새 규칙으로 읽는다"는 사실을 더합니다. 자동으로 다시 계획하지는 않습니다(결정 5). 판별은 그대로이고 읽는 쪽만 바뀐 경우(새 추출기나 새 버전이 생겨, `refine`이 고른 추출기에 지금 pipeline의 job이 하나도 없음)에도 그 추출기마다 "이 Hub는 이제 이 추출기로 읽을 수 있으니 다시 처리하면 읽는다"는 사실을 더하고, 역시 자동으로 계획하지 않습니다. 처리 규칙이 바뀌었다는 사실이 있으면 그것 하나만 보입니다. 재처리 한 번이 둘 다 풀기 때문입니다.
+- **상한 표·판별기가 바뀐 뒤의 상태:** 지금 identify pipeline으로 판별된 것이 없으면, 로컬 UI는 마지막으로 성공한 판별(`blob_media`)로 그때의 job과 실패 사유를 보여 주고 "처리 규칙이 바뀌었으니 다시 처리하면 새 규칙으로 읽는다"는 사실을 더합니다. 자동으로 다시 계획하지는 않습니다(결정 5). 판별은 그대로이고 읽는 쪽만 바뀐 경우(새 추출기나 새 버전이 생겨, `refine`이 고른 추출기에 지금 pipeline의 job이 하나도 없음)에도 그 추출기마다 "이 Hub는 이제 이 추출기로 읽을 수 있으니 다시 처리하면 읽는다"는 사실을 더하고, 역시 자동으로 계획하지 않습니다 *(#6 PR2로 바뀜: 새로 생긴 읽기, 곧 지난 읽기 표에 없던 `(추출기, 형식)`은 Hub가 시작할 때 계획함. 아래 "새 reader 자동 계획". 이 사실은 버전·상한·params만 바뀐 추출기와, 형식 표가 기존 형식에 확장자를 새로 매핑해 refine이 고른 형식이 바뀐 파일에 남음)*. 처리 규칙이 바뀌었다는 사실이 있으면 그것 하나만 보입니다. 재처리 한 번이 둘 다 풀기 때문입니다.
 - **재처리는 nonce입니다(결정 5).** `campuslife-hub reprocess --capture <id> | --all`과 로컬 UI 버튼이 `capture.ingest`를 params `reprocess: <nonce>`로 다시 넣습니다(#8의 nonce 관례).
   - planner는 같은 nonce를 identify·extract·render job params에 넣습니다. job_key가 새로 생기므로 다시 돌고, 한 번의 재처리 안에서는 key가 같으므로 여러 Capture가 가진 같은 파일은 한 번만 읽습니다.
   - 재처리 중인 Blob은 그 nonce의 identify가 끝난 뒤에야 판별된 것으로 봅니다.
   - nonce는 추출기·변환기에도, 본문 `extractor.params`에도 가지 않습니다. 그래서 같은 추출기 버전이면 block id가 같습니다. 추출기는 `reprocess`라는 param을 가질 수 없습니다.
-  - 원본 Blob은 읽기만 합니다. 업그레이드 때 자동으로 다시 계획하지 않습니다.
+  - 원본 Blob은 읽기만 합니다. 업그레이드 때 이미 읽은 것을 자동으로 다시 계획하지 않습니다(새로 생긴 reader는 다음 항목).
+- **새 reader 자동 계획(#6 PR2 결정, 2026-11-28, #5 PR3 재리뷰가 넘긴 질문):** job runner가 시작할 때(`JobRunner.run_forever`의 처음, 곧 `serve`) files planner의 `catch_up`이 돕니다. 읽기 표(job type마다 읽는 형식 가운데 형식 표 `formats.FORMATS`로 `refine`이 고를 수 있는 것)가 지난번에 기록한 표(`planner_rules`, migration 0012)와 다르면, 지금 identify pipeline으로 판별된 Blob의 Attachment마다 `refine`이 고른 reader 가운데 `(job type, 고른 형식)`이 지난 표에 없던 것만 넣습니다. 그 Blob에 같은 reading(job type과 재처리 nonce를 뺀 params)의 job이 이미 있으면 넣지 않습니다. 새 표는 같은 트랜잭션에서 기록합니다. 형식 표가 새 형식을 얻어 기존 파일에 새로 맞는 reader가 생겨도 계획됩니다. 형식 표가 기존 형식에 확장자를 새로 매핑해 refine이 고르는 형식만 바뀐 경우는 계획하지 않습니다. 그 reader와 형식이 이미 표에 있기 때문이고, 그 파일은 상태 화면에 `can_read`로 남아 재처리를 기다립니다(#81 재리뷰, 버린 안: 확장자 매핑까지 표에 넣고 job 존재로 판정. 표가 커지고 params만 바뀐 경우를 다시 갈라야 함). 실패하면 아무것도 넣거나 기록하지 않고 로그만 남기며 job은 계속 돌고, 다음 시작에서 다시 합니다(#81 리뷰·재리뷰). 지난 기록이 없으면(이 기능 전의 Hub) 모든 reading이 새것이므로, 첫 시작에서 Blob에 없는 reading을 한 번 채웁니다. 이 첫 채움은 params만 다른 읽기도 다시 계획할 수 있는 예외입니다. 다만 이번 업그레이드는 `sniff.VERSION`이 2로 올라 identify pipeline이 바뀌므로, 기존 Blob은 지금 identify pipeline으로 판별된 것이 아니어서 훑지 않고 실제로는 이 예외에 닿지 않습니다.
+  - 대상: 새 추출기·변환기(나중에 `serve --libreoffice`를 켠 렌디션 포함, #59), 그리고 읽는 형식이 늘어난 추출기입니다.
+  - 대상 아님: 버전이나 상한만 바뀐 추출기(그 Blob에 옛 pipeline의 job이 있음), 이미 읽던 형식의 params만 바뀐 추출기, 다른 identify pipeline으로 판별된 Blob입니다. 이들은 위 상태 사실과 함께 재처리를 기다립니다(결정 5). 실패한 job이 있는 reader도 다시 넣지 않습니다.
+  - 근거: 업그레이드 뒤 사용자가 `reprocess --all`을 알아야 한다면 경험이 나쁩니다. 새 reader의 job만 더하는 것은 job_key로 멱등이고 원본과 옛 Artifact를 건드리지 않습니다. 이미 읽은 결과를 버전이 바뀌었다고 다시 만드는 것은 비용이 크고 인용 기준(`current`)을 바꾸므로 여전히 사용자가 정합니다.
+  - 받아들인 절충: reader를 뺐다가 params를 바꿔 다시 넣으면, 예전에 읽은 Blob도 새 params로 다시 읽습니다. 표는 지금의 reader만 기록하므로 뺀 reader를 잊기 때문입니다(예: #59의 `serve --libreoffice`를 끄고 업그레이드한 뒤 다시 켬).
+  - 버린 안: 상태 화면의 "다시 처리하면 읽는다"만 두는 것(위 근거), 그리고 버전 변경까지 다시 돌리는 자동 replan(결정 5).
+  - 표가 지난번과 같으면 파일을 훑지 않습니다. 복원으로 옛 기록이 돌아오면 다음 시작에서 한 번 더 훑고, 빠진 것만 넣습니다.
 - **Blob이 없어지면 끝난 job의 key를 풉니다(PR2 결정).** Blob 행을 지우는 trigger가 그 Blob을 읽은 끝난 job의 `job_key`를 `released:<id>`로 바꿉니다. 행은 처리 이력으로 남고, 같은 바이트가 다시 오면 처리합니다. 풀린 job은 다시 시도할 수 없습니다. 재처리의 nonce job도 같은 trigger를 탑니다.
 - **로컬 UI:** Capture 화면이 파일마다 판별 형식과 필요한 job의 상태·`outcome_code`·실패 사유, 그리고 `refine`이 찾은 사실을 보여 줍니다(S13). 가져오기 폼은 LectureSession을 고르면 `/api/import`와 같은 `about` links를 넘깁니다(결정 9, FILE-INGESTION §2).
 
 **결과:**
 - 계약은 `schemas/artifact/body.json`·`extraction.json`·`identify.json`과 `HARNESS.md`의 "Artifact 본문"에 있습니다.
-- 코드는 `services/agent/src/campuslife_hub/extract/`(framework, running, child, sniff, formats, safe_zip, limits, bodies, text, extractors, fakes), `media.py`, `migrations/0009_blob_media.sql`·`0010_released_jobs.sql`, `ingest.py`(재처리), `pipelines.py`(composition root)에 있습니다.
+- 코드는 `services/agent/src/campuslife_hub/extract/`(framework, running, child, sniff, formats, safe_zip, limits, bodies, text, extractors, fakes, 그리고 #6 PR2의 document·safe_xml·cfb), `media.py`, `migrations/0009_blob_media.sql`·`0010_released_jobs.sql`·`0012_planner_rules.sql`, `ingest.py`(재처리), `job_runner.py`(`catch_up`), `pipelines.py`(composition root)에 있습니다.
 - 운영 방법은 `services/agent/README.md`, 형식·상한은 FILE-INGESTION, 엔터티는 DOMAIN-MODEL이 적습니다.
 - 범위 밖: 형식별 추출기와 형식별 Locator(#6·#7·#13), LibreOffice 변환기(O4), `supersedes` 제안·`processing_summary`·`current`(#8), AnnotationLayer pin(#17).
 
@@ -1010,7 +1019,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **근거:**
   - 2음절·조사 결합·합성어 내부·영한 혼합 모두에서 재현율 1.00, 오탐 0입니다(합성 코퍼스 기준, 위 측정).
   - C와 달리 2글자 질의도 색인으로 찾고 bm25로 순위를 매깁니다. 스캔은 1음절 질의만 합니다.
-  - 크기는 contentless로 두면 C보다 작습니다.
+  - 크기는 C(위 표 93 MB)보다 큽니다. 위 표의 64 MB는 contentless FTS와 접은 원문 표만 잰 것이고, 실제 cache 파일은 snippet용 원문 열 등이 더해져 약 125 MB입니다(로컬 합성 100k, 아래 "색인 파일" 절). 실 DB 사본 기준 확인은 [사내] #67입니다.
 - **버린 안:**
   - A·B는 조사와 합성어 내부를 놓칩니다.
   - C는 2글자 질의를 순위 없는 전체 스캔으로 처리합니다.
@@ -1022,11 +1031,67 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 1음절 질의는 자료 크기에 비례해 스캔합니다.
   - unicode61의 Unicode 표가 Python의 표와 조금 달라서(SQLite 쪽이 오래됨), 드문 글자만으로 된 항은 0건이 될 수 있습니다.
 - 인덱스는 `analyzer_id@version`(`hangul-bigram@1`)을 meta에 기록합니다. 분석기를 바꾸면 cache 파일을 지우고 다시 만듭니다.
-- FTS 테이블 모양(분석문 저장 또는 contentless), 색인 파일, follower, 필터는 #11 PR2–PR3이 정합니다.
+- FTS 테이블 모양, 색인 파일, follower는 아래 "색인 파일" 절(#11 PR2)이 정합니다. 필터는 #11 PR3이 정합니다.
 
 **결과:**
 - 코드는 `services/agent/src/campuslife_hub/search/analyzer.py`, 측정은 `services/agent/tools/search_bench.py`입니다(`uv run python tools/search_bench.py`, 출력 첫 줄이 출처).
 - 미결 O2를 닫습니다.
+
+### 색인 파일과 FTS 표 모양 (#11 PR2, 2026-11-28)
+
+**문제:** purge 뒤에는 지운 텍스트의 바이트가 파일에 남으면 안 됩니다(U2). 그런데 `PRAGMA secure_delete`만으로는 FTS5 토큰 바이트가 지워지지 않습니다(PR #69·#78 리뷰, 로컬 합성).
+- FTS5의 `secure-delete` 옵션(`INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)`)을 켜도, 색인 내부 페이지의 구분자에 든 항(leaf 첫 항의 접두)은 남습니다. 그래서 여러 leaf에 걸친 색인에서 지운 문서의 토큰 조각이 남습니다(PR #78 리뷰, 오케스트레이터가 3.45.1에서 재현).
+- 삭제 뒤 `'optimize'`로 색인 전체를 다시 쓰면 0이 됩니다. 분석문을 저장하는 표와 contentless 표(`content=''`, `contentless_delete=1`) 둘 다 그렇습니다.
+
+**측정:** `services/agent/tools/search_purge_bench.py`가 **로컬 합성** 코퍼스(`search_bench.py`와 같은 100,000블록, 15.9M자)로 쟀습니다.
+- 두 모양 모두 WAL, `secure_delete=ON`, FTS5 `secure-delete` 옵션을 켜고, 색인처럼 원문과 `fold_original`을 거친 원문을 함께 담는 docs 표를 곁에 둡니다. 색인은 follower처럼 256블록씩 넣습니다.
+- 블록 300개 끝에 코퍼스가 쓰지 않는 음절로만 된 표식 단어를 붙입니다. 그래서 표식의 bigram이 코퍼스의 항 사이에 끼어 여러 leaf에 흩어집니다.
+- purge는 표식 블록 300개를 한 트랜잭션에 지우고, `'optimize'`를 하고, WAL을 `TRUNCATE`로 비우는 데까지입니다(`forget`과 같음). 남은 표식은 DB·WAL 파일 바이트의 bigram 수와, `fts_idx` 항 가운데 표식 음절을 가진 수로 셉니다.
+- 크기는 purge 전 파일 크기이고, FTS 표와 docs 표(원문 + 접은 원문)를 더한 것입니다. 실제 cache 파일(`SearchIndex`)에는 출처 표, docs의 refs·block_id 열과 그 색인이 더해집니다. 같은 코퍼스를 실제 색인에 넣으면(PR #78 리뷰의 측정 스크립트) 파일 124.9 MB, 그 가운데 docs 표 88.9 MB이고, 300블록 forget은 0.363 s / 0.313 s입니다(로컬 합성, SQLite 3.45.1 / 3.50.4).
+
+| 모양 | 크기 | purge (SQLite 3.45.1 / 3.50.4) | 표식 bigram 전 → 뒤 | `fts_idx`에 남은 표식 항 |
+|---|---|---|---|---|
+| 분석문 저장 | 175.1 MB | 0.589 s / 0.535 s | 1500 → 0 | 0 |
+| 분석문 저장, optimize 없음(대조) | 175.1 MB | 0.408 s / 0.356 s | 1500 → 5 | 171 |
+| contentless | 107.6 MB | 0.368 s / 0.324 s | 1500 → 0 | 0 |
+| contentless, optimize 없음(대조) | 107.6 MB | 0.028 s / 0.033 s | 1500 → 243 | 175 |
+
+- 실행 환경: WSL2 Linux x86_64. 3.45.1은 Python 3.12.3, 3.50.4는 uv CPython 3.13.13입니다. 크기와 남은 표식 수는 두 빌드가 같습니다.
+- `'optimize'`는 색인 전체를 다시 쓰므로 purge 시간은 색인 크기에 비례해 늘어납니다.
+- 실 DB 사본 기준 확인은 [사내] #67입니다.
+
+**결정:** contentless FTS5 표(`content=''`, `contentless_delete=1`)에 `secure-delete` 옵션을 켜고, `forget`은 문서를 지운 뒤 `'optimize'`와 `wal_checkpoint(TRUNCATE)`를 합니다(오케스트레이터 결정 2026-11-28, PR #78 리뷰).
+- **선택 규칙:** 두 모양 모두 표식이 0이면, purge 시간이 상대의 2배를 넘지 않는 한 파일이 작은 쪽을 고릅니다. contentless는 파일이 약 60%이고 purge도 더 짧습니다.
+- **버린 안:**
+  - 분석문 저장 표. 파일이 1.6배이고, purge도 더 깁니다. 이 PR의 첫 판은 이 모양을 골랐지만, 그 근거였던 "contentless만 optimize가 필요하다"는 여러 leaf에 걸친 색인에서 틀렸습니다.
+  - 지운 토큰의 접두를 가진 항이 있을 때만 optimize. 판정 규칙이 FTS5 내부 형식에 기대므로 SQLite 버전마다 깨질 수 있습니다.
+- **받아들이는 단점:**
+  - purge마다 색인 전체를 다시 씁니다(100,000블록에서 약 0.3 s).
+  - SQLite 3.43(`contentless_delete`)과 3.44(FTS5 `secure-delete`) 이상이 필요합니다. 기동 probe가 둘 다 시도합니다(E2).
+  - contentless 표는 `snippet()`·`highlight()`를 쓸 수 없습니다. snippet은 원문 표에서 Python으로 만듭니다(PR3).
+
+**색인 파일 `<root>/cache/search.sqlite3`:**
+- 백업하지 않는 cache입니다(D9). 파일이 없거나 meta의 `hub_id`, `epoch`, `index_version`(스키마 번호, 분석기 id, 색인하는 Artifact type 목록) 가운데 하나가 다르면 파일을 지우고 since=0부터 다시 만듭니다. 그래서 다시 만들려면 Hub를 멈추고 파일을 지우면 됩니다. 추출기 버전이 바뀌는 것은 다시 만들 이유가 아닙니다.
+- 메인 DB와 같은 규칙을 따릅니다(#65).
+  - 연결에 `PRAGMA secure_delete=ON`을 켜고, 켜지지 않는 빌드에서는 색인을 쓰지 않습니다(`IndexUnusable`).
+  - purge 훅은 문서를 지운 뒤 `'optimize'`를 하고 WAL을 `TRUNCATE`로 비웁니다. 다른 연결이 읽기 트랜잭션을 쥐고 있어 비우지 못하면(250 ms까지 기다림) 훅이 실패하고, purge는 미완료로 남아 훅을 다시 실행합니다.
+  - 훅은 지운 출처의 행을 "잊음"으로 표시해 남깁니다. follower는 피드에 무엇이 오든 배치마다 잊음 표시된 출처를 다시 계산합니다. 내용이 없으면 표시를 그대로 두고, 내용이 있으면 색인하고 그 버전을 기록합니다. 같은 Blob의 새 extraction 본문만 purge하면 옛 extraction이 다시 색인됩니다.
+    - 피드만 따르면 안 되는 까닭: 실패한 훅을 다시 실행하는 것은 follower가 purge의 tombstone을 지나고, 같은 바이트가 다시 들어와 새 extraction이 색인된 뒤일 수 있습니다. 그때 훅이 지운 문서를 다시 가져올 피드 행은 남아 있지 않습니다(PR #78 재리뷰).
+    - 비용(로컬 합성, 20,000 Artifact, 피드에 새 행 없음): 잊음 표시가 0, 100, 1,000, 10,000개일 때 `catch_up` 한 번이 7.9, 8.8, 11.7, 46.2 ms(SQLite 3.45.1), 7.0, 7.6, 10.4, 39.6 ms(3.50.4)입니다. 표시는 purge한 출처마다 하나씩 쌓이고, 내용이 없으면 지워지지 않습니다.
+- 문서는 출처(`item:`, `attachment:`, `blob:`)마다 둡니다.
+  - Item의 title과 body. soft-delete된 Item은 빼고, restore되면 다시 넣습니다.
+  - Attachment의 `original_filename`.
+  - Blob의 현재 extraction 블록과 그 refs. "현재"는 `artifacts.current`가 고릅니다. 살아 있는 것 가운데 마지막에 기록된 Artifact이고, 기록 순서는 `artifacts` 행의 rowid입니다. rev로 고르면 touch(그 Artifact를 subject로 하는 job)가 옛 Artifact를 current로 되돌립니다(PR #78 리뷰).
+  - Suggestion, Capture, Relation, Tag, ConflictRecord(진 제출값이라 색인하지 않음), 그리고 이 코드가 모르는 entity의 행은 건너뜁니다.
+- 원문은 `analyze`·`fold_original`과 같은 치환(제어문자, 짝 없는 surrogate → 공백, NFC)을 거쳐 저장합니다.
+
+**follower:**
+- `SearchIndex.catch_up`이 메인 `sync_index`를 cursor 뒤로 256행씩 읽고, 바뀐 출처의 현재 상태로 문서를 바꿉니다.
+- cursor는 문서와 같은 cache 트랜잭션에 씁니다. 출처의 버전(Artifact id, 또는 텍스트의 해시)이 같으면 건너뛰므로, touch는 아무것도 쓰지 않습니다.
+- 배치와 purge 훅은 lock 하나를 씁니다. 배치는 lock을 잡은 뒤에 메인 DB를 읽습니다. 그래서 훅이 지운 것을 배치가 다시 쓰지 않습니다.
+- 본문 읽기, 분석, 쓰기는 worker thread에서 합니다. 최대 본문(20,000블록, 8M자)을 색인하는 동안 이벤트 루프의 최대 지연은 0.009 s였습니다(로컬 합성, 시험 `test_indexing_the_largest_body_keeps_the_event_loop_answering_within_a_second`).
+- `open_core`는 Core마다 purge 훅에 색인의 `forget`을 등록하고, 멈춘 Hub가 남긴 purge를 마치기 전에 등록합니다. 그래서 CLI가 연 Core도 색인을 지웁니다.
+- Hub는 `HostConfig.search_every`(기본 2초)마다 `catch_up`을 부릅니다. 실패하면 로그를 남기고 다음 차례에 다시 합니다.
 
 ---
 
