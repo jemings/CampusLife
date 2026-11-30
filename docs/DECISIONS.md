@@ -362,7 +362,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 오디오 오프셋을 처리용 STT chunk 기준으로 저장하면, chunk 분할 방식이 바뀌는 순간 근거가 틀어집니다.
 - LLM에게 페이지 번호를 직접 쓰게 하면 근거를 꾸며낼 수 있습니다.
 
-**결정:** `packages/api-contracts`의 JSON Schema에 `Locator` 하나를 정의하고, 앵커는 Blob 해시입니다.
+**결정:** `packages/api-contracts`의 JSON Schema에 `Locator` 하나를 정의하고, 앵커는 Blob 해시입니다. *(D33으로 대체됨: `media_time`은 `capture`나 `blob` 가운데 정확히 하나를 앵커로 가집니다)*
 
 ```json
 { "v": 1, "blob": "<sha256>", "kind": "pdf_page", "page": 12, "box": [0.1, 0.2, 0.5, 0.3] }
@@ -380,7 +380,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - page와 slide는 1-based이고, PDFKit 0-based는 클라이언트 경계에서 변환합니다.
   - `box`는 D12와 같은 정규화 좌표입니다.
   - 시간은 정수 ms입니다.
-- **녹음 시간:** `media_time`은 Capture 녹음 타임라인(D15의 세그먼트를 이어 붙인 절대 시각) 기준입니다. 처리 chunk 오프셋은 Artifact를 만들기 전에 반드시 이 절대 시각으로 변환합니다.
+- **녹음 시간:** `media_time`은 Capture 녹음 타임라인(D15의 세그먼트를 이어 붙인 절대 시각) 기준입니다. 처리 chunk 오프셋은 Artifact를 만들기 전에 반드시 이 절대 시각으로 변환합니다. *(D33으로 대체됨: `blob` 앵커의 `media_time`은 그 Blob 자신의 타임라인입니다. Capture 녹음 타임라인과 chunk 오프셋 규칙은 `capture` 앵커에 그대로입니다)*
 - **URL:** 앵커는 저장한 스냅샷 Blob입니다. 스냅샷이 없는 URL은 `document` 수준 근거만 가집니다.
 - **정밀 위치를 모를 때:** `document`를 쓰고 추정하지 않습니다.
 - **ContentBlock:** `ContentBlock.id = hash(blob_sha256, extractor_id, extractor_version, ordinal)`이므로 결정적입니다.
@@ -542,10 +542,10 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - D4·D7의 `id_reuse` 응답과 D18의 결과 표현을 대체합니다.
 - **E13. 시간 표기:** `instant`는 정확히 `YYYY-MM-DDTHH:MM:SS.sssZ`(UTC, 밀리초 3자리)입니다. `local_date`는 `{date, tz}`, `local_time_rule`은 `{weekdays(ISO, 월=1), start, end, tz, from_date, until_date}`(end > start)입니다. Item `starts_at`·`due_at`은 `all_day`가 true면 local_date, 아니면 instant입니다. 날짜 부분은 실제 달력 날짜여야 합니다(규칙 `calendar`).
 - **E15. 녹음 타임라인:** 이벤트는 `{type, mono_ns, media_pos_ms}`이고 wall clock은 timeline의 `boot_id`, `anchors:[{wall_ms, mono_ns}]`(1개 이상), `start_uncertainty_ms?`에만 둡니다. `mono_ns`는 2^53을 넘을 수 있는 int64입니다. D15의 이벤트 문장을 대체합니다.
-- **E17. Locator:** `locator/locator` 하나이고 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, document`입니다. 이 계약의 `v`는 1이고, 1 이상으로 늘 수 있습니다.
+- **E17. Locator:** `locator/locator` 하나이고 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, document`입니다. 이 계약의 `v`는 1이고, 1 이상으로 늘 수 있습니다. *(D33으로 더해짐: `line_range`, `archive_member`)*
   - page·slide·shape는 1부터, `block_index`는 0부터 셉니다.
   - `box`는 `[x, y, w, h]`이고, 각 원소는 `[0,1]`, x+w ≤ 1, y+h ≤ 1입니다(규칙 `box_extent`). 표시 방향 기준이며, `image_region`은 EXIF 회전을 적용한 뒤 기준입니다.
-  - `media_time`은 Capture 녹음 타임라인 기준 `start_ms` ≤ `end_ms`입니다.
+  - `media_time`은 Capture 녹음 타임라인 기준 `start_ms` ≤ `end_ms`입니다. *(D33으로 대체됨: 앵커는 `capture`나 `blob` 가운데 정확히 하나이고, `blob`이면 그 Blob 자신의 타임라인입니다. `start_ms` ≤ `end_ms`는 그대로입니다)*
   - kind는 Hub가 보내는 쪽에서 열려 있고 `v`는 1 이상입니다(아래 값을 더하는 규칙). `annotation` kind는 #17이 더합니다. D13의 예시 목록과 box 예시를 대체합니다.
   - evidence Relation의 근거 위치는 `locators: [Locator]`(1개 이상, 중복 없음, Hub 소유)입니다. 수락하면 Hub가 evidence의 anchor(blob 또는 capture)마다 `item:<id> —evidence→ blob:<sha> | capture:<id>`를 하나씩 만들고 locators를 합집합으로 모읍니다. add_relation은 만든 Relation의 locators에 둡니다. *(D21로 대체됨: 만든 Relation이 evidence type이면 anchor가 `to`인 Locator만 넣고, 다른 type은 locators 없이 만듭니다. 근거는 accepted Suggestion의 `evidence`에 남습니다. patch_item은 결과가 키를 하나라도 적용할 때만 근거 Relation을 만듭니다)* 각 locator의 anchor는 `to`와 같고, 다른 알려진 type에는 locators가 없습니다(규칙 `locator_anchor`).
 - **토큰 재발급:** 클라이언트 앱이 `POST /v1/devices/me/token`(지금 토큰으로 인증, 본문 없음)으로 시작합니다. 이전 토큰은 새 토큰이 처음 인증에 성공할 때 폐기됩니다. 그 첫 사용이 "새 토큰을 저장했다"는 확인을 대신하고, 그전까지는 두 토큰이 모두 유효합니다. 같은 요청을 다시 보내면 아직 쓰이지 않은 같은 새 토큰을 돌려줍니다. *(D23으로 대체됨: 다시 요청하면 또 다른 새 토큰을 내고, 아직 쓰이지 않은 앞의 새 토큰은 무효가 됩니다)* D6의 재발급 문장을 대체합니다.
@@ -558,7 +558,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **값을 더하는 규칙 (첫 클라이언트 배포 뒤):**
 - 첫 클라이언트 배포(#3 릴리스) 전까지는 깨는 변경을 허용하고, 그 뒤에는 additive-only입니다(E21).
 - Hub가 보내는 모양은 안쪽까지 열려 있습니다. 모르는 멤버는 무시하고, 모르는 entity의 행은 건너뜁니다. Suggestion `proposed`도 마찬가지입니다.
-- 값이 늘 수 있는 열거값은 `^[a-z][a-z_]*$`인 모르는 값도 받습니다. Relation `type`, Attachment `role`, Capture `origin.type`, changes `entity`, Artifact `artifact_type`, Locator `kind`, Suggestion `action`, 오류 `code`는 `x-open: true`와 알려진 값 `examples`로 표시합니다. *(D26으로 더해짐: Artifact 본문 block의 `block_type`, extraction 본문 warning의 `code`)* Item `kind`도 같은 pattern으로 열려 있고, 모르는 kind는 제목·날짜·본문만으로 렌더링합니다.
+- 값이 늘 수 있는 열거값은 `^[a-z][a-z_]*$`인 모르는 값도 받습니다. Relation `type`, Attachment `role`, Capture `origin.type`, changes `entity`, Artifact `artifact_type`, Locator `kind`, Suggestion `action`, 오류 `code`는 `x-open: true`와 알려진 값 `examples`로 표시합니다. *(D26으로 더해짐: Artifact 본문 block의 `block_type`, extraction 본문 warning의 `code`)* *(D33으로 더해짐: `media_info` payload 트랙의 `type`)* Item `kind`도 같은 pattern으로 열려 있고, 모르는 kind는 제목·날짜·본문만으로 렌더링합니다.
 - **feed union은 열려 있습니다.** Locator `kind`와 Suggestion `action`은 알려진 값이면 그 갈래로 검사하고, 모르는 값이면 멤버째 받습니다.
   - 모르는 Locator kind는 `blob`이 있으면 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. Locator `v`는 1 이상이고 늘 수 있습니다.
   - 모르는 kind도 `blob`(sha256), `capture`(UUID), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)라는 이름은 타입을 지킵니다. 알려진 kind가 쓰는 공유 멤버라서 Locator 최상위가 예약하고, 클라이언트는 `blob`을 문자열로 읽어도 됩니다. 그 밖의 멤버는 열려 있습니다.
@@ -1434,6 +1434,52 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 시험용 파일은 시험이 만듭니다(`tests/hwp_files.py`, `tests/cfb_writer.py`의 mini stream과 FAT 손상). 바이너리는 커밋하지 않습니다(S16). #14의 "합성 HWPX fixture"는 이 생성 함수로 대신합니다.
 - 형식별 정책은 FILE-INGESTION §3·§5·§6·§10에, 운영 방법은 `services/agent/README.md`의 "파일 처리"에 있습니다.
 - 범위 밖: 렌디션(D31), HWP 3.x, 그림 OCR(#8), 칸 단위 인용, 실제 자료 확인([사내] #60).
+
+---
+
+## D33. 가져온 오디오·비디오·자막·소스 코드·압축 파일의 Locator와 블록 어휘 (#13, 2026-11-28 ~ )
+
+**문제:** #13은 ZIP, 소스 코드, Jupyter Notebook, 오디오·비디오 파일, 자막 파일을 extraction 본문으로 읽습니다. 그런데 계약에는 그 위치와 내용을 적을 자리가 없었습니다.
+- `media_time`은 `capture`가 필수였습니다. 그래서 사용자가 가져온 영상·음성 파일이나 자막 파일(Blob)의 시각을 가리킬 수 없었습니다. extraction 규칙 `block_anchor`는 `capture`가 든 ref를 거부하므로, 추출 블록이 시각을 인용할 길도 없었습니다.
+- 소스 코드의 줄 범위와 ZIP 안의 멤버를 가리키는 kind가 없었습니다.
+- 블록 type과 warning code에 이 형식들의 어휘가 없었고, 컨테이너 정보(길이·트랙)를 담을 payload도 없었습니다.
+
+각 결정의 근거와 버린 안은 #13 본문의 "계약서"(결정 2·9)와 "세 추출기 이슈(#6·#7·#13) 공통 결정"에 있습니다. 이 항목은 계약(#13 PR1)을 적고, 추출기의 결정은 #13의 다음 PR이 더합니다.
+
+**검토한 안:**
+- **ZIP 멤버 위치를 kind 공통 멤버 `member`로 둡니다:** 버렸습니다. `member`를 모르는 클라이언트는 그 위치를 ZIP 바깥 원본의 위치로 조용히 잘못 보여 주기 때문입니다.
+- **새 kind `archive_member`를 둡니다(채택):** 모르는 클라이언트는 모르는 kind를 문서 수준 근거로 보여 줍니다(D20). 틀린 위치를 보이지 않습니다.
+
+**결정** (오케스트레이터 결정 2026-11-28, #13 PR1에서 계약으로 고정)
+- **`media_time` 앵커:** `capture`나 `blob` 가운데 **정확히 하나**를 가집니다. 둘 다 있거나 둘 다 없으면 스키마가 거부합니다(`oneOf`, invalid fixture `media_time_with_both_anchors`·`media_time_without_anchor`).
+  - `capture`이면 지금처럼 Capture 녹음 타임라인(D15)입니다.
+  - `blob`이면 그 Blob 자신의 타임라인을 처음부터 잽니다. 오디오·비디오 파일이면 그 파일의 시각이고, 자막 파일이면 자막이 큐에 적은 시각입니다.
+  - extraction 규칙 `block_anchor`는 그대로입니다. 모든 ref의 `blob`이 본문의 `blob`이고 `capture`가 없어야 합니다. 그래서 추출 블록의 `media_time`은 `blob` 앵커만 씁니다. Hub는 이것을 다시 구현하지 않고 `validate()`로 판정합니다.
+  - D13·E17의 `media_time` 문장을 대체합니다. invalid fixture `media_time_by_blob`은 valid로 옮겼습니다.
+- **새 kind `line_range{blob, start_line, end_line}`:** 텍스트 파일(소스 코드 등)의 줄 범위이고 양 끝을 포함합니다. 줄은 디코드한 텍스트에서 1부터 세고, LF·CR LF·CR이 줄을 끝냅니다. `start_line` ≤ `end_line`입니다(규칙 `range_order`).
+- **새 kind `archive_member{blob, member:[경로…]}`:** `blob`은 압축 파일이고 `member`는 그 안의 멤버 경로입니다. 경로는 Hub가 디코드한 이름이고(NFC, D20 U2), 폴더는 `/`로 나눕니다. 압축 파일 안의 압축 파일에 든 멤버는 바깥 경로 뒤에 안쪽 경로를 잇습니다. 멤버 안의 위치는 이 kind에 아직 없고, 나중에 멤버를 더해 넓힙니다(additive).
+- **노트북의 위치:** `doc_path`입니다. markdown 셀의 heading이 `heading_path`가 됩니다. 새 kind를 두지 않습니다.
+- **블록 type(D20: examples가 규범 목록):**
+  - `code`: 소스 파일·구조화 텍스트(JSON, XML, YAML)·노트북 셀의 한 부분입니다. 실행하지 않고 읽기만 합니다. ref는 보통 `line_range`이고, 노트북은 `doc_path`입니다.
+  - `cue`: 자막 큐 하나(SRT, VTT, SMI)입니다. 큐의 줄을 LF로 잇습니다. ref는 보통 자막 파일의 `media_time`(큐의 시작에서 끝까지)입니다.
+  - `archive_listing`: 압축 파일의 멤버 경로를 압축 파일 순서대로 한 줄에 하나씩 적습니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다.
+  - `media_info`: 오디오·비디오 파일의 컨테이너가 적은 정보입니다. ref는 보통 `document`입니다.
+- **`media_info` payload `{duration_ms, tracks[]}`:**
+  - 둘 다 필수입니다. `duration_ms`는 컨테이너가 적은 길이(0 이상)입니다. `tracks`는 컨테이너 순서이고 비어 있을 수 있습니다. 트랙 컨테이너가 없는 파일(MP3, AAC, WAV)은 오디오 트랙 하나입니다.
+  - 트랙은 열린 객체 `{type, codec?, duration_ms?, language?, sample_rate?, channels?, width?, height?}`입니다. 파일이 적지 않은 멤버는 없습니다.
+  - `type`은 열린 값(`audio`, `video`, `subtitle`)입니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다.
+  - `language`는 ISO 639-2 세 글자이고, 미정(`und`)이면 없습니다. `codec`은 컨테이너가 부르는 이름(MP4 sample entry의 네 글자 코드 `mp4a`, `avc1` 등)입니다.
+  - payload가 있으면 이 모양을 검사합니다. heading처럼 payload 자체는 필수가 아닙니다(#6 PR1 선례).
+  - 전사와 프레임은 추출이 아니므로 이 블록에 없습니다(#8).
+- **warning code:** `syntax_error`(소스나 구조화 텍스트가 파싱되지 않아 구조 없이 줄로 읽음), `outputs_skipped`(노트북 셀 출력을 뺌), `member_unreadable`(압축 파일 멤버를 읽지 못해 목록에만 둠, 본문은 partial), `malformed_cues`(시각을 읽지 못한 자막 큐를 뺌).
+- **받아들인 단점:** 알려진 Locator 갈래(`oneOf`)가 늘어 블록당 검증 비용이 늘 수 있습니다. #13 PR4가 로컬 합성 입력으로 다시 재서 상한 docstring에 적습니다. 이 PR은 수치를 주장하지 않습니다.
+- **첫 배포 전 변경:** `media_time`의 `capture` 필수를 푸는 것은 깨는 변경이 아닙니다. 하지만 둘 다 든 값을 거부하는 것은 깨는 변경이라 첫 클라이언트 배포(D20) 전에 넣습니다. 클라이언트는 Locator를 JSON으로 보존하므로(#3 결정 3) 앱 모델은 바뀌지 않습니다.
+
+**결과:**
+- 계약은 `schemas/locator/locator.json`(`media_time` 앵커, `line_range`, `archive_member`), `schemas/artifact/body.json`(블록 type, `media_info_payload`, `media_info_track`), `schemas/artifact/extraction.json`(warning code)에 있습니다. 블록 규칙은 `HARNESS.md`의 "Artifact 본문"에 있습니다.
+- 규칙 `block_id`의 vocabulary 설명에 빠졌던 `extractor.params`를 넣었습니다(#5 PR #52 뒤로 낡음).
+- `footnote` 설명에 #7이 정한 배치(캡션·수식 포함, 시작한 순서)를 맞췄습니다(D32).
+- 추출기(`safe_zip` 멤버 읽기, 형식 표, code·notebook·subtitles·archive·media)는 #13의 다음 PR이 더합니다. 실제 자료 확인은 [사내] #60입니다.
 
 ---
 
