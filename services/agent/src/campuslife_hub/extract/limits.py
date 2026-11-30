@@ -112,4 +112,4 @@ DEFAULT_LIMITS = Limits()
 IDENTIFY_LIMITS = Limits()
 """identify's table, apart from every extractor's: identify uses the process bounds and zip_max_members."""
 RENDITION_LIMITS = Limits()
-"""A converter's table unless its descriptor names another: #59 sets the time and memory a conversion needs."""
+"""A converter's table unless its descriptor names another; the LibreOffice converter's is office.LIMITS (#59)."""
