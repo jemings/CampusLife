@@ -7,7 +7,8 @@ holds (, for CSV, tab for TSV). Quoting is the standard double quote whatever th
 row, numbered from 1 as a spreadsheet opening the file numbers it, a blank line included; sheet.Rows makes its block.
 A field longer than max_block_text_chars ends the reading there, partial with limit_reached, as does a file longer
 than max_text_chars characters can take, which is read to its last whole line (ended by a line feed or a carriage
-return).
+return). The last record of a file cut so cites document, its text kept: the cut may fall inside a quoted field,
+whose unfinished rest the reader gives as that record's fields (the orchestrator's decision on the PR3 re-review).
 """
 
 from __future__ import annotations
@@ -73,18 +74,27 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
         text = text[:max(text.rfind("\n"), text.rfind("\r")) + 1]
     rows = Rows(outline, None)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text[:SNIFF_SAMPLE_CHARS], str(params["fallback_delimiter"])))
+    held: tuple[int, list[str]] | None = None
     with _fields_up_to(limits.max_block_text_chars):
         try:
-            for number, fields in enumerate(reader, 1):
-                if not rows.row(number, {column: _cell(field) for column, field in enumerate(fields, 1)}):
+            for record in enumerate(reader, 1):
+                if held is not None and not _row(rows, *held, placed=True):
                     return result
+                held = record
         except csv.Error:
-            rows.end()
+            if held is None or _row(rows, *held, placed=True):
+                rows.end()
             return _stopped(result)
+    if held is not None and not _row(rows, *held, placed=not cut):
+        return result
     rows.end()
     if cut:
         _stopped(result)
     return result
+
+
+def _row(rows: Rows, number: int, fields: list[str], *, placed: bool) -> bool:
+    return rows.row(number, {column: _cell(field) for column, field in enumerate(fields, 1)}, placed=placed)
 
 
 def _stopped(result: Extracted) -> Extracted:
