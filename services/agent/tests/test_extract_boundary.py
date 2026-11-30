@@ -14,21 +14,22 @@ CHILD_ROOTS = ("campuslife_hub.extract.child", *sorted({extractor.entry.partitio
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "importlib", "io", "json",
     "os", "re", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "olefile",
+    "olefile", "pypdfium2",
 })
-"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile is the one
-library outside the standard one."""
+"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile and pypdfium2
+are the libraries outside the standard one."""
 GATES = {
     "zipfile": "extract/safe_zip.py",
     "xml": "extract/safe_xml.py",
     "olefile": "extract/cfb.py",
+    "pypdfium2": "extract/pdf.py",
     "subprocess": "extract/office.py",
 }
 """A module only its gate imports in the extractor package. subprocess is the converter's (#59): in the child, only
 extract/office.py starts a program, soffice; extract/office.py is #59's to add. The Hub side outside the package uses
 xml and subprocess for its own ends (autostart, the CLI)."""
-GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile"})
-"""Archives and compound files are untrusted input wherever they are opened."""
+GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2"})
+"""Archives, compound files and PDFs are untrusted input wherever they are opened."""
 
 
 def module_path(name: str) -> Path:
