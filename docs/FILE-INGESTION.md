@@ -38,11 +38,11 @@ CampusLife는 이를 별도 기능으로 분리하지 않습니다. 녹음·사�
 | 한글 문서 | .hwpx, .hwp(HWP 5) | 개요 제목/문단/표/각주·미주/수식 스크립트/글상자·캡션 | 한국어 강의안/행정 문서 분석 |
 | 스프레드시트 | .xlsx, .csv, .tsv | 시트/셀/표/수식/헤더 | 실험 결과, 데이터 설명 |
 | 이미지 | .jpg, .png, .heic, .webp | EXIF, OCR, 영역 | 판서, 수식, 다이어그램, 표 |
-| 오디오 | .m4a, .mp3, .wav | metadata, STT | 전사, 구간별 요약 |
-| 동영상 | .mp4, .mov | 오디오 추출, 자막, keyframe | 영상 요약, 장면-음성 정렬 |
-| 자막 | .srt, .vtt | 타임코드/자막 구간 | 영상/강의 내용 검색 |
+| 오디오 | .m4a, .mp3, .wav, .aac | 컨테이너 정보(길이·트랙, #13), STT(#8) | 전사, 구간별 요약 |
+| 동영상 | .mp4, .mov | 컨테이너 정보(길이·트랙, #13), 오디오 추출·keyframe(#8) | 영상 요약, 장면-음성 정렬 |
+| 자막 | .srt, .vtt, .smi | 타임코드/자막 구간 | 영상/강의 내용 검색 |
 | 텍스트/웹 | .txt, .md, .html, URL | 본문과 구조 | 요약, 태그, 일정/할 일 후보 |
-| 압축 | .zip | 내부 파일 목록과 안전한 선택 추출 | 파일 묶음 목차/구성 요약 |
+| 압축 | .zip | 내부 파일 목록, 텍스트 계열 멤버의 본문 | 파일 묶음 목차/구성 요약 |
 | 개발 자료 | .py, .c, .cpp, .java, .js, .ts, .json, .xml, .yaml, .ipynb | 텍스트, 구문 구조, notebook cells | 코드 설명, 실습 단계, 오류 후보 |
 
 초기 우선순위는 PDF, PPTX, DOCX, HWPX/HWP, XLSX/CSV, 이미지, TXT/MD, ZIP입니다. 동영상과 고급 포맷은 다음 단계에서 추가합니다.
@@ -69,7 +69,7 @@ CampusLife는 이를 별도 기능으로 분리하지 않습니다. 녹음·사�
 ### ContentBlock
 Extractor는 여러 포맷을 공통 구조로 정규화합니다. ContentBlock은 테이블이 아니라 extraction Artifact 본문(`artifact/extraction`)의 block입니다(D26). block은 `id = sha256(canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal]))`(결정적), block_type, text 또는 structured payload, refs(Locator)를 가지고, 본문 안의 순서가 ordinal입니다. 같은 Blob을 같은 추출기·버전·params로 읽는 job은 하나뿐입니다. 이름이 달라 params가 다르면(같은 바이트를 Markdown과 plain text로 읽음) extraction Artifact가 둘입니다.
 
-locator는 공통 Locator 스키마(D13)를 씁니다: `pdf_page`(page, 선택 box), `slide`(slide, shape), `doc_path`(DOCX/HWP/HWPX), `sheet_range`(XLSX/CSV), `media_time`(오디오/비디오/자막), `image_region`, `web_snapshot`, `document`.
+locator는 공통 Locator 스키마(D13)를 씁니다: `pdf_page`(page, 선택 box), `slide`(slide, shape), `doc_path`(DOCX/HWP/HWPX, 노트북), `sheet_range`(XLSX/CSV), `media_time`(녹음 Capture의 타임라인, 또는 가져온 오디오·비디오·자막 파일 Blob 자신의 타임라인), `line_range`(소스 코드·구조화 텍스트의 줄 범위), `archive_member`(ZIP 안의 멤버 경로), `image_region`, `web_snapshot`, `document`(D33).
 
 ## 5. Extractor 플러그인 인터페이스
 
@@ -158,12 +158,18 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 ### ZIP 및 개발 자료
 - ZIP은 내부 엔트리 목록, 압축 해제 크기, 중첩 수준, 파일 수를 확인합니다.
 - path traversal, symlink, 압축 폭탄을 차단합니다.
+- ZIP(D33, #13 PR4): `archive` 추출기가 먼저 멤버 목록을 `archive_listing` 블록에 한 줄에 하나씩 적고(폴더와 `__MACOSX/`는 뺌), 그다음 텍스트 계열 멤버(텍스트·Markdown·CSV·HTML·소스 코드·노트북·자막)를 그 형식의 추출기와 같은 함수로 읽습니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다. PDF·Office 문서·이미지 같은 그 밖의 멤버는 목록에만 둡니다. 압축 파일의 extraction은 Artifact 하나라 멤버마다 Artifact를 만들 수 없기 때문입니다.
+  - 안쪽 ZIP은 한 단계(`zip_max_depth` 2)까지 열고, 그 멤버를 바깥 경로 뒤에 ` › `로 이어 안쪽 ZIP의 줄 바로 뒤에 적습니다. 더 깊은 ZIP은 목록에만 두고 partial(`limit_reached`)입니다.
+  - 압축이 풀리지 않거나 CRC가 맞지 않거나 그 형식의 추출기가 깨졌다고 본 멤버는 목록에 남고 `member_unreadable` warning과 함께 partial입니다. 나머지 멤버는 읽습니다.
+  - 상한(`max_blocks`·`max_text_chars`)은 목록과 모든 멤버를 합쳐 겁니다. 멤버는 남은 만큼만 읽습니다.
+  - UTF-8 플래그 없이 CP949로 쓴 한국어 이름도 바르게 보입니다(`safe_zip`, D33).
 - 소스코드/노트북은 텍스트와 구조만 분석하며 실행하거나 package install을 하지 않습니다.
   - 소스 코드·JSON·XML·YAML(D33, #13 PR3): `code` 추출기가 읽습니다. Python은 `ast`로 최상위 def·class마다, 나머지는 빈 줄로 끊은 줄 묶음마다 `code` 블록이 되고, 블록은 `line_range`로 줄을 인용합니다. 파싱되지 않는 Python은 `syntax_error` warning과 함께 줄 묶음으로 읽습니다.
   - Jupyter Notebook(nbformat 4 이상과 3, #13 PR3): `notebook` 추출기가 셀 순서대로 읽습니다. markdown 셀의 제목이 `doc_path`가 되고, 셀 출력과 첨부는 빼며 `outputs_skipped` warning을 답니다. JSON이 아니거나 노트북 모양이 아니면 `corrupt`입니다. 파일을 통째로 파싱하므로 48 MiB보다 큰 노트북은 읽지 않습니다(D33).
-- 실행 가능 파일은 실행하지 않고 격리/메타데이터만 기록합니다.
+- 실행 가능 파일은 실행하지 않고 격리/메타데이터만 기록합니다. ZIP 멤버 가운데 바이트가 `MZ`·ELF·`#!`로 시작하는 것은 `archive_listing`의 payload `executables`에 그 줄을 적어 표시만 합니다(D33).
 
 ### Video
+- 오디오·비디오 파일(MP4·M4A·MOV 등 ISO 계열, ADTS AAC, MP3, WAV, D33, #13 PR4): `media` 추출기가 컨테이너가 적은 길이와 트랙(종류·코덱·언어·샘플레이트·채널·크기)을 `media_info` 블록 하나에 담습니다. ISO 파일은 박스 머리만 읽고 미디어 데이터는 건너뛰므로 파일 크기와 상관없이 읽습니다. MP3·WAV는 tinytag(MIT, 순수 Python)가 읽습니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다. moov가 없거나, 박스가 부모 끝을 넘거나, 머리보다 짧은 ISO 파일은 `corrupt`이고, 박스가 `max_boxes`(100,000)를 넘으면 `unsafe_input`입니다.
 - 오디오 트랙과 자막을 우선 추출합니다.
 - 전체 프레임을 무차별 전송하지 않고 scene/keyframe sampling을 사용합니다.
 - 시간 정보를 보존해 자막/전사/프레임을 연결합니다.
@@ -223,14 +229,14 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 |---|---|---|
 | `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(D31)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
 | `mem_bytes` (child 메모리: POSIX 주소 공간, Windows commit) | 1 GiB | 위와 같음 |
-| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `notebook`만 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
+| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `media`는 64 GiB(박스 머리와 프레임 머리만 읽어 메모리와 상관없음), `archive`는 1 GiB(파일을 통째로 읽지 않고 멤버 합계가 `zip_max_total_bytes`에 묶임). `notebook`은 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
 | `rendition_max_bytes` (변환기가 쓴 PDF) | 512 MiB | 위와 같음 |
 | `stdout_max_bytes` (child 출력) | 64 MiB | text 추출기 측정: `max_blocks`에서 멈춘 출력이 약 10 MiB, 긴 블록 몇 개짜리 한국어 텍스트가 `max_text_chars`에서 멈추면 약 24 MiB |
-| `max_blocks` (본문 하나의 블록) | 20,000 | Hub가 본문을 만들고 검증하는 데 블록당 약 0.78 ms(20,000이면 약 16 s, handler timeout 안). 300쪽 교재 하나(약 3,000블록)를 자르지 않음. 50,000(약 38 s)은 timeout 여유가 적음 |
+| `max_blocks` (본문 하나의 블록) | 20,000 | Hub가 본문을 만들고 검증하는 데 블록당 약 0.78 ms(20,000이면 약 16 s, handler timeout 안). 300쪽 교재 하나(약 3,000블록)를 자르지 않음. 50,000(약 38 s)은 timeout 여유가 적음. #13이 Locator kind를 더한 뒤 다시 잼(2026-12-01, 5회): `doc_path` 0.92 ms, `line_range` 1.48 ms, `archive_member` 1.43 ms. `line_range` 블록 20,000개가 29.6 s로 handler 여유(`HANDLER_SLACK` 60 s) 안이라 그대로 둠 |
 | `max_block_text_chars` / `max_text_chars` | 200,000 / 8,000,000자 | 위 출력·본문 상한 안에 들도록 정함 |
 | `body_max_bytes` (Hub가 저장하는 본문, canonical JSON) | 64 MiB | `max_blocks`에서 멈춘 본문이 약 12.6 MiB |
 | `zip_max_members` | 10,000 | 멤버 10,000개 ZIP의 identify가 0.05 s·26 MiB |
-| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 여기서는 측정하지 않음. 파트·스트림을 이 상한 아래에서 푸는 `hwpx`·`hwp`는 자기 입력으로 쟀고(아래, #7), ZIP 멤버를 읽는 #13이 그 쪽을 잼 |
+| `zip_max_total_bytes` / `zip_max_member_bytes` | 1 GiB / 256 MiB | 여기서는 측정하지 않음. 파트·스트림을 이 상한 아래에서 푸는 `hwpx`·`hwp`는 자기 입력으로 쟀고(아래, #7). `archive`(#13): 250 MiB 안쪽 ZIP을 든 압축 파일이 0.40 s·356 MiB, 짧은 텍스트 멤버 10,000개가 0.36 s·44 MiB(`archive.LIMITS`) |
 | `zip_max_ratio` (멤버 하나의 압축 해제 비율) | 200 | 0으로 채운 64 MiB의 deflate 비율 1,029(zip bomb)와, 한 문단을 140번 반복한 1 MiB Markdown의 비율 3.8 사이 |
 | `zip_max_depth` (ZIP 안의 ZIP) | 2 | 바깥 ZIP과 그 안 한 단계 |
 
