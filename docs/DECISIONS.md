@@ -231,6 +231,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **결정:** B.
 - **값:** `blocked < local_only < cloud_allowed`. 필드 이름은 `cloud_policy` 하나입니다.
   - `blocked`: 보존, 해시, 형식 검증, 텍스트 추출, FTS만 합니다. 모델 추론은 로컬이든 클라우드든 하지 않습니다.
+  - 렌디션은 모델 추론이 아닙니다. LibreOffice로 PDF 렌디션을 만드는 일은 `blocked` 자료에도 하고, provider 호출이 아니므로 gateway와 `audit_log`를 거치지 않습니다(D31).
   - `local_only`: Hub 안의 로컬 provider만 씁니다.
   - `cloud_allowed`: 설정의 provider allow-list로 전송할 수 있습니다.
 - **부착 위치:** Attachment에 둡니다. Capture를 만들 때 클라이언트가 해석한 값을 기록하므로 오프라인에서도 가능합니다.
@@ -448,7 +449,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 상주 방식: Windows 로그온 시 Task Scheduler로 시작합니다. 재부팅 후 로그인 전에는 Hub가 없다는 한계를 문서화하고, Windows 서비스로 바꿀지는 미결 O8에서 판단합니다.
   - SQLite는 WAL 모드로 쓰고 ACK 경로는 `synchronous=FULL`입니다. 쓰기는 연결 하나로 직렬화합니다.
   - 기동 시 `sqlite_version() ≥ 3.34`와 FTS5 컴파일 여부를 검사하고, 조건이 맞지 않으면 기동을 거부합니다. *(D21로 대체됨: 하한 3.35(RETURNING)와 fts5·trigram·json_extract·generated column 기능 probe(E2))*
-- **외부 도구 격리:** extractor, FFmpeg, LibreOffice는 subprocess로 실행합니다. 실행 시간 제한, Windows Job Object 메모리 상한을 두고, 결과는 stdout JSON으로 받습니다. parser가 크래시하거나 멈춰도 Hub는 살아 있습니다.
+- **외부 도구 격리:** extractor, FFmpeg, LibreOffice는 subprocess로 실행합니다(LibreOffice는 추출 child가 띄움, D31). 실행 시간 제한, Windows Job Object 메모리 상한을 두고, 결과는 stdout JSON으로 받습니다. parser가 크래시하거나 멈춰도 Hub는 살아 있습니다.
 - **백업 순서:**
   1. SQLite Online Backup API로 DB 스냅샷을 만듭니다.
   2. 스냅샷이 참조하는 Blob 중 백업 대상에 없는 것만 복사합니다. 내용 주소 저장이라 증분 판단이 자명합니다.
@@ -942,7 +943,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **판별과 계획은 두 단계입니다(결정 2와 PR2 결정).** planner는 Blob마다 identify job을 냅니다. identify는 child에서 바이트만 보고 `blob_media`(Blob당 하나, 동기화하지 않음)에 판별 형식을 씁니다. 이름·신고 MIME으로 좁히는 일은 Attachment마다 순수 함수 `refine`이 하고, 그 값이 Attachment `detected_mime`입니다. 이름과 바이트가 어긋난다는 사실과 "읽는 추출기 없음"은 저장하지 않고 로컬 UI가 `refine`으로 계산해 보여 줍니다.
   - planner는 하나이고 수렴합니다. Attachment의 지금 상태를 보고 빠진 다음 job(identify, 또는 `extract.<id>`·`render.<id>`)만 냅니다. identify가 끝나면 그 Blob의 모든 Attachment를 다시 계획합니다.
   - job은 Attachment를 싣지 않습니다. subject는 `blob:<sha>`입니다.
-- **child 경계:** 추출기·변환기는 `[sys.executable, -I, -m, campuslife_hub.extract.child]`로 돌고, stdin 요청 JSON과 stdout 결과 JSON으로만 Hub와 말합니다. child는 DB·네트워크·provider를 쓰지 않습니다. ZIP 계열은 `extract/safe_zip.py` 한 곳만 엽니다. 결과 매핑은 `extract/running.py`가 소유합니다(시간·메모리·출력 상한 초과 → `unsafe_input`, 재시도 없음).
+- **child 경계:** 추출기·변환기는 `[sys.executable, -I, -m, campuslife_hub.extract.child]`로 돌고, stdin 요청 JSON과 stdout 결과 JSON으로만 Hub와 말합니다. child는 DB·네트워크·provider를 쓰지 않고, 변환 도구 외의 프로세스를 띄우지 않습니다(변환 도구 `soffice`는 `extract/office.py` 한 곳이 띄움, D31). ZIP 계열은 `extract/safe_zip.py` 한 곳만 엽니다. 결과 매핑은 `extract/running.py`가 소유합니다(시간·메모리·출력 상한 초과 → `unsafe_input`, 재시도 없음).
 - **상한 표:** 시간·메모리·출력·블록 수·텍스트·본문·렌디션·ZIP 상한은 frozen dataclass 하나(`extract/limits.py`)입니다 *(#6 PR2로 바뀜: reader마다 표 하나와 identify의 표 하나. 아래 "추출기별 상한")*. 요청에 실리고 해시가 pipeline 버전에 들어갑니다. 기본값과 출처는 FILE-INGESTION §10에 있습니다.
   - 바이트 상한은 Blob이나 그 멤버를 통째로 읽는 extract·render job에만 겁니다. identify는 파일을 통째로 메모리에 올리지 않습니다. 앞부분을 읽고, ZIP은 멤버 이름만 보며(`safe_zip`의 names_only: 경로 탈출·링크·중복 이름과 멤버 개수를 검사하고, 암호화된 멤버는 `password_required`로 끝냄. 중첩 ZIP은 열지 않음), OLE 파일은 고정 크기 조각으로 훑어 `EncryptedPackage` 표식을 찾습니다 *(#6 PR2로 대체됨: `extract/cfb.py` 관문으로 FAT와 디렉터리만 읽어 루트 디렉터리 항목으로 판별함, `sniff.VERSION` 2)*. 그래서 큰 강의 영상·ZIP·OLE 문서도 판별하고, 그 Blob을 읽는 추출기 쪽에서 상한에 걸립니다. 전체 바이트 상한은 추출기가 아카이브를 열 때, 멤버 바이트 상한과 압축 비율은 멤버를 읽을 때 겁니다(2026-11-28, #13 grilling과 PR #61 리뷰가 찾은 결함: 전에는 `input_max_bytes`, ZIP 멤버·전체 바이트, child 메모리에 막혀 identify가 `unsafe_input`으로 끝나고 그 Blob이 다시 계획되지 않았음). 형식별·추출기별 상한을 어떤 모양으로 둘지는 정하지 않았습니다(#13). OLE 디렉터리 섹터를 읽는 판별은 #6의 `cfb` 관문이 맡습니다. *(#6 PR2가 정함, 아래 "추출기별 상한")*
   - **Outline(#6 PR2):** heading 스택·`doc_path`·자르기·정지를 `extract/document.py`가 맡고 text도 이것을 씁니다. 빈 heading은 빼고, `max_block_text_chars`보다 긴 heading은 그 길이로 자릅니다. text `VERSION`은 1로 둡니다. v1이 저장할 수 있던 출력은 하나도 바뀌지 않았고(#81 재리뷰의 무작위 4,000건 차분 시험), 바뀐 것은 v1이 너무 긴 heading으로 내 Hub가 거절하던 입력뿐이기 때문입니다.
@@ -968,7 +969,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/artifact/body.json`·`extraction.json`·`identify.json`과 `HARNESS.md`의 "Artifact 본문"에 있습니다.
 - 코드는 `services/agent/src/campuslife_hub/extract/`(framework, running, child, sniff, formats, safe_zip, limits, bodies, text, extractors, fakes, 그리고 #6 PR2의 document·safe_xml·cfb), `media.py`, `migrations/0009_blob_media.sql`·`0010_released_jobs.sql`·`0012_planner_rules.sql`, `ingest.py`(재처리), `job_runner.py`(`catch_up`), `pipelines.py`(composition root)에 있습니다.
 - 운영 방법은 `services/agent/README.md`, 형식·상한은 FILE-INGESTION, 엔터티는 DOMAIN-MODEL이 적습니다.
-- 범위 밖: 형식별 추출기와 형식별 Locator(#6·#7·#13), LibreOffice 변환기(O4), `supersedes` 제안·`processing_summary`·`current`(#8), AnnotationLayer pin(#17).
+- 범위 밖: 형식별 추출기와 형식별 Locator(#6·#7·#13), LibreOffice 변환기(O4, *D31로 닫힘*), `supersedes` 제안·`processing_summary`·`current`(#8), AnnotationLayer pin(#17).
 
 ---
 
@@ -1270,6 +1271,66 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 경계: 스냅샷의 유효 정책 입력은 subject Capture이고 `web_snapshot` Locator는 #8이 만듭니다. 색인 소속은 "스냅샷 Blob → Artifact의 subject Capture"입니다(#11). 스냅샷에는 Attachment가 없으므로 근거 표시는 `fetched.final_url`과 추출 텍스트로 하고, raw HTML을 JS가 켜진 WebView로 열지 않습니다(#9, #64, #16).
 - 범위 밖: 프록시 지원([사내] #72 뒤 후속), "새로 가져오기", 하위 리소스, robots.txt, 주기적 재수집, boilerplate 제거, Capture별 스위치, 실제 네트워크 확인([사내] #72).
 
+## D31. Office·HWP 문서의 PDF 렌디션: LibreOffice와 H2Orestart (#59, 2026-11-28 ~ 2026-11-30)
+
+**문제:** iPad·Android 뷰어는 PDF만 그립니다(D12). PPTX·DOCX·XLSX, 구형 .ppt·.doc·.xls, HWP·HWPX를 열람용 PDF로 바꿀 변환기가 없었고, 어떤 도구를 어디서 돌릴지(O4의 렌디션 쪽)가 정해지지 않았습니다. LibreOffice의 내장 HWP 필터는 HWP 97("Hangul WP 97") 하나뿐이라 HWP 5와 HWPX를 읽지 못합니다. #59 본문은 변환기를 Hub 쪽에서 `isolate.run`으로 돌린다고 했는데, D26은 변환기도 child에서 돈다고 정했습니다.
+
+각 결정의 근거와 버린 안은 #59 본문의 "계약서"와 "PR1(#95) 구현에서 정한 것", "PR1(#95) 리뷰에서 정한 것", "PR2(#96) 리뷰에서 정한 것"에 있습니다.
+
+**결정** (오케스트레이터 결정, 2026-11-28 ~ 2026-11-30, 사용자가 결정을 위임)
+- **도구:** LibreOffice headless(`soffice --convert-to pdf`)이고, HWP·HWPX는 LibreOffice 확장 H2Orestart(GPL-3.0, Java)로 읽습니다.
+  - 둘 다 사용자가 설치하고 `serve --libreoffice PATH`로 soffice를 가리킵니다. Hub는 내려받거나 설치하지 않고 경로를 찾지도 않습니다(D23이 런타임 탐지를 버린 선례).
+  - D29가 쓰지 않기로 한 AGPL·GPL은 Hub 프로세스에 들어오는 Python 라이브러리입니다. LibreOffice(MPL-2.0)와 H2Orestart는 Hub가 배포하지 않고 별도 프로그램으로 실행만 합니다.
+- **soffice는 child 안에서 띄웁니다(결정 1).** 변환기 `render.libreoffice`·`render.libreoffice_hwp`도 다른 reader처럼 `extract.child`에서 돌고, `extract/office.py` 한 곳만 `subprocess`를 import합니다(AST 시험).
+  - soffice는 child의 상한을 물려받습니다. POSIX에서는 child의 세션에 들어 timeout 때 함께 죽고 RLIMIT_AS를 받습니다. Windows에서는 이미 Job Object에 든 child가 띄우므로 띄운 뒤 Job에 넣는 경쟁이 없습니다(실제 확인은 #14).
+  - 그래서 D26 child 경계 문장을 "child는 변환 도구 외의 프로세스를 띄우지 않는다"로 고쳤습니다.
+  - soffice의 stderr는 `work/<job>/soffice.err`로 받고 stdout은 버립니다. 상속하면 child의 결과 JSON이 오염됩니다.
+  - 버린 안: Hub 쪽 변환기. 렌디션 경로가 둘이 되고 Windows Job 경쟁을 그대로 맞습니다.
+- **job마다 프로필과 입력 사본(결정 3·4):**
+  - 프로필은 `work/<job>/profile`(`-env:UserInstallation`)이고 work 디렉터리와 함께 지웁니다. stale lock이 없고, 사용자가 연 데스크톱 LibreOffice로 작업이 넘어가지 않습니다.
+  - 그 `registrymodifications.xcu`에 먼저 씁니다: 매크로 실행 끔(`DisableMacrosExecution`), `BlockUntrustedRefererLinks`, `DisableActiveContent`, Writer·Calc 링크 갱신 안 함, Calc OOXML 재계산 안 함. 실도구 CI가 여섯 항목 모두 설치된 LibreOffice의 스키마에 있는지 봅니다.
+  - 입력은 `work/<job>/in/source<ext>` 사본입니다. lock 파일과 출력 이름이 Blob 저장소에 생기지 않고, Blob 파일의 속성을 나누지 않습니다.
+  - 도구 env는 POSIX `HOME`·`TMPDIR`(work), Windows `SYSTEMROOT`·`WINDIR`·`TEMP`·`TMP`(work)뿐이고 `PATH`는 주지 않습니다. Hub의 env(토큰 등)는 새지 않습니다. 실도구 CI에서 `PATH` 없이 변환했습니다.
+- **명령(결정 5):** `--headless --norestore --nolockcheck --nodefault --nologo -env:UserInstallation=<URI> --infilter=<필터> --convert-to pdf:<export>[:<JSON>] --outdir <work/out> <사본>`. 슬라이드는 `ExportHiddenSlides=true`로 숨김 슬라이드도 쪽이 되어 슬라이드 N이 N쪽입니다(실도구 CI: 숨김 하나가 든 세 장 덱이 3쪽, 옵션 없이 2쪽).
+- **형식과 필터(결정 7·8):**
+  - `libreoffice`: DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS. 구형 필터는 "MS Word 97"·"MS PowerPoint 97"·"MS Excel 97"입니다. 구형 파일은 VBA를 담을 수 있으므로 위 매크로 차단이 전제입니다.
+  - `libreoffice_hwp`: HWP(5)·HWPX. 필터는 H2Orestart의 `Hwp2002_Reader` 하나입니다.
+  - `--infilter`는 필터 이름이어야 합니다. soffice는 자기에게 없는 필터 이름의 `--infilter`를 버리고 형식을 스스로 판별합니다(LibreOffice 소스 `TypeDetection::queryTypeByDescriptor`). 그래서 계약서가 H2Orestart README에서 옮긴 `Hwp2002_File`(H2Orestart의 type 이름)이 아니라 filter 이름 `Hwp2002_Reader`를 씁니다(PR3 구현). 실도구 CI가 `libreoffice`의 필터 이름이 모두 설치된 LibreOffice에 있는지 봅니다. `Hwp2002_Reader`는 실제 H2Orestart 설치에서 [사내] #60이 확인합니다.
+  - 같은 이유로, H2Orestart가 없는 soffice에 HWP를 넘기지 않는 것은 강제 필터가 아니라 등록 조건(아래 probe)입니다. 강제 필터는 H2Orestart가 있을 때 내장 HWP 97 필터 대신 H2Orestart를 고르게 합니다.
+  - 형식 표(`formats.py`)는 바꾸지 않았습니다. refine이 descriptor의 `accepts`만으로 .hwp·.hwpx·.ppt 등을 고릅니다.
+- **설정과 probe(결정 2·7):**
+  - Hub가 시작할 때 soffice에 `--version`을 한 번 묻습니다. 이어서 soffice와 같은 폴더의 unopkg(`soffice.exe`면 `unopkg.exe`)에 `list --shared`를 묻습니다. 둘 다 변환과 같은 상한(isolate, 1 GiB)과 env로, probe만의 임시 프로필에서 돕니다. 시간 한도 60 s는 측정하지 않은 값입니다.
+  - soffice가 답하지 않으면(시작할 수 없음, exit≠0, 버전 없음, 시간 초과, Hub가 쓸 수 없는 버전) 두 변환기 모두 등록하지 않습니다. unopkg가 H2Orestart(`ebandal.libreoffice.H2Orestart`)를 `is registered: yes`와 버전으로 나열하지 않으면 `libreoffice_hwp`만 등록하지 않습니다.
+  - 결과는 registry의 도구 줄 둘(`libreoffice`, `h2orestart`)이고, `/api/status`의 `tools`, `campuslife-hub status`, 로컬 UI Captures 화면(준비되지 않은 것만)에 보입니다. probe가 어떻게 실패해도 Hub 기동은 막지 않습니다.
+  - 전제: H2Orestart는 모든 사용자용(`--shared`)으로 설치합니다. job 프로필은 늘 새것이라 한 사용자에게만 설치한 확장은 변환에 보이지 않습니다. H2Orestart는 Java이므로 JRE가 있어야 하는데, probe는 JRE를 확인하지 않습니다. JRE가 없으면 HWP job이 실패로 끝납니다.
+  - 설정을 바꾸거나 LibreOffice·H2Orestart를 설치·업그레이드하면 Hub를 다시 시작해야 반영됩니다. 다시 시작하면 새로 생긴 변환기가 이미 가진 파일을 렌디션합니다(D26 새 reader 자동 계획). 실행 중에 soffice가 사라지면 job마다 `blocked`(`needs_conversion`)이고, 고친 뒤 Retry로 풉니다.
+  - 버린 안: 변환기를 늘 등록하고 job마다 blocked로 두는 안. "도구 없음" 하나를 blocked 행 N개가 나눠 갖습니다.
+- **결과 매핑(결정 6, S4 하나):**
+
+  | 경우 | 결과 |
+  |---|---|
+  | 도구를 시작할 수 없음(ENOENT·EACCES·ENOEXEC, Windows `winerror` 193) | blocked `needs_conversion` |
+  | exit 0인데 온전한 PDF 없음(`%PDF-` 머리, 마지막 1 KiB의 `%%EOF`, symlink 아님) | failed `unsupported` + stderr 꼬리 200자 |
+  | exit≠0 | crash, 한 번 더 시도한 뒤 failed |
+  | 시간 초과 | failed `unsafe_input` |
+  | 메모리 초과 | Windows는 failed `unsafe_input`. POSIX는 soffice가 RLIMIT_AS로 exit≠0하므로 crash와 같음(받아들인 차이, D29의 PDFium과 같음) |
+
+  `unsupported`는 손상과 암호를 가르지 않습니다(받아들인 단점).
+- **pipeline 버전(결정 10):** `libreoffice-1_<LibreOffice 버전>+L<상한 해시>`, `libreoffice_hwp-1_<LibreOffice 버전>_h2orestart_<H2Orestart 버전>+L<상한 해시>`. 설치 경로는 넣지 않습니다.
+  - LibreOffice나 H2Orestart를 업그레이드하면 버전이 바뀌지만, 이미 렌디션한 파일은 자동으로 다시 만들지 않습니다. 같은 (job type, 형식)이라 새 reader가 아니기 때문이고, 다시 만드는 것은 재처리 때입니다(D26 결정 5). 옛 렌디션은 남습니다.
+- **정책(결정 11):** provider 호출이 아니므로 gateway·`audit_log`를 거치지 않고 `blocked` 자료에도 합니다(D8). job 행과 rendition Artifact가 기록입니다.
+- **남은 위험:** child의 금지 모듈(D29)은 Python child의 네트워크만 막습니다. soffice는 별도 프로그램이므로 그 네트워크는 막지 못합니다. 위 프로필 설정이 링크 갱신과 매크로·액티브 콘텐츠를 끄지만, 문서가 가리키는 원격 자원을 soffice가 여는 경로가 모두 닫혔다고 확인하지는 않았습니다(PRIVACY-SECURITY "문서 렌디션").
+- **상한(결정 9):** `office.LIMITS` 120 s / 1 GiB이고 측정하지 않은 값입니다. 실제 강의 파일의 비용은 [사내] #60이 잽니다.
+- **실도구 CI(결정 12):** ubuntu job이 apt의 LibreOffice(26.2.7.3)로 `pytest -m libreoffice`를 돌립니다.
+  - 보이는 것: JSON export 옵션, 숨김 슬라이드를 포함한 쪽 수, 프로필 격리(기본 프로필 `HOME/.config/libreoffice`가 생기지 않음), RLIMIT_AS 아래 기동, 설정 항목과 필터 이름이 설치본에 있음, soffice가 저장한 구형 .doc·.ppt·.xls의 렌디션, unopkg 호출.
+  - 보이지 않는 것: Windows Job 상속(#14), H2Orestart와 JRE, Windows에서 `soffice.exe`와 `soffice.com` 가운데 무엇을 가리켜야 probe가 버전을 읽는지([사내] #60).
+- 운영 중에 쪽 수를 검사하지 않습니다(결정 14). job 사이에 결합이 생기므로 CI가 맡습니다.
+
+**결과:**
+- 코드는 `services/agent/src/campuslife_hub/extract/office.py`(변환), `extract/extractors.py`(`libreoffice`, `libreoffice_hwp`), `office_tool.py`(probe), `pipelines.py`, `cli.py`(`serve --libreoffice`)에 있습니다. 가짜 도구 시험은 `tests/fake_soffice.py`, 실도구 시험은 `tests/test_libreoffice.py`입니다.
+- 준비물과 운영은 `services/agent/README.md`, 형식·상한은 FILE-INGESTION §5·§10, 남은 위험은 PRIVACY-SECURITY가 적습니다.
+- 범위 밖: Windows 경로 자동 탐지, 운영 중 쪽 수 검사, blocked 일괄 Retry, Android·iPad 열람(#76, #16), pin된 렌디션의 우선 표시(#17), HWP 텍스트 추출(#7), 실제 설치와 충실도 확인([사내] #60).
+
 ---
 
 ## 미결 결정
@@ -1281,7 +1342,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 | O1 | 로컬 STT(faster-whisper, whisper.cpp 등)를 MVP에 넣을지 | 대상 노트북에서 60분 한국어 강의 음원 처리 시간 ≤ 녹음 길이, cloud STT 대비 CER 차이 ≤ 5%p면 `local_only` 기본 provider로 탑재 |
 | O2 | 한국어 전문 검색 분석기 | **D27로 닫힘**(#11): 한글·CJK 겹침 2-gram 선토큰화 `hangul-bigram@1` + `unicode61`, 1글자 질의는 원문 LIKE |
 | O3 | Android 녹음 구현 수단(D15 a/b/c)과 세그먼트 길이 | 강제 종료·전원 차단 후 복구율, 세그먼트 경계 공백 ≤ 100 ms, 60분 배터리·CPU, 접힘·화면 꺼짐·Samsung 절전에서 FGS 생존 |
-| O4 | HWP 5 변환 도구, Office → PDF 렌디션 도구 | 합성·공개 fixture에서 표·수식 보존률, 라이선스, Windows 설치 난이도 |
+| O4 | HWP 5 변환 도구, Office → PDF 렌디션 도구 | **렌디션 쪽은 D31로 닫힘**(#59): LibreOffice headless, HWP·HWPX는 그 확장 H2Orestart. 실제 자료의 표·수식 보존률과 Windows 설치 확인은 [사내] #60. 남은 것은 HWP 5 텍스트 추출 도구(#7)이고, 기준은 합성·공개 fixture에서 표·수식 보존률, 라이선스, Windows 설치 난이도 |
 | O5 | `cloud_redacted` 도입 | 한국어 PII(학번, 전화, 이름) 탐지 재현율 ≥ 0.98일 때만 값 추가. 닫힌 enum이므로 첫 배포 뒤에는 계약 버전을 올려야 함(D20) |
 | O6 | Hub가 켜진 뒤 업로드가 시작되기까지의 지연, 푸시 깨우기 필요성 | Doze 포함 지연 중앙값이 15분을 넘으면 FCM/APNs 깨우기 검토(외부 의존·비용 평가 포함) |
 | O7 | iPad 배포·서명 | 무료 Apple 계정의 프로비저닝 유효기간, App Group·Background Modes·Share Extension 사용 가능 여부. #16 착수 전에 배포 방식 확정 |
