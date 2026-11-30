@@ -1199,6 +1199,8 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - ToUnicode가 Unicode가 아닌 값(외톨이 surrogate)을 내면 U+FFFD로 바꾸고 `replaced_characters`를 답니다. 그대로 두면 Hub가 본문 전체를 거절합니다.
   - 쪽 수 상한은 따로 두지 않습니다. 쪽마다 블록이 적어도 하나이므로 `max_blocks`(20,000)가 먼저 묶습니다. 근거(로컬 합성, 5회 중앙값): 쪽당 약 0.4 ms라 20,000쪽이 약 8 s로 `timeout_s` 안이고, 500쪽 합성 PDF는 0.23 s·상주 34 MiB·주소 공간 46 MiB, 쪽 트리 폭탄(100만 쪽)은 `max_blocks`에서 0.28 s에 partial로 멈춥니다. POSIX의 RLIMIT_AS 아래에서도 뜹니다(500쪽을 읽는 가장 작은 RLIMIT_AS 47 MiB, 시험은 512 MiB로 ubuntu CI에서 돎).
   - form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않으며, PDFium은 파일 밖에서 아무것도 가져오지 않습니다(#6 결정 8).
+  - PDFium은 할당이 `mem_bytes`를 넘어 실패하면 `MemoryError`를 내지 않고 child를 중단합니다(abort). Hub가 도는 Windows에서는 Job Object가 초과를 알리므로 job이 `unsafe_input`으로 끝납니다. POSIX에서는 RLIMIT_AS 아래에서 child가 시그널로 죽고, Hub는 이것을 진짜 crash와 가를 수 없습니다. 그래서 한 번 더 시도한 뒤 outcome 없이 Failed가 됩니다. 받아들인 단점입니다(PR4 리뷰, 오케스트레이터 결정). 버린 안: `running.py`가 RLIMIT_AS 아래의 시그널 사망을 `unsafe_input`으로 판정하기(crash와 가를 수 없고 #5 프레임워크를 바꿈).
+- **child의 금지 모듈(PR4 리뷰, 오케스트레이터 결정):** child의 `main`은 reader를 싣기 전에 `sqlite3`, `socket`, `ssl`, `http.client`, `urllib.request`, `campuslife_contracts`를 `sys.modules`에서 막습니다(값 `None`, import하면 ImportError). Windows의 `os`에는 `uname`이 없어서, pypdfium2가 부르는 `platform.system()`이 노드 이름을 얻으려고 `socket`을 import했습니다. 막아 두면 `platform`은 기본값으로 물러납니다. 결정 8을 시험의 단언이 아니라 구조로 지킵니다. 버린 안: import만 하고 쓰지 않는 socket을 허용하는 것(결정 8을 약하게 함), `platform`의 private uname 캐시를 미리 채우는 것(private API).
 - **새 reader의 자동 계획(D26):** PR3의 reader 넷과 PR4의 `pdf`는 새로 생긴 `(job type, 형식)`이므로, 그것이 든 Hub의 첫 시작에서 이미 판별된 파일(PR4: 모든 PDF)이 계획됩니다. 같은 업데이트가 identify 규칙도 바꾸면(PR2의 `sniff.VERSION` 2) 기존 파일은 재처리해야 읽힙니다.
 
 **결과:**

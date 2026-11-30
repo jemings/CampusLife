@@ -174,6 +174,8 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 - 매크로, 스크립트, 외부 링크, embedded object를 자동 실행하지 않습니다. OOXML의 매크로 파트와 External 관계는 읽지도 가져오지도 않고, PDF는 form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않습니다(D29).
 - ZIP 추출은 파일 수/압축 해제 크기/중첩 깊이/경로를 제한합니다.
 - parser는 timeout, 메모리 및 블록 수 제한을 가집니다. PDF의 쪽 수는 따로 묶지 않습니다. 쪽마다 블록이 적어도 하나라 `max_blocks`가 먼저 묶습니다(D29).
+- PDFium이 `mem_bytes`를 넘으면 Windows(Hub가 도는 곳)에서는 `unsafe_input`으로 끝납니다. POSIX에서는 child가 시그널로 죽어 crash로 보이므로 한 번 더 시도한 뒤 outcome 없이 실패합니다(받아들인 차이, D29).
+- child는 reader를 싣기 전에 `sqlite3`·`socket`·`ssl`·`http.client`·`urllib.request`·`campuslife_contracts`의 import를 막습니다. 라이브러리가 이것을 import하려 해도 실패합니다(D29).
 - 상한은 `Limits` 표(`services/agent/src/campuslife_hub/extract/limits.py`)입니다. 추출기·변환기는 descriptor마다 자기 표를 가지고, identify는 `IDENTIFY_LIMITS`를 씁니다. 아래 기본값은 셋이 지금 같이 쓰는 값입니다. 표는 child 요청에 실리고, 해시가 그 reader의 pipeline 버전(`<id>-<version>+L<해시 8자>`)에 들어가므로 값을 바꾸면 그 reader만 새 job이 됩니다. 넘으면 job은 `outcome_code: unsafe_input`으로 끝나고 다시 시도하지 않습니다.
 
 | 상한 | 기본값 | 출처 |
