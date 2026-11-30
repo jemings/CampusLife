@@ -6,6 +6,7 @@ import campuslife.android.link.PairingInput
 import campuslife.android.link.SentSecrets
 import campuslife.android.sync.HubTrouble
 import campuslife.android.sync.Pairing
+import campuslife.wire.ErrorCode
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -166,7 +167,10 @@ class PairingModel(
                     }
                 }
             } catch (refused: Pairing.Refused) {
-                val seconds = refused.retryAfterSeconds ?: return@finish Notice.REFUSED
+                val seconds = refused.retryAfterSeconds
+                if (seconds == null || refused.status != UNAUTHORIZED || refused.error?.code != ErrorCode.UNAUTHORIZED) {
+                    return@finish Notice.REFUSED
+                }
                 // The Hub put the attempt off before it judged the secret, which is still good.
                 synchronized(lock) {
                     sentHere -= secret
@@ -217,5 +221,6 @@ class PairingModel(
 
     private companion object {
         const val MINUTE = 60_000L
+        const val UNAUTHORIZED = 401
     }
 }
