@@ -473,6 +473,15 @@ def test_reading_stops_at_max_blocks_partial_and_reads_no_later_section(tmp_path
     assert (result.warnings, result.partial) == ([LIMIT_REACHED], True)
 
 
+def test_reading_stops_inside_a_section_before_the_records_after_the_stop(tmp_path):
+    body = h_section(*(h_paragraph(f"문단 {number}") for number in range(10))) + record_header(PARA_HEADER, 0, 4000)
+
+    result = extracted(hwp(tmp_path / "a.hwp", [body]), replace(LIMITS, max_blocks=4))
+
+    assert [block["text"] for block in result.blocks] == ["문단 0", "문단 1", "문단 2", "문단 3"]
+    assert (result.warnings, result.partial) == ([LIMIT_REACHED], True)
+
+
 def test_reading_stops_at_max_text_chars_inside_a_footnote_partial(tmp_path):
     body = h_section(h_paragraph("가나다", h_footnote(h_paragraph("라마바사아")), h_equation("x")), h_paragraph("뒤"))
 
