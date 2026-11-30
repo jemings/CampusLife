@@ -2,7 +2,6 @@ package campuslife.android.link
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.OutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -30,7 +29,7 @@ internal fun File.rewrite(write: (OutputStream) -> Unit) {
 private fun syncDirectory(directory: File) {
     try {
         FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
-    } catch (_: IOException) {
+    } catch (_: Exception) {
         // Some platforms refuse to open a directory; there the move is as lasting as the file system makes it.
     }
 }
