@@ -1,6 +1,8 @@
 """The child's boundary (S3) and the gates (S8 and the extractor issues' common decision), read from the source."""
 
 import ast
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import pytest
 
 import campuslife_hub
 from campuslife_hub.extract import extractors, fakes
+from campuslife_hub.extract.limits import Limits
 
 PACKAGE = Path(campuslife_hub.__file__).parent
 CHILD_ROOTS = ("campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}), fakes.ENTRY)
@@ -138,3 +141,27 @@ def test_no_module_reaches_a_gated_module_by_name(module):
     ]
 
     assert hits == []
+
+
+CHILD_WITHOUT_UNAME = (
+    "import os, runpy\n"
+    "del os.uname\n"
+    "runpy.run_module('campuslife_hub.extract.child', run_name='__main__', alter_sys=True)\n"
+)
+"""The child as -m starts it, on a system whose os has no uname, as on Windows: there platform.uname(), which
+pypdfium2's loader calls through platform.system(), imports socket for the node name."""
+NOT_IN_THE_CHILD = {"sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts"}
+"""No database, network or contract validator in the child: none loaded, and each blocked, so an import of it fails."""
+
+
+def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(tmp_path):
+    """The fake modules reader imports every extractor module, pdf and so pypdfium2 among them."""
+    (tmp_path / "input").write_bytes(b"synthetic")
+    request = {"op": "extract", "path": str(tmp_path / "input"), "limits": Limits().to_json(), "entry": f"{fakes.ENTRY}:modules", "params": {}}
+
+    ran = subprocess.run([sys.executable, "-I", "-c", CHILD_WITHOUT_UNAME], input=json.dumps(request), capture_output=True, text=True, timeout=60)
+
+    assert ran.returncode == 0, ran.stderr
+    loaded = set(json.loads(ran.stdout)["blocks"][0]["text"].split("\n"))
+    assert {"pypdfium2", "platform"} <= loaded
+    assert NOT_IN_THE_CHILD & loaded == set()

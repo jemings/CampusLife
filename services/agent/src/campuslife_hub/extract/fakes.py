@@ -86,12 +86,13 @@ def refuse(path: Path, params: Mapping, limits: Limits) -> Extracted:
 
 
 def modules(path: Path, params: Mapping, limits: Limits) -> Extracted:
-    """A block listing the modules the child has loaded, one with its working directory and env, and one with what
-    that directory holds."""
-    loaded = "\n".join(sorted(sys.modules))
+    """A block listing the modules the child has loaded, one with its working directory and env, one with what that
+    directory holds, and one with the modules blocked, whose sys.modules entry is None so that importing them fails."""
+    loaded = "\n".join(sorted(name for name, module in sys.modules.items() if module is not None))
     where = f"{os.getcwd()}\n" + "\n".join(sorted(os.environ))
     held = "\n".join(["held:", *sorted(os.listdir())])
-    return Extracted([{"block_type": "paragraph", "text": text, "refs": [{"kind": "document"}]} for text in (loaded, where, held)])
+    blocked = "\n".join(["blocked:", *sorted(name for name, module in sys.modules.items() if module is None)])
+    return Extracted([{"block_type": "paragraph", "text": text, "refs": [{"kind": "document"}]} for text in (loaded, where, held, blocked)])
 
 
 def plant(path: Path, params: Mapping, limits: Limits) -> Extracted:
