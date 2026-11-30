@@ -13,10 +13,14 @@ from campuslife_hub.extract import child, extractors, fakes
 from campuslife_hub.extract.limits import Limits
 
 PACKAGE = Path(campuslife_hub.__file__).parent
-CHILD_ROOTS = ("campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}), fakes.ENTRY)
+CHILD_ROOTS = (
+    "campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}),
+    extractors.LIBREOFFICE_ENTRY.partition(":")[0], fakes.ENTRY,
+)
+"""The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59)."""
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "html", "importlib", "io", "json",
-    "os", "re", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
+    "os", "re", "shutil", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
     "olefile", "pypdfium2",
 })
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile and pypdfium2
@@ -30,7 +34,7 @@ GATES = {
     "httpcore": "webfetch/__init__.py",
 }
 """A module only its gate imports in the extractor package. subprocess is the converter's (#59): in the child, only
-extract/office.py starts a program, soffice; extract/office.py is #59's to add. The Hub side outside the package uses
+extract/office.py starts a program, soffice. The Hub side outside the package uses
 xml and subprocess for its own ends (autostart, the CLI). httpcore is the address gate's (#63): the Hub opens a
 connection to a page only through it."""
 GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2", "httpcore"})
@@ -129,9 +133,7 @@ def importers_of(module: str) -> set[str]:
 
 @pytest.mark.parametrize(("module", "gate"), sorted(GATES.items()))
 def test_only_the_gate_imports_its_module(module, gate):
-    """The gate itself may not exist yet (extract/office.py is #59's): then nothing imports the module."""
-    assert importers_of(module) <= {gate}
-    assert (PACKAGE / gate).exists() is (importers_of(module) == {gate})
+    assert importers_of(module) == {gate}
 
 
 @pytest.mark.parametrize("module", sorted(GATES))
@@ -158,7 +160,8 @@ NOT_IN_THE_CHILD = frozenset(child.BLOCKED)
 
 
 def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(tmp_path):
-    """The fake modules reader imports every extractor module, pdf and so pypdfium2 among them."""
+    """The fake modules reader imports every extractor module, pdf and so pypdfium2 among them, and office, which
+starts soffice through subprocess (#59)."""
     (tmp_path / "input").write_bytes(b"synthetic")
     request = {"op": "extract", "path": str(tmp_path / "input"), "limits": Limits().to_json(), "entry": f"{fakes.ENTRY}:modules", "params": {}}
 
@@ -166,7 +169,7 @@ def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(
 
     assert ran.returncode == 0, ran.stderr
     loaded = set(json.loads(ran.stdout)["blocks"][0]["text"].split("\n"))
-    assert {"pypdfium2", "platform"} <= loaded
+    assert {"pypdfium2", "platform", "campuslife_hub.extract.office", "subprocess", "shutil"} <= loaded
     assert NOT_IN_THE_CHILD & loaded == set()
 
 
