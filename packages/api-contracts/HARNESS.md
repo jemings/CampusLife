@@ -88,7 +88,7 @@ uv run campuslife-contracts compare fixtures/valid <out>
 어느 type이 JSON 본문 스키마를 갖는지는 `tests/test_schema_conventions.py`의 `ARTIFACT_BODY_SCHEMAS`가 고정하고, 바이트 자체가 본문인 type(`rendition`, `web_snapshot`)은 `BYTES_AS_BODY`가 고정합니다.
 
 - `blocks`의 순서가 ordinal(0부터)입니다. `refs`는 블록의 근거 위치이고, 비어 있으면 근거 없는 블록으로 표시합니다. 모르는 `block_type`은 `text`만으로 표시하고 `payload`는 해석하지 않습니다.
-- 알려진 `block_type`은 `block_type`의 `examples`입니다(D20: 규범 목록). 문서 추출기(#6)가 정한 어휘는 다음과 같고, #7·#13이 자기 블록을 더합니다. `tests/test_open_closed.py`의 `KNOWN_BLOCK_TYPES`가 목록을 고정합니다.
+- 알려진 `block_type`은 `block_type`의 `examples`입니다(D20: 규범 목록). 문서 추출기(#6)와 한글 문서 추출기(#7)가 정한 어휘는 다음과 같고, #13이 자기 블록을 더합니다. `tests/test_open_closed.py`의 `KNOWN_BLOCK_TYPES`가 목록을 고정합니다.
 
   | `block_type` | 뜻 | `payload` |
   |---|---|---|
@@ -99,6 +99,8 @@ uv run campuslife-contracts compare fixtures/valid <out>
   | `table_row` | 시트나 구분자 파일(CSV·TSV)의 행 하나. ref는 보통 그 행에서 값이 있는 첫 칸부터 마지막 칸까지의 `sheet_range` 하나입니다. `text`는 그 범위의 칸을 탭으로 잇습니다. 빈 칸은 빈 문자열로 자리를 지키고, 칸 안의 탭·줄바꿈은 공백 하나로 씁니다. 그래서 n번째(0부터) 탭 필드는 범위의 첫 열 + n번째 열이고 `formulas` 키와 대응합니다. | `{formulas?}`: 수식이 있는 칸만 담습니다. 키는 칸 하나의 절대 주소입니다(A1, 대문자, `$` 없음). 값은 통합 문서에 저장된 수식 문자열이고 `=`로 시작하지 않습니다(스키마가 막음). `text`에는 캐시값이 들어갑니다. 수식이 없으면 `formulas`가 없고, 빈 map은 쓰지 않습니다. 키가 그 블록의 행 안에 있는 칸인지는 계약이 보지 않고, Hub 추출기 시험(#6 PR3)이 확인합니다. |
   | `table_header` | 아래 열들의 머리글 행. payload가 없는 것 말고는 `table_row`와 같습니다. | 없음 |
   | `notes` | 슬라이드의 발표자 노트, ref는 보통 그 슬라이드(`slide`). | 없음 |
+  | `footnote` | 워드프로세서 문서의 각주나 미주 하나. 문단을 LF로 잇습니다. 그것이 든 문단과, 그 문단에서 먼저 시작한 것(표, 글상자, 다른 각주) 뒤에 놓입니다. 표 칸 안에 있으면 그 표 뒤에 놓입니다. ref는 보통 `doc_path`입니다(#7). | 없음 |
+  | `equation` | 수식 하나. `text`는 한컴 수식 스크립트입니다(HWP, HWPX). 놓이는 자리는 `footnote`와 같습니다(#7). | 없음 |
 
   - 추출기가 위치를 확신할 수 없는 블록은 `document`를 인용합니다(#6 결정 9, D13). 그리드(1,048,576행, XFD열)를 넘는 구분자 파일의 행, 읽지 못한 시트 이름이 그런 경우입니다. 이때 행의 탭 필드는 열과 대응하지 않지만 `formulas` 키는 여전히 절대 주소입니다(valid `rows_without_a_place`). 스키마는 block_type별로 ref kind를 강제하지 않습니다.
 
