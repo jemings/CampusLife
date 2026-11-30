@@ -55,6 +55,7 @@ READERS = (TEXT_READER, CSV_READER)
         ("application/mp4", "강의.m4a", "audio/mp4", "audio/mp4", [], False),
         ("application/mp4", "녹음", "audio/mp4", "audio/mp4", [], False),
         ("application/mp4", None, None, "application/mp4", [], False),
+        ("text/plain", "notes.txt", "application/mp4", "text/plain", [("extract.text", {"syntax": "plain"})], True),
         ("application/mp4", "강의.mp3", None, "application/mp4", [], True),
         ("audio/aac", "강의.aac", None, "audio/aac", [], False),
         ("audio/aac", "강의.mp3", None, "audio/aac", [], True),

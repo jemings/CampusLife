@@ -232,6 +232,7 @@ UTF8 = 0x800
     [
         ((MULLER.encode("cp437"), 0, make.unicode_path(MULLER.encode("cp437"), MULLER)), MULLER),
         ((WEEK_1.encode("cp949"), 0, make.unicode_path(WEEK_1.encode("cp949"), WEEK_1)), WEEK_1),
+        ((WEEK_1.encode("cp949"), 0, make.unicode_path(b"other bytes", "다른 이름.txt")), WEEK_1),
         ((WEEK_1.encode(), 0, b""), WEEK_1),
         ((nfd(WEEK_1).encode(), 0, b""), WEEK_1),
         ((WEEK_1.encode("cp949"), 0, b""), WEEK_1),
@@ -241,7 +242,7 @@ UTF8 = 0x800
         (("notes\\가.txt".encode(), UTF8, b""), "notes/가.txt"),
     ],
     ids=[
-        "unicode path, latin", "unicode path, korean", "utf-8 without the flag", "nfd utf-8 without the flag", "cp949",
+        "unicode path, latin", "unicode path, korean", "unicode path for other bytes", "utf-8 without the flag", "nfd utf-8 without the flag", "cp949",
         "utf-8 before cp949", "cp437 bytes that are cp949", "a backslash", "a backslash in a flagged name",
     ],
 )
