@@ -55,12 +55,13 @@ NAMESPACES = {
 NUMBER = re.compile(r"[0-9]{1,9}")
 """A number written in ASCII digits: str.isdigit also takes digits int() refuses."""
 MAX_COLUMNS = 256
-"""A cell addressed or spanning past this column is taken to end there: a bound on what a forged address makes a row
-hold, not Hangul's own limit."""
+"""The most columns a table's rows are written with: a cell addressed or spanning past it adds none. A bound on what
+a forged address makes every row hold, not Hangul's own limit."""
 RUN_CHARACTERS = {"hp:tab": "\t", "hp:lineBreak": "\n", "hp:fwSpace": " ", "hp:nbSpace": " ", "hp:hyphen": "-"}
-"""What an element inside hp:t writes."""
-LEFT_OUT = frozenset({"hp:header", "hp:footer", "hp:hiddenComment", "hp:fieldBegin", "hp:shapeComment"})
-"""Not the body: page headers and footers, hidden comments, a field's instructions, a drawing's alternative text."""
+"""What an element in a run's text writes; text elsewhere in a paragraph (a drawing's alternative text, the blanks of
+indented markup) is not its text."""
+LEFT_OUT = frozenset({"hp:header", "hp:footer", "hp:hiddenComment", "hp:fieldBegin"})
+"""Not the body, with all they hold: page headers and footers, hidden comments, a field's instructions."""
 OBJECTS = frozenset({"hp:pic", "hp:ole", "hp:chart", "hp:video"})
 """Left out with objects_skipped."""
 NOTES = frozenset({"hp:footNote", "hp:endNote"})
@@ -233,9 +234,8 @@ class _Table:
             self.rows.append({})
         row = self.rows[-1]
         column = max(max(row) + 1 if row else 0, cell.column or 0)
-        if column < MAX_COLUMNS:
-            row[column] = "\n".join(cell.pieces)
-            self.width = max(self.width, min(column + cell.span, MAX_COLUMNS))
+        row[column] = "\n".join(cell.pieces)
+        self.width = max(self.width, min(column + cell.span, MAX_COLUMNS))
 
     def grid(self) -> list[list[str]]:
         return [[row.get(column, "") for column in range(self.width)] for row in self.rows]
@@ -292,7 +292,7 @@ class _Body:
             cell.column = _number(attributes.get("colAddr"))
         elif name == "hp:cellSpan" and parent == "hp:tc" and (cell := self._innermost(_Cell)):
             cell.span = max(1, min(_number(attributes.get("colSpan")) or 1, MAX_COLUMNS))
-        elif name in RUN_CHARACTERS and parent == "hp:t" and paragraph:
+        elif name in RUN_CHARACTERS and paragraph:
             paragraph.add(RUN_CHARACTERS[name])
         return False
 
