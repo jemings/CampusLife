@@ -119,3 +119,39 @@ def test_a_heading_longer_than_a_block_is_cut_and_names_its_section_as_cut():
 
     assert [(block["text"], block["refs"][0]["heading_path"]) for block in outline.result.blocks] == [("제목입", []), ("본문", ["제목입"])]
     assert not outline.result.partial
+
+
+def test_a_table_is_its_rows_by_line_feeds_and_cells_by_tabs_with_breaks_inside_a_cell_as_spaces():
+    outline = Outline(Limits())
+
+    outline.table([["주차", "주제"], ["1", "트리\t구조\r\n와 그래프"], ["", "끝"]])
+
+    assert places(outline) == [("table", "주차\t주제\n1\t트리 구조 와 그래프\n\t끝", [], 0)]
+    assert "payload" not in outline.result.blocks[0]
+
+
+def test_a_long_table_is_split_between_rows():
+    outline = Outline(Limits(max_block_text_chars=7))
+
+    outline.table([["가", "나"], ["다", "라"], ["마", "바"], ["사아자차카타파하"]])
+
+    assert [block["text"] for block in outline.result.blocks] == ["가\t나\n다\t라", "마\t바", "사아자차카타파", "하"]
+    assert [block["refs"][0]["block_index"] for block in outline.result.blocks] == [0, 1, 2, 3]
+
+
+def test_a_table_of_empty_cells_alone_adds_no_block():
+    outline = Outline(Limits())
+
+    assert outline.table([["", " "], []])
+    assert outline.result.blocks == []
+
+
+def test_a_table_and_a_heading_may_cite_their_own_place():
+    outline = Outline(Limits())
+    slide = {"kind": "slide", "slide": 3}
+
+    outline.heading(1, "3강", ref=slide)
+    outline.table([["a"]], ref=slide)
+    outline.block("paragraph", "doc")
+
+    assert [block["refs"] for block in outline.result.blocks] == [[slide], [slide], [{"kind": "doc_path", "heading_path": ["3강"], "block_index": 0}]]
