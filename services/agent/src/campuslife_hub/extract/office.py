@@ -52,6 +52,7 @@ END_WINDOW = 1024
 REASON_CHARS = 200
 """How much of soffice's stderr a failure keeps."""
 EXTENSION = re.compile(r"\.[a-z0-9]{1,8}")
+VERSION_LINE = re.compile(rb"LibreOffice (\d+(?:\.\d+)+)")
 SETTINGS = (
     ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true"),
     ("/org.openoffice.Office.Common/Security/Scripting", "BlockUntrustedRefererLinks", "true"),
@@ -175,6 +176,17 @@ def command(tool: tuple[str, ...], conversion: Conversion, work: Workspace) -> l
 
 def cannot_start(error: OSError) -> bool:
     return error.errno in CANNOT_START or getattr(error, "winerror", None) == ERROR_BAD_EXE_FORMAT
+
+
+def version_command(tool: tuple[str, ...], profile: Path) -> list[str]:
+    """soffice asked its version, in profile, a directory of the probe's own (#59 decision 2)."""
+    return [*tool, "--headless", "--norestore", "--nolockcheck", f"-env:UserInstallation={profile.as_uri()}", "--version"]
+
+
+def version_of(printed: bytes) -> str | None:
+    """The version in what soffice --version printed: "LibreOffice 7.6.4.1 60(Build:1)" says 7.6.4.1."""
+    found = VERSION_LINE.search(printed)
+    return None if found is None else found.group(1).decode("ascii")
 
 
 def is_whole_pdf(path: Path) -> bool:

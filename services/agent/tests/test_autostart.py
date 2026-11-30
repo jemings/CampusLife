@@ -76,10 +76,12 @@ def test_autostart_xml_prints_the_task_for_the_initialised_root_with_the_serve_o
     capsys.readouterr()
     monkeypatch.setenv("USERDOMAIN", "LAPTOP")
     monkeypatch.setenv("USERNAME", "kim")
+    soffice = tmp_path / "Libre Office" / "program" / "soffice"
 
     assert hub(
         root, "autostart", "xml", "--admin-port", "8800", "--sync-port", "8830", "--backup-keep", "3", "--backup-warn-days", "14",
         "--public-url", "https://campus-laptop.tail0a1b2c.ts.net", "--dormant-after-days", "30", "--no-web-snapshots",
+        "--libreoffice", str(soffice),
     ) == 0
 
     printed = capsys.readouterr().out
@@ -89,7 +91,8 @@ def test_autostart_xml_prints_the_task_for_the_initialised_root_with_the_serve_o
     assert value(task, "Actions/Exec/Command") == str(Path(sys.executable).with_name(launcher))
     assert value(task, "Actions/Exec/Arguments") == (
         f'--root "{root.resolve()}" serve --admin-port 8800 --sync-port 8830 --backup-keep 3 --backup-warn-days 14'
-        " --public-url https://campus-laptop.tail0a1b2c.ts.net --dormant-after-days 30 --no-web-snapshots"
+        " --public-url https://campus-laptop.tail0a1b2c.ts.net --dormant-after-days 30"
+        f' --libreoffice "{soffice}" --no-web-snapshots'
     )
     assert value(task, "Actions/Exec/WorkingDirectory") == str(root.resolve())
     assert value(task, "Triggers/LogonTrigger/UserId") == r"LAPTOP\kim"

@@ -43,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from . import admin_client, autostart, backup, devices, fsck, host, ingest, pipelines, sync_devices, tailscale_check
+from . import admin_client, autostart, backup, devices, fsck, host, ingest, office_tool, pipelines, sync_devices, tailscale_check
 from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, NotTheHub
 from .admin_token import AdminTokenUnusable
 from .autostart import AutostartFailed, LogonTask
@@ -198,10 +198,20 @@ def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argpar
         help=f"a device unseen for longer than this many days is dormant until approved (default {DEFAULT_DORMANT_AFTER.days})",
     )
     parser.add_argument(
+        "--libreoffice", metavar="PATH", type=_program,
+        help="soffice of the LibreOffice that renders DOCX, PPTX and XLSX as PDF (soffice.exe in its program folder on"
+        " Windows); without it Office files get no rendition",
+    )
+    parser.add_argument(
         "--no-web-snapshots", action="store_true",
         help="do not fetch the page a link Capture names (by default the Hub fetches it once and keeps it)",
     )
     return parser
+
+
+def _program(value: str) -> Path:
+    """An absolute path, so that the logon task, which starts in the data root, names the same program."""
+    return Path(value).absolute()
 
 
 def _task_name(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -391,6 +401,8 @@ def _status(root: Path) -> None:
     said = "backup never" if last is None else f"backup last {last['finished_at']} {last['target']}"
     print(said + (" (overdue)" if status["backup"]["overdue"] else ""))
     print(f"public_url {status['devices']['public_url'] or '- (no device can be added)'}")
+    for name, tool in status["tools"].items():
+        print(f"tool {name} {'ready' if tool['ready'] else 'not ready'}: {tool['said']}")
 
 
 def _stop(root: Path) -> None:
@@ -461,6 +473,7 @@ def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
         ("--admin-port", arguments.admin_port), ("--sync-port", arguments.sync_port),
         ("--backup-keep", arguments.backup_keep), ("--backup-warn-days", arguments.backup_warn_days),
         ("--public-url", arguments.public_url), ("--dormant-after-days", arguments.dormant_after_days),
+        ("--libreoffice", arguments.libreoffice),
     ) if value is not None]
     switches = ["--no-web-snapshots"] if arguments.no_web_snapshots else []
     serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))], *switches]
@@ -491,7 +504,9 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
             settings = BackupSettings(keep=arguments.backup_keep, warn_after=timedelta(days=arguments.backup_warn_days))
             device_settings = DeviceSettings(public_url=arguments.public_url, dormant_after=timedelta(days=arguments.dormant_after_days))
             config = HostConfig(admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings)
-            host.run(host.run_hub(root, config, registry=pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots), sync_app=sync_devices.sync_app))
+            office = asyncio.run(office_tool.probe(None if arguments.libreoffice is None else (str(arguments.libreoffice),)))
+            registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office)
+            host.run(host.run_hub(root, config, registry=registry, sync_app=sync_devices.sync_app))
         case "open":
             _open(root, not arguments.no_browser)
         case "import":

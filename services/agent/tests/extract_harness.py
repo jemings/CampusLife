@@ -112,15 +112,17 @@ class Hub:
         return await self.db.read(lambda snap: media.get(snap, sha256))
 
 
-def hub_with(db, blob_store, device, tmp_path, *extractors, limits=TEST_LIMITS, base=ALL, identify_limits=None, web=None):
+def hub_with(db, blob_store, device, tmp_path, *extractors, limits=TEST_LIMITS, base=ALL, identify_limits=None, web=None, registry=None):
     """A Hub reading with base and extractors; limits, unless None, sets every bound it has alike in every reader's
     table, which keeps its type and its format's own bounds, and with None each keeps its own. identify runs under
     identify_limits, or else limits, or else IDENTIFY_LIMITS. It fetches web snapshots only with web, which makes
-    the WebSnapshots of its Files (the test's own gate), so no test reaches the network by accident."""
-    readers = (*base, *extractors)
-    if limits is not None:
-        readers = tuple(replace(reader, limits=replace(reader.limits, **asdict(limits))) for reader in readers)
-    registry = build_registry(readers, identify_limits or limits or IDENTIFY_LIMITS, web_snapshots=False)
+    the WebSnapshots of its Files (the test's own gate), so no test reaches the network by accident. A registry given,
+    as the Hub's composition root makes it, is served as it is, and the readers and limits are not used."""
+    if registry is None:
+        readers = (*base, *extractors)
+        if limits is not None:
+            readers = tuple(replace(reader, limits=replace(reader.limits, **asdict(limits))) for reader in readers)
+        registry = build_registry(readers, identify_limits or limits or IDENTIFY_LIMITS, web_snapshots=False)
     if web is not None:
         web(dict(registry.planners)["files"].__self__).register(registry)
     clock = Clock()

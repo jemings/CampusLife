@@ -16,11 +16,12 @@ import time
 import webbrowser
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
-from campuslife_hub import admin_client, admin_token, backup, devices, host, mutations, tailscale_check
+from campuslife_hub import admin_client, admin_token, backup, devices, host, mutations, office_tool, tailscale_check
 from campuslife_hub.admin_auth import hub_proof
 from campuslife_hub.cli import main
 from campuslife_hub.clock import instant
@@ -1311,3 +1312,58 @@ def test_reprocess_of_a_capture_the_hub_does_not_hold_fails_with_a_message(tmp_p
 @pytest.mark.parametrize("arguments", [[], ["--all", "--capture", "0f8fad5b-d9cb-469f-a165-70867728950e"], ["--capture", "0f8fad5b"]])
 def test_reprocess_names_one_whole_capture_id_or_all(tmp_path, capsys, arguments):
     assert exit_code(tmp_path / "CampusLife", "reprocess", *arguments) == 2
+
+
+def test_serve_with_libreoffice_converts_with_the_soffice_it_names_once_it_said_its_version(tmp_path, monkeypatch):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    soffice = tmp_path / "LibreOffice" / "program" / "soffice"
+    asked, started = [], []
+
+    async def answering(tool):
+        asked.append(tool)
+        return office_tool.Probed(office_tool.OfficeTool(tool, "7.6.4.1"), "LibreOffice 7.6.4.1")
+
+    monkeypatch.setattr(office_tool, "probe", answering)
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(registry))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+    monkeypatch.chdir(tmp_path)
+
+    assert hub(root, "serve", "--libreoffice", str(Path("LibreOffice", "program", "soffice"))) == 0
+
+    [registry] = started
+    assert asked == [(str(soffice),)]
+    assert "render.libreoffice" in registry.job_types
+    assert registry.tools["libreoffice"].ready
+
+
+def test_serve_without_libreoffice_probes_nothing_and_registers_no_converter(tmp_path, monkeypatch):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    started = []
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(registry))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+
+    assert hub(root, "serve") == 0
+
+    [registry] = started
+    assert "render.libreoffice" not in registry.job_types
+    assert registry.tools["libreoffice"] == office_tool.NOT_SET.status()
+
+
+def test_status_says_why_the_hub_converts_nothing_when_its_soffice_cannot_be_started(tmp_path, capsys):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    process = served(root, "--libreoffice", str(tmp_path / "no-soffice"))
+    try:
+        assert hub(root, "status") == 0
+        reported = capsys.readouterr().out
+        assert hub(root, "stop") == 0
+        assert process.wait(timeout=30) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+    [line] = [line for line in reported.splitlines() if line.startswith("tool libreoffice")]
+    assert "not ready" in line and "no-soffice" in line and "cannot be started" in line

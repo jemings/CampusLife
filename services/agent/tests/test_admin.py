@@ -30,7 +30,8 @@ from campuslife_hub.ingest import FileStatus
 from campuslife_hub.job_runner import JobContext, JobRegistry, JobRunner
 from campuslife_hub.jobs import Failed, JobSpec, JobState, Pipeline
 from campuslife_hub.listing import AttachmentSummary, CaptureSummary, list_captures
-from campuslife_hub.pipelines import build_registry
+from campuslife_hub.office_tool import OfficeTool, Probed
+from campuslife_hub.pipelines import build_registry, default_registry
 from campuslife_hub.store import Entity, EntityRef
 from campuslife_hub.web_snapshots import WebSnapshots
 from campuslife_hub.webfetch import Gate
@@ -1172,3 +1173,25 @@ async def test_an_api_reprocess_that_names_neither_one_capture_nor_all_is_refuse
 
         assert response.status_code == 400
         assert await admin.core.db.read(jobs.counts) == {state: 0 for state in JobState}
+
+
+async def test_the_captures_page_and_status_say_when_the_hub_has_no_libreoffice_to_convert_with(tmp_path):
+    missing = Probed(None, "LibreOffice at /opt/soffice is not used, so Office files get no PDF rendition: --version exited 3")
+    async with hub(tmp_path, registry=default_registry(web_snapshots=False, office=missing)) as (client, admin):
+        status = (await client.get("/api/status", auth=SIGNED)).json()
+        await log_in(client)
+        page = (await client.get("/")).text
+
+    assert status["tools"] == {"libreoffice": {"ready": False, "said": missing.said}}
+    assert f'<p class="fact">{missing.said}</p>' in page
+
+
+async def test_the_captures_page_says_nothing_of_a_libreoffice_that_answered(tmp_path):
+    found = Probed(OfficeTool(("/opt/soffice",), "7.6.4.1"), "LibreOffice 7.6.4.1 at /opt/soffice: renders DOCX, PPTX and XLSX as PDF")
+    async with hub(tmp_path, registry=default_registry(web_snapshots=False, office=found)) as (client, admin):
+        status = (await client.get("/api/status", auth=SIGNED)).json()
+        await log_in(client)
+        page = (await client.get("/")).text
+
+    assert status["tools"] == {"libreoffice": {"ready": True, "said": found.said}}
+    assert "LibreOffice" not in page
