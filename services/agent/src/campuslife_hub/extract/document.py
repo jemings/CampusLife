@@ -61,11 +61,22 @@ class Outline:
         self._counts.append(0)
         return True
 
-    def block(self, block_type: str, text: str | None, *, payload: Mapping[str, object] | None = None, ref: Mapping[str, object] | None = None) -> bool:
-        """A block, cut into pieces of max_block_text_chars, each with the payload; ref is its Locator without v and
-        blob, its doc_path when None. A block without text is one block. False once reading stopped."""
+    def block(
+        self, block_type: str, text: str | None, *, payload: Mapping[str, object] | None = None, ref: Mapping[str, object] | None = None,
+        payload_on_first_piece: bool = False,
+    ) -> bool:
+        """A block, cut into pieces of max_block_text_chars, each with the payload, or the first alone when
+        payload_on_first_piece; ref is its Locator without v and blob, its doc_path when None. A block without text is
+        one block. False once reading stopped."""
         pieces = [None] if text is None else _pieces(text, self._limits.max_block_text_chars)
-        return all(self._add(block_type, piece, payload, ref) for piece in pieces)
+        return all(
+            self._add(block_type, piece, None if payload_on_first_piece and index else payload, ref)
+            for index, piece in enumerate(pieces)
+        )
+
+    def whole(self, text: str) -> bool:
+        """Whether text would go in as one block: neither cut into pieces nor cut short at max_text_chars."""
+        return len(text) <= self._limits.max_block_text_chars and len(text) <= self._left
 
     def table(self, rows: Sequence[Sequence[str]], *, ref: Mapping[str, object] | None = None) -> bool:
         """A table of rows of cell texts, as table blocks of whole rows while a row fits in one; ref as for block. A

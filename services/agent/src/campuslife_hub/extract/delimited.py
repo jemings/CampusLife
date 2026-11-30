@@ -6,7 +6,8 @@ SNIFF_SAMPLE_CHARS characters, so a blank between words is never one; without on
 holds (, for CSV, tab for TSV). Quoting is the standard double quote whatever the sniffer guesses. Each record is a
 row, numbered from 1 as a spreadsheet opening the file numbers it, a blank line included; sheet.Rows makes its block.
 A field longer than max_block_text_chars ends the reading there, partial with limit_reached, as does a file longer
-than max_text_chars characters can take, which is read to its last whole line.
+than max_text_chars characters can take, which is read to its last whole line (ended by a line feed or a carriage
+return).
 """
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
     if replaced:
         result.warn("replaced_characters")
     if cut:
-        text = text[:text.rfind("\n") + 1]
+        text = text[:max(text.rfind("\n"), text.rfind("\r")) + 1]
     rows = Rows(outline, None)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text[:SNIFF_SAMPLE_CHARS], str(params["fallback_delimiter"])))
     with _fields_up_to(limits.max_block_text_chars):

@@ -5,8 +5,10 @@ A row's block cites one sheet_range from its first cell with a value, or a formu
 cells of that range joined by a tab, an empty cell an empty field (document.cell_text). The range is in A1 notation
 inside the grid, columns A to XFD and rows 1 to 1048576. A row the extractor cannot place there, past the grid, at a
 position it could not read, or in a sheet whose name the contract would refuse, cites document instead and does not
-stop the reading (decision 9: a ref the contract refuses fails the whole body). The formulas of a row's cells go in
-the payload of a table_row, keyed by cell. The first row heads the columns, a table_header without a payload, when all
+stop the reading (decision 9: a ref the contract refuses fails the whole body). So does a row whose text is cut,
+into pieces longer than a block holds or short at max_text_chars: a piece's fields no longer start at the range's
+first column (the orchestrator's decision on the PR3 review). The formulas of a row's cells go in the payload of a
+table_row, keyed by cell, which names its own place; a cut row has them on its first piece alone. The first row heads the columns, a table_header without a payload, when all
 its values are text and the row after it holds a number, a date or a truth value (decision 5, a guess).
 """
 
@@ -108,7 +110,7 @@ class Rows:
         columns = sorted(column for column, cell in cells.items() if cell.text or cell.formula)
         first, last = columns[0], columns[-1]
         text = "\t".join(cell_text(cells[column].text) if column in cells else "" for column in range(first, last + 1))
-        if self._placed and placed and in_grid(first, number) and in_grid(last, number):
+        if self._placed and placed and in_grid(first, number) and in_grid(last, number) and self._outline.whole(text):
             span = a1(first, number) if first == last else f"{a1(first, number)}:{a1(last, number)}"
             ref: dict = {"kind": "sheet_range", "a1": span}
             if self._sheet is not None:
@@ -121,7 +123,7 @@ class Rows:
             a1(column, number): cells[column].formula for column in columns
             if cells[column].formula and in_grid(column, number)
         } if placed else {}
-        return self._outline.block("table_row", text, payload={"formulas": formulas} if formulas else None, ref=ref)
+        return self._outline.block("table_row", text, payload={"formulas": formulas} if formulas else None, ref=ref, payload_on_first_piece=True)
 
 
 def _all_text(cells: Mapping[int, Cell]) -> bool:
