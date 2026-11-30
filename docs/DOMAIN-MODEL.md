@@ -39,7 +39,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Relation | id = `"{from}\|{type}\|{to}"`, from, type, to, locators[]?(Hub) |
 | Tag | id, name, color(`#rrggbb`) |
 | AnnotationLayer | id, target_blob_sha256, page_number, author_device_id, rev, drawing_blob, strokes_blob, page_box, conflict_of? |
-| ConflictRecord | id(= 그 patch의 mutation_id), entity_ref, set?{key: change}(열림), resolved?{at, mutation_id}(해소). 모든 멤버를 Hub가 씀 |
+| ConflictRecord | id(= 그 patch 또는 conflict.resolve의 mutation_id), entity_ref, set?{key: change}(열림, patch 또는 conflict.resolve가 진 키), resolved?{at, mutation_id}(해소). 모든 멤버를 Hub가 씀. `rejected{deleted}`인 conflict.resolve는 기록을 만들지 않음 |
 
 - Item에는 `status` 열이 없습니다. task의 상태는 `fields.progress` 하나입니다(U4).
 - Relation `type`은 `about, supersedes, rendition_of, evidence, tagged, conflicts_with`이며 Hub가 보내는 쪽에서 열린 값입니다. Tag 부여는 `item:<id>` → `tag:<id>`인 `tagged` Relation입니다. `rendition_of`는 사용자가 수동으로 잇는 Relation(교수가 배포한 PDF가 PPTX의 렌디션)이고, Hub가 만든 렌디션은 Relation이 아니라 rendition Artifact입니다(D26).

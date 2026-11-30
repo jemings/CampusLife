@@ -903,7 +903,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이주한 기록의 키 순서는 canonical이 아닐 수 있습니다. SQL 이주(D21 E3)가 JSON 키를 정렬하지 못하기 때문이고, 값은 같으며 다음 쓰기가 canonical로 다시 씁니다.
 - 해소(#18 PR3): 계약은 `mutation/mutation`의 `conflict.resolve`입니다. set 규칙과 대상은 patch와 같고, 계약 시험이 둘이 같은지 봅니다. Kotlin 모델은 `ResolveConflict`이고, Outbox는 해소를 그 ConflictRecord 행에 둡니다.
   - Hub는 `user_data.resolve`가 결정 3의 순서로 판정하고 `conflict_records.resolve`가 기록을 해소합니다. audit `conflict_resolved`의 subject는 해소한 장치이고, details는 `conflict_record_id`·`entity_ref`·`mutation_id`뿐입니다.
-  - `suggestion.accept`가 만드는 Item id는 accept의 mutation_id에서 유도한 UUIDv4입니다(결정 5a, `suggestions.py`).
+  - `suggestion.accept`가 만드는 Item id는 accept의 mutation_id에서 유도한 UUIDv4입니다(결정 5a, `suggestions.py`). 공식은 `sha256("suggestion.accept item " + mutation_id)`의 앞 16바이트에 v4·variant 비트를 찍은 것입니다. 공식을 바꾸면 복원 뒤 재전송한 수락이 다른 id를 만들므로 고정값 시험이 이것을 붙듭니다.
   - 구현자 결정 (2026-11-28):
     - `entity`가 기록의 엔터티와 다르면 `rejected{schema}`입니다. set을 다른 엔터티의 열로 판정하게 되므로 잘못된 Mutation입니다.
     - 거부 순서: 기록이 없거나 tombstone이면 `deleted`, 다음이 entity 불일치 `schema`입니다. set이 있으면 그 뒤는 클라이언트 patch와 같은 순서(`not_canonical`, 살아 있지 않은 대상의 `deleted`, CAS의 `schema`)입니다.
