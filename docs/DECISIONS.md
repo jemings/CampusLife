@@ -1171,6 +1171,46 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 ---
 
+## D29. 문서 추출기: PDF·PPTX·DOCX·XLSX·CSV (#6, 2026-11-28 ~ 2026-11-30)
+
+**문제:** D26의 프레임워크에는 형식별 추출기가 없었습니다(#6). 정해야 할 것이 여럿이었습니다.
+- 어떤 라이브러리로 읽을지. FILE-INGESTION §5에는 AGPL이라 쓸 수 없는 PyMuPDF와 무거운 python-pptx·openpyxl이 후보로 남아 있었습니다.
+- 블록 어휘. body.json examples는 heading·paragraph뿐이었고 payload 정의가 없었습니다. `sheet_range`는 `sheet`가 필수라 CSV를 가리킬 수 없었습니다.
+- 암호화·손상·폭탄 입력이 어떤 outcome으로 끝나는지, 형식별 상한을 어디에 두는지.
+
+각 결정의 근거와 버린 안은 #6 본문의 "결정", "세 추출기 이슈(#6·#7·#13) 공통 결정"과 PR별 결정 절에 있습니다.
+
+**결정** (오케스트레이터 결정, 2026-11-28 ~ 2026-11-30, 사용자가 결정을 위임)
+- **라이브러리(#6 결정 1·2, 공통 결정):**
+  - PDF는 pypdfium2(5.15.2, BSD-3/Apache-2.0)입니다. AES·RC4를 자체로 풀고, #8의 OCR이 같은 엔진으로 쪽을 렌더링하므로 쪽 번호가 갈리지 않습니다. 버린 안: pypdf(AES에 네이티브 `cryptography`가 필요하고 렌더링을 못 함), pdfminer.six(`cryptography` 필수), PyMuPDF(AGPL). 받아들인 단점: 네이티브 코드라 메모리 손상이 날 수 있음(child 격리로 감쌈).
+  - OOXML(DOCX·PPTX·XLSX)은 표준 라이브러리로 읽습니다(`extract/ooxml.py`, `safe_zip`·`safe_xml` 위). 버린 안: python-pptx·openpyxl(Pillow·lxml 등 무거운 의존성, 개발 정체, openpyxl은 수식과 캐시값을 한 번에 주지 못함).
+  - CSV·TSV는 표준 `csv`이고, 구형 .doc·.ppt·.xls는 판별만 하고 추출기를 두지 않습니다(렌디션은 #59).
+  - AGPL(PyMuPDF, pyhwp, pyhwp2)과 GPL(mutagen, pysrt)은 쓰지 않습니다.
+- **관문(공통 결정, boundary):** 신뢰할 수 없는 형식은 관문 하나로만 들어갑니다. ZIP은 `safe_zip`, XML은 `safe_xml`(DOCTYPE과 expat 증폭은 `unsafe_input`, 그 밖의 파싱 오류는 `corrupt`), OLE는 `cfb`(olefile), PDF는 `pdf`(pypdfium2)입니다. 제3자 예외는 관문에서 outcome으로 바뀌고 `MemoryError`만 그대로 나갑니다. 시험(`test_extract_boundary.py`)이 import를 지킵니다.
+- **블록 어휘(D20: examples가 규범 목록, #6 PR1):** `heading`(payload `{level}`), `paragraph`, `page`, `table`, `table_row`(payload `formulas{a1: 식}`), `table_header`, `notes`. warning에 `objects_skipped`를 더했습니다(`no_text_layer`는 #5부터 있음). `sheet_range.sheet`는 선택 멤버이고, 없으면 시트가 하나뿐인 구분자 파일입니다.
+- **위치를 확신할 수 없으면 `document`(#6 결정 9, D13):** child 출력이 Locator 계약을 어기면 본문 전체가 Failed이므로, 틀린 시트 이름, 그리드 밖 행, 조각나거나 잘린 행은 `document` ref로 냅니다.
+- **추출기별 상한(공통 결정, #6 PR2):** descriptor마다 상한 표가 있고 그 해시가 그 reader의 pipeline 버전에 들어갑니다(D26 "추출기별 상한"). 각 추출기의 기본값과 로컬 합성 측정은 그 모듈의 `LIMITS` docstring에 있습니다. 실제 강의 파일로 하는 확인은 #60([사내])입니다.
+- **PPTX·DOCX·XLSX·CSV(#6 PR3):** 슬라이드는 `sldIdLst` 순서로 1부터 세고 숨김 슬라이드도 셉니다. 제목은 level 1 heading, 노트는 `notes`입니다. XLSX는 행마다 `table_row`이고, text는 캐시값을 탭으로 잇고 날짜 서식은 ISO로 바꾸며 display 서식은 재현하지 않습니다. CSV 구분자는 `,;\t|` 가운데 Sniffer가 고르고, 신고 MIME `application/vnd.ms-excel` + `.csv`는 형식 불일치로 보지 않습니다. 수식 개체(OMML)와 표·그림 이미지는 내지 않고 `objects_skipped`를 답니다. 매크로와 External 관계는 읽지도 가져오지도 않습니다.
+- **PDF(#6 결정 4, PR4):**
+  - 쪽마다 `page` 블록 하나이고, 블록은 그 쪽의 `pdf_page`를 가리킵니다. 쪽 번호는 PDFium이 세는 쪽 트리 순서로 1부터이고 인쇄된 쪽 레이블은 보지 않습니다. 쪽을 열고 번호를 매기는 규칙은 `extract/pdf.py`의 `open_pdf`·`Pdf.pages` 한 곳에 있고 #8이 그대로 씁니다.
+  - 텍스트 층이 없는 쪽(쪽에도 form XObject 안에도 텍스트 객체가 없음)은 text 없는 블록과 `no_text_layer`입니다. 텍스트 층은 있는데 PDFium이 세는 글자가 없는 쪽은 text `""` 블록입니다. 쪽과 블록이 1:1로 대응합니다(PR1 리뷰). 표·이미지는 v1에서 추출하지 않습니다.
+  - 열기 비밀번호가 빈 암호화 PDF와 권한 플래그만 있는 PDF는 열어서 읽습니다(모든 뷰어가 엶). 열기 비밀번호가 있으면 `password_required`, PDFium이 지원하지 않는 보안 처리기는 `unsupported`, 그 밖에 열리지 않는 파일(잘린 파일, PDFium의 쪽 수 한도를 넘는 쪽 트리 폭탄)은 `corrupt`입니다.
+  - 쪽 하나라도 불러올 수 없으면 파일 전체가 `corrupt`입니다(PR4 구현자 판단). 그 쪽을 text 없는 블록으로 두면 "텍스트 층이 없음"이라는 틀린 말이 되고, 그 경우를 말할 warning 어휘가 없기 때문입니다. 버린 안: 그 쪽을 빼거나 거기서 partial로 멈추기(쪽 대응이 깨지거나 이유를 말할 warning이 없음).
+  - ToUnicode가 Unicode가 아닌 값(외톨이 surrogate)을 내면 U+FFFD로 바꾸고 `replaced_characters`를 답니다. 그대로 두면 Hub가 본문 전체를 거절합니다.
+  - 쪽 수 상한은 따로 두지 않습니다. 쪽마다 블록이 적어도 하나이므로 `max_blocks`(20,000)가 먼저 묶습니다. 근거(로컬 합성, 5회 중앙값): 쪽당 약 0.4 ms라 20,000쪽이 약 8 s로 `timeout_s` 안이고, 500쪽 합성 PDF는 0.23 s·상주 34 MiB·주소 공간 46 MiB, 쪽 트리 폭탄(100만 쪽)은 `max_blocks`에서 0.28 s에 partial로 멈춥니다. POSIX의 RLIMIT_AS 아래에서도 뜹니다(500쪽을 읽는 가장 작은 RLIMIT_AS 47 MiB, 시험은 512 MiB로 ubuntu CI에서 돎).
+  - form 환경을 띄우지 않으므로 JavaScript가 돌지 않고 XFA를 읽지 않으며, PDFium은 파일 밖에서 아무것도 가져오지 않습니다(#6 결정 8).
+  - PDFium은 할당이 `mem_bytes`를 넘어 실패하면 `MemoryError`를 내지 않고 child를 중단합니다(abort). Hub가 도는 Windows에서는 Job Object가 초과를 알리므로 job이 `unsafe_input`으로 끝납니다. POSIX에서는 RLIMIT_AS 아래에서 child가 시그널로 죽고, Hub는 이것을 진짜 crash와 가를 수 없습니다. 그래서 한 번 더 시도한 뒤 outcome 없이 Failed가 됩니다. 받아들인 단점입니다(PR4 리뷰, 오케스트레이터 결정). 버린 안: `running.py`가 RLIMIT_AS 아래의 시그널 사망을 `unsafe_input`으로 판정하기(crash와 가를 수 없고 #5 프레임워크를 바꿈).
+- **child의 금지 모듈(PR4 리뷰, 오케스트레이터 결정):** child의 `main`은 reader를 싣기 전에 `sqlite3`·`_sqlite3`, `socket`·`_socket`, `ssl`·`_ssl`, `http.client`, `urllib.request`, `campuslife_contracts`를 `sys.modules`에서 막습니다(값 `None`, import하면 ImportError). C 확장까지 막는 것은 고수준 모듈을 건너뛴 직접 import도 같은 뜻으로 막기 위해서입니다(PR4 재리뷰). 그 전에 이미 실린 것이 있으면 child는 결과 없이 죽습니다. 막을 수는 있어도 내릴 수는 없기 때문입니다. 이 모듈들을 거쳐 import하는 표준 모듈(`importlib.metadata`, `email.utils`, `xml.sax.saxutils`, `asyncio`, `logging.handlers`)도 child에서 쓸 수 없습니다. 새 reader 라이브러리를 들일 때는 이것을 확인합니다. Windows의 `os`에는 `uname`이 없어서, pypdfium2가 부르는 `platform.system()`이 노드 이름을 얻으려고 `socket`을 import했습니다. 막아 두면 `platform`은 기본값으로 물러납니다. 결정 8을 시험의 단언이 아니라 구조로 지킵니다. 버린 안: import만 하고 쓰지 않는 socket을 허용하는 것(결정 8을 약하게 함), `platform`의 private uname 캐시를 미리 채우는 것(private API).
+- **새 reader의 자동 계획(D26):** PR3의 reader 넷과 PR4의 `pdf`는 새로 생긴 `(job type, 형식)`이므로, 그것이 든 Hub의 첫 시작에서 이미 판별된 파일(PR4: 모든 PDF)이 계획됩니다. 같은 업데이트가 identify 규칙도 바꾸면(PR2의 `sniff.VERSION` 2) 기존 파일은 재처리해야 읽힙니다.
+
+**결과:**
+- 계약은 `schemas/artifact/body.json`(블록 어휘, payload), `extraction.json`(warning), `locator/locator.json`(`sheet_range.sheet` 선택)과 `HARNESS.md`에 있습니다(#6 PR1).
+- 코드는 `services/agent/src/campuslife_hub/extract/`의 `document`(Outline), `safe_xml`, `cfb`, `ooxml`, `sheet`, `delimited`, `docx`, `pptx`, `xlsx`, `pdf`와 `extractors.ALL`에 있습니다. 시험용 파일은 시험이 만듭니다(`tests/office_files.py`, `tests/pdf_files.py`, `tests/cfb_writer.py`).
+- 형식별 정책은 FILE-INGESTION §5·§6·§10, 운영 방법은 `services/agent/README.md`의 "파일 처리"가 적습니다.
+- 범위 밖: 렌디션(#59), OCR과 인용(#8), PDF 표·이미지, 구형 Office 추출, display 서식, HWP·HWPX(#7), ZIP 멤버·미디어(#13), 실제 자료 확인(#60).
+
+---
+
 ## 미결 결정
 
 모든 수치 기준은 제안값이며, 측정은 합성·공개 데이터로 로컬에서 합니다.

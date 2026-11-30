@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from extract_harness import TEST_LIMITS, hub_with
 from test_capture_commit import blob_store, device
+from test_extract_boundary import NOT_IN_THE_CHILD
 
 import cfb_writer
 import malicious_files as make
@@ -249,8 +250,11 @@ async def test_the_child_runs_in_its_work_directory_with_only_the_env_it_is_give
         "campuslife_hub.extract.extractors", "campuslife_hub.extract.text", "campuslife_hub.extract.document",
         "campuslife_hub.extract.cfb", "campuslife_hub.extract.delimited", "campuslife_hub.extract.sheet", "campuslife_hub.extract.docx",
         "campuslife_hub.extract.pptx", "campuslife_hub.extract.xlsx", "campuslife_hub.extract.ooxml", "campuslife_hub.extract.safe_xml",
+        "campuslife_hub.extract.pdf",
     }
-    assert not {"sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts"} & set(loaded)
+    blocked = body["blocks"][3]["text"].split("\n")[1:]
+    assert NOT_IN_THE_CHILD & set(loaded) == set()
+    assert NOT_IN_THE_CHILD <= set(blocked)
     assert same_path(where[0], tmp_path / "work" / job.id)
     allowed = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP"} if WINDOWS else {"TMPDIR"}
     assert set(where[1:]) - {"__PYVENV_LAUNCHER__", "PYTHONHASHSEED", "LC_CTYPE"} <= allowed

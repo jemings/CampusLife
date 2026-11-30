@@ -1,34 +1,38 @@
 """The child's boundary (S3) and the gates (S8 and the extractor issues' common decision), read from the source."""
 
 import ast
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 import campuslife_hub
-from campuslife_hub.extract import extractors, fakes
+from campuslife_hub.extract import child, extractors, fakes
+from campuslife_hub.extract.limits import Limits
 
 PACKAGE = Path(campuslife_hub.__file__).parent
 CHILD_ROOTS = ("campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}), fakes.ENTRY)
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "hashlib", "importlib", "io", "json",
     "os", "re", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "olefile",
+    "olefile", "pypdfium2",
 })
-"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile is the one
-library outside the standard one."""
+"""What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile and pypdfium2
+are the libraries outside the standard one."""
 GATES = {
     "zipfile": "extract/safe_zip.py",
     "xml": "extract/safe_xml.py",
     "olefile": "extract/cfb.py",
+    "pypdfium2": "extract/pdf.py",
     "subprocess": "extract/office.py",
 }
 """A module only its gate imports in the extractor package. subprocess is the converter's (#59): in the child, only
 extract/office.py starts a program, soffice; extract/office.py is #59's to add. The Hub side outside the package uses
 xml and subprocess for its own ends (autostart, the CLI)."""
-GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile"})
-"""Archives and compound files are untrusted input wherever they are opened."""
+GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2"})
+"""Archives, compound files and PDFs are untrusted input wherever they are opened."""
 
 
 def module_path(name: str) -> Path:
@@ -137,3 +141,43 @@ def test_no_module_reaches_a_gated_module_by_name(module):
     ]
 
     assert hits == []
+
+
+CHILD_WITHOUT_UNAME = (
+    "import os, runpy\n"
+    "if hasattr(os, 'uname'):\n"
+    "    del os.uname\n"
+    "runpy.run_module('campuslife_hub.extract.child', run_name='__main__', alter_sys=True)\n"
+)
+"""The child as -m starts it, its os without uname whatever the system, as on Windows: there platform.uname(), which
+pypdfium2's loader calls through platform.system(), imports socket for the node name."""
+NOT_IN_THE_CHILD = frozenset(child.BLOCKED)
+"""No database, network or contract validator in the child: none loaded, and each blocked, so an import of it fails."""
+
+
+def test_a_library_that_reaches_for_socket_loads_no_network_module_in_the_child(tmp_path):
+    """The fake modules reader imports every extractor module, pdf and so pypdfium2 among them."""
+    (tmp_path / "input").write_bytes(b"synthetic")
+    request = {"op": "extract", "path": str(tmp_path / "input"), "limits": Limits().to_json(), "entry": f"{fakes.ENTRY}:modules", "params": {}}
+
+    ran = subprocess.run([sys.executable, "-I", "-c", CHILD_WITHOUT_UNAME], input=json.dumps(request), capture_output=True, text=True, timeout=60)
+
+    assert ran.returncode == 0, ran.stderr
+    loaded = set(json.loads(ran.stdout)["blocks"][0]["text"].split("\n"))
+    assert {"pypdfium2", "platform"} <= loaded
+    assert NOT_IN_THE_CHILD & loaded == set()
+
+
+@pytest.mark.parametrize("module", ["socket", "_socket", "_ssl", "_sqlite3"])
+def test_a_child_that_loaded_a_blocked_module_before_main_refuses_to_run(tmp_path, module):
+    """Blocking cannot unload a module: the child's own imports run before main, so one of them loading a blocked
+    module (olefile, imported through sniff, is one such import) must stop the child rather than be hidden."""
+    (tmp_path / "input").write_bytes(b"synthetic")
+    request = {"op": "extract", "path": str(tmp_path / "input"), "limits": Limits().to_json(), "entry": f"{fakes.ENTRY}:modules", "params": {}}
+    program = f"import {module}, runpy\nrunpy.run_module('campuslife_hub.extract.child', run_name='__main__', alter_sys=True)\n"
+
+    ran = subprocess.run([sys.executable, "-I", "-c", program], input=json.dumps(request), capture_output=True, text=True, timeout=60)
+
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert "before it could block them" in ran.stderr
+    assert module in ran.stderr.rpartition("the child loaded ")[2].partition(" before")[0].split(", ")

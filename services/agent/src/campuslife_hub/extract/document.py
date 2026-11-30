@@ -24,6 +24,8 @@ from .limits import Limits
 LIMIT_REACHED = "limit_reached"
 OBJECTS_SKIPPED = "objects_skipped"
 """Images, drawings or embedded objects left out without a block."""
+REPLACED_CHARACTERS = "replaced_characters"
+"""What was not text was replaced with U+FFFD."""
 LINE_BREAK = re.compile(r"\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 """A tab or anything str.splitlines breaks a line at."""
 

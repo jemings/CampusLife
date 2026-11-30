@@ -15,7 +15,7 @@ import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from .document import LIMIT_REACHED, Outline
+from .document import LIMIT_REACHED, REPLACED_CHARACTERS, Outline
 from .extracted import Extracted
 from .limits import Limits
 
@@ -104,7 +104,7 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
     outline = Outline(limits)
     result: Extracted = outline.result
     if replaced:
-        result.warn("replaced_characters")
+        result.warn(REPLACED_CHARACTERS)
     if len(data) > budget:
         result.warn(LIMIT_REACHED)
         result.partial = True
