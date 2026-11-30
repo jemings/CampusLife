@@ -28,13 +28,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
 from . import safe_xml
-from .document import OBJECTS_SKIPPED, Outline, cell_text
+from .document import OBJECTS_SKIPPED, Outline
 from .extracted import Extracted
+from .flow import Flow
 from .limits import Limits
 from .protocol import Refused, Status
 from .safe_xml import End, Event, Start
@@ -69,9 +69,6 @@ NAMESPACES = {
 }
 NUMBER = re.compile(r"[0-9]{1,9}")
 """A number written in ASCII digits: str.isdigit also takes digits int() refuses."""
-MAX_COLUMNS = 256
-"""The most columns a table's rows are written with: a cell addressed or spanning past it adds none. A bound on what
-a forged address makes every row hold, not Hangul's own limit."""
 RUN_CHARACTERS = {"hp:tab": "\t", "hp:lineBreak": "\n", "hp:fwSpace": " ", "hp:nbSpace": " ", "hp:hyphen": "-"}
 """What an element in a run's text writes; text elsewhere in a paragraph (a drawing's alternative text, the blanks of
 indented markup) is not its text."""
@@ -192,221 +189,42 @@ def _outline_levels(events: Iterator[Event]) -> dict[str, int]:
     return levels
 
 
-@dataclass
-class _Text:
-    """Text as it comes, kept up to max_chars and a piece past it: reading stops at max_text_chars anyway."""
-
-    max_chars: int
-    pieces: list[str] = field(default_factory=list)
-    length: int = 0
-
-    def add(self, text: str) -> None:
-        if self.length <= self.max_chars:
-            self.pieces.append(text)
-            self.length += len(text)
-
-    @property
-    def text(self) -> str:
-        return "".join(self.pieces)
-
-
-@dataclass
-class _Paragraph(_Text):
-    shape: str | None = None
-    after: list[_Table | _Box | _Note | _Equation] = field(default_factory=list)
-    """What comes right after it: for a body paragraph its tables, text boxes, notes and equations; for one inside a
-    cell, note or box its tables and text boxes, flattened into that."""
-
-
-@dataclass
-class _Equation(_Text):
-    pass
-
-
-@dataclass
-class _Holder:
-    """A cell, a note or a text box: the texts of its paragraphs."""
-
-    pieces: list[str] = field(default_factory=list)
-
-
-@dataclass
-class _Cell(_Holder):
-    column: int | None = None
-    span: int = 1
-
-
-@dataclass
-class _Note(_Holder):
-    pass
-
-
-@dataclass
-class _Box(_Holder):
-    pass
-
-
-@dataclass
-class _Table:
-    """A table as its rows end. Each row is kept as its line, its cells' texts joined by a tab as far as its own cells
-    reach, so a row without cells costs nothing however wide the table; once the lines kept pass max_chars, no more
-    are kept, as reading cuts the table's text before them."""
-
-    max_chars: int
-    lines: list[str] = field(default_factory=list)
-    reaches: list[int] = field(default_factory=list)
-    """How many columns each kept line's cells reach."""
-    length: int = 0
-    """Of the lines kept and a line feed after each."""
-    width: int = 0
-    row: dict[int, str] = field(default_factory=dict)
-    """The open row's cell texts by column."""
-    reach: int = 0
-    open_row: bool = False
-
-    def next_row(self) -> None:
-        self.end_row()
-        self.open_row = True
-
-    def place(self, cell: _Cell) -> None:
-        """Places cell in the open row at its address, or after the cell before it when that is further right; past
-        MAX_COLUMNS it adds nothing."""
-        self.open_row = True
-        column = max(max(self.row) + 1 if self.row else 0, cell.column or 0)
-        if column < MAX_COLUMNS:
-            self.row[column] = cell_text("\n".join(cell.pieces))
-            self.reach = max(self.reach, min(column + cell.span, MAX_COLUMNS))
-
-    def end_row(self) -> None:
-        if self.open_row and self.length <= self.max_chars:
-            line = "\t".join(self.row.get(column, "") for column in range(self.reach))
-            self.lines.append(line)
-            self.reaches.append(self.reach)
-            self.length += len(line) + 1
-            self.width = max(self.width, self.reach)
-        self.row, self.reach, self.open_row = {}, 0, False
-
-    def grid(self) -> list[list[str]]:
-        """The rows kept, each as wide as the table, up to the first whose text takes the table's past max_chars."""
-        rows: list[list[str]] = []
-        length = -1
-        for line, reach in zip(self.lines, self.reaches, strict=True):
-            cells = (line.split("\t") if reach else []) + [""] * (self.width - reach)
-            rows.append(cells)
-            length += 1 + sum(map(len, cells)) + max(len(cells) - 1, 0)
-            if length > self.max_chars:
-                break
-        return rows
-
-    def flattened(self) -> str:
-        return " ".join(text for line in self.lines for text in line.split("\t") if text)
-
-
-type _Open = _Paragraph | _Table | _Cell | _Note | _Box | _Equation
-
-
 def _number(value: str | None) -> int | None:
     return int(value) if value is not None and NUMBER.fullmatch(value) else None
 
 
-class _Body:
-    """The open paragraphs and what they hold as a section's events come, innermost last."""
-
-    def __init__(self, outline: Outline, levels: Mapping[str, int], max_chars: int):
-        self._outline = outline
-        self._levels = levels
-        self._max_chars = max_chars
-        self._open: list[_Open] = []
-        self.reading = True
-
-    def _innermost(self, kind: type) -> object | None:
-        return self._open[-1] if self._open and isinstance(self._open[-1], kind) else None
-
-    def _nearest_paragraph(self) -> _Paragraph | None:
-        return next((each for each in reversed(self._open) if isinstance(each, _Paragraph)), None)
-
-    def _opened(self, item: _Open, anchor: _Paragraph | None = None) -> bool:
-        if anchor is not None:
-            anchor.after.append(item)
-        self._open.append(item)
-        return True
-
-    def start(self, name: str, attributes: Mapping[str, str], parent: str | None) -> bool:
-        """Whether name opened something, which its end closes."""
-        body = self._open[0] if self._open and isinstance(self._open[0], _Paragraph) else None
-        paragraph = self._innermost(_Paragraph)
-        if name == "hp:p":
-            return self._opened(_Paragraph(self._max_chars, shape=attributes.get("paraPrIDRef")))
-        if name == "hp:tbl":
-            return self._opened(_Table(self._max_chars), self._nearest_paragraph())
-        if name in BOXES:
-            return self._opened(_Box(), self._nearest_paragraph())
-        if name in NOTES:
-            return self._opened(_Note(), body)
-        if name == "hp:equation":
-            return self._opened(_Equation(self._max_chars), body)
-        if name == "hp:tr" and (table := self._innermost(_Table)):
-            table.next_row()
-        elif name == "hp:tc" and self._innermost(_Table):
-            return self._opened(_Cell())
-        elif name == "hp:cellAddr" and parent == "hp:tc" and (cell := self._innermost(_Cell)):
-            cell.column = _number(attributes.get("colAddr"))
-        elif name == "hp:cellSpan" and parent == "hp:tc" and (cell := self._innermost(_Cell)):
-            cell.span = max(1, min(_number(attributes.get("colSpan")) or 1, MAX_COLUMNS))
-        elif name in RUN_CHARACTERS and paragraph:
-            paragraph.add(RUN_CHARACTERS[name])
+def _start(flow: Flow, name: str, attributes: Mapping[str, str], parent: str | None) -> bool:
+    """Whether name opened something in flow, which its end closes."""
+    if name == "hp:p":
+        flow.paragraph(attributes.get("paraPrIDRef"))
+    elif name == "hp:tbl":
+        flow.table()
+    elif name in BOXES:
+        flow.box()
+    elif name in NOTES:
+        flow.note()
+    elif name == "hp:equation":
+        flow.equation()
+    elif name == "hp:tc":
+        return flow.cell()
+    else:
+        if name == "hp:tr":
+            flow.row()
+        elif name == "hp:cellAddr" and parent == "hp:tc":
+            flow.address(column=_number(attributes.get("colAddr")))
+        elif name == "hp:cellSpan" and parent == "hp:tc":
+            flow.address(span=_number(attributes.get("colSpan")) or 1)
+        elif name in RUN_CHARACTERS:
+            flow.text(RUN_CHARACTERS[name])
         return False
-
-    def text(self, data: str, element: str) -> None:
-        if element == "hp:t" and (paragraph := self._innermost(_Paragraph)):
-            paragraph.add(data)
-        elif element == "hp:script" and (equation := self._innermost(_Equation)):
-            equation.add(data)
-
-    def close(self) -> None:
-        """Closes what the start of the element now ending opened."""
-        closed = self._open.pop()
-        if isinstance(closed, _Paragraph):
-            self._paragraph_ends(closed)
-        elif isinstance(closed, _Cell) and (table := self._innermost(_Table)):
-            table.place(closed)
-        elif isinstance(closed, _Table):
-            closed.end_row()
-
-    def _paragraph_ends(self, paragraph: _Paragraph) -> None:
-        if self._open:
-            if isinstance(holder := self._open[-1], _Holder):
-                texts = [paragraph.text, *(_flattened(item) for item in paragraph.after if isinstance(item, (_Table, _Box)))]
-                holder.pieces.extend(text for text in texts if text.strip())
-            return
-        level = self._levels.get(paragraph.shape or "")
-        if level is not None:
-            self.reading = self._outline.heading(level, paragraph.text)
-        elif paragraph.text.strip():
-            self.reading = self._outline.block("paragraph", paragraph.text)
-        for item in paragraph.after:
-            if not self.reading:
-                return
-            self.reading = self._after(item)
-
-    def _after(self, item: _Table | _Box | _Note | _Equation) -> bool:
-        if isinstance(item, _Table):
-            return self._outline.table(item.grid())
-        if isinstance(item, _Box):
-            return all(self._outline.block("paragraph", text) for text in item.pieces)
-        text = "\n".join(item.pieces) if isinstance(item, _Note) else item.text
-        return self._outline.block("footnote" if isinstance(item, _Note) else "equation", text) if text.strip() else True
-
-
-def _flattened(item: _Table | _Box) -> str:
-    return item.flattened() if isinstance(item, _Table) else "\n".join(item.pieces)
+    return True
 
 
 def _section(events: Iterator[Event], outline: Outline, levels: Mapping[str, int], max_chars: int) -> bool:
     """Reads the events of a section after its root element's start; False once reading stopped."""
-    body = _Body(outline, levels, max_chars)
+    flow = Flow(outline, levels, max_chars)
     current: list[tuple[str, bool]] = [(SECTION, False)]
-    """Each open element's name and whether its start opened something in body."""
+    """Each open element's name and whether its start opened something in flow."""
     left_out = 0
     for event in events:
         if isinstance(event, Start):
@@ -416,17 +234,20 @@ def _section(events: Iterator[Event], outline: Outline, levels: Mapping[str, int
             elif event.name in OBJECTS:
                 outline.result.warn(OBJECTS_SKIPPED)
             else:
-                opened = body.start(event.name, event.attributes, current[-1][0])
+                opened = _start(flow, event.name, event.attributes, current[-1][0])
             current.append((event.name, opened))
         elif isinstance(event, End):
             _, opened = current.pop()
             if left_out:
                 left_out -= 1
             elif opened:
-                body.close()
+                flow.close()
         elif not left_out:
-            body.text(event.data, current[-1][0])
-        if not body.reading:
+            if current[-1][0] == "hp:t":
+                flow.text(event.data)
+            elif current[-1][0] == "hp:script":
+                flow.script(event.data)
+        if not flow.reading:
             return False
     return True
 
