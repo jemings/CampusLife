@@ -20,8 +20,8 @@ from hwp_files import (
 )
 from test_capture_commit import blob_store, device
 
-from campuslife_hub.extract import formats
-from campuslife_hub.extract.extractors import TEXT
+from campuslife_hub.extract import formats, sniff
+from campuslife_hub.extract.extractors import ALL, HWP
 from campuslife_hub.jobs import JobState, OutcomeCode
 
 __all__ = ["blob_store", "device"]
@@ -104,12 +104,19 @@ async def test_the_reason_a_protected_file_fails_tells_a_password_from_a_distrib
     assert "distribution" in errors[0] and "password" in errors[1]
 
 
-async def test_a_hub_that_gains_the_hwp_reader_reads_the_hwp_files_it_already_holds(db, device, blob_store, tmp_path):
-    before = hub_with(db, blob_store, device, tmp_path, base=(TEXT,))
-    await before.runner.catch_up()
-    await before.capture(("실습.hwp", hwp(tmp_path / "a.hwp", [LECTURE]).read_bytes()))
-    await before.settle()
-    assert await before.jobs("extract.hwp") == []
+IDENTIFY_BEFORE_THE_HWP_READER = "2"
+"""The identify version of the Hubs before this reader, which identified the HWP files they hold: pinned here, so a
+change of sniff.VERSION that would leave those files unread on an upgrade fails this test."""
+
+
+async def test_a_hub_that_gains_the_hwp_reader_reads_the_hwp_files_it_already_holds(db, device, blob_store, tmp_path, monkeypatch):
+    with monkeypatch.context() as earlier:
+        earlier.setattr(sniff, "VERSION", IDENTIFY_BEFORE_THE_HWP_READER)
+        before = hub_with(db, blob_store, device, tmp_path, base=tuple(reader for reader in ALL if reader is not HWP))
+        await before.runner.catch_up()
+        await before.capture(("실습.hwp", hwp(tmp_path / "a.hwp", [LECTURE]).read_bytes()))
+        await before.settle()
+        assert await before.jobs("extract.hwp") == []
 
     after = hub_with(db, blob_store, device, tmp_path)
 
