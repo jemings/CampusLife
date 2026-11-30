@@ -3,7 +3,10 @@
 The only module of the extractor package that starts a program (tests/test_extract_boundary.py holds that gate).
 The child already runs under the job's limits, and soffice inherits them: on POSIX it is in the child's session, which
 a timeout kills whole, and under its RLIMIT_AS; on Windows it starts inside the child's Job Object. So render keeps
-no clock of its own, and a conversion that runs too long fails as the child would, unsafe_input.
+no clock of its own, and a conversion that runs too long fails as the child would, unsafe_input. One that needs more
+memory than the limit fails so on Windows, where the Job Object sees it; on POSIX soffice dies of RLIMIT_AS with a
+non-zero exit, which the child cannot tell from a crash (an accepted difference, as PDFium's in #90; the Hub that is
+deployed runs on Windows).
 
 render lays out the job's work directory, the parent of out, as soffice needs it:
 - profile/: a LibreOffice profile of the job's own (-env:UserInstallation), so no lock of another run and no desktop
@@ -15,13 +18,15 @@ render lays out the job's work directory, the parent of out, as soffice needs it
 - soffice.err: what soffice prints on stderr. Its stdout, a line per file naming both paths, is dropped: neither
   reaches the child's own stdout, which carries its result.
 
-What soffice did maps to one result (decision 6): a tool that cannot be started blocks the job, needs_conversion; a
+What soffice did maps to one result (decision 6): a tool that cannot be started (CANNOT_START) blocks the job,
+needs_conversion, until the user fixes the setting and retries it; a
 non-zero exit is a crash, tried once more; an exit 0 that leaves no whole PDF (its head %PDF-, %%EOF in its last
 KiB) fails it, unsupported, with the tail of soffice.err. unsupported takes in damaged and encrypted files alike.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -59,6 +64,10 @@ SETTINGS = (
 mean never), never recalculate an OOXML workbook on load. No command-line flag does any of these. soffice can still
 reach the network; PRIVACY-SECURITY names that risk."""
 WINDOWS_ENV = ("SYSTEMROOT", "WINDIR")
+CANNOT_START = frozenset({errno.ENOENT, errno.EACCES, errno.ENOEXEC})
+"""Why starting the tool fails when it is missing, not executable, or not a program."""
+ERROR_BAD_EXE_FORMAT = 193
+"""Windows: the tool is not a program."""
 
 
 @dataclass(frozen=True)
@@ -164,6 +173,10 @@ def command(tool: tuple[str, ...], conversion: Conversion, work: Workspace) -> l
     ]
 
 
+def cannot_start(error: OSError) -> bool:
+    return error.errno in CANNOT_START or getattr(error, "winerror", None) == ERROR_BAD_EXE_FORMAT
+
+
 def is_whole_pdf(path: Path) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
@@ -189,14 +202,16 @@ def render(path: Path, params: Mapping[str, object], limits: Limits, out: Path, 
     work.settings.parent.mkdir(parents=True)
     work.settings.write_text(settings_xcu(), encoding="utf-8")
     work.outdir.mkdir()
-    try:
-        with work.stderr.open("wb") as stderr:
+    with work.stderr.open("wb") as stderr:
+        try:
             ran = subprocess.run(
                 command(tool, conversion, work), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
                 cwd=work.root, env=tool_env(work.root),
             )
-    except (FileNotFoundError, PermissionError) as error:
-        raise Refused(Status.NEEDS_CONVERSION, f"the converter's tool {tool[0]!r} cannot be started: {error}") from error
+        except OSError as error:
+            if not cannot_start(error):
+                raise
+            raise Refused(Status.NEEDS_CONVERSION, f"the converter's tool {tool[0]!r} cannot be started: {error}") from error
     if ran.returncode != 0:
         raise SofficeFailed(f"soffice exited {ran.returncode}: {stderr_tail(work.stderr)}")
     if not is_whole_pdf(work.pdf(conversion)):

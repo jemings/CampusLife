@@ -54,9 +54,8 @@ class Extractor:
         object.__setattr__(self, "accepts", MappingProxyType({media: MappingProxyType(dict(params)) for media, params in self.accepts.items()}))
         if self.tool and self.kind != "render":
             raise ValueError(f"only a converter runs a tool, not {self.job_type}")
-        if not all(isinstance(part, str) and part for part in self.tool):
-            raise ValueError(f"a tool is an argv prefix of strings, not {self.tool!r}")
-        object.__setattr__(self, "tool", tuple(self.tool))
+        if not (isinstance(self.tool, tuple) and all(isinstance(part, str) and part for part in self.tool)):
+            raise ValueError(f"a tool is an argv prefix, a tuple of strings, not {self.tool!r}")
         if self.limits is None:
             object.__setattr__(self, "limits", RENDITION_LIMITS if self.kind == "render" else DEFAULT_LIMITS)
 
