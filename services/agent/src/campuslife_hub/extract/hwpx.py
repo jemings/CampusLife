@@ -5,16 +5,18 @@ The file is opened through safe_zip and every part parsed through safe_xml, so w
 they say: a document type declaration in any part is unsafe_input before anything in it is expanded. A manifest
 (META-INF/manifest.xml) that says a part is encrypted ends it as password_required; nothing else is read in its place.
 The package part (Contents/content.hpf) lists the parts and, in its spine, their reading order: the parts the spine
-names are read in that order, the head part (hh:head) for its paragraph shapes and each section part (hs:sec) for its
-body. A package without a spine, a spine naming a part the package lacks, or one naming no section is corrupt.
+names are read in that order, the head part (hh:head), which Hangul lists first, for the paragraph shapes of the
+sections after it, and each section part (hs:sec) for its body; a part of another root is passed over. A package
+without a spine, a spine naming an item the package does not list or a part it does not hold, or one naming no
+section is corrupt. Once reading stops at a limit, no later part is opened.
 
 A paragraph is a heading when its paragraph shape has an outline level (hh:heading of type OUTLINE, level 0 the
 outermost) and only then: no font size, numbering or "1." is taken for one (D13), so a document without outline
 shapes has no headings. A paragraph's text is the hp:t of its runs, a tab or line break where they hold one. Its
 footnotes and endnotes (one footnote block each, their paragraphs joined by a line feed), its equations (an equation
 block of the Hancom equation script), its tables and its text boxes (a paragraph block per paragraph) come right
-after it, in the order they start in it, wherever inside it they sit (document.Outline makes their doc_path and cuts
-them). Inside a table cell, a footnote or a text box, a paragraph adds its text to that cell, note or box; a table or
+after it, in the order they start in it (document.Outline makes their doc_path and cuts them); a footnote or an
+equation inside one of its tables comes after that table. Inside a table cell, a footnote or a text box, a paragraph adds its text to that cell, note or box; a table or
 text box there is flattened into it. A table's cells are placed by their address, so a merged cell is written at its
 top-left cell and the cells it covers, which HWPX does not write, are empty. Headers, footers, hidden comments and
 field instructions are left out; automatic numbers are not written. Pictures, OLE objects, charts and videos are left
