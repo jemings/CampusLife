@@ -145,10 +145,11 @@ def test_no_module_reaches_a_gated_module_by_name(module):
 
 CHILD_WITHOUT_UNAME = (
     "import os, runpy\n"
-    "del os.uname\n"
+    "if hasattr(os, 'uname'):\n"
+    "    del os.uname\n"
     "runpy.run_module('campuslife_hub.extract.child', run_name='__main__', alter_sys=True)\n"
 )
-"""The child as -m starts it, on a system whose os has no uname, as on Windows: there platform.uname(), which
+"""The child as -m starts it, its os without uname whatever the system, as on Windows: there platform.uname(), which
 pypdfium2's loader calls through platform.system(), imports socket for the node name."""
 NOT_IN_THE_CHILD = {"sqlite3", "socket", "ssl", "http.client", "urllib.request", "campuslife_contracts"}
 """No database, network or contract validator in the child: none loaded, and each blocked, so an import of it fails."""
