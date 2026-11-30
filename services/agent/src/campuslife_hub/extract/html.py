@@ -33,8 +33,8 @@ markup included, 32,000,000 bytes, a little short of a web snapshot's 32 MiB (we
 brackets, peak RSS): short paragraphs stopped at max_blocks in 0.21 s [0.20-0.22], 109 MiB; long Korean paragraphs
 stopped at max_text_chars in 0.17 s [0.17-0.20], 119 MiB; markup alone, read to the byte bound, took 2.97 s
 [2.93-3.08] and 111 MiB for short tags with attributes, 7.39 s [7.30-7.45] and 326 MiB for a tag around every
-character, and 5.26 s [5.24-5.30] and 468 MiB for text of nothing but words and < signs, the worst found. Not measured
-on real pages."""
+character, and 5.26 s [5.24-5.30] and 468 MiB, the most memory found, for text of nothing but words and < signs.
+Not measured on real pages."""
 
 PRESCAN_BYTES = 1024
 """How far into the page a <meta> charset is looked for: the HTML standard's prescan."""
