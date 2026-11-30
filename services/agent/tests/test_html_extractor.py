@@ -1,7 +1,6 @@
 """The html extractor (#63 decision 15): a page's text in reading order, its h1-h6 the doc_path of the blocks under
 them, from synthetic pages the tests write."""
 
-import codecs
 
 import pytest
 from extract_harness import hub_with, valid_body
@@ -79,10 +78,6 @@ def test_a_table_row_is_a_paragraph_of_its_cells_joined_by_a_tab(tmp_path):
     assert [block["text"] for block in result.blocks] == ["요일\t시간", "월\t09:00"]
 
 
-AMBIGUOUS = "책 창 청"
-"""Its CP949 bytes are valid UTF-8 too (å â û): only a page's charset tells the two apart."""
-
-
 def text_of(result):
     return [block["text"] for block in result.blocks]
 
@@ -93,51 +88,22 @@ def test_a_cp949_page_without_a_charset_reads_as_cp949(tmp_path):
     assert (text_of(result), result.warnings) == (["수강 신청 안내"], [])
 
 
+def test_a_cp949_page_whose_meta_says_so_reads_as_cp949(tmp_path):
+    page = '<html><head><meta charset="euc-kr"></head><body><p>수강 신청 안내</p></body></html>'.encode("cp949")
+
+    assert text_of(extracted(tmp_path, page)) == ["수강 신청 안내"]
+
+
 @pytest.mark.parametrize(
     "meta",
-    [
-        '<meta charset="euc-kr">',
-        "<META CHARSET=EUC-KR>",
-        '<meta http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">',
-        "<meta http-equiv=content-type content='text/html; charset = korean'>",
-    ],
+    ['<meta charset="euc-kr">', '<!-- <meta http-equiv="Content-Type" content="text/html; charset=euc-kr"> -->'],
 )
-def test_the_charset_a_meta_names_is_tried_before_utf_8(tmp_path, meta):
-    page = f"<html><head>{meta}</head><body><p>{AMBIGUOUS}</p></body></html>".encode("cp949")
+def test_a_utf_8_page_reads_as_utf_8_whatever_its_meta_says(tmp_path, meta):
+    """A meta left from a site's EUC-KR days, live or commented out, must not turn its UTF-8 into CP949 mojibake:
+    마감 강의 is valid CP949 too."""
+    result = extracted(tmp_path, f"<html><head>{meta}</head><body><p>마감 강의</p></body></html>".encode())
 
-    assert text_of(extracted(tmp_path, page)) == [AMBIGUOUS]
-
-
-def test_without_a_meta_the_same_bytes_read_as_utf_8(tmp_path):
-    assert text_of(extracted(tmp_path, f"<p>{AMBIGUOUS}</p>".encode("cp949"))) == ["\u00e5 \u00e2 \u00fb"]
-
-
-def test_a_meta_past_the_first_1024_bytes_is_not_read(tmp_path):
-    """The HTML standard's prescan reads 1,024 bytes."""
-    padding = "<!--" + " " * 1024 + "-->"
-    page = f'{padding}<meta charset="euc-kr"><p>{AMBIGUOUS}</p>'.encode("cp949")
-
-    assert text_of(extracted(tmp_path, page)) == ["\u00e5 \u00e2 \u00fb"]
-
-
-def test_a_bom_outranks_the_meta(tmp_path):
-    page = codecs.BOM_UTF8 + f'<meta charset="euc-kr"><p>{AMBIGUOUS}</p>'.encode()
-
-    assert text_of(extracted(tmp_path, page)) == [AMBIGUOUS]
-
-
-def test_a_page_its_meta_mislabels_reads_as_what_its_bytes_decode_as(tmp_path):
-    result = extracted(tmp_path, '<meta charset="euc-kr"><p>공지 안내</p>'.encode())
-
-    assert (text_of(result), result.warnings) == (["공지 안내"], [])
-
-
-@pytest.mark.parametrize("label", ["base64", "zlib", "rot13", "utf-16", "shift_jis", "x-unknown"])
-def test_a_meta_naming_no_charset_this_extractor_knows_is_ignored(tmp_path, label):
-    """A Python codec name that is no charset (base64, zlib) must never reach the decoder."""
-    page = f'<meta charset="{label}"><p>수강 신청</p>'.encode()
-
-    assert text_of(extracted(tmp_path, page)) == ["수강 신청"]
+    assert (text_of(result), result.warnings) == (["마감 강의"], [])
 
 
 def test_bytes_no_charset_decodes_are_replaced_with_a_warning(tmp_path):
