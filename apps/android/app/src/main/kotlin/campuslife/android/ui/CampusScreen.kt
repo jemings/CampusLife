@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -138,7 +139,7 @@ private fun Lists(timetable: Campus.Timetable, onEdit: (Editing) -> Unit) {
     OutlinedButton(onClick = { onEdit(Editing.Course(null, CourseDraft())) }) { Text(stringResource(R.string.campus_add_course)) }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TermEditor(
     open: Editing.Term,
@@ -164,7 +165,7 @@ private fun TermEditor(
     Actions(onSave, onDelete, onCancel)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun CourseEditor(
     open: Editing.Course,
