@@ -7,6 +7,7 @@ Every text here is synthetic.
 import random
 from datetime import timedelta
 
+import httpx
 import pytest
 from sim_device import RETRIES, SimDevice, kept_by_hub, outcome_of, sim_hub, value_of
 
@@ -272,8 +273,8 @@ async def test_an_item_a_device_took_out_of_the_trash_after_the_backup_comes_bac
 
 
 async def test_an_edit_sent_longer_ago_than_devices_keep_what_they_sent_does_not_come_back(tmp_path):
-    """D24 decision 5, accepted loss: the device forgot the edit SENT_RETENTION_DAYS after it first sent it, and the restore said
-    so (beyond_resend)."""
+    """D24 decision 5, accepted loss: the device forgot the edit SENT_RETENTION_DAYS after its first answer, and the restore
+    said so (beyond_resend)."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
@@ -375,8 +376,8 @@ async def test_a_device_paired_again_after_a_restore_keeps_its_base_epoch_and_se
         await assert_nothing_lost(hub, phone, late)
 
 
-async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_sending(tmp_path):
-    """D24 decision 5: kept by the device means remembered by the Hub, since 60 days from the first sending end before
+async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_answer(tmp_path):
+    """D24 decision 5: kept by the device means remembered by the Hub, since 60 days from the first answer end before
     the Hub's 90 from applying it. A resend after a restore answered duplicate starts nothing new."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
@@ -384,12 +385,12 @@ async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_sending
         await settle(phone)
         phone.delete("item", notes)
         await settle(phone)
-        first_sent = {kept.mutation["mutation_id"]: kept.sent_at for kept in phone.sent}
+        first_answered = {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent}
         await hub.back_up()
         hub.clock.advance(days=59)
 
         await restored_and_approved(hub, phone)
-        assert {kept.mutation["mutation_id"]: kept.sent_at for kept in phone.sent} == first_sent
+        assert {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent} == first_answered
 
         hub.clock.advance(days=32)
         await mutations.forget_old_results(hub.core.db, hub.clock())
@@ -397,13 +398,13 @@ async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_sending
         assert phone.sent == []
 
 
-async def test_a_mutation_whose_answer_was_lost_is_kept_sixty_days_from_its_first_sending(tmp_path, monkeypatch):
-    """#18 PR7 review: the answer to the first sending is lost and the resend 40 days later gets duplicate, so the device
-    never learns when the Hub applied it. Kept from the first sending, it is forgotten before the Hub forgets the result."""
+async def test_a_mutation_whose_answer_was_lost_is_kept_sixty_days_from_the_answer_it_got(tmp_path, monkeypatch):
+    """#3 PR #114 review: the answer to the first sending is lost and the resend 40 days later gets duplicate. The
+    retention starts at that answer, the first this device got, never before the Hub applied it. Only when every answer
+    is lost for more than 30 days after the Hub applied it may the device keep it past the Hub's 90 days."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
-        first_sending = hub.clock()
 
         async def answer_lost(batch, results):
             return False
@@ -412,19 +413,40 @@ async def test_a_mutation_whose_answer_was_lost_is_kept_sixty_days_from_its_firs
             lost.setattr(phone, "_take", answer_lost)
             assert await phone.push() is False
         hub.clock.advance(days=40)
+        first_answer = hub.clock()
         await settle(phone)
         assert [received.result["result"] for received in hub.received] == ["duplicate"]
-        assert [(kept.mutation["id"], kept.sent_at) for kept in phone.sent] == [(homework, first_sending)]
+        assert [(kept.mutation["id"], kept.answered_at) for kept in phone.sent] == [(homework, first_answer)]
 
-        hub.clock.advance(days=20)
+        hub.clock.advance(days=60)
         phone.forget_sent()
         assert len(phone.sent) == 1
         hub.clock.advance(seconds=1)
         phone.forget_sent()
         assert phone.sent == [] and phone.forgotten == {phone.submitted[0]["mutation_id"]}
+        await assert_nothing_lost(hub, phone)
 
-        hub.clock.advance(days=30)
-        await mutations.forget_old_results(hub.core.db, hub.clock())
+
+async def test_a_sending_that_never_reached_the_hub_does_not_start_the_retention(tmp_path, monkeypatch):
+    """#3 PR #114 review: the Hub sleeps through the first sending and applies the edit 61 days later. Kept from that
+    answer, the edit still goes again to a Hub restored from a backup younger than SENT_RETENTION_DAYS."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+
+        async def unreached(method, path, **request):
+            raise httpx.ConnectError("connection refused")
+
+        with monkeypatch.context() as asleep:
+            asleep.setattr(hub, "send", unreached)
+            with pytest.raises(httpx.ConnectError):
+                await phone.push()
+        hub.clock.advance(days=61)
+        applied = hub.clock()
+        await settle(phone)
+        phone.forget_sent()
+
+        assert [(kept.mutation["id"], kept.answered_at) for kept in phone.sent] == [(homework, applied)]
         await assert_nothing_lost(hub, phone)
 
 
