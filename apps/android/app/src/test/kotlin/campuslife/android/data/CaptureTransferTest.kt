@@ -94,6 +94,21 @@ class CaptureTransferTest {
     }
 
     @Test
+    fun `the write hook runs after each file added and each seal, once what a pass sends is stored`() {
+        val waiting = mutableListOf<Int>()
+        captures = CaptureOutbox(db, BlobFiles(blobDir), clock) { waiting += sync.uploads().size }
+
+        val id = captures.open(Origin(OriginType.CAMERA))
+        assertEquals(emptyList<Int>(), waiting)
+        captures.addFile(id, ABC.byteInputStream(), photo)
+        captures.addFile(id, NIST_448.byteInputStream(), photo)
+        captures.seal(id)
+        captures.seal(id)
+
+        assertEquals(listOf(1, 2, 2), waiting)
+    }
+
+    @Test
     fun `a link names an item`() {
         for (to in listOf(SESSION, "tag:$SESSION", "item:${SESSION.uppercase()}")) {
             assertThrows(to, IllegalArgumentException::class.java) {

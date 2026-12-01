@@ -375,6 +375,57 @@ class UserDataTest {
         }
     }
 
+    @Test
+    fun `find-or-create finds an item shown, a pending create among them, and creates only when none matches`() {
+        val hubs = cached(title = "A")
+        assertEquals(hubs, items.findOrCreate(course("B")) { it.title == "A" })
+
+        val created = items.findOrCreate(course("B")) { it.title == "B" }
+        assertEquals(created, items.findOrCreate(course("B")) { it.title == "B" })
+
+        assertEquals(listOf(created), sent().map { (it as CreateItem).id })
+        assertEquals(setOf(hubs, created), shown().map { it.id }.toSet())
+    }
+
+    @Test
+    fun `find-or-create passes over a deleted item`() {
+        val gone = cached(title = "A", deletedAt = Instant.parse("2026-03-01T00:00:00.000Z"))
+        val deleted = items.create(course("A"))
+        items.delete(ref(deleted))
+
+        val found = items.findOrCreate(course("A")) { it.title == "A" }
+
+        assertTrue(found != gone && found != deleted)
+        assertEquals(listOf(found), shown().map { it.id })
+    }
+
+    @Test
+    fun `items lists what is shown now`() {
+        val hubs = cached(title = "A")
+        items.create(course("B"))
+        items.patch(ref(hubs), mapOf("title" to JsonPrimitive("C")))
+
+        assertEquals(shown(), items.items())
+        assertEquals(setOf("B", "C"), items.items().map { it.title }.toSet())
+    }
+
+    @Test
+    fun `the write hook runs once for each Mutation queued, after it is queued`() {
+        val queued = mutableListOf<Int>()
+        items = UserData(db) { queued += sync.nextBatch().size }
+
+        val id = items.create(course("A"))
+        items.patch(ref(id), mapOf("title" to JsonPrimitive("A")))
+        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        items.findOrCreate(course("C")) { it.title == "B" }
+        items.findOrCreate(course("C")) { it.title == "C" }
+        items.delete(ref(id))
+
+        assertEquals(listOf(1, 2, 3, 4), queued)
+    }
+
+    private fun course(title: String) = ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap()))
+
     private fun ref(id: String) = EntityRef(MutableEntity.ITEM, id)
 
     private fun shown(): List<UserData.ItemView> = runBlocking { items.observeItems().first() }

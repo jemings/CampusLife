@@ -249,6 +249,40 @@ class DeviceLinkTest {
     }
 
     @Test
+    fun `the hook after a pass runs once a pass ends, whatever its outcome`() {
+        assertEquals(SyncOutcome.NotPaired, link.sync(false))
+        link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
+        items.create(course("자료구조"))
+        assertEquals(SyncOutcome.Synced(), link.sync(false))
+        first.token = "fake-token-elsewhere"
+        assertEquals(SyncOutcome.Unauthorized, link.sync(false))
+
+        assertEquals(listOf(listOf("자료구조"), listOf("자료구조")), rig.afterPasses)
+    }
+
+    @Test
+    fun `a write starts the passes again once there is a link, and before pairing asks for none`() {
+        link.wrote()
+        assertEquals(RecordedSchedule(), schedule)
+
+        link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
+        schedule.stopUntilUserActs()
+        link.wrote()
+
+        assertEquals(RecordedSchedule(stops = 1, syncs = 2, periodic = 2), schedule)
+    }
+
+    @Test
+    fun `a write while WorkManager cannot be set up still returns`() {
+        link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
+        schedule.broken = true
+
+        link.wrote()
+
+        assertEquals(RecordedSchedule(syncs = 1, periodic = 1), schedule)
+    }
+
+    @Test
     fun `a refused latest token is unauthorized after one try`() {
         link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
         first.token = "fake-token-elsewhere"

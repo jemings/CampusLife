@@ -36,6 +36,9 @@ class LinkRig(dir: File) : AutoCloseable {
     val store = SyncStore(db, files, clock)
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     val vault = PairingVault(File(dir, "link"), GcmSealer { key })
+
+    /** The titles of the Items shown each time a pass ended, as the hook after a pass saw them. */
+    val afterPasses = mutableListOf<List<String>>()
     private val http = OkHttpClient.Builder()
         .addInterceptor { chain -> (if (chain.request().url.host == SECOND.host) second else first).intercept(chain) }
         .build()
@@ -47,6 +50,7 @@ class LinkRig(dir: File) : AutoCloseable {
         { HubClient(it.url, it.hubId, it.token, http) },
         { SyncEngine(store, it, clock, VERSION) },
         VERSION,
+        passed = { afterPasses += items.items().map { it.title } },
     )
 
     override fun close() = db.close()

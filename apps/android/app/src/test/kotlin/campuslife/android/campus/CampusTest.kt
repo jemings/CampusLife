@@ -1,0 +1,233 @@
+package campuslife.android.campus
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.data.BlobFiles
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.SyncMeta
+import campuslife.android.data.SyncStore
+import campuslife.android.data.UserData
+import campuslife.wire.Change
+import campuslife.wire.ChangesPage
+import campuslife.wire.CourseFields
+import campuslife.wire.CreateItem
+import campuslife.wire.Delete
+import campuslife.wire.EntityName
+import campuslife.wire.Item
+import campuslife.wire.ItemKind
+import campuslife.wire.LectureSessionFields
+import campuslife.wire.LocalDay
+import campuslife.wire.LocalTimeRule
+import campuslife.wire.Mutation
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Patch
+import campuslife.wire.Semester
+import campuslife.wire.TermFields
+import campuslife.wire.wireJson
+import java.io.File
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CampusTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00Z"), ZoneOffset.UTC)
+    private lateinit var db: CampusLifeDatabase
+    private lateinit var sync: SyncStore
+    private lateinit var campus: Campus
+    private var rev = 0L
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
+        sync = SyncStore(db, BlobFiles(folder.newFolder("blobs")), clock)
+        campus = Campus(UserData(db))
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun `a term goes out as a create, an edit and a delete, and shows typed between them`() {
+        val id = campus.addTerm("2026년 1학기", SPRING)
+        assertEquals(listOf(Campus.Term(id, "2026년 1학기", SPRING, pending = true)), timetable().terms)
+        assertEquals(ItemKind.TERM to SPRING.toJson(), (sent().single() as CreateItem).data.let { it.kind to it.fields })
+
+        val later = SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 6, 26), SEOUL))
+        campus.editTerm(id, "2026년 1학기", later)
+        assertEquals(later, timetable().terms.single().fields)
+        assertEquals(setOf("fields.ends_on"), (sent().last() as Patch).set.keys)
+
+        campus.remove(id)
+        assertEquals(emptyList<Campus.Term>(), timetable().terms)
+        assertEquals(id, (sent().last() as Delete).id)
+    }
+
+    @Test
+    fun `a course edit sets what changed, clears what was cleared, and keeps members this build does not know`() {
+        val id = pulled(
+            ItemKind.COURSE,
+            "자료구조",
+            JsonObject(mapOf("room" to JsonPrimitive("공학관 301"), "instructor" to JsonPrimitive("김교수"), "seat_map" to JsonPrimitive("A"))),
+        )
+
+        campus.editCourse(id, "자료구조", CourseFields(room = "공학관 302"))
+
+        assertEquals(
+            mapOf<String, JsonElement>("fields.room" to JsonPrimitive("공학관 302"), "fields.instructor" to JsonNull),
+            (sent().single() as Patch).set.mapValues { it.value.to },
+        )
+        assertEquals(CourseFields(room = "공학관 302"), timetable().courses.single().fields)
+    }
+
+    @Test
+    fun `the timetable lists terms latest first and courses by title, and no other kind`() {
+        val spring = campus.addTerm("1학기", SPRING)
+        val fall = campus.addTerm("2학기", FALL)
+        val os = campus.addCourse("운영체제", CourseFields(termId = fall))
+        val ds = campus.addCourse("자료구조", CourseFields(termId = spring, scheduleSlots = listOf(SLOT)))
+        campus.sessionFor(ds, LocalDay(LocalDate.of(2026, 3, 2), SEOUL))
+
+        val shown = timetable()
+
+        assertEquals(listOf(fall, spring), shown.terms.map { it.id })
+        assertEquals(listOf(os, ds), shown.courses.map { it.id })
+        assertEquals(listOf(SLOT), shown.courses.last().fields.scheduleSlots)
+    }
+
+    @Test
+    fun `a value the contract refuses is refused before anything is queued`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val term = campus.addTerm("1학기", SPRING)
+        val queued = sent().size
+        val refused: List<() -> Unit> = listOf(
+            { campus.addTerm("", SPRING) },
+            { campus.addTerm("1학기", SPRING.copy(year = 0)) },
+            { campus.addTerm("1학기", SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 3, 1), SEOUL))) },
+            { campus.editTerm(term, "1학기", SPRING.copy(startsOn = LocalDay(LocalDate.of(2026, 3, 2), "Mars/Base"))) },
+            { campus.addCourse(" ", CourseFields()) },
+            { campus.addCourse("자료구조", CourseFields(instructor = "")) },
+            { campus.addCourse("자료구조", CourseFields(room = "")) },
+            { campus.addCourse("자료구조", CourseFields(credits = BigDecimal("99.5"))) },
+            { campus.addCourse("자료구조", CourseFields(credits = BigDecimal("-1"))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = emptyList())))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(1, 1))))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(8))))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(end = SLOT.start)))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(untilDate = LocalDate.of(2026, 3, 1))))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "Asia/Nowhere")))) },
+            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "UTC")))) },
+        )
+
+        refused.forEachIndexed { index, write -> assertThrows("$index", IllegalArgumentException::class.java) { write() } }
+
+        assertEquals(queued, sent().size)
+    }
+
+    @Test
+    fun `a course's session on a day is found again, and another day makes another`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val monday = LocalDay(LocalDate.of(2026, 3, 2), SEOUL)
+
+        val first = campus.sessionFor(course, monday)
+        assertEquals(first, campus.sessionFor(course, monday))
+        val tuesday = campus.sessionFor(course, monday.copy(date = LocalDate.of(2026, 3, 3)))
+
+        assertNotEquals(first, tuesday)
+        val creates = sent().filterIsInstance<CreateItem>().drop(1)
+        assertEquals(listOf(first, tuesday), creates.map { it.id })
+        assertEquals(ItemKind.LECTURE_SESSION, creates.first().data.kind)
+        assertEquals("자료구조 2026-03-02", creates.first().data.title)
+        assertEquals(LectureSessionFields(course, monday), creates.first().data.typedFields())
+    }
+
+    @Test
+    fun `a session the Hub sent is found, and one of another course is not`() {
+        val course = pulled(ItemKind.COURSE, "자료구조", CourseFields().toJson())
+        val other = pulled(ItemKind.COURSE, "운영체제", CourseFields().toJson())
+        val monday = LocalDay(LocalDate.of(2026, 3, 2), SEOUL)
+        val hubs = pulled(ItemKind.LECTURE_SESSION, "자료구조 3/2", LectureSessionFields(course, monday).toJson())
+
+        assertEquals(hubs, campus.sessionFor(course, monday))
+        assertNotEquals(hubs, campus.sessionFor(other, monday))
+        assertEquals(1, sent().size)
+    }
+
+    @Test
+    fun `a session needs a course that is shown`() {
+        val term = campus.addTerm("1학기", SPRING)
+
+        for (id in listOf(term, UUID.randomUUID().toString())) {
+            assertThrows(IllegalArgumentException::class.java) { campus.sessionFor(id, LocalDay(LocalDate.of(2026, 3, 2), SEOUL)) }
+        }
+    }
+
+    private fun timetable(): Campus.Timetable = runBlocking { campus.observe().first() }
+
+    private fun sent(): List<Mutation> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }
+
+    /** An Item the Hub sent in a pull. */
+    private fun pulled(kind: ItemKind, title: String, fields: JsonObject): String {
+        val id = UUID.randomUUID().toString()
+        rev += 1
+        val row = Item(id = id, kind = kind, schemaVersion = 1, title = title, fields = fields, rev = rev)
+        val change = Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), row).jsonObject)
+        sync.beginPull()
+        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = listOf(change), nextSince = rev, hasMore = false))
+        return id
+    }
+
+    private companion object {
+        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
+        const val SEOUL = "Asia/Seoul"
+        val SPRING = TermFields(
+            2026,
+            Semester.FIRST,
+            LocalDay(LocalDate.of(2026, 3, 2), SEOUL),
+            LocalDay(LocalDate.of(2026, 6, 19), SEOUL),
+        )
+        val FALL = TermFields(
+            2026,
+            Semester.SECOND,
+            LocalDay(LocalDate.of(2026, 9, 1), SEOUL),
+            LocalDay(LocalDate.of(2026, 12, 18), SEOUL),
+        )
+        val SLOT = LocalTimeRule(
+            weekdays = listOf(1, 3),
+            start = LocalTime.of(9, 0),
+            end = LocalTime.of(10, 15),
+            tz = SEOUL,
+            fromDate = LocalDate.of(2026, 3, 2),
+            untilDate = LocalDate.of(2026, 6, 19),
+        )
+    }
+}
