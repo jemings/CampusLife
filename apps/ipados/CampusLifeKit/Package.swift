@@ -9,5 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "CampusLifeKit"),
+        .testTarget(name: "CampusLifeKitTests", dependencies: ["CampusLifeKit"]),
     ]
 )
