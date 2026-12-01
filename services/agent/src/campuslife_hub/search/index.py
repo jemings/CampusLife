@@ -5,9 +5,12 @@ Attachment's file name, and each block of the current extraction of a Blob with 
 text as stored and the folded text a LIKE scan reads; a contentless FTS5 table indexes the analyzed text.
 
 The index follows the database's changes feed past a cursor (`catch_up`) and writes the cursor in the transaction
-that writes the documents. A purge hook (`forget`) drops what a purge removed. One lock keeps a batch of the follower,
-the hook and a search apart, and a batch reads the database only once it holds the lock, so what a purge removed is
-never written back after the hook ran.
+that writes the documents. A purge hook (`forget`) drops what a purge removed. One lock keeps a batch of the follower
+and the hook apart, and a batch reads the database only once it holds the lock, so what a purge removed is never
+written back after the hook ran. A search reads on a connection of its own and waits for neither (`SearchIndex`).
+
+`query` keeps a search to the sources its filter lets through (`scope.members`) and to what the database still holds
+(`scope.live`).
 
 The meta table names the Hub, its epoch and the index version (schema, analyzer, the Artifact types indexed). When
 one of them is not what the database and this code say, the file is dropped and built again from since=0; a missing
@@ -39,7 +42,9 @@ from ..identity import read_identity
 from ..purge import PurgeTarget
 from ..sqlite_probe import secure_delete_problems
 from ..store import Entity, EntityRef
-from .analyzer import HANGUL_BIGRAM, LIKE_ESCAPE, plan_query, storable
+from . import scope
+from .analyzer import HANGUL_BIGRAM, LIKE_ESCAPE, SearchPlan, plan_query, storable
+from .scope import Filter
 
 SCHEMA = 1
 ANALYZER = HANGUL_BIGRAM
@@ -91,6 +96,30 @@ class Hit:
     text: str
     block_id: str | None
     refs: list[dict] | None
+
+
+@dataclass(frozen=True)
+class Query:
+    """A search as the Hub runs it: the plan of the typed text, what it is filtered to, and how many hits it wants."""
+
+    plan: SearchPlan | None
+    terms: tuple[str, ...]
+    """The typed terms folded as the original is, for marking where a hit holds them."""
+    filter: Filter = Filter()
+    limit: int = 20
+
+    @classmethod
+    def parse(cls, text: str, *, filter: Filter = Filter(), limit: int = 20) -> Query:
+        """The query for text a user typed; raises QueryTooLong."""
+        plan = plan_query(text, ANALYZER)
+        return cls(plan, tuple(ANALYZER.fold_original(term) for term in storable(text).split()), filter, limit)
+
+
+@dataclass(frozen=True)
+class Page:
+    hits: tuple[Hit, ...]
+    more: bool
+    """Whether the query finds more than the hits."""
 
 
 @dataclass(frozen=True)
@@ -181,33 +210,50 @@ def _documents_of(source: _Source, blobs: BlobStore) -> tuple[Document, ...]:
 
 class SearchIndex:
     """The index file at `path`. Nothing is opened until it is first used, so the Core makes it before it finishes the
-    purges a stopped Hub left, with its `forget` among the purge hooks."""
+    purges a stopped Hub left, with its `forget` among the purge hooks.
+
+    Two connections and two locks:
+    - the writing connection, under `_lock`: a batch of the follower, `forget`, and the tests' `_documents`, one at a
+      time, as a batch must not write back what a purge hook dropped;
+    - the reading connection, under `_reading`: searches, one at a time, each a single statement read to its end, so
+      a search never waits for a batch or forget's optimize and keeps no read transaction open that would keep forget
+      from emptying the write-ahead log.
+    Making the file and dropping it take `_reading` inside `_lock`, so a search never opens a file being made nor
+    keeps one open that is being dropped (Windows does not delete an open file)."""
 
     def __init__(self, path: Path):
         self._path = path
         self._lock = threading.Lock()
+        self._reading = threading.Lock()
         self._conn: sqlite3.Connection | None = None
+        self._reader: sqlite3.Connection | None = None
 
     @classmethod
     def open(cls, layout: Layout) -> SearchIndex:
         return cls(layout.search_index)
 
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False, timeout=CHECKPOINT_BUSY_TIMEOUT_MS / 1000)
+        if problems := secure_delete_problems(conn):
+            conn.close()
+            raise IndexUnusable("; ".join(problems))
+        return conn
+
     # Under self._lock, on a worker thread.
 
     def _open(self) -> sqlite3.Connection:
         if self._conn is None:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False, timeout=CHECKPOINT_BUSY_TIMEOUT_MS / 1000)
-            try:
-                conn.execute("PRAGMA journal_mode = WAL")
-                if problems := secure_delete_problems(conn):
-                    raise IndexUnusable("; ".join(problems))
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone() is None:
-                    for statement in _DDL:
-                        conn.execute(statement)
-            except BaseException:
-                conn.close()
-                raise
+            with self._reading:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                conn = self._connect()
+                try:
+                    conn.execute("PRAGMA journal_mode = WAL")
+                    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone() is None:
+                        for statement in _DDL:
+                            conn.execute(statement)
+                except BaseException:
+                    conn.close()
+                    raise
             self._conn = conn
         return self._conn
 
@@ -216,12 +262,37 @@ class SearchIndex:
         return None if self._conn is None and not self._path.exists() else self._open()
 
     def _drop(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
-        for suffix in ("", "-wal", "-shm"):
-            with contextlib.suppress(FileNotFoundError):
-                self._path.with_name(self._path.name + suffix).unlink()
+        with self._reading:
+            self._close_reader()
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+            for suffix in ("", "-wal", "-shm"):
+                with contextlib.suppress(FileNotFoundError):
+                    self._path.with_name(self._path.name + suffix).unlink()
+
+    # Under self._reading, on a worker thread.
+
+    def _read_connection(self) -> sqlite3.Connection | None:
+        """The reading connection, or None when there is no index to read yet."""
+        if self._reader is None and self._path.exists():
+            conn = self._connect()
+            try:
+                conn.execute("PRAGMA query_only = ON")
+                tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('docs', 'fts')").fetchone()[0]
+            except BaseException:
+                conn.close()
+                raise
+            if tables != 2:
+                conn.close()
+                return None
+            self._reader = conn
+        return self._reader
+
+    def _close_reader(self) -> None:
+        if self._reader is not None:
+            self._reader.close()
+            self._reader = None
 
     def _for(self, expected: dict[str, str]) -> tuple[sqlite3.Connection, int]:
         """The connection to an index built for expected, and its cursor; a file built for anything else starts again."""
@@ -284,17 +355,28 @@ class SearchIndex:
 
     def _find(self, query: str, limit: int) -> list[Hit]:
         plan = plan_query(query, ANALYZER)
-        with self._lock:
-            conn = self._held()
-            if plan is None or conn is None:
+        return [] if plan is None else self._search(plan, None, 0, limit)
+
+    def _search(self, plan: SearchPlan, within: set[str] | None, offset: int, limit: int) -> list[Hit]:
+        """The documents plan finds, best first, of the sources within (all with None), from offset on."""
+        with self._reading:
+            conn = self._read_connection()
+            if conn is None:
                 return []
+            narrowed = "" if within is None else " AND docs.source IN (SELECT value FROM json_each(?))"
             scans = "".join(f" AND docs.folded LIKE ? ESCAPE '{LIKE_ESCAPE}'" for _ in plan.like)
+            kept = () if within is None else (json.dumps(sorted(within)),)
             if plan.match is None:
-                sql, params = f"SELECT source, part, original, block_id, refs FROM docs WHERE 1{scans} ORDER BY id LIMIT ?", (*plan.like, limit)
+                sql = f"SELECT source, part, original, block_id, refs FROM docs WHERE 1{scans}{narrowed} ORDER BY id LIMIT ? OFFSET ?"
+                params = (*plan.like, *kept, limit, offset)
             else:
-                sql = f"SELECT source, part, original, block_id, refs FROM fts JOIN docs ON docs.id = fts.rowid WHERE fts MATCH ?{scans} ORDER BY rank LIMIT ?"
-                params = (plan.match, *plan.like, limit)
-            return [Hit(source, part, text, block_id, None if refs is None else json.loads(refs)) for source, part, text, block_id, refs in conn.execute(sql, params)]
+                sql = (
+                    "SELECT source, part, original, block_id, refs FROM fts JOIN docs ON docs.id = fts.rowid"
+                    f" WHERE fts MATCH ?{scans}{narrowed} ORDER BY rank LIMIT ? OFFSET ?"
+                )
+                params = (plan.match, *plan.like, *kept, limit, offset)
+            rows = conn.execute(sql, params).fetchall()
+        return [Hit(source, part, text, block_id, None if refs is None else json.loads(refs)) for source, part, text, block_id, refs in rows]
 
     def _documents(self) -> list[Document]:
         with self._lock:
@@ -302,7 +384,8 @@ class SearchIndex:
             return [] if conn is None else [Document(*row) for row in conn.execute("SELECT source, part, original, block_id, refs FROM docs ORDER BY source, id")]
 
     def close(self) -> None:
-        with self._lock:
+        with self._lock, self._reading:
+            self._close_reader()
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
@@ -351,6 +434,23 @@ class SearchIndex:
     async def find(self, query: str, limit: int = 20) -> list[Hit]:
         """The documents query finds in the whole index, best first; a query with nothing to search for finds none."""
         return await asyncio.to_thread(self._find, query, limit)
+
+    async def query(self, db: ReadOnlyDatabase, query: Query) -> Page:
+        """The hits of query the database still holds, best first: of the sources its filter lets through, and of
+        those, the ones scope.live keeps, so what left the database is not shown before the follower catches up."""
+        if query.plan is None:
+            return Page((), more=False)
+        within = await db.read(lambda snap: scope.members(snap, query.filter)) if query.filter.narrows else None
+        kept: list[Hit] = []
+        offset = 0
+        while True:
+            wanted = query.limit + 1 - len(kept)
+            found = await asyncio.to_thread(self._search, query.plan, within, offset, wanted)
+            offset += len(found)
+            there = await db.read(lambda snap: scope.live(snap, [hit.source for hit in found]))
+            kept += [hit for hit in found if hit.source in there]
+            if len(kept) > query.limit or len(found) < wanted:
+                return Page(tuple(kept[: query.limit]), more=len(kept) > query.limit)
 
     async def documents(self) -> list[Document]:
         """Every document the index holds, by source: what an index built from scratch holds too."""

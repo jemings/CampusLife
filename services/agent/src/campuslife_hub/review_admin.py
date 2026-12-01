@@ -28,7 +28,6 @@ from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo
 
 from campuslife_contracts import contract_root
 from campuslife_contracts.jsonio import NotStrictJson, loads_strict
@@ -38,6 +37,7 @@ from starlette.datastructures import FormData
 
 from . import inbox, mutations, store
 from .admin_page import page
+from .clock import DISPLAY_ZONE
 from .db import Snapshot
 from .store import Entity, EntityRef
 from .suggestions import KIND_FIELDS
@@ -58,8 +58,6 @@ ITEM_COLUMNS = ("title", "body", "starts_at", "due_at", "all_day")
 TEXT_COLUMNS = frozenset({"title", "body"})
 INSTANT_COLUMNS = frozenset({"starts_at", "due_at"})
 """An instant unless all_day makes them a local_date (E13)."""
-DISPLAY_ZONE = ZoneInfo("Asia/Seoul")
-"""The zone instants are shown and typed in (D11); there is no setting for it yet."""
 REVIEW_JSON_DEPTH = 64
 """How deep the objects and lists of an edit may nest before it is sent as text."""
 HOW_EDITS_READ = (
