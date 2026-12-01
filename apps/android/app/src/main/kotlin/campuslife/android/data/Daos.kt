@@ -21,7 +21,11 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET state = :state WHERE seq = :seq")
     fun move(seq: Long, state: String)
 
-    /** Ends the sending on an answer the Hub decided; the first such answer starts the retention (D24). */
+    /** Ends the sending on an answer the Hub decided just now, after applying the Mutation: the retention starts again (D24). */
+    @Query("UPDATE mutation_outbox SET state = :state, result = :result, first_answered_at_ms = :now WHERE seq = :seq")
+    fun decided(seq: Long, state: String, result: String, now: Long)
+
+    /** Ends the sending on a duplicate, a decision the Hub made before: the retention starts only if no answer came yet. */
     @Query(
         """
         UPDATE mutation_outbox SET state = :state, result = :result,
@@ -29,7 +33,7 @@ interface OutboxDao {
         WHERE seq = :seq
         """,
     )
-    fun answered(seq: Long, state: String, result: String, now: Long)
+    fun remembered(seq: Long, state: String, result: String, now: Long)
 
     /** Ends the sending on a retry answer, which the Hub has not applied: no retention starts. */
     @Query("UPDATE mutation_outbox SET state = :state, result = :result WHERE seq = :seq")

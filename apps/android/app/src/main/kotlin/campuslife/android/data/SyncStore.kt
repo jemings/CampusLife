@@ -93,10 +93,10 @@ class SyncStore(
     }
 
     /**
-     * Forgets settled Mutations first answered more than SENT_RETENTION_DAYS ago (D24). The first answer comes no
-     * earlier than the Hub applied the Mutation, so a restore from a backup younger than SENT_RETENTION_DAYS loses
-     * nothing kept here; and it comes within 30 days of that unless every answer was lost meanwhile, so the Hub, which
-     * keeps a result 90 days, still remembers what is kept here.
+     * Forgets settled Mutations answered more than SENT_RETENTION_DAYS ago (D24). An answer the Hub decided starts the
+     * retention again, a duplicate only when no answer came before. Either comes no earlier than the Hub applied the
+     * Mutation, so a restore from a backup younger than SENT_RETENTION_DAYS loses nothing kept here; and within 30 days
+     * of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still remembers it.
      */
     fun forgetSent(): Int = db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
 
@@ -181,7 +181,12 @@ class SyncStore(
                 }
             }
             OutboxEvent.RETRIES_SPENT -> db.outbox().end(row.seq, to.column, encode(result))
-            else -> db.outbox().answered(row.seq, to.column, encode(result), clock.millis())
+            else ->
+                if (result.result == MutationOutcome.DUPLICATE) {
+                    db.outbox().remembered(row.seq, to.column, encode(result), clock.millis())
+                } else {
+                    db.outbox().decided(row.seq, to.column, encode(result), clock.millis())
+                }
         }
     }
 

@@ -49,7 +49,7 @@ internal fun CampusLifeDatabase.settleHeldCommits() {
     }
 }
 
-/** The result that decided a Mutation: for a duplicate, the one its first sending got. */
+/** The result that decided a Mutation: for a duplicate, the one the Hub decided when the Mutation first reached it. */
 internal fun MutationResult.decided(): MutationResult =
     if (result == MutationOutcome.DUPLICATE) original ?: this else this
 
