@@ -4,13 +4,15 @@
   into the Hub: each is parsed here once, into a Query, and a page that does not parse is refused with 400, as is a
   query longer than the analyzer allows (QueryTooLong). Everything inside works on the parsed Query.
 - Each hit shows what holds it, linked: an Item's page, an Attachment's original, the originals of a Blob and where in
-  them the block is (its Locators). Under it is its snippet, cut from the original (search.snippet).
+  them the block is (its Locators). Under it is its snippet, cut from the original (search.snippet) on a worker thread
+  of its own: the main database has one reading thread, which device sync waits on too.
 - What a hit holds came from a user, a model or a file: `_written` escapes every piece of a snippet where the page
   writes it, and every other text is escaped where it is written.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import date
@@ -141,16 +143,19 @@ def _holder(snap: Snapshot, hit: Hit) -> str:
     return _files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
 
 
-def _results(snap: Snapshot, found: Page, query: Query) -> str:
+def _results(found: Page, holders: list[str], snippets: list[str]) -> str:
     if not found.hits:
         return "<p>Nothing found.</p>"
     rows = [
-        f'<li><p>{_holder(snap, hit)} <small>{escape(PARTS.get(hit.part, hit.part))}</small></p>'
-        f'<p class="snippet">{_written(snippet(hit.text, query.terms, ANALYZER))}</p></li>'
-        for hit in found.hits
+        f'<li><p>{holder} <small>{escape(PARTS.get(hit.part, hit.part))}</small></p><p class="snippet">{shown}</p></li>'
+        for hit, holder, shown in zip(found.hits, holders, snippets, strict=True)
     ]
     more = f"<p><small>Only the first {len(found.hits)} are shown; add a word or a filter to narrow it.</small></p>" if found.more else ""
     return f'<ol class="results">{"".join(rows)}</ol>{more}'
+
+
+def _snippets(found: Page, query: Query) -> list[str]:
+    return [_written(snippet(hit.text, query.terms, ANALYZER)) for hit in found.hits]
 
 
 @router.get("/search")
@@ -165,4 +170,5 @@ async def search_page(request: Request) -> Response:
     if query.plan is None:
         return page("Search", form)
     found = await core.search.query(core.db, query)
-    return page("Search", form + await core.db.read(lambda snap: _results(snap, found, query)))
+    holders = await core.db.read(lambda snap: [_holder(snap, hit) for hit in found.hits])
+    return page("Search", form + _results(found, holders, await asyncio.to_thread(_snippets, found, query)))
