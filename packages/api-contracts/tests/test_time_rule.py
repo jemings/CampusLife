@@ -56,6 +56,15 @@ def test_an_occurrence_outside_the_instants_years_is_left_out():
     ]
 
 
+def test_a_skipped_day_does_not_double_an_occurrence():
+    """Pacific/Apia skipped 2011-12-30: its 09:00 moves on by the day to the instant of 2011-12-31 09:00 (+14), which is
+    one occurrence, not two."""
+    assert expand_time_rule(rule([4, 5, 6], "09:00", "10:00", "Pacific/Apia", "2011-12-29", "2011-12-31")) == [
+        {"start": "2011-12-29T19:00:00.000Z", "end": "2011-12-29T20:00:00.000Z"},
+        {"start": "2011-12-30T19:00:00.000Z", "end": "2011-12-30T20:00:00.000Z"},
+    ]
+
+
 def test_a_rule_whose_days_hold_none_of_its_weekdays_has_no_occurrence():
     assert expand_time_rule(rule([6], "09:00", "10:00", "Asia/Seoul", "2026-03-02", "2026-03-06")) == []
 
@@ -72,6 +81,7 @@ def test_the_vectors_cover_what_each_language_must_agree_on():
     assert {vector.name for vector in VECTORS} >= {
         "both_ends_included", "weekday_in_the_rules_zone", "new_york_gap", "new_york_fold", "seoul_gap_1987",
         "seoul_fold_1987", "end_before_the_moved_start", "beyond_instant_years",
+        "a_skipped_day_does_not_double_an_occurrence",
     }
 
 

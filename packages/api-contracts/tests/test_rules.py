@@ -106,6 +106,20 @@ def test_local_dates_are_ordered_by_their_date_whatever_their_zone(make_contract
     ]
 
 
+def test_local_dates_ignore_their_zones_even_where_the_zones_would_reorder_them(make_contract):
+    contract = make_contract({"t/r": {"type": "object", "x-range-order": [{"start": "starts_at", "end": "ends_at"}]}})
+
+    def dates(start, start_tz, end, end_tz):
+        return {"starts_at": {"date": start, "tz": start_tz}, "ends_at": {"date": end, "tz": end_tz}}
+
+    # The same date: in order, although Seoul's day begins 13 hours before New York's.
+    assert contract.validate("t/r", dates("2027-03-16", "America/New_York", "2027-03-16", "Asia/Seoul")) == []
+    # A day earlier: out of order, although Pago Pago's 03-16 ends after Kiritimati's 03-17 begins.
+    assert contract.validate("t/r", dates("2027-03-17", "Pacific/Kiritimati", "2027-03-16", "Pacific/Pago_Pago")) == [
+        RuleViolation(path="/ends_at", rule=Rule.RANGE_ORDER)
+    ]
+
+
 def test_range_rule_skips_a_local_date_beside_an_instant(make_contract):
     contract = make_contract({"t/r": {"type": "object", "x-range-order": [{"start": "starts_at", "end": "ends_at"}]}})
     day = {"date": "2027-03-16", "tz": "Asia/Seoul"}
