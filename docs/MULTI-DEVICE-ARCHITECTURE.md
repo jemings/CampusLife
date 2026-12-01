@@ -42,7 +42,7 @@
 | `POST /v1/pair` | 일회용 secret으로 장치 등록, 토큰 1회 발급 |
 | `POST /v1/blobs/uploads`, `PUT …/chunks/{i}`, `POST …/finalize` | sha256 키의 재개 가능한 Blob 업로드 |
 | `GET /v1/blobs/{sha}` | Range 다운로드, ETag = sha256 |
-| `POST /v1/mutations` | `capture.commit`, Item patch, `suggestion.accept`, `layer.adopt` 등 모든 쓰기 (배치, 순서 보존) |
+| `POST /v1/mutations` | `capture.commit`, Item patch, `suggestion.accept`, `conflict.resolve`, `layer.adopt` 등 모든 쓰기 (배치, 순서 보존) |
 | `GET /v1/changes?since=` | 바뀐 행의 현재 상태, `hub_id`, `epoch` |
 | `GET /v1/hub` | `hub_id`, `epoch`, `contract_version`, `min_contract_version`(E18) |
 | `POST /v1/devices/me/status` | 진단용 heartbeat(대기 건수, 저장 공간, 마지막 오류) |
@@ -50,7 +50,7 @@
 
 경로와 payload는 `packages/api-contracts`의 JSON Schema/OpenAPI가 기준이며, golden fixture로 세 언어 구현을 검증합니다(D17).
 
-Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub-Id`·`CampusLife-Epoch`를 붙이고, 요청을 `CampusLife-Contract` → 장치 토큰 → 계약 버전 → 본문 순서로 판정합니다. 이 헤더가 없는 응답(Hub가 꺼졌을 때 serve가 내는 502 등)은 Hub에 닿지 못한 것으로 보고 backoff합니다. pairing·토큰 재발급·heartbeat 경로는 #19가 같은 리스너에 붙입니다.
+Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub-Id`·`CampusLife-Epoch`를 붙이고, 요청을 `CampusLife-Contract` → 장치 토큰 → 계약 버전 → 기준 epoch(`GET /v1/changes`·`POST /v1/mutations`만, §3.2) → 본문 순서로 판정합니다. 이 헤더가 없는 응답(Hub가 꺼졌을 때 serve가 내는 502 등)은 Hub에 닿지 못한 것으로 보고 backoff합니다. pairing·토큰 재발급·heartbeat 경로는 #19가 같은 리스너에 붙입니다.
 
 ### 3.1 수집 업로드 (D7)
 
@@ -67,28 +67,53 @@ Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub
 
 Hub에는 반쯤 도착한 Capture가 없습니다.
 
-### 3.2 변경 피드 (D3)
+### 3.2 변경 피드 (D3, D24)
 
 - 동기화 대상 테이블의 쓰기는 같은 트랜잭션에서 전역 `change_seq`를 올리고 그 값을 행의 `rev`에 넣습니다.
 - `GET /v1/changes?since=N`은 `rev > N`인 행의 현재 상태를 돌려줍니다. 클라이언트는 행을 덮어쓰고 cursor를 저장합니다. full reconcile은 `since=0`입니다.
 - tombstone은 무기한 보존하므로 cursor가 만료되는 일이 없습니다.
-- 클라이언트는 다음 두 경우를 확인합니다.
-  - `epoch`가 바뀌면(Hub 복원·이전) 캐시를 버리고 `since=0`부터 다시 받습니다. ACK를 받았지만 Hub에 없는 Capture는 다시 올리고, 미전송 Mutation은 다시 보냅니다. *(D24로 대체됨: 응답의 epoch을 비교하지 않고, 기준 epoch 요청 헤더에 대한 409 `epoch_changed`가 유일한 트리거입니다. 클라이언트 규칙 본문은 #18 PR7)*
-  - `hub_id`가 pairing 때와 다르면 동기화를 중단합니다.
+- `hub_id`가 pairing 때와 다르면 클라이언트는 동기화를 중단합니다.
 - 피드에 넣지 않는 것: ProcessingJob 상세, FTS. ContentBlock은 extraction Artifact의 본문이라 따로 오지 않고(D26), 노트 본문과 함께 Artifact Blob으로 필요할 때 받습니다.
 
-### 3.3 Mutation과 충돌 (D18)
+**기준 epoch** (D24 결정 4·5, #3·#16이 구현):
+- 클라이언트의 캐시·cursor·보관한 Mutation(§3.3)은 Hub의 한 epoch에 속합니다. 클라이언트는 그 값을 기준 epoch으로 저장하고, `GET /v1/changes`와 `POST /v1/mutations`에 요청 헤더 `CampusLife-Epoch`로 꼭 싣습니다. 다른 operation은 이 헤더를 읽지 않습니다.
+- 기준 epoch은 처음 `GET /v1/hub`에서 정하고, 그 뒤에는 409 `epoch_changed`를 처리할 때만 바꿉니다. pairing·재pairing·토큰 재발급·401은 기준 epoch을 바꾸지 않습니다. 그래서 백업 뒤 pairing해 복원된 Hub에 다시 pairing한 장치도 옛 기준 epoch을 싣고 409를 받습니다.
+- 응답의 `CampusLife-Epoch` 헤더와 피드 본문의 `epoch`은 진단용이고 클라이언트가 비교하지 않습니다. 재동기화는 409 `epoch_changed` 하나로만 시작합니다.
+- Hub는 헤더가 없거나 두 번 오거나 형식이 틀리면 400 `invalid_request`로 답합니다. Hub의 epoch과 다르면(복원·이전 뒤) 본문을 읽기 전에 409 `epoch_changed`로 답하고 아무것도 적용하지 않습니다. 409 본문의 `details.epoch`가 Hub의 epoch입니다.
+- 409를 받으면 클라이언트는 로컬 트랜잭션 하나로 다음을 합니다. 몇 번 되풀이해도 같은 끝 상태입니다.
+  1. 캐시를 비웁니다.
+  2. cursor를 0으로 둡니다.
+  3. 기준 epoch을 `details.epoch`로 바꿉니다.
+  4. 보관한 Mutation(§3.3)을 미전송 Mutation 앞에, 처음 보낸 순서대로 되돌립니다.
+- 그 뒤 `since=0`부터 받고 Outbox를 다시 보냅니다. 복원된 Hub에 이미 있던 Mutation은 `duplicate`이고, 백업 뒤라서 잃은 것만 다시 판정됩니다. 경계는 복원된 Hub의 `applied_mutations`가 정합니다.
+- Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다.
 
-- 형식: `op`로 구분하는 union입니다(E11). patch는 `{mutation_id, op: "patch", entity, id, set:{key:{from, to}}}`이고, `x-text` 열(긴 텍스트)은 `from` 대신 `from_hash`를 보냅니다.
+### 3.3 Mutation과 충돌 (D18, D24)
+
+- 형식: `op`로 구분하는 union입니다(E11). patch는 `{mutation_id, op: "patch", entity, id, set:{key:{from, to}}}`이고, `x-text` 열(긴 텍스트, 지금은 Item `body`)은 `from` 대신 `from_hash`를 보냅니다.
 - `POST /v1/mutations`의 배치는 1–200개이고 순서대로 적용합니다. 한 장치의 배치는 한 번에 하나씩 적용되므로, 응답을 못 받고 다시 보낸 배치는 앞 배치가 끝난 뒤 `duplicate`를 받습니다.
-- Hub의 현재 값이 `from`과 같으면 적용합니다. 다르면 그 필드만 충돌입니다.
-  - 스칼라 필드: 충돌한 필드만 제외하고 나머지를 적용합니다.
-  - 텍스트 본문: Hub 값을 유지하고 제출된 값을 보존합니다. ConflictRecord와 비교 UI는 #18이고, 그전에는 동기화하지 않는 `conflict_stash`에 둡니다(D21 E8). *(D24로 대체됨: 스칼라를 포함해 진 키 전부가 Mutation당 ConflictRecord 하나에 남고 `entity: conflict_record` 행으로 동기화됩니다. 클라이언트 규칙 본문은 #18 PR7)*
-  - Relation·Tag: 독립 행이라 충돌이 없습니다.
-  - 지워진 엔터티에 온 patch: `rejected{deleted}`이고 제출 값은 같은 방식으로 보존합니다.
-- 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, `rejected`는 큐를 막지 않고 "확인 필요" 목록으로 옮깁니다.
+- Hub의 현재 값이 `from`과 같으면 적용합니다. 다르면 그 키만 충돌입니다.
+  - 스칼라 필드: 충돌한 키만 빼고 나머지를 적용합니다. 날짜 묶음(`all_day`·`starts_at`·`due_at`)은 한 단위로 적용하거나 함께 뺍니다(D21).
+  - 텍스트 본문: Hub 값을 유지합니다.
+  - 진 키는 스칼라든 본문이든 그 Mutation의 ConflictRecord 하나(`id = mutation_id`)에 제출한 change 그대로 남습니다. 결과의 `conflict_record_ids`가 그 id를 가리키고, 기록은 `entity: conflict_record` 행으로 모든 장치에 동기화됩니다. 같은 Mutation을 다시 보내도 기록이 겹쳐 생기지 않습니다(D24).
+  - Relation은 patch가 없어 충돌이 없습니다. Tag `name`·`color`와 Attachment `cloud_policy`는 patch 대상이라 스칼라 필드와 같습니다.
+  - 지워진 엔터티에 온 patch: `rejected{deleted}`이고, 제출한 키는 같은 방식으로 기록에 남아 결과에 `conflict_record_ids`가 붙습니다. 즉시 purge한 엔터티에 온 patch만은 기록하지 않습니다(`conflict_record_ids` 없음).
+- 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음).
+- 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
 - 한 장치의 outbox는 FIFO라서 "Course 생성 → capture.commit" 같은 의존 순서가 자연스럽게 지켜집니다.
+
+**보낸 Mutation과 rejected 목록** (D24 결정 5·6, #3·#16이 구현):
+- Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
+  - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
+  - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
+- 보관 기간은 처음 ACK부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. Hub가 Mutation 결과를 기억하는 90일보다 짧아서, 장치가 보관 중인 Mutation은 Hub도 처음 결과를 기억합니다.
+  - 다시 보낸 Mutation이 `duplicate`를 받으면 보관 시각을 바꾸지 않습니다. 새로 `applied`된 것만 그때 시각부터 셉니다. 보관 시각을 다시 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
+  - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
+- `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
+  - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
+  - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+- rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
 ### 3.4 동기화 시점
 
@@ -110,7 +135,7 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 
 - 실패 시도에는 rate limit을 겁니다(`POST /v1/pair`만, 10분에 10회, 넘으면 401 + `Retry-After`). 이미 쓴 secret이 다시 오면 거부하고, 그 secret으로 발급된 장치도 revoke합니다.
 - 장치 상태는 `active | dormant | revoked`입니다. 기본 90일(`serve --dormant-after-days`) 동안 접속이 없거나 Hub를 백업에서 복원하면 `dormant`가 되어 재승인이 필요하며, 데이터·cursor·Outbox는 보존합니다.
-- 재승인은 사람이 Hub에서 합니다(로컬 UI "Devices" 또는 `campuslife-hub approve <id>`). 같은 device_id와 토큰으로 cursor에서 이어 동기화합니다. 회수하지 못한 분실 장치는 승인하지 않고 revoke합니다.
+- 재승인은 사람이 Hub에서 합니다(로컬 UI "Devices" 또는 `campuslife-hub approve <id>`). 같은 device_id와 토큰으로 cursor에서 이어 동기화합니다. 복원 뒤의 재승인이면 409 `epoch_changed`를 받아 `since=0`부터 다시 받습니다(§3.2). 회수하지 못한 분실 장치는 승인하지 않고 revoke합니다.
 - 기기를 분실하면 그 장치만 revoke합니다(로컬 UI 또는 `campuslife-hub revoke <id>`). 다음 요청부터 `device_revoked`이고 열린 업로드 세션은 폐기됩니다. 다른 장치와 데이터는 영향받지 않습니다. revoke는 되돌릴 수 없고, 다시 쓰려면 새 장치로 pairing합니다(새 device_id).
 
 **클라이언트 규칙** (#3·#16이 구현, D23):
@@ -119,7 +144,8 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 - **pair를 자동으로 재시도하지 않습니다.** 응답을 잃은 뒤 같은 secret을 다시 보내면 Hub는 재사용으로 판정해 거부하고 처음 등록된 장치까지 revoke합니다. 응답이 없으면 사용자에게 새 코드로 다시 추가하라고 안내합니다.
 - 토큰 재발급(`POST /v1/devices/me/token`) 중에는 새 토큰이 처음 인증에 성공할 때까지 지금 토큰을 지우지 않습니다. 재발급을 다시 요청했다면 가장 최근에 받은 새 토큰만 씁니다. 앞의 새 토큰은 그때 무효가 됐습니다.
 - 토큰에 만료가 없으므로 iOS 백그라운드 URLSession task에 헤더를 고정해 둬도 됩니다. 다만 토큰을 바꾼 뒤에는 옛 토큰을 실은 task를 취소하고 새 토큰으로 다시 만듭니다. 새 토큰이 처음 성공하면 옛 토큰은 `unauthorized`가 됩니다.
-- 401의 `code`로 갈래를 나눕니다. `device_dormant`는 재승인을 기다리라고 안내하고 Outbox와 캐시를 그대로 둡니다(그 응답의 epoch 헤더만으로 캐시를 버리지 않음, 오프라인 열람 보존). *(D24로 대체됨: 응답의 epoch 헤더는 어느 응답에서도 비교하지 않으며, 재승인 뒤 첫 pull·push가 받는 409 `epoch_changed`가 재동기화를 시작합니다. 클라이언트 규칙 본문은 #18 PR7)* `device_revoked`는 다시 pairing하라고 안내하고, 새 device_id로 Outbox를 다시 보냅니다(같은 mutation_id는 `duplicate`, 같은 capture는 새 Capture를 만들지 않음). `unauthorized`는 Hub가 그 요청의 토큰을 모른다는 뜻입니다. 그 토큰이 가장 최근에 받은 토큰이 아니면(재발급으로 끝난 옛 토큰이나 대체된 새 토큰) 가장 최근 토큰으로 바꿔 다시 보냅니다. 가장 최근 토큰이 `unauthorized`일 때만(백업 뒤에 pairing해 복원된 Hub에 없는 경우 등) 다시 pairing합니다.
+- 401의 `code`로 갈래를 나눕니다. `device_dormant`는 재승인을 기다리라고 안내합니다. 401은 어느 `code`든 캐시·cursor·기준 epoch·Outbox·보관한 Mutation을 건드리지 않습니다(오프라인 열람 보존). Hub를 복원한 뒤라면 재승인 뒤 첫 pull·push가 받는 409 `epoch_changed`가 재동기화를 시작합니다(§3.2). `device_revoked`는 다시 pairing하라고 안내하고, 새 device_id로 Outbox를 다시 보냅니다(같은 mutation_id는 `duplicate`, 같은 capture는 새 Capture를 만들지 않음). `unauthorized`는 Hub가 그 요청의 토큰을 모른다는 뜻입니다. 그 토큰이 가장 최근에 받은 토큰이 아니면(재발급으로 끝난 옛 토큰이나 대체된 새 토큰) 가장 최근 토큰으로 바꿔 다시 보냅니다. 가장 최근 토큰이 `unauthorized`일 때만(백업 뒤에 pairing해 복원된 Hub에 없는 경우 등) 다시 pairing합니다.
+- 다시 pairing해도 기준 epoch은 그대로 둡니다(§3.2). 복원된 Hub에 다시 pairing한 장치는 옛 기준 epoch을 실어 409를 받고, 보관한 Mutation을 다시 보냅니다.
 
 ## 5. 클라이언트 동작
 
@@ -180,7 +206,9 @@ iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Mana
 
 장치별로 다음을 보여 줍니다(heartbeat 기반).
 - last_seen_at, last_successful_sync_at
-- pending_upload_count, pending_mutation_count, rejected_mutation_count(Hub가 거절해 클라이언트의 rejected 목록에 있는 Mutation 수, D24)
+- pending_upload_count, pending_mutation_count, rejected_mutation_count(클라이언트의 rejected 목록에 있는 Mutation 수, §3.3, D24)
+  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`이 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
+  - 열린 ConflictRecord 수는 클라이언트가 보내지 않습니다. Hub가 세어 admin `/api/status`의 `conflicts.open`, 장치 화면, 로컬 UI의 `Conflicts (N)`에 보입니다(D1).
 - last_error, retry_after
 - app_version, platform
 - local cache 크기, Outbox 사용량
@@ -196,4 +224,4 @@ iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Mana
 7. iPad를 revoke하면 그 요청은 거부되고 Fold8은 영향받지 않습니다.
 8. URLSession 전송 중 앱을 강제 종료해도 다음 실행에서 전송이 복구됩니다.
 9. 같은 PDF를 두 장치에서 공유하면 Blob은 하나, Attachment는 둘입니다.
-10. Hub를 백업에서 복원하면 epoch가 바뀌고, 클라이언트가 Hub에 없는 Capture를 자동으로 다시 올립니다.
+10. Hub를 백업에서 복원하면 epoch가 바뀝니다. 재승인한 장치는 409 `epoch_changed`를 받아 `since=0`부터 다시 받고, 보관한 Mutation을 다시 보냅니다. 그래서 백업 뒤 ACK된 편집이 되살아나고, Hub에 없는 Capture는 자동으로 다시 올라갑니다.
