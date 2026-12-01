@@ -59,7 +59,8 @@ jobs:
       XCODE_VERSION: "26.6"
       XCODEGEN_VERSION: 2.47.0
       XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
-      DESTINATION: platform=iOS Simulator,arch=arm64,name=iPad Pro 13-inch (M5),OS=26.5
+      SIMULATOR_NAME: iPad Pro 13-inch (M5)
+      SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
     defaults:
       run:
         working-directory: apps/ipados
@@ -78,6 +79,32 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Find the iPad simulator
+        shell: python3 {0}
+        run: |
+          import json, os, subprocess, time
+
+          name, runtime = os.environ["SIMULATOR_NAME"], os.environ["SIMULATOR_RUNTIME"]
+
+          def available_devices():
+              listing = subprocess.run(
+                  ["xcrun", "simctl", "list", "devices", "available", "--json"],
+                  check=True, capture_output=True, text=True,
+              ).stdout
+              return json.loads(listing)["devices"]
+
+          # CoreSimulator can list no devices for a while after the runner starts.
+          for _ in range(12):
+              devices = available_devices()
+              udids = [device["udid"] for device in devices.get(runtime, []) if device["name"] == name]
+              if udids:
+                  break
+              time.sleep(10)
+          else:
+              raise SystemExit(f"no available {name} on {runtime}; runtimes listed: {sorted(devices)}")
+          print(f"{name} on {runtime}: {udids[0]}")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"DESTINATION=platform=iOS Simulator,arch=arm64,id={udids[0]}\n")
       - name: Generate the Xcode project from project.yml
         run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml'
       - name: Build for testing, unsigned
