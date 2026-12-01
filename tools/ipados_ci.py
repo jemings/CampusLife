@@ -126,9 +126,9 @@ def app_changed(paths: Iterable[str]) -> bool:
 
 def _changed_paths(base: str, head: str) -> list[str]:
     return subprocess.run(
-        ["git", "diff", "--name-only", base, head],
+        ["git", "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", "-z", base, head],
         check=True, capture_output=True, text=True,
-    ).stdout.splitlines()
+    ).stdout.split("\0")
 
 
 def _list_devices_with_simctl(timeout_s: float) -> str:
