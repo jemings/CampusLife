@@ -356,13 +356,13 @@ class _DaemonThreads(concurrent.futures.ThreadPoolExecutor):
 
     @classmethod
     def unfinished_calls(cls) -> int:
-        with cls._count_lock:
-            return cls._unfinished
+        with _DaemonThreads._count_lock:
+            return _DaemonThreads._unfinished
 
     @classmethod
     def _count(cls, change: int) -> None:
-        with cls._count_lock:
-            cls._unfinished += change
+        with _DaemonThreads._count_lock:
+            _DaemonThreads._unfinished += change
 
     def submit(self, fn, /, *args, **kwargs):
         future: concurrent.futures.Future = concurrent.futures.Future()
@@ -381,7 +381,11 @@ class _DaemonThreads(concurrent.futures.ThreadPoolExecutor):
                 self._count(-1)
                 future.set_result(result)
 
-        threading.Thread(target=work, name=WORK_THREAD, daemon=True).start()
+        try:
+            threading.Thread(target=work, name=WORK_THREAD, daemon=True).start()
+        except BaseException:
+            self._count(-1)
+            raise
         return future
 
 
