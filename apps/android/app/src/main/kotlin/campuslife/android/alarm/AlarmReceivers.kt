@@ -16,14 +16,15 @@ class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = offMain(context) { it.replan() }
 }
 
+/** [work] on a thread of its own; Android keeps the process for it until it finishes the broadcast it came with. */
 private fun BroadcastReceiver.offMain(context: Context, work: (AlarmScheduler) -> Unit) {
-    val pending = goAsync()
+    val pending: BroadcastReceiver.PendingResult? = goAsync()
     val alarms = (context.applicationContext as CampusLifeApplication).graph.alarms
     thread(name = "alarm-plan") {
         try {
             work(alarms)
         } finally {
-            pending.finish()
+            pending?.finish()
         }
     }
 }
