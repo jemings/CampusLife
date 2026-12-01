@@ -81,12 +81,13 @@ uv run campuslife-contracts compare fixtures/valid <out>
 
 시간표 슬롯(`course.fields.schedule_slots[]`의 `local_time_rule`)은 클라이언트가 표시할 때 회차로 전개합니다(D11). 언어마다 회차가 다르면 같은 시간표가 기기마다 다르게 보이므로 vector를 둡니다.
 
-- `fixtures/time_rule/expand/*.json`: `{"rule": <local_time_rule>, "occurrences": [{"start": <instant>, "end": <instant>}, ...]}`. `rule`은 계약에 맞는 값이고 `occurrences`는 날짜 순서입니다.
+- `fixtures/time_rule/expand/*.json`: `{"rule": <local_time_rule>, "occurrences": [{"start": <instant>, "end": <instant>}, ...]}`. `rule`은 계약에 맞는 값이고 `occurrences`는 시작 순서입니다.
 - 의미:
   - 회차의 날은 `from_date`부터 `until_date`까지(양 끝 포함) 가운데, 규칙의 `tz`에서 센 ISO 요일이 `weekdays`에 있는 날입니다.
   - 그날 `tz`의 벽시계 `start`·`end`를 UTC로 바꿉니다. 시계가 건너뛴 시각(gap)은 바뀌기 전 offset으로 읽어 gap 길이만큼 뒤로 밀리고(America/New_York 2026-03-08의 02:30은 03:30 EDT), 두 번 있는 시각(fold)은 첫 번째입니다(2026-11-01의 01:30은 EDT). Java `ZonedDateTime.of`와 Python `zoneinfo`의 fold 0이 이렇게 읽습니다.
   - 시작만 gap에 걸려 끝보다 늦어지면 끝은 그 시작입니다(vector `end_before_the_moved_start`).
   - 시작이나 끝이 `instant`의 연도 0001–9999를 벗어나면 그 회차를 뺍니다(`beyond_instant_years`, `beyond_instant_years_at_the_end`).
+  - 시작과 끝이 같은 회차는 하나로 합칩니다. 하루가 통째로 빠진 zone에서 gap 이동으로 두 날의 회차가 겹치는 경우입니다(`a_skipped_day_does_not_double_an_occurrence`, Pacific/Apia 2011-12-30). `occurrences`는 시작 순서이고 중복이 없습니다.
 - 시간대 자료는 IANA tz database입니다. vector는 규칙이 오래 바뀌지 않은 시각(2026년 America/New_York, 1987년 Asia/Seoul의 서머타임)만 씁니다.
 - Python 참조 함수: `campuslife_contracts.expand_time_rule(rule) -> [{"start", "end"}]`. 계약에 맞는 규칙만 받습니다.
 - 하네스는 모든 vector에 대해 그 언어의 함수를 호출하고, 결과가 `occurrences`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Kotlin은 #3, Swift는 #16이 이 vector로 검증합니다.
