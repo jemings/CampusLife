@@ -40,7 +40,7 @@ uv run campuslife-hub open
    - 작업은 `.venv\Scripts\campuslife-hubw.exe --root <data root> serve`를 실행합니다. 콘솔 창이 없으므로 Hub의 로그와, 기동을 거부한 이유(Store Python, 더 새 DB, 맞지 않는 SQLite, 이미 도는 Hub, 쓰고 있는 포트, 동기화 폴더 등)는 `<data root>\logs\hub.log`에 남습니다. 이유가 남는 것은 data root에 Hub(`database\campuslife.sqlite3`)가 있을 때뿐입니다. Hub가 없는 root에는 파일을 만들지 않습니다. 이 파일은 5 MiB가 차면 `hub.log.1`…`hub.log.5`로 밀려나 최대 6개(30 MiB)를 둡니다.
    - 작업이 곧바로 끝났는데 `hub.log`에 이유가 없으면(data root에 Hub가 없는 경우, 로그 폴더를 쓸 수 없는 경우 등) 콘솔에서 같은 명령 `uv run campuslife-hub --root <data root> serve`를 실행해 이유를 봅니다.
    - 시간 제한 없음, 배터리 사용 중에도 시작·유지, 이미 돌고 있으면 새 시작은 무시합니다.
-   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--libreoffice`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
+   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
 5. `schtasks /Run`은 다음 로그온을 기다리지 않고 지금 시작합니다. 로그아웃 후 다시 로그인해도 됩니다. 기동에 몇 초가 걸리므로 `status`가 서빙하는 Hub가 없다고 하면 잠시 뒤 다시 실행합니다.
 6. `open`은 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
@@ -83,7 +83,7 @@ uv run campuslife-hub autostart unregister
 | 명령 | 하는 일 |
 |---|---|
 | `init` | data root, DB, Hub 신원을 만듦 |
-| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--no-web-snapshots`). 보통은 작업이 실행함 |
+| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--no-web-snapshots`). 보통은 작업이 실행함 |
 | `open` | 로컬 UI를 1회용 로그인 링크로 엶 |
 | `import <파일…>` | 파일들을 Capture 하나로 가져옴(`--policy`, `--link item:<id>`) |
 | `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로) |
@@ -213,6 +213,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 - **active였던 클라이언트 장치가 모두 dormant가 되어 다시 승인해야 합니다.** 출력이 그 장치들을 `device <id> <플랫폼> <이름> paired <시각> dormant`로 적고, 복원한 root를 넣은 승인·revoke 명령(`campuslife-hub --root <복원한 root> approve <id>`, `… revoke <id>`)을 알려 줍니다. 장치가 없으면 이 안내는 없습니다. 복원한 root로 Hub를 띄운 뒤, 손에 있는 장치는 승인하고 분실한 장치는 revoke합니다. `approve`는 승인한 장치의 플랫폼, 이름, 승인 전 마지막 접속·거부 시각을 출력합니다. 로컬 UI의 Devices에서도 됩니다. revoked 장치는 revoked로 남고 승인할 수 없습니다.
 - 백업 뒤에 pairing한 장치는 복원한 Hub가 모르므로(401 `unauthorized`) 다시 pairing합니다.
 - **백업 뒤에 한 purge는 복원으로 되돌려집니다.** 출력이 알려 주는 시각 뒤에 purge한 파일은 다시 purge합니다.
+- 장치는 보낸 편집을 60일(`SENT_RETENTION_DAYS`) 보관했다가 복원된 Hub에 다시 보냅니다(D24). 그래서 60일보다 오래된 세대로 복원하면 출력이 `warning: the generation is more than 60 days old`로 시작하는 경고를 냅니다. 백업 뒤에 했지만 60일보다 먼저 보낸 편집은 장치가 이미 지웠으므로 되살아나지 않습니다. Windows 로컬 UI에서 백업 뒤에 한 편집과 백업 뒤 생긴 Suggestion의 수락은 나이와 상관없이 되살아나지 않습니다(Outbox가 없거나 다시 만든 Suggestion의 id가 다름).
 - 세대의 Blob이 하나라도 드라이브에 없거나 손상됐으면 복원 전체를 거부합니다(부분 복원은 조용한 데이터 손실이라 그런 옵션은 없습니다). `--generation`으로 다른 세대를 고르거나 다른 백업 드라이브를 씁니다. 원래 Hub가 남아 있으면 `fsck`로 그 Blob을 확인하고 새 백업을 만듭니다.
 - 복원이 DB를 놓은 뒤 끝나기 전에 끊기면(전원 차단 등) 그 세대의 백업 기록과 `backed_up_at`이 빠집니다. 데이터는 잃지 않고, 다음 백업이 `backed_up_at`을 다시 찍습니다.
 
@@ -226,9 +227,12 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 |---|---|
 | 원본 Blob | 무기한(읽기 전용). Attachment·Artifact·Relation 어느 것도 가리키지 않게 된 Blob은 마지막으로 받은 지 7일 뒤 정리 |
 | tombstone(삭제 표시) | 무기한. purge 뒤에도 남음 |
-| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
+| 휴지통의 Item | 지운 지 30일(`serve --trash-days`, 1–3650일, `trash.DEFAULT_TRASH_AFTER`). 그동안은 restore로 되돌림. 지나면 1시간마다 하는 정리가 Item, 그 Item을 양끝 어느 쪽에 둔 Relation, 해소된 ConflictRecord를 함께 tombstone으로 만들고 audit `trash_expired`(참조만)를 남김. 그 Item과의 Relation으로만 분류됐던 Capture는 Inbox로 돌아옴. 열린 ConflictRecord가 있는 Item은 해소할 때까지 남음 |
+| ConflictRecord | 열린 것은 해소할 때까지. 해소된 것은 대상 Item이 휴지통에서 만료되거나 대상이 purge될 때까지(그 전에는 같은 Mutation의 재전송이 기록을 다시 만들지 않도록 남김). purge는 열린 기록도 함께 지움 |
+| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |
-| Mutation 결과(`applied_mutations`) | 90일. 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
+| Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
+| 장치가 보낸 Mutation(클라이언트 Outbox) | ACK 뒤 60일(계약 상수 `SENT_RETENTION_DAYS`, Hub 결과 보관 90일보다 짧음). `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
 | `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | 장치 토큰 해시 | revoke된 장치도 남김(그 토큰에 `device_revoked`로 답하기 위해). 재발급으로 끝난 토큰은 새 토큰이 처음 성공할 때, 쓰이지 않은 새 토큰은 다시 재발급할 때 지움 |
