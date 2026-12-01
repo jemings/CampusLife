@@ -24,7 +24,7 @@ permissions:
 
 env:
   # The Swift in Xcode 26.6 (xcodereleases.com); the Linux image below carries the same release.
-  SWIFT_VERSION: 6.3.3
+  TOOLCHAIN_SWIFT_VERSION: 6.3.3
 
 jobs:
   kit:
@@ -42,7 +42,7 @@ jobs:
       - name: The Linux toolchain is the Swift that Xcode ships
         run: |
           swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
-          grep -qF "Swift version ${SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
+          grep -qF "Swift version ${TOOLCHAIN_SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
       - run: swift build --build-tests
       - name: Run the tests and count them
         run: |
@@ -71,7 +71,7 @@ jobs:
           sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
           xcodebuild -version
           xcrun swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
-          grep -qF "Swift version ${SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
+          grep -qF "Swift version ${TOOLCHAIN_SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
       - name: Install XcodeGen
         run: |
           curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" \
