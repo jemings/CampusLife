@@ -27,7 +27,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -128,6 +130,46 @@ class CaptureTransferTest {
         captures.seal(id)
 
         assertEquals(listOf(id), commits().map { it.capture.id })
+    }
+
+    @Test
+    fun `a capture with no file, url or note is not sealed, since the Hub refuses it, and is dropped instead`() {
+        val id = captures.open(Origin(OriginType.RECORD))
+
+        assertThrows(IllegalArgumentException::class.java) { captures.seal(id) }
+        assertTrue(captures.isOpen(id))
+        assertEquals(0, captures.fileCount(id))
+
+        captures.discard(id)
+
+        assertFalse(captures.isOpen(id))
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<CommitCapture>(), commits())
+    }
+
+    @Test
+    fun `a capture of a url or a note alone is sealed`() {
+        val link = captures.open(Origin(OriginType.SHARE), url = "https://campuslife.invalid/notice")
+        val note = captures.open(Origin(OriginType.MANUAL), userNote = "과제 공지")
+
+        captures.seal(link)
+        captures.seal(note)
+
+        assertEquals(listOf(link, note), commits().map { it.capture.id })
+    }
+
+    @Test
+    fun `a capture that holds a file, or is sealed, is not dropped`() {
+        val id = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(id, ABC.byteInputStream(), photo)
+
+        assertThrows(IllegalStateException::class.java) { captures.discard(id) }
+        captures.seal(id)
+        assertThrows(IllegalStateException::class.java) { captures.discard(id) }
+
+        assertFalse(captures.isOpen(id))
+        assertEquals(1, captures.fileCount(id))
+        assertEquals(listOf(id), views().map { it.id })
     }
 
     @Test

@@ -31,8 +31,8 @@ class MainActivityTest {
     }
 
     @Test
-    fun `a pre-class notification opens the terms and courses tab until recording comes`() {
-        assertEquals(MainActivity.CAMPUS_TAB, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
+    fun `a pre-class notification opens the recording tab`() {
+        assertEquals(MainActivity.RECORD_TAB, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
         assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
         assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(null))
     }
