@@ -7,12 +7,14 @@ on:
       - "apps/ipados/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
+      - "tools/ipados_ci.py"
       - ".github/workflows/ipados.yml"
   pull_request:
     paths:
       - "apps/ipados/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
+      - "tools/ipados_ci.py"
       - ".github/workflows/ipados.yml"
 
 concurrency:
@@ -44,12 +46,10 @@ jobs:
           swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
           grep -qF "Swift version ${TOOLCHAIN_SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
       - run: swift build --build-tests
-      - name: Run the tests and count them
-        run: |
-          swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
-          count=$(cat "$RUNNER_TEMP"/xunit*.xml | grep -o '<testcase ' | wc -l)
-          echo "CampusLifeKit: $count tests ran"
-          test "$count" -gt 0
+      - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Count the tests that ran
+        run: uv run --no-project --python 3.12 ../../../tools/ipados_ci.py xunit "$RUNNER_TEMP"/xunit*.xml
 
   app:
     name: iPad app on the simulator
@@ -80,31 +80,9 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - name: Find the iPad simulator
-        shell: python3 {0}
         run: |
-          import json, os, subprocess, time
-
-          name, runtime = os.environ["SIMULATOR_NAME"], os.environ["SIMULATOR_RUNTIME"]
-
-          def available_devices():
-              listing = subprocess.run(
-                  ["xcrun", "simctl", "list", "devices", "available", "--json"],
-                  check=True, capture_output=True, text=True,
-              ).stdout
-              return json.loads(listing)["devices"]
-
-          # CoreSimulator can list no devices for a while after the runner starts.
-          for _ in range(12):
-              devices = available_devices()
-              udids = [device["udid"] for device in devices.get(runtime, []) if device["name"] == name]
-              if udids:
-                  break
-              time.sleep(10)
-          else:
-              raise SystemExit(f"no available {name} on {runtime}; runtimes listed: {sorted(devices)}")
-          print(f"{name} on {runtime}: {udids[0]}")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"DESTINATION=platform=iOS Simulator,arch=arm64,id={udids[0]}\n")
+          udid=$(python3 ../../tools/ipados_ci.py simulator --name "$SIMULATOR_NAME" --runtime "$SIMULATOR_RUNTIME")
+          echo "DESTINATION=platform=iOS Simulator,arch=arm64,id=$udid" >> "$GITHUB_ENV"
       - name: Generate the Xcode project from project.yml
         run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml'
       - name: Build for testing, unsigned
@@ -122,16 +100,4 @@ jobs:
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
       - name: Count the tests that ran
-        shell: python3 {0}
-        run: |
-          import json, os, subprocess
-          summary = json.loads(subprocess.run(
-              ["xcrun", "xcresulttool", "get", "test-results", "summary",
-               "--path", os.path.join(os.environ["RUNNER_TEMP"], "CampusLife.xcresult"),
-               "--format", "json"],
-              check=True, capture_output=True, text=True,
-          ).stdout)
-          counts = {key: summary[key] for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests")}
-          print(f"CampusLife on the simulator: {summary['result']} {counts}")
-          if summary["totalTestCount"] == 0 or summary["result"] != "Passed":
-              raise SystemExit("no test ran, or a test did not pass")
+        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult"
