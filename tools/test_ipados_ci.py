@@ -197,6 +197,30 @@ class AppChangedTest(unittest.TestCase):
         self.assertFalse(app_changed([]))
 
 
+class GitScenario:
+    def __init__(self, path: Path):
+        self.path = path
+        path.mkdir()
+        self.git("init", "-q")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+            cwd=self.path, check=True, capture_output=True, text=True,
+        ).stdout
+
+    def commit(self, files: dict[str, str], moves: dict[str, str] | None = None) -> str:
+        for source, target in (moves or {}).items():
+            (self.path / target).parent.mkdir(parents=True, exist_ok=True)
+            self.git("mv", source, target)
+        for name, content in files.items():
+            (self.path / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.path / name).write_text(content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "change")
+        return self.git("rev-parse", "HEAD").strip()
+
+
 class CommandLineTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -210,10 +234,10 @@ class CommandLineTest(unittest.TestCase):
         xcrun.write_text(f"#!/bin/sh\n{body}\n")
         xcrun.chmod(0o755)
 
-    def run_script(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+    def run_script(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True, env=env,
+            [sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env, cwd=cwd,
         )
 
     def test_xunit_accepts_a_passing_run(self):
@@ -258,11 +282,15 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(IPAD, result.stderr)
 
-    def test_app_changed_reads_paths_from_stdin(self):
-        changed = self.run_script("app-changed", stdin="docs/a.md\napps/ipados/project.yml\n")
-        unchanged = self.run_script("app-changed", stdin="services/agent/x.py\n")
-        self.assertEqual((changed.stdout, unchanged.stdout), ("true\n", "false\n"))
-
+    def test_app_changed_compares_two_commits(self):
+        repo = GitScenario(self.dir / "repo")
+        base = repo.commit({"apps/ipados/a.swift": "a", "docs/d.md": "d"})
+        docs_only = repo.commit({"docs/d.md": "d2"})
+        app_too = repo.commit({"apps/ipados/a.swift": "a2"})
+        self.assertEqual(
+            [self.run_script("app-changed", base, head, cwd=repo.path).stdout for head in (docs_only, app_too)],
+            ["false\n", "true\n"],
+        )
 
 if __name__ == "__main__":
     unittest.main()

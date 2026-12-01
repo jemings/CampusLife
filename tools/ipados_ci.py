@@ -9,9 +9,10 @@ Usage:
   python3 tools/ipados_ci.py simulator --name NAME --runtime RUNTIME [--timeout S] [--interval S]
       Wait until simctl lists the named simulator on the runtime as available
       and print its UDID. Exit 1 when it is not listed within the timeout.
-  python3 tools/ipados_ci.py app-changed < PATHS
-      Print true when a changed path (one per line) is one the macOS app job
-      depends on, else false.
+  python3 tools/ipados_ci.py app-changed BASE HEAD
+      Print true when a path that changed between the two commits of the
+      repository in the working directory is one the macOS app job depends
+      on, else false.
 """
 
 from __future__ import annotations
@@ -123,6 +124,13 @@ def app_changed(paths: Iterable[str]) -> bool:
     return any(path.startswith(APP_JOB_INPUTS) for path in paths)
 
 
+def _changed_paths(base: str, head: str) -> list[str]:
+    return subprocess.run(
+        ["git", "diff", "--name-only", base, head],
+        check=True, capture_output=True, text=True,
+    ).stdout.splitlines()
+
+
 def _list_devices_with_simctl(timeout_s: float) -> str:
     return subprocess.run(
         ["xcrun", "simctl", "list", "devices", "available", "--json"],
@@ -168,7 +176,9 @@ def main(argv: list[str]) -> int:
     simulator.add_argument("--runtime", required=True)
     simulator.add_argument("--timeout", type=float, default=300)
     simulator.add_argument("--interval", type=float, default=10)
-    commands.add_parser("app-changed")
+    app = commands.add_parser("app-changed")
+    app.add_argument("base")
+    app.add_argument("head")
     args = parser.parse_args(argv)
 
     try:
@@ -182,7 +192,7 @@ def main(argv: list[str]) -> int:
                 timeout_s=args.timeout, interval_s=args.interval, log=_log,
             ))
         else:
-            print("true" if app_changed(line.strip() for line in sys.stdin) else "false")
+            print("true" if app_changed(_changed_paths(args.base, args.head)) else "false")
     except (RunRejected, SimulatorNotFound) as error:
         _log(f"{args.command}: {error}")
         return 1
