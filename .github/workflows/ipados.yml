@@ -59,7 +59,7 @@ jobs:
       XCODE_VERSION: "26.6"
       XCODEGEN_VERSION: 2.47.0
       XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
-      DESTINATION: platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.5
+      DESTINATION: platform=iOS Simulator,arch=arm64,name=iPad Pro 13-inch (M5),OS=26.5
     defaults:
       run:
         working-directory: apps/ipados
