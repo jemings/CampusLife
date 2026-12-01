@@ -17,7 +17,7 @@ data class CachedRow(
 
 /**
  * mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
- * Mutation kept as sent starts at [firstAnsweredAtMs] (D24): the last answer the Hub decided, or the first duplicate
+ * Mutation kept as sent starts at [answeredAtMs] (D24): the last answer the Hub decided, or the first duplicate
  * when none came before. [retries] counts the retry answers a capture.commit got in a row.
  */
 @Entity(
@@ -33,7 +33,7 @@ data class OutboxRow(
     val body: String,
     val state: String,
     val result: String? = null,
-    @ColumnInfo(name = "first_answered_at_ms") val firstAnsweredAtMs: Long? = null,
+    @ColumnInfo(name = "answered_at_ms") val answeredAtMs: Long? = null,
     val retries: Int = 0,
 )
 
