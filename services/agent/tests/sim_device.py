@@ -3,7 +3,7 @@
 A SimDevice keeps what a client keeps (D24 decisions 4 to 6, MULTI-DEVICE-ARCHITECTURE §3):
 - `cache`: the rows the changes feed sent, by (entity, id), with the `cursor` and the base epoch they belong to;
 - `outbox`: the Mutations not answered yet, sent first in, first out;
-- `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after its ACK, a capture.commit as long as
+- `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after it was first sent, a capture.commit as long as
   the device keeps its originals, to send again to a restored Hub;
 - `originals`: the bytes of its Captures, by sha256;
 - `rejected`: the rejected list, Mutations moved aside for the user.
@@ -82,7 +82,7 @@ def kept_by_hub(outcome: dict) -> bool:
 @dataclass
 class Sent:
     mutation: dict
-    acked_at: datetime
+    sent_at: datetime
 
 
 @dataclass
@@ -197,7 +197,8 @@ class SimDevice:
         self.rejected: list[tuple[dict, dict]] = []
         self.results: dict[str, dict] = {}
         """The last answer to each Mutation this device submitted, by mutation_id."""
-        self.first_acked: dict[str, datetime] = {}
+        self.first_sent: dict[str, datetime] = {}
+        """When each Mutation first went to the Hub: its retention starts there (D24 decision 5)."""
         self.retries: dict[str, int] = {}
         self.owed: set[str] = set()
         """Mutations kept as sent when a 409 came, not answered since."""
@@ -264,6 +265,8 @@ class SimDevice:
         an upload that cannot be made."""
         while self.outbox:
             batch = self.outbox[:BATCH]
+            for mutation in batch:
+                self.first_sent.setdefault(mutation["mutation_id"], self.hub.clock())
             response = await self._synced("POST", "/v1/mutations", json={"mutations": batch})
             if response is None:
                 return False
@@ -282,7 +285,7 @@ class SimDevice:
                 return await self._upload_or_give_up(mutation, outcome["missing_blobs"])
             self._answered(mutation)
             if kept_by_hub(outcome):
-                self.sent.append(Sent(mutation, self._acked_at(mutation["mutation_id"], result)))
+                self.sent.append(Sent(mutation, self.first_sent[mutation["mutation_id"]]))
             else:
                 self.rejected.append((mutation, outcome))
         return True
@@ -291,13 +294,6 @@ class SimDevice:
         self.outbox.remove(mutation)
         self.owed.discard(mutation["mutation_id"])
         self.retries.pop(mutation["mutation_id"], None)
-
-    def _acked_at(self, mutation_id: str, result: dict) -> datetime:
-        """When the Mutation was first acknowledged: a duplicate is not a new ACK, so its retention runs on (D24
-        decision 5: kept by the device means still remembered by the Hub)."""
-        if result["result"] != "duplicate" or mutation_id not in self.first_acked:
-            self.first_acked[mutation_id] = self.hub.clock()
-        return self.first_acked[mutation_id]
 
     async def _upload_or_give_up(self, commit: dict, missing: list[str]) -> bool:
         """Upload what a commit waits for. One whose originals are gone, or that got RETRIES retry answers in a row,
@@ -323,7 +319,8 @@ class SimDevice:
         assert (await self._send("POST", f"/v1/blobs/uploads/{sha}/finalize")).status_code == 200
 
     def forget_sent(self) -> None:
-        """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after the ACK, and a
+        """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after it was first sent, which the
+        Hub applied it no earlier than, so the Hub still remembers its result (D24 decision 5); and a
         capture.commit once its originals are gone."""
         now = self.hub.clock()
         self.forgotten |= {kept.mutation["mutation_id"] for kept in self.sent if not self._still_kept(kept, now)}
@@ -332,7 +329,7 @@ class SimDevice:
     def _still_kept(self, kept: Sent, now: datetime) -> bool:
         if kept.mutation["op"] == "capture.commit":
             return all(attachment["blob_sha256"] in self.originals for attachment in kept.mutation["capture"]["attachments"])
-        return now - kept.acked_at <= SENT_RETENTION
+        return now - kept.sent_at <= SENT_RETENTION
 
     async def sync(self, *, rounds: int = 4) -> bool:
         """Push, then pull, again while a refusal or an upload asks for it; whether it ended caught up."""

@@ -272,7 +272,7 @@ async def test_an_item_a_device_took_out_of_the_trash_after_the_backup_comes_bac
 
 
 async def test_an_edit_sent_longer_ago_than_devices_keep_what_they_sent_does_not_come_back(tmp_path):
-    """D24 decision 5, accepted loss: the device forgot the edit SENT_RETENTION_DAYS after its ACK, and the restore said
+    """D24 decision 5, accepted loss: the device forgot the edit SENT_RETENTION_DAYS after it first sent it, and the restore said
     so (beyond_resend)."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
@@ -293,8 +293,8 @@ async def test_an_edit_sent_longer_ago_than_devices_keep_what_they_sent_does_not
         await assert_nothing_lost(hub, phone)
 
 
-@pytest.mark.parametrize(("since_ack", "comes_back"), [(timedelta(days=60), True), (timedelta(days=60, seconds=1), False)])
-async def test_an_edit_comes_back_while_the_device_keeps_it_sixty_days_and_not_a_second_longer(tmp_path, since_ack, comes_back):
+@pytest.mark.parametrize(("since_sent", "comes_back"), [(timedelta(days=60), True), (timedelta(days=60, seconds=1), False)])
+async def test_an_edit_comes_back_while_the_device_keeps_it_sixty_days_and_not_a_second_longer(tmp_path, since_sent, comes_back):
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
@@ -302,7 +302,7 @@ async def test_an_edit_comes_back_while_the_device_keeps_it_sixty_days_and_not_a
         await hub.back_up()
         phone.patch("item", homework, title="과제 1")
         await settle(phone)
-        hub.clock.advance(seconds=since_ack.total_seconds())
+        hub.clock.advance(seconds=since_sent.total_seconds())
 
         await restored_and_approved(hub, phone)
 
@@ -375,21 +375,21 @@ async def test_a_device_paired_again_after_a_restore_keeps_its_base_epoch_and_se
         await assert_nothing_lost(hub, phone, late)
 
 
-async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_ack(tmp_path):
-    """D24 decision 5: kept by the device means remembered by the Hub, since 60 days from the ACK end before the Hub's
-    90. A resend after a restore answered duplicate is no new ACK."""
+async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_sending(tmp_path):
+    """D24 decision 5: kept by the device means remembered by the Hub, since 60 days from the first sending end before
+    the Hub's 90 from applying it. A resend after a restore answered duplicate starts nothing new."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         notes = phone.create_item("note", "자료구조 정리", {}, body="트리")
         await settle(phone)
         phone.delete("item", notes)
         await settle(phone)
-        first_ack = {kept.mutation["mutation_id"]: kept.acked_at for kept in phone.sent}
+        first_sent = {kept.mutation["mutation_id"]: kept.sent_at for kept in phone.sent}
         await hub.back_up()
         hub.clock.advance(days=59)
 
         await restored_and_approved(hub, phone)
-        assert {kept.mutation["mutation_id"]: kept.acked_at for kept in phone.sent} == first_ack
+        assert {kept.mutation["mutation_id"]: kept.sent_at for kept in phone.sent} == first_sent
 
         hub.clock.advance(days=32)
         await mutations.forget_old_results(hub.core.db, hub.clock())
@@ -397,8 +397,40 @@ async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_ack(tmp
         assert phone.sent == []
 
 
+async def test_a_mutation_whose_answer_was_lost_is_kept_sixty_days_from_its_first_sending(tmp_path, monkeypatch):
+    """#18 PR7 review: the answer to the first sending is lost and the resend 40 days later gets duplicate, so the device
+    never learns when the Hub applied it. Kept from the first sending, it is forgotten before the Hub forgets the result."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        first_sending = hub.clock()
+
+        async def answer_lost(batch, results):
+            return False
+
+        with monkeypatch.context() as lost:
+            lost.setattr(phone, "_take", answer_lost)
+            assert await phone.push() is False
+        hub.clock.advance(days=40)
+        await settle(phone)
+        assert [received.result["result"] for received in hub.received] == ["duplicate"]
+        assert [(kept.mutation["id"], kept.sent_at) for kept in phone.sent] == [(homework, first_sending)]
+
+        hub.clock.advance(days=20)
+        phone.forget_sent()
+        assert len(phone.sent) == 1
+        hub.clock.advance(seconds=1)
+        phone.forget_sent()
+        assert phone.sent == [] and phone.forgotten == {phone.submitted[0]["mutation_id"]}
+
+        hub.clock.advance(days=30)
+        await mutations.forget_old_results(hub.core.db, hub.clock())
+        await assert_nothing_lost(hub, phone)
+
+
 async def test_a_delete_sent_again_after_a_second_restore_does_not_undo_a_later_restore_from_the_trash(tmp_path):
-    """What a reset ACK time would cost: the delete, kept past the Hub's memory of it, would apply again."""
+    """What a retention restarted by a resend would cost: the delete, kept past the Hub's memory of it, would apply
+    again."""
     async with sim_hub(tmp_path) as hub:
         phone, tablet = await paired(hub, "Fold8", "iPad")
         notes = phone.create_item("note", "자료구조 정리", {}, body="트리")
