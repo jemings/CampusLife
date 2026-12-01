@@ -1,16 +1,20 @@
 """Search in the local UI (#11 decisions 7 and 9, PR3): GET /search on the admin listener only, over the admin app as
 test_admin serves it. Every text here is synthetic."""
 
+import json
 import unicodedata
 import uuid
 
 import pytest
 
 from test_admin import hub, log_in, source
+from test_search_scope import web_snapshot
 
-from campuslife_hub import mutations
+from campuslife_hub import artifacts, jobs, mutations, store
+from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.local_import import import_files
 from campuslife_hub.search.analyzer import MAX_QUERY_CHARS, MAX_QUERY_TERMS
+from campuslife_hub.store import Entity, EntityRef
 
 HOMEWORK = "과제"
 """A Korean word, so NFC and NFD differ."""
@@ -152,3 +156,35 @@ async def test_the_filters_of_the_form_narrow_the_search(tmp_path):
         assert [item for item in (mine, theirs, loose) if f'href="/items/{item}"' in page.text] == [only]
     assert f'<option value="{algorithms}" selected>' in of_one_course.text
 
+
+
+async def extracted(admin, subject_bytes, text):
+    """A Blob of subject_bytes and its extraction of one block holding text; the Blob."""
+    sha = (await admin.core.blobs.put_bytes(subject_bytes)).sha256
+    body = {"v": 1, "blocks": [{"id": "b0", "block_type": "paragraph", "text": text, "refs": [{"v": 1, "kind": "pdf_page", "blob": sha, "page": 2}]}]}
+    content = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
+    job = await admin.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("extract.text", f"blob:{sha}", (sha,), {"n": new_id()}), Pipeline("text-1")))
+    await admin.core.db.write(lambda tx: artifacts.record(tx, job, "extraction", content))
+    return sha
+
+
+async def test_a_block_hit_links_its_files_and_its_page_with_their_names_and_address_escaped(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        file_bytes = b"%PDF synthetic escaped"
+        done = await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", file_bytes)], names=["<svg onload=alert(4)> 강의.pdf"])
+        [(attachment_id,)] = await admin.core.db.read(lambda snap: snap.execute("SELECT id FROM attachments WHERE capture_id = ?", (done.capture_id,)).fetchall())
+        await extracted(admin, file_bytes, "블록표식 파일")
+        link = await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", b"other")], names=["other.txt"])
+        page = await extracted(admin, b"<html>synthetic page</html>", "블록표식 페이지")
+        snapshot = web_snapshot(link.capture_id, page) | {"fetched": {"final_url": "https://example.invalid/<svg onload=alert(5)>", "media_type": "text/html"}}
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, snapshot["id"]), snapshot))
+        await indexed(admin)
+
+        found = await search(client, q="블록표식")
+
+    assert found.status_code == 200
+    assert "<svg" not in found.text
+    assert f'<a href="/attachments/{attachment_id}/original">&lt;svg onload=alert(4)&gt; 강의.pdf</a>' in found.text
+    assert "the page <code>https://example.invalid/&lt;svg onload=alert(5)&gt;</code>" in found.text
+    assert "p.2" in found.text

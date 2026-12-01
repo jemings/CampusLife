@@ -46,3 +46,7 @@ def test_a_text_that_holds_no_term_shows_its_start():
 
 def test_where_two_terms_start_at_one_place_the_longer_is_marked():
     assert as_text(shown("자료구조 자료", "자료 자료구조")) == "[자료구조] [자료]"
+
+
+def test_a_term_typed_in_capitals_marks_the_original_as_written():
+    assert as_text(shown("Binary Tree 정리", "TREE")) == "Binary [Tree] 정리"

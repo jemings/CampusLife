@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 
-from test_capture_commit import apply, blob_store, commit, device, new_id
+from test_capture_commit import apply, blob_store, commit, device, new_id, store_bytes
 from test_search_index import create_item, extraction, index, item_op
 from test_search_scope import web_snapshot
 
@@ -277,3 +277,58 @@ async def test_a_file_whose_capture_is_gone_is_not_found_by_its_name_or_its_text
 
     assert await found(db, index, "gone") == []
     assert await found(db, index, "gone", filter=Filter(kind=FILE_KIND)) == []
+
+
+async def test_a_one_syllable_query_scanned_without_the_index_keeps_to_the_course_filter(db, index, campus):
+    assert set(await found(db, index, "트", filter=Filter(course=campus.algorithms), limit=50)) == {
+        f"item:{campus.algorithms}", f"item:{campus.session}", f"item:{campus.assignment}",
+        *file_sources(campus, "session-slides", "shared-handout"),
+    }
+
+
+async def test_an_item_about_a_session_belongs_to_its_course_and_one_about_a_term_to_the_term(db, device, blob_store, index, campus):
+    of_session, of_term = new_id(), new_id()
+    await apply(db, device, create_item(of_session, "덧붙인메모 수업"), create_item(of_term, "덧붙인메모 학기"))
+    await apply(db, device, related(f"item:{of_session}", "about", f"item:{campus.session}"), related(f"item:{of_term}", "about", f"item:{campus.first_term}"))
+    await index.catch_up(db, blob_store)
+
+    assert await found(db, index, "덧붙인메모", filter=Filter(course=campus.algorithms)) == [f"item:{of_session}"]
+    assert set(await found(db, index, "덧붙인메모", filter=Filter(term=campus.first_term))) == {f"item:{of_session}", f"item:{of_term}"}
+    assert await found(db, index, "덧붙인메모", filter=Filter(term=campus.second_term)) == []
+
+
+async def test_a_day_is_counted_in_seoul_where_it_differs_from_the_day_in_utc(db, device, blob_store, tmp_path, index):
+    campus, due = Campus(), new_id()
+    await apply(db, device, item(due, "task", "자정넘김 과제", {"progress": "inbox"}, due_at="2026-04-01T15:30:00.000Z"))
+    await attach(db, device, blob_store, tmp_path, campus, "자정넘김", b"midnight", [], captured_at="2026-04-01T15:30:00.000Z", created_at="2026-04-01T15:31:00.000Z")
+    await index.catch_up(db, blob_store)
+    seoul, utc = DateRange(date(2026, 4, 2), date(2026, 4, 2)), DateRange(date(2026, 4, 1), date(2026, 4, 1))
+
+    assert set(await found(db, index, "자정넘김", filter=Filter(dates=seoul))) == {f"item:{due}", *file_sources(campus, "자정넘김")}
+    assert await found(db, index, "자정넘김", filter=Filter(dates=utc)) == []
+
+
+async def linked_page_with_a_file(db, device, blob_store, tmp_path, links):
+    """A Capture of a url and a file, whose links commit puts on the file alone (A5), and the web snapshot of its page
+    with an extraction; the page's Blob."""
+    capture_id = new_id()
+    attachment = {"id": new_id(), "blob_sha256": await store_bytes(blob_store, tmp_path, b"screenshot"), "role": "photo", "cloud_policy": "local_only"}
+    capture = {"id": capture_id, "created_at": "2026-03-20T00:30:00.000Z", "origin": {"type": "share"}, "url": "https://example.invalid/notice",
+               "links": [{"type": "about", "to": link} for link in links], "attachments": [attachment]}
+    [result] = await apply(db, device, commit(capture))
+    assert result["result"] == "applied", result
+    page, _ = await extraction(db, blob_store, tmp_path, [("공지본문 스냅샷", [])], subject_bytes=b"<html>synthetic linked notice</html>")
+    snapshot = web_snapshot(capture_id, page)
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, snapshot["id"]), snapshot))
+    starts = await db.read(lambda snap: {row for (row,) in snap.execute("SELECT json_extract(data, '$.from') FROM relations")})
+    assert f"attachment:{attachment['id']}" in starts and f"capture:{capture_id}" not in starts
+    return page
+
+
+async def test_the_web_snapshot_of_a_capture_with_a_file_belongs_where_the_file_s_links_lead(db, device, blob_store, tmp_path, index, campus):
+    for_course = await linked_page_with_a_file(db, device, blob_store, tmp_path, [f"item:{campus.session}"])
+    for_tag = await linked_page_with_a_file(db, device, blob_store, tmp_path, [f"item:{campus.note}"])
+    await index.catch_up(db, blob_store)
+
+    assert await found(db, index, "공지본문", filter=Filter(course=campus.algorithms)) == [f"blob:{for_course}"]
+    assert await found(db, index, "공지본문", filter=Filter(tag=campus.tag)) == [f"blob:{for_tag}"]
