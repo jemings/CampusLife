@@ -1043,7 +1043,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 1음절 질의는 자료 크기에 비례해 스캔합니다.
   - unicode61의 Unicode 표가 Python의 표와 조금 달라서(SQLite 쪽이 오래됨), 드문 글자만으로 된 항은 0건이 될 수 있습니다.
 - 인덱스는 `analyzer_id@version`(`hangul-bigram@1`)을 meta에 기록합니다. 분석기를 바꾸면 cache 파일을 지우고 다시 만듭니다.
-- FTS 테이블 모양, 색인 파일, follower는 아래 "색인 파일" 절(#11 PR2)이 정합니다. 필터는 #11 PR3이 정합니다.
+- FTS 테이블 모양, 색인 파일, follower는 아래 "색인 파일" 절(#11 PR2)이 정합니다. 필터와 질의는 아래 "필터, 질의, 검색 화면" 절(#11 PR3)이 정합니다.
 
 **결과:**
 - 코드는 `services/agent/src/campuslife_hub/search/analyzer.py`, 측정은 `services/agent/tools/search_bench.py`입니다(`uv run python tools/search_bench.py`, 출력 첫 줄이 출처).
@@ -1100,10 +1100,39 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **follower:**
 - `SearchIndex.catch_up`이 메인 `sync_index`를 cursor 뒤로 256행씩 읽고, 바뀐 출처의 현재 상태로 문서를 바꿉니다.
 - cursor는 문서와 같은 cache 트랜잭션에 씁니다. 출처의 버전(Artifact id, 또는 텍스트의 해시)이 같으면 건너뛰므로, touch는 아무것도 쓰지 않습니다.
-- 배치와 purge 훅은 lock 하나를 씁니다. 배치는 lock을 잡은 뒤에 메인 DB를 읽습니다. 그래서 훅이 지운 것을 배치가 다시 쓰지 않습니다.
+- 배치와 purge 훅은 lock 하나를 씁니다. 배치는 lock을 잡은 뒤에 메인 DB를 읽습니다. 그래서 훅이 지운 것을 배치가 다시 쓰지 않습니다. 질의는 이 lock을 잡지 않습니다(아래 "질의 지연").
 - 본문 읽기, 분석, 쓰기는 worker thread에서 합니다. 최대 본문(20,000블록, 8M자)을 색인하는 동안 이벤트 루프의 최대 지연은 0.009 s였습니다(로컬 합성, 시험 `test_indexing_the_largest_body_keeps_the_event_loop_answering_within_a_second`).
 - `open_core`는 Core마다 purge 훅에 색인의 `forget`을 등록하고, 멈춘 Hub가 남긴 purge를 마치기 전에 등록합니다. 그래서 CLI가 연 Core도 색인을 지웁니다.
 - Hub는 `HostConfig.search_every`(기본 2초)마다 `catch_up`을 부릅니다. 실패하면 로그를 남기고 다음 차례에 다시 합니다.
+
+### 필터, 질의, 검색 화면 (#11 PR3, 2026-12-01)
+
+**필터(`search/scope.py`, #11 계약 결정 4):** 질의할 때마다 메인 DB 스냅샷에서 `members(snap, Filter)`로 통과할 출처를 계산하고, 색인 질의를 그 출처로 좁힙니다(`docs.source IN json_each(?)`). 색인에는 과목·태그·날짜를 넣지 않으므로 Relation이 바뀌어도 재색인하지 않습니다.
+- 구성원은 둘입니다. Item, 그리고 Blob의 holder(Attachment, 또는 `web_snapshot` Artifact가 가리키는 Capture). holder는 자기 파일명(Attachment)과 그 Blob의 추출 블록을 구성원으로 만듭니다.
+- 규칙은 `RULES` 표 한 곳에 있고, 필터마다 Item용과 holder용이 짝입니다.
+  - 과목: 그 과목 Item, `fields.course_id`가 그 과목인 Item, 그 과목이나 그 과목의 lecture_session에 `about`인 Item·holder.
+  - 학기: 그 학기 Item, `fields.term_id`가 그 학기인 과목, 그 과목들에 속하는 것, 그 학기에 `about`인 것.
+  - 태그: 그 Tag로 `tagged`된 Item, 그 Item에 `about`인 holder(한 단계).
+  - kind: 그 kind의 Item. `file`이면 모든 holder.
+  - 날짜: Item의 starts_at·due_at·lecture_session의 date, holder의 촬영 시각(Attachment의 `captured_at`, 없으면 Capture의 `created_at`)이 범위 안. instant는 Asia/Seoul의 local date로 셉니다(D11). 양 끝을 포함합니다.
+- **여러 필터는 한 구성원이 모두 만족해야 통과합니다.** 공유 Blob은 holder 하나라도 과목에 닿으면 그 과목의 자료입니다. 그러나 "A 과목 + 3월 16일 이후"에는 A 과목으로 3월 2일에 받고 B 과목으로 9월에 다시 받은 Blob이 걸리지 않습니다. 버린 안: 필터마다 출처 집합을 따로 구해 교집합. 위 Blob이 holder 둘의 조건을 섞어 걸립니다.
+- holder는 Capture 행이 있는 것만 셉니다(`holders`도 같은 SQL). 그래서 사라진 Capture의 스냅샷 Blob은 어떤 필터에도 걸리지 않습니다.
+
+**결과 필터 `live`:** 색인이 찾았지만 메인 DB에 더는 없는 출처를 뺍니다. 휴지통의 Item, Capture가 없는 Attachment, Capture가 있는 holder가 하나도 없는 Blob입니다. follower가 아직 따라잡지 않은 2초 사이에도 보이지 않습니다. 뺀 만큼 다음 결과를 더 읽어 요청한 개수를 채웁니다. 필터가 없는 질의에도 적용합니다.
+
+**질의 `SearchIndex.query(db, Query) -> Page`:** `Query.parse(text, filter=, limit=)`가 `plan_query`를 한 번 부릅니다(`QueryTooLong`을 냄). `Page`는 hits와 "더 있음"입니다.
+
+**질의 지연:** 질의는 색인 파일에 연결을 따로 둡니다(`query_only`, `secure_delete=ON`). 쓰는 쪽(follower 배치, `forget`)의 lock을 잡지 않으므로 큰 배치나 `forget`의 optimize를 기다리지 않습니다. 질의마다 문장 하나를 끝까지 읽어 읽기 트랜잭션을 바로 닫습니다. 그래서 `forget`의 `wal_checkpoint(TRUNCATE)`가 질의 때문에 막히지 않습니다(`WalKept` 갈래는 PR2 시험이 지킴). 파일을 만들거나 지울 때는 읽는 쪽 lock도 잡고 읽는 연결을 닫습니다(Windows는 열린 파일을 지우지 못함).
+- 측정(**로컬 합성**, WSL2 Linux x86_64):
+  - 최대 본문(20,000블록, 8M자)을 색인하는 동안 질의 하나의 최대 대기: 고치기 전(질의가 쓰는 쪽 lock을 잡음) 2.14 s, 고친 뒤 0.011–0.029 s(SQLite 3.45.1, 5회), 0.043 s(3.50.4, 1회). 시험 `test_a_query_is_answered_while_a_batch_indexes_the_largest_body`가 0.5 s 상한을 지킵니다.
+  - `search_bench.py` 코퍼스 100,000블록 색인에서 `forget`(optimize 포함 0.18–0.24 s) 동안 질의 하나의 최대 대기: 쓰는 쪽 lock을 잡으면 0.18–0.22 s, 따로 읽으면 0.000–0.014 s(두 빌드 각 3회). 그동안 질의 10–22개가 돌았고 `WalKept`는 한 번도 나지 않았습니다.
+  - 실 DB 사본 기준 확인은 [사내] #67입니다.
+- 버린 안: 배치를 본문 크기로 자르기. 본문 하나(한 Artifact의 블록 전부)는 한 트랜잭션이어야 버전과 문서가 맞으므로, 최대 본문 하나의 대기는 남습니다. optimize도 줄지 않습니다.
+
+**검색 화면 `GET /search`(로컬 UI, admin 리스너만):** sync 리스너의 `/v1/search`는 없습니다(#11 계약 결정 9).
+- 질의 문자열과 필터 파라미터(course, term, tag, kind, from, to)는 라우터에서 한 번 `Query`·`Filter`로 파싱합니다. id가 UUID가 아니거나, kind가 `[a-z][a-z_]*`가 아니거나, 날짜가 `YYYY-MM-DD`가 아니거나, from이 to보다 늦으면 400입니다. `QueryTooLong`도 400입니다.
+- 결과마다 Item 화면, 원본 내려받기, Blob이면 그 원본들과 블록의 Locator를 글로 보여 줍니다. 한 화면은 50개까지입니다.
+- snippet은 저장한 원문에서 Python으로 자릅니다(`search/snippet.py`). 원문을 `fold_original`로 접은 글에서 접은 질의 항을 찾고, 접은 글자마다 원문 위치를 기억해 원문 그대로 표시합니다("İ"처럼 접으면 두 글자가 되는 경우). 화면은 조각마다 HTML escape하고 찾은 곳만 `<mark>`로 감쌉니다.
 
 ---
 
