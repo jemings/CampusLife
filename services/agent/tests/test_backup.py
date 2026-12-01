@@ -230,6 +230,19 @@ async def test_restoring_the_same_generation_twice_gives_two_epochs(tmp_path):
     assert first.epoch != second.epoch
 
 
+@pytest.mark.parametrize(("age", "beyond"), [(timedelta(days=59), False), (timedelta(days=61), True)])
+async def test_a_restore_says_whether_the_generation_is_older_than_what_devices_send_again(tmp_path, age, beyond):
+    """D24 decision 5: devices keep what they sent for SENT_RETENTION_DAYS, so they cannot give back the edits made
+    after an older generation and sent before that."""
+    target = tmp_path / "drive"
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await backup.back_up(core, target, clock=Clock())
+
+    restored = await backup.restore(target, tmp_path / "restored", sync_roots=[], clock=Clock(T0 + age))
+
+    assert restored.beyond_resend is beyond
+
+
 def device_row(device_id, name, state):
     return (
         "INSERT INTO devices (id, platform, device_name, app_version, state, created_at)"

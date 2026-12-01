@@ -1009,6 +1009,25 @@ def test_backup_restore_and_fsck_from_the_cli(tmp_path, capsys):
     assert "week4.txt" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("days", "warned"), [(59, False), (61, True)])
+def test_restoring_a_generation_older_than_what_devices_send_again_warns_that_later_edits_are_lost(tmp_path, capsys, days, warned):
+    root, restored, drive = tmp_path / "CampusLife", tmp_path / "Restored", tmp_path / "drive"
+    hub(root, "init")
+
+    async def back_up_long_ago():
+        async with open_core(root, create=False, sync_roots=[]) as core:
+            await backup.back_up(core, drive, clock=lambda: datetime.now(UTC) - timedelta(days=days))
+
+    asyncio.run(back_up_long_ago())
+    capsys.readouterr()
+
+    assert hub(restored, "restore", "--from", str(drive)) == 0
+
+    said = capsys.readouterr().out
+    assert ("warning: the generation is more than 60 days old" in said) is warned
+    assert ("cannot be given back" in said) is warned
+
+
 def test_a_backup_with_no_hub_serving_removes_no_generation_unless_told_how_many_to_keep(tmp_path, capsys):
     root, drive = tmp_path / "CampusLife", tmp_path / "drive"
     hub(root, "init")
