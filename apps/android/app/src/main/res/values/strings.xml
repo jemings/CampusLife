@@ -95,4 +95,17 @@
     <string name="alarm_channel_class">수업 전 알림</string>
     <string name="alarm_channel_reminder">마감·일정 알림</string>
     <string name="alarm_class_title">%1$s 수업</string>
+
+    <string name="record_choose_course">녹음할 과목</string>
+    <string name="record_no_course">과목이 없습니다. 학기·과목 탭에서 과목을 추가하세요.</string>
+    <string name="record_start">녹음 시작</string>
+    <string name="record_recording">%1$s 녹음 중</string>
+    <string name="record_paused">%1$s 녹음 일시정지</string>
+    <string name="record_pause">일시정지</string>
+    <string name="record_resume">계속</string>
+    <string name="record_stop">중지</string>
+    <string name="record_recovered">복구된 녹음</string>
+    <string name="record_recovered_seen">확인</string>
+    <string name="record_channel">녹음</string>
+    <string name="record_notification">강의를 녹음하고 있습니다</string>
 </resources>

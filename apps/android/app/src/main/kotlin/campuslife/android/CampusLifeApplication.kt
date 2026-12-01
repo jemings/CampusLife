@@ -96,9 +96,10 @@ class AppGraph(
         }
     }
 
-    /** The write seam of Captures. */
-    val captures: CaptureOutbox by lazy { CaptureOutbox(db, files, clock) }
+    /** The write seam of Captures; a file added or a seal starts the passes again, as a write of user data does. */
+    val captures: CaptureOutbox by lazy { CaptureOutbox(db, files, clock) { link.wrote() } }
 
+    /** The recordings, kept in app storage as they go so a dead one is sealed from what it left (decision 13). */
     val recordings: Recordings by lazy {
         Recordings(File(context.filesDir, RECORDINGS), Campus(items), captures, { MediaSegmentRecorder(context) }, AndroidRecordingClock(context))
     }
