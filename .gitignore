@@ -80,3 +80,5 @@ DerivedData/
 .swiftpm/
 *.xcuserstate
 *.xcuserdatad/
+# generated from apps/ipados/project.yml by XcodeGen
+/apps/ipados/*.xcodeproj/
