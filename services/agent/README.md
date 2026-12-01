@@ -222,7 +222,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 - **active였던 클라이언트 장치가 모두 dormant가 되어 다시 승인해야 합니다.** 출력이 그 장치들을 `device <id> <플랫폼> <이름> paired <시각> dormant`로 적고, 복원한 root를 넣은 승인·revoke 명령(`campuslife-hub --root <복원한 root> approve <id>`, `… revoke <id>`)을 알려 줍니다. 장치가 없으면 이 안내는 없습니다. 복원한 root로 Hub를 띄운 뒤, 손에 있는 장치는 승인하고 분실한 장치는 revoke합니다. `approve`는 승인한 장치의 플랫폼, 이름, 승인 전 마지막 접속·거부 시각을 출력합니다. 로컬 UI의 Devices에서도 됩니다. revoked 장치는 revoked로 남고 승인할 수 없습니다.
 - 백업 뒤에 pairing한 장치는 복원한 Hub가 모르므로(401 `unauthorized`) 다시 pairing합니다.
 - **백업 뒤에 한 purge는 복원으로 되돌려집니다.** 출력이 알려 주는 시각 뒤에 purge한 파일은 다시 purge합니다.
-- 장치는 보낸 편집을 처음 ACK부터 60일(`SENT_RETENTION_DAYS`) 보관했다가 복원된 Hub에 다시 보냅니다(D24). 그래서 60일보다 오래된 세대로 복원하면 출력이 `warning: the generation is more than 60 days old`로 시작하는 경고를 냅니다. 되도록 가장 최근 세대로 복원하고, 장치를 곧바로 다시 승인합니다.
+- 장치는 보낸 편집을 처음 보낸 시각부터 60일(`SENT_RETENTION_DAYS`) 보관했다가 복원된 Hub에 다시 보냅니다(D24). 그래서 60일보다 오래된 세대로 복원하면 출력이 `warning: the generation is more than 60 days old`로 시작하는 경고를 냅니다. 되도록 가장 최근 세대로 복원하고, 장치를 곧바로 다시 승인합니다.
 - 복원으로 되살릴 수 없는 것:
   - 백업 뒤에 했지만 복원보다 60일 넘게 먼저 보낸 편집. 장치가 이미 지웠습니다. 옛 세대로 복원할수록 이 범위가 넓어집니다.
   - Windows 로컬 UI에서 백업 뒤에 한 편집과 `/conflicts` 해소(Outbox가 없음).
@@ -246,7 +246,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
-| 장치가 보낸 Mutation(클라이언트 Outbox) | ACK 뒤 60일(계약 상수 `SENT_RETENTION_DAYS`, Hub 결과 보관 90일보다 짧음). `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
+| 장치가 보낸 Mutation(클라이언트 Outbox) | 처음 보낸 지 60일(계약 상수 `SENT_RETENTION_DAYS`). Hub는 적용한 때부터 90일 결과를 기억하고 적용은 처음 보낸 뒤라서, 장치가 보관 중이면 Hub도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
 | `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급, 충돌 해소 `conflict_resolved`, 휴지통 만료 `trash_expired` 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | 장치 토큰 해시 | revoke된 장치도 남김(그 토큰에 `device_revoked`로 답하기 위해). 재발급으로 끝난 토큰은 새 토큰이 처음 성공할 때, 쓰이지 않은 새 토큰은 다시 재발급할 때 지움 |
