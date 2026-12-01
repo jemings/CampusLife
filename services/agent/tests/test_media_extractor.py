@@ -1,6 +1,7 @@
 """The media extractor (#13 decisions 1 and 4): one media_info block of what an audio or video file's container says of
 it, read without holding the file."""
 
+import io
 import struct
 from dataclasses import replace
 
@@ -306,6 +307,21 @@ def test_a_sound_file_is_read_whole_on_a_budget_of_its_first_frames(tmp_path, fo
     payload = read(tmp_path, data, {"format": form}, replace(media.LIMITS, tinytag_read_bytes=4096))
 
     assert payload == read(tmp_path, data, {"format": form}) and "duration_ms" in payload
+
+
+@pytest.mark.parametrize(("form", "data", "budget"), [("mp3", mpeg_frames(200), 100), ("wav", wav(seconds=3), 30)], ids=[
+    "frames tinytag would make a short length of", "a format chunk cut so tinytag fails",
+])
+def test_a_file_that_spends_the_budget_states_nothing(tmp_path, form, data, budget):
+    """What tinytag makes of a file cut short is no fact of the file, nor is its failing there a corrupt file."""
+    assert read(tmp_path, data, {"format": form}, replace(media.LIMITS, tinytag_read_bytes=budget)) == {"tracks": [{"type": "audio"}]}
+
+
+def test_the_budget_view_reads_up_to_its_budget_and_seeks_over_the_whole_file():
+    view = media._ReadBudget(io.BytesIO(bytes(range(100))), 10)
+
+    assert (view.read(), view.read(5), view.left) == (bytes(range(10)), b"", 0)
+    assert (view.seek(-1, io.SEEK_END), view.tell(), view.read(1)) == (99, 99, b"")
 
 
 def test_adts_after_an_id3_tag_is_read_whatever_the_tinytag_budget(tmp_path):
