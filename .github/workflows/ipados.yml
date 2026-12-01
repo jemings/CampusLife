@@ -1,0 +1,110 @@
+name: ipados
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/ipados/**"
+      - "packages/api-contracts/**"
+      - "services/agent/**"
+      - ".github/workflows/ipados.yml"
+  pull_request:
+    paths:
+      - "apps/ipados/**"
+      - "packages/api-contracts/**"
+      - "services/agent/**"
+      - ".github/workflows/ipados.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The Swift in Xcode 26.6 (xcodereleases.com); the Linux image below carries the same release.
+  SWIFT_VERSION: 6.3.3
+
+jobs:
+  kit:
+    name: CampusLifeKit on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: swift:6.3.3-noble@sha256:4f42306306fe7e5a773a8d47d7e2a24dc3a975d1feb77996297ecfd7c329b1e9
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/ipados/CampusLifeKit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The Linux toolchain is the Swift that Xcode ships
+        run: |
+          swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
+          grep -qF "Swift version ${SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
+      - run: swift build --build-tests
+      - name: Run the tests and count them
+        run: |
+          swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
+          count=$(cat "$RUNNER_TEMP"/xunit*.xml | grep -o '<testcase ' | wc -l)
+          echo "CampusLifeKit: $count tests ran"
+          test "$count" -gt 0
+
+  app:
+    name: iPad app on the simulator
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      XCODE_VERSION: "26.6"
+      XCODEGEN_VERSION: 2.47.0
+      XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
+      DESTINATION: platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.5
+    defaults:
+      run:
+        working-directory: apps/ipados
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Select Xcode and check that its Swift matches the Linux job
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+          xcrun swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
+          grep -qF "Swift version ${SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Generate the Xcode project from project.yml
+        run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml'
+      - name: Build for testing, unsigned
+        run: >-
+          xcodebuild build-for-testing
+          -project CampusLife.xcodeproj -scheme CampusLife
+          -destination "$DESTINATION"
+          -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          CODE_SIGNING_ALLOWED=NO
+      - name: Test on the iPad simulator
+        run: >-
+          xcodebuild test-without-building
+          -project CampusLife.xcodeproj -scheme CampusLife
+          -destination "$DESTINATION"
+          -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
+      - name: Count the tests that ran
+        shell: python3 {0}
+        run: |
+          import json, os, subprocess
+          summary = json.loads(subprocess.run(
+              ["xcrun", "xcresulttool", "get", "test-results", "summary",
+               "--path", os.path.join(os.environ["RUNNER_TEMP"], "CampusLife.xcresult"),
+               "--format", "json"],
+              check=True, capture_output=True, text=True,
+          ).stdout)
+          counts = {key: summary[key] for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests")}
+          print(f"CampusLife on the simulator: {summary['result']} {counts}")
+          if summary["totalTestCount"] == 0 or summary["result"] != "Passed":
+              raise SystemExit("no test ran, or a test did not pass")
