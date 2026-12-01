@@ -51,7 +51,7 @@ class Campus(private val data: UserData) {
     /** Sets the term shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editTerm(before: Term, title: String, fields: TermFields) {
         checkTerm(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(before.title, before.fields, title, fields, TermFields.serializer()))
+        patch(before.id, changes(before.title, before.fields, title, fields, TermFields.serializer()))
     }
 
     fun addCourse(title: String, fields: CourseFields): String {
@@ -62,7 +62,7 @@ class Campus(private val data: UserData) {
     /** Sets the course shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editCourse(before: Course, title: String, fields: CourseFields) {
         checkCourse(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(before.title, before.fields, title, fields, CourseFields.serializer()))
+        patch(before.id, changes(before.title, before.fields, title, fields, CourseFields.serializer()))
     }
 
     /** Deletes a term or a course. */
@@ -84,10 +84,17 @@ class Campus(private val data: UserData) {
         }
     }
 
+    /** A key of a patch: the value the user saw when the edit began, and the one they saved. */
+    private class Change(val seen: JsonElement, val to: JsonElement)
+
+    /** Sends [changes], each checked at the Hub against what the user saw (D18), not what a pull showed since. */
+    private fun patch(id: String, changes: Map<String, Change>) =
+        data.patch(EntityRef(MutableEntity.ITEM, id), changes.mapValues { it.value.to }, changes.mapValues { it.value.seen })
+
     /**
-     * The title and the members [serializer] names that differ from what was shown (D10: a patch carries only what
-     * changed). A member [fields] no longer has goes out as null, which removes it; members this build does not
-     * know are in neither and stay as they are.
+     * The title and the members [serializer] names that differ from what was shown when the edit began (D10: a patch
+     * carries only what changed). A member [fields] no longer has goes out as null, which removes it; members this
+     * build does not know are in neither and stay as they are.
      */
     private fun <T : ItemFields> changes(
         titleBefore: String,
@@ -95,12 +102,13 @@ class Campus(private val data: UserData) {
         title: String,
         fields: T,
         serializer: KSerializer<T>,
-    ): Map<String, JsonElement> {
+    ): Map<String, Change> {
         val was = before.toJson()
         val now = fields.toJson()
         val members = (0 until serializer.descriptor.elementsCount).map(serializer.descriptor::getElementName)
-        val changed = members.filter { was[it] != now[it] }.associate { "$FIELDS_PREFIX$it" to (now[it] ?: JsonNull) }
-        return if (title == titleBefore) changed else changed + (TITLE to JsonPrimitive(title))
+        val changed = members.filter { was[it] != now[it] }
+            .associate { "$FIELDS_PREFIX$it" to Change(was[it] ?: JsonNull, now[it] ?: JsonNull) }
+        return if (title == titleBefore) changed else changed + (TITLE to Change(JsonPrimitive(titleBefore), JsonPrimitive(title)))
     }
 
     private fun checkTerm(title: String, fields: TermFields) {

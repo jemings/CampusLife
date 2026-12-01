@@ -49,9 +49,13 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         return id
     }
 
-    /** Sets each key (a column or fields.<key>) to its value over what is shown now; JsonNull removes it. */
-    fun patch(ref: EntityRef, changes: Map<String, JsonElement>) {
-        if (db.inTransaction { queuePatch(ref, changes) }) wrote()
+    /**
+     * Sets each key (a column or fields.<key>) to its value; JsonNull removes it. A key in [seen] goes out with the
+     * value the user saw there, JsonNull for absent, as its from (D18), so a value another device wrote since is a
+     * conflict at the Hub; any other key goes out over what is shown now. A key already at its value is left out.
+     */
+    fun patch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement> = emptyMap()) {
+        if (db.inTransaction { queuePatch(ref, changes, seen) }) wrote()
     }
 
     fun delete(ref: EntityRef) {
@@ -94,18 +98,20 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         return id
     }
 
-    /** Holding the transaction; false when every value was already shown and nothing was queued. */
-    private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>): Boolean {
+    /** Holding the transaction; false when every key was already at its value and nothing was queued. */
+    private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
         for (key in changes.keys) require(SET_KEY.matches(key) && key != FIELDS) { "$key is not a set key" }
+        require(changes.keys.containsAll(seen.keys)) { "a seen value for a key not set" }
         val shown = requireShown(ref).row
         val hashed = textColumns[ref.entity].orEmpty()
         val set = changes
             .mapValues { (_, to) -> to.canonical() }
-            .filter { (key, to) -> valueAt(shown, key) != to }
-            .mapValues { (key, to) ->
-                val from = valueAt(shown, key)
-                val seen = if (key in hashed) Seen.TextHash(textOf(from)?.let(::textHash)) else Seen.Value(from.withExactNumbers())
-                SetEntry(seen, to)
+            .mapValues { (key, to) -> (seen[key]?.canonical() ?: valueAt(shown, key)) to to }
+            .filter { (_, change) -> change.first != change.second }
+            .mapValues { (key, change) ->
+                val (from, to) = change
+                val check = if (key in hashed) Seen.TextHash(textOf(from)?.let(::textHash)) else Seen.Value(from.withExactNumbers())
+                SetEntry(check, to)
             }
         if (set.isEmpty()) return false
         db.enqueue(Patch(UUID.randomUUID().toString(), ref.entity, ref.id, set), TransferState.PENDING)
