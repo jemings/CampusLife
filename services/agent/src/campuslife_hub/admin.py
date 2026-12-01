@@ -28,7 +28,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import backup, conflict_records, device_admin, ingest, jobs, purge, review_admin, search_admin
+from . import backup, conflict_records, conflicts_admin, device_admin, ingest, jobs, purge, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -72,6 +72,8 @@ input[name=target] { width: 100%; box-sizing: border-box; }
 .drop:hover { border-color: #333; }
 td form { display: inline; }
 .fact { color: #8a5300; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
 """
 
 
@@ -592,10 +594,10 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review and search routes included; routers are added
-    behind the same guard."""
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict and search routes included; routers
+    are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
-    for added in (router, device_admin.router, review_admin.router, search_admin.router, *routers):
+    for added in (router, device_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, *routers):
         app.include_router(added)
     app.state.admin = admin
-    return AdminGuard(app, admin.auth, port)
+    return AdminGuard(conflicts_admin.counting(app, admin), admin.auth, port)

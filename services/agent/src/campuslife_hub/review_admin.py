@@ -107,11 +107,11 @@ def _admin(request: Request) -> Admin:
     return request.app.state.admin
 
 
-def _new_id() -> str:
+def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def _hidden(name: str, value: str) -> str:
+def hidden(name: str, value: str) -> str:
     return f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
 
 
@@ -273,7 +273,7 @@ def _suggestion_card(snap: Snapshot, suggestion: dict) -> str:
         f'<section class="card"><label><input type="checkbox" name="chosen" value="{sid}"> '
         f'<a href="/suggestions/{sid}">{escape(label(snap, suggestion))}</a></label>{kind}'
         f"{_conflicts(snap, suggestion)}{_evidence(snap, suggestion['evidence'])}"
-        + "".join(_hidden(f"mutation_id.{suggestion['id']}.{decision}", _new_id()) for decision in DECISIONS)
+        + "".join(hidden(f"mutation_id.{suggestion['id']}.{decision}", new_id()) for decision in DECISIONS)
         + f"<p>{buttons}</p></section>"
     )
 
@@ -306,7 +306,7 @@ def _capture_card(snap: Snapshot, capture: dict) -> str:
     action = f"/captures/{escape(cid)}/item"
     form = (
         f'<form method="post" action="{action}">'
-        + _hidden("item_id", _new_id()) + _hidden("item_mutation_id", _new_id()) + _hidden("relation_mutation_id", _new_id())
+        + hidden("item_id", new_id()) + hidden("item_mutation_id", new_id()) + hidden("relation_mutation_id", new_id())
         + f'<label>Kind <select name="kind">{kinds}</select></label> <label>Title <input name="title" required></label> '
         "<button>Make an Item of it</button></form>"
     )
@@ -365,11 +365,11 @@ async def inbox_page(request: Request) -> Response:
     return page("Inbox", "".join(parts))
 
 
-def _refused(reason: str, status: int = 400) -> Response:
+def refused(reason: str, status: int = 400) -> Response:
     return page("Refused", f"<p>{escape(reason)}</p>", status=status)
 
 
-def _answer(result: dict) -> str:
+def answer(result: dict) -> str:
     """A Mutation's result in words. Not escaped."""
     match result["result"]:
         case "applied":
@@ -379,12 +379,12 @@ def _answer(result: dict) -> str:
         case "rejected":
             return f"rejected: {result['reason']}"
         case "duplicate":
-            return f"sent before; the first answer was {_answer(result['original'])}"
+            return f"sent before; the first answer was {answer(result['original'])}"
         case other:
             return other
 
 
-def _outcome(result: dict) -> dict:
+def outcome_of(result: dict) -> dict:
     return result["original"] if result["result"] == "duplicate" else result
 
 
@@ -398,7 +398,7 @@ def _where_it_went(snap: Snapshot, suggestion_id: str) -> str | None:
     return suggestion["proposed"]["id"] if suggestion["action"] == "patch_item" else None
 
 
-async def _apply(admin: Admin, batch: list[dict]) -> list[dict]:
+async def apply_as_hub(admin: Admin, batch: list[dict]) -> list[dict]:
     return await mutations.apply(admin.core.db, batch, admin.core.hub_device)
 
 
@@ -417,11 +417,11 @@ async def decide_form(request: Request) -> Response:
     admin = _admin(request)
     decided = _decisions(await request.form())
     if decided is None:
-        return _refused("Choose at least one Suggestion from the Inbox page, and send its form as the page drew it.")
+        return refused("Choose at least one Suggestion from the Inbox page, and send its form as the page drew it.")
     labels = await admin.core.db.read(
         lambda snap: {sid: label(snap, row) if (row := store.get(snap, EntityRef(Entity.SUGGESTION, sid))) else sid for sid, _, _ in decided}
     )
-    results = await _apply(admin, [
+    results = await apply_as_hub(admin, [
         {"mutation_id": mid, "op": f"suggestion.{decision}", "suggestion_id": sid} for sid, decision, mid in decided
     ])
     went = await admin.core.db.read(lambda snap: {sid: _where_it_went(snap, sid) for sid, _, _ in decided})
@@ -430,7 +430,7 @@ async def decide_form(request: Request) -> Response:
         link = f' <a href="/items/{escape(went[sid])}">Open the Item</a>' if decision == "accept" and went[sid] else ""
         rows.append(
             f'<tr class="result-{escape(result["result"])}"><td>{escape(labels[sid])}</td><td>{decision}</td>'
-            f"<td>{escape(_answer(result))}{link}</td></tr>"
+            f"<td>{escape(answer(result))}{link}</td></tr>"
         )
     return page("Decided", "<table><tr><th>Suggestion</th><th>Decision</th><th>Answer</th></tr>" + "".join(rows) + "</table>"
                 '<p><a href="/inbox">Back to the Inbox</a></p>')
@@ -575,21 +575,21 @@ def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
     accept = (
-        f'<form method="post" action="/suggestions/{escape(sid)}/accept">{_hidden("mutation_id", _new_id())}{"".join(fields)}'
+        f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}'
         f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
         if surface.proposed or suggestion["action"] == "add_relation"
         else ""
     )
     dismiss = (
-        f'<form method="post" action="/inbox/decide">{_hidden(f"mutation_id.{sid}.dismiss", _new_id())}'
+        f'<form method="post" action="/inbox/decide">{hidden(f"mutation_id.{sid}.dismiss", new_id())}'
         f'<p><button name="decide" value="{escape(sid)}:dismiss">Dismiss</button></p></form>'
     )
     return "".join(parts) + accept + dismiss
 
 
-def _sent_before(firsts: list[dict], to: str | None) -> Response:
+def sent_before(firsts: list[dict], to: str | None) -> Response:
     """A form whose mutation_ids were used, with the first send's answers: nothing this send asks is written."""
-    answers = "; ".join(_answer(first) for first in firsts)
+    answers = "; ".join(answer(first) for first in firsts)
     link = f'<p><a href="{escape(to)}">Open the Item</a></p>' if to else ""
     return page("Sent before", f"<p>This form was sent before, so what it says now is not written. The first answer was: {escape(answers)}.</p>"
                 f"{link}<p><small>To send it again, open its page anew.</small></p>")
@@ -615,20 +615,20 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     form = await request.form()
     mutation_id = str(form.get("mutation_id") or "")
     if not UUID.fullmatch(mutation_id):
-        return _refused("Send the form as the Suggestion's page drew it.")
+        return refused("Send the form as the Suggestion's page drew it.")
     suggestion = await _suggestion(admin, suggestion_id)
     if suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
     mutation = {"mutation_id": mutation_id, "op": "suggestion.accept", "suggestion_id": suggestion_id}
     edits = (await admin.core.db.read(lambda snap: _edit_surface(snap, suggestion))).edits(form)
-    [result] = await _apply(admin, [{**mutation, "edits": edits} if edits else mutation])
+    [result] = await apply_as_hub(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
     if result["result"] == "duplicate":
-        return _sent_before([result["original"]], f"/items/{went}" if went else None)
+        return sent_before([result["original"]], f"/items/{went}" if went else None)
     if result["result"] == "applied":
         return RedirectResponse(f"/items/{went}" if went else "/inbox", status_code=303)
     link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
-    return page("Not accepted as sent", f"<p>{escape(_answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
+    return page("Not accepted as sent", f"<p>{escape(answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
                 status=409)
 
 
@@ -676,11 +676,11 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
         tag = store.get(snap, EntityRef(Entity.TAG, tag_id))
         name = tag["name"] if tag else tag_id
         remove = f"{path}/tags/{escape(tag_id)}/remove"
-        tags.append(f'<li>{escape(name)} <form method="post" action="{remove}">{_hidden("mutation_id", _new_id())}<button>Remove</button></form></li>')
+        tags.append(f'<li>{escape(name)} <form method="post" action="{remove}">{hidden("mutation_id", new_id())}<button>Remove</button></form></li>')
     parts.append("<h2>Tags</h2>" + (f"<ul>{''.join(tags)}</ul>" if tags else "<p><small>No Tags.</small></p>"))
     parts.append(
         f'<form method="post" action="{path}/tags">'
-        + _hidden("tag_id", _new_id()) + _hidden("tag_mutation_id", _new_id()) + _hidden("relation_mutation_id", _new_id())
+        + hidden("tag_id", new_id()) + hidden("tag_mutation_id", new_id()) + hidden("relation_mutation_id", new_id())
         + '<label>Tag <input name="name" required></label> <label>Color <input type="color" name="color" value="#888888"></label> '
         "<button>Add</button> <small>A Tag of the same name is reused.</small></form>"
     )
@@ -712,13 +712,13 @@ def _done(outcomes: list[dict]) -> bool:
 async def _applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Response:
     """A batch whose Mutations were all sent before writes nothing and says so; one that a send stopped part way is
     done once each Mutation, the earlier and the new, is applied."""
-    results = await _apply(admin, batch)
-    outcomes = [_outcome(result) for result in results]
+    results = await apply_as_hub(admin, batch)
+    outcomes = [outcome_of(result) for result in results]
     if all(result["result"] == "duplicate" for result in results):
-        return _sent_before(outcomes, to if _done(outcomes) else None)
+        return sent_before(outcomes, to if _done(outcomes) else None)
     if _done(outcomes):
         return RedirectResponse(to, status_code=303)
-    return page("Not done", "<ul>" + "".join(f"<li>{escape(_answer(result))}</li>" for result in results) + "</ul>", status=409)
+    return page("Not done", "<ul>" + "".join(f"<li>{escape(answer(result))}</li>" for result in results) + "</ul>", status=409)
 
 
 @router.post("/items/{item_id}/tags")
@@ -731,13 +731,13 @@ async def add_tag_form(request: Request, item_id: str) -> Response:
     ids = _ids(form, "tag_id", "tag_mutation_id", "relation_mutation_id")
     name, color = normalized(str(form.get("name") or "")).strip(), str(form.get("color") or "").lower()
     if ids is None or not name or not COLOR.fullmatch(color):
-        return _refused("A Tag takes a name and a #rrggbb color, sent from the Item's page.")
+        return refused("A Tag takes a name and a #rrggbb color, sent from the Item's page.")
     if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id))) is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
     tag_id, tag_mutation_id, relation_mutation_id = ids
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, relation_mutation_id))
     if first is not None:
-        return _sent_before([first], f"/items/{item_id}")
+        return sent_before([first], f"/items/{item_id}")
     same = await admin.core.db.read(lambda snap: _tag_named(snap, name))
     batch = [] if same else [{"mutation_id": tag_mutation_id, "op": "create", "entity": "tag", "id": tag_id, "data": {"name": name, "color": color}}]
     tag_id = same["id"] if same else tag_id
@@ -751,7 +751,7 @@ async def remove_tag_form(request: Request, item_id: str, tag_id: str) -> Respon
     admin = _admin(request)
     ids = _ids(await request.form(), "mutation_id")
     if ids is None or not UUID.fullmatch(item_id) or not UUID.fullmatch(tag_id):
-        return _refused("Send the form as the Item's page drew it.")
+        return refused("Send the form as the Item's page drew it.")
     relation_id = f"item:{item_id}|tagged|tag:{tag_id}"
     if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.RELATION, relation_id))) is None:
         return page("Not found", "<p>The Item has no such Tag.</p>", status=404)
@@ -767,7 +767,7 @@ async def item_of_capture_form(request: Request, capture_id: str) -> Response:
     ids = _ids(form, "item_id", "item_mutation_id", "relation_mutation_id")
     kind, title = str(form.get("kind") or ""), normalized(str(form.get("title") or "")).strip()
     if ids is None or kind not in MADE_FROM_A_CAPTURE or not title:
-        return _refused(f"An Item made of a Capture takes a title and one of the kinds {', '.join(MADE_FROM_A_CAPTURE)}, sent from the Inbox page.")
+        return refused(f"An Item made of a Capture takes a title and one of the kinds {', '.join(MADE_FROM_A_CAPTURE)}, sent from the Inbox page.")
     if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.CAPTURE, capture_id))) is None:
         return page("Not found", "<p>No such Capture.</p>", status=404)
     item_id, item_mutation_id, relation_mutation_id = ids

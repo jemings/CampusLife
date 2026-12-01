@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from html import escape
 
 from fastapi.responses import HTMLResponse
 
+OPEN_CONFLICTS: ContextVar[int] = ContextVar("open_conflicts", default=0)
+"""How many ConflictRecords are open, read for the signed-in request being answered; the nav shows it (#18)."""
+
 
 def page(title: str, body: str, *, status: int = 200, signed_in: bool = True) -> HTMLResponse:
     """A local UI page: body is HTML the caller has escaped; title is escaped here."""
+    count = OPEN_CONFLICTS.get()
+    conflicts = f'<a href="/conflicts">Conflicts ({count})</a>' if count else '<a href="/conflicts">Conflicts</a>'
     nav = (
-        '<nav><a href="/">Captures</a><a href="/inbox">Inbox</a><a href="/search">Search</a><a href="/import">Import</a><a href="/jobs">Jobs</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
+        f'<nav><a href="/">Captures</a><a href="/inbox">Inbox</a>{conflicts}<a href="/search">Search</a><a href="/import">Import</a><a href="/jobs">Jobs</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
         '<form method="post" action="/logout"><button>Log out</button></form></nav>'
         if signed_in
         else ""
