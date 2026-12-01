@@ -276,15 +276,25 @@ async def test_a_zip_whose_html_member_holds_such_a_reference_is_still_read_in_t
     assert [block["text"] for block in body["blocks"] if block["block_type"] == "paragraph"] == ["x\N{REPLACEMENT CHARACTER}y", "x\N{REPLACEMENT CHARACTER}y", "plain"]
 
 
+@pytest.mark.parametrize("quote", ['"', "'", ""], ids=["double", "single", "none"])
+def test_an_overlong_reference_in_an_attribute_value_does_not_crash_and_the_text_stays(tmp_path, quote):
+    page = f"<a title={quote}&#{'1' * 5000};{quote}>link</a><p>after</p>"
+
+    assert text_of(extracted(tmp_path, page.encode())) == ["link", "after"]
+
+
 @pytest.mark.parametrize(
     ("page", "shown"),
     [
         ("&#44032;&#xAC00;&#XAC00;&amp;&lt;", "\N{HANGUL SYLLABLE GA}" * 3 + "&<"),
         ("&#0;&#xD800;&#x110000;&#" + "9" * 20 + ";", "\N{REPLACEMENT CHARACTER}" * 4),
-        ("&#" + "0" * 5000 + "65;", "\N{REPLACEMENT CHARACTER}"),
+        *[(f"&#{'0' * zeros}65{semicolon}", "A") for zeros in (21, 4000, 5000) for semicolon in (";", "")],
+        ("&#x" + "0" * 30 + "41;", "A"),
+        ("&#" + "0" * 5000 + "0;", "\N{REPLACEMENT CHARACTER}"),
+        ("&#" + "0" * 5000 + "1" * 21 + ";", "\N{REPLACEMENT CHARACTER}"),
         ("&#" + "1" * 5000 + ";&#44032;", "\N{REPLACEMENT CHARACTER}\N{HANGUL SYLLABLE GA}"),
     ],
-    ids=["ordinary", "out of range", "padded with zeros", "overlong then ordinary"],
+    ids=["ordinary", "out of range", *[f"{zeros} zeros{semicolon}" for zeros in (21, 4000, 5000) for semicolon in (";", " no ;")], "hex padded", "all zeros", "padded overlong", "overlong then ordinary"],
 )
 def test_character_references_read_as_html_unescape_reads_them_and_an_overlong_numeric_one_as_a_replacement_character(tmp_path, page, shown):
     assert text_of(extracted(tmp_path, f"<p>{page}</p>".encode())) == [shown]
