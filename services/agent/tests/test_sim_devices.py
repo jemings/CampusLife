@@ -427,6 +427,31 @@ async def test_a_mutation_whose_answer_was_lost_is_kept_sixty_days_from_the_answ
         await assert_nothing_lost(hub, phone)
 
 
+async def test_an_edit_a_restored_hub_lost_and_applied_again_comes_back_from_a_backup_younger_than_sixty_days(tmp_path):
+    """#3 PR #114 re-review: a restored Hub that lost an edit applies it again when it comes back after the 409, and
+    answers applied, not duplicate. The retention starts again at that answer, so a second restore from a backup taken
+    in between, younger than SENT_RETENTION_DAYS, still gets the edit back."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await hub.back_up()
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        mutation_id = phone.submitted[0]["mutation_id"]
+        hub.clock.advance(days=50)
+        restored = await hub.restore()
+        assert not restored.beyond_resend
+        await hub.back_up()
+        await restored_and_approved(hub, phone, restored=restored)
+        assert phone.results[mutation_id]["result"] == "applied"
+        hub.clock.advance(days=11)
+
+        restored = await restored_and_approved(hub, phone)
+
+        assert not restored.beyond_resend
+        assert ("item", homework) in await hub.feed()
+        await assert_nothing_lost(hub, phone)
+
+
 async def test_a_sending_that_never_reached_the_hub_does_not_start_the_retention(tmp_path, monkeypatch):
     """#3 PR #114 review: the Hub sleeps through the first sending and applies the edit 61 days later. Kept from that
     answer, the edit still goes again to a Hub restored from a backup younger than SENT_RETENTION_DAYS."""

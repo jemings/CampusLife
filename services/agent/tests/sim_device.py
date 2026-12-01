@@ -146,7 +146,8 @@ class SimHub:
         assert await devices.approve(self.core, device.device_id, now=self.clock())
 
     async def back_up(self) -> None:
-        await backup.back_up(self.core, self.drive)
+        """Write a generation dated by this clock, as restore reads its age by it."""
+        await backup.back_up(self.core, self.drive, clock=self.clock)
         self._backed_up = len(self.received)
 
     async def restore(self) -> backup.Restored:
