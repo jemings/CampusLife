@@ -6,6 +6,9 @@
 *.key
 *.p12
 *.pfx
+*.p8
+*.cer
+*.mobileprovision
 secrets/
 credentials/
 
@@ -80,3 +83,5 @@ DerivedData/
 .swiftpm/
 *.xcuserstate
 *.xcuserdatad/
+# generated from apps/ipados/project.yml by XcodeGen
+/apps/ipados/*.xcodeproj/

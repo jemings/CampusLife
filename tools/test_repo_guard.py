@@ -7,12 +7,14 @@ from pathlib import Path
 
 from repo_guard import (
     FIXTURE_SIZE_LIMIT,
+    SECRET_SUFFIXES,
     ViolationKind,
     display_path,
     find_violations,
 )
 
 GUARD = Path(__file__).with_name("repo_guard.py")
+REPO_ROOT = GUARD.parent.parent
 
 
 def kinds(files: dict[str, int]) -> dict[str, ViolationKind]:
@@ -36,6 +38,20 @@ class SecretPathTest(unittest.TestCase):
         found = kinds({p: 1 for p in paths})
         self.assertEqual(set(found), set(paths))
         self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
+
+    def test_apple_signing_material_is_a_violation(self):
+        paths = ["AuthKey_ABC123.p8", "apps/ipados/CampusLife.mobileprovision", "dist.cer", "a/Dist.P12"]
+        found = kinds({p: 1 for p in paths})
+        self.assertEqual(set(found), set(paths))
+        self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
+
+    def test_gitignore_ignores_every_secret_suffix(self):
+        names = [f"apps/x/sample{suffix}" for suffix in SECRET_SUFFIXES]
+        ignored = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--stdin"],
+            input="\n".join(names), capture_output=True, text=True,
+        ).stdout.splitlines()
+        self.assertEqual(sorted(ignored), sorted(names))
 
     def test_secrets_and_credentials_directories_are_violations(self):
         paths = ["secrets/token.txt", "apps/hub/credentials/a.json", "x/secrets/y/z"]
