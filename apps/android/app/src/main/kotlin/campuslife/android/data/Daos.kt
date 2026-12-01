@@ -188,6 +188,9 @@ interface CaptureDao {
     @Query("UPDATE local_capture SET seal = :seal WHERE id = :id")
     fun setSeal(id: String, seal: String)
 
+    @Query("DELETE FROM local_capture WHERE id = :id")
+    fun remove(id: String)
+
     @Insert
     fun addAttachment(attachment: LocalAttachment)
 

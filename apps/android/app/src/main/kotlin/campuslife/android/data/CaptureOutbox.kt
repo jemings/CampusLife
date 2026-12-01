@@ -97,7 +97,10 @@ class CaptureOutbox(
         return attachment.id
     }
 
-    /** Seals the Capture; its capture.commit goes out once every Blob is stored (decision 6). Sealing again does nothing. */
+    /**
+     * Seals the Capture; its capture.commit goes out once every Blob is stored (decision 6). Sealing again does nothing.
+     * A Capture with no file, url or note is refused, as the Hub would refuse it: [discard] it instead.
+     */
     fun seal(captureId: String, timeline: Timeline? = null) {
         if (db.inTransaction { queueSeal(captureId, timeline) }) wrote()
     }
@@ -109,6 +112,9 @@ class CaptureOutbox(
         val draft = wireJson.decodeFromString(CaptureCommit.serializer(), capture.draft)
         val attachments = db.captures().attachments(captureId)
             .map { wireJson.decodeFromString(CommitAttachment.serializer(), it.body) }
+        require(attachments.isNotEmpty() || draft.url != null || draft.userNote != null) {
+            "capture $captureId holds no file, url or note"
+        }
         db.captures().setSeal(captureId, SEALED)
         val commit = draft.copy(attachments = attachments, timeline = timeline)
         db.enqueue(CommitCapture(UUID.randomUUID().toString(), commit), TransferState.HELD)
@@ -117,13 +123,17 @@ class CaptureOutbox(
     }
 
     /** Drops an open Capture that holds no file, such as a recording that died as it began. */
-    fun discard(captureId: String): Unit = TODO()
+    fun discard(captureId: String) = db.inTransaction {
+        requireOpen(captureId)
+        check(db.captures().attachmentCount(captureId) == 0) { "capture $captureId holds files" }
+        db.captures().remove(captureId)
+    }
 
     /** Whether the Capture is there and still takes files. */
-    fun isOpen(captureId: String): Boolean = TODO()
+    fun isOpen(captureId: String): Boolean = db.captures().get(captureId)?.seal == OPEN
 
     /** How many files the Capture holds. */
-    fun fileCount(captureId: String): Int = TODO()
+    fun fileCount(captureId: String): Int = db.captures().attachmentCount(captureId)
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
