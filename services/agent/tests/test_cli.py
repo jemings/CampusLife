@@ -592,6 +592,7 @@ async def test_serve_puts_the_sync_listener_on_8730_beside_the_admin_listener_an
     assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
     assert (config.admin_port, config.sync_port) == (8731, 8730)
     assert config.devices == DeviceSettings(public_url=None, dormant_after=timedelta(days=90))
+    assert config.trash_after == timedelta(days=30)
     async with open_core(root, create=False, sync_roots=[]) as core:
         redactor = Redactor()
         app = sync_app(Hosted(core, runner=None, redactor=redactor, devices=config.devices))
@@ -643,6 +644,31 @@ def test_serve_takes_a_dormant_period_of_up_to_a_hundred_years(tmp_path, monkeyp
 
     [config] = started
     assert config.devices.dormant_after == timedelta(days=36500)
+
+
+@pytest.mark.parametrize("days", ["1", "3650"])
+def test_serve_takes_a_trash_period_from_one_day_to_ten_years(tmp_path, monkeypatch, days):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    started = []
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(config))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+
+    assert hub(root, "serve", "--trash-days", days) == 0
+
+    [config] = started
+    assert config.trash_after == timedelta(days=int(days))
+
+
+@pytest.mark.parametrize("days", ["0", "3651", "-1", "abc"])
+def test_a_trash_period_outside_one_day_to_ten_years_is_refused_before_anything_runs(tmp_path, capsys, monkeypatch, days):
+    monkeypatch.setattr(host, "run_hub", lambda *args, **kwargs: pytest.fail("serve ran"))
+
+    assert exit_code(tmp_path / "CampusLife", "serve", "--trash-days", days) == 2
+
+    shown = capsys.readouterr().err
+    assert f"argument --trash-days: {days!r} is not a whole number from 1 to 3650" in shown
+    assert "Traceback" not in shown
 
 
 @pytest.mark.parametrize("days", ["36501", "10000000000"])

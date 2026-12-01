@@ -22,7 +22,7 @@ from sync_contract import checked
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 
-from campuslife_hub import backup, devices, host, jobs, mutations, purge, sync_devices
+from campuslife_hub import backup, devices, host, jobs, mutations, purge, sync_devices, trash
 from campuslife_hub.core import open_core
 from campuslife_hub.db import Database
 from campuslife_hub.devices import DeviceSettings, Refusal, RefusalCode
@@ -384,6 +384,81 @@ async def test_a_failure_elsewhere_in_maintenance_still_makes_unseen_devices_dor
             await until(dormant)
 
     assert "maintenance failed" in caplog.text
+
+
+def in_the_trash(item_id):
+    return [created_note("휴지통의 메모") | {"id": item_id}, {"mutation_id": str(uuid.uuid4()), "op": "delete", "entity": "item", "id": item_id}]
+
+
+async def gone_from_the_trash(core, item_id):
+    """Whether the Item left the trash for good: its tombstone is on the feed."""
+    row = await core.db.read(lambda snap: snap.execute("SELECT deleted FROM sync_index WHERE entity = 'item' AND id = ?", (item_id,)).fetchone())
+    return row == (1,)
+
+
+async def test_maintenance_lets_go_of_the_trash_after_the_period_serve_was_given(tmp_path):
+    """Seven days rather than the default thirty, so the round can only have used the period serve was given."""
+    config = {"maintenance_every": timedelta(seconds=0.05), "trash_after": timedelta(days=7)}
+    note = str(uuid.uuid4())
+
+    async with serving(tmp_path, config=config, clock=lambda: datetime.now(UTC) + timedelta(days=8)) as (core, *_):
+        await mutations.apply(core.db, in_the_trash(note), core.hub_device)
+
+        await until(lambda: gone_from_the_trash(core, note))
+
+
+async def test_a_failure_to_make_devices_dormant_or_to_finish_purges_still_lets_go_of_the_trash(tmp_path, caplog, monkeypatch):
+    config = {"maintenance_every": timedelta(seconds=0.05)}
+    note = str(uuid.uuid4())
+
+    async def overflowing(core, *, now, dormant_after):
+        raise OverflowError("date value out of range")
+
+    async def unplugged(now):
+        raise OSError("disk unplugged")
+
+    monkeypatch.setattr(devices, "mark_dormant", overflowing)
+    with caplog.at_level(logging.ERROR, logger="campuslife_hub.host"):
+        async with serving(tmp_path, config=config, clock=lambda: datetime.now(UTC) + timedelta(days=31)) as (core, *_):
+            core.blobs.collect_garbage = unplugged
+            await mutations.apply(core.db, in_the_trash(note), core.hub_device)
+
+            await until(lambda: gone_from_the_trash(core, note))
+
+    assert "making unseen devices dormant failed" in caplog.text
+    assert "maintenance failed" in caplog.text
+
+
+async def test_a_failure_to_let_go_of_the_trash_leaves_the_rest_of_maintenance_running(tmp_path, caplog, monkeypatch):
+    left = tmp_path / "purged.pdf"
+    left.write_bytes(b"synthetic purged slides")
+    paired_at = datetime.now(UTC)
+    config = {"maintenance_every": timedelta(seconds=0.05), "devices": DeviceSettings(dormant_after=timedelta(days=30))}
+
+    async def locked(db, *, now, trash_after):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(trash, "expire", locked)
+    with caplog.at_level(logging.ERROR, logger="campuslife_hub.host"):
+        async with serving(tmp_path, config=config, clock=lambda: paired_at + timedelta(days=31)) as (core, *_):
+            sha = (await core.blobs.put_file(left)).sha256
+            target = purge.PurgeTarget(blobs=(sha,))
+            await core.db.write(lambda tx: tx.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,)))
+            await core.db.write(lambda tx: tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES ('j', ?, '2026-03-02T00:30:00.000Z')",
+                                                       (target.to_json(),)))
+            redactor = Redactor()
+            offer = await devices.offer(core, now=paired_at, public_url="https://campus-laptop.tail0a1b2c.ts.net", redactor=redactor)
+            request = devices.PairRequest(offer.secret, devices.ClientPlatform.ANDROID, "Fold8", "0.1.0")
+            paired = await devices.pair(core, request, now=paired_at, limiter=devices.PairingLimiter(), redactor=redactor)
+
+            async def finished_and_dormant():
+                (done,) = await core.db.read(lambda snap: snap.execute("SELECT finished_at IS NOT NULL FROM purge_journal").fetchone())
+                record = await core.db.read(lambda snap: devices.device(snap, paired.device_id))
+                return bool(done) and record.state == devices.DeviceState.DORMANT
+
+            await until(finished_and_dormant)
+
+    assert "letting go of the trash failed" in caplog.text
 
 
 async def test_stopping_leaves_behind_a_handler_that_will_not_end_and_its_job_running(tmp_path, caplog):
