@@ -22,6 +22,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.crypto.KeyGenerator
+import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -56,7 +57,7 @@ class AppGraphTest {
     fun `a write with a link starts the passes again`() {
         linked("https://hub.example.invalid/")
 
-        graph.items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))
+        offMain { graph.items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap()))) }
 
         val work = WorkManager.getInstance(app)
         assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().size)
@@ -70,7 +71,7 @@ class AppGraphTest {
         waitFor { classAlarms() > 0 }
         graph.alarmSettings.setClassAlarms(ClassAlarms(enabled = false))
 
-        assertEquals(SyncOutcome.HubNotReached, graph.sync.run(false))
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
 
         assertEquals(0, classAlarms())
     }
@@ -87,6 +88,13 @@ class AppGraphTest {
     private fun classAlarms(): Int = shadowOf(alarmManager).scheduledAlarms
         .map { shadowOf(it.operation).savedIntent }
         .count { it.action == AlarmScheduler.ACTION_FIRE }
+
+    /** Runs [block] on a thread of its own, as the app's writes and passes run: Room refuses the main thread. */
+    private fun <T> offMain(block: () -> T): T {
+        var result: Result<T>? = null
+        thread { result = runCatching(block) }.join()
+        return result!!.getOrThrow()
+    }
 
     private fun waitFor(condition: () -> Boolean) {
         val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()

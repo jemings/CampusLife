@@ -14,6 +14,7 @@ import campuslife.wire.TaskFields
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,7 +40,7 @@ class AlarmReceiversTest {
     fun `an alarm going off posts its notification`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val at = Instant.now().plus(Duration.ofHours(1)).truncatedTo(ChronoUnit.MILLIS)
-        app.graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = TaskFields(Progress.PLANNED, reminders = listOf(at)).toJson()))
+        offMain { app.graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = TaskFields(Progress.PLANNED, reminders = listOf(at)).toJson())) }
         val fire = shadowOf(alarmManager).scheduledAlarms
             .map { shadowOf(it.operation).savedIntent }
             .single { it.action == AlarmScheduler.ACTION_FIRE }
@@ -49,6 +50,13 @@ class AlarmReceiversTest {
         val notifications = app.getSystemService(NotificationManager::class.java)
         waitFor { shadowOf(notifications).allNotifications.isNotEmpty() }
         assertEquals("보고서", shadowOf(notifications).allNotifications.single().extras.getCharSequence("android.title").toString())
+    }
+
+    /** Runs [block] on a thread of its own, as the app's writes and passes run: Room refuses the main thread. */
+    private fun <T> offMain(block: () -> T): T {
+        var result: Result<T>? = null
+        thread { result = runCatching(block) }.join()
+        return result!!.getOrThrow()
     }
 
     private fun waitFor(condition: () -> Boolean) {
