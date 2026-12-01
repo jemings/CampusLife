@@ -1109,6 +1109,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **필터(`search/scope.py`, #11 계약 결정 4):** 질의할 때마다 메인 DB 스냅샷에서 `members(snap, Filter)`로 통과할 출처를 계산하고, 색인 질의를 그 출처로 좁힙니다(`docs.source IN json_each(?)`). 색인에는 과목·태그·날짜를 넣지 않으므로 Relation이 바뀌어도 재색인하지 않습니다.
 - 구성원은 둘입니다. Item, 그리고 Blob의 holder(Attachment, 또는 `web_snapshot` Artifact가 가리키는 Capture). holder는 자기 파일명(Attachment)과 그 Blob의 추출 블록을 구성원으로 만듭니다.
+- holder가 `about`인 곳은 자기 Relation이 닿는 곳입니다. Capture holder는 거기에 그 Capture의 Attachment들의 Relation이 닿는 곳을 더합니다. commit은 Attachment가 있는 Capture의 links를 Attachment에만 겁니다(A5). 그래서 스크린샷과 함께 공유한 링크의 스냅샷 본문은 스크린샷에 걸린 과목·태그에 속합니다(PR #107 리뷰).
 - 규칙은 `RULES` 표 한 곳에 있고, 필터마다 Item용과 holder용이 짝입니다.
   - 과목: 그 과목 Item, `fields.course_id`가 그 과목인 Item, 그 과목이나 그 과목의 lecture_session에 `about`인 Item·holder.
   - 학기: 그 학기 Item, `fields.term_id`가 그 학기인 과목, 그 과목들에 속하는 것, 그 학기에 `about`인 것.
@@ -1133,6 +1134,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 질의 문자열과 필터 파라미터(course, term, tag, kind, from, to)는 라우터에서 한 번 `Query`·`Filter`로 파싱합니다. id가 UUID가 아니거나, kind가 `[a-z][a-z_]*`가 아니거나, 날짜가 `YYYY-MM-DD`가 아니거나, from이 to보다 늦으면 400입니다. `QueryTooLong`도 400입니다.
 - 결과마다 Item 화면, 원본 내려받기, Blob이면 그 원본들과 블록의 Locator를 글로 보여 줍니다. 한 화면은 50개까지입니다.
 - snippet은 저장한 원문에서 Python으로 자릅니다(`search/snippet.py`). 원문을 `fold_original`로 접은 글에서 접은 질의 항을 찾고, 접은 글자마다 원문 위치를 기억해 원문 그대로 표시합니다("İ"처럼 접으면 두 글자가 되는 경우). 화면은 조각마다 HTML escape하고 찾은 곳만 `<mark>`로 감쌉니다.
+  - 글자마다 접는 것은 첫 항이 든 2,048자 조각과 보여 줄 창뿐입니다. 조각마다 먼저 `fold_original`로 통째로 접어 항이 있는지 봅니다.
+  - snippet은 메인 DB 읽기 thread(`db.read`) 밖의 worker thread에서 만듭니다. 그 thread는 하나뿐이고 기기 sync도 씁니다. 200,000자 블록 hit 50개에서 `db.read`가 붙잡힌 최대 시간은 고치기 전 3.79–3.85 s, 고친 뒤 0.000–0.001 s, 요청 전체는 0.25 s입니다(로컬 합성, SQLite 3.45.1, 5회, PR #107 리뷰).
+  - 받아들인 한계: 한 글자씩 접으면 문맥을 보는 소문자화를 잃습니다. 그리스어 끝 "Σ"는 질의에서 "ς", 원문 글자에서 "σ"가 되어, 그 자리는 보이지만 표시되지 않습니다. 검색 자체는 글 전체를 접으므로 영향이 없습니다.
 
 ---
 
