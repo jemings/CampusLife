@@ -13,7 +13,9 @@ __all__ = ["blob_store", "device"]
 
 
 def captured(capture_id, attachments):
-    return {"id": capture_id, "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": attachments}
+    """A Capture of attachments, or with none, of a link."""
+    link = {} if attachments else {"url": "https://example.invalid/notice"}
+    return {"id": capture_id, "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": attachments, **link}
 
 
 def web_snapshot(capture_id, sha):
@@ -42,7 +44,8 @@ async def test_a_blob_is_held_by_every_attachment_that_names_it(db, device, blob
 
 async def test_a_snapshot_blob_is_held_by_the_capture_its_web_snapshot_artifact_is_about(db, device, blob_store, tmp_path):
     link = new_id()
-    await apply(db, device, commit(captured(link, [])))
+    [taken] = await apply(db, device, commit(captured(link, [])))
+    assert taken["result"] == "applied", taken
     snapshot = await store_bytes(blob_store, tmp_path, b"<html>synthetic notice page</html>")
     artifact = web_snapshot(link, snapshot)
     assert validate("artifact/artifact", artifact) == []
