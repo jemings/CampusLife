@@ -47,8 +47,9 @@ object AlarmPlanner {
 
     fun plan(items: List<UserData.ItemView>, classAlarms: ClassAlarms, now: Instant): List<Alarm> {
         val until = now + HORIZON
-        val classes = if (classAlarms.enabled) items.flatMap { classes(it, Duration.ofMinutes(classAlarms.leadMinutes.toLong()), now, until) } else emptyList()
-        return (classes + items.flatMap { reminders(it, now, until) })
+        val lead = Duration.ofMinutes(classAlarms.leadMinutes.toLong())
+        val beforeClass = if (classAlarms.enabled) items.flatMap { classes(it, lead, now, until) } else emptyList()
+        return (beforeClass + items.flatMap { reminders(it, now, until) })
             .distinctBy { it.key }
             .sortedBy { it.at }
             .take(MAX_ALARMS)
