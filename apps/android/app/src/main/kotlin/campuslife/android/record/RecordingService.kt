@@ -57,7 +57,7 @@ class RecordingService : Service() {
         if (action == ACTION_START) startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         handler.post {
             when (action) {
-                ACTION_START -> start(intent?.getStringExtra(EXTRA_COURSE_ID))
+                ACTION_START -> start(intent.getStringExtra(EXTRA_COURSE_ID))
                 ACTION_PAUSE -> recordings.pause()
                 ACTION_RESUME -> recordings.resume()
                 ACTION_STOP -> {
