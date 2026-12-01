@@ -625,6 +625,40 @@ async def test_stopping_does_not_count_a_thread_that_returned_and_is_still_endin
         may_end.set()
 
 
+def test_a_raising_call_is_not_counted_afterwards():
+    before = host._DaemonThreads.unfinished_calls()
+    future = host._DaemonThreads().submit(lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        future.result(10)
+    assert host._DaemonThreads.unfinished_calls() == before
+
+
+def test_a_call_cancelled_before_it_runs_is_not_counted(monkeypatch):
+    started = []
+    real_start = threading.Thread.start
+    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self))
+    before = host._DaemonThreads.unfinished_calls()
+    future = host._DaemonThreads().submit(lambda: 1)
+    assert future.cancel()
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+    [thread] = started
+    real_start(thread)
+    thread.join(10)
+    assert host._DaemonThreads.unfinished_calls() == before
+
+
+def test_a_thread_that_cannot_start_is_not_counted(monkeypatch):
+    before = host._DaemonThreads.unfinished_calls()
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    with pytest.raises(RuntimeError):
+        host._DaemonThreads().submit(lambda: 1)
+    assert host._DaemonThreads.unfinished_calls() == before
+
+
 SYNC_TOKEN = "phone-token-" + "y" * 40
 SYNC_HEADERS = {"CampusLife-Contract": "1", "Authorization": f"Bearer {SYNC_TOKEN}"}
 
