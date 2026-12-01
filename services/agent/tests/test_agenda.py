@@ -79,19 +79,19 @@ async def test_a_timed_event_spans_the_seoul_days_from_its_start_to_its_end(db, 
 async def test_each_kind_gives_its_dates_their_roles(db, device):
     """An opportunity's starts_at is when applications open, not when something takes place (#10 boundary)."""
     course = new_id()
-    opportunity, exam, session, other = await made(
+    opportunity, exam, session, notice = await made(
         db, device,
         item("opportunity", "장학금", starts_at="2026-03-02T00:00:00.000Z", due_at="2026-03-02T09:00:00.000Z"),
         item("exam", "중간고사", {"course_id": course}, starts_at="2026-03-02T01:00:00.000Z", ends_at="2026-03-02T02:15:00.000Z"),
         item("lecture_session", "1주차", {"course_id": course, "date": seoul_day("2026-03-02")}),
-        item("future_kind", "모르는 종류", starts_at="2026-03-02T03:00:00.000Z"),
+        item("announcement", "설명회 공지", starts_at="2026-03-02T03:00:00.000Z"),
     )
 
     assert seen(await entries(db, date(2026, 3, 2))) == [
         (session, Role.SESSION, date(2026, 3, 2), None, True),
         (opportunity, Role.OPENS, "2026-03-02T00:00:00.000Z", None, False),
         (exam, Role.HAPPENS, "2026-03-02T01:00:00.000Z", "2026-03-02T02:15:00.000Z", False),
-        (other, Role.HAPPENS, "2026-03-02T03:00:00.000Z", None, False),
+        (notice, Role.HAPPENS, "2026-03-02T03:00:00.000Z", None, False),
         (opportunity, Role.DUE, "2026-03-02T09:00:00.000Z", None, False),
     ]
 
