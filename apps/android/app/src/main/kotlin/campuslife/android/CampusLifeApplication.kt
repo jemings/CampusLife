@@ -30,6 +30,7 @@ import campuslife.android.sync.SyncRunner
 import campuslife.android.sync.SyncSchedule
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
+import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.PairingModel
 import java.io.File
@@ -62,20 +63,12 @@ class AppGraph(
     private val scheduler by lazy { SyncScheduler(WorkManager.getInstance(context)) }
 
     /** WorkManager is set up when a schedule first changes, not when the app opens. */
-    val schedule: SyncSchedule = object : SyncSchedule {
-        override fun requestSync() = scheduler.requestSync()
-
-        override fun keepPeriodic() = scheduler.keepPeriodic()
-
-        override fun requestLarge() = scheduler.requestLarge()
-
-        override fun stopUntilUserActs() = scheduler.stopUntilUserActs()
-    }
+    val schedule: SyncSchedule = WorkManagerSchedule { scheduler }
 
     /** The vault is kept out of backups: the Keystore key that opens it stays on this device. */
     val link: DeviceLink by lazy {
         DeviceLink(
-            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer { KeystoreKey.get(VAULT_KEY) }),
+            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer(vaultKey)),
             store,
             schedule,
             Pairing(),

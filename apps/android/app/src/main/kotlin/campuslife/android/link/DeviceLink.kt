@@ -69,22 +69,11 @@ class DeviceLink(
      * The app opened: the kept link, with the passes that run by themselves kept when there is one, so a move to
      * another Hub cut short has a pass to finish it.
      */
-    fun opened(): Linked? = linked()?.also {
-        try {
-            schedule.keepPeriodic()
-        } catch (_: Exception) {
-            // WorkManager not set up: the link still shows, and the next pairing or reissue schedules the passes.
-        }
-    }
+    fun opened(): Linked? = linked()?.also { schedule.keepPeriodic() }
 
     /** The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again. */
     fun wrote() {
-        if (linked() == null) return
-        try {
-            startPasses()
-        } catch (_: Exception) {
-            // WorkManager not set up: what was written waits in the store, and the app's next start schedules the passes.
-        }
+        if (linked() != null) startPasses()
     }
 
     /**
