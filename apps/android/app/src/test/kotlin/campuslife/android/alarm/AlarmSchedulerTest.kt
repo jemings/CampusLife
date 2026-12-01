@@ -77,7 +77,7 @@ class AlarmSchedulerTest {
     }
 
     @Test
-    fun `without the exact-alarm permission every alarm is approximate`() {
+    fun `without the exact-alarm permission each moment has an alarm within 10 minutes and one that goes off in Doze`() {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         items = listOf(course)
 
@@ -86,8 +86,11 @@ class AlarmSchedulerTest {
         assertEquals(
             listOf(
                 Triple("2026-03-01T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-01T23:50:00Z", APPROXIMATE, true),
                 Triple("2026-03-03T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-03T23:50:00Z", APPROXIMATE, true),
                 Triple("2026-03-08T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-08T23:50:00Z", APPROXIMATE, true),
                 Triple("2026-03-02T23:00:00Z", APPROXIMATE, true),
             ),
             scheduled(),
@@ -114,7 +117,42 @@ class AlarmSchedulerTest {
 
         AlarmScheduler(context, { items }, AlarmSettings(prefs), clock).replan()
 
-        assertEquals(listOf("2026-03-02T03:00:00Z", "2026-03-02T23:00:00Z"), scheduled().map { it.first })
+        assertEquals(listOf("2026-03-02T03:00:00Z", "2026-03-02T03:00:00Z", "2026-03-02T23:00:00Z"), scheduled().map { it.first })
+    }
+
+    @Test
+    fun `a plan takes off both alarms of an approximate moment, and an exact plan leaves neither`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        items = listOf(task)
+        scheduler.replan()
+        assertEquals(2, firing().size)
+
+        items = emptyList()
+        AlarmScheduler(context, { items }, AlarmSettings(prefs), clock).replan()
+        assertEquals(emptyList<Intent>(), firing())
+
+        items = listOf(task)
+        scheduler.replan()
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        scheduler.replan()
+        assertEquals(listOf(Triple("2026-03-02T03:00:00Z", EXACT, true)), scheduled().dropLast(1))
+    }
+
+    @Test
+    fun `the two alarms of an approximate moment post one notification, and the first to go off takes the other off`() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        items = listOf(task)
+        scheduler.replan()
+        val fires = firing()
+        assertEquals(2, fires.size)
+        val after = AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:01:00Z"), ZoneOffset.UTC))
+
+        after.fired(fires[0])
+        assertTrue(firing().none { it.filterEquals(fires[1]) })
+        after.fired(fires[1])
+
+        assertEquals(listOf("보고서"), shadowOf(notifications).allNotifications.map { it.extras.getCharSequence(Notification.EXTRA_TITLE).toString() })
     }
 
     @Test
@@ -193,7 +231,7 @@ class AlarmSchedulerTest {
         scheduler.fired(wake)
 
         assertEquals(emptyList<Notification>(), shadowOf(notifications).allNotifications)
-        assertEquals(listOf("2026-03-02T03:00:00Z", "2026-03-02T23:00:00Z"), scheduled().map { it.first })
+        assertEquals(listOf("2026-03-02T03:00:00Z", "2026-03-02T03:00:00Z", "2026-03-02T23:00:00Z"), scheduled().map { it.first })
     }
 
     @Test
@@ -221,14 +259,27 @@ class AlarmSchedulerTest {
     /** (trigger, window, allowed while idle) of each alarm set, soonest first; the wake last. */
     private fun scheduled(): List<Triple<String, Long, Boolean>> =
         shadowOf(alarmManager).scheduledAlarms
-            .sortedWith(compareBy({ if (shadowOf(it.operation).savedIntent.action == AlarmScheduler.ACTION_REPLAN) 1 else 0 }, { it.triggerAtMs }))
+            .sortedWith(soonest)
             .map { Triple(Instant.ofEpochMilli(it.triggerAtMs).toString(), it.windowLengthMs, it.isAllowWhileIdle) }
 
     /** The broadcast the [scheduled]th alarm, soonest first and the wake last, sends when it goes off. */
     private fun intentOf(scheduled: Int): Intent =
         shadowOf(alarmManager).scheduledAlarms
-            .sortedWith(compareBy({ if (shadowOf(it.operation).savedIntent.action == AlarmScheduler.ACTION_REPLAN) 1 else 0 }, { it.triggerAtMs }))[scheduled]
+            .sortedWith(soonest)[scheduled]
             .let { shadowOf(it.operation).savedIntent }
+
+    /** The broadcasts of the alarms set for the plan's moments, soonest first, the one within a window before the other. */
+    private fun firing(): List<Intent> =
+        shadowOf(alarmManager).scheduledAlarms.sortedWith(soonest)
+            .map { shadowOf(it.operation).savedIntent }
+            .filter { it.action == AlarmScheduler.ACTION_FIRE }
+
+    /** The plan's alarms by their moment, the one within a window before the one allowed while idle; the wake last. */
+    private val soonest = compareBy<ShadowAlarmManager.ScheduledAlarm>(
+        { if (shadowOf(it.operation).savedIntent.action == AlarmScheduler.ACTION_REPLAN) 1 else 0 },
+        { it.triggerAtMs },
+        { it.isAllowWhileIdle },
+    )
 
     private fun view(kind: ItemKind, title: String, fields: ItemFields): UserData.ItemView {
         val id = UUID.randomUUID().toString()

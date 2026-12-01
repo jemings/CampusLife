@@ -1,6 +1,8 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -46,6 +48,18 @@ class CampusScreenTest {
 
     @After
     fun close() = db.close()
+
+    @Test
+    fun `a draft being typed survives the screen being recreated`() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { CampusScreen(model) }
+        compose.onNodeWithText(context.getString(R.string.campus_add_course)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.campus_title)).performTextInput("자료구조")
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithText("자료구조").assertIsDisplayed()
+    }
 
     @Test
     fun `a course typed with a weekly slot is saved, and the list shows it`() {

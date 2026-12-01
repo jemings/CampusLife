@@ -24,6 +24,7 @@ import campuslife.wire.LocalTimeRule
 import campuslife.wire.Mutation
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
+import campuslife.wire.Seen
 import campuslife.wire.Semester
 import campuslife.wire.TermFields
 import campuslife.wire.wireJson
@@ -220,6 +221,29 @@ class CampusTest {
     }
 
     @Test
+    fun `an edit begun before a pull sends only what the user changed`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 301"))))
+        val before = courseShown(id)
+        pulledAgain(id, ItemKind.COURSE, "자료구조(영강)", JsonObject(mapOf("room" to JsonPrimitive("공학관 303"))))
+
+        campus.editCourse(before, "자료구조", before.fields.copy(instructor = "김교수"))
+
+        assertEquals(setOf("fields.instructor"), (sent().single() as Patch).set.keys)
+        assertEquals("자료구조(영강)" to "공학관 303", timetable().courses.single().let { it.title to it.fields.room })
+    }
+
+    @Test
+    fun `an edit begun before a pull checks the Hub against the value the user saw`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 301"))))
+        val before = courseShown(id)
+        pulledAgain(id, ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 303"))))
+
+        campus.editCourse(before, "자료구조", before.fields.copy(room = "공학관 302"))
+
+        assertEquals(Seen.Value(JsonPrimitive("공학관 301")), (sent().single() as Patch).set.getValue("fields.room").seen)
+    }
+
+    @Test
     fun `a session needs a course that is shown`() {
         val term = campus.addTerm("1학기", SPRING)
 
@@ -245,6 +269,15 @@ class CampusTest {
         sync.beginPull()
         sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = listOf(change), nextSince = rev, hasMore = false))
         return id
+    }
+
+    /** The Hub sending [id] again at a later rev. */
+    private fun pulledAgain(id: String, kind: ItemKind, title: String, fields: JsonObject) {
+        rev += 1
+        val row = Item(id = id, kind = kind, schemaVersion = 1, title = title, fields = fields, rev = rev)
+        val change = Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), row).jsonObject)
+        sync.beginPull()
+        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = listOf(change), nextSince = rev, hasMore = false))
     }
 
     private companion object {

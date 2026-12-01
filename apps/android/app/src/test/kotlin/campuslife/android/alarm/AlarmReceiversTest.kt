@@ -43,7 +43,7 @@ class AlarmReceiversTest {
         offMain { app.graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = TaskFields(Progress.PLANNED, reminders = listOf(at)).toJson())) }
         val fire = shadowOf(alarmManager).scheduledAlarms
             .map { shadowOf(it.operation).savedIntent }
-            .single { it.action == AlarmScheduler.ACTION_FIRE }
+            .first { it.action == AlarmScheduler.ACTION_FIRE }
 
         AlarmReceiver().onReceive(app, fire)
 

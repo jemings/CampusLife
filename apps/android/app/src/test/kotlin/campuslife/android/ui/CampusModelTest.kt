@@ -149,7 +149,28 @@ class CampusModelTest {
 
         model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(title = "Fall 2026"))
 
-        assertEquals(ny, shown().terms.single().fields)
+        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals("Fall 2026" to ny, shown().terms.single().let { it.title to it.fields })
+    }
+
+    @Test
+    fun `turning a weekday off and on again queues nothing`() {
+        campus.addCourse("자료구조", DS)
+        val queued = pending()
+        val draft = CourseDraft.of(shown().courses.single())
+        val slot = draft.slots.single()
+        val d = slot.weekdays.min()
+
+        model.saveCourse(shown().courses.single().id, draft.copy(slots = listOf(slot.copy(weekdays = slot.weekdays - d + d))))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `weekdays typed in any order are saved in order`() {
+        model.saveCourse(null, COURSE.copy(slots = COURSE.slots.map { it.copy(weekdays = linkedSetOf(5, 1, 3)) }))
+
+        assertEquals(listOf(1, 3, 5), shown().courses.single().fields.scheduleSlots!!.single().weekdays)
     }
 
     @Test
