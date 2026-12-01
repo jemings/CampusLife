@@ -34,6 +34,7 @@ import campuslife.android.ui.CampusModel
 import campuslife.android.ui.PairingModel
 import java.io.File
 import java.time.Clock
+import javax.crypto.SecretKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +49,11 @@ class CampusLifeApplication : Application(), Configuration.Provider {
 }
 
 /** The one store of the app and the one link its passes and pairings go through, so passes never overlap. */
-class AppGraph(private val context: Context) {
+class AppGraph(
+    private val context: Context,
+    /** The key that opens the vault; the Keystore's, kept on this device. */
+    private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
+) {
     private val clock: Clock = Clock.systemUTC()
     private val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }

@@ -1,5 +1,6 @@
 package campuslife.android
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,6 +25,14 @@ import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val LINK_TAB = 0
+        const val CAMPUS_TAB = 1
+
+        /** The tab an intent opens. */
+        fun tabFor(intent: Intent?): Int = LINK_TAB
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

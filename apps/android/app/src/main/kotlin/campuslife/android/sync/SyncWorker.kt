@@ -115,3 +115,18 @@ class SyncScheduler(private val work: WorkManager) : SyncSchedule {
         private fun over(network: NetworkType) = Constraints.Builder().setRequiredNetworkType(network).build()
     }
 }
+
+/**
+ * The app's boundary over WorkManager: [open] makes the schedule, and WorkManager.getInstance throws
+ * IllegalStateException while WorkManager cannot be set up yet; what is asked meanwhile is dropped, and the app's next
+ * start keeps the passes. Anything else, and any fault of a call itself, is not caught.
+ */
+class WorkManagerSchedule(private val open: () -> SyncSchedule) : SyncSchedule {
+    override fun requestSync() = open().requestSync()
+
+    override fun keepPeriodic() = open().keepPeriodic()
+
+    override fun requestLarge() = open().requestLarge()
+
+    override fun stopUntilUserActs() = open().stopUntilUserActs()
+}

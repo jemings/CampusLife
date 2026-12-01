@@ -46,10 +46,10 @@ class Campus(private val data: UserData) {
         return data.create(ItemData(kind = ItemKind.TERM, title = title, fields = fields.toJson()))
     }
 
-    /** Sets the term to [title] and [fields]; members of the fields this build does not know stay as they are. */
-    fun editTerm(id: String, title: String, fields: TermFields) {
+    /** Sets the term shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
+    fun editTerm(before: Term, title: String, fields: TermFields) {
         checkTerm(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, id), changes(title, fields, TermFields.serializer()))
+        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(title, fields, TermFields.serializer()))
     }
 
     fun addCourse(title: String, fields: CourseFields): String {
@@ -57,10 +57,10 @@ class Campus(private val data: UserData) {
         return data.create(ItemData(kind = ItemKind.COURSE, title = title, fields = fields.toJson()))
     }
 
-    /** Sets the course to [title] and [fields]; members of the fields this build does not know stay as they are. */
-    fun editCourse(id: String, title: String, fields: CourseFields) {
+    /** Sets the course shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
+    fun editCourse(before: Course, title: String, fields: CourseFields) {
         checkCourse(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, id), changes(title, fields, CourseFields.serializer()))
+        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(title, fields, CourseFields.serializer()))
     }
 
     /** Deletes a term or a course. */

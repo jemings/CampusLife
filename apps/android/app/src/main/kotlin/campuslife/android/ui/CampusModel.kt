@@ -29,6 +29,8 @@ data class TermDraft(
     /** YYYY-MM-DD. */
     val startsOn: String = "",
     val endsOn: String = "",
+    /** The term as shown when editing began; null for a new one. */
+    val original: Campus.Term? = null,
 ) {
     companion object {
         /** The editor's text for a term shown. */
@@ -50,6 +52,8 @@ data class SlotDraft(
     val end: String = "",
     val from: String = "",
     val until: String = "",
+    /** The slot's zone; null for a new slot, which takes the display zone. */
+    val tz: String? = null,
 )
 
 data class CourseDraft(
@@ -59,6 +63,8 @@ data class CourseDraft(
     val room: String = "",
     val credits: String = "",
     val slots: List<SlotDraft> = emptyList(),
+    /** The course as shown when editing began; null for a new one. */
+    val original: Campus.Course? = null,
 ) {
     companion object {
         /** The editor's text for a course shown. */
@@ -90,6 +96,13 @@ class CampusModel(
     /** The zone of new dates and slots (D11): the display zone. */
     private val zone: String = DISPLAY_ZONE,
 ) {
+    /** What the pane shows instead of the lists: an editor of a term or a course, new when its id is null. */
+    sealed interface Editing {
+        data class Term(val id: String?, val draft: TermDraft) : Editing
+
+        data class Course(val id: String?, val draft: CourseDraft) : Editing
+    }
+
     enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, SAVED, REMOVED }
 
     private val notices = MutableStateFlow<Notice?>(null)
@@ -99,12 +112,17 @@ class CampusModel(
 
     val notice: StateFlow<Notice?> = notices.asStateFlow()
 
+    /** The editor open, kept here so a fold or a rotation does not lose what was typed. */
+    val editing: StateFlow<Editing?> = MutableStateFlow<Editing?>(null).asStateFlow()
+
+    fun edit(to: Editing?) {}
+
     /** Saves a new term when [id] is null, otherwise that term, in [zone]; [done] runs once it is saved. */
     fun saveTerm(id: String?, draft: TermDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
         val title = titleOf(draft.title)
         val year = draft.year.trim().toIntOrNull() ?: throw Unread(Notice.BAD_YEAR)
         val fields = TermFields(year, draft.semester, LocalDay(dateOf(draft.startsOn), zone), LocalDay(dateOf(draft.endsOn), zone))
-        if (id == null) campus.addTerm(title, fields) else campus.editTerm(id, title, fields)
+        if (id == null) campus.addTerm(title, fields) else campus.editTerm(requireNotNull(draft.original), title, fields)
     }
 
     /** Saves a new course when [id] is null, otherwise that course, its slots in [zone]; [done] runs once it is saved. */
@@ -117,7 +135,7 @@ class CampusModel(
             credits = draft.credits.trim().ifEmpty { null }?.let { it.toBigDecimalOrNull() ?: throw Unread(Notice.BAD_CREDITS) },
             scheduleSlots = draft.slots.map(::slotOf).ifEmpty { null },
         )
-        if (id == null) campus.addCourse(title, fields) else campus.editCourse(id, title, fields)
+        if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields)
     }
 
     fun remove(id: String, done: () -> Unit = {}) = write(Notice.REMOVED, done) { campus.remove(id) }
