@@ -46,25 +46,26 @@ def _utc(day: date, wall: str, zone: ZoneInfo) -> datetime | None:
 
 
 def expand_time_rule(rule: dict) -> list[dict[str, str]]:
-    """Each occurrence {start, end} of a contract-valid local_time_rule, as instants in date order.
+    """Each occurrence {start, end} of a contract-valid local_time_rule, as instants in start order.
 
     Its days run from from_date to until_date, both included, and a day is one of its weekdays (ISO, Monday = 1) as
     counted in the rule's tz. An end that a skipped wall time leaves before its start's moved instant is that start.
-    An occurrence whose start or end falls outside the instant's years 0001-9999 is left out.
+    An occurrence whose start or end falls outside the instant's years 0001-9999 is left out, and one a skipped day
+    moves onto another's start and end is that one (Pacific/Apia's 2011-12-30).
     """
     zone = _zone(rule["tz"])
     weekdays = set(rule["weekdays"])
     day, last = date.fromisoformat(rule["from_date"]), date.fromisoformat(rule["until_date"])
-    occurrences = []
+    occurrences: set[tuple[datetime, datetime]] = set()
     while day <= last:
         if day.isoweekday() in weekdays:
             start, end = _utc(day, rule["start"], zone), _utc(day, rule["end"], zone)
             if start is not None and end is not None:
-                occurrences.append({"start": _instant(start), "end": _instant(max(start, end))})
+                occurrences.add((start, max(start, end)))
         if day == date.max:
             break
         day += timedelta(days=1)
-    return occurrences
+    return [{"start": _instant(start), "end": _instant(end)} for start, end in sorted(occurrences)]
 
 
 @dataclass(frozen=True)
