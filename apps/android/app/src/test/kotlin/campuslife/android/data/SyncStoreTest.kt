@@ -308,6 +308,51 @@ class SyncStoreTest {
     }
 
     @Test
+    fun `a Mutation a restored Hub lost and applied again counts its retention from that answer`() {
+        val edit = create("edit")
+        answer(edit, MutationOutcome.APPLIED)
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+        clock.now = clock.now.plus(Duration.ofDays(50))
+        sync.epochChanged(EPOCH_2)
+        assertEquals(listOf(edit), sync.nextBatch().map { it.mutationId })
+        sync.onResults(listOf(MutationResult(edit, MutationOutcome.APPLIED)))
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+
+        clock.now = clock.now.plus(Duration.ofDays(11))
+
+        assertEquals(0, sync.forgetSent())
+        assertEquals(TransferState.SETTLED.column, db.outbox().byMutationId(edit)?.state)
+    }
+
+    @Test
+    fun `a conflict or a refusal kept in a ConflictRecord is forgotten SENT_RETENTION_DAYS after its answer`() {
+        val conflicted = create("conflicted")
+        val partly = create("partly")
+        val recorded = create("recorded")
+        sync.nextBatch()
+        sync.onResults(
+            listOf(
+                MutationResult(conflicted, MutationOutcome.CONFLICT, appliedFields = emptyList(), conflictedFields = listOf("title")),
+                MutationResult(partly, MutationOutcome.CONFLICT, appliedFields = listOf("title"), conflictedFields = listOf("fields")),
+                MutationResult(recorded, MutationOutcome.REJECTED, reason = RejectReason.DELETED, conflictRecordIds = listOf(recorded)),
+            ),
+        )
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+        assertEquals(
+            listOf(conflicted, partly, recorded),
+            db.outbox().inState(TransferState.SETTLED.column).map { it.mutationId },
+        )
+
+        clock.now = clock.now.plus(Duration.ofDays(60))
+        assertEquals(0, sync.forgetSent())
+        clock.now = clock.now.plusMillis(1)
+        assertEquals(3, sync.forgetSent())
+    }
+
+    @Test
     fun `a duplicate answer to a Mutation sent again after an epoch change keeps its first answer time`() {
         val edit = create("edit")
         answer(edit, MutationOutcome.APPLIED)
