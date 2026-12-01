@@ -139,7 +139,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 
 두 번째 편집 클라이언트(iPad)가 생기기 전에 완성합니다. Mutation 적용기(필드 CAS)와 변경 피드는 Phase 1·2에서 이미 동작하므로, 여기서는 충돌 보존·해소와 복원 처리를 완성합니다.
 
-- 텍스트 본문 충돌의 ConflictRecord 보존, 삭제된 엔터티 patch 처리 (D18, #18)
+- 텍스트 본문 충돌의 ConflictRecord 보존(스칼라·날짜 묶음 포함, D24), 삭제된 엔터티 patch 처리 (D18, #18)
 - 충돌 비교/선택 UI (Windows 로컬 UI 우선)
 - tombstone 삭제 전파와 휴지통, `applied_mutations` 보관 정책
 - 기준 epoch 요청 헤더와 409 `epoch_changed` 뒤 `since=0` 재동기화, 보관한 Mutation 재전송과 누락 Capture 재업로드 (D3, D24)
@@ -149,7 +149,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 동시에 수정한 같은 Note 본문은 덮어쓰지 않고 양쪽 보존
 - 같은 Task의 서로 다른 필드를 동시에 수정하면 둘 다 적용
 - cursor=0 전체 pull이 증분 pull과 같은 결과
-- 백업 복원 후 클라이언트가 Hub에 없는 Capture를 자동으로 다시 올림
+- 백업 복원 후 장치를 다시 승인하면 클라이언트가 Hub에 없는 Capture를 자동으로 다시 올림
 
 ## Phase 10 — iPadOS Native Companion
 
