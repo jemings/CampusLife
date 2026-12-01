@@ -58,7 +58,7 @@ class CampusModelTest {
         assertEquals(CampusModel.Notice.SAVED, model.notice.value)
         val draft = CourseDraft.of(saved)
         assertEquals(saved, draft.original)
-        assertEquals(COURSE.copy(slots = COURSE.slots.map { it.copy(tz = "Asia/Seoul") }), draft.copy(original = null))
+        assertEquals(COURSE.copy(slots = COURSE.slots.map { it.copy(tz = "Asia/Seoul", shownOrder = listOf(1, 3)) }), draft.copy(original = null))
     }
 
     @Test
@@ -164,6 +164,39 @@ class CampusModelTest {
         model.saveCourse(shown().courses.single().id, draft.copy(slots = listOf(slot.copy(weekdays = slot.weekdays - d + d))))
 
         assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `weekdays another device wrote out of order stay so when nothing about them changes`() {
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `two slots on the same days keep each its own order`() {
+        val morning = DS.scheduleSlots!!.single()
+        val lab = morning.copy(start = LocalTime.of(14, 0), end = LocalTime.of(15, 0))
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = listOf(morning.copy(weekdays = listOf(3, 1)), lab.copy(weekdays = listOf(1, 3)))))
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `a new slot goes Monday first even beside a slot on the same days in another order`() {
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
+        val draft = CourseDraft.of(shown().courses.single())
+        val lab = SlotDraft(linkedSetOf(3, 1), "14:00", "15:00", "2026-03-02", "2026-06-19")
+
+        model.saveCourse(shown().courses.single().id, draft.copy(slots = draft.slots + lab))
+
+        assertEquals(listOf(listOf(3, 1), listOf(1, 3)), shown().courses.single().fields.scheduleSlots!!.map { it.weekdays })
     }
 
     @Test

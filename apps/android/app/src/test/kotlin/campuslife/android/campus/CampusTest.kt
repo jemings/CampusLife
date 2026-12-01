@@ -244,6 +244,17 @@ class CampusTest {
     }
 
     @Test
+    fun `a title edit begun before a pull checks the Hub against the title the user saw`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(emptyMap()))
+        val before = courseShown(id)
+        pulledAgain(id, ItemKind.COURSE, "자료구조(영강)", JsonObject(emptyMap()))
+
+        campus.editCourse(before, "자료구조 2", before.fields)
+
+        assertEquals(Seen.Value(JsonPrimitive("자료구조")), (sent().single() as Patch).set.getValue("title").seen)
+    }
+
+    @Test
     fun `a session needs a course that is shown`() {
         val term = campus.addTerm("1학기", SPRING)
 

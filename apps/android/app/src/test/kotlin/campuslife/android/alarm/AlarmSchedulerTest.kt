@@ -106,7 +106,10 @@ class AlarmSchedulerTest {
         // a pass ended five minutes after the moment, before the inexact alarm was delivered
         AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:05:00Z"), ZoneOffset.UTC)).replan()
 
-        assertTrue(scheduled().any { it.first == "2026-03-02T03:00:00Z" })
+        assertEquals(
+            listOf(Triple("2026-03-02T03:00:00Z", TEN_MINUTES, false), Triple("2026-03-02T03:00:00Z", APPROXIMATE, true)),
+            scheduled().filter { it.first == "2026-03-02T03:00:00Z" },
+        )
     }
 
     @Test
@@ -118,6 +121,21 @@ class AlarmSchedulerTest {
         AlarmScheduler(context, { items }, AlarmSettings(prefs), clock).replan()
 
         assertEquals(listOf("2026-03-02T03:00:00Z", "2026-03-02T03:00:00Z", "2026-03-02T23:00:00Z"), scheduled().map { it.first })
+    }
+
+    @Test
+    fun `the alarm that goes off in Doze first takes off the one within the window`() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        items = listOf(task)
+        scheduler.replan()
+        val (window, doze) = firing()
+        val after = AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:01:00Z"), ZoneOffset.UTC))
+
+        after.fired(doze)
+
+        assertTrue(firing().none { it.filterEquals(window) })
+        assertTrue(shadowOf(notifications).allNotifications.single().flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
     }
 
     @Test
