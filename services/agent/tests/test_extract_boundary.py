@@ -20,7 +20,7 @@ CHILD_ROOTS = (
 """The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59)."""
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
-    "os", "re", "shutil", "stat", "struct", "sys", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
+    "os", "re", "shutil", "stat", "struct", "sys", "tempfile", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
     "ast", "wave", "olefile", "pypdfium2", "tinytag",
 })
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
@@ -117,8 +117,10 @@ def test_the_child_may_parse_code_and_read_media_headers(monkeypatch):
     assert outside_the_rules(child_closure()[1]) == {}
 
 
-@pytest.mark.parametrize("module", ["ast", "struct", "wave"])
-def test_a_standard_module_the_child_may_parse_with_loads_with_the_blocked_modules_blocked(module):
+@pytest.mark.parametrize("module", ["ast", "struct", "wave", "tinytag", "tempfile"])
+def test_a_module_the_child_may_parse_with_loads_with_the_blocked_modules_blocked(module):
+    """tinytag too, outside the standard library: it imports nothing the child blocks (#13 decision 4). tempfile is
+    safe_zip's, which writes an inner archive to the work directory (TMPDIR) rather than holding it."""
     program = f"import sys\nfor name in {child.BLOCKED!r}:\n    sys.modules[name] = None\nimport {module}\n"
 
     ran = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=60)

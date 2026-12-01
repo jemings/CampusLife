@@ -411,7 +411,7 @@ def test_the_known_block_types_and_warning_codes_are_the_ones_listed_here():
 def test_the_block_types_with_a_payload_shape_are_known_ones():
     body = schema("artifact/body")["$defs"]
     shaped = {branch["if"]["$ref"].rsplit("/", 1)[1] for branch in body["payload_of_type"]["allOf"]}
-    assert shaped == set(body["block_type_is"]) == {"heading", "table_row", "media_info"}
+    assert shaped == set(body["block_type_is"]) == {"heading", "table_row", "media_info", "archive_listing"}
     assert shaped <= set(KNOWN_BLOCK_TYPES)
 
 

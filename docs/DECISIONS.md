@@ -1438,14 +1438,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 ---
 
-## D33. 가져온 오디오·비디오·자막·소스 코드·압축 파일의 Locator와 블록 어휘 (#13, 2026-11-28 ~ )
+## D33. 가져온 오디오·비디오·자막·소스 코드·압축 파일의 Locator와 블록 어휘 (#13, 2026-11-28 ~ 2026-12-01)
 
 **문제:** #13은 ZIP, 소스 코드, Jupyter Notebook, 오디오·비디오 파일, 자막 파일을 extraction 본문으로 읽습니다. 그런데 계약에는 그 위치와 내용을 적을 자리가 없었습니다.
 - `media_time`은 `capture`가 필수였습니다. 그래서 사용자가 가져온 영상·음성 파일이나 자막 파일(Blob)의 시각을 가리킬 수 없었습니다. extraction 규칙 `block_anchor`는 `capture`가 든 ref를 거부하므로, 추출 블록이 시각을 인용할 길도 없었습니다.
 - 소스 코드의 줄 범위와 ZIP 안의 멤버를 가리키는 kind가 없었습니다.
 - 블록 type과 warning code에 이 형식들의 어휘가 없었고, 컨테이너 정보(길이·트랙)를 담을 payload도 없었습니다.
 
-각 결정의 근거와 버린 안은 #13 본문의 "계약서"(결정 2·9)와 "세 추출기 이슈(#6·#7·#13) 공통 결정"에 있습니다. 이 항목은 계약(#13 PR1)을 적고, 추출기의 결정은 #13의 다음 PR이 더합니다.
+각 결정의 근거와 버린 안은 #13 본문의 "계약서"(결정 2·9)와 "세 추출기 이슈(#6·#7·#13) 공통 결정"에 있습니다. 이 항목은 계약(#13 PR1)과 추출기(PR2–PR4)의 결정을 적습니다.
 
 **검토한 안:**
 - **ZIP 멤버 위치를 kind 공통 멤버 `member`로 둡니다:** 버렸습니다. `member`를 모르는 클라이언트는 그 위치를 ZIP 바깥 원본의 위치로 조용히 잘못 보여 주기 때문입니다.
@@ -1476,7 +1476,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **블록 type(D20: examples가 규범 목록):**
   - `code`: 소스 파일·구조화 텍스트(JSON, XML, YAML)·노트북 셀의 한 부분입니다. 실행하지 않고 읽기만 합니다. ref는 보통 `line_range`이고, 노트북은 `doc_path`입니다.
   - `cue`: 자막 큐 하나(SRT, VTT, SMI)입니다. 큐의 줄을 LF로 잇습니다. ref는 보통 자막 파일의 `media_time`(큐의 시작에서 끝까지)입니다.
-  - `archive_listing`: 압축 파일의 멤버 경로(`archive_member`와 같은 경로)를 압축 파일 순서대로 한 줄에 하나씩 적습니다. 안쪽 압축 파일의 멤버는 `member` 배열 순서대로, 바깥부터 적습니다. 블록 상한을 넘으면 `table`처럼 줄 사이에서 여러 블록으로 나눕니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다.
+  - `archive_listing`: 압축 파일의 멤버 경로(`archive_member`와 같은 경로)를 압축 파일 순서대로 한 줄에 하나씩 적습니다. 안쪽 압축 파일의 멤버는 `member` 배열 순서대로, 바깥부터 적습니다. *(#13 PR4로 정함: 경로는 ` › `(공백, U+203A, 공백)로 잇고, 안쪽 압축 파일의 줄 바로 뒤에 적습니다. payload `{executables?}`가 실행 파일인 줄을 담습니다. 아래 "archive·media 추출기")* 블록 상한을 넘으면 `table`처럼 줄 사이에서 여러 블록으로 나눕니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다.
   - `media_info`: 오디오·비디오 파일의 컨테이너가 적은 정보입니다. ref는 보통 `document`입니다.
 - **`media_info` payload `{duration_ms?, tracks[]}`:**
   - `tracks`는 필수이고, 컨테이너 순서이며 비어 있을 수 있습니다.
@@ -1495,7 +1495,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 근거: payload 검사는 block_type마다 "있으면 모양을 본다" 한 가지 규칙입니다(`payload_of_type`). 버린 안: `media_info`만 payload 필수. block_type별 규칙이 하나 더 생기고 heading·table_row와 어긋납니다.
   - 전사와 프레임은 추출이 아니므로 이 블록에 없습니다(#8).
 - **warning code:** `syntax_error`(소스나 구조화 텍스트가 파싱되지 않아 구조 없이 줄로 읽음), `outputs_skipped`(노트북 셀 출력을 뺌), `member_unreadable`(압축 파일 멤버를 읽지 못해 목록에만 둠, 본문은 partial), `malformed_cues`(시각을 읽지 못한 자막 큐를 뺌).
-- **받아들인 단점:** 알려진 Locator 갈래(`oneOf`)가 늘어 블록당 검증 비용이 늘 수 있습니다. #13 PR4가 로컬 합성 입력으로 다시 재서 상한 docstring에 적습니다. 이 PR은 수치를 주장하지 않습니다.
+- **받아들인 단점:** 알려진 Locator 갈래(`oneOf`)가 늘어 블록당 검증 비용이 늘 수 있습니다. #13 PR4가 로컬 합성 입력으로 다시 재서 상한 docstring에 적습니다. 이 PR은 수치를 주장하지 않습니다. *(#13 PR4가 잼, 로컬 합성 블록 2,000·20,000개를 `bodies.extraction`으로 5회: `doc_path` 블록당 0.92 ms, `line_range` 1.48 ms, `archive_member` 1.43 ms, `document` 1.48 ms, `media_time` 1.26 ms. 새 kind는 약 1.6배이고, `line_range` 블록 20,000개가 29.6 s로 handler 여유 60 s 안이라 `max_blocks`는 그대로입니다. 수치는 `limits.py` docstring에 있습니다)*
 - **첫 배포 전 변경:** `media_time`의 `capture` 필수를 푸는 것은 깨는 변경이 아닙니다. 하지만 둘 다 든 값을 거부하는 것은 깨는 변경이라 첫 클라이언트 배포(D20) 전에 넣습니다. 클라이언트는 Locator를 JSON으로 보존하므로(#3 결정 3) 앱 모델은 바뀌지 않습니다.
 - **code·notebook·subtitles 추출기(#13 PR3 구현자 결정):** 근거와 측정은 각 모듈 docstring(`extract/code.py`·`notebook.py`·`subtitles.py`)에 있습니다.
   - `line_range`와 자막 큐의 줄은 `extract/lines.py` 한 곳에서 셉니다(LF·CR LF·CR). `code`와 `subtitles`가 이것을 씁니다. `notebook`의 markdown 셀은 `line_range`를 내지 않으므로 text 추출기가 Markdown 파일을 읽는 방식(`str.splitlines`)을 그대로 씁니다.
@@ -1516,12 +1516,50 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - SAMI의 메모리 최악은 가장 짧은 `<sync>` 태그 533만 개(바이트 예산 32 MB를 채움)로, 실제 child에서 940 MiB이고 `mem_bytes` 대비 여유가 약 8%입니다(로컬 합성, `subtitles.LIMITS`). 코드는 그대로 둡니다. 근거: 넘어도 결과는 깨끗한 `unsafe_input`이고, 정상 자막에는 없는 모양입니다. 버린 안: 위치를 `array('q')`로 들기. 줄어드는 것은 여유뿐이고 코드가 늘어납니다.
     - 시각을 읽지 못한 큐는 빼고 `malformed_cues`를 답니다. 결과는 partial이 아닙니다.
     - 정규식은 `<`가 많은 줄에서도 선형이 되게 썼습니다(`[^<>]*`). 20자리가 넘는 숫자는 int64를 넘으므로 `int()`에 넘기지 않습니다.
+- **archive·media 추출기(#13 PR4 구현자 결정):** 근거와 측정은 각 모듈 docstring(`extract/archive.py`·`media.py`)에 있습니다.
+  - **실행 파일 표시(결정 5):** 바이트가 `MZ`·`\x7fELF`·`#!`로 시작하는 멤버는 `archive_listing` payload `executables`에 그 줄을 담습니다. 계약에 `archive_listing_payload`를 더했습니다(additive: 실행 파일이 없으면 payload가 없고, 모르는 클라이언트는 payload를 무시합니다). 실행하지도, 더 읽지도 않습니다. 이름이 텍스트 계열이면(`#!`로 시작하는 `.py`) 본문은 그 형식대로 읽습니다.
+    - 근거: 목록의 한 줄은 `archive_member` 경로와 같아야 클라이언트가 줄로 멤버를 가리킵니다. 표시를 text에 섞으면 그 약속이 깨집니다.
+    - 버린 안: 줄 끝 표식(` [실행 파일]` 등)을 text에 붙이기(줄이 경로가 아니게 됨, 언어 문제). 실행 파일만의 block_type(목록이 둘로 갈라져 순서가 사라짐).
+  - **멤버 읽기(PR3 함수의 재사용):** 텍스트 계열 추출기(`text`·`delimited`·`html`·`code`·`notebook`·`subtitles`)는 `extract(path, …)` 옆에 바이트를 받는 `extract_bytes(data, params, limits)`를 가집니다. `extract`는 파일의 앞부분(`text.head`, 노트북은 파일 전체)을 읽어 그것을 부를 뿐이라, 같은 Attachment는 전과 같은 블록이 되고 버전도 그대로입니다. archive는 멤버를 그만큼만 `safe_zip.read(name, limit)`로 읽어 같은 함수에 넘깁니다.
+    - 어느 멤버를 어떤 params로 읽을지는 멤버 이름의 확장자를 형식 표(`BY_EXTENSION`)로 본 media type과, 그 type의 Attachment를 읽는 추출기의 params입니다(`archive.READERS`). `extractors.py`가 `archive`를 import하므로 거꾸로 import하지 못해 표를 따로 두고, 시험이 두 표가 같음을 지킵니다.
+    - 상한은 그 형식의 표에서 `max_blocks`·`max_text_chars`만 압축 파일에 남은 만큼으로 낮춥니다. 그래서 압축 파일의 상한이 목록과 멤버 전체에 한 번 걸립니다.
+    - 블록은 type·text·payload를 그대로 두고 ref만 그 멤버의 `archive_member`로 바꿉니다. 멤버 안의 위치(줄, 시각)는 아직 Locator에 자리가 없습니다(위 `archive_member`). 멤버의 warning은 압축 파일의 warning이 되고, 멤버를 일부만 읽었으면 압축 파일도 partial입니다.
+    - 버린 안: 멤버를 work 디렉터리에 풀어 `extract(path)`를 부르기. 디스크에 한 번 더 쓰고, 신뢰할 수 없는 이름으로 파일을 만들 이유가 생깁니다. 형식마다 멤버 전용 reader를 따로 두기. 같은 형식을 읽는 코드가 둘이 됩니다.
+    - VERSION은 합성 문자열 `1_c1.d1.h1.n1.s1.t1_<해시>`입니다. archive 자신의 버전, 멤버 추출기마다 머리글자와 버전, 그 추출기들의 상한 표 해시입니다(결정 5). 멤버 추출기의 버전이나 상한이 바뀌면 archive도 새 버전이 됩니다.
+  - **멤버 결과:** 압축이 풀리지 않거나 CRC가 맞지 않거나, 그 형식의 추출기가 `corrupt`로 본 멤버는 목록에 남고 `member_unreadable`과 함께 partial이며 나머지 멤버는 읽습니다. `safe_zip`이 거부하는 것(링크, 경로 탈출, 암호화, 폭탄)은 안쪽 압축 파일에 있어도 job 전체의 outcome입니다. 노트북 멤버가 노트북 `input_max_bytes`(48 MiB)보다 크면 읽지 않고 partial(`limit_reached`)입니다.
+    - *(PR4 리뷰로 정함)* `safe_zip`은 zipfile이 손상된 바이트에서 내는 예외(`zlib.error`, `EOFError`, `RuntimeError`, 모르는 ZIP version의 `NotImplementedError`)를 모두 `corrupt`로 바꿉니다. 전에는 child가 죽어 crash로 끝났습니다.
+    - *(PR4 재리뷰로 바로잡음)* `OSError`는 호스트의 실패(권한 없음, 파일 서술자 고갈 `EMFILE`, 디스크 읽기 오류 `EIO`)라 바이트에 대해 아무것도 말하지 않습니다. 그래서 `corrupt`로 굳히지 않고 다시 raise해, child가 결과 없이 끝나고 job이 재시도되게 합니다(D26). 파일은 guard 밖에서 열고, 멤버를 열 때의 `OSError`는 멤버 오프셋이 파일 앞을 가리킬 때 seek이 내는 `EINVAL`만 `corrupt`입니다. 멤버를 읽는 중의 `OSError`는 잡지 않습니다. 근거: 영구 outcome은 바이트가 잘못됐을 때만 냅니다. Fix 1이 모든 `OSError`를 `corrupt`로 바꿔, 권한 없는 Blob(실제 child, chmod 000)이 재시도 없이 `corrupt`로 끝났습니다. 목록을 만들 때 멤버마다 앞 4바이트를 읽으므로, 본문을 읽지 않는 멤버(`.bin`)도 풀리지 않으면 거기서 `member_unreadable`입니다. 열 수 없는 압축 파일은 identify에서 `corrupt`이고, 그것이 안쪽 압축 파일이면 그 멤버만 `member_unreadable`입니다.
+    - 압축 방식이 stored·deflated가 아닌 멤버(bzip2, LZMA 등)는 풀지 않고 목록에 남기며 `member_unreadable`입니다. 근거: zipfile은 bzip2를 출력 상한 없이 한 번에 풀어 `zip_max_ratio`를 넘습니다. 강의·과제 압축 파일은 두 방식으로 씁니다.
+    - 리뷰어의 변이 fuzz(멤버 다섯의 ZIP과 그것을 든 ZIP에 1–4바이트를 바꾼 것, 프로세스 안)에서 `Refused` 밖으로 나간 예외는 0개입니다. 6,000개에서 ok 4,846, corrupt 935, unsafe_input 193, password_required 26이고, 다른 씨앗의 1,200개에서 ok 981, corrupt 177, unsafe_input 35, password_required 7입니다.
+  - **안쪽 압축 파일:** 이름이 `.zip`인 멤버를 한 단계 더 깊이 엽니다. `zip_max_depth`(2)에 이른 압축 파일 안의 `.zip`은 목록에만 두고 partial(`limit_reached`)입니다. 버린 안: `safe_zip`처럼 깊이를 넘으면 job 전체를 `unsafe_input`으로 끝내기. 깊은 압축 파일 하나 때문에 과제 묶음 전체를 잃습니다. 여는 깊이 상한은 그대로입니다.
+    - *(PR4 리뷰로 정함)* 안쪽 압축 파일은 메모리가 아니라 child의 work 디렉터리(`TMPDIR`·`TEMP`)에 이름 없는 임시 파일로 1 MiB씩 옮겨 적고 거기서 엽니다. 근거: 메모리에 들면, 단독으로는 읽히는 멤버가 안쪽 압축 파일 안에서는 그 바이트만큼 메모리를 더 써 압축 파일 전체가 `unsafe_input`이 됐습니다. 200 MiB 패딩과 최악 SAMI(533만 `<sync>`)를 든 안쪽 ZIP, 48 MiB `"α"` 노트북을 든 안쪽 ZIP이 실제 child에서 exit 86이었습니다. 고친 뒤 실제 child 5회(로컬 합성, Linux, CPython 3.12, 2026-12-01): SAMI는 ok 3.85 s [3.74–3.89]·941 MiB(단독 940 MiB), 노트북은 partial 1.71 s [1.70–1.84]·826 MiB(단독 825 MiB)로 멤버 단독과 같게 끝납니다.
+    - 위 "버린 안"(멤버를 work에 풀기)과 다릅니다: 신뢰할 수 없는 이름으로 파일을 만들지 않고, 쓰는 것은 안쪽 압축 파일 하나이며 그 크기는 `zip_max_member_bytes`·`zip_max_ratio`가 이미 묶습니다. child는 원래 work 디렉터리를 cwd와 임시 디렉터리로 받고(D29의 금지 모듈은 네트워크·DB만 막음), 파일은 닫힐 때 지워지며 work 디렉터리도 job 뒤에 지워집니다.
+  - **목록:** 폴더 항목과 `__MACOSX/` 아래(macOS의 리소스 포크)는 적지 않습니다. 멤버 이름에 ` › `가 들어 있으면 두 줄이 같아질 수 있습니다. 그때 `executables`에는 그 줄을 한 번만 적습니다(스키마의 `uniqueItems`).
+    - *(PR4 리뷰로 정함)* `executables`에는 그 블록 text에 온전히 든 줄만 담습니다. 블록 상한보다 긴 줄은 잘려 어느 조각에도 온전히 없으므로 담지 않고, `max_text_chars`에서 잘린 목록은 남은 줄 가운데 실행 파일만 담습니다.
+  - **받아들인 단점:** 텍스트 계열인지는 이름의 확장자로만 봅니다. 확장자가 `.txt`인 바이너리 멤버는 텍스트로 읽혀 `replaced_characters`가 붙습니다. identify처럼 바이트를 보려면 멤버마다 판별을 한 번 더 해야 해서 두지 않았습니다.
+  - **media(결정 4):** ISO 계열은 박스 머리만 읽고 몸통은 seek으로 건너뜁니다. 여는 박스는 moov/trak/mdia/minf/stbl/stsd 한 경로뿐이라 깊이는 그 경로로 고정되고, 그 밖에 중첩된 박스는 깊이와 상관없이 열지 않습니다. 읽은 박스 수가 `max_boxes`(100,000)를 넘으면 `unsafe_input`입니다. 결정 4의 "박스 깊이·크기 상한"은 이 둘과, 박스가 부모 끝을 넘거나 머리보다 짧으면 `corrupt`로 지킵니다.
+    - 최상위는 moov까지만 읽습니다. 녹화가 끊겨 moov 뒤 mdat가 잘린 파일도 읽힙니다. moov가 없으면 `corrupt`이고, brand가 `avif`인 파일(이미지)은 트랙 없는 `media_info`입니다.
+    - ADTS(`.aac`)는 tinytag가 읽지 못해 프레임 머리를 따라가는 워커를 따로 두었습니다. 프레임마다 raw data block × 1,024 샘플로 길이를 셉니다. 첫 프레임이 읽히지 않으면 `corrupt`입니다.
+    - *(PR4 리뷰로 정함)* ID3v2 태그로 시작하는 파일은 identify가 `audio/mpeg`로 봅니다. mp3 경로는 ID3v2 머리(10바이트), 그것이 적은 크기(synchsafe 정수), footer 플래그면 footer 10바이트를 건너뛰고, 거기서 ADTS sync(12비트, layer 00)가 오면 ADTS로 읽습니다. 근거: PR2 결정("audio/mpeg로도 길이가 남음")을 지킵니다. tinytag는 그런 파일에서 길이·샘플레이트·채널을 주지 못했습니다.
+    - MP3·WAV는 tinytag입니다. MP3 길이는 tinytag가 앞 프레임으로 어림한 값입니다. tinytag가 실패하면 `corrupt`이고, 그 안의 `MemoryError`는 `unsafe_input`입니다.
+    - *(PR4 재리뷰로 바로잡음)* tinytag가 **읽는 바이트**를 `tinytag_read_bytes`(64 MiB)로 묶습니다. tinytag에는 `seek`·`tell`이 파일 전체를 보이고, `read` 누계가 예산에 이르면 파일 끝(`b""`)을 주는 view를 넘깁니다(tinytag가 파일 객체에서 쓰는 것은 `read`·`seek`·`tell`뿐입니다). 예산을 다 쓴 파일은 길이 정보 없는 오디오 트랙 하나로 ok입니다. 쓰레기 바이트 파일이 전에도 받던 결과입니다. 근거: 정상 음성 파일은 tinytag가 앞 프레임이나 chunk 머리에서 읽고 끝나므로 크기와 상관이 없고, 느린 것은 쓰레기 바이트뿐입니다. 실제 child 5회(로컬 합성, Linux, CPython 3.12, 2026-12-01):
+
+      | 입력 | 시간 | 결과 |
+      |---|---|---|
+      | ID3 머리 뒤 `0xFF` 512 MiB(tinytag가 프레임을 찾아 훑음, 가장 느린 읽기) | 5.73 s [5.59–5.77] | 예산에서 끝남, 정보 없음 |
+      | 빈 WAV chunk 512 MiB | 2.72 s [2.68–2.75] | 예산에서 끝남, 정보 없음 |
+      | 320 kbit/s 두 시간 MP3(프레임 280 MiB) | 0.04 s | 길이 7,340,408 ms |
+      | 3 GiB WAV(48 kHz 24비트 스테레오, 희소) | 0.04–0.06 s | 길이 11,184,811 ms |
+
+      최악 5.8 s는 `timeout_s`(120 s) 안입니다. 버린 안: 파일 크기 상한(Fix 1의 `mp3_max_bytes` 240 MiB·`wav_max_bytes` 2 GiB). 위 두 정상 녹음을 영구 `unsafe_input`으로 잃었습니다. 상한 없이 timeout에 맡기기. job runner를 120 s 붙잡습니다. ID3 뒤 ADTS는 프레임 머리를 따라가므로 이 예산을 받지 않습니다.
+    - QuickTime sound description 버전 2는 샘플레이트·채널을 이 reader가 보지 않는 자리에 두므로 그 둘이 없습니다.
+    - `input_max_bytes`는 64 GiB입니다. 파일을 메모리에 들지 않으므로 메모리와 상관이 없고, 어떤 강의 녹화보다 크게 두었습니다.
 
 **결과:**
 - 계약은 `schemas/locator/locator.json`(`media_time` 앵커, `line_range`, `archive_member`), `schemas/artifact/body.json`(블록 type, `media_info_payload`, `media_info_track`), `schemas/artifact/extraction.json`(warning code)에 있습니다. 블록 규칙은 `HARNESS.md`의 "Artifact 본문"에 있습니다.
 - 규칙 `block_id`의 vocabulary 설명에 빠졌던 `extractor.params`를 넣었습니다(#5 PR #52 뒤로 낡음).
 - `footnote` 설명에 #7이 정한 배치(캡션·수식 포함, 시작한 순서)를 맞췄습니다(D32).
-- `safe_zip`의 이름 규칙과 `read(name, limit)`, 형식 표(`application/mp4`·`audio/aac`·`.smi`), `sniff.VERSION` 3은 #13 PR2가 더했습니다. 추출기(code·notebook·subtitles·archive·media)는 #13의 다음 PR이 더합니다. 실제 자료 확인은 [사내] #60입니다.
+- `safe_zip`의 이름 규칙과 `read(name, limit)`, 형식 표(`application/mp4`·`audio/aac`·`.smi`), `sniff.VERSION` 3은 #13 PR2가 더했습니다. code·notebook·subtitles 추출기는 PR3, archive·media 추출기와 `archive_listing_payload`는 PR4가 더했습니다. PR4는 손으로 만든·손상된 파일에서만 판별을 바꾸므로(mimetype 멤버가 풀리지 않는 ZIP이 `corrupt` 대신 `application/zip`, 모르는 ZIP version이 crash 대신 `corrupt`) `sniff.VERSION`은 3 그대로입니다. 또 v3는 배포 전이라 v3로 판별된 Blob이 아직 없습니다. 이미 판별된 MP4·M4A·AAC·MP3·WAV·ZIP은 업데이트 뒤 첫 시작에 catch-up으로 읽힙니다. 실제 자료 확인은 [사내] #60입니다.
 
 ---
 

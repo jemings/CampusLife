@@ -15,11 +15,11 @@ from test_extract_boundary import NOT_IN_THE_CHILD
 import cfb_writer
 import malicious_files as make
 from campuslife_hub.extract import child
-from campuslife_hub.extract.extractors import TEXT
+from campuslife_hub.extract.extractors import ARCHIVE, DOCX, TEXT
 from campuslife_hub.extract.fakes import fake
 from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.extract.limits import Limits
-from campuslife_hub.extract.running import Answer, run_child
+from campuslife_hub.extract.running import Answer, ChildCrashed, run_child
 from campuslife_hub.jobs import JobState, OutcomeCode
 
 __all__ = ["blob_store", "device"]
@@ -264,7 +264,8 @@ async def test_the_child_runs_in_its_work_directory_with_only_the_env_it_is_give
         "campuslife_hub.extract.pptx", "campuslife_hub.extract.xlsx", "campuslife_hub.extract.ooxml", "campuslife_hub.extract.safe_xml",
         "campuslife_hub.extract.pdf", "campuslife_hub.extract.html", "campuslife_hub.extract.office", "campuslife_hub.extract.hwpx",
         "campuslife_hub.extract.flow", "campuslife_hub.extract.hwp", "campuslife_hub.extract.lines", "campuslife_hub.extract.code",
-        "campuslife_hub.extract.notebook", "campuslife_hub.extract.subtitles",
+        "campuslife_hub.extract.notebook", "campuslife_hub.extract.subtitles", "campuslife_hub.extract.media",
+        "campuslife_hub.extract.archive",
     }
     blocked = body["blocks"][3]["text"].split("\n")[1:]
     assert NOT_IN_THE_CHILD & set(loaded) == set()
@@ -478,3 +479,21 @@ async def test_an_ole_file_larger_than_the_childs_memory_is_identified(db, devic
     assert (await hub.media(capture["attachments"][0]["blob_sha256"])).media_type == "application/x-cfb"
     [extracted] = await hub.jobs("extract.fake_echo")
     assert (extracted.state, extracted.outcome_code) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod on Windows sets only the read-only flag, which leaves a file readable")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize(("extractor", "make_file"), [(ARCHIVE, make.plain_zip), (DOCX, make.docx)], ids=["archive", "docx"])
+async def test_a_blob_the_child_may_not_open_is_a_crash_the_runner_tries_again(tmp_path, extractor, make_file):
+    """A host failure (no permission, no descriptor, a disk read error) says nothing of the bytes, so it is no outcome
+    of the file's: the child exits without a result and the job is tried again (D26)."""
+    source = make_file(tmp_path / "input")
+    source.chmod(0)
+    [params] = extractor.accepts.values()
+    request = {"op": "extract", "path": str(source), "entry": extractor.entry, "params": dict(params)}
+
+    try:
+        with pytest.raises(ChildCrashed, match="PermissionError"):
+            await run_child(OneAttempt(), request, extractor.limits, tmp_path / "work")
+    finally:
+        source.chmod(0o600)

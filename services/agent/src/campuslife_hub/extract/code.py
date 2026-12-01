@@ -22,7 +22,7 @@ from .document import LIMIT_REACHED, REPLACED_CHARACTERS, Outline
 from .extracted import Extracted
 from .limits import Limits
 from .lines import lines
-from .text import MAX_BYTES_PER_CHAR, decode
+from .text import MAX_BYTES_PER_CHAR, decode, head
 
 VERSION = "1"
 SYNTAX_ERROR = "syntax_error"
@@ -103,11 +103,15 @@ def _block(outline: Outline, numbered: list[str], start: int, end: int) -> bool:
 
 
 def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
+    return extract_bytes(head(path, limits), params, limits)
+
+
+def extract_bytes(data: bytes, params: Mapping[str, object], limits: Limits) -> Extracted:
+    """What extract reads from data, the file's first bytes: those past the budget, if any, say only that it goes on
+    (text.head)."""
     if not isinstance(limits, CodeLimits):
         raise TypeError(f"the code extractor runs under CodeLimits, not {type(limits).__name__}")
     budget = limits.max_text_chars * MAX_BYTES_PER_CHAR
-    with open(path, "rb") as source:
-        data = source.read(budget + 1)
     cut = len(data) > budget
     text, replaced = decode(data[:budget], final=not cut)
     outline = Outline(limits)

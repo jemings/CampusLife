@@ -28,7 +28,7 @@ from types import MappingProxyType
 from .document import LIMIT_REACHED, REPLACED_CHARACTERS, Outline
 from .extracted import Extracted
 from .limits import Limits
-from .text import MAX_BYTES_PER_CHAR, decode
+from .text import MAX_BYTES_PER_CHAR, decode, head
 
 VERSION = "1"
 LIMITS = Limits()
@@ -108,9 +108,13 @@ class _Page(HTMLParser):
 
 
 def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
+    return extract_bytes(head(path, limits), params, limits)
+
+
+def extract_bytes(data: bytes, params: Mapping[str, object], limits: Limits) -> Extracted:
+    """What extract reads from data, the file's first bytes: those past the budget, if any, say only that it goes on
+    (text.head)."""
     budget = limits.max_text_chars * MAX_BYTES_PER_CHAR
-    with open(path, "rb") as source:
-        data = source.read(budget + 1)
     cut = len(data) > budget
     text, replaced = decode(data[:budget], final=not cut)
     outline = Outline(limits)

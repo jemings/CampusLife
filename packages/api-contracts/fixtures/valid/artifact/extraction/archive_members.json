@@ -10,7 +10,12 @@
     {
       "id": "cc6390e89ad91b263ecfb9d643851ba6cc16de5e3e924a3e77aeba795dca75b0",
       "block_type": "archive_listing",
-      "text": "실습/README.txt\n실습/main.py\n실습/data.json\n실습/slides.pdf",
+      "text": "실습/README.txt\n실습/main.py\n실습/run.sh\n실습/data.zip\n실습/data.zip › 표.csv\n실습/slides.pdf",
+      "payload": {
+        "executables": [
+          "실습/run.sh"
+        ]
+      },
       "refs": [
         {
           "v": 1,

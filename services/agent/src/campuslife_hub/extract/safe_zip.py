@@ -6,8 +6,12 @@ table, as do the member count and their total size. Opened for its names only (i
 and a member's size and ratio wait until it is read. Reading a member is zipfile's: it stops at the size the member
 declares, so a header that lies about it cannot make a reader inflate more, and bytes that then fail the member's CRC
 end the job as corrupt; read with a limit, it stops there too, and a member read short of its end has no CRC
-checked. zipfile cuts a member name at its first NUL, so a NUL never reaches the path check. An archive inside an
-archive opens one level deeper, up to zip_max_depth. Only this module imports zipfile (tests/test_extract_boundary.py).
+checked. Whatever zipfile raises on bytes it cannot read, opening the archive or a member, is corrupt (UNREADABLE),
+but a host's failure (an OSError) is raised for the runner to try the job again; a member of another method than
+stored or deflated is corrupt without being inflated (INFLATED). zipfile cuts a member name at its first NUL, so a
+NUL never reaches the path check. An archive inside an archive opens one level deeper, up to zip_max_depth, from a
+temporary file in the work directory rather than from memory. Only this module imports zipfile
+(tests/test_extract_boundary.py).
 
 A member's name is decoded here and nowhere else (#13 decision 6). zipfile reads a name with the UTF-8 flag as UTF-8,
 one with a valid Info-ZIP Unicode Path field (0x7075) by that field, and any other as CP437, which neither the UTF-8
@@ -20,10 +24,12 @@ member shown by no name, or by another member's, is refused, so a Locator never 
 
 from __future__ import annotations
 
+import errno
 import io
 import re
 import stat
 import struct
+import tempfile
 import unicodedata
 import zipfile
 import zlib
@@ -45,6 +51,15 @@ DISPLAY_REPLACED = re.compile(
 """Control characters, line and paragraph separators and bidirectional format characters: what the contract's one_line
 text (device/pair_request.json) leaves out, so a member is one line of an archive_listing and cannot reorder it."""
 REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
+INFLATED = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""The methods a member is read with. zipfile inflates bzip2 in one call with no bound on its output, past
+zip_max_ratio, and the lecture files an archive holds are stored or deflated."""
+SPILL_CHUNK = 1 << 20
+UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error)
+"""What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a version or flag
+it does not know (NotImplementedError, a RuntimeError), or a read past the end (EOFError). An OSError is the host's
+(no permission, no descriptor, a disk read error), which says nothing of the bytes and is raised for the runner to
+try the job again (D26), but for EINVAL: a member offset that lands before the file's start (_bad_offset)."""
 
 
 @dataclass(frozen=True)
@@ -151,19 +166,47 @@ class SafeZip:
         """The member's bytes, at most limit of them when one is given; its size and ratio are checked either way."""
         if limit is not None and limit < 0:
             raise ValueError(f"a member is read up to a limit of no fewer than 0 bytes, not {limit}")
-        info = self._archive.getinfo(name)
-        _check_bytes(info, self._limits)
-        try:
-            with self._archive.open(info) as member:
-                return member.read(-1 if limit is None else limit)
-        except (zipfile.BadZipFile, EOFError, ValueError, NotImplementedError) as error:
-            raise Refused(Status.CORRUPT, f"member {name!r} cannot be read: {error}") from None
+        with self._member(name) as member:
+            return self._chunk(name, member, -1 if limit is None else limit)
 
     @contextmanager
     def open_nested(self, name: str) -> Iterator[SafeZip]:
-        """The archive held in member name, one level deeper."""
-        with open_zip(io.BytesIO(self.read(name)), self._limits, depth=self.depth + 1) as nested:
-            yield nested
+        """The archive held in member name, one level deeper. It is written to a temporary file, in the child's work
+        directory (TMPDIR), and read from there, so an inner archive takes none of the child's memory."""
+        with tempfile.TemporaryFile() as spill:
+            with self._member(name) as member:
+                while chunk := self._chunk(name, member, SPILL_CHUNK):
+                    spill.write(chunk)
+            spill.seek(0)
+            with open_zip(spill, self._limits, depth=self.depth + 1) as nested:
+                yield nested
+
+    def _member(self, name: str) -> BinaryIO:
+        info = self._archive.getinfo(name)
+        _check_bytes(info, self._limits)
+        if info.compress_type not in INFLATED:
+            raise Refused(Status.CORRUPT, f"member {name!r} is compressed with method {info.compress_type}, which the Hub does not inflate")
+        try:
+            return self._archive.open(info)
+        except (*UNREADABLE, OSError) as error:
+            if isinstance(error, OSError) and not _bad_offset(error):
+                raise
+            raise _unreadable(name, error) from None
+
+    @staticmethod
+    def _chunk(name: str, member: BinaryIO, size: int) -> bytes:
+        try:
+            return member.read(size)
+        except UNREADABLE as error:
+            raise _unreadable(name, error) from None
+
+
+def _bad_offset(error: OSError) -> bool:
+    return error.errno == errno.EINVAL
+
+
+def _unreadable(name: str, error: Exception) -> Refused:
+    return Refused(Status.CORRUPT, f"member {name!r} cannot be read: {type(error).__name__}: {error}")
 
 
 @contextmanager
@@ -176,9 +219,13 @@ def open_zip(source: Path | BinaryIO, limits: Limits, *, depth: int = 1, names_o
     is read. A large archive is then left to the extractor that reads its members."""
     if depth > limits.zip_max_depth:
         raise _unsafe(f"an archive nested {depth} deep, more than {limits.zip_max_depth}")
+    if isinstance(source, Path):
+        with open(source, "rb") as handle, open_zip(handle, limits, depth=depth, names_only=names_only) as archive:
+            yield archive
+        return
     try:
         archive = zipfile.ZipFile(source)
-    except (zipfile.BadZipFile, EOFError, ValueError) as error:
+    except UNREADABLE as error:
         raise Refused(Status.CORRUPT, f"not a readable ZIP archive: {error}") from None
     with archive:
         _check(archive.infolist(), limits, names_only=names_only)

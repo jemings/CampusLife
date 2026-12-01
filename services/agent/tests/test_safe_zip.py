@@ -1,3 +1,6 @@
+import builtins
+import contextlib
+import errno
 import io
 import unicodedata
 import zipfile
@@ -275,3 +278,98 @@ def test_a_member_shown_by_no_name_or_by_another_members_name_is_refused(tmp_pat
 def test_a_negative_limit_is_a_programming_error(tmp_path):
     with open_zip(make.plain_zip(tmp_path / "a.zip"), LIMITS) as archive, pytest.raises(ValueError):
         archive.read("notes/week1.txt", -1)
+
+
+def test_a_member_whose_deflate_stream_is_broken_is_corrupt_to_read(tmp_path):
+    with open_zip(make.broken_deflate(tmp_path / "x.zip"), LIMITS) as archive:
+        for limit in (None, 4):
+            with pytest.raises(Refused) as refused:
+                archive.read("notes.txt", limit)
+            assert refused.value.status is Status.CORRUPT
+        assert archive.read("ok.txt") == b"ok"
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "data.bin"], ids=["bzip2", "lzma"])
+def test_a_member_of_another_method_than_stored_or_deflated_is_corrupt_and_never_inflated(tmp_path, name):
+    """zipfile would inflate bzip2 without a bound on its output, past zip_max_ratio."""
+    with open_zip(make.other_methods(tmp_path / "x.zip"), LIMITS) as archive:
+        with pytest.raises(Refused) as refused:
+            archive.read(name, 4)
+        assert refused.value.status is Status.CORRUPT
+        assert "method" in refused.value.reason
+
+
+@pytest.mark.parametrize("names_only", [False, True])
+def test_an_archive_that_needs_a_zip_version_zipfile_lacks_is_corrupt(tmp_path, names_only):
+    with pytest.raises(Refused) as refused, open_zip(make.needs_version(tmp_path / "x.zip"), LIMITS, names_only=names_only):
+        pass
+
+    assert refused.value.status is Status.CORRUPT
+
+
+@pytest.mark.parametrize("case", [
+    lambda path: make.flagged(path, 0x20), lambda path: make.flagged(path, 0x40), make.before_its_start, make.bad_local_header,
+], ids=["patched data", "strong encryption", "before the file starts", "a bad local header"])
+def test_a_member_zipfile_will_not_open_is_corrupt_to_read(tmp_path, case):
+    with open_zip(case(tmp_path / "x.zip"), LIMITS) as archive:
+        with pytest.raises(Refused) as refused:
+            archive.read("notes/week1.txt", 4)
+
+    assert refused.value.status is Status.CORRUPT
+
+
+def no_descriptor(*args, **kwargs):
+    raise OSError(errno.EMFILE, "Too many open files")
+
+
+def test_a_host_failure_opening_an_archive_is_raised_for_the_runner_to_try_again(tmp_path, monkeypatch):
+    """No file descriptor left says nothing of the bytes: the child crashes, and the job is tried again (D26)."""
+    path = make.plain_zip(tmp_path / "x.zip")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", no_descriptor)
+        patched.setattr(io, "open", no_descriptor)
+        with pytest.raises(OSError) as raised, open_zip(path, LIMITS):
+            pass
+
+    assert raised.value.errno == errno.EMFILE
+
+
+class FailingDisk(io.BytesIO):
+    """An archive's bytes whose reads that start from fail_from up to fail_to fail with EIO, as a disk read error does."""
+    fail_from: int | None = None
+    fail_to: float = float("inf")
+
+    def read(self, size=-1):
+        if self.fail_from is not None and self.fail_from <= self.tell() < self.fail_to:
+            raise OSError(errno.EIO, "Input/output error")
+        return super().read(size)
+
+
+def test_a_disk_read_error_in_the_central_directory_is_raised_for_the_runner_to_try_again(tmp_path):
+    """Short of the 20 bytes before the end record, where zipfile looks for ZIP64 and takes any OSError for no ZIP."""
+    data = make.plain_zip(tmp_path / "x.zip").read_bytes()
+    disk = FailingDisk(data)
+    disk.fail_from, disk.fail_to = data.find(b"PK\x01\x02"), data.rfind(b"PK\x05\x06") - 20
+
+    with pytest.raises(OSError) as raised, open_zip(disk, LIMITS):
+        pass
+
+    assert raised.value.errno == errno.EIO
+
+
+@pytest.mark.parametrize(("where", "nested"), [("header", False), ("data", False), ("data", True)], ids=[
+    "opening a member", "reading a member", "writing an inner archive out",
+])
+def test_a_disk_read_error_inside_an_archive_is_raised_for_the_runner_to_try_again(tmp_path, where, nested):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as written:
+        written.writestr("inner.zip", make.plain_zip(tmp_path / "inner.zip").read_bytes())
+    disk = FailingDisk(out.getvalue())
+
+    with open_zip(disk, LIMITS) as archive, pytest.raises(OSError) as raised:
+        disk.fail_from = 0 if where == "header" else len("PK\x03\x04") + 26 + len("inner.zip")
+        with archive.open_nested("inner.zip") if nested else contextlib.nullcontext():
+            archive.read("inner.zip")
+
+    assert raised.value.errno == errno.EIO

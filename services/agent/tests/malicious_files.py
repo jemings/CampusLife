@@ -197,3 +197,71 @@ def ole_document(path: Path) -> Path:
 def pdf(path: Path) -> Path:
     path.write_bytes(b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
     return path
+
+
+def methods_zip(path: Path, entries: list[tuple[bytes, int, bytes, int]]) -> Path:
+    """An archive of (name, compression method, stored bytes, declared size) members written byte for byte, so a
+    member can hold what its method does not inflate, or use a method zipfile reads but the Hub does not."""
+    out, central = bytearray(), bytearray()
+    for name, method, payload, size in entries:
+        offset, crc = len(out), zlib.crc32(payload)
+        out += struct.pack("<4s5H3L2H", b"PK\x03\x04", 20, 0, method, 0, 0, crc, len(payload), size, len(name), 0) + name + payload
+        central += struct.pack("<4s6H3L5H2L", b"PK\x01\x02", 20, 20, 0, method, 0, 0, crc, len(payload), size, len(name), 0, 0, 0, 0, 0, offset)
+        central += name
+    start = len(out)
+    out += central + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(entries), len(entries), len(central), start, 0)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def broken_deflate(path: Path, name: str = "notes.txt") -> Path:
+    """A deflated member whose stream is no deflate stream (zlib's invalid block type) and a sound member after it."""
+    return methods_zip(path, [(name.encode(), zipfile.ZIP_DEFLATED, b"\xff" * 64, 100), (b"ok.txt", zipfile.ZIP_STORED, b"ok", 2)])
+
+
+def other_methods(path: Path) -> Path:
+    """Members compressed with bzip2 (12) and LZMA (14), whose streams are not even valid, beside a stored one."""
+    junk = b"this is not compressed data at all" * 4
+    return methods_zip(path, [
+        (b"notes.txt", zipfile.ZIP_BZIP2, b"BZh9" + junk, 100), (b"data.bin", zipfile.ZIP_LZMA, b"\x09\x14\x05\x00" + junk, 100),
+        (b"ok.txt", zipfile.ZIP_STORED, b"ok", 2),
+    ])
+
+
+def needs_version(path: Path, version: int = 99) -> Path:
+    """A plain archive whose central directory says its member needs a ZIP version zipfile does not know (9.9)."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    _patched(data, b"PK\x01\x02", 6, bytes([version]))
+    path.write_bytes(bytes(data))
+    return path
+
+
+def flagged(path: Path, bits: int) -> Path:
+    """A plain archive whose first member's central directory sets general purpose bits zipfile refuses to open: 0x20
+    (compressed patched data) or 0x40 (strong encryption, without bit 0)."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    _patched(data, b"PK\x01\x02", 8, bits.to_bytes(2, "little"))
+    path.write_bytes(bytes(data))
+    return path
+
+
+def before_its_start(path: Path) -> Path:
+    """A plain archive whose end record puts the central directory 100 bytes past where it is, so zipfile takes the
+    archive to start 100 bytes before the file does and seeks to a member before byte 0 (OSError on a file)."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    at = data.rfind(b"PK\x05\x06")
+    struct.pack_into("<I", data, at + 16, struct.unpack_from("<I", data, at + 16)[0] + 100)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def bad_local_header(path: Path) -> Path:
+    """A plain archive whose first member's local header lost its signature."""
+    plain_zip(path)
+    data = bytearray(path.read_bytes())
+    _patched(data, b"PK\x03\x04", 0, b"PK\x00\x00")
+    path.write_bytes(bytes(data))
+    return path

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from . import code, delimited, docx, formats, html, hwp, hwpx, notebook, office, pdf, pptx, subtitles, text, xlsx
+from . import archive, code, delimited, docx, formats, html, hwp, hwpx, media, notebook, office, pdf, pptx, subtitles, text, xlsx
 from .formats import Reader
 from .limits import DEFAULT_LIMITS, RENDITION_LIMITS, Limits
 from .protocol import ENTRY_PREFIX
@@ -101,7 +101,17 @@ SUBTITLES = Extractor(
     limits=subtitles.LIMITS,
 )
 
-ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML, HWPX, HWP, CODE, NOTEBOOK, SUBTITLES)
+MEDIA = Extractor(
+    "media", media.VERSION, "campuslife_hub.extract.media:extract",
+    {
+        **{media_type: {"format": "iso"} for media_type in (formats.ISO_MEDIA, formats.MP4, formats.M4A, formats.MOV)},
+        formats.AAC: {"format": "adts"}, formats.MP3: {"format": "mp3"}, formats.WAV: {"format": "wav"},
+    },
+    limits=media.LIMITS,
+)
+ARCHIVE = Extractor("archive", archive.VERSION, "campuslife_hub.extract.archive:extract", {formats.ZIP: {}}, limits=archive.LIMITS)
+
+ALL: tuple[Extractor, ...] = (TEXT, DELIMITED, DOCX, PPTX, XLSX, PDF, HTML, HWPX, HWP, CODE, NOTEBOOK, SUBTITLES, MEDIA, ARCHIVE)
 
 LIBREOFFICE_ID = "libreoffice"
 LIBREOFFICE_ENTRY = "campuslife_hub.extract.office:render"

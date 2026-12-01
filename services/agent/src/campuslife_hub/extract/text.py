@@ -95,11 +95,22 @@ def units(lines: list[str], markdown: bool) -> Iterator[tuple[int | None, str]]:
         yield None, "\n".join(paragraph)
 
 
+def head(path: Path, limits: Limits) -> bytes:
+    """The first bytes of the file a text reader reads: max_text_chars characters' worth (MAX_BYTES_PER_CHAR each)
+    and one more, which says whether the file goes on past them."""
+    with open(path, "rb") as source:
+        return source.read(limits.max_text_chars * MAX_BYTES_PER_CHAR + 1)
+
+
 def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
+    return extract_bytes(head(path, limits), params, limits)
+
+
+def extract_bytes(data: bytes, params: Mapping[str, object], limits: Limits) -> Extracted:
+    """What extract reads from data, the file's first bytes: those past the budget, if any, say only that it goes on
+    (text.head)."""
     markdown = params.get("syntax") == "markdown"
     budget = limits.max_text_chars * MAX_BYTES_PER_CHAR
-    with open(path, "rb") as source:
-        data = source.read(budget + 1)
     text, replaced = decode(data[:budget], final=len(data) <= budget)
     outline = Outline(limits)
     result: Extracted = outline.result

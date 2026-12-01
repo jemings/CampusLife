@@ -112,12 +112,24 @@ def _read(outline: Outline, cell: Mapping) -> bool:
 
 
 def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extracted:
-    text, replaced = decode(path.read_bytes())
+    return _cells_read(*_parsed(*decode(path.read_bytes())), limits)
+
+
+def extract_bytes(data: bytes, params: Mapping[str, object], limits: Limits) -> Extracted:
+    """What extract reads from data, the whole file."""
+    return _cells_read(*_parsed(*decode(data)), limits)
+
+
+def _parsed(text: str, replaced: bool) -> tuple[object, bool]:
+    """The file's JSON and whether decoding replaced characters. A function of its own, so that the bytes and then
+    the text are let go as soon as each is no longer read."""
     try:
-        notebook = json.loads(text, object_hook=_without_outputs)
+        return json.loads(text, object_hook=_without_outputs), replaced
     except (ValueError, RecursionError) as error:
         raise _corrupt(f"not a notebook's JSON: {type(error).__name__}") from None
-    del text
+
+
+def _cells_read(notebook: object, replaced: bool, limits: Limits) -> Extracted:
     outline = Outline(limits)
     result = outline.result
     if replaced:
