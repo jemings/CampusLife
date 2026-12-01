@@ -151,7 +151,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - `GET /v1/changes`와 `POST /v1/mutations`는 요청 헤더 `CampusLife-Epoch`(`sync/request_headers`)를 꼭 싣습니다. 값은 클라이언트의 캐시·cursor·보관 Mutation이 속한 Hub epoch(기준 epoch)이고, 처음 `GET /v1/hub`에서 정하며 409 `epoch_changed`를 처리할 때만 바꿉니다. pairing·재pairing·401은 기준 epoch을 바꾸지 않습니다. 없거나 두 번 오거나 형식이 틀리면 400 `invalid_request`, Hub의 epoch과 다르면(복원·이전 뒤) Hub가 **본문을 읽기 전에** 409 `epoch_changed`이고 아무것도 적용하지 않습니다. 다른 operation은 이 헤더를 읽지 않습니다(D24).
   - 409 본문의 `details.epoch`가 Hub의 epoch입니다. 클라이언트는 로컬 트랜잭션 하나로 캐시를 비우고, cursor를 0으로, 기준 epoch을 `details.epoch`로 바꾸고, 보관한 Mutation을 미전송 Mutation 앞에 처음 순서대로 되돌린 뒤 `since=0`부터 받고 모두 다시 보냅니다. 복원된 Hub에 이미 있던 것은 `duplicate`, 잃은 것만 다시 판정됩니다. 몇 번 되풀이해도 같은 끝 상태입니다.
   - 응답의 `CampusLife-Epoch` 헤더는 진단용이고 클라이언트가 비교하지 않습니다.
-  - 클라이언트는 Hub가 결과를 돌려준(ACK) Mutation을 `SENT_RETENTION_DAYS`(60, `campuslife_contracts.SENT_RETENTION_DAYS`)일 동안 보관합니다. Hub가 Mutation 결과를 기억하는 90일보다 짧아서, 보관 중인 Mutation의 첫 결과는 Hub에 남아 있습니다. `capture.commit`은 그 원본을 보관하는 동안 보관합니다.
+  - 클라이언트는 Hub가 쓰거나 기록에 남긴 Mutation(`applied`, `conflict`, `conflict_record_ids`가 있는 `rejected`)을 처음 ACK부터 `SENT_RETENTION_DAYS`(60, `campuslife_contracts.SENT_RETENTION_DAYS`)일 동안 보관합니다. 재전송이 받은 `duplicate`는 보관 시각을 바꾸지 않습니다. Hub가 Mutation 결과를 기억하는 90일보다 짧아서, 보관 중인 Mutation의 첫 결과는 Hub에 남아 있습니다. `capture.commit`은 그 원본을 보관하는 동안 보관합니다. 그 밖의 `rejected`는 rejected 목록으로 갑니다(MULTI-DEVICE §3.3).
 - 쿼리 값(`sync/changes_query`)과 헤더 값은 도착한 그대로의 문자열로 검사합니다. 숫자 문자열(`since`, `Range`, `Content-Range`)의 숫자는 int64 범위 안이고(규칙 `int64_text`: `9223372036854775807`까지), 바이트 범위는 first ≤ last이며 `Content-Range`의 last는 크기보다 작습니다(규칙 `byte_range`). 416은 `Content-Range: bytes */<size>`(`blob/range_not_satisfiable_headers`)를 싣습니다.
 
 ## HTTP 헤더 이름
