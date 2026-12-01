@@ -142,7 +142,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 텍스트 본문 충돌의 ConflictRecord 보존, 삭제된 엔터티 patch 처리 (D18, #18)
 - 충돌 비교/선택 UI (Windows 로컬 UI 우선)
 - tombstone 삭제 전파와 휴지통, `applied_mutations` 보관 정책
-- `epoch` 변경 감지 후 `since=0` 재동기화와 누락 Capture 재업로드 (D3)
+- 기준 epoch 요청 헤더와 409 `epoch_changed` 뒤 `since=0` 재동기화, 보관한 Mutation 재전송과 누락 Capture 재업로드 (D3, D24)
 
 완료 기준:
 - 노트북 오프라인 동안 두 클라이언트의 변경이 재접속 후 수렴
