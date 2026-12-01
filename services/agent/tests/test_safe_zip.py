@@ -1,3 +1,6 @@
+import builtins
+import contextlib
+import errno
 import io
 import unicodedata
 import zipfile
@@ -313,3 +316,47 @@ def test_a_member_zipfile_will_not_open_is_corrupt_to_read(tmp_path, case):
             archive.read("notes/week1.txt", 4)
 
     assert refused.value.status is Status.CORRUPT
+
+
+def no_descriptor(*args, **kwargs):
+    raise OSError(errno.EMFILE, "Too many open files")
+
+
+def test_a_host_failure_opening_an_archive_is_raised_for_the_runner_to_try_again(tmp_path, monkeypatch):
+    """No file descriptor left says nothing of the bytes: the child crashes, and the job is tried again (D26)."""
+    path = make.plain_zip(tmp_path / "x.zip")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", no_descriptor)
+        patched.setattr(io, "open", no_descriptor)
+        with pytest.raises(OSError) as raised, open_zip(path, LIMITS):
+            pass
+
+    assert raised.value.errno == errno.EMFILE
+
+
+class FailingDisk(io.BytesIO):
+    """An archive's bytes whose reads at or past fail_from fail with EIO, as a disk read error does."""
+    fail_from: int | None = None
+
+    def read(self, size=-1):
+        if self.fail_from is not None and self.tell() >= self.fail_from:
+            raise OSError(errno.EIO, "Input/output error")
+        return super().read(size)
+
+
+@pytest.mark.parametrize(("where", "nested"), [("header", False), ("data", False), ("data", True)], ids=[
+    "opening a member", "reading a member", "writing an inner archive out",
+])
+def test_a_disk_read_error_inside_an_archive_is_raised_for_the_runner_to_try_again(tmp_path, where, nested):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as written:
+        written.writestr("inner.zip", make.plain_zip(tmp_path / "inner.zip").read_bytes())
+    disk = FailingDisk(out.getvalue())
+
+    with open_zip(disk, LIMITS) as archive, pytest.raises(OSError) as raised:
+        disk.fail_from = 0 if where == "header" else len("PK\x03\x04") + 26 + len("inner.zip")
+        with archive.open_nested("inner.zip") if nested else contextlib.nullcontext():
+            archive.read("inner.zip")
+
+    assert raised.value.errno == errno.EIO
