@@ -143,7 +143,36 @@ async def test_a_timetable_is_expanded_only_around_the_range_asked_for(db, devic
 
     assert found == [(course, Role.CLASS, "2026-03-02T00:00:00.000Z", "2026-03-02T01:00:00.000Z", False)]
     [rule] = expanded
-    assert date(2026, 2, 26) <= date.fromisoformat(rule["from_date"]) and date.fromisoformat(rule["until_date"]) <= date(2026, 3, 12)
+    assert date(2026, 2, 28) <= date.fromisoformat(rule["from_date"]) and date.fromisoformat(rule["until_date"]) <= date(2026, 3, 10)
+
+
+async def test_an_all_day_entry_comes_before_a_timed_one_early_in_the_seoul_day(db, device):
+    """01:00 Seoul on 03-02 is 2026-03-01T16:00Z, whose text sorts before the all-day date 2026-03-02."""
+    early, festival = await made(db, device,
+                                 item("task", "새벽 마감", {"progress": "inbox"}, due_at="2026-03-01T16:00:00.000Z"),
+                                 item("event", "종일 행사", all_day=True, starts_at=seoul_day("2026-03-02")))
+    assert [entry.item["id"] for entry in await entries(db, date(2026, 3, 2))] == [festival, early]
+
+
+async def test_a_class_two_days_after_its_rule_date_in_seoul_is_kept(db, device):
+    """Manila kept American dates until 1844 (LMT -15:56:08): Monday 1800-01-06 23:40 there is 1800-01-07T15:36:08Z,
+    Wednesday 01-08 00:04 in Seoul (LMT +8:27:52), two days after the rule's own date."""
+    [course] = await made(db, device, item("course", "마닐라", {"schedule_slots": [slot([1], "23:40", "23:59", "1800-01-06", "1800-01-06", "Asia/Manila")]}))
+    assert seen(await entries(db, date(1800, 1, 8))) == [(course, Role.CLASS, "1800-01-07T15:36:08.000Z", "1800-01-07T15:55:08.000Z", False)]
+
+
+async def test_an_event_ending_past_the_seoul_years_is_still_on_its_first_day(db, device):
+    [late] = await made(db, device, item("event", "끝", starts_at="9999-12-31T10:00:00.000Z", ends_at="9999-12-31T16:00:00.000Z"))
+    assert [entry.item["id"] for entry in await entries(db, date(9999, 12, 31))] == [late]
+
+
+@pytest.mark.parametrize("window", [DateRange(None, date(2026, 3, 8)), DateRange(date(2026, 3, 2), None), DateRange()],
+                         ids=["open-start", "open-end", "open-both"])
+async def test_the_agenda_takes_only_a_range_closed_at_both_ends(db, device, window):
+    """Orchestrator decision 2026-12-02: an open end over a timetable of the whole calendar would expand hundreds of
+    thousands of classes, and cutting it short unasked would hide some."""
+    with pytest.raises(ValueError):
+        await db.read(lambda snap: agenda.entries(snap, window))
 
 
 async def test_a_timetable_at_either_end_of_the_calendar_is_cut_without_overflow(db, device):
@@ -165,7 +194,10 @@ async def test_a_timetable_at_either_end_of_the_calendar_is_cut_without_overflow
     ({"kind": "lecture_session", "fields": {"date": seoul_day("2026-03-16")}}, [DateRange(date(2026, 3, 16), date(2026, 3, 16))]),
     ({"kind": "course", "fields": {"schedule_slots": [slot([1], "09:00", "10:00", "2026-03-02", "2026-06-15")]}}, []),
     ({"kind": "task", "due_at": "9999-12-31T15:00:00.000Z"}, []),
-], ids=["instant", "all-day-span", "two-dates", "lecture-date", "timetable-is-not-a-date", "past-seoul-years"])
+    ({"kind": "event", "starts_at": "9999-12-31T10:00:00.000Z", "ends_at": "9999-12-31T16:00:00.000Z"},
+     [DateRange(date(9999, 12, 31), date(9999, 12, 31))]),
+], ids=["instant", "all-day-span", "two-dates", "lecture-date", "timetable-is-not-a-date", "past-seoul-years",
+        "end-past-seoul-years"])
 def test_the_days_of_an_item_are_those_of_its_own_dates(data, days):
     assert agenda.days_of({"id": "x", "title": "t", "fields": {}, **data}) == days
 
