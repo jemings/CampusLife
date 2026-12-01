@@ -538,6 +538,43 @@ async def test_all_day_that_won_is_held_back_when_its_date_lost(db, device):
     assert without_records(await feed(db)) == before
 
 
+MORNING_END = "2026-03-02T02:00:00.000Z"
+
+
+async def test_an_end_that_won_is_held_back_when_its_start_lost(db, device):
+    """Another device moved the start; this patch, from the old state, moves start and end an hour later."""
+    await apply(db, device, task(starts_at=MORNING, ends_at=MORNING_END), patch_item(starts_at={"from": MORNING, "to": "2026-03-02T01:00:00.000Z"}))
+    before = without_records(await feed(db))
+
+    [result] = await apply(db, device, patch_item(starts_at={"from": MORNING, "to": "2026-03-02T01:30:00.000Z"},
+                                                  ends_at={"from": MORNING_END, "to": "2026-03-02T03:00:00.000Z"}))
+
+    assert decided(result) == {"result": "conflict", "applied_fields": [], "conflicted_fields": ["starts_at", "ends_at"]}
+    assert without_records(await feed(db)) == before
+
+
+async def test_a_patch_moving_the_start_past_the_end_is_rejected_as_schema(db, device):
+    await apply(db, device, task(starts_at=MORNING, ends_at=MORNING_END))
+
+    [result] = await apply(db, device, patch_item(starts_at={"from": MORNING, "to": "2026-03-02T02:00:00.001Z"}))
+
+    assert outcome(result) == {"result": "rejected", "reason": "schema"}
+
+
+@pytest.mark.parametrize(("kind", "fields", "result"), [
+    ("task", {"progress": "planned"}, {"result": "rejected", "reason": "schema"}),
+    ("assignment", {"course_id": OTHER_ITEM, "progress": "planned"}, {"result": "applied", "applied_fields": ["fields.progress"]}),
+])
+async def test_removing_progress_is_up_to_whether_the_kind_requires_it(db, device, kind, fields, result):
+    """#10 decision 5: progress is shared, required by a task and optional for an assignment, so the contract lets a
+    patch remove it and the Hub judges the Item it would leave."""
+    await apply(db, device, task(kind=kind, fields=fields))
+
+    [removed] = await apply(db, device, patch_item(fields__progress={"from": "planned", "to": None}))
+
+    assert outcome(removed) == result
+
+
 async def test_a_field_the_kind_lacks_conflicts_instead_of_being_written_when_another_key_lost(db, device):
     await apply(db, device, task(), patch_item(title={"from": "과제 제출", "to": "과제 1"}))
     before = without_records(await feed(db))
