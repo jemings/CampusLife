@@ -149,7 +149,8 @@ class CampusModel(
     fun saveCourse(id: String?, draft: CourseDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
         val title = titleOf(draft.title)
         val was = draft.original?.fields ?: CourseFields()
-        val slots = draft.slots.map(::slotOf)
+        val shownOrders = was.scheduleSlots.orEmpty().map { it.weekdays }
+        val slots = draft.slots.map { slotOf(it, shownOrders) }
         val fields = was.copy(
             termId = draft.termId,
             instructor = draft.instructor.trim().ifEmpty { null },
@@ -191,10 +192,14 @@ class CampusModel(
 
     private fun titleOf(text: String): String = text.trim().ifEmpty { throw Unread(Notice.NO_TITLE) }
 
-    private fun slotOf(draft: SlotDraft): LocalTimeRule {
+    /**
+     * The rule [draft] holds; its weekdays in the order a slot shown had them when they are the same days, so turning
+     * a day off and on again changes nothing, and Monday first otherwise.
+     */
+    private fun slotOf(draft: SlotDraft, shownOrders: List<List<Int>>): LocalTimeRule {
         if (draft.weekdays.isEmpty()) throw Unread(Notice.NO_WEEKDAY)
         return LocalTimeRule(
-            weekdays = draft.weekdays.toList(),
+            weekdays = shownOrders.firstOrNull { it.size == draft.weekdays.size && it.toSet() == draft.weekdays } ?: draft.weekdays.sorted(),
             start = timeOf(draft.start),
             end = timeOf(draft.end),
             tz = draft.tz ?: zone,
