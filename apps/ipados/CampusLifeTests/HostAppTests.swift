@@ -10,4 +10,16 @@ struct HostAppTests {
     @Test @MainActor func runsOnAnIPad() {
         #expect(UIDevice.current.userInterfaceIdiom == .pad)
     }
+
+    @Test func isAnIPadOnlyAppThatSupportsEveryOrientationAndMultipleScenes() throws {
+        let info = try #require(Bundle.main.infoDictionary)
+        #expect(info["UIDeviceFamily"] as? [Int] == [2])
+        let orientations = try #require(info["UISupportedInterfaceOrientations~ipad"] as? [String])
+        #expect(Set(orientations) == [
+            "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+            "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight",
+        ])
+        let manifest = try #require(info["UIApplicationSceneManifest"] as? [String: Any])
+        #expect(manifest["UIApplicationSupportsMultipleScenes"] as? Bool == true)
+    }
 }
