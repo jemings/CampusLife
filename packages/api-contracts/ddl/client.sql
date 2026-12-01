@@ -41,10 +41,16 @@ CREATE TABLE entity_cache (
 -- writes (capture for capture.commit, suggestion for suggestion.*, conflict_record for conflict.resolve).
 -- state: held (a capture.commit whose Blobs are not all stored), pending (to send), acked (applied,
 -- or a conflict with applied_fields, waiting for a pull that began after the ACK), pulling (such a
--- pull is running), settled (the result is in entity_cache, or a conflict wrote nothing), rejected
--- (needs attention: refused, or a Blob of a capture.commit is lost from this device).
--- result is the mutation/result that ended the sending; acked_at_ms starts the retention of a sent
--- Mutation (decision 7).
+-- pull is running), settled (the result is in entity_cache, or the Hub wrote nothing and kept the
+-- keys in a ConflictRecord: a conflict without applied_fields, a rejected with conflict_record_ids),
+-- rejected (the rejected list, for the user: refused without a ConflictRecord, a Blob of a
+-- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row).
+-- acked, pulling and settled are kept as sent and go again after a 409 epoch_changed; the rejected
+-- list does not, as sending it again is the user's call (MULTI-DEVICE §3.2, §3.3).
+-- result is the mutation/result that ended the sending. first_sent_at_ms is when the Mutation was
+-- first handed out to send: the retention of one kept as sent counts from it (D24 decision 5),
+-- whatever answer comes and however often it goes again. retries counts the retry answers a
+-- capture.commit got in a row, its Blobs uploaded after each.
 CREATE TABLE mutation_outbox (
     seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     mutation_id TEXT NOT NULL,
@@ -54,7 +60,8 @@ CREATE TABLE mutation_outbox (
     body TEXT NOT NULL,
     state TEXT NOT NULL,
     result TEXT,
-    acked_at_ms INTEGER
+    first_sent_at_ms INTEGER,
+    retries INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX index_mutation_outbox_mutation_id ON mutation_outbox (mutation_id);
 CREATE INDEX index_mutation_outbox_entity_entity_id ON mutation_outbox (entity, entity_id);
