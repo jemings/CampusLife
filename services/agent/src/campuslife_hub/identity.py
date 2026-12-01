@@ -1,4 +1,4 @@
-"""hub_id, issued once at install, and epoch, issued again on every restore (D3)."""
+"""hub_id, issued once at install, and epoch, issued again on every restore (D3), with the time of that restore."""
 
 from __future__ import annotations
 
@@ -19,6 +19,12 @@ def read_identity(runner: Tx | Snapshot) -> HubIdentity:
     if row is None:
         raise NotInitialized(f"the Hub has no identity yet; {START_THE_HUB}")
     return HubIdentity(*row)
+
+
+def restored_at(runner: Tx | Snapshot) -> str | None:
+    """When this Hub was restored from a backup, the last time; None for a Hub never restored."""
+    (restored,) = runner.execute("SELECT restored_at FROM hub_state").fetchone()
+    return restored
 
 
 def ensure_identity(tx: Tx) -> HubIdentity:
