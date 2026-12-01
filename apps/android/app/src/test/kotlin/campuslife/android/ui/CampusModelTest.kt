@@ -1,0 +1,270 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.alarm.AlarmSettings
+import campuslife.android.alarm.ClassAlarms
+import campuslife.android.campus.Campus
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.UserData
+import campuslife.wire.CloudPolicy
+import campuslife.wire.CourseFields
+import campuslife.wire.LocalDay
+import campuslife.wire.LocalTimeRule
+import campuslife.wire.Semester
+import campuslife.wire.TermFields
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.LocalTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CampusModelTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var db: CampusLifeDatabase
+    private lateinit var campus: Campus
+    private lateinit var settings: AlarmSettings
+    private lateinit var model: CampusModel
+    private var replans = 0
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        campus = Campus(UserData(db))
+        settings = AlarmSettings(context.getSharedPreferences("campus-model-test", Context.MODE_PRIVATE))
+        model = CampusModel(campus, settings, { replans++ }, CoroutineScope(Dispatchers.Unconfined))
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun `a course typed with its slots is saved as typed fields, blank text left out`() {
+        model.saveCourse(null, COURSE)
+
+        val saved = shown().courses.single()
+        assertEquals("자료구조" to DS, saved.title to saved.fields)
+        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        val draft = CourseDraft.of(saved)
+        assertEquals(saved, draft.original)
+        assertEquals(COURSE.copy(slots = COURSE.slots.map { it.copy(tz = "Asia/Seoul", shownOrder = listOf(1, 3)) }), draft.copy(original = null))
+    }
+
+    @Test
+    fun `a term typed is saved in the display zone, and saving it again edits the same term`() {
+        model.saveTerm(null, TERM)
+        val id = shown().terms.single().id
+        assertEquals(SPRING, shown().terms.single().fields)
+
+        model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(endsOn = "2026-06-26"))
+
+        val edited = shown().terms.single()
+        assertEquals(id to LocalDate.of(2026, 6, 26), edited.id to edited.fields.endsOn.date)
+        assertEquals(TERM.copy(endsOn = "2026-06-26"), TermDraft.of(edited).copy(original = null))
+    }
+
+    @Test
+    fun `text that does not read leaves a notice and writes nothing`() {
+        val slot = COURSE.slots.single()
+        val cases = listOf(
+            { model.saveTerm(null, TERM.copy(title = " ")) } to CampusModel.Notice.NO_TITLE,
+            { model.saveTerm(null, TERM.copy(year = "이천이십육")) } to CampusModel.Notice.BAD_YEAR,
+            { model.saveTerm(null, TERM.copy(startsOn = "2026-3-2")) } to CampusModel.Notice.BAD_DATE,
+            { model.saveTerm(null, TERM.copy(endsOn = "2026-02-30")) } to CampusModel.Notice.BAD_DATE,
+            { model.saveTerm(null, TERM.copy(endsOn = "2026-03-01")) } to CampusModel.Notice.REFUSED,
+            { model.saveCourse(null, COURSE.copy(title = "")) } to CampusModel.Notice.NO_TITLE,
+            { model.saveCourse(null, COURSE.copy(credits = "셋")) } to CampusModel.Notice.BAD_CREDITS,
+            { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(start = "9:00")))) } to CampusModel.Notice.BAD_TIME,
+            { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(end = "24:00")))) } to CampusModel.Notice.BAD_TIME,
+            { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(until = "6/19")))) } to CampusModel.Notice.BAD_DATE,
+            { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(weekdays = emptySet())))) } to CampusModel.Notice.NO_WEEKDAY,
+            { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(end = "08:00")))) } to CampusModel.Notice.REFUSED,
+        )
+
+        for ((save, notice) in cases) {
+            save()
+            assertEquals(notice, model.notice.value)
+        }
+        assertEquals(Campus.Timetable(emptyList(), emptyList()), runBlocking { campus.observe().first() })
+    }
+
+    @Test
+    fun `removing takes it off what is shown`() {
+        model.saveCourse(null, COURSE)
+
+        model.remove(shown().courses.single().id)
+
+        assertEquals(CampusModel.Notice.REMOVED, model.notice.value)
+        assertEquals(emptyList<Campus.Course>(), runBlocking { campus.observe().first() }.courses)
+    }
+
+    @Test
+    fun `the pre-class setting is kept and the alarms are planned again`() {
+        assertEquals(ClassAlarms(), model.classAlarms())
+
+        model.setClassAlarms(ClassAlarms(enabled = true, leadMinutes = 5))
+
+        assertEquals(ClassAlarms(enabled = true, leadMinutes = 5), settings.classAlarms())
+        assertEquals(1, replans)
+    }
+
+    @Test
+    fun `the timetable the screen shows follows the store`() {
+        model.saveCourse(null, COURSE)
+
+        val shown = runBlocking { withTimeout(5_000) { model.timetable.first { it.courses.isNotEmpty() } } }
+
+        assertEquals(listOf("자료구조"), shown.courses.map { it.title })
+    }
+
+    @Test
+    fun `saving a course with only its room changed keeps its policy, its confirmation and its slots' zone`() {
+        val nyc = LocalTimeRule(listOf(1), LocalTime.of(9, 0), LocalTime.of(10, 0), "America/New_York", LocalDate.of(2026, 3, 2), LocalDate.of(2026, 6, 19))
+        val id = campus.addCourse("자료구조", CourseFields(scheduleSlots = listOf(nyc), defaultCloudPolicy = CloudPolicy.BLOCKED, confirmEachSend = true))
+
+        model.saveCourse(id, CourseDraft.of(shown().courses.single()).copy(room = "공학관 302"))
+
+        val after = shown().courses.single().fields
+        assertEquals("공학관 302", after.room)
+        assertEquals(CloudPolicy.BLOCKED, after.defaultCloudPolicy)
+        assertEquals(true, after.confirmEachSend)
+        assertEquals(listOf(nyc), after.scheduleSlots)
+    }
+
+    @Test
+    fun `saving a term keeps the zone of its dates`() {
+        val ny = TermFields(2026, Semester.SECOND, LocalDay(LocalDate.of(2026, 9, 1), "America/New_York"), LocalDay(LocalDate.of(2026, 12, 18), "America/New_York"))
+        val id = campus.addTerm("Fall", ny)
+
+        model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(title = "Fall 2026"))
+
+        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals("Fall 2026" to ny, shown().terms.single().let { it.title to it.fields })
+    }
+
+    @Test
+    fun `turning a weekday off and on again queues nothing`() {
+        campus.addCourse("자료구조", DS)
+        val queued = pending()
+        val draft = CourseDraft.of(shown().courses.single())
+        val slot = draft.slots.single()
+        val d = slot.weekdays.min()
+
+        model.saveCourse(shown().courses.single().id, draft.copy(slots = listOf(slot.copy(weekdays = slot.weekdays - d + d))))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `weekdays another device wrote out of order stay so when nothing about them changes`() {
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `two slots on the same days keep each its own order`() {
+        val morning = DS.scheduleSlots!!.single()
+        val lab = morning.copy(start = LocalTime.of(14, 0), end = LocalTime.of(15, 0))
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = listOf(morning.copy(weekdays = listOf(3, 1)), lab.copy(weekdays = listOf(1, 3)))))
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `a new slot goes Monday first even beside a slot on the same days in another order`() {
+        campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
+        val draft = CourseDraft.of(shown().courses.single())
+        val lab = SlotDraft(linkedSetOf(3, 1), "14:00", "15:00", "2026-03-02", "2026-06-19")
+
+        model.saveCourse(shown().courses.single().id, draft.copy(slots = draft.slots + lab))
+
+        assertEquals(listOf(listOf(3, 1), listOf(1, 3)), shown().courses.single().fields.scheduleSlots!!.map { it.weekdays })
+    }
+
+    @Test
+    fun `weekdays typed in any order are saved in order`() {
+        model.saveCourse(null, COURSE.copy(slots = COURSE.slots.map { it.copy(weekdays = linkedSetOf(5, 1, 3)) }))
+
+        assertEquals(listOf(1, 3, 5), shown().courses.single().fields.scheduleSlots!!.single().weekdays)
+    }
+
+    @Test
+    fun `saving what is shown without a change queues nothing`() {
+        campus.addCourse("자료구조", CourseFields(room = "공학관 301", defaultCloudPolicy = CloudPolicy.BLOCKED, scheduleSlots = DS.scheduleSlots))
+        campus.addTerm("2026년 1학기", SPRING)
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+        model.saveTerm(shown().terms.single().id, TermDraft.of(shown().terms.single()))
+
+        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `a date of year 0000 is refused before anything is queued`() {
+        model.saveTerm(null, TERM.copy(startsOn = "0000-03-02"))
+        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+        model.saveCourse(null, COURSE.copy(slots = listOf(COURSE.slots.single().copy(from = "0000-03-02"))))
+        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+
+        assertEquals(Campus.Timetable(emptyList(), emptyList()), shown())
+    }
+
+    @Test
+    fun `the draft being edited is kept by the model, not by the screen`() {
+        val editing = CampusModel.Editing.Course(null, COURSE)
+
+        model.edit(editing)
+        assertEquals(editing, model.editing.value)
+
+        model.edit(null)
+        assertEquals(null, model.editing.value)
+    }
+
+    private fun pending(): Int = db.outbox().inStates(listOf("pending")).size
+
+    private fun shown(): Campus.Timetable = runBlocking { campus.observe().first() }
+
+    private companion object {
+        val TERM = TermDraft("2026년 1학기", "2026", Semester.FIRST, "2026-03-02", "2026-06-19")
+        val SPRING = TermFields(
+            2026,
+            Semester.FIRST,
+            LocalDay(LocalDate.of(2026, 3, 2), "Asia/Seoul"),
+            LocalDay(LocalDate.of(2026, 6, 19), "Asia/Seoul"),
+        )
+        val COURSE = CourseDraft(
+            title = "자료구조",
+            instructor = "김교수",
+            room = "",
+            credits = "3",
+            slots = listOf(SlotDraft(setOf(1, 3), "09:00", "10:15", "2026-03-02", "2026-06-19")),
+        )
+        val DS = CourseFields(
+            instructor = "김교수",
+            credits = BigDecimal("3"),
+            scheduleSlots = listOf(
+                LocalTimeRule(listOf(1, 3), LocalTime.of(9, 0), LocalTime.of(10, 15), "Asia/Seoul", LocalDate.of(2026, 3, 2), LocalDate.of(2026, 6, 19)),
+            ),
+        )
+    }
+}

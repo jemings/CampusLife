@@ -177,9 +177,11 @@ class PairingModelTest {
     }
 
     @Test
-    fun `a schedule that fails as the app opens still shows the kept link`() {
-        rig.schedule.broken = true
+    fun `a WorkManager not set up yet as the app opens still shows the kept link`() {
+        rig.close()
+        rig = LinkRig(folder.newFolder(), workManagerUp = false)
         rig.vault.write(FIRST_RECORD)
+        val model = started()
 
         model.load()
 

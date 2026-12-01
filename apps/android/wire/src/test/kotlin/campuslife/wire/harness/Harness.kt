@@ -1,6 +1,9 @@
 package campuslife.wire.harness
 
 import campuslife.wire.CloudPolicy
+import campuslife.wire.LocalTimeRule
+import campuslife.wire.Occurrence
+import campuslife.wire.occurrences
 import campuslife.wire.textHash
 import campuslife.wire.wireJson
 import java.nio.file.Files
@@ -99,6 +102,9 @@ private class MinVector(val policies: List<CloudPolicy>, val expected: CloudPoli
 @Serializable
 private class TextHashVector(val text: String, val hash: String)
 
+@Serializable
+private class TimeRuleVector(val rule: LocalTimeRule, val occurrences: List<Occurrence>)
+
 /** One check per vector file; a check gives null when the Kotlin function agrees with the vector. */
 private fun vectorChecks(root: Path): List<() -> String?> =
     jsonFiles(root.resolve("policy").resolve("resolve")).map { path ->
@@ -109,6 +115,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, MinVector.serializer()) { CloudPolicy.effective(it.policies) to it.expected }
     } + jsonFiles(root.resolve("text_hash")).map { path ->
         agrees(root, path, TextHashVector.serializer()) { textHash(it.text) to it.hash }
+    } + jsonFiles(root.resolve("time_rule").resolve("expand")).map { path ->
+        agrees(root, path, TimeRuleVector.serializer()) { it.rule.occurrences() to it.occurrences }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any, Any>): () -> String? = {

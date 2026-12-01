@@ -31,9 +31,10 @@ data class EntityRef(val entity: MutableEntity, val id: String)
 
 /**
  * The write seam for user data (decision 5): ids, mutation_ids and every set entry's from are made in here.
- * What it shows is the Hub's last state with this device's unfinished Mutations laid over it.
+ * What it shows is the Hub's last state with this device's unfinished Mutations laid over it. [wrote] runs after
+ * each write that queued a Mutation, once it is queued.
  */
-class UserData(private val db: CampusLifeDatabase) {
+class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit = {}) {
     /** An Item as shown; [pending] while a Mutation of it has not been answered. */
     data class ItemView(val id: String, val kind: ItemKind, val row: JsonObject, val pending: Boolean) {
         val title: String get() = row.getValue("title").jsonPrimitive.content
@@ -43,6 +44,49 @@ class UserData(private val db: CampusLifeDatabase) {
 
     /** Creates an Item and returns its id. */
     fun create(data: ItemData): String {
+        val id = db.inTransaction { queueCreate(data) }
+        wrote()
+        return id
+    }
+
+    /**
+     * Sets each key (a column or fields.<key>) to its value; JsonNull removes it. A key in [seen] goes out with the
+     * value the user saw there, JsonNull for absent, as its from (D18), so a value another device wrote since is a
+     * conflict at the Hub; any other key goes out over what is shown now. A key already at its value is left out.
+     */
+    fun patch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement> = emptyMap()) {
+        if (db.inTransaction { queuePatch(ref, changes, seen) }) wrote()
+    }
+
+    fun delete(ref: EntityRef) {
+        db.inTransaction {
+            requireShown(ref)
+            db.enqueue(Delete(UUID.randomUUID().toString(), ref.entity, ref.id), TransferState.PENDING)
+        }
+        wrote()
+    }
+
+    /**
+     * The id of an Item shown that is [same] as the one [data] describes, or of one created from [data] when none
+     * is; two calls at once find one Item (D10's LectureSession find-or-create).
+     */
+    fun findOrCreate(data: ItemData, same: (ItemView) -> Boolean): String {
+        var created = false
+        val id = db.inTransaction {
+            shownItems(db.outbox().itemLayers()).firstOrNull(same)?.id ?: queueCreate(data).also { created = true }
+        }
+        if (created) wrote()
+        return id
+    }
+
+    /** What [observeItems] shows now. */
+    fun items(): List<ItemView> = shownItems(db.outbox().itemLayers())
+
+    /** Items as shown, soft-deleted ones left out. */
+    fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
+
+    /** Holding the transaction. */
+    private fun queueCreate(data: ItemData): String {
         require(data.title.isNotEmpty()) { "an Item has a title" }
         val id = UUID.randomUUID().toString()
         val canonical = data.copy(
@@ -50,40 +94,36 @@ class UserData(private val db: CampusLifeDatabase) {
             body = data.body?.let { nfc(it) },
             fields = data.fields.canonical().jsonObject,
         )
-        db.inTransaction { db.enqueue(CreateItem(UUID.randomUUID().toString(), id, canonical), TransferState.PENDING) }
+        db.enqueue(CreateItem(UUID.randomUUID().toString(), id, canonical), TransferState.PENDING)
         return id
     }
 
-    /** Sets each key (a column or fields.<key>) to its value over what is shown now; JsonNull removes it. */
-    fun patch(ref: EntityRef, changes: Map<String, JsonElement>): Unit = db.inTransaction {
+    /** Holding the transaction; false when every key was already at its value and nothing was queued. */
+    private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
         for (key in changes.keys) require(SET_KEY.matches(key) && key != FIELDS) { "$key is not a set key" }
+        require(changes.keys.containsAll(seen.keys)) { "a seen value for a key not set" }
         val shown = requireShown(ref).row
         val hashed = textColumns[ref.entity].orEmpty()
         val set = changes
             .mapValues { (_, to) -> to.canonical() }
-            .filter { (key, to) -> valueAt(shown, key) != to }
-            .mapValues { (key, to) ->
-                val from = valueAt(shown, key)
-                val seen = if (key in hashed) Seen.TextHash(textOf(from)?.let(::textHash)) else Seen.Value(from.withExactNumbers())
-                SetEntry(seen, to)
+            .mapValues { (key, to) -> (seen[key]?.canonical() ?: valueAt(shown, key)) to to }
+            .filter { (_, change) -> change.first != change.second }
+            .mapValues { (key, change) ->
+                val (from, to) = change
+                val check = if (key in hashed) Seen.TextHash(textOf(from)?.let(::textHash)) else Seen.Value(from.withExactNumbers())
+                SetEntry(check, to)
             }
-        if (set.isEmpty()) return@inTransaction
+        if (set.isEmpty()) return false
         db.enqueue(Patch(UUID.randomUUID().toString(), ref.entity, ref.id, set), TransferState.PENDING)
+        return true
     }
 
-    fun delete(ref: EntityRef): Unit = db.inTransaction {
-        requireShown(ref)
-        db.enqueue(Delete(UUID.randomUUID().toString(), ref.entity, ref.id), TransferState.PENDING)
-    }
-
-    /** Items as shown, soft-deleted ones left out. */
-    fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map { layers ->
+    private fun shownItems(layers: List<ItemLayer>): List<ItemView> =
         layers.groupBy { it.id }.mapNotNull { (id, rows) ->
             val base = rows.firstOrNull { it.state == null }?.json
             val shown = fold(base, rows.mapNotNull { row -> row.state?.let { Layer(row.json, it, row.result) } })
             shown?.takeUnless { it.deleted }?.let { ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending) }
         }
-    }
 
     /** One outbox row laid over the cache; [result] is the answer that ended its sending, if any. */
     private class Layer(val body: String, val state: String, val result: String?) {

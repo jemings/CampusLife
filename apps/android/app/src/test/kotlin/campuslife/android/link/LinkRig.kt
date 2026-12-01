@@ -13,6 +13,7 @@ import campuslife.android.sync.HubClient
 import campuslife.android.sync.Pairing
 import campuslife.android.sync.RecordedSchedule
 import campuslife.android.sync.SyncEngine
+import campuslife.android.sync.WorkManagerSchedule
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -21,8 +22,11 @@ import javax.crypto.KeyGenerator
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 
-/** A [DeviceLink] over an in-memory store and a vault in [dir], with a fake Hub at [FIRST] and another at [SECOND]. */
-class LinkRig(dir: File) : AutoCloseable {
+/**
+ * A [DeviceLink] over an in-memory store and a vault in [dir], with a fake Hub at [FIRST] and another at [SECOND]. Unless
+ * [workManagerUp], the link's schedule is the app's boundary over a WorkManager that cannot be set up yet.
+ */
+class LinkRig(dir: File, workManagerUp: Boolean = true) : AutoCloseable {
     val clock: Clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00.123Z"), ZoneOffset.UTC)
     val first = FakeHub()
     val second = FakeHub(hubId = SECOND_HUB_ID, epoch = SECOND_EPOCH).apply { token = SECOND_TOKEN }
@@ -36,17 +40,21 @@ class LinkRig(dir: File) : AutoCloseable {
     val store = SyncStore(db, files, clock)
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     val vault = PairingVault(File(dir, "link"), GcmSealer { key })
+
+    /** The titles of the Items shown each time a pass ended, as the hook after a pass saw them. */
+    val afterPasses = mutableListOf<List<String>>()
     private val http = OkHttpClient.Builder()
         .addInterceptor { chain -> (if (chain.request().url.host == SECOND.host) second else first).intercept(chain) }
         .build()
     val link = DeviceLink(
         vault,
         store,
-        schedule,
+        if (workManagerUp) schedule else WorkManagerSchedule { throw IllegalStateException("WorkManager is not initialized properly") },
         Pairing(http),
         { HubClient(it.url, it.hubId, it.token, http) },
         { SyncEngine(store, it, clock, VERSION) },
         VERSION,
+        passed = { afterPasses += items.items().map { it.title } },
     )
 
     override fun close() = db.close()

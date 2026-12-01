@@ -9,6 +9,7 @@ import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
@@ -80,10 +81,16 @@ class SyncWorkerFactory(private val runner: () -> SyncRunner, private val schedu
 
 /** The sync work WorkManager keeps: a pass on request, one every 15 minutes, and one for large Blobs on Wi-Fi. */
 class SyncScheduler(private val work: WorkManager) : SyncSchedule {
-    /** Queued behind a pass already running, so a change made during it is not missed. */
+    /**
+     * A pass that waits already sends this change too, so asking again adds nothing; one is queued behind a pass
+     * running, so a change made during it is not missed. While the Hub is not reached the chain stays at most two.
+     */
     override fun requestSync() {
+        val unfinished = work.getWorkInfosForUniqueWork(SYNC).get().filterNot { it.state.isFinished }
+        if (unfinished.any { it.state != WorkInfo.State.RUNNING }) return
         val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(over(NetworkType.CONNECTED)).build()
-        work.enqueueUniqueWork(SYNC, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        val policy = if (unfinished.isEmpty()) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE
+        work.enqueueUniqueWork(SYNC, policy, request)
     }
 
     override fun keepPeriodic() {
@@ -113,5 +120,29 @@ class SyncScheduler(private val work: WorkManager) : SyncSchedule {
         const val PERIOD_MINUTES = 15L
 
         private fun over(network: NetworkType) = Constraints.Builder().setRequiredNetworkType(network).build()
+    }
+}
+
+/**
+ * The app's boundary over WorkManager: [open] makes the schedule, and WorkManager.getInstance throws
+ * IllegalStateException while WorkManager cannot be set up yet; what is asked meanwhile is dropped, and the app's next
+ * start keeps the passes. Anything else, and any fault of a call itself, is not caught.
+ */
+class WorkManagerSchedule(private val open: () -> SyncSchedule) : SyncSchedule {
+    override fun requestSync() = ifUp { requestSync() }
+
+    override fun keepPeriodic() = ifUp { keepPeriodic() }
+
+    override fun requestLarge() = ifUp { requestLarge() }
+
+    override fun stopUntilUserActs() = ifUp { stopUntilUserActs() }
+
+    private inline fun ifUp(call: SyncSchedule.() -> Unit) {
+        val schedule = try {
+            open()
+        } catch (_: IllegalStateException) {
+            return
+        }
+        schedule.call()
     }
 }

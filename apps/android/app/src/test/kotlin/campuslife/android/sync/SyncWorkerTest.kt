@@ -87,15 +87,86 @@ class SyncWorkerTest {
     }
 
     @Test
-    fun `a sync asked for during a pass runs after it`() {
+    fun `syncs asked for while the Hub is not reached keep the one pass that waits`() {
         val work = testWorkManager()
 
-        SyncScheduler(work).requestSync()
-        SyncScheduler(work).requestSync()
+        repeat(5) { SyncScheduler(work).requestSync() }
 
         val chain = work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get()
-        assertEquals(listOf(NetworkType.CONNECTED, NetworkType.CONNECTED), chain.map { it.constraints.requiredNetworkType })
-        assertEquals(setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED), chain.map { it.state }.toSet())
+        assertEquals(listOf(NetworkType.CONNECTED), chain.map { it.constraints.requiredNetworkType })
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), chain.map { it.state })
+    }
+
+    @Test
+    fun `a sync asked for during a pass runs after it, and more asked for wait with that one`() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder()
+                .setExecutor(SynchronousExecutor())
+                .setWorkerFactory(
+                    SyncWorkerFactory(
+                        { SyncRunner { SyncScheduler(WorkManager.getInstance(context)).requestSync().let { SyncOutcome.Synced() } } },
+                        { schedule },
+                    ),
+                )
+                .build(),
+        )
+        val work = WorkManager.getInstance(context)
+        SyncScheduler(work).requestSync()
+        val first = work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().single()
+
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(first.id)
+        assertEquals(WorkInfo.State.SUCCEEDED, finished(work, first))
+        repeat(3) { SyncScheduler(work).requestSync() }
+
+        val chain = work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get()
+        assertEquals(2, chain.size)
+        assertEquals(WorkInfo.State.ENQUEUED, chain.single { it.id != first.id }.state)
+    }
+
+    @Test
+    fun `a sync asked for after the last pass ended runs again`() {
+        val work = testWorkManager()
+        SyncScheduler(work).requestSync()
+        val first = work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().single()
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(first.id)
+        assertEquals(WorkInfo.State.SUCCEEDED, finished(work, first))
+
+        SyncScheduler(work).requestSync()
+
+        assertEquals(
+            listOf(WorkInfo.State.ENQUEUED),
+            work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().filter { it.id != first.id }.map { it.state },
+        )
+    }
+
+    @Test
+    fun `syncs asked for again and again during a pass queue one pass after it`() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder()
+                .setExecutor(SynchronousExecutor())
+                .setWorkerFactory(
+                    SyncWorkerFactory(
+                        {
+                            SyncRunner {
+                                repeat(3) { SyncScheduler(WorkManager.getInstance(context)).requestSync() }
+                                SyncOutcome.Synced()
+                            }
+                        },
+                        { schedule },
+                    ),
+                )
+                .build(),
+        )
+        val work = WorkManager.getInstance(context)
+        SyncScheduler(work).requestSync()
+        val first = work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().single()
+
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(first.id)
+        assertEquals(WorkInfo.State.SUCCEEDED, finished(work, first))
+
+        assertEquals(2, work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().size)
     }
 
     @Test
