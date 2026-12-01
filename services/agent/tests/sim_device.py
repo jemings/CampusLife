@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import random
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -44,12 +45,10 @@ from campuslife_hub.user_data import TEXT_COLUMNS
 
 PUBLIC_URL = "https://campus-laptop.tail0a1b2c.ts.net"
 BATCH = 10
+RETRIES = 3
+"""How many retry answers in a row a capture.commit gets, its uploads made, before the device gives up on it."""
 SENT_RETENTION = timedelta(days=SENT_RETENTION_DAYS)
 FIELDS_PREFIX = "fields."
-
-
-def new_id() -> str:
-    return str(uuid.uuid4())
 
 
 def value_of(row: dict, key: str) -> object:
@@ -104,11 +103,18 @@ class SimHub:
     root: Path | None = None
     core: Core | None = None
     app: object = None
+    ids: random.Random = field(default_factory=lambda: random.Random(0))
+    """Where every id a device makes comes from, so that a seed gives the same run again."""
     received: list[Received] = field(default_factory=list)
+    submitted: list[tuple[str, dict]] = field(default_factory=list)
+    """Every Mutation a device queued, with its device's name, in the order they were queued."""
     restores: int = 0
     _backed_up: int = 0
     """How many of `received` the newest backup holds."""
     _stack: contextlib.AsyncExitStack | None = None
+
+    def new_id(self) -> str:
+        return str(uuid.UUID(int=self.ids.getrandbits(128), version=4))
 
     async def open(self) -> SimHub:
         self.root = self.root or self.tmp_path / "root"
@@ -145,8 +151,7 @@ class SimHub:
 
     async def restore(self) -> backup.Restored:
         """Stop serving, restore the newest generation into a new root and serve that: what a user does after losing
-        the laptop's disk. The Hub stamps a delete by the wall clock, so the restore's clock is first brought up to it:
-        a restore comes after every delete the generation holds."""
+        the laptop's disk. A delete's deleted_at is the Hub's wall clock, not this clock (#18), hence set_wall."""
         await self.close()
         self.clock.set_wall(max(self.clock(), datetime.now(UTC)))
         self.restores += 1
@@ -168,8 +173,8 @@ class SimHub:
 
 
 @contextlib.asynccontextmanager
-async def sim_hub(tmp_path: Path, clock: Clock | None = None):
-    hub = await SimHub(tmp_path, clock or Clock(datetime.now(UTC))).open()
+async def sim_hub(tmp_path: Path, clock: Clock | None = None, *, seed: int = 0):
+    hub = await SimHub(tmp_path, clock or Clock(datetime.now(UTC)), ids=random.Random(seed)).open()
     try:
         yield hub
     finally:
@@ -192,6 +197,12 @@ class SimDevice:
         self.rejected: list[tuple[dict, dict]] = []
         self.results: dict[str, dict] = {}
         """The last answer to each Mutation this device submitted, by mutation_id."""
+        self.first_acked: dict[str, datetime] = {}
+        self.retries: dict[str, int] = {}
+        self.owed: set[str] = set()
+        """Mutations kept as sent when a 409 came, not answered since."""
+        self.forgotten: set[str] = set()
+        """Mutations dropped from `sent` once their retention ended."""
         self.submitted: list[dict] = []
         self.refused: str | None = None
         """The code of the last 401, until a request goes through again."""
@@ -199,11 +210,12 @@ class SimDevice:
     # The wire.
 
     async def pair(self) -> SimDevice:
+        """Pair, or pair again: the base epoch is set only when there is none yet (D24 decision 4)."""
         body = {"secret": await self.hub.offer(), "platform": self.platform, "device_name": self.name, "app_version": "0.1.0"}
         paired = (await self.hub.send("POST", "/v1/pair", headers={}, json=body)).json()
         self.token, self.device_id = paired["token"], paired["device_id"]
-        hub = (await self._send("GET", "/v1/hub")).json()
-        self.base_epoch = hub["epoch"]
+        if self.base_epoch is None:
+            self.base_epoch = (await self._send("GET", "/v1/hub")).json()["epoch"]
         return self
 
     async def _send(self, method: str, path: str, *, base_epoch: bool = False, **request) -> httpx.Response:
@@ -227,6 +239,7 @@ class SimDevice:
     def _epoch_changed(self, epoch: str) -> None:
         """D24 decision 5, one local transaction: the cache goes, the cursor starts at 0 under the Hub's epoch, and
         every Mutation kept as sent goes back in front of the Outbox in the order it was first sent."""
+        self.owed |= {kept.mutation["mutation_id"] for kept in self.sent}
         self.cache, self.cursor, self.base_epoch, self.outbox, self.sent = {}, 0, epoch, [kept.mutation for kept in self.sent] + self.outbox, []
 
     async def pull(self) -> bool:
@@ -267,17 +280,31 @@ class SimDevice:
             self.results[mutation["mutation_id"]] = outcome
             if outcome["result"] == "retry":
                 return await self._upload_or_give_up(mutation, outcome["missing_blobs"])
-            self.outbox.remove(mutation)
+            self._answered(mutation)
             if kept_by_hub(outcome):
-                self.sent.append(Sent(mutation, self.hub.clock()))
+                self.sent.append(Sent(mutation, self._acked_at(mutation["mutation_id"], result)))
             else:
                 self.rejected.append((mutation, outcome))
         return True
 
+    def _answered(self, mutation: dict) -> None:
+        self.outbox.remove(mutation)
+        self.owed.discard(mutation["mutation_id"])
+        self.retries.pop(mutation["mutation_id"], None)
+
+    def _acked_at(self, mutation_id: str, result: dict) -> datetime:
+        """When the Mutation was first acknowledged: a duplicate is not a new ACK, so its retention runs on (D24
+        decision 5: kept by the device means still remembered by the Hub)."""
+        if result["result"] != "duplicate" or mutation_id not in self.first_acked:
+            self.first_acked[mutation_id] = self.hub.clock()
+        return self.first_acked[mutation_id]
+
     async def _upload_or_give_up(self, commit: dict, missing: list[str]) -> bool:
-        """Upload what a commit waits for; one whose originals are gone goes to the rejected list (D24 decision 5c)."""
-        if not all(sha in self.originals for sha in missing):
-            self.outbox.remove(commit)
+        """Upload what a commit waits for. One whose originals are gone, or that got RETRIES retry answers in a row,
+        goes to the rejected list (D24 decision 5c)."""
+        tries = self.retries[commit["mutation_id"]] = self.retries.get(commit["mutation_id"], 0) + 1
+        if tries >= RETRIES or not all(sha in self.originals for sha in missing):
+            self._answered(commit)
             self.rejected.append((commit, {"result": "retry", "missing_blobs": missing}))
             return True
         for sha in missing:
@@ -299,6 +326,7 @@ class SimDevice:
         """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after the ACK, and a
         capture.commit once its originals are gone."""
         now = self.hub.clock()
+        self.forgotten |= {kept.mutation["mutation_id"] for kept in self.sent if not self._still_kept(kept, now)}
         self.sent = [kept for kept in self.sent if self._still_kept(kept, now)]
 
     def _still_kept(self, kept: Sent, now: datetime) -> bool:
@@ -348,6 +376,7 @@ class SimDevice:
         assert validate("mutation/mutation", mutation) == [], mutation
         self.outbox.append(mutation)
         self.submitted.append(mutation)
+        self.hub.submitted.append((self.name, mutation))
         return mutation
 
     def changes_to(self, entity: str, identifier: str, values: dict[str, object]) -> dict[str, dict]:
@@ -364,25 +393,25 @@ class SimDevice:
         return made
 
     def create_item(self, kind: str, title: str, fields: dict, **columns) -> str:
-        identifier = new_id()
-        self._queue({"mutation_id": new_id(), "op": "create", "entity": "item", "id": identifier, "data": {"kind": kind, "title": title, "fields": fields, **columns}})
+        identifier = self.hub.new_id()
+        self._queue({"mutation_id": self.hub.new_id(), "op": "create", "entity": "item", "id": identifier, "data": {"kind": kind, "title": title, "fields": fields, **columns}})
         return identifier
 
     def patch(self, entity: str, identifier: str, **values) -> dict:
         values = {key.replace("__", "."): value for key, value in values.items()}
-        return self._queue({"mutation_id": new_id(), "op": "patch", "entity": entity, "id": identifier, "set": self.changes_to(entity, identifier, values)})
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "patch", "entity": entity, "id": identifier, "set": self.changes_to(entity, identifier, values)})
 
     def delete(self, entity: str, identifier: str) -> dict:
-        return self._queue({"mutation_id": new_id(), "op": "delete", "entity": entity, "id": identifier})
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "delete", "entity": entity, "id": identifier})
 
     def restore(self, entity: str, identifier: str) -> dict:
-        return self._queue({"mutation_id": new_id(), "op": "restore", "entity": entity, "id": identifier})
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "restore", "entity": entity, "id": identifier})
 
     def resolve(self, record_id: str, values: dict[str, object] | None = None) -> dict:
         """Close a ConflictRecord: keep the Hub's values, or write `values` by compare-and-set from what the user sees."""
         record = self.cache[("conflict_record", record_id)]
         entity, identifier = record["entity_ref"].split(":", 1)
-        mutation = {"mutation_id": new_id(), "op": "conflict.resolve", "conflict_record_id": record_id, "entity": entity}
+        mutation = {"mutation_id": self.hub.new_id(), "op": "conflict.resolve", "conflict_record_id": record_id, "entity": entity}
         if values:
             mutation["set"] = self.changes_to(entity, identifier, values)
         return self._queue(mutation)
@@ -390,9 +419,9 @@ class SimDevice:
     def capture(self, data: bytes) -> dict:
         sha = hashlib.sha256(data).hexdigest()
         self.originals[sha] = data
-        attachment = {"id": new_id(), "blob_sha256": sha, "role": "photo", "declared_mime": "image/jpeg", "cloud_policy": "local_only"}
-        capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera"}, "links": [], "attachments": [attachment]}
-        return self._queue({"mutation_id": new_id(), "op": "capture.commit", "capture": capture})
+        attachment = {"id": self.hub.new_id(), "blob_sha256": sha, "role": "photo", "declared_mime": "image/jpeg", "cloud_policy": "local_only"}
+        capture = {"id": self.hub.new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera"}, "links": [], "attachments": [attachment]}
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "capture.commit", "capture": capture})
 
     def open_records(self) -> dict[str, dict]:
         return {identifier: row for (entity, identifier), row in self.cache.items() if entity == "conflict_record" and "set" in row}

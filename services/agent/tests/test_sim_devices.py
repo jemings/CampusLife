@@ -5,11 +5,12 @@ Every text here is synthetic.
 """
 
 import random
+from datetime import timedelta
 
 import pytest
-from sim_device import SimDevice, outcome_of, sim_hub, value_of
+from sim_device import RETRIES, SimDevice, kept_by_hub, outcome_of, sim_hub, value_of
 
-from campuslife_hub import devices, trash
+from campuslife_hub import devices, mutations, trash
 
 
 async def paired(hub, *names):
@@ -30,6 +31,8 @@ async def assert_nothing_lost(hub, *devices):
     """The #18 contract's invariants, once every device has settled:
     - every key a device submitted is in exactly one place: the applied_fields of its result, the ConflictRecord whose id
       is its mutation_id, or a rejected result without a record and the device's rejected list;
+    - the Hub remembers the result of every Mutation the device holds as kept by the Hub, unless the device forgot it
+      after its retention, and every Mutation it kept when a 409 came was sent again and answered;
     - every cache is what since=0 gives, though built change by change;
     - sending again what was answered changes no rev;
     - each key holds the `to` of the last result that applied it.
@@ -38,10 +41,17 @@ async def assert_nothing_lost(hub, *devices):
     for device in devices:
         assert not device.outbox, device.name
         assert device.cache == feed, device.name
+        assert device.owed == set(), (device.name, device.owed)
         rejected = {mutation["mutation_id"] for mutation, _ in device.rejected}
         for mutation in device.submitted:
             outcome = device.results[mutation["mutation_id"]]
             _assert_kept_once(mutation, outcome, feed, rejected)
+        held = [
+            mutation["mutation_id"] for mutation in device.submitted
+            if kept_by_hub(device.results[mutation["mutation_id"]]) and mutation["mutation_id"] not in device.forgotten
+        ]
+        remembered = await hub.core.db.read(lambda snap, held=held: {held_id: mutations.first_result(snap, held_id) for held_id in held})
+        assert [held_id for held_id, result in remembered.items() if result is None] == [], device.name
     before = await hub.change_seq()
     for device in devices:
         resent = [kept.mutation for kept in device.sent]
@@ -66,11 +76,12 @@ def _assert_kept_once(mutation, outcome, feed, rejected):
             assert applied | conflicted == keys and not applied & conflicted, (mutation, outcome)
             assert named == [mutation["mutation_id"]] and record is not None, (mutation, outcome)
             assert "resolved" in record or set(record["set"]) == conflicted, (mutation, record)
+            assert mutation["mutation_id"] not in rejected
         case "rejected" if named:
             assert named == [mutation["mutation_id"]] and record is not None, (mutation, outcome)
             assert mutation["mutation_id"] not in rejected
             assert "resolved" in record or set(record["set"]) == keys, (mutation, record)
-        case "rejected":
+        case "rejected" | "retry":
             assert mutation["mutation_id"] in rejected and record is None, (mutation, outcome, record)
         case _:
             raise AssertionError((mutation, outcome))
@@ -279,6 +290,135 @@ async def test_an_edit_sent_longer_ago_than_devices_keep_what_they_sent_does_not
         assert phone.cache == await hub.feed()
         assert phone.cache[("item", homework)]["title"] == "과제 제출" and ("item", later) not in phone.cache
         assert phone.sent == []
+        await assert_nothing_lost(hub, phone)
+
+
+@pytest.mark.parametrize(("since_ack", "comes_back"), [(timedelta(days=60), True), (timedelta(days=60, seconds=1), False)])
+async def test_an_edit_comes_back_while_the_device_keeps_it_sixty_days_and_not_a_second_longer(tmp_path, since_ack, comes_back):
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        await hub.back_up()
+        phone.patch("item", homework, title="과제 1")
+        await settle(phone)
+        hub.clock.advance(seconds=since_ack.total_seconds())
+
+        await restored_and_approved(hub, phone)
+
+        assert phone.cache[("item", homework)]["title"] == ("과제 1" if comes_back else "과제 제출")
+        await assert_nothing_lost(hub, phone)
+
+
+async def test_a_device_sends_again_what_it_kept_in_the_order_it_first_sent_it(tmp_path):
+    """Two edits of one key after the backup: sent again in the first order, the second's from holds, so it applies and
+    no record opens."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        await hub.back_up()
+        for title in ("과제 1", "과제 1 최종"):
+            phone.patch("item", homework, title=title)
+            await settle(phone)
+
+        await restored_and_approved(hub, phone)
+
+        assert phone.cache[("item", homework)]["title"] == "과제 1 최종" and phone.open_records() == {}
+        await assert_nothing_lost(hub, phone)
+
+
+@pytest.mark.parametrize("originals_kept", [True, False])
+async def test_a_capture_is_kept_as_long_as_its_originals_not_sixty_days(tmp_path, originals_kept):
+    """D24 decision 5: a capture.commit is kept while the device keeps its originals, however old; once they are
+    gone it is dropped, so it is not sent again only to be given up on."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await settle(phone)
+        await hub.back_up()
+        photo = phone.capture(b"synthetic lecture slide photo")
+        await settle(phone)
+        hub.clock.advance(days=61)
+        if not originals_kept:
+            phone.originals.clear()
+
+        await restored_and_approved(hub, phone)
+
+        assert (("capture", photo["capture"]["id"]) in phone.cache) is originals_kept
+        assert phone.rejected == []
+        await assert_nothing_lost(hub, phone)
+
+
+async def test_a_device_paired_again_after_a_restore_keeps_its_base_epoch_and_sends_again(tmp_path):
+    """D24 decision 4: pairing again leaves the base epoch alone. A device paired after the backup is unknown to the
+    restored Hub; paired again, its first sync still meets 409, and what it sent after the backup comes back."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        await hub.back_up()
+        late, = await paired(hub, "iPad")
+        await settle(phone, late)
+        late.patch("item", homework, title="과제 1")
+        notes = late.create_item("note", "자료구조 정리", {}, body="트리")
+        await settle(phone, late)
+        old_epoch = late.base_epoch
+
+        await hub.restore()
+        assert not await late.sync() and late.refused == "unauthorized"
+        await late.pair()
+        assert late.base_epoch == old_epoch
+        await hub.approve(phone)
+        await settle(phone, late)
+
+        assert late.cache[("item", homework)]["title"] == "과제 1" and ("item", notes) in late.cache
+        await assert_nothing_lost(hub, phone, late)
+
+
+async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_ack(tmp_path):
+    """D24 decision 5: kept by the device means remembered by the Hub, since 60 days from the ACK end before the Hub's
+    90. A resend after a restore answered duplicate is no new ACK."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        notes = phone.create_item("note", "자료구조 정리", {}, body="트리")
+        await settle(phone)
+        phone.delete("item", notes)
+        await settle(phone)
+        first_ack = {kept.mutation["mutation_id"]: kept.acked_at for kept in phone.sent}
+        await hub.back_up()
+        hub.clock.advance(days=59)
+
+        await restored_and_approved(hub, phone)
+        assert {kept.mutation["mutation_id"]: kept.acked_at for kept in phone.sent} == first_ack
+
+        hub.clock.advance(days=32)
+        await mutations.forget_old_results(hub.core.db, hub.clock())
+        phone.forget_sent()
+        assert phone.sent == []
+
+
+async def test_a_delete_sent_again_after_a_second_restore_does_not_undo_a_later_restore_from_the_trash(tmp_path):
+    """What a reset ACK time would cost: the delete, kept past the Hub's memory of it, would apply again."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        notes = phone.create_item("note", "자료구조 정리", {}, body="트리")
+        await settle(phone, tablet)
+        phone.delete("item", notes)
+        await settle(phone, tablet)
+        await hub.back_up()
+        hub.clock.advance(days=59)
+        await restored_and_approved(hub, phone, tablet)
+        tablet.restore("item", notes)
+        await settle(phone, tablet)
+
+        hub.clock.advance(days=33)
+        await mutations.forget_old_results(hub.core.db, hub.clock())
+        await hub.back_up()
+        await restored_and_approved(hub, tablet, phone)
+        await settle(phone, tablet)
+
+        assert "deleted_at" not in phone.cache[("item", notes)]
+        await assert_nothing_lost(hub, phone, tablet)
 
 
 async def test_a_capture_whose_originals_are_gone_goes_to_the_rejected_list_and_the_outbox_goes_on(tmp_path):
@@ -295,11 +435,35 @@ async def test_a_capture_whose_originals_are_gone_goes_to_the_rejected_list_and_
         assert ("item", homework) in phone.cache
         status = await hub.core.db.read(lambda snap: devices.device(snap, phone.device_id))
         assert status.last_status["rejected_mutation_count"] == 1
+        await assert_nothing_lost(hub, phone)
 
 
-SEEDS = list(range(32))
-"""Fixed, so a failing seed fails again. In local runs of 300 seeds each, synthetic, every kind of result came up by
-seed 14 but a resolve whose set lost, first at seed 28 of the restore runs (#18 PR5)."""
+async def test_a_capture_the_hub_keeps_answering_retry_goes_to_the_rejected_list_after_a_few(tmp_path):
+    """An upload that never lands: the device gives up on the commit after RETRIES retry answers in a row, as in 5c,
+    rather than sending it for ever."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        uploads = []
+
+        async def lost_upload(sha, data):
+            uploads.append(sha)
+
+        phone._upload = lost_upload
+        photo = phone.capture(b"synthetic photo whose upload never lands")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+
+        await settle(phone)
+
+        assert [mutation for mutation, _ in phone.rejected] == [photo]
+        assert len(uploads) == RETRIES - 1
+        assert ("item", homework) in phone.cache
+        await assert_nothing_lost(hub, phone)
+
+
+SEEDS = list(range(40))
+"""Fixed, and a seed gives the same run again. In local runs of seeds 0-299, synthetic, every kind of first answer came
+up by seed 14, and a duplicate of a rejected patch kept in a record, the rarest resend but one, first at seed 37 (#18
+PR5)."""
 STEPS = 30
 TITLES = ("과제 1", "과제 2", "과제 3")
 PROGRESS = ("planned", "in_progress", "completed")
@@ -345,31 +509,13 @@ def step(rng, device):
     return None
 
 
-@pytest.mark.parametrize("seed", SEEDS)
-async def test_devices_editing_offline_in_any_order_lose_nothing(tmp_path, seed):
-    """Two or three devices edit, delete, restore and resolve in an order the seed draws, syncing now and then; once
-    all have settled, nothing they submitted is lost and every cache is the Hub's (the #18 invariants)."""
+async def run_seed(tmp_path, seed, *, restoring):
+    """Two or three devices edit, delete, restore and resolve in an order the seed draws, syncing now and then, and,
+    when restoring, the Hub backed up and then restored at steps the seed draws, the devices approved again right
+    after; then all settle and the #18 invariants are checked. The Mutations queued, in order, by device."""
     rng = random.Random(seed)
-    async with sim_hub(tmp_path) as hub:
-        devices_ = await paired(hub, *[f"device-{n}" for n in range(rng.choice([2, 3]))])
-        try:
-            for _ in range(STEPS):
-                pending = step(rng, rng.choice(devices_))
-                if pending is not None:
-                    await pending
-            await settle(*devices_, rounds=6)
-            await assert_nothing_lost(hub, *devices_)
-        except AssertionError as failed:
-            raise AssertionError(f"seed {seed}: {failed}") from failed
-
-
-@pytest.mark.parametrize("seed", SEEDS)
-async def test_devices_lose_nothing_across_a_restore_at_any_point(tmp_path, seed):
-    """As above, with a backup and then a restore at steps the seed draws, the devices approved again right after: what
-    they sent after the backup comes back, and the invariants hold of the restored Hub."""
-    rng = random.Random(seed)
-    backed_up, restored = sorted(rng.sample(range(STEPS), 2))
-    async with sim_hub(tmp_path) as hub:
+    backed_up, restored = sorted(rng.sample(range(STEPS), 2)) if restoring else (None, None)
+    async with sim_hub(tmp_path, seed=seed) as hub:
         devices_ = await paired(hub, *[f"device-{n}" for n in range(rng.choice([2, 3]))])
         try:
             for number in range(STEPS):
@@ -386,3 +532,22 @@ async def test_devices_lose_nothing_across_a_restore_at_any_point(tmp_path, seed
             await assert_nothing_lost(hub, *devices_)
         except AssertionError as failed:
             raise AssertionError(f"seed {seed}: {failed}") from failed
+        return hub.submitted
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+async def test_devices_editing_offline_in_any_order_lose_nothing(tmp_path, seed):
+    await run_seed(tmp_path, seed, restoring=False)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+async def test_devices_lose_nothing_across_a_restore_at_any_point(tmp_path, seed):
+    """What the devices sent after the backup comes back, and the invariants hold of the restored Hub."""
+    await run_seed(tmp_path, seed, restoring=True)
+
+
+@pytest.mark.parametrize("restoring", [False, True])
+async def test_a_seed_queues_the_same_mutations_every_run(tmp_path, restoring):
+    """A failing seed shows the same run again."""
+    first = await run_seed(tmp_path / "first", 7, restoring=restoring)
+    assert await run_seed(tmp_path / "second", 7, restoring=restoring) == first
