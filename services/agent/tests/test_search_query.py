@@ -264,3 +264,16 @@ async def test_a_web_snapshot_whose_capture_is_gone_is_not_found(db, device, blo
 
     assert await found(db, index, "스냅샷") == []
     assert await found(db, index, "스냅샷", filter=Filter(kind=FILE_KIND)) == []
+
+
+async def test_a_file_whose_capture_is_gone_is_not_found_by_its_name_or_its_text(db, device, blob_store, tmp_path, index):
+    campus = Campus()
+    attachment, sha = await attach(db, device, blob_store, tmp_path, campus, "gone-capture", b"gone", [])
+    await index.catch_up(db, blob_store)
+    assert set(await found(db, index, "gone", filter=Filter(kind=FILE_KIND))) == {f"attachment:{attachment}", f"blob:{sha}"}
+    capture_id = await db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, attachment))["capture_id"])
+
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.CAPTURE, capture_id), None))
+
+    assert await found(db, index, "gone") == []
+    assert await found(db, index, "gone", filter=Filter(kind=FILE_KIND)) == []

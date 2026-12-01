@@ -42,3 +42,7 @@ def test_a_long_text_is_cut_around_the_first_place_it_holds_a_term():
 def test_a_text_that_holds_no_term_shows_its_start():
     assert shown("짧은 글", "없음") == (Piece("짧은 글"),)
     assert shown("가" * 500, "없음") == (Piece("가" * SNIPPET_CHARS), Piece(CUT))
+
+
+def test_where_two_terms_start_at_one_place_the_longer_is_marked():
+    assert as_text(shown("자료구조 자료", "자료 자료구조")) == "[자료구조] [자료]"
