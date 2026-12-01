@@ -1026,6 +1026,7 @@ def test_restoring_a_generation_older_than_what_devices_send_again_warns_that_la
     said = capsys.readouterr().out
     assert ("warning: the generation is more than 60 days old" in said) is warned
     assert ("cannot be given back" in said) is warned
+    assert ("approve the devices you have in hand right away" in said) is warned
 
 
 def test_a_backup_with_no_hub_serving_removes_no_generation_unless_told_how_many_to_keep(tmp_path, capsys):

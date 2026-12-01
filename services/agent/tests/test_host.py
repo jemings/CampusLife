@@ -407,6 +407,17 @@ async def test_maintenance_lets_go_of_the_trash_after_the_period_serve_was_given
         await until(lambda: gone_from_the_trash(core, note))
 
 
+async def test_the_trash_period_reaches_the_admin_listener(tmp_path):
+    note = str(uuid.uuid4())
+
+    async with serving(tmp_path, config={"trash_after": timedelta(days=7)}) as (core, client, *_):
+        await mutations.apply(core.db, in_the_trash(note), core.hub_device)
+        await client.get((await client.post("/api/login", auth=SIGNED)).json()["url"])
+        page = await client.get(f"/items/{note}")
+
+    assert "it leaves the trash for good 7 days after it was deleted at the earliest" in page.text
+
+
 async def test_a_failure_to_make_devices_dormant_or_to_finish_purges_still_lets_go_of_the_trash(tmp_path, caplog, monkeypatch):
     config = {"maintenance_every": timedelta(seconds=0.05)}
     note = str(uuid.uuid4())

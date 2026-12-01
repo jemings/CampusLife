@@ -12,7 +12,7 @@ from test_inbox import committed, relate, unclassified
 from test_search_index import index
 from test_user_data import ITEM, OTHER_ITEM, TAG, create_item, mutation, op, outcome, patch_item, relation, rows, task
 
-from campuslife_hub import audit, mutations, trash
+from campuslife_hub import audit, mutations, trash, user_data
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.clock import instant
 from campuslife_hub.search.index import Query
@@ -101,15 +101,15 @@ async def test_an_item_in_the_trash_for_less_than_the_period_stays_and_can_still
     assert "deleted_at" not in rows(await feed(db), "item")[ITEM]["data"]
 
 
-class RestoredMidRound:
-    """The Hub database, with a restore of ITEM landing just after a round of expiry has looked for what is due."""
+class LandingMidRound:
+    """The Hub database, with `batch` applied just after a round of expiry has looked for what is due."""
 
-    def __init__(self, db, device):
-        self.db, self.device = db, device
+    def __init__(self, db, device, *batch):
+        self.db, self.device, self.batch = db, device, batch
 
     async def read(self, fn):
         found = await self.db.read(fn)
-        await apply(self.db, self.device, op("restore", "item", ITEM))
+        await apply(self.db, self.device, *self.batch)
         return found
 
     async def write(self, fn):
@@ -119,8 +119,21 @@ class RestoredMidRound:
 async def test_an_item_restored_while_a_round_runs_stays(db, device):
     await apply(db, device, task(), op("delete", "item", ITEM))
 
-    assert await trash.expire(RestoredMidRound(db, device), now=later(31), trash_after=THIRTY_DAYS) == []
+    assert await trash.expire(LandingMidRound(db, device, op("restore", "item", ITEM)), now=later(31), trash_after=THIRTY_DAYS) == []
     assert not rows(await feed(db), "item")[ITEM]["deleted"]
+
+
+async def test_an_item_restored_and_deleted_again_while_a_round_runs_stays_for_a_new_period(db, device, monkeypatch):
+    """The round judges the Item by the time it is in the trash since when it lets it go, not when it found it."""
+    await apply(db, device, task(), op("delete", "item", ITEM))
+    now = later(31)
+    monkeypatch.setattr(user_data, "now_instant", lambda: instant(now))
+
+    landing = LandingMidRound(db, device, op("restore", "item", ITEM), op("delete", "item", ITEM))
+    assert await trash.expire(landing, now=now, trash_after=THIRTY_DAYS) == []
+
+    [item] = [row for row in await feed(db) if row["entity"] == "item"]
+    assert (item["deleted"], item["data"]["deleted_at"]) == (False, instant(now))
 
 
 async def test_the_period_is_the_one_given(db, device):
@@ -215,16 +228,19 @@ async def test_a_new_patch_of_an_item_that_left_the_trash_is_kept_in_a_record_th
     assert "resolved" in records(await feed(db))[offline["mutation_id"]]
 
 
-async def test_search_drops_an_item_that_left_the_trash_once_its_follower_catches_up(db, device, blob_store, index):
-    """#11: the tombstone reaches the feed the follower reads, so the index lets go of the Item too."""
+async def test_the_search_follower_reads_the_tombstone_of_an_item_that_left_the_trash(db, device, blob_store, index):
+    """#11: the delete takes the Item out of the index already; the tombstone expiry writes reaches the feed the follower
+    reads, so its cursor passes it and the Item stays out."""
     await apply(db, device, create_item(ITEM, "그래프 탐색"))
     await index.catch_up(db, blob_store)
     assert [hit.source for hit in await index.find("그래프")] == [f"item:{ITEM}"]
     await apply(db, device, op("delete", "item", ITEM))
+    await index.catch_up(db, blob_store)
+    assert await index.documents() == []
 
     await trash.expire(db, now=later(31), trash_after=THIRTY_DAYS)
-    await index.catch_up(db, blob_store)
 
+    assert await index.catch_up(db, blob_store) == 1
     assert await index.find("그래프") == []
     assert (await index.query(db, Query.parse("그래프"))).hits == ()
     assert await index.documents() == []
