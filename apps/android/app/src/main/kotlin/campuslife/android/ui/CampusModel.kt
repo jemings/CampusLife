@@ -55,6 +55,8 @@ data class SlotDraft(
     val until: String = "",
     /** The slot's zone; null for a new slot, which takes the display zone. */
     val tz: String? = null,
+    /** The weekdays in the order the slot shown had them; null for a new slot. */
+    val shownOrder: List<Int>? = null,
 )
 
 data class CourseDraft(
