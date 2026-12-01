@@ -1,0 +1,103 @@
+package campuslife.android
+
+import android.app.AlarmManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.alarm.ClassAlarms
+import campuslife.android.link.GcmSealer
+import campuslife.android.link.PairingVault
+import campuslife.android.sync.SyncOutcome
+import campuslife.android.sync.SyncScheduler
+import campuslife.android.ui.CourseDraft
+import campuslife.android.ui.SlotDraft
+import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
+import java.io.File
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.crypto.KeyGenerator
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+
+/** The app's own wiring: what each write and each pass leads to, over the graph the app makes. */
+@RunWith(AndroidJUnit4::class)
+class AppGraphTest {
+    private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
+    private val alarmManager = app.getSystemService(AlarmManager::class.java)
+    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private lateinit var graph: AppGraph
+
+    @Before
+    fun open() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        graph = AppGraph(app) { key }
+    }
+
+    @Test
+    fun `a course saved on the screen plans its alarms`() {
+        graph.campus.saveCourse(null, everyDay())
+
+        waitFor { classAlarms() > 0 }
+    }
+
+    @Test
+    fun `a write with a link starts the passes again`() {
+        linked("https://hub.example.invalid/")
+
+        graph.items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))
+
+        val work = WorkManager.getInstance(app)
+        assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().size)
+        assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().size)
+    }
+
+    @Test
+    fun `the end of a pass plans the alarms again, whatever its outcome`() {
+        linked("https://127.0.0.1:9/")
+        graph.campus.saveCourse(null, everyDay())
+        waitFor { classAlarms() > 0 }
+        graph.alarmSettings.setClassAlarms(ClassAlarms(enabled = false))
+
+        assertEquals(SyncOutcome.HubNotReached, graph.sync.run(false))
+
+        assertEquals(0, classAlarms())
+    }
+
+    /** A course meeting at noon every day of the coming week in the display zone. */
+    private fun everyDay(): CourseDraft {
+        val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
+        return CourseDraft(title = "자료구조", slots = listOf(SlotDraft((1..7).toSet(), "12:00", "13:00", today.toString(), today.plusDays(7).toString())))
+    }
+
+    private fun linked(url: String) = PairingVault(File(app.noBackupFilesDir, AppGraph.VAULT), GcmSealer { key })
+        .write(PairingVault.Record(url.toHttpUrl(), HUB_ID, DEVICE_ID, "fake-token"))
+
+    private fun classAlarms(): Int = shadowOf(alarmManager).scheduledAlarms
+        .map { shadowOf(it.operation).savedIntent }
+        .count { it.action == AlarmScheduler.ACTION_FIRE }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (!condition()) {
+            assertTrue("timed out", System.nanoTime() < until)
+            Thread.sleep(20)
+        }
+    }
+
+    private companion object {
+        const val HUB_ID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val DEVICE_ID = "7d444840-9dc0-4c8a-9a1b-2a3b4c5d6e7f"
+    }
+}

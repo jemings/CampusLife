@@ -10,6 +10,7 @@ import campuslife.android.data.SyncMeta
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.wire.Change
+import campuslife.wire.CloudPolicy
 import campuslife.wire.ChangesPage
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
@@ -82,7 +83,7 @@ class CampusTest {
         assertEquals(ItemKind.TERM to SPRING.toJson(), (sent().single() as CreateItem).data.let { it.kind to it.fields })
 
         val later = SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 6, 26), SEOUL))
-        campus.editTerm(id, "2026년 1학기", later)
+        campus.editTerm(termShown(id), "2026년 1학기", later)
         assertEquals(later, timetable().terms.single().fields)
         assertEquals(setOf("fields.ends_on"), (sent().last() as Patch).set.keys)
 
@@ -99,7 +100,7 @@ class CampusTest {
             JsonObject(mapOf("room" to JsonPrimitive("공학관 301"), "instructor" to JsonPrimitive("김교수"), "seat_map" to JsonPrimitive("A"))),
         )
 
-        campus.editCourse(id, "자료구조", CourseFields(room = "공학관 302"))
+        campus.editCourse(courseShown(id), "자료구조", CourseFields(room = "공학관 302"))
 
         assertEquals(
             mapOf<String, JsonElement>("fields.room" to JsonPrimitive("공학관 302"), "fields.instructor" to JsonNull),
@@ -132,19 +133,28 @@ class CampusTest {
             { campus.addTerm("", SPRING) },
             { campus.addTerm("1학기", SPRING.copy(year = 0)) },
             { campus.addTerm("1학기", SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 3, 1), SEOUL))) },
-            { campus.editTerm(term, "1학기", SPRING.copy(startsOn = LocalDay(LocalDate.of(2026, 3, 2), "Mars/Base"))) },
+            { campus.addTerm("1학기", SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 6, 19), "Mars/Base"))) },
+            { campus.addTerm("1학기", SPRING.copy(startsOn = LocalDay(LocalDate.of(0, 3, 2), SEOUL))) },
+            { campus.addTerm("1학기", SPRING.copy(endsOn = LocalDay(LocalDate.of(10000, 1, 1), SEOUL))) },
+            { campus.addCourse("자료구조", CourseFields(termId = "not-a-uuid")) },
+            { campus.addCourse("자료구조", CourseFields(termId = term.uppercase())) },
+            { campus.editTerm(termShown(term), "1학기", SPRING.copy(startsOn = LocalDay(LocalDate.of(2026, 3, 2), "Mars/Base"))) },
             { campus.addCourse(" ", CourseFields()) },
             { campus.addCourse("자료구조", CourseFields(instructor = "")) },
             { campus.addCourse("자료구조", CourseFields(room = "")) },
             { campus.addCourse("자료구조", CourseFields(credits = BigDecimal("99.5"))) },
             { campus.addCourse("자료구조", CourseFields(credits = BigDecimal("-1"))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = emptyList())))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(1, 1))))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(8))))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(end = SLOT.start)))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(untilDate = LocalDate.of(2026, 3, 1))))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "Asia/Nowhere")))) },
-            { campus.editCourse(course, "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "UTC")))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = emptyList())))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(1, 1))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(weekdays = listOf(8))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(end = SLOT.start)))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(untilDate = LocalDate.of(2026, 3, 1))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "Asia/Nowhere")))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(tz = "UTC")))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(fromDate = LocalDate.of(0, 3, 2))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(untilDate = LocalDate.of(10000, 1, 1))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(start = LocalTime.of(9, 0, 30))))) },
+            { campus.editCourse(courseShown(course), "자료구조", CourseFields(scheduleSlots = listOf(SLOT.copy(end = LocalTime.of(10, 15, 0, 1))))) },
         )
 
         refused.forEachIndexed { index, write -> assertThrows("$index", IllegalArgumentException::class.java) { write() } }
@@ -182,6 +192,34 @@ class CampusTest {
     }
 
     @Test
+    fun `an edit sends only the members that changed, and one that changes nothing queues nothing`() {
+        val id = campus.addCourse(
+            "자료구조",
+            CourseFields(room = "공학관 301", defaultCloudPolicy = CloudPolicy.BLOCKED, confirmEachSend = true, scheduleSlots = listOf(SLOT)),
+        )
+        val term = campus.addTerm("1학기", SPRING)
+        val queued = sent().size
+
+        campus.editCourse(courseShown(id), "자료구조", courseShown(id).fields)
+        campus.editTerm(termShown(term), "1학기", SPRING)
+        assertEquals(queued, sent().size)
+
+        campus.editCourse(courseShown(id), "자료구조", courseShown(id).fields.copy(room = "공학관 302"))
+        assertEquals(setOf("fields.room"), (sent().last() as Patch).set.keys)
+    }
+
+    @Test
+    fun `a session on a day the contract refuses is refused`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val queued = sent().size
+
+        for (day in listOf(LocalDay(LocalDate.of(2026, 3, 2), "Mars/Base"), LocalDay(LocalDate.of(0, 3, 2), SEOUL))) {
+            assertThrows(IllegalArgumentException::class.java) { campus.sessionFor(course, day) }
+        }
+        assertEquals(queued, sent().size)
+    }
+
+    @Test
     fun `a session needs a course that is shown`() {
         val term = campus.addTerm("1학기", SPRING)
 
@@ -191,6 +229,10 @@ class CampusTest {
     }
 
     private fun timetable(): Campus.Timetable = runBlocking { campus.observe().first() }
+
+    private fun termShown(id: String): Campus.Term = timetable().terms.single { it.id == id }
+
+    private fun courseShown(id: String): Campus.Course = timetable().courses.single { it.id == id }
 
     private fun sent(): List<Mutation> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }
 

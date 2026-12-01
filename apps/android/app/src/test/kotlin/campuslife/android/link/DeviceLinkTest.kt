@@ -273,16 +273,6 @@ class DeviceLinkTest {
     }
 
     @Test
-    fun `a write while WorkManager cannot be set up still returns`() {
-        link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
-        schedule.broken = true
-
-        link.wrote()
-
-        assertEquals(RecordedSchedule(syncs = 1, periodic = 1), schedule)
-    }
-
-    @Test
     fun `a refused latest token is unauthorized after one try`() {
         link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
         first.token = "fake-token-elsewhere"

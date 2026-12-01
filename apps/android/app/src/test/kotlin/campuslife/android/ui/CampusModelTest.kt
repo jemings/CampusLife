@@ -9,6 +9,7 @@ import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
+import campuslife.wire.CloudPolicy
 import campuslife.wire.CourseFields
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
@@ -55,7 +56,9 @@ class CampusModelTest {
         val saved = shown().courses.single()
         assertEquals("자료구조" to DS, saved.title to saved.fields)
         assertEquals(CampusModel.Notice.SAVED, model.notice.value)
-        assertEquals(COURSE, CourseDraft.of(saved))
+        val draft = CourseDraft.of(saved)
+        assertEquals(saved, draft.original)
+        assertEquals(COURSE.copy(slots = COURSE.slots.map { it.copy(tz = "Asia/Seoul") }), draft.copy(original = null))
     }
 
     @Test
@@ -64,11 +67,11 @@ class CampusModelTest {
         val id = shown().terms.single().id
         assertEquals(SPRING, shown().terms.single().fields)
 
-        model.saveTerm(id, TERM.copy(endsOn = "2026-06-26"))
+        model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(endsOn = "2026-06-26"))
 
         val edited = shown().terms.single()
         assertEquals(id to LocalDate.of(2026, 6, 26), edited.id to edited.fields.endsOn.date)
-        assertEquals(TERM.copy(endsOn = "2026-06-26"), TermDraft.of(edited))
+        assertEquals(TERM.copy(endsOn = "2026-06-26"), TermDraft.of(edited).copy(original = null))
     }
 
     @Test
@@ -124,6 +127,66 @@ class CampusModelTest {
 
         assertEquals(listOf("자료구조"), shown.courses.map { it.title })
     }
+
+    @Test
+    fun `saving a course with only its room changed keeps its policy, its confirmation and its slots' zone`() {
+        val nyc = LocalTimeRule(listOf(1), LocalTime.of(9, 0), LocalTime.of(10, 0), "America/New_York", LocalDate.of(2026, 3, 2), LocalDate.of(2026, 6, 19))
+        val id = campus.addCourse("자료구조", CourseFields(scheduleSlots = listOf(nyc), defaultCloudPolicy = CloudPolicy.BLOCKED, confirmEachSend = true))
+
+        model.saveCourse(id, CourseDraft.of(shown().courses.single()).copy(room = "공학관 302"))
+
+        val after = shown().courses.single().fields
+        assertEquals("공학관 302", after.room)
+        assertEquals(CloudPolicy.BLOCKED, after.defaultCloudPolicy)
+        assertEquals(true, after.confirmEachSend)
+        assertEquals(listOf(nyc), after.scheduleSlots)
+    }
+
+    @Test
+    fun `saving a term keeps the zone of its dates`() {
+        val ny = TermFields(2026, Semester.SECOND, LocalDay(LocalDate.of(2026, 9, 1), "America/New_York"), LocalDay(LocalDate.of(2026, 12, 18), "America/New_York"))
+        val id = campus.addTerm("Fall", ny)
+
+        model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(title = "Fall 2026"))
+
+        assertEquals(ny, shown().terms.single().fields)
+    }
+
+    @Test
+    fun `saving what is shown without a change queues nothing`() {
+        campus.addCourse("자료구조", CourseFields(room = "공학관 301", defaultCloudPolicy = CloudPolicy.BLOCKED, scheduleSlots = DS.scheduleSlots))
+        campus.addTerm("2026년 1학기", SPRING)
+        val queued = pending()
+
+        model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
+        model.saveTerm(shown().terms.single().id, TermDraft.of(shown().terms.single()))
+
+        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals(queued, pending())
+    }
+
+    @Test
+    fun `a date of year 0000 is refused before anything is queued`() {
+        model.saveTerm(null, TERM.copy(startsOn = "0000-03-02"))
+        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+        model.saveCourse(null, COURSE.copy(slots = listOf(COURSE.slots.single().copy(from = "0000-03-02"))))
+        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+
+        assertEquals(Campus.Timetable(emptyList(), emptyList()), shown())
+    }
+
+    @Test
+    fun `the draft being edited is kept by the model, not by the screen`() {
+        val editing = CampusModel.Editing.Course(null, COURSE)
+
+        model.edit(editing)
+        assertEquals(editing, model.editing.value)
+
+        model.edit(null)
+        assertEquals(null, model.editing.value)
+    }
+
+    private fun pending(): Int = db.outbox().inStates(listOf("pending")).size
 
     private fun shown(): Campus.Timetable = runBlocking { campus.observe().first() }
 

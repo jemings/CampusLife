@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
+import java.util.TimeZone
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,10 +84,26 @@ class AlarmSchedulerTest {
         scheduler.replan()
 
         assertEquals(
-            listOf("2026-03-01T23:50:00Z", "2026-03-03T23:50:00Z", "2026-03-08T23:50:00Z", "2026-03-02T23:00:00Z"),
-            scheduled().map { it.first },
+            listOf(
+                Triple("2026-03-01T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-03T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-08T23:50:00Z", TEN_MINUTES, false),
+                Triple("2026-03-02T23:00:00Z", APPROXIMATE, true),
+            ),
+            scheduled(),
         )
-        assertTrue(scheduled().all { it.second == APPROXIMATE })
+    }
+
+    @Test
+    fun `an approximate alarm whose moment passed but has not gone off is not taken off by the next plan`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        items = listOf(task)
+        scheduler.replan()
+
+        // a pass ended five minutes after the moment, before the inexact alarm was delivered
+        AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:05:00Z"), ZoneOffset.UTC)).replan()
+
+        assertTrue(scheduled().any { it.first == "2026-03-02T03:00:00Z" })
     }
 
     @Test
@@ -116,15 +133,22 @@ class AlarmSchedulerTest {
     }
 
     @Test
-    fun `a class alarm posts a notification that opens recording for its course`() {
+    fun `a class alarm posts a notification that opens recording for its course, its start in the display zone`() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         items = listOf(course)
         scheduler.replan()
+        val deviceZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
 
-        scheduler.fired(intentOf(scheduled = 0))
+        try {
+            scheduler.fired(intentOf(scheduled = 0))
+        } finally {
+            TimeZone.setDefault(deviceZone)
+        }
 
         val posted = shadowOf(notifications).allNotifications.single()
         assertEquals(AlarmScheduler.CHANNEL_CLASS, posted.channelId)
+        assertEquals("09:00 · 공학관 301", posted.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertTrue(posted.extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("자료구조"))
         val opens = shadowOf(posted.contentIntent).savedIntent
         assertEquals(AlarmScheduler.ACTION_RECORD, opens.action)
@@ -222,6 +246,7 @@ class AlarmSchedulerTest {
     private companion object {
         val EXACT = ShadowAlarmManager.WINDOW_EXACT
         val APPROXIMATE = ShadowAlarmManager.WINDOW_HEURISTIC
+        const val TEN_MINUTES = 600_000L
 
         val SLOT = LocalTimeRule(
             weekdays = listOf(1, 3),
