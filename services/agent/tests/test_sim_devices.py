@@ -385,12 +385,12 @@ async def test_a_resend_answered_duplicate_keeps_counting_from_the_first_answer(
         await settle(phone)
         phone.delete("item", notes)
         await settle(phone)
-        first_answered = {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent}
+        answered = {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent}
         await hub.back_up()
         hub.clock.advance(days=59)
 
         await restored_and_approved(hub, phone)
-        assert {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent} == first_answered
+        assert {kept.mutation["mutation_id"]: kept.answered_at for kept in phone.sent} == answered
 
         hub.clock.advance(days=32)
         await mutations.forget_old_results(hub.core.db, hub.clock())
