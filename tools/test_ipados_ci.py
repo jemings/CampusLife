@@ -292,5 +292,17 @@ class CommandLineTest(unittest.TestCase):
             ["false\n", "true\n"],
         )
 
+    def test_app_changed_sees_a_file_moved_out_of_the_app(self):
+        repo = GitScenario(self.dir / "repo")
+        base = repo.commit({"apps/ipados/Notes.swift": "struct Notes {}\n" * 20})
+        head = repo.commit({}, moves={"apps/ipados/Notes.swift": "docs/Notes.swift"})
+        self.assertEqual(self.run_script("app-changed", base, head, cwd=repo.path).stdout, "true\n")
+
+    def test_app_changed_sees_a_non_ascii_path_in_the_app(self):
+        repo = GitScenario(self.dir / "repo")
+        base = repo.commit({"docs/d.md": "d"})
+        head = repo.commit({"apps/ipados/강의.swift": "a"})
+        self.assertEqual(self.run_script("app-changed", base, head, cwd=repo.path).stdout, "true\n")
+
 if __name__ == "__main__":
     unittest.main()
