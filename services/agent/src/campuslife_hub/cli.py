@@ -324,6 +324,8 @@ async def _restore(root: Path, source: Path, generation: str | None) -> None:
         print(
             f"warning: the generation is more than {days} days old. Devices send again only what they sent in the last {days} days,"
             f" so edits made after {restored.taken_at} and sent before then cannot be given back."
+            " Serve the restored Hub and approve the devices you have in hand right away: what a device kept may age past"
+            " that while it waits."
         )
     for device in restored.devices:
         print(f"device {device.id} {device.platform} {device.name} paired {device.paired_at} dormant")

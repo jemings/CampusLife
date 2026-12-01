@@ -24,7 +24,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -337,7 +337,8 @@ def _more(total: int) -> str:
 async def inbox_page(request: Request) -> Response:
     shown = request.query_params.get("show")
     shown = shown if shown in SHOWN else "all"
-    drawn = await _admin(request).core.db.read(_inbox_page)
+    admin = _admin(request)
+    drawn = await admin.core.db.read(_inbox_page)
     filters = " · ".join(
         f"<strong>{name}</strong>" if name == shown else f'<a href="/inbox?show={name}">{name}</a>' for name in SHOWN
     )
@@ -358,7 +359,8 @@ async def inbox_page(request: Request) -> Response:
             f"<h2>Unclassified Captures ({len(drawn.box.captures)})</h2>"
             "<p><small>A Capture leaves the Inbox once a Relation reaches it, one of its files or their Blob: accepting a "
             "Suggestion with evidence in it, or making an Item of it. An Item in the trash keeps its Relations, so what it "
-            f"rests on stays out of the Inbox.</small></p>{captures}{_more(len(drawn.box.captures))}"
+            f"rests on stays out of the Inbox until the Item leaves the trash for good, {admin.trash_after.days} days after it was "
+            f"deleted at the earliest.</small></p>{captures}{_more(len(drawn.box.captures))}"
         )
     return page("Inbox", "".join(parts))
 
@@ -636,7 +638,7 @@ def _relations(snap: Snapshot, item_ref: str) -> list[dict]:
     )]
 
 
-def _item_page(snap: Snapshot, item: dict) -> str:
+def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
     item_id = item["id"]
     path = f"/items/{escape(item_id)}"
     relations = _relations(snap, f"item:{item_id}")
@@ -644,7 +646,8 @@ def _item_page(snap: Snapshot, item: dict) -> str:
     if "deleted_at" in item:
         parts.append(
             f'<p class="warning">This Item is in the trash since {escape(item["deleted_at"])}. Its Relations stay, so the Captures '
-            "it rests on stay out of the Inbox until it is restored or they are purged.</p>"
+            f"it rests on stay out of the Inbox until it is restored, it leaves the trash for good {trash_after.days} days after it "
+            "was deleted at the earliest, or they are purged.</p>"
         )
     columns = [(key, item[key]) for key in ("starts_at", "due_at", "all_day") if key in item] + sorted(item["fields"].items())
     parts.append("<dl>" + "".join(f"<dt>{escape(key)}</dt><dd>{escape(displayed(key, value))}</dd>" for key, value in columns) + "</dl>")
@@ -690,7 +693,7 @@ async def item_page(request: Request, item_id: str) -> Response:
     item = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id)))
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
-    return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item)))
+    return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after)))
 
 
 def _tag_named(snap: Snapshot, name: str) -> dict | None:
