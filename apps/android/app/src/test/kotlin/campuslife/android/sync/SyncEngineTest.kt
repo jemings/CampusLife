@@ -308,7 +308,7 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `a commit refused by a Hub restored without its Blob goes again to a Hub restored with it`() {
+    fun `a commit refused by a Hub restored without its Blob stays with the rejected when a Hub restored with it comes`() {
         val withoutBlob = hub.backup()
         val id = sealedCapture(ABC)
         hub.once({ it.path == "/v1/mutations" }, FakeHub.cut)
@@ -323,8 +323,31 @@ class SyncEngineTest {
 
         assertEquals(SyncOutcome.Synced(), engine().run(false))
 
-        assertNotNull(hub.row("capture", id))
-        assertEquals(CaptureTransfer.COMMITTED, transferOf(id))
+        assertNull(hub.row("capture", id))
+        assertEquals(CaptureTransfer.NEEDS_ATTENTION, transferOf(id))
+        assertEquals(1L, hub.statuses.last()["rejected_mutation_count"]?.jsonPrimitive?.long)
+    }
+
+    @Test
+    fun `a commit the Hub keeps answering retry though its Blob went up is set aside on the third answer`() {
+        val id = sealedCapture(ABC)
+        repeat(3) {
+            hub.once({ it.path == "/v1/mutations" }) { request ->
+                val mutationId = hub.requests.last().json().getValue("mutations").jsonArray.single().jsonObject
+                    .getValue("mutation_id").jsonPrimitive.content
+                hub.response(request, 200, """{"results":[{"mutation_id":"$mutationId","result":"retry","missing_blobs":["$ABC_SHA"]}]}""")
+            }
+        }
+
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertEquals(TransferState.HELD.column, commitRow(id).state)
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(3, hub.asked("POST", "/v1/mutations").size)
+        assertEquals(CaptureTransfer.NEEDS_ATTENTION, transferOf(id))
+        assertEquals(1L, hub.statuses.last()["rejected_mutation_count"]?.jsonPrimitive?.long)
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertEquals(3, hub.asked("POST", "/v1/mutations").size)
     }
 
     @Test

@@ -77,7 +77,7 @@ class SyncStoreTest {
     }
 
     @Test
-    fun `a changed epoch sends what the Hub answered again ahead of what it never saw, each in its first order`() {
+    fun `a changed epoch sends what the Hub kept again ahead of what it never saw, each in its first order`() {
         val settled = create("settled")
         val held = sealedCapture(ABC)
         val refused = create("refused")
@@ -92,12 +92,13 @@ class SyncStoreTest {
         sync.epochChanged(EPOCH_2)
         storeBlob(ABC_SHA)
 
-        assertEquals(listOf(settled, refused, acked, commitOf(held), unsent), sync.nextBatch().map { it.mutationId })
+        assertEquals(listOf(settled, acked, commitOf(held), unsent), sync.nextBatch().map { it.mutationId })
+        assertEquals(TransferState.REJECTED.column, db.outbox().byMutationId(refused)?.state)
         assertEquals(SyncMeta(hubId = HUB_ID, epoch = EPOCH_2, cursor = 0), sync.standing())
     }
 
     @Test
-    fun `a changed epoch sends every rejected Mutation again, whether or not the Hub judged it`() {
+    fun `a changed epoch leaves the rejected list to the user`() {
         val gone = sealedCapture(ABC)
         val lost = sealedCapture(NIST_448)
         storeBlob(ABC_SHA)
@@ -112,8 +113,43 @@ class SyncStoreTest {
 
         sync.epochChanged(EPOCH_2)
 
-        assertEquals(listOf(commitOf(gone), commitOf(lost), unreadable), sync.nextBatch().map { it.mutationId })
+        assertEquals(emptyList<String>(), sync.nextBatch().map { it.mutationId })
+        assertEquals(3L, sync.backlog().rejectedMutations)
+    }
+
+    @Test
+    fun `a refusal the Hub kept in a ConflictRecord is kept as sent, not with the rejected`() {
+        val edit = create("edit")
+        sync.nextBatch()
+        sync.onResults(
+            listOf(
+                MutationResult(edit, MutationOutcome.REJECTED, reason = RejectReason.DELETED, conflictRecordIds = listOf(edit)),
+            ),
+        )
+
         assertEquals(0L, sync.backlog().rejectedMutations)
+        sync.epochChanged(EPOCH_2)
+        assertEquals(listOf(edit), sync.nextBatch().map { it.mutationId })
+    }
+
+    @Test
+    fun `a commit answered retry three times in a row, its Blobs uploaded each time, goes to the rejected list`() {
+        val capture = sealedCapture(ABC)
+        storeBlob(ABC_SHA)
+        val commit = commitOf(capture)
+        repeat(2) {
+            assertEquals(listOf(commit), sync.nextBatch().map { it.mutationId })
+            sync.onResults(listOf(MutationResult(commit, MutationOutcome.RETRY, missingBlobs = listOf(ABC_SHA))))
+            assertEquals(TransferState.HELD.column, db.outbox().byMutationId(commit)?.state)
+            storeBlob(ABC_SHA)
+        }
+
+        assertEquals(listOf(commit), sync.nextBatch().map { it.mutationId })
+        sync.onResults(listOf(MutationResult(commit, MutationOutcome.RETRY, missingBlobs = listOf(ABC_SHA))))
+
+        assertEquals(TransferState.REJECTED.column, db.outbox().byMutationId(commit)?.state)
+        assertEquals(1L, sync.backlog().rejectedMutations)
+        assertEquals(emptyList<String>(), sync.nextBatch().map { it.mutationId })
     }
 
     @Test
@@ -176,7 +212,7 @@ class SyncStoreTest {
     }
 
     @Test
-    fun `an answered Mutation is forgotten SENT_RETENTION_DAYS after its answer, a capture commit is kept`() {
+    fun `a sent Mutation is forgotten SENT_RETENTION_DAYS after it was first sent, a capture commit is kept`() {
         val edit = create("edit")
         val capture = sealedCapture(ABC)
         storeBlob(ABC_SHA)
@@ -191,6 +227,42 @@ class SyncStoreTest {
         assertEquals(1, sync.forgetSent())
 
         assertEquals(listOf(commitOf(capture)), db.outbox().inState(TransferState.SETTLED.column).map { it.mutationId })
+        assertNull(db.outbox().byMutationId(edit))
+    }
+
+    @Test
+    fun `the retention of a sent Mutation counts from its first sending, not from its answer`() {
+        val edit = create("edit")
+        sync.nextBatch()
+        clock.now = clock.now.plus(Duration.ofDays(10))
+        sync.onResults(listOf(MutationResult(edit, MutationOutcome.APPLIED)))
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+
+        clock.now = clock.now.plus(Duration.ofDays(50)).plusMillis(1)
+
+        assertEquals(1, sync.forgetSent())
+        assertNull(db.outbox().byMutationId(edit))
+    }
+
+    @Test
+    fun `a duplicate answer to a Mutation sent again after an epoch change keeps its first sending time`() {
+        val edit = create("edit")
+        answer(edit, MutationOutcome.APPLIED)
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+        clock.now = clock.now.plus(Duration.ofDays(40))
+        sync.epochChanged(EPOCH_2)
+        assertEquals(listOf(edit), sync.nextBatch().map { it.mutationId })
+        sync.onResults(
+            listOf(MutationResult(edit, MutationOutcome.DUPLICATE, original = MutationResult(edit, MutationOutcome.APPLIED))),
+        )
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 1))
+
+        clock.now = clock.now.plus(Duration.ofDays(20)).plusMillis(1)
+
+        assertEquals(1, sync.forgetSent())
         assertNull(db.outbox().byMutationId(edit))
     }
 
@@ -232,6 +304,7 @@ class SyncStoreTest {
     }
 
     private fun answer(mutationId: String, outcome: MutationOutcome) {
+        assertEquals(true, mutationId in sync.nextBatch().map { it.mutationId })
         val reason = if (outcome == MutationOutcome.REJECTED) RejectReason.SCHEMA else null
         sync.onResults(listOf(MutationResult(mutationId, outcome, reason = reason)))
     }
