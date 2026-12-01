@@ -267,10 +267,10 @@ def _in_the_trash(snap: Snapshot, target: EntityRef) -> dict | None:
 def _could_take(trashed: dict, target: EntityRef, taken: dict[str, dict], mutation_id: str) -> bool:
     """Whether the Item restored, every taken value written, passes the schema check the applier makes once every key
     wins compare-and-set. Every key does: a patch of an Item in the trash is refused, so it holds what the page showed."""
-    restored = {column: value for column, value in trashed.items() if column != "deleted_at"}
+    taking = trashed
     for key, change in taken.items():
-        restored = with_value(restored, key, change["to"])
-    return could_be_created(target.entity, restored, mutation_id)
+        taking = with_value(taking, key, change["to"])
+    return could_be_created(target.entity, taking, mutation_id)
 
 
 async def _answered(admin: Admin, batch: list[dict], record_id: str) -> Response:
