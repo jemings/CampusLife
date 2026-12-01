@@ -104,6 +104,8 @@ async def test_keeping_the_hubs_values_closes_the_record_and_writes_nothing_else
         assert "set" not in record and record["resolved"]["mutation_id"]
         assert await row(admin, Entity.ITEM, item_id) == before
         assert "No open conflicts." in (await client.get("/conflicts")).text
+        shown = await client.get(f"/conflicts/{record_id}")
+        assert "Resolved " in shown.text and "<form" not in shown.text.split("</nav>", 1)[1]
 
 
 async def test_taking_the_submitted_body_writes_it_and_closes_the_record(tmp_path):
