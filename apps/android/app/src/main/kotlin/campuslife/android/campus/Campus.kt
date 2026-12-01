@@ -11,7 +11,9 @@ import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.MutableEntity
 import campuslife.wire.TermFields
+import campuslife.wire.isUuid
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -49,7 +51,7 @@ class Campus(private val data: UserData) {
     /** Sets the term shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editTerm(before: Term, title: String, fields: TermFields) {
         checkTerm(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(title, fields, TermFields.serializer()))
+        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(before.title, before.fields, title, fields, TermFields.serializer()))
     }
 
     fun addCourse(title: String, fields: CourseFields): String {
@@ -60,7 +62,7 @@ class Campus(private val data: UserData) {
     /** Sets the course shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editCourse(before: Course, title: String, fields: CourseFields) {
         checkCourse(title, fields)
-        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(title, fields, CourseFields.serializer()))
+        data.patch(EntityRef(MutableEntity.ITEM, before.id), changes(before.title, before.fields, title, fields, CourseFields.serializer()))
     }
 
     /** Deletes a term or a course. */
@@ -68,7 +70,7 @@ class Campus(private val data: UserData) {
 
     /** The LectureSession of the course on [day]: the one shown for that date, or a new one (D10). */
     fun sessionFor(courseId: String, day: LocalDay): String {
-        requireZone(day.tz)
+        requireDay(day)
         val course = requireNotNull(data.items().firstOrNull { it.id == courseId && it.kind == ItemKind.COURSE }) {
             "course $courseId is not shown"
         }
@@ -82,18 +84,30 @@ class Campus(private val data: UserData) {
         }
     }
 
-    /** The title and each member [serializer] names, a member [fields] leaves out set to null so the patch removes it. */
-    private fun <T : ItemFields> changes(title: String, fields: T, serializer: KSerializer<T>): Map<String, JsonElement> {
-        val json = fields.toJson()
+    /**
+     * The title and the members [serializer] names that differ from what was shown (D10: a patch carries only what
+     * changed). A member [fields] no longer has goes out as null, which removes it; members this build does not
+     * know are in neither and stay as they are.
+     */
+    private fun <T : ItemFields> changes(
+        titleBefore: String,
+        before: T,
+        title: String,
+        fields: T,
+        serializer: KSerializer<T>,
+    ): Map<String, JsonElement> {
+        val was = before.toJson()
+        val now = fields.toJson()
         val members = (0 until serializer.descriptor.elementsCount).map(serializer.descriptor::getElementName)
-        return mapOf(TITLE to JsonPrimitive(title)) + members.associate { "$FIELDS_PREFIX$it" to (json[it] ?: JsonNull) }
+        val changed = members.filter { was[it] != now[it] }.associate { "$FIELDS_PREFIX$it" to (now[it] ?: JsonNull) }
+        return if (title == titleBefore) changed else changed + (TITLE to JsonPrimitive(title))
     }
 
     private fun checkTerm(title: String, fields: TermFields) {
         checkTitle(title)
         require(fields.year in 1..9999) { "year ${fields.year}" }
-        requireZone(fields.startsOn.tz)
-        requireZone(fields.endsOn.tz)
+        requireDay(fields.startsOn)
+        requireDay(fields.endsOn)
         require(!fields.endsOn.date.isBefore(fields.startsOn.date)) { "a term ends before it starts" }
     }
 
@@ -101,6 +115,7 @@ class Campus(private val data: UserData) {
         checkTitle(title)
         require(fields.instructor?.isNotEmpty() ?: true) { "an empty instructor" }
         require(fields.room?.isNotEmpty() ?: true) { "an empty room" }
+        require(fields.termId?.let(::isUuid) ?: true) { "term_id ${fields.termId}" }
         fields.credits?.let { require(it >= BigDecimal.ZERO && it <= MAX_CREDITS) { "credits $it" } }
         fields.scheduleSlots.orEmpty().forEach(::checkSlot)
     }
@@ -110,11 +125,23 @@ class Campus(private val data: UserData) {
         require(slot.weekdays.isNotEmpty() && slot.weekdays.toSet().size == slot.weekdays.size) { "weekdays ${slot.weekdays}" }
         require(slot.weekdays.all { it in 1..7 }) { "weekdays ${slot.weekdays}" }
         require(slot.end.isAfter(slot.start)) { "a slot ends before it starts" }
+        require(listOf(slot.start, slot.end).all { it.second == 0 && it.nano == 0 }) { "a slot's times are HH:MM" }
+        requireYear(slot.fromDate)
+        requireYear(slot.untilDate)
         require(!slot.untilDate.isBefore(slot.fromDate)) { "a slot's dates run backwards" }
         requireZone(slot.tz)
     }
 
     private fun checkTitle(title: String) = require(title.isNotBlank()) { "a blank title" }
+
+    /** common/local_date. */
+    private fun requireDay(day: LocalDay) {
+        requireYear(day.date)
+        requireZone(day.tz)
+    }
+
+    /** A calendar_date is written with a four-digit year, 0001 to 9999. */
+    private fun requireYear(date: LocalDate) = require(date.year in 1..9999) { "the date $date" }
 
     /** common/tz: an Area/Location name of the tz database. */
     private fun requireZone(tz: String) =
@@ -123,10 +150,13 @@ class Campus(private val data: UserData) {
     private inline fun <reified T : ItemFields> typed(item: UserData.ItemView, kind: ItemKind): T? =
         if (item.kind != kind) null else runCatching { item.typedFields() }.getOrNull() as? T
 
-    private companion object {
-        const val TITLE = "title"
-        const val FIELDS_PREFIX = "fields."
-        val MAX_CREDITS = BigDecimal(99)
-        val TZ_NAME = Regex("^[A-Z][A-Za-z_]*(/[A-Za-z0-9_+-]+)+$")
+    companion object {
+        /** The zone new dates and slots take and times show in (D11). */
+        const val DISPLAY_ZONE = "Asia/Seoul"
+
+        private const val TITLE = "title"
+        private const val FIELDS_PREFIX = "fields."
+        private val MAX_CREDITS = BigDecimal(99)
+        private val TZ_NAME = Regex("^[A-Z][A-Za-z_]*(/[A-Za-z0-9_+-]+)+$")
     }
 }

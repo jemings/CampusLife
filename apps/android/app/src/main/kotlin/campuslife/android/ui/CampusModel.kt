@@ -40,6 +40,7 @@ data class TermDraft(
             semester = term.fields.semester,
             startsOn = term.fields.startsOn.date.toString(),
             endsOn = term.fields.endsOn.date.toString(),
+            original = term,
         )
     }
 }
@@ -81,8 +82,10 @@ data class CourseDraft(
                     end = WALL_TIME.format(slot.end),
                     from = slot.fromDate.toString(),
                     until = slot.untilDate.toString(),
+                    tz = slot.tz,
                 )
             },
+            original = course,
         )
     }
 }
@@ -113,27 +116,46 @@ class CampusModel(
     val notice: StateFlow<Notice?> = notices.asStateFlow()
 
     /** The editor open, kept here so a fold or a rotation does not lose what was typed. */
-    val editing: StateFlow<Editing?> = MutableStateFlow<Editing?>(null).asStateFlow()
+    private val open = MutableStateFlow<Editing?>(null)
 
-    fun edit(to: Editing?) {}
+    val editing: StateFlow<Editing?> = open.asStateFlow()
 
-    /** Saves a new term when [id] is null, otherwise that term, in [zone]; [done] runs once it is saved. */
+    fun edit(to: Editing?) {
+        open.value = to
+    }
+
+    /**
+     * Saves a new term when [id] is null, its dates in [zone], otherwise the term [draft] began from, its dates in the
+     * zones they had; [done] runs once it is saved.
+     */
     fun saveTerm(id: String?, draft: TermDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
         val title = titleOf(draft.title)
         val year = draft.year.trim().toIntOrNull() ?: throw Unread(Notice.BAD_YEAR)
-        val fields = TermFields(year, draft.semester, LocalDay(dateOf(draft.startsOn), zone), LocalDay(dateOf(draft.endsOn), zone))
+        val was = draft.original?.fields
+        val fields = TermFields(
+            year,
+            draft.semester,
+            LocalDay(dateOf(draft.startsOn), was?.startsOn?.tz ?: zone),
+            LocalDay(dateOf(draft.endsOn), was?.endsOn?.tz ?: zone),
+        )
         if (id == null) campus.addTerm(title, fields) else campus.editTerm(requireNotNull(draft.original), title, fields)
     }
 
-    /** Saves a new course when [id] is null, otherwise that course, its slots in [zone]; [done] runs once it is saved. */
+    /**
+     * Saves a new course when [id] is null, otherwise the course [draft] began from: the members the screen does not
+     * show (its cloud policy, its confirmation) stay as they were, so only what the user changed goes out. A new slot
+     * takes [zone]; [done] runs once it is saved.
+     */
     fun saveCourse(id: String?, draft: CourseDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
         val title = titleOf(draft.title)
-        val fields = CourseFields(
+        val was = draft.original?.fields ?: CourseFields()
+        val slots = draft.slots.map(::slotOf)
+        val fields = was.copy(
             termId = draft.termId,
             instructor = draft.instructor.trim().ifEmpty { null },
             room = draft.room.trim().ifEmpty { null },
             credits = draft.credits.trim().ifEmpty { null }?.let { it.toBigDecimalOrNull() ?: throw Unread(Notice.BAD_CREDITS) },
-            scheduleSlots = draft.slots.map(::slotOf).ifEmpty { null },
+            scheduleSlots = if (slots.isEmpty() && was.scheduleSlots.isNullOrEmpty()) was.scheduleSlots else slots,
         )
         if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields)
     }
@@ -172,10 +194,10 @@ class CampusModel(
     private fun slotOf(draft: SlotDraft): LocalTimeRule {
         if (draft.weekdays.isEmpty()) throw Unread(Notice.NO_WEEKDAY)
         return LocalTimeRule(
-            weekdays = draft.weekdays.sorted(),
+            weekdays = draft.weekdays.toList(),
             start = timeOf(draft.start),
             end = timeOf(draft.end),
-            tz = zone,
+            tz = draft.tz ?: zone,
             fromDate = dateOf(draft.from),
             untilDate = dateOf(draft.until),
         )
@@ -194,7 +216,7 @@ class CampusModel(
     }
 
     companion object {
-        const val DISPLAY_ZONE = "Asia/Seoul"
+        const val DISPLAY_ZONE = Campus.DISPLAY_ZONE
     }
 }
 

@@ -49,22 +49,16 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import campuslife.android.R
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
+import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CampusModel.Notice
 import campuslife.wire.Semester
-
-/** What the pane shows instead of the lists: an editor of a term or a course, new when its id is null. */
-private sealed interface Editing {
-    data class Term(val id: String?, val draft: TermDraft) : Editing
-
-    data class Course(val id: String?, val draft: CourseDraft) : Editing
-}
 
 /** Terms, courses and their weekly slots, and the pre-class alarm; one compact pane (decision 18). */
 @Composable
 fun CampusScreen(model: CampusModel, modifier: Modifier = Modifier) {
     val timetable by model.timetable.collectAsState()
     val notice by model.notice.collectAsState()
-    var editing by remember { mutableStateOf<Editing?>(null) }
+    val editing by model.editing.collectAsState()
     Column(
         modifier
             .fillMaxSize()
@@ -73,21 +67,21 @@ fun CampusScreen(model: CampusModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         when (val open = editing) {
-            null -> Lists(timetable, onEdit = { editing = it })
+            null -> Lists(timetable, onEdit = model::edit)
             is Editing.Term -> TermEditor(
                 open,
-                onChange = { editing = open.copy(draft = it) },
-                onSave = { model.saveTerm(open.id, open.draft) { editing = null } },
-                onDelete = open.id?.let { id -> { model.remove(id) { editing = null } } },
-                onCancel = { editing = null },
+                onChange = { model.edit(open.copy(draft = it)) },
+                onSave = { model.saveTerm(open.id, open.draft) { model.edit(null) } },
+                onDelete = open.id?.let { id -> { model.remove(id) { model.edit(null) } } },
+                onCancel = { model.edit(null) },
             )
             is Editing.Course -> CourseEditor(
                 open,
                 timetable.terms,
-                onChange = { editing = open.copy(draft = it) },
-                onSave = { model.saveCourse(open.id, open.draft) { editing = null } },
-                onDelete = open.id?.let { id -> { model.remove(id) { editing = null } } },
-                onCancel = { editing = null },
+                onChange = { model.edit(open.copy(draft = it)) },
+                onSave = { model.saveCourse(open.id, open.draft) { model.edit(null) } },
+                onDelete = open.id?.let { id -> { model.remove(id) { model.edit(null) } } },
+                onCancel = { model.edit(null) },
             )
         }
         notice?.let { Text(stringResource(it.text)) }
@@ -129,7 +123,8 @@ private fun Lists(timetable: Campus.Timetable, onEdit: (Editing) -> Unit) {
                 Text(course.title + if (course.pending) " " + stringResource(R.string.campus_pending) else "")
                 for (slot in CourseDraft.of(course).slots) {
                     Text(
-                        slot.weekdays.sorted().joinToString("·") { weekdays[it - 1] } + " ${slot.start}–${slot.end}",
+                        slot.weekdays.sorted().joinToString("·") { weekdays[it - 1] } + " ${slot.start}–${slot.end}" +
+                            slot.tz?.takeIf { it != Campus.DISPLAY_ZONE }?.let { " ($it)" }.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
