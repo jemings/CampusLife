@@ -308,6 +308,22 @@ async def test_a_day_is_counted_in_seoul_where_it_differs_from_the_day_in_utc(db
     assert await found(db, index, "자정넘김", filter=Filter(dates=utc)) == []
 
 
+@pytest.mark.parametrize("columns", [
+    {"all_day": True, "starts_at": seoul_day("2026-05-20"), "ends_at": seoul_day("2026-05-22")},
+    {"starts_at": "2026-05-20T01:00:00.000Z", "ends_at": "2026-05-22T09:00:00.000Z"},
+], ids=["all-day", "timed"])
+async def test_an_event_is_found_on_every_day_from_its_start_to_its_end(db, device, blob_store, index, columns):
+    """#10 decision 2: the dates filter counts an Item's days as the agenda places them (agenda.days_of)."""
+    festival = new_id()
+    await apply(db, device, item(festival, "event", "축제기간 행사", None, **columns))
+    await index.catch_up(db, blob_store)
+
+    for day in (20, 21, 22):
+        assert await found(db, index, "축제기간", filter=Filter(dates=DateRange(date(2026, 5, day), date(2026, 5, day)))) == [f"item:{festival}"]
+    assert await found(db, index, "축제기간", filter=Filter(dates=DateRange(date(2026, 5, 23), None))) == []
+    assert await found(db, index, "축제기간", filter=Filter(dates=DateRange(None, date(2026, 5, 19)))) == []
+
+
 async def linked_page_with_a_file(db, device, blob_store, tmp_path, links):
     """A Capture of a url and a file, whose links commit puts on the file alone (A5), and the web snapshot of its page
     with an extraction; the page's Blob."""

@@ -17,8 +17,9 @@ rule it sets holds for that member, so a Blob two holders share belongs wherever
 - term: the term Item, its courses (`fields.term_id`), and whatever belongs to one of them or is `about` the term;
 - tag: an Item `tagged` with the Tag, and a holder `about` such an Item (one step);
 - kind: an Item of that kind, or with FILE_KIND, every holder;
-- dates: an Item whose starts_at, due_at or lecture date, or a holder whose taking (the Attachment's captured_at, else
-  its Capture's created_at), falls in the range, each counted as a local date in DISPLAY_ZONE (D11).
+- dates: an Item one of whose own dates (agenda.days_of: starts_at to ends_at, due_at, a lecture date) shares a day
+  with the range, or a holder whose taking (the Attachment's captured_at, else its Capture's created_at) falls in it,
+  each counted as local dates in DISPLAY_ZONE (D11).
 
 `live` is the result filter: what the index found but the database no longer holds (an Item in the trash, a Capture
 gone, a Blob nothing holds any more) is not shown, whether or not the follower has caught up with it.
@@ -31,6 +32,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, fields
 from datetime import date
 
+from ..agenda import DateRange, days_of
 from ..clock import display_day
 from ..db import Snapshot, Tx
 from ..store import Entity, EntityRef
@@ -69,21 +71,6 @@ def holders(runner: Tx | Snapshot, sha256: str) -> set[EntityRef]:
 
 
 @dataclass(frozen=True)
-class DateRange:
-    """Local dates from first to last, both included; an end left None is open."""
-
-    first: date | None = None
-    last: date | None = None
-
-    def __post_init__(self) -> None:
-        if self.first is not None and self.last is not None and self.first > self.last:
-            raise ValueError(f"a date range from {self.first} cannot end on {self.last}")
-
-    def holds(self, day: date) -> bool:
-        return (self.first is None or self.first <= day) and (self.last is None or day <= self.last)
-
-
-@dataclass(frozen=True)
 class Filter:
     """What a search is narrowed to; a member left None does not narrow it."""
 
@@ -108,7 +95,7 @@ class _Item:
     id: str
     kind: str
     fields: dict
-    days: frozenset[date]
+    days: tuple[DateRange, ...]
 
 
 @dataclass(frozen=True)
@@ -133,20 +120,8 @@ class _Graph:
     """From a Tag's ref to the refs of the Items tagged with it."""
 
 
-def _day(value: object) -> date | None:
-    """The local date a date column holds: a local_date's own date, or the day an instant falls on in DISPLAY_ZONE."""
-    if isinstance(value, dict):
-        try:
-            return date.fromisoformat(value["date"])
-        except (KeyError, TypeError, ValueError):
-            return None
-    return display_day(value) if isinstance(value, str) else None
-
-
 def _item(data: dict) -> _Item:
-    own = data.get("fields") or {}
-    dated = (data.get("starts_at"), data.get("due_at"), own.get("date") if data["kind"] == "lecture_session" else None)
-    return _Item(f"item:{data['id']}", data["id"], data["kind"], own, frozenset(day for value in dated if (day := _day(value)) is not None))
+    return _Item(f"item:{data['id']}", data["id"], data["kind"], data["fields"], tuple(days_of(data)))
 
 
 def _holders(rows: Iterable[tuple[str, str, str | None, str]]) -> list[_Holder]:
@@ -160,7 +135,7 @@ def _holders(rows: Iterable[tuple[str, str, str | None, str]]) -> list[_Holder]:
         is_file = name.startswith(f"{Entity.ATTACHMENT}:")
         own = (name,) if is_file else ()
         ends = frozenset({name}) if is_file else frozenset({name, *files_of.get(capture_id, ())})
-        made.append(_Holder(name, (*own, f"blob:{sha256}"), _day(taken), ends))
+        made.append(_Holder(name, (*own, f"blob:{sha256}"), display_day(taken) if taken is not None else None, ends))
     return made
 
 
@@ -221,7 +196,7 @@ def _kind(graph: _Graph, kind: str) -> _Rule:
 
 
 def _dates(graph: _Graph, dates: DateRange) -> _Rule:
-    return _Rule(lambda item: any(map(dates.holds, item.days)), lambda holder: holder.day is not None and dates.holds(holder.day))
+    return _Rule(lambda item: any(map(dates.meets, item.days)), lambda holder: holder.day is not None and dates.holds(holder.day))
 
 
 RULES: dict[str, Callable[[_Graph, object], _Rule]] = {"course": _course, "term": _term, "tag": _tag, "kind": _kind, "dates": _dates}
