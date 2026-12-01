@@ -17,7 +17,8 @@ frame, so a tag after the frames ends nothing; a file whose first frame does not
 calls MP3 because it starts with an ID3v2 tag is read as ADTS when ADTS follows the tag. Each frame holds
 1,024 samples per raw data block. MP3 (format mp3) and WAV (format wav) are read by tinytag (MIT, pure Python), an
 MP3's duration as tinytag estimates it from its first frames; whatever tinytag fails on is corrupt, but memory
-running out is that, not a bad file. A file without a container of tracks has one audio track.
+running out is that, not a bad file, and a file tinytag spends its read budget on (tinytag_read_bytes) is one audio
+track it states nothing of. A file without a container of tracks has one audio track.
 
 The payload follows the contract (artifact/body media_info_payload): a duration is absent when the container does
 not state it (0, as a fragmented MP4's mvhd has, or all ones), a timescale is 0, or it passes an int64 of

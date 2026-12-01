@@ -1527,7 +1527,8 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 버린 안: 멤버를 work 디렉터리에 풀어 `extract(path)`를 부르기. 디스크에 한 번 더 쓰고, 신뢰할 수 없는 이름으로 파일을 만들 이유가 생깁니다. 형식마다 멤버 전용 reader를 따로 두기. 같은 형식을 읽는 코드가 둘이 됩니다.
     - VERSION은 합성 문자열 `1_c1.d1.h1.n1.s1.t1_<해시>`입니다. archive 자신의 버전, 멤버 추출기마다 머리글자와 버전, 그 추출기들의 상한 표 해시입니다(결정 5). 멤버 추출기의 버전이나 상한이 바뀌면 archive도 새 버전이 됩니다.
   - **멤버 결과:** 압축이 풀리지 않거나 CRC가 맞지 않거나, 그 형식의 추출기가 `corrupt`로 본 멤버는 목록에 남고 `member_unreadable`과 함께 partial이며 나머지 멤버는 읽습니다. `safe_zip`이 거부하는 것(링크, 경로 탈출, 암호화, 폭탄)은 안쪽 압축 파일에 있어도 job 전체의 outcome입니다. 노트북 멤버가 노트북 `input_max_bytes`(48 MiB)보다 크면 읽지 않고 partial(`limit_reached`)입니다.
-    - *(PR4 리뷰로 정함)* `safe_zip`은 zipfile이 손상된 바이트에서 내는 예외(`zlib.error`, `OSError`, `EOFError`, `RuntimeError`, 모르는 ZIP version의 `NotImplementedError`)를 모두 `corrupt`로 바꿉니다. 전에는 child가 죽어 crash로 끝났습니다. 목록을 만들 때 멤버마다 앞 4바이트를 읽으므로, 본문을 읽지 않는 멤버(`.bin`)도 풀리지 않으면 거기서 `member_unreadable`입니다. 열 수 없는 압축 파일은 identify에서 `corrupt`이고, 그것이 안쪽 압축 파일이면 그 멤버만 `member_unreadable`입니다.
+    - *(PR4 리뷰로 정함)* `safe_zip`은 zipfile이 손상된 바이트에서 내는 예외(`zlib.error`, `EOFError`, `RuntimeError`, 모르는 ZIP version의 `NotImplementedError`)를 모두 `corrupt`로 바꿉니다. 전에는 child가 죽어 crash로 끝났습니다.
+    - *(PR4 재리뷰로 바로잡음)* `OSError`는 호스트의 실패(권한 없음, 파일 서술자 고갈 `EMFILE`, 디스크 읽기 오류 `EIO`)라 바이트에 대해 아무것도 말하지 않습니다. 그래서 `corrupt`로 굳히지 않고 다시 raise해, child가 결과 없이 끝나고 job이 재시도되게 합니다(D26). 파일은 guard 밖에서 열고, 멤버를 열 때의 `OSError`는 멤버 오프셋이 파일 앞을 가리킬 때 seek이 내는 `EINVAL`만 `corrupt`입니다. 멤버를 읽는 중의 `OSError`는 잡지 않습니다. 근거: 영구 outcome은 바이트가 잘못됐을 때만 냅니다. Fix 1이 모든 `OSError`를 `corrupt`로 바꿔, 권한 없는 Blob(실제 child, chmod 000)이 재시도 없이 `corrupt`로 끝났습니다. 목록을 만들 때 멤버마다 앞 4바이트를 읽으므로, 본문을 읽지 않는 멤버(`.bin`)도 풀리지 않으면 거기서 `member_unreadable`입니다. 열 수 없는 압축 파일은 identify에서 `corrupt`이고, 그것이 안쪽 압축 파일이면 그 멤버만 `member_unreadable`입니다.
     - 압축 방식이 stored·deflated가 아닌 멤버(bzip2, LZMA 등)는 풀지 않고 목록에 남기며 `member_unreadable`입니다. 근거: zipfile은 bzip2를 출력 상한 없이 한 번에 풀어 `zip_max_ratio`를 넘습니다. 강의·과제 압축 파일은 두 방식으로 씁니다.
     - 리뷰어의 변이 fuzz(멤버 다섯의 ZIP과 그것을 든 ZIP에 1–4바이트를 바꾼 것, 프로세스 안)에서 `Refused` 밖으로 나간 예외는 0개입니다. 6,000개에서 ok 4,846, corrupt 935, unsafe_input 193, password_required 26이고, 다른 씨앗의 1,200개에서 ok 981, corrupt 177, unsafe_input 35, password_required 7입니다.
   - **안쪽 압축 파일:** 이름이 `.zip`인 멤버를 한 단계 더 깊이 엽니다. `zip_max_depth`(2)에 이른 압축 파일 안의 `.zip`은 목록에만 두고 partial(`limit_reached`)입니다. 버린 안: `safe_zip`처럼 깊이를 넘으면 job 전체를 `unsafe_input`으로 끝내기. 깊은 압축 파일 하나 때문에 과제 묶음 전체를 잃습니다. 여는 깊이 상한은 그대로입니다.
@@ -1541,7 +1542,16 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - ADTS(`.aac`)는 tinytag가 읽지 못해 프레임 머리를 따라가는 워커를 따로 두었습니다. 프레임마다 raw data block × 1,024 샘플로 길이를 셉니다. 첫 프레임이 읽히지 않으면 `corrupt`입니다.
     - *(PR4 리뷰로 정함)* ID3v2 태그로 시작하는 파일은 identify가 `audio/mpeg`로 봅니다. mp3 경로는 ID3v2 머리(10바이트), 그것이 적은 크기(synchsafe 정수), footer 플래그면 footer 10바이트를 건너뛰고, 거기서 ADTS sync(12비트, layer 00)가 오면 ADTS로 읽습니다. 근거: PR2 결정("audio/mpeg로도 길이가 남음")을 지킵니다. tinytag는 그런 파일에서 길이·샘플레이트·채널을 주지 못했습니다.
     - MP3·WAV는 tinytag입니다. MP3 길이는 tinytag가 앞 프레임으로 어림한 값입니다. tinytag가 실패하면 `corrupt`이고, 그 안의 `MemoryError`는 `unsafe_input`입니다.
-    - *(PR4 리뷰로 정함)* tinytag가 읽는 파일에 바이트 상한을 둡니다: `mp3_max_bytes` 240 MiB, `wav_max_bytes` 2 GiB. 넘으면 `unsafe_input`입니다. 각각 최악 처리량으로 `timeout_s`(120 s)의 절반입니다. 실제 child 5회(로컬 합성, Linux, CPython 3.12, 2026-12-01): ID3 머리 뒤 `0xFF` 64 MiB(tinytag가 프레임을 바이트마다 찾음)가 15.92 s [15.88–16.04], 즉 4.0 MiB/s로 약 480 MiB에서 timeout입니다. 빈 WAV chunk 64 MiB가 1.88 s [1.77–1.88], 34 MiB/s입니다. 240 MiB는 256 kbit/s MP3 두 시간, 2 GiB는 48 kHz 16비트 스테레오 WAV 세 시간을 담습니다. ID3 뒤 ADTS는 프레임 머리를 따라가므로 이 상한을 받지 않습니다. 버린 안: 두 형식에 한 상한. MP3 속도에 맞추면 긴 WAV 녹음을 잃습니다.
+    - *(PR4 재리뷰로 바로잡음)* tinytag가 **읽는 바이트**를 `tinytag_read_bytes`(64 MiB)로 묶습니다. tinytag에는 `seek`·`tell`이 파일 전체를 보이고, `read` 누계가 예산에 이르면 파일 끝(`b""`)을 주는 view를 넘깁니다(tinytag가 파일 객체에서 쓰는 것은 `read`·`seek`·`tell`뿐입니다). 예산을 다 쓴 파일은 길이 정보 없는 오디오 트랙 하나로 ok입니다. 쓰레기 바이트 파일이 전에도 받던 결과입니다. 근거: 정상 음성 파일은 tinytag가 앞 프레임이나 chunk 머리에서 읽고 끝나므로 크기와 상관이 없고, 느린 것은 쓰레기 바이트뿐입니다. 실제 child 5회(로컬 합성, Linux, CPython 3.12, 2026-12-01):
+
+      | 입력 | 시간 | 결과 |
+      |---|---|---|
+      | ID3 머리 뒤 `0xFF` 512 MiB(tinytag가 프레임을 찾아 훑음, 가장 느린 읽기) | 5.73 s [5.59–5.77] | 예산에서 끝남, 정보 없음 |
+      | 빈 WAV chunk 512 MiB | 2.72 s [2.68–2.75] | 예산에서 끝남, 정보 없음 |
+      | 320 kbit/s 두 시간 MP3(프레임 280 MiB) | 0.04 s | 길이 7,340,408 ms |
+      | 3 GiB WAV(48 kHz 24비트 스테레오, 희소) | 0.04–0.06 s | 길이 11,184,811 ms |
+
+      최악 5.8 s는 `timeout_s`(120 s) 안입니다. 버린 안: 파일 크기 상한(Fix 1의 `mp3_max_bytes` 240 MiB·`wav_max_bytes` 2 GiB). 위 두 정상 녹음을 영구 `unsafe_input`으로 잃었습니다. 상한 없이 timeout에 맡기기. job runner를 120 s 붙잡습니다. ID3 뒤 ADTS는 프레임 머리를 따라가므로 이 예산을 받지 않습니다.
     - QuickTime sound description 버전 2는 샘플레이트·채널을 이 reader가 보지 않는 자리에 두므로 그 둘이 없습니다.
     - `input_max_bytes`는 64 GiB입니다. 파일을 메모리에 들지 않으므로 메모리와 상관이 없고, 어떤 강의 녹화보다 크게 두었습니다.
 
@@ -1549,7 +1559,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/locator/locator.json`(`media_time` 앵커, `line_range`, `archive_member`), `schemas/artifact/body.json`(블록 type, `media_info_payload`, `media_info_track`), `schemas/artifact/extraction.json`(warning code)에 있습니다. 블록 규칙은 `HARNESS.md`의 "Artifact 본문"에 있습니다.
 - 규칙 `block_id`의 vocabulary 설명에 빠졌던 `extractor.params`를 넣었습니다(#5 PR #52 뒤로 낡음).
 - `footnote` 설명에 #7이 정한 배치(캡션·수식 포함, 시작한 순서)를 맞췄습니다(D32).
-- `safe_zip`의 이름 규칙과 `read(name, limit)`, 형식 표(`application/mp4`·`audio/aac`·`.smi`), `sniff.VERSION` 3은 #13 PR2가 더했습니다. code·notebook·subtitles 추출기는 PR3, archive·media 추출기와 `archive_listing_payload`는 PR4가 더했습니다. PR4는 손으로 만든·손상된 파일에서만 판별을 바꾸므로(mimetype 멤버가 풀리지 않는 ZIP이 `corrupt` 대신 `application/zip`, 모르는 ZIP version이 crash 대신 `corrupt`) `sniff.VERSION`은 3 그대로이고, 이미 판별된 MP4·M4A·AAC·MP3·WAV·ZIP은 업데이트 뒤 첫 시작에 catch-up으로 읽힙니다. 실제 자료 확인은 [사내] #60입니다.
+- `safe_zip`의 이름 규칙과 `read(name, limit)`, 형식 표(`application/mp4`·`audio/aac`·`.smi`), `sniff.VERSION` 3은 #13 PR2가 더했습니다. code·notebook·subtitles 추출기는 PR3, archive·media 추출기와 `archive_listing_payload`는 PR4가 더했습니다. PR4는 손으로 만든·손상된 파일에서만 판별을 바꾸므로(mimetype 멤버가 풀리지 않는 ZIP이 `corrupt` 대신 `application/zip`, 모르는 ZIP version이 crash 대신 `corrupt`) `sniff.VERSION`은 3 그대로입니다. 또 v3는 배포 전이라 v3로 판별된 Blob이 아직 없습니다. 이미 판별된 MP4·M4A·AAC·MP3·WAV·ZIP은 업데이트 뒤 첫 시작에 catch-up으로 읽힙니다. 실제 자료 확인은 [사내] #60입니다.
 
 ---
 

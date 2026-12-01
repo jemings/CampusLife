@@ -170,7 +170,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 - 실행 가능 파일은 실행하지 않고 격리/메타데이터만 기록합니다. ZIP 멤버 가운데 바이트가 `MZ`·ELF·`#!`로 시작하는 것은 `archive_listing`의 payload `executables`에 그 줄을 적어 표시만 합니다(D33).
 
 ### Video
-- 오디오·비디오 파일(MP4·M4A·MOV 등 ISO 계열, ADTS AAC, MP3, WAV, D33, #13 PR4): `media` 추출기가 컨테이너가 적은 길이와 트랙(종류·코덱·언어·샘플레이트·채널·크기)을 `media_info` 블록 하나에 담습니다. ISO 파일은 박스 머리만 읽고 미디어 데이터는 건너뛰므로 파일 크기와 상관없이 읽습니다. MP3·WAV는 tinytag(MIT, 순수 Python)가 읽고, ID3 태그 뒤에 ADTS가 오는 `.aac`는 ADTS로 읽습니다. tinytag가 `timeout_s` 안에 읽지 못할 크기인 240 MiB보다 큰 MP3와 2 GiB보다 큰 WAV는 `unsafe_input`입니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다. moov가 없거나, 박스가 부모 끝을 넘거나, 머리보다 짧은 ISO 파일은 `corrupt`이고, 박스가 `max_boxes`(100,000)를 넘으면 `unsafe_input`입니다.
+- 오디오·비디오 파일(MP4·M4A·MOV 등 ISO 계열, ADTS AAC, MP3, WAV, D33, #13 PR4): `media` 추출기가 컨테이너가 적은 길이와 트랙(종류·코덱·언어·샘플레이트·채널·크기)을 `media_info` 블록 하나에 담습니다. ISO 파일은 박스 머리만 읽고 미디어 데이터는 건너뛰므로 파일 크기와 상관없이 읽습니다. MP3·WAV는 tinytag(MIT, 순수 Python)가 읽고, ID3 태그 뒤에 ADTS가 오는 `.aac`는 ADTS로 읽습니다. tinytag는 파일 크기와 상관없이 64 MiB까지만 읽습니다(`tinytag_read_bytes`). 그 안에 아무것도 찾지 못한 쓰레기 바이트 파일은 길이 정보 없는 오디오 트랙 하나입니다. 오디오만 든 파일인지는 이름이 아니라 트랙으로 판단합니다. moov가 없거나, 박스가 부모 끝을 넘거나, 머리보다 짧은 ISO 파일은 `corrupt`이고, 박스가 `max_boxes`(100,000)를 넘으면 `unsafe_input`입니다.
 - 오디오 트랙과 자막을 우선 추출합니다.
 - 전체 프레임을 무차별 전송하지 않고 scene/keyframe sampling을 사용합니다.
 - 시간 정보를 보존해 자막/전사/프레임을 연결합니다.
@@ -230,7 +230,7 @@ Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 
 |---|---|---|
 | `timeout_s` (child 한 번의 실행 시간) | 120 s | 측정하지 않음. 형식별 추출기(#6·#7·#13)와 변환기(D31)가 수백 MiB 강의 PDF·슬라이드에 필요한 여유로 둠 |
 | `mem_bytes` (child 메모리: POSIX 주소 공간, Windows commit) | 1 GiB | 위와 같음 |
-| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `media`는 64 GiB(박스 머리와 프레임 머리만 읽어 메모리와 상관없음). 다만 tinytag가 읽는 MP3는 240 MiB, WAV는 2 GiB로, 최악 처리량(쓰레기 바이트 4.0 MiB/s, 빈 chunk 34 MiB/s, 로컬 합성 실제 child 5회)으로 `timeout_s`의 절반(`media.MediaLimits`, D33). `archive`는 1 GiB(파일을 통째로 읽지 않고 멤버 합계가 `zip_max_total_bytes`에 묶임). `notebook`은 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
+| `input_max_bytes` (extract·render가 통째로 읽는 Blob) | 256 MiB | 위와 같음. identify는 이 상한을 받지 않음(아래). `media`는 64 GiB(박스 머리와 프레임 머리만 읽어 메모리와 상관없음). MP3·WAV는 파일 크기와 상관없이 tinytag가 읽는 바이트를 `tinytag_read_bytes` 64 MiB로 묶음: 정상 파일은 앞 프레임에서 끝나고(280 MiB MP3·3 GiB WAV 0.04 s), 가장 느린 쓰레기 바이트(ID3 뒤 `0xFF`)도 예산에서 5.73 s로 끝남(로컬 합성 실제 child 5회, `media.MediaLimits`, D33). `archive`는 1 GiB(파일을 통째로 읽지 않고 멤버 합계가 `zip_max_total_bytes`에 묶임). `notebook`은 48 MiB: 짧은 문자열 리스트의 JSON은 파싱하면 파일 바이트의 약 16배라(로컬 합성 측정, `notebook.LIMITS`). minify한 빽빽한 객체·배열(21–25배)을 `metadata`에 담은 노트북은 이 안에서도 `unsafe_input`(받아들인 단점, D33) |
 | `rendition_max_bytes` (변환기가 쓴 PDF) | 512 MiB | 위와 같음 |
 | `stdout_max_bytes` (child 출력) | 64 MiB | text 추출기 측정: `max_blocks`에서 멈춘 출력이 약 10 MiB, 긴 블록 몇 개짜리 한국어 텍스트가 `max_text_chars`에서 멈추면 약 24 MiB |
 | `max_blocks` (본문 하나의 블록) | 20,000 | Hub가 본문을 만들고 검증하는 데 블록당 약 0.78 ms(20,000이면 약 16 s, handler timeout 안). 300쪽 교재 하나(약 3,000블록)를 자르지 않음. 50,000(약 38 s)은 timeout 여유가 적음. #13이 Locator kind를 더한 뒤 다시 잼(2026-12-01, 5회): `doc_path` 0.92 ms, `line_range` 1.48 ms, `archive_member` 1.43 ms. `line_range` 블록 20,000개가 29.6 s로 handler 여유(`HANDLER_SLACK` 60 s) 안이라 그대로 둠 |

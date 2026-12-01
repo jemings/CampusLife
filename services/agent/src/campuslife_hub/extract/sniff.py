@@ -24,7 +24,8 @@ application/mp4 and ADTS audio/aac, which change what identify reports for every
 whose member names coincide once shown (safe_zip) ends identify with unsafe_input. A file identified under 2 keeps
 its old family until the user reprocesses it (D26 decision 5). #13 PR4 kept version 3 for two changes only damaged or
 hand-made archives show: a ZIP whose mimetype member cannot be read is application/zip rather than corrupt, and one
-that needs a ZIP version zipfile lacks is corrupt rather than a crash.
+that needs a ZIP version zipfile lacks is corrupt rather than a crash; nor has version 3 been released, so no Blob was
+identified under it.
 """
 
 from __future__ import annotations
