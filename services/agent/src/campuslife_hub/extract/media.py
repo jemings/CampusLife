@@ -63,13 +63,13 @@ class MediaLimits(Limits):
     """Boxes an ISO file's walk reads before it is unsafe_input. A track takes some 10 on the path this reader walks;
     99,900 boxes before a moov read in 0.07 s and 19 MiB (local, Linux, CPython 3.12, 2026-12-01, the real child,
     synthetic, 5 runs)."""
-    mp3_max_bytes: int = 240 * MiB
-    wav_max_bytes: int = 2048 * MiB
-    """The largest file tinytag reads, as mp3 and as wav; a larger one is unsafe_input. Each is half of timeout_s at
-    the worst rate measured as max_boxes was: 64 MiB of 0xFF after an ID3 header, which tinytag scans byte by byte for
-    a frame, took 15.92 s [15.88-16.04] (4.0 MiB/s, so some 480 MiB reaches timeout_s); 64 MiB of empty WAV chunks
-    took 1.88 s [1.77-1.88] (34 MiB/s). 240 MiB holds two hours of MP3 at 256 kbit/s, 2 GiB three hours of 16-bit
-    stereo WAV at 48 kHz. ADTS after an ID3 tag is read frame by frame and has no such limit."""
+    tinytag_read_bytes: int = 64 * MiB
+    """The bytes tinytag reads of an MP3 or a WAV, whatever the file's size: past them it reads the end of the file,
+    and the file is one audio track it states nothing of. A sound file states what tinytag reports in its first frames
+or chunks; only junk reads on. Measured as max_boxes was: 512 MiB of 0xFF after an ID3 header, which tinytag scans
+for a frame (its slowest read, some 4 MiB of the file a second), ended at the budget in 5.73 s [5.59-5.77]; 512 MiB
+of empty WAV chunks in 2.72 s [2.68-2.75]; a two-hour MP3 at 320 kbit/s (280 MiB of frames) and a 3 GiB WAV stated
+their length in 0.04 s. A bound on the file's size instead lost such long recordings."""
 
 
 LIMITS = MediaLimits(input_max_bytes=64 * 1024 * MiB)
@@ -280,7 +280,7 @@ def _after_id3(source: BinaryIO) -> int | None:
     return ID3_HEADER + size + (ID3_HEADER if header[5] & ID3_FOOTER else 0)
 
 
-def _mpeg(source: BinaryIO, max_bytes: int) -> dict:
+def _mpeg(source: BinaryIO, budget: int) -> dict:
     """An audio/mpeg file: ADTS after an ID3 tag (identify calls any file that starts with one MPEG audio), or else
     what tinytag reads."""
     start = _after_id3(source)
@@ -289,20 +289,42 @@ def _mpeg(source: BinaryIO, max_bytes: int) -> dict:
         if _adts_header(source.read(ADTS_HEADER)) is not None:
             source.seek(start)
             return _adts(source)
-    return _tagged(source, max_bytes)
+    return _tagged(source, budget)
 
 
-def _tagged(source: BinaryIO, max_bytes: int) -> dict:
-    size = source.seek(0, io.SEEK_END)
+class _ReadBudget:
+    """The file as tinytag is handed it: seek and tell over all of it, and reads that find its end once budget bytes
+    were read. tinytag uses no more of a file object (read, seek, tell)."""
+
+    def __init__(self, source: BinaryIO, budget: int):
+        self._source = source
+        self.left = budget
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = self._source.read(self.left if size is None or size < 0 else min(size, self.left))
+        self.left -= len(data)
+        return data
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        return self._source.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._source.tell()
+
+
+def _tagged(source: BinaryIO, budget: int) -> dict:
     source.seek(0)
-    if size > max_bytes:
-        raise Refused(Status.UNSAFE_INPUT, f"tinytag reads no more than {max_bytes} bytes within timeout_s, not {size}")
+    view = _ReadBudget(source, budget)
     try:
-        tag = TinyTag.get(file_obj=source, tags=False, duration=True)
+        tag = TinyTag.get(file_obj=view, tags=False, duration=True)  # type: ignore[arg-type]
     except TinyTagException as error:
         if isinstance(error.__cause__, MemoryError):
             raise error.__cause__ from None
+        if view.left == 0:
+            return {"tracks": [{"type": "audio"}]}
         raise _corrupt(f"not an audio file tinytag reads: {type(error).__name__}") from None
+    if view.left == 0:
+        return {"tracks": [{"type": "audio"}]}
     track: dict = {"type": "audio"}
     if isinstance(tag.samplerate, int) and tag.samplerate > 0:
         track["sample_rate"] = tag.samplerate
@@ -324,9 +346,9 @@ def extract(path: Path, params: Mapping[str, object], limits: Limits) -> Extract
         elif form == "adts":
             payload = _adts(source)
         elif form == "mp3":
-            payload = _mpeg(source, limits.mp3_max_bytes)
+            payload = _mpeg(source, limits.tinytag_read_bytes)
         else:
-            payload = _tagged(source, limits.wav_max_bytes)
+            payload = _tagged(source, limits.tinytag_read_bytes)
     outline = Outline(limits)
     outline.block("media_info", None, payload=payload, ref={"kind": "document"})
     return outline.result
