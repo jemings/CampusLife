@@ -911,6 +911,11 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - set 없는 해소는 대상을 보지 않습니다. 대상이 휴지통에 있거나 없어도 기록만 닫습니다(결정 2의 "복구 없이 사라진 대상").
     - audit은 이 해소가 열린 기록을 닫을 때만 남깁니다. 이미 해소된 기록에 온 해소와 거부된 해소는 남기지 않습니다.
     - 살아 있지 않은 대상에 온 set은 기록을 남기지 않습니다. 그래서 purge한 대상도 `purge.purged_at`을 따로 보지 않고 같은 결과가 됩니다.
+- 휴지통 만료(#18 PR4): `trash.py`가 1시간마다 정리에서 따로 돕니다(`serve --trash-days`, 기본 30, 1–3650). Item 하나를 트랜잭션 하나로 처리하고, 그 안에서 Item이 아직 기간 전부터 휴지통에 있는지 다시 봅니다. 그래서 중간에 멈추거나 그사이 restore가 와도 다음 회차가 같은 끝 상태로 갑니다. audit `trash_expired`의 subject는 `item:<id>`이고, details는 함께 간 `relation_ids`·`conflict_record_ids`뿐입니다.
+  - 구현자 결정 (2026-12-01):
+    - **만료로 간 기록과 재전송:** `conflict_records.keep`에 tombstone 확인을 되살립니다. 기록이 Item과 함께 tombstone이 된 Mutation을 90일 뒤 다시 보내면 `rejected{deleted}`이고 `conflict_record_ids`가 없으며 기록은 tombstone으로 남습니다. 해소된 기록만 만료로 가므로 잃는 값이 없습니다. 만료된 Item에 온 다른 Mutation의 patch는 한 번도 없던 엔터티처럼 새 열린 기록이 되고, `set` 없는 `conflict.resolve`로 닫습니다(결정 2). 근거: 만료는 purge와 달리 사용자가 글을 파괴하라고 한 것이 아니므로, 오프라인 편집을 버리지 않습니다. 버린 안: 만료를 `purge_journal`처럼 판정 출처에 남기기(오프라인 편집을 버리고, 훅·마무리 수명을 가진 저널에 다른 사건을 섞음).
+    - **오래 열려 있을 수 있는 기록:** 이주된 E3 stash(`suggestion.accept`의 `rejected{deleted}`로 생긴 행)와 휴지통의 Item에 온 91일 뒤 재전송(처음에 applied였던 값)은 열린 기록이 되어 만료를 막습니다. 만료는 이것도 다른 열린 기록과 같이 다룹니다. 사용자가 해소할 때까지 Item은 휴지통에 남고, 열린 수는 admin `/api/status`·장치 화면과 #18 PR6의 `/conflicts`에 보입니다. 근거: Hub는 안 읽은 기록과 낡은 기록을 가를 수 없습니다. 버린 안: 모든 `to`가 Item의 지금 값과 같은 기록을 자동으로 닫기(사용자가 본 적 없는 기록을 Hub가 닫음), 이주된 기록만 건너뛰기(이주 뒤에는 E3와 다른 기록을 가를 수 없음).
+    - **복원 경고(결정 5b):** 60일(`SENT_RETENTION_DAYS`)보다 오래된 세대로 복원하면 `backup.restore`가 `Restored.beyond_resend`를 참으로 내고 CLI가 경고합니다. 로컬 UI에는 복원 기능이 없어 경고할 곳이 없습니다. 복원은 도는 Hub가 없는 빈 data root를 채우기 때문입니다.
 - 범위: 이 항목은 #18 PR1(계약과 경계)에서 적습니다. 기록 생성과 이주, 해소 op, 휴지통 만료, 시험용 모의 장치, Windows `/conflicts`, 클라이언트 규칙 문서(MULTI-DEVICE §3.2·§3.3·§8)는 #18의 뒤 PR입니다. 클라이언트 쪽(기준 epoch 헤더, 409 처리, 60일 보관, `rejected_mutation_count`)은 #3·#16이 구현합니다.
 
 ---
