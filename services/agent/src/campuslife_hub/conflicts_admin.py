@@ -5,7 +5,9 @@
   a form to settle it: for each, keep the Hub's value or take the submitted one; Item.body may also be written anew.
 - POST /conflicts/{id}/resolve: one conflict.resolve, its set the values taken (D24 decision 3). With nothing taken it
   keeps the Hub's values and only closes the record. Taking a value for an Item in the trash restores it first, in the
-  same batch, so nothing restores an Item without being asked.
+  same batch, so nothing restores an Item without being asked. The applier writes each Mutation of a batch on its own,
+  so values the applier's schema check would refuse are refused before the restore is sent, and a resolve refused after
+  the restore was written says the Item left the trash without them.
 
 Each from and from_hash is the value the page showed, drawn into it when it is rendered: a value that changed since
 loses compare-and-set and is kept in a new record instead of being overwritten (D18). So is every mutation_id, so a
@@ -31,7 +33,7 @@ from .admin_page import OPEN_CONFLICTS, page
 from .db import Snapshot
 from .review_admin import UUID, answer, apply_as_hub, displayed, hidden, new_id, normalized, outcome_of, refused, sent_before
 from .store import Entity, EntityRef
-from .user_data import TEXT_COLUMNS, units, value_of
+from .user_data import TEXT_COLUMNS, could_be_created, units, value_of, with_value
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -141,9 +143,10 @@ def _unit_rows(target: EntityRef, row: dict | None, record: dict, unit: tuple[st
     )
     if len(unit) == 1 and first in TEXT_COLUMNS[target.entity]:
         written = changes[first]["to"] if isinstance(changes[first]["to"], str) else ""
+        # The HTML parser drops the one LF right after <textarea>, so the text starts with one it may drop.
         radios += (
             f' <label><input type="radio" name="{escape(choice)}" value="written"> Write it anew:</label>'
-            f'<textarea name="text.{escape(first)}" rows="8">{escape(written)}</textarea>'
+            f'<textarea name="text.{escape(first)}" rows="8">\n{escape(written)}</textarea>'
         )
     group = f"<p><small>{escape(', '.join(unit))} go together.</small></p>" if len(unit) > 1 else ""
     return f"{cells}<tr><td></td><td colspan=\"2\">{group}{carried}{radios}</td></tr>"
@@ -246,9 +249,28 @@ async def resolve_form(request: Request, record_id: str) -> Response:
     target = conflict_records.target(record)
     resolve = {"mutation_id": mutation_id, "op": "conflict.resolve", "conflict_record_id": record_id, "entity": target.entity.value}
     batch = [{**resolve, "set": taken}] if taken else [resolve]
-    if taken and restore_id is not None:
+    trashed = await admin.core.db.read(lambda snap: _in_the_trash(snap, target))
+    if taken and restore_id is not None and trashed is not None:
+        if not _could_take(trashed, target, taken, mutation_id):
+            return page("Not resolved", "<p>The values taken would leave an Item no device could make, so nothing was written and the Item "
+                        f'stays in the trash. Take them together with the values they go with.</p><p><a href="/conflicts/{escape(record_id)}">'
+                        "Back to the conflict</a></p>", status=409)
         batch.insert(0, {"mutation_id": str(restore_id), "op": "restore", "entity": target.entity.value, "id": target.id})
     return await _answered(admin, batch, record_id)
+
+
+def _in_the_trash(snap: Snapshot, target: EntityRef) -> dict | None:
+    row = store.get(snap, target)
+    return row if row is not None and "deleted_at" in row else None
+
+
+def _could_take(trashed: dict, target: EntityRef, taken: dict[str, dict], mutation_id: str) -> bool:
+    """Whether the Item restored, every taken value written, passes the schema check the applier makes once every key
+    wins compare-and-set. Every key does: a patch of an Item in the trash is refused, so it holds what the page showed."""
+    restored = {column: value for column, value in trashed.items() if column != "deleted_at"}
+    for key, change in taken.items():
+        restored = with_value(restored, key, change["to"])
+    return could_be_created(target.entity, restored, mutation_id)
 
 
 async def _answered(admin: Admin, batch: list[dict], record_id: str) -> Response:
@@ -262,6 +284,9 @@ async def _answered(admin: Admin, batch: list[dict], record_id: str) -> Response
     if all(outcome["result"] == "applied" for outcome in outcomes):
         return RedirectResponse("/conflicts", status_code=303)
     rows = "".join(f"<li>{escape(answer(result))}</li>" for result in results)
+    if len(batch) == 2 and outcomes[0]["result"] == "applied" and resolved["result"] == "rejected":
+        return page("Restored without the values", "<p>The Item was taken out of the trash, but the values could not be written and the "
+                    f'conflict stays open.</p><ul>{rows}</ul><p><a href="/conflicts/{escape(record_id)}">Back to the conflict</a></p>', status=409)
     if resolved["result"] == "conflict":
         kept = "".join(f'<li><a href="/conflicts/{escape(record)}">Compare what changed since</a></li>' for record in resolved["conflict_record_ids"])
         return page("Resolved in part", f"<p>The conflict is resolved, but some values had changed since its page was drawn; they are kept "
