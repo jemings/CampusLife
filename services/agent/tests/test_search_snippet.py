@@ -61,3 +61,7 @@ def test_a_term_is_marked_wherever_it_starts_against_the_pieces_the_first_is_loo
 
 def test_characters_that_fold_into_two_far_before_the_term_do_not_shift_where_it_is_marked():
     assert as_text(shown("İ" * 5000 + " 표식", "표식")) == f"{CUT}{'İ' * 39} [표식]"
+
+
+def test_a_term_starting_right_after_the_window_is_left_out():
+    assert as_text(shown("표식" + "가" * (SNIPPET_CHARS - 2) + "표식" + "나" * 10, "표식")) == "[표식]" + "가" * (SNIPPET_CHARS - 2) + CUT
