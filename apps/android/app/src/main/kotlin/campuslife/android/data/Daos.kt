@@ -21,9 +21,17 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET state = :state WHERE seq = :seq")
     fun move(seq: Long, state: String)
 
-    @Query("UPDATE mutation_outbox SET first_sent_at_ms = :now WHERE seq IN (:seqs) AND first_sent_at_ms IS NULL")
-    fun sending(seqs: List<Long>, now: Long)
+    /** Ends the sending on an answer the Hub decided; the first such answer starts the retention (D24). */
+    @Query(
+        """
+        UPDATE mutation_outbox SET state = :state, result = :result,
+            first_answered_at_ms = COALESCE(first_answered_at_ms, :now)
+        WHERE seq = :seq
+        """,
+    )
+    fun answered(seq: Long, state: String, result: String, now: Long)
 
+    /** Ends the sending on a retry answer, which the Hub has not applied: no retention starts. */
     @Query("UPDATE mutation_outbox SET state = :state, result = :result WHERE seq = :seq")
     fun end(seq: Long, state: String, result: String)
 
@@ -60,18 +68,22 @@ interface OutboxDao {
     @Query("SELECT COUNT(*) FROM mutation_outbox WHERE state IN (:states)")
     fun count(states: List<String>): Long
 
-    /** Sends a Mutation again: its old answer and retry count go with the state it moves out of; its first sending stays. */
+    /** Sends a Mutation again: its old answer and retry count go with the state it moves out of; its first answer stays. */
     @Query("UPDATE mutation_outbox SET state = :state, result = NULL, retries = 0 WHERE seq = :seq")
     fun requeue(seq: Long, state: String)
 
     @Query("DELETE FROM mutation_outbox WHERE seq = :seq")
     fun remove(seq: Long)
 
+    /** Forgets what every row learned from the Hub's answers: when the first came, and the retry answers in a row. */
+    @Query("UPDATE mutation_outbox SET first_answered_at_ms = NULL, retries = 0")
+    fun forgetAnswers()
+
     @Query("DELETE FROM mutation_outbox WHERE state IN (:states)")
     fun removeIn(states: List<String>)
 
-    /** Forgets settled Mutations first sent before [before]; a capture.commit stays as long as its originals (D24). */
-    @Query("DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND first_sent_at_ms < :before")
+    /** Forgets settled Mutations first answered before [before]; a capture.commit stays as long as its originals (D24). */
+    @Query("DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND first_answered_at_ms < :before")
     fun forget(before: Long): Int
 
     @Query(

@@ -59,6 +59,7 @@ class SyncStore(
     /**
      * The user confirmed pairing with a Hub other than the one this store synced with (decision B): the meta and the
      * cache go, and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent.
+     * What the previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
      * The next pass takes the new Hub's epoch as the base epoch.
      */
     fun changeHub(): Unit = db.inTransaction {
@@ -68,6 +69,7 @@ class SyncStore(
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
             db.outbox().requeue(row.seq, TransferState.REJECTED.after(OutboxEvent.HUB_CHANGED).column)
         }
+        db.outbox().forgetAnswers()
     }
 
     /**
@@ -90,7 +92,12 @@ class SyncStore(
         if (to.column != row.state) db.outbox().move(row.seq, to.column)
     }
 
-    /** Forgets settled Mutations first sent more than SENT_RETENTION_DAYS ago (D24). */
+    /**
+     * Forgets settled Mutations first answered more than SENT_RETENTION_DAYS ago (D24). The first answer comes no
+     * earlier than the Hub applied the Mutation, so a restore from a backup younger than SENT_RETENTION_DAYS loses
+     * nothing kept here; and it comes within 30 days of that unless every answer was lost meanwhile, so the Hub, which
+     * keeps a result 90 days, still remembers what is kept here.
+     */
     fun forgetSent(): Int = db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
 
     fun backlog(): Backlog = Backlog(
@@ -110,17 +117,11 @@ class SyncStore(
         db.inTransaction { moveBlob(sha256, event) }
     }
 
-    /**
-     * The next batch of POST /v1/mutations: pending Mutations in the order they were made. Handing a Mutation out
-     * the first time starts its retention (D24), which no later sending or answer moves.
-     */
-    fun nextBatch(max: Int = MAX_BATCH): List<Outgoing> = db.inTransaction {
-        val rows = db.outbox().pending(max)
-        db.outbox().sending(rows.map { it.seq }, clock.millis())
-        rows.map { Outgoing(it.mutationId, it.body) }
-    }
+    /** The next batch of POST /v1/mutations: pending Mutations in the order they were made. */
+    fun nextBatch(max: Int = MAX_BATCH): List<Outgoing> =
+        db.outbox().pending(max).map { Outgoing(it.mutationId, it.body) }
 
-    /** The Mutation the next batch starts with, without handing it out. */
+    /** The Mutation the next batch starts with. */
     fun firstPending(): String? = db.outbox().pending(1).firstOrNull()?.mutationId
 
     fun onResults(results: List<MutationResult>) = db.inTransaction { results.forEach(::answer) }
@@ -179,7 +180,8 @@ class SyncStore(
                     }
                 }
             }
-            else -> db.outbox().end(row.seq, to.column, encode(result))
+            OutboxEvent.RETRIES_SPENT -> db.outbox().end(row.seq, to.column, encode(result))
+            else -> db.outbox().answered(row.seq, to.column, encode(result), clock.millis())
         }
     }
 
