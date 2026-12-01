@@ -149,6 +149,29 @@ class FindSimulatorTest(unittest.TestCase):
         self.assertEqual(udid, f"UDID-{IPAD}")
         self.assertEqual(len(lines), 5)
 
+    def test_simctl_stderr_is_in_the_log(self):
+        failure = subprocess.CalledProcessError(
+            1, ["xcrun", "simctl"], stderr="CoreSimulatorService connection became invalid",
+        )
+        _, lines, _ = self.find([failure, listing({RUNTIME: [IPAD]})])
+        self.assertIn("CoreSimulatorService connection became invalid", lines[0])
+
+    def test_devices_listed_as_an_array_is_retried(self):
+        udid, lines, _ = self.find([json.dumps({"devices": []}), listing({RUNTIME: [IPAD]})])
+        self.assertEqual((udid, len(lines)), (f"UDID-{IPAD}", 2))
+
+    def test_device_without_udid_is_retried(self):
+        without_udid = json.dumps({"devices": {RUNTIME: [{"name": IPAD, "isAvailable": True}]}})
+        udid, lines, _ = self.find([without_udid, listing({RUNTIME: [IPAD]})])
+        self.assertEqual((udid, len(lines)), (f"UDID-{IPAD}", 2))
+
+    def test_device_without_name_then_give_up_names_runtime(self):
+        without_name = json.dumps({"devices": {RUNTIME: [{"udid": "U1"}, {"name": "iPad (A16)", "udid": "U2"}]}})
+        error, _, _ = self.find(itertools.repeat(without_name))
+        self.assertIsInstance(error, SimulatorNotFound)
+        self.assertIn(RUNTIME, str(error))
+        self.assertIn("iPad (A16)", str(error))
+
     def test_the_wait_is_bounded_by_elapsed_time_not_by_attempts(self):
         error, lines, clock = self.find(
             itertools.repeat(listing({RUNTIME: ["iPad (A16)"]})), timeout_s=60, interval_s=10, listing_seconds=25,
