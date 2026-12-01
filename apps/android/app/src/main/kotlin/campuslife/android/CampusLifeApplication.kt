@@ -14,6 +14,7 @@ import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.android.link.DeviceLink
@@ -22,6 +23,10 @@ import campuslife.android.link.KeystoreKey
 import campuslife.android.link.PairingInput
 import campuslife.android.link.PairingVault
 import campuslife.android.link.SentSecrets
+import campuslife.android.record.AndroidRecordingClock
+import campuslife.android.record.MediaSegmentRecorder
+import campuslife.android.record.Recordings
+import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubHttp
 import campuslife.android.sync.Pairing
@@ -33,6 +38,7 @@ import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.PairingModel
+import campuslife.android.ui.RecordModel
 import java.io.File
 import java.time.Clock
 import javax.crypto.SecretKey
@@ -90,6 +96,17 @@ class AppGraph(
         }
     }
 
+    /** The write seam of Captures. */
+    val captures: CaptureOutbox by lazy { CaptureOutbox(db, files, clock) }
+
+    val recordings: Recordings by lazy {
+        Recordings(File(context.filesDir, RECORDINGS), Campus(items), captures, { MediaSegmentRecorder(context) }, AndroidRecordingClock(context))
+    }
+
+    val record: RecordModel by lazy {
+        RecordModel(recordings, ServiceRecordCommands(context), Campus(items), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
     val alarmSettings: AlarmSettings by lazy { AlarmSettings(context.getSharedPreferences(ALARM_SETTINGS, Context.MODE_PRIVATE)) }
 
     val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
@@ -126,6 +143,7 @@ class AppGraph(
         const val SENT_SECRETS = "pairing-secrets"
         const val SETTINGS = "sync"
         const val ALARM_SETTINGS = "alarm-settings"
+        const val RECORDINGS = "recordings"
 
         /** The user's leave for Blobs over 50 MB to go over a metered network (D7); off by default. */
         const val LARGE_BLOBS_ON_METERED = "large_blobs_on_metered"

@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val LINK_TAB = 0
         const val CAMPUS_TAB = 1
+        const val RECORD_TAB = 2
         private const val TAB = "tab"
 
         /** The tab an intent opens: a pre-class notification opens terms and courses until PR7 brings recording. */

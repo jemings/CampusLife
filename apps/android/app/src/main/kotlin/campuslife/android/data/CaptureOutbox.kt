@@ -116,6 +116,15 @@ class CaptureOutbox(
         return true
     }
 
+    /** Drops an open Capture that holds no file, such as a recording that died as it began. */
+    fun discard(captureId: String): Unit = TODO()
+
+    /** Whether the Capture is there and still takes files. */
+    fun isOpen(captureId: String): Boolean = TODO()
+
+    /** How many files the Capture holds. */
+    fun fileCount(captureId: String): Int = TODO()
+
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
     private fun requireOpen(captureId: String) {

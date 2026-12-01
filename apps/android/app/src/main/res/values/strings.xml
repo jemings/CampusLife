@@ -34,6 +34,7 @@
     <string name="notice_try_later">%1$d분 뒤에 다시 하세요. 코드가 만료됐으면 Hub에서 새 코드를 받으세요.</string>
     <string name="tab_link">연결</string>
     <string name="tab_campus">학기·과목</string>
+    <string name="tab_record">녹음</string>
 
     <string name="campus_terms">학기</string>
     <string name="campus_courses">과목</string>
