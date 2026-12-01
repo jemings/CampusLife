@@ -5,9 +5,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from test_capture_commit import apply, blob_store, device, feed
+from test_capture_commit import apply, blob_store, device, feed, text_capture
 from test_conflict_records import lost_title, records
 from test_conflict_resolve import resolving
+from test_inbox import committed, relate, unclassified
 from test_search_index import index
 from test_user_data import ITEM, OTHER_ITEM, TAG, create_item, mutation, op, outcome, patch_item, relation, rows, task
 
@@ -100,6 +101,28 @@ async def test_an_item_in_the_trash_for_less_than_the_period_stays_and_can_still
     assert "deleted_at" not in rows(await feed(db), "item")[ITEM]["data"]
 
 
+class RestoredMidRound:
+    """The Hub database, with a restore of ITEM landing just after a round of expiry has looked for what is due."""
+
+    def __init__(self, db, device):
+        self.db, self.device = db, device
+
+    async def read(self, fn):
+        found = await self.db.read(fn)
+        await apply(self.db, self.device, op("restore", "item", ITEM))
+        return found
+
+    async def write(self, fn):
+        return await self.db.write(fn)
+
+
+async def test_an_item_restored_while_a_round_runs_stays(db, device):
+    await apply(db, device, task(), op("delete", "item", ITEM))
+
+    assert await trash.expire(RestoredMidRound(db, device), now=later(31), trash_after=THIRTY_DAYS) == []
+    assert not rows(await feed(db), "item")[ITEM]["deleted"]
+
+
 async def test_the_period_is_the_one_given(db, device):
     await apply(db, device, task(), op("delete", "item", ITEM))
 
@@ -130,6 +153,19 @@ async def test_letting_an_item_go_is_audited_by_reference_only(db, device):
         instant(now), AuditEvent.TRASH_EXPIRED, f"item:{ITEM}",
         {"relation_ids": sorted([linking["id"], tagging["id"]]), "conflict_record_ids": [late["mutation_id"]]},
     )
+
+
+async def test_a_capture_classified_only_by_the_item_returns_to_the_inbox_once_the_item_leaves_the_trash(db, device, blob_store, tmp_path):
+    """#9: in the trash the Item still classifies the Capture; once it goes, so does the Relation that did."""
+    await apply(db, device, task())
+    capture = await committed(db, device, await text_capture(blob_store, tmp_path))
+    await relate(db, f"capture:{capture['id']}", f"item:{ITEM}")
+    await apply(db, device, op("delete", "item", ITEM))
+    assert await unclassified(db) == []
+
+    await trash.expire(db, now=later(31), trash_after=THIRTY_DAYS)
+
+    assert await unclassified(db) == [capture["id"]]
 
 
 async def expired_with_a_resolved_record(db, device):
