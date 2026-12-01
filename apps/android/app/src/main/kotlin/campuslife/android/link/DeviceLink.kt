@@ -22,7 +22,8 @@ data class Linked(val hubUrl: HttpUrl, val hubId: String, val deviceId: String)
 
 /**
  * This device's link with its Hub: pairing, the token, and the sync passes that use them (D23). A pass and a change
- * of the link run one at a time, so no pass sends with a link other than the one it started with.
+ * of the link run one at a time, so no pass sends with a link other than the one it started with. [passed] runs after
+ * each pass, whatever its outcome, as the cache it pulled into may have changed.
  */
 class DeviceLink(
     private val vault: PairingVault,
@@ -32,6 +33,7 @@ class DeviceLink(
     private val client: (HubLink) -> HubClient,
     private val engine: (HubClient) -> SyncEngine,
     private val appVersion: String,
+    private val passed: () -> Unit = {},
 ) {
     /** How a pairing ended. */
     sealed interface Paired {
@@ -74,6 +76,9 @@ class DeviceLink(
             // WorkManager not set up: the link still shows, and the next pairing or reissue schedules the passes.
         }
     }
+
+    /** The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again. */
+    fun wrote() {}
 
     /**
      * Pairs with the Hub at [hubUrl] using [secret], once: a second use makes the Hub revoke the Device it paired, so

@@ -31,9 +31,10 @@ data class EntityRef(val entity: MutableEntity, val id: String)
 
 /**
  * The write seam for user data (decision 5): ids, mutation_ids and every set entry's from are made in here.
- * What it shows is the Hub's last state with this device's unfinished Mutations laid over it.
+ * What it shows is the Hub's last state with this device's unfinished Mutations laid over it. [wrote] runs after
+ * each write that queued a Mutation, once it is queued.
  */
-class UserData(private val db: CampusLifeDatabase) {
+class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit = {}) {
     /** An Item as shown; [pending] while a Mutation of it has not been answered. */
     data class ItemView(val id: String, val kind: ItemKind, val row: JsonObject, val pending: Boolean) {
         val title: String get() = row.getValue("title").jsonPrimitive.content
@@ -75,6 +76,15 @@ class UserData(private val db: CampusLifeDatabase) {
         requireShown(ref)
         db.enqueue(Delete(UUID.randomUUID().toString(), ref.entity, ref.id), TransferState.PENDING)
     }
+
+    /**
+     * The id of an Item shown that is [same] as the one [data] describes, or of one created from [data] when none
+     * is; two calls at once find one Item (D10's LectureSession find-or-create).
+     */
+    fun findOrCreate(data: ItemData, same: (ItemView) -> Boolean): String = TODO("find-or-create")
+
+    /** What [observeItems] shows now. */
+    fun items(): List<ItemView> = emptyList()
 
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map { layers ->

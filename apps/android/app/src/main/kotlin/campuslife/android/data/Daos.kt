@@ -109,6 +109,17 @@ interface OutboxDao {
         """,
     )
     fun observeItemLayers(): Flow<List<ItemLayer>>
+
+    @Query(
+        """
+        SELECT id, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache WHERE entity = 'item'
+        UNION ALL
+        SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
+            WHERE entity = 'item' AND state IN ('held', 'pending', 'acked', 'pulling')
+        ORDER BY seq, id
+        """,
+    )
+    fun itemLayers(): List<ItemLayer>
 }
 
 /** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */

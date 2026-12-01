@@ -17,11 +17,15 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/** The write seam for Captures (decision 5): ids, Blob files and the capture.commit are made in here. */
+/**
+ * The write seam for Captures (decision 5): ids, Blob files and the capture.commit are made in here. [wrote] runs
+ * after each file added and each seal, once what a pass sends for it is stored.
+ */
 class CaptureOutbox(
     private val db: CampusLifeDatabase,
     private val files: BlobFiles,
     private val clock: Clock,
+    private val wrote: () -> Unit = {},
 ) {
     /** One file of a Capture; [filename] is the name as received. */
     data class NewFile(
