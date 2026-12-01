@@ -90,7 +90,7 @@ def create(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
     return CREATES[ref.entity](tx, ref, mutation["data"])
 
 
-def _value(row: dict, key: str) -> object:
+def value_of(row: dict, key: str) -> object:
     if key.startswith(FIELDS_PREFIX):
         return row["fields"].get(key.removeprefix(FIELDS_PREFIX))
     return row.get(key)
@@ -138,7 +138,7 @@ BOUND_KEYS = (frozenset({"all_day", "starts_at", "due_at"}),)
 """Keys an Item can hold only together (item.json dates_follow_all_day), so a patch writes or holds back each group whole."""
 
 
-def _units(keys: Iterable[str]) -> list[tuple[str, ...]]:
+def units(keys: Iterable[str]) -> list[tuple[str, ...]]:
     """`keys` as they are written or held back: each BOUND_KEYS group among them, then every other key alone."""
     keys = tuple(keys)
     grouped = [tuple(key for key in keys if key in group) for group in BOUND_KEYS]
@@ -183,11 +183,11 @@ def _compare_and_set(tx: Tx, ref: EntityRef, row: dict, mutation_id: str, change
     a key that breaks the row on its own shows as a conflict; resent with current froms, it shows as schema.
     Every conflicted key is kept in the ConflictRecord of mutation_id (D24).
     """
-    lost = {key for key, change in changes.items() if _value(row, key) != change["to"] and not _holds_from(_value(row, key), change)}
+    lost = {key for key, change in changes.items() if value_of(row, key) != change["to"] and not _holds_from(value_of(row, key), change)}
     if lost:
         standing = {
             key
-            for unit in _units(changes)
+            for unit in units(changes)
             if lost.isdisjoint(unit) and could_be_created(ref.entity, _with_changes(row, changes, unit), mutation_id)
             for key in unit
         }
