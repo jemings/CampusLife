@@ -60,6 +60,7 @@ from .lock import AlreadyRunning
 from .migrations import DatabaseTooNew
 from .redaction import Redactor, file_handler
 from .tailscale_check import TailscaleUnavailable
+from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
 
 ROOT_ENV = "CAMPUSLIFE_ROOT"
 EXPECTED_FAILURES = (
@@ -95,6 +96,10 @@ def _port(text: str) -> int:
 
 def _dormant_days(text: str) -> int:
     return _whole_number(text, 1, MAX_DORMANT_AFTER.days, f"a whole number from 1 to {MAX_DORMANT_AFTER.days}")
+
+
+def _trash_days(text: str) -> int:
+    return _whole_number(text, 1, MAX_TRASH_AFTER.days, f"a whole number from 1 to {MAX_TRASH_AFTER.days}")
 
 
 def _hub_url(text: str) -> str:
@@ -196,6 +201,11 @@ def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argpar
     parser.add_argument(
         "--dormant-after-days", type=_dormant_days, default=DEFAULT_DORMANT_AFTER.days if defaults else None,
         help=f"a device unseen for longer than this many days is dormant until approved (default {DEFAULT_DORMANT_AFTER.days})",
+    )
+    parser.add_argument(
+        "--trash-days", type=_trash_days, default=DEFAULT_TRASH_AFTER.days if defaults else None,
+        help="an Item deleted this many days ago leaves the trash for good, unless a conflict on it waits to be resolved"
+        f" (default {DEFAULT_TRASH_AFTER.days})",
     )
     parser.add_argument(
         "--libreoffice", metavar="PATH", type=_program,
@@ -473,7 +483,7 @@ def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
         ("--admin-port", arguments.admin_port), ("--sync-port", arguments.sync_port),
         ("--backup-keep", arguments.backup_keep), ("--backup-warn-days", arguments.backup_warn_days),
         ("--public-url", arguments.public_url), ("--dormant-after-days", arguments.dormant_after_days),
-        ("--libreoffice", arguments.libreoffice),
+        ("--trash-days", arguments.trash_days), ("--libreoffice", arguments.libreoffice),
     ) if value is not None]
     switches = ["--no-web-snapshots"] if arguments.no_web_snapshots else []
     serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))], *switches]
@@ -503,7 +513,10 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
         case "serve":
             settings = BackupSettings(keep=arguments.backup_keep, warn_after=timedelta(days=arguments.backup_warn_days))
             device_settings = DeviceSettings(public_url=arguments.public_url, dormant_after=timedelta(days=arguments.dormant_after_days))
-            config = HostConfig(admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings)
+            config = HostConfig(
+                admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings,
+                trash_after=timedelta(days=arguments.trash_days),
+            )
             office = asyncio.run(office_tool.probe_installed(arguments.libreoffice))
             registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office)
             host.run(host.run_hub(root, config, registry=registry, sync_app=sync_devices.sync_app))
