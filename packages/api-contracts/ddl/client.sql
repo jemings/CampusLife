@@ -47,10 +47,12 @@ CREATE TABLE entity_cache (
 -- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row).
 -- acked, pulling and settled are kept as sent and go again after a 409 epoch_changed; the rejected
 -- list does not, as sending it again is the user's call (MULTI-DEVICE §3.2, §3.3).
--- result is the mutation/result that ended the sending. first_sent_at_ms is when the Mutation was
--- first handed out to send: the retention of one kept as sent counts from it (D24 decision 5),
--- whatever answer comes and however often it goes again. retries counts the retry answers a
--- capture.commit got in a row, its Blobs uploaded after each.
+-- result is the mutation/result that ended the sending. first_answered_at_ms is when the first
+-- answer that ended a sending came (applied, conflict, rejected or duplicate; not retry): the
+-- retention of a Mutation kept as sent counts from it (D24 decision 5, MULTI-DEVICE §3.3), and no
+-- later sending or answer moves it. Pairing with another Hub clears it. retries counts the retry
+-- answers a capture.commit got in a row, its Blobs uploaded after each; sending the row again, or
+-- to another Hub, starts it at 0.
 CREATE TABLE mutation_outbox (
     seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     mutation_id TEXT NOT NULL,
@@ -60,7 +62,7 @@ CREATE TABLE mutation_outbox (
     body TEXT NOT NULL,
     state TEXT NOT NULL,
     result TEXT,
-    first_sent_at_ms INTEGER,
+    first_answered_at_ms INTEGER,
     retries INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX index_mutation_outbox_mutation_id ON mutation_outbox (mutation_id);
