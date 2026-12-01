@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector").
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`와 `fixtures/time_rule/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector").
 
 ## 하네스 입출력
 
@@ -76,6 +76,20 @@ uv run campuslife-contracts compare fixtures/valid <out>
 - 빈 문자열 `""`도 텍스트이므로 sha256("") = `e3b0c442…b855`로 해시합니다. `null`은 "열이 없음"만 뜻하고 해시하지 않습니다. 열이 없던 상태의 patch는 `from_hash: null`을 그대로 보냅니다.
 - Python 참조 함수: `campuslife_contracts.text_hash(text)`. 문자열이 아니면 `TypeError`입니다.
 - 하네스는 모든 vector에 대해 그 언어의 함수를 호출하고, 결과가 `hash`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+## local_time_rule 전개 vector (#10)
+
+시간표 슬롯(`course.fields.schedule_slots[]`의 `local_time_rule`)은 클라이언트가 표시할 때 회차로 전개합니다(D11). 언어마다 회차가 다르면 같은 시간표가 기기마다 다르게 보이므로 vector를 둡니다.
+
+- `fixtures/time_rule/expand/*.json`: `{"rule": <local_time_rule>, "occurrences": [{"start": <instant>, "end": <instant>}, ...]}`. `rule`은 계약에 맞는 값이고 `occurrences`는 날짜 순서입니다.
+- 의미:
+  - 회차의 날은 `from_date`부터 `until_date`까지(양 끝 포함) 가운데, 규칙의 `tz`에서 센 ISO 요일이 `weekdays`에 있는 날입니다.
+  - 그날 `tz`의 벽시계 `start`·`end`를 UTC로 바꿉니다. 시계가 건너뛴 시각(gap)은 바뀌기 전 offset으로 읽어 gap 길이만큼 뒤로 밀리고(America/New_York 2026-03-08의 02:30은 03:30 EDT), 두 번 있는 시각(fold)은 첫 번째입니다(2026-11-01의 01:30은 EDT). Java `ZonedDateTime.of`와 Python `zoneinfo`의 fold 0이 이렇게 읽습니다.
+  - 시작만 gap에 걸려 끝보다 늦어지면 끝은 그 시작입니다(vector `end_before_the_moved_start`).
+  - 시작이나 끝이 `instant`의 연도 0001–9999를 벗어나면 그 회차를 뺍니다(`beyond_instant_years`, `beyond_instant_years_at_the_end`).
+- 시간대 자료는 IANA tz database입니다. vector는 규칙이 오래 바뀌지 않은 시각(2026년 America/New_York, 1987년 Asia/Seoul의 서머타임)만 씁니다.
+- Python 참조 함수: `campuslife_contracts.expand_time_rule(rule) -> [{"start", "end"}]`. 계약에 맞는 규칙만 받습니다.
+- 하네스는 모든 vector에 대해 그 언어의 함수를 호출하고, 결과가 `occurrences`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Kotlin은 #3, Swift는 #16이 이 vector로 검증합니다.
 
 ## Artifact 본문
 
@@ -165,6 +179,6 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 1. 하네스를 실행해 `<out>`을 만듭니다(forward 디코드 실패면 여기서 실패).
 2. 위 비교기 명령을 실행하고 종료 코드로 판정합니다.
-3. cloud_policy vector와 from_hash vector를 돌립니다(하네스의 일부여도 됩니다).
+3. cloud_policy vector, from_hash vector, local_time_rule 전개 vector를 돌립니다(하네스의 일부여도 됩니다).
 
 fixture를 추가·수정하는 PR은 이 계약 패키지의 pytest가 먼저 통과해야 하므로, 앱 하네스는 언제나 검증된 fixture만 읽습니다.
