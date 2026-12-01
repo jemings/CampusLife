@@ -54,6 +54,9 @@ BLANKS = re.compile(r"[ \t\n\r\f]+")
 """HTML's white space. A text node's becomes spaces as it is read, so that a line feed or tab in it is not taken for
 the br or the cell that _Page writes as one; a cell's runs of spaces, the ones between inline elements among them,
 fold into one when its paragraph ends."""
+OVERLONG_REFERENCE = re.compile(r"&#(?:[0-9]{21,}|[xX][0-9A-Fa-f]{21,});?")
+"""A numeric character reference of more than 20 digits, past any code point: html.unescape's int() refuses more
+than 4,300 digits. It is read as html.unescape reads one out of range, as U+FFFD."""
 
 
 class _Stopped(Exception):
@@ -126,7 +129,7 @@ def extract_bytes(data: bytes, params: Mapping[str, object], limits: Limits) -> 
         result.partial = True
     page = _Page(outline)
     try:
-        page.feed(text)
+        page.feed(OVERLONG_REFERENCE.sub("\N{REPLACEMENT CHARACTER}", text))
         page.close()
         page.end_unit()
     except _Stopped:
