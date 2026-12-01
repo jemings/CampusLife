@@ -425,3 +425,19 @@ async def test_the_list_says_when_it_shows_only_the_records_changed_last(tmp_pat
 
     assert [record_id for record_id in made if f"/conflicts/{record_id}" in text] == made[-2:]
     assert ("The 2 changed last are shown" in text) is more
+
+
+async def test_an_item_restored_since_the_page_was_drawn_is_not_restored_again(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        await applied(admin, {"mutation_id": new_id(), "op": "delete", "entity": "item", "id": item_id})
+        record_id = await patched(admin, item_id, {"body": {"from_hash": text_hash("트리"), "to": "균형 트리"}})
+        action = f"/conflicts/{record_id}/resolve"
+        form = {**drawn((await client.get(f"/conflicts/{record_id}")).text, action), "choice.body": "submitted"}
+        await applied(admin, {"mutation_id": new_id(), "op": "restore", "entity": "item", "id": item_id})
+        answer = await client.post(action, data=form, headers=ORIGIN)
+
+        assert answer.status_code == 303
+        assert (await row(admin, Entity.ITEM, item_id))["body"] == "균형 트리"
+        assert await admin.core.db.read(lambda snap: mutations.first_result(snap, form["restore_mutation_id"])) is None
