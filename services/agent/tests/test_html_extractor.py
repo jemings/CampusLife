@@ -1,6 +1,9 @@
 """The html extractor (#63 decision 15): a page's text in reading order, its h1-h6 the doc_path of the blocks under
 them, from synthetic pages the tests write."""
 
+import io
+import zipfile
+
 import pytest
 from extract_harness import hub_with, valid_body
 from test_capture_commit import blob_store, device
@@ -236,6 +239,55 @@ def test_a_character_cut_where_the_reading_stops_is_left_out_not_replaced(tmp_pa
 
     assert text_of(result) == ["a가나"]
     assert result.warnings == ["limit_reached"]
+
+
+OVERLONG = [("&#" + "1" * 5000 + ";", "decimal"), ("&#x" + "F" * 5000 + ";", "hex"), ("&#" + "1" * 5000, "decimal without a semicolon")]
+
+
+@pytest.mark.parametrize(("reference", "kind"), OVERLONG, ids=[kind for _, kind in OVERLONG])
+async def test_a_numeric_reference_of_thousands_of_digits_is_read_in_the_real_child_as_a_replacement_character(db, device, blob_store, tmp_path, reference, kind):
+    hub = hub_with(db, blob_store, device, tmp_path)
+    await hub.capture(("page.html", f"<p>a{reference}b &#44032;&#xAC00;&amp;</p>".encode()))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.html")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    [extraction] = await hub.artifacts("extraction")
+    body, _ = await hub.body(extraction)
+    assert [block["text"] for block in body["blocks"]] == ["a\N{REPLACEMENT CHARACTER}b \N{HANGUL SYLLABLE GA}\N{HANGUL SYLLABLE GA}&"]
+
+
+async def test_a_zip_whose_html_member_holds_such_a_reference_is_still_read_in_the_real_child(db, device, blob_store, tmp_path):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as written:
+        written.writestr("a.html", "<p>x&#" + "1" * 5000 + ";y</p>")
+        written.writestr("b.html", "<p>x&#x" + "F" * 5000 + ";y</p>")
+        written.writestr("c.txt", "plain")
+    hub = hub_with(db, blob_store, device, tmp_path)
+    await hub.capture(("course.zip", out.getvalue()))
+
+    await hub.settle()
+
+    [read] = await hub.jobs("extract.archive")
+    assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
+    [extraction] = await hub.artifacts("extraction")
+    body, _ = await hub.body(extraction)
+    assert [block["text"] for block in body["blocks"] if block["block_type"] == "paragraph"] == ["x\N{REPLACEMENT CHARACTER}y", "x\N{REPLACEMENT CHARACTER}y", "plain"]
+
+
+@pytest.mark.parametrize(
+    ("page", "shown"),
+    [
+        ("&#44032;&#xAC00;&#XAC00;&amp;&lt;", "\N{HANGUL SYLLABLE GA}" * 3 + "&<"),
+        ("&#0;&#xD800;&#x110000;&#" + "9" * 20 + ";", "\N{REPLACEMENT CHARACTER}" * 4),
+        ("&#" + "0" * 5000 + "65;", "\N{REPLACEMENT CHARACTER}"),
+        ("&#" + "1" * 5000 + ";&#44032;", "\N{REPLACEMENT CHARACTER}\N{HANGUL SYLLABLE GA}"),
+    ],
+    ids=["ordinary", "out of range", "padded with zeros", "overlong then ordinary"],
+)
+def test_character_references_read_as_html_unescape_reads_them_and_an_overlong_numeric_one_as_a_replacement_character(tmp_path, page, shown):
+    assert text_of(extracted(tmp_path, f"<p>{page}</p>".encode())) == [shown]
 
 
 async def test_an_html_file_a_client_sends_is_read_by_the_same_extractor(db, device, blob_store, tmp_path):
