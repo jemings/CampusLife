@@ -53,17 +53,17 @@ SHOWN = ("all", "suggestions", "captures")
 DECISIONS = ("accept", "dismiss")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 COLOR = re.compile(r"#[0-9a-f]{6}")
-ITEM_COLUMNS = ("title", "body", "starts_at", "due_at", "all_day")
+ITEM_COLUMNS = ("title", "body", "starts_at", "ends_at", "due_at", "all_day")
 """The columns an edit may give an Item it creates, besides its fields; kind is not one (#9 decision 4)."""
 TEXT_COLUMNS = frozenset({"title", "body"})
-INSTANT_COLUMNS = frozenset({"starts_at", "due_at"})
+INSTANT_COLUMNS = frozenset({"starts_at", "ends_at", "due_at"})
 """An instant unless all_day makes them a local_date (E13)."""
 REVIEW_JSON_DEPTH = 64
 """How deep the objects and lists of an edit may nest before it is sent as text."""
 HOW_EDITS_READ = (
     "A field left empty keeps what was proposed. A field the contract types as text is written as typed; any other is "
     "read as JSON (a number, true, false, null, an object or a list) when it reads as one. Times are Asia/Seoul; with "
-    "all_day, starts_at and due_at are dates, typed as JSON."
+    "all_day, starts_at, ends_at and due_at are dates, typed as JSON."
 )
 
 
@@ -481,8 +481,8 @@ class EditSurface:
     proposed: dict[str, object]
     is_text: Callable[[str], bool]
     all_day: bool
-    """Whether starts_at and due_at are local_dates (E13): as a create_item proposes, and for a patch_item as it sets
-    all_day or else as the Item has it."""
+    """Whether starts_at, ends_at and due_at are local_dates (E13): as a create_item proposes, and for a patch_item as it
+    sets all_day or else as the Item has it."""
 
     def timed(self, key: str) -> bool:
         """Whether a key's field is a datetime-local one: an instant column that all_day does not make a local_date,
@@ -649,7 +649,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
             f"it rests on stay out of the Inbox until it is restored, it leaves the trash for good {trash_after.days} days after it "
             "was deleted at the earliest, or they are purged.</p>"
         )
-    columns = [(key, item[key]) for key in ("starts_at", "due_at", "all_day") if key in item] + sorted(item["fields"].items())
+    columns = [(key, item[key]) for key in ("starts_at", "ends_at", "due_at", "all_day") if key in item] + sorted(item["fields"].items())
     parts.append("<dl>" + "".join(f"<dt>{escape(key)}</dt><dd>{escape(displayed(key, value))}</dd>" for key, value in columns) + "</dl>")
     if "body" in item:
         parts.append(f"<pre>{escape(item['body'])}</pre>")
