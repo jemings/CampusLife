@@ -5,7 +5,7 @@ Every text here is synthetic.
 
 from campuslife_hub.search.analyzer import HANGUL_BIGRAM
 from campuslife_hub.search.index import Query
-from campuslife_hub.search.snippet import CUT, SNIPPET_CHARS, Piece, snippet
+from campuslife_hub.search.snippet import CUT, FIND_CHARS, SNIPPET_CHARS, Piece, snippet
 
 
 def shown(text, query):
@@ -50,3 +50,14 @@ def test_where_two_terms_start_at_one_place_the_longer_is_marked():
 
 def test_a_term_typed_in_capitals_marks_the_original_as_written():
     assert as_text(shown("Binary Tree 정리", "TREE")) == "Binary [Tree] 정리"
+
+
+def test_a_term_is_marked_wherever_it_starts_against_the_pieces_the_first_is_looked_for_in():
+    for at in (FIND_CHARS - 3, FIND_CHARS - 1, FIND_CHARS, 3 * FIND_CHARS + 1):
+        pieces = shown("가" * at + "표식이다" + "나" * 300, "표식이")
+
+        assert Piece("표식이", marked=True) in pieces, at
+
+
+def test_characters_that_fold_into_two_far_before_the_term_do_not_shift_where_it_is_marked():
+    assert as_text(shown("İ" * 5000 + " 표식", "표식")) == f"{CUT}{'İ' * 39} [표식]"
