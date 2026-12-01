@@ -22,6 +22,7 @@ member shown by no name, or by another member's, is refused, so a Locator never 
 
 from __future__ import annotations
 
+import errno
 import io
 import re
 import stat
@@ -52,10 +53,11 @@ INFLATED = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 """The methods a member is read with. zipfile inflates bzip2 in one call with no bound on its output, past
 zip_max_ratio, and the lecture files an archive holds are stored or deflated."""
 SPILL_CHUNK = 1 << 20
-UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, OSError, RuntimeError, zlib.error)
+UNREADABLE = (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error)
 """What zipfile raises for bytes it cannot read: a CRC, a stream that does not inflate (zlib.error), a version or flag
-it does not know (NotImplementedError, a RuntimeError), or a seek before the file's start or a read past its end
-(OSError, EOFError)."""
+it does not know (NotImplementedError, a RuntimeError), or a read past the end (EOFError). An OSError is the host's
+(no permission, no descriptor, a disk read error), which says nothing of the bytes and is raised for the runner to
+try the job again (D26), but for EINVAL: a member offset that lands before the file's start (_bad_offset)."""
 
 
 @dataclass(frozen=True)
@@ -184,7 +186,9 @@ class SafeZip:
             raise Refused(Status.CORRUPT, f"member {name!r} is compressed with method {info.compress_type}, which the Hub does not inflate")
         try:
             return self._archive.open(info)
-        except UNREADABLE as error:
+        except (*UNREADABLE, OSError) as error:
+            if isinstance(error, OSError) and not _bad_offset(error):
+                raise
             raise _unreadable(name, error) from None
 
     @staticmethod
@@ -193,6 +197,10 @@ class SafeZip:
             return member.read(size)
         except UNREADABLE as error:
             raise _unreadable(name, error) from None
+
+
+def _bad_offset(error: OSError) -> bool:
+    return error.errno == errno.EINVAL
 
 
 def _unreadable(name: str, error: Exception) -> Refused:
@@ -209,6 +217,10 @@ def open_zip(source: Path | BinaryIO, limits: Limits, *, depth: int = 1, names_o
     is read. A large archive is then left to the extractor that reads its members."""
     if depth > limits.zip_max_depth:
         raise _unsafe(f"an archive nested {depth} deep, more than {limits.zip_max_depth}")
+    if isinstance(source, Path):
+        with open(source, "rb") as handle, open_zip(handle, limits, depth=depth, names_only=names_only) as archive:
+            yield archive
+        return
     try:
         archive = zipfile.ZipFile(source)
     except UNREADABLE as error:
