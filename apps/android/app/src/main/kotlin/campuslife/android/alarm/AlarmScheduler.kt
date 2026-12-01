@@ -22,9 +22,11 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Sets the plan's alarms with AlarmManager (decision 9): exact ones when SCHEDULE_EXACT_ALARM is granted, otherwise
- * ones within [APPROXIMATE_WINDOW] after their moment, and a wake [REPLAN_EVERY] to plan again while nothing else does.
- * The alarms set are kept with their moments, so a plan in a later process takes off the ones an earlier process set,
- * except those whose moment has passed: such an alarm may not have gone off yet, and it goes off once.
+ * two for each moment, one within [APPROXIMATE_WINDOW] after it and one that also goes off in Doze, and a wake
+ * [REPLAN_EVERY] to plan again while nothing else does. The two of a moment post one notification, and the first to go
+ * off takes the other off. The alarms set are kept with their moments, so a plan in a later process takes off the ones
+ * an earlier process set, except those whose moment has passed: such an alarm may not have gone off yet, and it goes
+ * off once.
  */
 class AlarmScheduler(
     private val context: Context,
@@ -44,7 +46,10 @@ class AlarmScheduler(
         for (entry in kept.getStringSet(KEYS, emptySet()).orEmpty()) {
             val at = entry.substringBefore(AT_KEY, "").toLongOrNull()
             val key = entry.substringAfter(AT_KEY)
-            if (key !in keys && (at == null || at > now.toEpochMilli())) alarms.cancel(operation(Intent(ACTION_FIRE), key))
+            if (key !in keys && (at == null || at > now.toEpochMilli())) {
+                alarms.cancel(operation(Intent(ACTION_FIRE), key))
+                alarms.cancel(operation(Intent(ACTION_FIRE), key, DOZE))
+            }
         }
         for (alarm in plan) set(alarm)
         kept.edit().putStringSet(KEYS, plan.map { "${it.at.toEpochMilli()}$AT_KEY${it.key}" }.toSet()).apply()
@@ -53,7 +58,10 @@ class AlarmScheduler(
 
     /** An alarm of the plan went off: its notification, then the next plan. */
     fun fired(intent: Intent) {
-        if (intent.action == ACTION_FIRE) notify(intent)
+        if (intent.action == ACTION_FIRE) {
+            notify(intent)
+            intent.data?.let { alarms.cancel(operation(Intent(ACTION_FIRE), it.schemeSpecificPart, if (it.fragment == null) DOZE else null)) }
+        }
         replan()
     }
 
@@ -65,24 +73,32 @@ class AlarmScheduler(
             .putExtra(EXTRA_DETAIL, alarm.detail)
         alarm.startsAt?.let { fire.putExtra(EXTRA_STARTS_AT, it.toEpochMilli()) }
         val operation = operation(fire, alarm.key)
+        val inDoze = operation(Intent(fire), alarm.key, DOZE)
         val at = alarm.at.toEpochMilli()
         if (alarms.canScheduleExactAlarms()) {
             try {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
+                alarms.cancel(inDoze)
                 return
             } catch (_: SecurityException) {
                 // The permission went between the check and the call: the alarm is set approximate below.
             }
         }
+        // setWindow keeps the moment within the window but waits out Doze; an inexact alarm goes off in Doze but may
+        // come up to an hour late on Android 12 and later. Each covers what the other misses.
         alarms.setWindow(AlarmManager.RTC_WAKEUP, at, APPROXIMATE_WINDOW.toMillis(), operation)
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, inDoze)
     }
 
-    /** One PendingIntent per [key]: its data names the alarm, so setting the key again replaces the alarm. */
-    private fun operation(intent: Intent, key: String): PendingIntent =
+    /**
+     * One PendingIntent per [key] and [fragment]: its data names the alarm, so setting the key again replaces the alarm;
+     * the one that goes off in Doze has the fragment [DOZE].
+     */
+    private fun operation(intent: Intent, key: String, fragment: String? = null): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             0,
-            intent.setClass(context, AlarmReceiver::class.java).setData(Uri.fromParts(SCHEME, key, null)),
+            intent.setClass(context, AlarmReceiver::class.java).setData(Uri.fromParts(SCHEME, key, fragment)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
@@ -116,6 +132,7 @@ class AlarmScheduler(
                 ),
             )
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setCategory(if (isClass) Notification.CATEGORY_EVENT else Notification.CATEGORY_REMINDER)
             .build()
         manager.notify(key, 0, notification)
@@ -140,16 +157,14 @@ class AlarmScheduler(
         const val CHANNEL_REMINDER = "reminder"
         val REPLAN_EVERY: Duration = Duration.ofDays(1)
 
-        /**
-         * The window of an approximate alarm. setWindow needs no permission, while an inexact alarm may come up to an
-         * hour late on Android 12 and later, too late for a class.
-         */
+        /** The window of an approximate alarm: within it, a class alarm 10 minutes or more ahead goes off before the class. */
         val APPROXIMATE_WINDOW: Duration = Duration.ofMinutes(10)
 
         private const val SET = "alarms"
         private const val KEYS = "set"
         private const val AT_KEY = "|"
         private const val WAKE = "replan"
+        private const val DOZE = "doze"
         private const val SCHEME = "campuslife-alarm"
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_ITEM_ID = "item_id"
