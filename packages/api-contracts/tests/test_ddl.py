@@ -41,9 +41,15 @@ def test_ddl_creates_the_client_sync_tables(db):
     }
 
 
-def test_meta_holds_the_base_epoch_and_the_cursor_and_the_outbox_holds_the_ack_time(db):
+def test_meta_holds_the_base_epoch_and_the_cursor_and_the_outbox_holds_the_first_send_time(db):
     assert {"hub_id", "epoch", "cursor"} <= set(columns(db, "meta"))
-    assert "acked_at_ms" in columns(db, "mutation_outbox")
+    assert "first_sent_at_ms" in columns(db, "mutation_outbox")
+    assert "acked_at_ms" not in columns(db, "mutation_outbox")
+
+
+def test_the_outbox_counts_the_retry_answers_of_a_commit(db):
+    retries = [row for row in db.execute("PRAGMA table_info(mutation_outbox)") if row[1] == "retries"]
+    assert [(name, kind, notnull) for _, name, kind, notnull, _, _ in retries] == [("retries", "INTEGER", 1)]
 
 
 def test_meta_keeps_why_a_sync_stopped_until_the_user_acts(db):
@@ -73,8 +79,8 @@ def test_ddl_uses_only_what_room_can_declare(db):
 
 def test_outbox_order_is_never_reused(db):
     insert = (
-        "INSERT INTO mutation_outbox (mutation_id, op, entity, entity_id, body, state)"
-        " VALUES (?, 'delete', 'item', 'i', '{}', 'pending')"
+        "INSERT INTO mutation_outbox (mutation_id, op, entity, entity_id, body, state, retries)"
+        " VALUES (?, 'delete', 'item', 'i', '{}', 'pending', 0)"
     )
     db.execute(insert, ("m1",))
     db.execute(insert, ("m2",))
@@ -86,8 +92,8 @@ def test_outbox_order_is_never_reused(db):
 
 def test_a_mutation_id_is_queued_once(db):
     insert = (
-        "INSERT INTO mutation_outbox (mutation_id, op, entity, entity_id, body, state)"
-        " VALUES ('m1', 'delete', 'item', 'i', '{}', 'pending')"
+        "INSERT INTO mutation_outbox (mutation_id, op, entity, entity_id, body, state, retries)"
+        " VALUES ('m1', 'delete', 'item', 'i', '{}', 'pending', 0)"
     )
     db.execute(insert)
     with pytest.raises(sqlite3.IntegrityError):
