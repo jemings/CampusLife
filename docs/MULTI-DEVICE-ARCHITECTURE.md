@@ -110,10 +110,11 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
   - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
-- 보관 기간은 그 Mutation의 보내기를 끝낸 답(`applied`·`conflict`·`rejected`·`duplicate`)을 처음 받은 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. `retry`·`not_attempted`와 Hub에 닿지 못한 시도는 시작점이 아닙니다. 시작점은 두 경계 안에 있어야 합니다(D24, #3 PR #114 리뷰).
+- 보관 기간은 Hub가 그 Mutation에 대해 정한 답(`applied`·`conflict`·`rejected`)을 받은 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. `duplicate`는 앞선 답이 없을 때만 시작점이 됩니다. `retry`·`not_attempted`와 Hub에 닿지 못한 시도는 시작점이 아닙니다. 시작점은 두 경계 안에 있어야 합니다(D24, #3 PR #114 리뷰).
   - 위 경계 — 시작점 ≤ 적용 + 30일: Hub는 Mutation 결과를 적용한 때부터 90일 기억합니다. 시작점 + 60일 ≤ 적용 + 90일이어야 장치가 보관 중인 Mutation은 Hub도 처음 결과를 기억합니다. 답이 적용보다 30일 넘게 늦는 것은 그 30일 동안 모든 응답을 잃은 경우뿐이고, 이것은 받아들입니다.
   - 아래 경계 — 시작점 ≥ 적용: 60일보다 젊은 백업으로 복원해도 잃지 않으려면 장치가 적용 뒤 60일 동안 갖고 있어야 합니다(60일보다 오래된 세대로 복원할 때만 `beyond_resend` 경고가 나옵니다). 답은 적용 뒤에 오므로 이 경계를 지킵니다. 보낼 때 찍으면 Hub가 잠든 동안 닿지 못한 시도도 시작점이 되어, Hub가 d일 늦게 적용한 Mutation을 적용 뒤 60−d일만 갖습니다.
-  - 시작점은 한 번만 찍습니다. 응답을 잃은 뒤 다시 보내 받은 `duplicate`가 첫 답이면 그때가 시작점이고, 409 뒤 다시 보내 받은 `duplicate`는 시작점을 바꾸지 않습니다. 다시 보낼 때마다 새로 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
+  - Hub가 새로 정한 답은 시작점을 그 시각으로 다시 둡니다. 복원된 Hub가 잃은 Mutation을 409 뒤 다시 받아 새로 적용하면 적용 시각이 그때이므로, 옛 시작점에서 세면 그 뒤의 젊은 백업으로 다시 복원했을 때 경고 없이 잃습니다.
+  - `duplicate`는 Hub가 예전 결정을 기억한다는 뜻이라 시작점을 옮기지 않습니다. 응답을 잃은 뒤 다시 보내 받은 `duplicate`가 첫 답이면 그때가 시작점입니다. `duplicate`를 받을 때마다 새로 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
   - 다른 Hub로 다시 pairing하면(사용자가 확인한 뒤, §3.2) 남은 Mutation의 시작점과 연속 `retry` 수를 지웁니다. 옛 Hub의 답은 새 Hub에 대해 뜻이 없습니다.
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
