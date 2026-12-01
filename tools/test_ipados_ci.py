@@ -1,0 +1,268 @@
+import itertools
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ipados_ci import (
+    RunCounts,
+    RunRejected,
+    SimulatorNotFound,
+    app_changed,
+    count_xcresult,
+    count_xunit,
+    find_simulator,
+    require_a_passing_run,
+)
+
+SCRIPT = Path(__file__).with_name("ipados_ci.py")
+
+IPAD = "iPad Pro 13-inch (M5)"
+RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+
+
+def xunit(*cases: str) -> str:
+    return f'<testsuites><testsuite name="TestResults" tests="{len(cases)}">{"".join(cases)}</testsuite></testsuites>'
+
+
+PASSED = '<testcase classname="Kit" name="passes()" time="0.001"/>'
+FAILED = '<testcase classname="Kit" name="fails()"><failure message="expected"/></testcase>'
+ERRORED = '<testcase classname="Kit" name="throws()"><error message="thrown"/></testcase>'
+SKIPPED = '<testcase classname="Kit" name="skips()"><skipped/></testcase>'
+
+
+def summary(passed=0, failed=0, skipped=0, result=None) -> dict:
+    return {
+        "result": result or ("Failed" if failed else "Passed"),
+        "totalTestCount": passed + failed + skipped,
+        "passedTests": passed,
+        "failedTests": failed,
+        "skippedTests": skipped,
+        "expectedFailures": 0,
+    }
+
+
+def listing(devices_by_runtime: dict[str, list[str]]) -> str:
+    return json.dumps({
+        "devices": {
+            runtime: [{"name": name, "udid": f"UDID-{name}", "isAvailable": True} for name in names]
+            for runtime, names in devices_by_runtime.items()
+        }
+    })
+
+
+class XunitCountTest(unittest.TestCase):
+    def test_counts_every_testcase_by_outcome(self):
+        counts = count_xunit([xunit(PASSED, FAILED, ERRORED, SKIPPED)])
+        self.assertEqual(counts, RunCounts(passed=1, failed=2, skipped=1))
+
+    def test_sums_the_xctest_and_swift_testing_files(self):
+        counts = count_xunit([xunit(), xunit(PASSED, PASSED)])
+        self.assertEqual(counts, RunCounts(passed=2, failed=0, skipped=0))
+
+
+class XcresultCountTest(unittest.TestCase):
+    def test_reads_the_summary_counts(self):
+        self.assertEqual(count_xcresult(summary(passed=3, failed=1, skipped=2)), RunCounts(3, 1, 2))
+
+    def test_a_failed_result_counts_as_a_failure_even_with_no_failed_test(self):
+        counts = count_xcresult(summary(passed=1, result="Failed"))
+        self.assertGreater(counts.failed, 0)
+
+
+class RequireAPassingRunTest(unittest.TestCase):
+    def test_one_passing_test_is_accepted(self):
+        require_a_passing_run(RunCounts(passed=1, failed=0, skipped=0))
+
+    def test_zero_tests_is_rejected(self):
+        with self.assertRaisesRegex(RunRejected, "no test passed"):
+            require_a_passing_run(RunCounts(passed=0, failed=0, skipped=0))
+
+    def test_only_skipped_tests_is_rejected(self):
+        with self.assertRaisesRegex(RunRejected, "no test passed"):
+            require_a_passing_run(RunCounts(passed=0, failed=0, skipped=3))
+
+    def test_a_failure_among_passes_is_rejected(self):
+        with self.assertRaisesRegex(RunRejected, "1 failed"):
+            require_a_passing_run(RunCounts(passed=5, failed=1, skipped=0))
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class FindSimulatorTest(unittest.TestCase):
+    def find(self, answers, timeout_s=60, interval_s=10, listing_seconds=0):
+        clock = FakeClock()
+        answers = iter(answers)
+        lines: list[str] = []
+
+        def list_devices(timeout_s: float) -> str:
+            clock.now += listing_seconds
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        try:
+            return find_simulator(
+                IPAD, RUNTIME, list_devices, timeout_s=timeout_s, interval_s=interval_s,
+                clock=clock.monotonic, sleep=clock.sleep, log=lines.append,
+            ), lines, clock
+        except SimulatorNotFound as error:
+            return error, lines, clock
+
+    def test_returns_the_udid_found_on_the_first_attempt(self):
+        udid, lines, clock = self.find([listing({RUNTIME: ["iPad (A16)", IPAD]})])
+        self.assertEqual(udid, f"UDID-{IPAD}")
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(clock.sleeps, [])
+
+    def test_retries_while_the_runtime_lists_no_devices(self):
+        udid, lines, _ = self.find([listing({}), listing({RUNTIME: []}), listing({RUNTIME: [IPAD]})])
+        self.assertEqual(udid, f"UDID-{IPAD}")
+        self.assertEqual(len(lines), 3)
+
+    def test_retries_when_simctl_fails_or_prints_broken_json(self):
+        answers = [
+            subprocess.CalledProcessError(1, ["xcrun", "simctl"]),
+            subprocess.TimeoutExpired(["xcrun", "simctl"], 5),
+            "{not json",
+            json.dumps({"no devices key": {}}),
+            listing({RUNTIME: [IPAD]}),
+        ]
+        udid, lines, _ = self.find(answers)
+        self.assertEqual(udid, f"UDID-{IPAD}")
+        self.assertEqual(len(lines), 5)
+
+    def test_the_wait_is_bounded_by_elapsed_time_not_by_attempts(self):
+        error, lines, clock = self.find(
+            itertools.repeat(listing({RUNTIME: ["iPad (A16)"]})), timeout_s=60, interval_s=10, listing_seconds=25,
+        )
+        self.assertIsInstance(error, SimulatorNotFound)
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(clock.sleeps, [10])
+
+    def test_gives_up_naming_the_devices_on_the_runtime(self):
+        error, _, _ = self.find(itertools.repeat(listing({RUNTIME: ["iPad (A16)", "iPhone 17"]})))
+        self.assertIsInstance(error, SimulatorNotFound)
+        self.assertIn("iPad (A16)", str(error))
+        self.assertIn("iPhone 17", str(error))
+
+    def test_gives_up_naming_the_runtimes_when_the_runtime_is_missing(self):
+        other = "com.apple.CoreSimulator.SimRuntime.iOS-26-4"
+        error, _, _ = self.find(itertools.repeat(listing({other: [IPAD]})))
+        self.assertIsInstance(error, SimulatorNotFound)
+        self.assertIn(other, str(error))
+
+    def test_gives_up_with_the_last_error_when_simctl_never_answers(self):
+        error, _, _ = self.find(itertools.repeat(subprocess.CalledProcessError(1, ["xcrun", "simctl"])))
+        self.assertIsInstance(error, SimulatorNotFound)
+        self.assertIn("simctl", str(error))
+
+
+class AppChangedTest(unittest.TestCase):
+    def test_paths_the_app_job_depends_on(self):
+        for path in [
+            "apps/ipados/project.yml",
+            "packages/api-contracts/fixtures/valid/common/instant/utc_millis.json",
+            ".github/workflows/ipados.yml",
+            "tools/ipados_ci.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(app_changed([path]))
+
+    def test_paths_the_app_job_does_not_depend_on(self):
+        self.assertFalse(app_changed([
+            "services/agent/src/campuslife_hub/app.py",
+            "apps/android/app/build.gradle.kts",
+            "apps/ipados-notes.md",
+            "tools/repo_guard.py",
+            "docs/DECISIONS.md",
+        ]))
+
+    def test_no_change_runs_nothing(self):
+        self.assertFalse(app_changed([]))
+
+
+class CommandLineTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+
+    def fake_xcrun(self, body: str) -> None:
+        xcrun = self.bin / "xcrun"
+        xcrun.write_text(f"#!/bin/sh\n{body}\n")
+        xcrun.chmod(0o755)
+
+    def run_script(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True, env=env,
+        )
+
+    def test_xunit_accepts_a_passing_run(self):
+        report = self.dir / "xunit-swift-testing.xml"
+        report.write_text(xunit(PASSED))
+        result = self.run_script("xunit", str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 passed, 0 failed, 0 skipped", result.stdout)
+
+    def test_xunit_rejects_a_missing_file(self):
+        result = self.run_script("xunit", str(self.dir / "xunit*.xml"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("xunit*.xml", result.stderr)
+
+    def test_xunit_rejects_zero_tests(self):
+        report = self.dir / "xunit.xml"
+        report.write_text(xunit())
+        self.assertEqual(self.run_script("xunit", str(report)).returncode, 1)
+
+    def test_xcresult_reads_the_summary_through_xcresulttool(self):
+        self.fake_xcrun(f"echo '{json.dumps(summary(passed=2))}'")
+        result = self.run_script("xcresult", str(self.dir / "CampusLife.xcresult"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 passed, 0 failed, 0 skipped", result.stdout)
+
+    def test_xcresult_rejects_a_bundle_xcresulttool_cannot_read(self):
+        self.fake_xcrun("echo 'no such bundle' >&2; exit 1")
+        result = self.run_script("xcresult", str(self.dir / "missing.xcresult"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no such bundle", result.stderr)
+
+    def test_simulator_prints_only_the_udid_on_stdout(self):
+        self.fake_xcrun(f"echo '{listing({RUNTIME: [IPAD]})}'")
+        result = self.run_script("simulator", "--name", IPAD, "--runtime", RUNTIME, "--timeout", "5")
+        self.assertEqual((result.returncode, result.stdout), (0, f"UDID-{IPAD}\n"), result.stderr)
+
+    def test_simulator_fails_when_the_device_never_appears(self):
+        self.fake_xcrun("exit 1")
+        result = self.run_script(
+            "simulator", "--name", IPAD, "--runtime", RUNTIME, "--timeout", "0", "--interval", "0",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(IPAD, result.stderr)
+
+    def test_app_changed_reads_paths_from_stdin(self):
+        changed = self.run_script("app-changed", stdin="docs/a.md\napps/ipados/project.yml\n")
+        unchanged = self.run_script("app-changed", stdin="services/agent/x.py\n")
+        self.assertEqual((changed.stdout, unchanged.stdout), ("true\n", "false\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
