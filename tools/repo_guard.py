@@ -15,7 +15,7 @@ from pathlib import PurePosixPath
 
 FIXTURE_SIZE_LIMIT = 5 * 1024 * 1024
 
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".p8", ".cer", ".mobileprovision")
 SECRET_DIRECTORIES = frozenset({"secrets", "credentials"})
 ENV_EXAMPLE = ".env.example"
 DATA_SUFFIXES = (

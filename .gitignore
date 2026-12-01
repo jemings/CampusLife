@@ -6,6 +6,9 @@
 *.key
 *.p12
 *.pfx
+*.p8
+*.cer
+*.mobileprovision
 secrets/
 credentials/
 
