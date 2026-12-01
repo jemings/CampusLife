@@ -6,7 +6,9 @@ gives the sources it lets through, and the query keeps to them.
 
 Two things can be members. An Item, through its own columns and Relations. A holder of a Blob: an Attachment, or the
 Capture a web_snapshot Artifact is about, as a link snapshot (#63) has no Attachment. A holder makes members of its
-own file name (an Attachment's) and of the blocks extracted from its Blob. A filter lets a member through when every
+own file name (an Attachment's) and of the blocks extracted from its Blob. A holder is `about` what its own Relations
+lead to, and a Capture also what those of its Attachments lead to: commit puts a Capture's links on its Attachments
+when it has any (A5), so a shared link with a screenshot carries them on the screenshot. A filter lets a member through when every
 rule it sets holds for that member, so a Blob two holders share belongs wherever one of its holders does (D2).
 
 `RULES` holds every rule, each for an Item and for a holder:
@@ -38,16 +40,15 @@ FILE_KIND = "file"
 """The kind a filter gives for files, beside the Item kinds: whatever holders make members."""
 
 
-
 def _holders_sql(of_one_blob: bool) -> str:
-    """Every holder whose Capture the database holds, as (ref, Blob, when it was taken): of the Blob bound to the one
-    parameter, or of every Blob."""
-    attachment_blob, snapshot_blob = ("attachments.blob_sha256 = ?1", "artifacts.content_blob = ?1") if of_one_blob else ("1", "1")
+    """Every holder whose Capture the database holds, as (ref, Blob, when it was taken, its Capture's id): of the Blob
+    bound to both parameters, or of every Blob."""
+    attachment_blob, snapshot_blob = ("attachments.blob_sha256 = ?", "artifacts.content_blob = ?") if of_one_blob else ("1", "1")
     return (
         "SELECT 'attachment:' || attachments.id, attachments.blob_sha256,"
-        " coalesce(json_extract(attachments.data, '$.captured_at'), json_extract(captures.data, '$.created_at'))"
+        " coalesce(json_extract(attachments.data, '$.captured_at'), json_extract(captures.data, '$.created_at')), captures.id"
         f" FROM attachments JOIN captures ON captures.id = attachments.capture_id WHERE {attachment_blob}"
-        " UNION ALL SELECT 'capture:' || captures.id, artifacts.content_blob, json_extract(captures.data, '$.created_at')"
+        " UNION ALL SELECT 'capture:' || captures.id, artifacts.content_blob, json_extract(captures.data, '$.created_at'), captures.id"
         " FROM artifacts JOIN captures ON 'capture:' || captures.id = json_extract(artifacts.data, '$.subject_ref')"
         f" WHERE artifacts.artifact_type = '{SNAPSHOT_ARTIFACT_TYPE}' AND {snapshot_blob}"
     )
@@ -56,15 +57,15 @@ def _holders_sql(of_one_blob: bool) -> str:
 _HOLDERS_OF_ONE, _HOLDERS_OF_ALL = _holders_sql(True), _holders_sql(False)
 
 
-def _holder_rows(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, str, str]]:
-    return runner.execute(_HOLDERS_OF_ONE, (sha256,)).fetchall()
+def _holder_rows(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, str, str, str]]:
+    return runner.execute(_HOLDERS_OF_ONE, (sha256, sha256)).fetchall()
 
 
 def holders(runner: Tx | Snapshot, sha256: str) -> set[EntityRef]:
     """What holds the Blob, through which the blocks extracted from it belong to a course or tag: every Attachment
     naming it, and the Capture a web_snapshot Artifact holding it is about; of either, only those whose Capture the
     database holds."""
-    return {ref for (name, _, _) in _holder_rows(runner, sha256) if (ref := EntityRef.parse(name)) is not None}
+    return {ref for (name, *_) in _holder_rows(runner, sha256) if (ref := EntityRef.parse(name)) is not None}
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,8 @@ class _Holder:
     sources: tuple[str, ...]
     """The sources it makes members: an Attachment's file name, and the Blob."""
     day: date | None
+    ends: frozenset[str]
+    """The refs whose `about` Relations say what it is about: its own, and a Capture's Attachments'."""
 
 
 @dataclass
@@ -146,15 +149,25 @@ def _item(data: dict) -> _Item:
     return _Item(f"item:{data['id']}", data["id"], data["kind"], own, frozenset(day for value in dated if (day := _day(value)) is not None))
 
 
-def _holder(name: str, sha256: str, taken: str | None) -> _Holder:
-    own = (name,) if name.startswith(f"{Entity.ATTACHMENT}:") else ()
-    return _Holder(name, (*own, f"blob:{sha256}"), _day(taken))
+def _holders(rows: Iterable[tuple[str, str, str | None, str]]) -> list[_Holder]:
+    rows = list(rows)
+    files_of: dict[str, set[str]] = {}
+    for name, _, _, capture_id in rows:
+        if name.startswith(f"{Entity.ATTACHMENT}:"):
+            files_of.setdefault(capture_id, set()).add(name)
+    made = []
+    for name, sha256, taken, capture_id in rows:
+        is_file = name.startswith(f"{Entity.ATTACHMENT}:")
+        own = (name,) if is_file else ()
+        ends = frozenset({name}) if is_file else frozenset({name, *files_of.get(capture_id, ())})
+        made.append(_Holder(name, (*own, f"blob:{sha256}"), _day(taken), ends))
+    return made
 
 
 def _graph(snap: Snapshot) -> _Graph:
     graph = _Graph(
         [_item(json.loads(data)) for (data,) in snap.execute("SELECT data FROM items")],
-        [_holder(*row) for row in snap.execute(_HOLDERS_OF_ALL)],
+        _holders(snap.execute(_HOLDERS_OF_ALL)),
     )
     ends = snap.execute("SELECT json_extract(data, '$.from'), json_extract(data, '$.type'), json_extract(data, '$.to') FROM relations")
     for source, kind, target in ends:
@@ -173,8 +186,9 @@ class _Rule:
     holder: Callable[[_Holder], bool]
 
 
-def _reaches(graph: _Graph, ref: str, targets: set[str]) -> bool:
-    return not graph.about.get(ref, set()).isdisjoint(targets)
+def _reaches(graph: _Graph, ends: Iterable[str], targets: set[str]) -> bool:
+    """Whether one of ends is about one of targets."""
+    return any(not graph.about.get(end, set()).isdisjoint(targets) for end in ends)
 
 
 def _within(graph: _Graph, own: set[str], courses: set[str], about: set[str]) -> _Rule:
@@ -183,8 +197,8 @@ def _within(graph: _Graph, own: set[str], courses: set[str], about: set[str]) ->
     sessions = {item.ref for item in graph.items if item.kind == "lecture_session" and item.fields.get("course_id") in courses}
     targets = about | {f"item:{course}" for course in courses} | sessions
     return _Rule(
-        lambda item: item.id in own or item.fields.get("course_id") in courses or _reaches(graph, item.ref, targets),
-        lambda holder: _reaches(graph, holder.ref, targets),
+        lambda item: item.id in own or item.fields.get("course_id") in courses or _reaches(graph, {item.ref}, targets),
+        lambda holder: _reaches(graph, holder.ends, targets),
     )
 
 
@@ -199,7 +213,7 @@ def _term(graph: _Graph, term: str) -> _Rule:
 
 def _tag(graph: _Graph, tag: str) -> _Rule:
     tagged = graph.tagged.get(f"tag:{tag}", set())
-    return _Rule(lambda item: item.ref in tagged, lambda holder: _reaches(graph, holder.ref, tagged))
+    return _Rule(lambda item: item.ref in tagged, lambda holder: _reaches(graph, holder.ends, tagged))
 
 
 def _kind(graph: _Graph, kind: str) -> _Rule:
