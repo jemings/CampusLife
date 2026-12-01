@@ -22,9 +22,13 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 /**
  * The recordings of this device (decision 13): it owns each recording's timeline and Capture, and keeps both in
@@ -223,49 +227,84 @@ class Recordings(
     }
 
     private fun readJournal(dir: File): Journal? = try {
-        wireJson.decodeFromString(Journal.serializer(), File(dir, JOURNAL).readText())
+        Journal.read(File(dir, JOURNAL).readText())
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: NoSuchElementException) {
         null
     }
 
     private fun readRecovered(): List<Recovered> = try {
-        wireJson.decodeFromString(ListSerializer(RecoveredRow.serializer()), File(root, RECOVERED).readText())
-            .map { Recovered(it.captureId, it.courseId, Instant.ofEpochMilli(it.startedAtMs)) }
+        wireJson.parseToJsonElement(File(root, RECOVERED).readText()).jsonArray.map {
+            val row = it.jsonObject
+            Recovered(
+                row.getValue(CAPTURE_ID).jsonPrimitive.content,
+                row.getValue(COURSE_ID).jsonPrimitive.content,
+                Instant.ofEpochMilli(row.getValue(STARTED_AT_MS).jsonPrimitive.long),
+            )
+        }
     } catch (_: IOException) {
         emptyList()
     } catch (_: IllegalArgumentException) {
+        emptyList()
+    } catch (_: NoSuchElementException) {
         emptyList()
     }
 
     private fun remember(list: List<Recovered>) {
         root.mkdirs()
-        val rows = list.map { RecoveredRow(it.captureId, it.courseId, it.startedAt.toEpochMilli()) }
-        replace(File(root, RECOVERED), wireJson.encodeToString(ListSerializer(RecoveredRow.serializer()), rows))
+        val rows = list.map {
+            JsonObject(
+                mapOf(
+                    CAPTURE_ID to JsonPrimitive(it.captureId),
+                    COURSE_ID to JsonPrimitive(it.courseId),
+                    STARTED_AT_MS to JsonPrimitive(it.startedAt.toEpochMilli()),
+                ),
+            )
+        }
+        replace(File(root, RECOVERED), JsonArray(rows).toString())
         recovering.value = list
     }
 
-    /** What a recording keeps as it goes: enough to seal it if its process dies. */
-    @Serializable
+    /** What a recording keeps as it goes: enough to seal it if its process dies. Its timeline is the wire's. */
     private data class Journal(
-        @SerialName("course_id") val courseId: String,
-        @SerialName("cloud_policy") val cloudPolicy: CloudPolicy,
-        @SerialName("boot_id") val bootId: String,
-        @SerialName("started_at_ms") val startedAtMs: Long,
-        @SerialName("start_uncertainty_ms") val startUncertaintyMs: Long? = null,
+        val courseId: String,
+        val cloudPolicy: CloudPolicy,
+        val bootId: String,
+        val startedAtMs: Long,
+        val startUncertaintyMs: Long? = null,
         val anchors: List<TimelineAnchor>,
         val events: List<TimelineEvent>,
     ) {
         fun timeline() = Timeline(bootId, anchors, startUncertaintyMs, events)
-    }
 
-    @Serializable
-    private data class RecoveredRow(
-        @SerialName("capture_id") val captureId: String,
-        @SerialName("course_id") val courseId: String,
-        @SerialName("started_at_ms") val startedAtMs: Long,
-    )
+        fun text(): String = JsonObject(
+            mapOf(
+                COURSE_ID to JsonPrimitive(courseId),
+                CLOUD_POLICY to JsonPrimitive(cloudPolicy.name),
+                STARTED_AT_MS to JsonPrimitive(startedAtMs),
+                TIMELINE to wireJson.encodeToJsonElement(Timeline.serializer(), timeline()),
+            ),
+        ).toString()
+
+        companion object {
+            fun read(text: String): Journal {
+                val row = wireJson.parseToJsonElement(text).jsonObject
+                val timeline = wireJson.decodeFromJsonElement(Timeline.serializer(), row.getValue(TIMELINE))
+                return Journal(
+                    courseId = row.getValue(COURSE_ID).jsonPrimitive.content,
+                    cloudPolicy = CloudPolicy.valueOf(row.getValue(CLOUD_POLICY).jsonPrimitive.content),
+                    bootId = timeline.bootId,
+                    startedAtMs = row.getValue(STARTED_AT_MS).jsonPrimitive.long,
+                    startUncertaintyMs = timeline.startUncertaintyMs,
+                    anchors = timeline.anchors,
+                    events = timeline.events,
+                )
+            }
+        }
+    }
 
     /** A pause, call or silenced microphone a resume has not closed; [ended] when it ended under another span. */
     private class Span(val type: TimelineEventType, var ended: Boolean = false)
@@ -300,7 +339,7 @@ class Recordings(
             }
         }
 
-        fun write() = replace(File(dir, JOURNAL), wireJson.encodeToString(Journal.serializer(), journal))
+        fun write() = replace(File(dir, JOURNAL), journal.text())
 
         fun nextFile(): File = File(dir, String.format(Locale.ROOT, "seg-%05d.m4a", next++))
 
@@ -323,6 +362,11 @@ class Recordings(
     private companion object {
         const val JOURNAL = "recording.json"
         const val RECOVERED = "recovered.json"
+        const val CAPTURE_ID = "capture_id"
+        const val COURSE_ID = "course_id"
+        const val CLOUD_POLICY = "cloud_policy"
+        const val STARTED_AT_MS = "started_at_ms"
+        const val TIMELINE = "timeline"
 
         /** D15 (a): AAC in MPEG-4. */
         const val AUDIO_MIME = "audio/mp4"
