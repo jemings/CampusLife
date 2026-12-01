@@ -336,13 +336,26 @@ def test_a_host_failure_opening_an_archive_is_raised_for_the_runner_to_try_again
 
 
 class FailingDisk(io.BytesIO):
-    """An archive's bytes whose reads at or past fail_from fail with EIO, as a disk read error does."""
+    """An archive's bytes whose reads that start from fail_from up to fail_to fail with EIO, as a disk read error does."""
     fail_from: int | None = None
+    fail_to: float = float("inf")
 
     def read(self, size=-1):
-        if self.fail_from is not None and self.tell() >= self.fail_from:
+        if self.fail_from is not None and self.fail_from <= self.tell() < self.fail_to:
             raise OSError(errno.EIO, "Input/output error")
         return super().read(size)
+
+
+def test_a_disk_read_error_in_the_central_directory_is_raised_for_the_runner_to_try_again(tmp_path):
+    """Short of the 20 bytes before the end record, where zipfile looks for ZIP64 and takes any OSError for no ZIP."""
+    data = make.plain_zip(tmp_path / "x.zip").read_bytes()
+    disk = FailingDisk(data)
+    disk.fail_from, disk.fail_to = data.find(b"PK\x01\x02"), data.rfind(b"PK\x05\x06") - 20
+
+    with pytest.raises(OSError) as raised, open_zip(disk, LIMITS):
+        pass
+
+    assert raised.value.errno == errno.EIO
 
 
 @pytest.mark.parametrize(("where", "nested"), [("header", False), ("data", False), ("data", True)], ids=[
