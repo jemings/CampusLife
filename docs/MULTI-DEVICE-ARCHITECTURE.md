@@ -72,7 +72,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - 동기화 대상 테이블의 쓰기는 같은 트랜잭션에서 전역 `change_seq`를 올리고 그 값을 행의 `rev`에 넣습니다.
 - `GET /v1/changes?since=N`은 `rev > N`인 행의 현재 상태를 돌려줍니다. 클라이언트는 행을 덮어쓰고 cursor를 저장합니다. full reconcile은 `since=0`입니다.
 - tombstone은 무기한 보존하므로 cursor가 만료되는 일이 없습니다.
-- `hub_id`가 pairing 때와 다르면 클라이언트는 동기화를 중단합니다.
+- `hub_id`가 pairing 때와 다르면 클라이언트는 동기화를 중단합니다. 다른 Hub와 동기화하려면 사용자가 확인한 뒤 그 Hub에 새로 pairing하고, 기준 epoch도 그 Hub의 `GET /v1/hub`로 새로 정합니다.
 - 피드에 넣지 않는 것: ProcessingJob 상세, FTS. ContentBlock은 extraction Artifact의 본문이라 따로 오지 않고(D26), 노트 본문과 함께 Artifact Blob으로 필요할 때 받습니다.
 
 **기준 epoch** (D24 결정 4·5, #3·#16이 구현):
@@ -85,6 +85,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   2. cursor를 0으로 둡니다.
   3. 기준 epoch을 `details.epoch`로 바꿉니다.
   4. 보관한 Mutation(§3.3)을 미전송 Mutation 앞에, 처음 보낸 순서대로 되돌립니다.
+- rejected 목록(§3.3)은 409 때 자동으로 다시 보내지 않습니다. 사용자가 보는 목록이고, 다시 보낼지는 사용자가 정합니다. Hub가 한 번 거부한 편집을 사용자 모르게 복원된 Hub에 적용하지 않기 위해서입니다.
 - 그 뒤 `since=0`부터 받고 Outbox를 다시 보냅니다. 복원된 Hub에 이미 있던 Mutation은 `duplicate`이고, 백업 뒤라서 잃은 것만 다시 판정됩니다. 경계는 복원된 Hub의 `applied_mutations`가 정합니다.
 - Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다.
 
@@ -97,8 +98,10 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 텍스트 본문: Hub 값을 유지합니다.
   - 진 키는 스칼라든 본문이든 그 Mutation의 ConflictRecord 하나(`id = mutation_id`)에 제출한 change 그대로 남습니다. 결과의 `conflict_record_ids`가 그 id를 가리키고, 기록은 `entity: conflict_record` 행으로 모든 장치에 동기화됩니다. 같은 Mutation을 다시 보내도 기록이 겹쳐 생기지 않습니다(D24).
   - Relation은 patch가 없어 충돌이 없습니다. Tag `name`·`color`와 Attachment `cloud_policy`는 patch 대상이라 스칼라 필드와 같습니다.
-  - 지워진 엔터티에 온 patch: `rejected{deleted}`이고, 제출한 키는 같은 방식으로 기록에 남아 결과에 `conflict_record_ids`가 붙습니다. 즉시 purge한 엔터티에 온 patch만은 기록하지 않습니다(`conflict_record_ids` 없음).
-- 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음).
+  - 지워진 엔터티에 온 patch: `rejected{deleted}`이고, 제출한 키는 같은 방식으로 기록에 남아 결과에 `conflict_record_ids`가 붙습니다. 다음 경우에는 기록하지 않고 `conflict_record_ids`도 없습니다.
+    - 즉시 purge한 엔터티에 온 patch.
+    - 기록이 대상 Item과 함께 휴지통 만료로 tombstone이 된 뒤 같은 Mutation을 다시 보낸 경우. 해소된 기록만 만료로 가므로 잃는 값은 없습니다.
+- 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음). 배치는 Mutation마다 따로 적용되어 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값이 Item으로 성립하는지 먼저 확인합니다. 그러지 않으면 해소가 거부되어도 restore만 남습니다.
 - 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
 - 한 장치의 outbox는 FIFO라서 "Course 생성 → capture.commit" 같은 의존 순서가 자연스럽게 지켜집니다.
@@ -107,8 +110,8 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
   - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
-- 보관 기간은 처음 ACK부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. Hub가 Mutation 결과를 기억하는 90일보다 짧아서, 장치가 보관 중인 Mutation은 Hub도 처음 결과를 기억합니다.
-  - 다시 보낸 Mutation이 `duplicate`를 받으면 보관 시각을 바꾸지 않습니다. 새로 `applied`된 것만 그때 시각부터 셉니다. 보관 시각을 다시 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
+- 보관 기간은 처음 보낸 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. Hub는 Mutation 결과를 적용한 때부터 90일 기억합니다. Hub가 Mutation을 적용한 시각은 처음 보낸 시각보다 늦을 수 없으므로, Hub가 결과를 잊는 때(적용 + 90일)는 늘 장치가 잊는 때(처음 보냄 + 60일)보다 뒤입니다. 그래서 장치가 보관 중인 Mutation은 Hub도 처음 결과를 기억합니다.
+  - 응답을 잃어 ACK 시각을 모르는 Mutation도, 다시 보내 `duplicate`를 받은 Mutation도 같은 시작점에서 셉니다. 다시 보낼 때마다 보관 시각을 새로 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
   - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
