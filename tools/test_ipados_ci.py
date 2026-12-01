@@ -94,6 +94,7 @@ class FakeClock:
     def __init__(self):
         self.now = 1000.0
         self.sleeps: list[float] = []
+        self.timeouts: list[float] = []
 
     def monotonic(self) -> float:
         return self.now
@@ -110,6 +111,7 @@ class FindSimulatorTest(unittest.TestCase):
         lines: list[str] = []
 
         def list_devices(timeout_s: float) -> str:
+            clock.timeouts.append(timeout_s)
             clock.now += listing_seconds
             answer = next(answers)
             if isinstance(answer, Exception):
@@ -154,6 +156,14 @@ class FindSimulatorTest(unittest.TestCase):
         self.assertIsInstance(error, SimulatorNotFound)
         self.assertEqual(len(lines), 2)
         self.assertEqual(clock.sleeps, [10])
+
+    def test_the_last_sleep_is_cut_to_the_time_left(self):
+        _, _, clock = self.find(itertools.repeat(listing({RUNTIME: []})), timeout_s=15, interval_s=10)
+        self.assertEqual(clock.sleeps, [10, 5])
+
+    def test_simctl_gets_the_time_left_as_its_timeout(self):
+        _, _, clock = self.find(itertools.repeat(listing({RUNTIME: []})), timeout_s=25, interval_s=10)
+        self.assertEqual(clock.timeouts, [25, 15, 5, 1])
 
     def test_gives_up_naming_the_devices_on_the_runtime(self):
         error, _, _ = self.find(itertools.repeat(listing({RUNTIME: ["iPad (A16)", "iPhone 17"]})))
@@ -229,10 +239,20 @@ class CommandLineTest(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir()
 
-    def fake_xcrun(self, body: str) -> None:
+    def fake_xcrun(self, expected_args: str, body: str) -> None:
         xcrun = self.bin / "xcrun"
-        xcrun.write_text(f"#!/bin/sh\n{body}\n")
+        xcrun.write_text(
+            "#!/bin/sh\n"
+            f'[ "$*" = "{expected_args}" ] || {{ echo "unexpected arguments: xcrun $*" >&2; exit 2; }}\n'
+            f"{body}\n"
+        )
         xcrun.chmod(0o755)
+
+    def fake_xcresulttool(self, bundle: Path, body: str) -> None:
+        self.fake_xcrun(f"xcresulttool get test-results summary --path {bundle} --format json", body)
+
+    def fake_simctl(self, body: str) -> None:
+        self.fake_xcrun("simctl list devices available --json", body)
 
     def run_script(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
@@ -247,6 +267,17 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1 passed, 0 failed, 0 skipped", result.stdout)
 
+    def test_xunit_sums_every_report_given(self):
+        xctest = self.dir / "xunit.xml"
+        xctest.write_text(xunit())
+        swift_testing = self.dir / "xunit-swift-testing.xml"
+        swift_testing.write_text(xunit(PASSED))
+        for order in ((xctest, swift_testing), (swift_testing, xctest)):
+            with self.subTest(first=order[0].name):
+                result = self.run_script("xunit", *map(str, order))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("1 passed", result.stdout)
+
     def test_xunit_rejects_a_missing_file(self):
         result = self.run_script("xunit", str(self.dir / "xunit*.xml"))
         self.assertEqual(result.returncode, 1)
@@ -258,24 +289,26 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(self.run_script("xunit", str(report)).returncode, 1)
 
     def test_xcresult_reads_the_summary_through_xcresulttool(self):
-        self.fake_xcrun(f"echo '{json.dumps(summary(passed=2))}'")
-        result = self.run_script("xcresult", str(self.dir / "CampusLife.xcresult"))
+        bundle = self.dir / "CampusLife.xcresult"
+        self.fake_xcresulttool(bundle, f"echo '{json.dumps(summary(passed=2))}'")
+        result = self.run_script("xcresult", str(bundle))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("2 passed, 0 failed, 0 skipped", result.stdout)
 
     def test_xcresult_rejects_a_bundle_xcresulttool_cannot_read(self):
-        self.fake_xcrun("echo 'no such bundle' >&2; exit 1")
-        result = self.run_script("xcresult", str(self.dir / "missing.xcresult"))
+        bundle = self.dir / "missing.xcresult"
+        self.fake_xcresulttool(bundle, "echo 'no such bundle' >&2; exit 1")
+        result = self.run_script("xcresult", str(bundle))
         self.assertEqual(result.returncode, 1)
         self.assertIn("no such bundle", result.stderr)
 
     def test_simulator_prints_only_the_udid_on_stdout(self):
-        self.fake_xcrun(f"echo '{listing({RUNTIME: [IPAD]})}'")
+        self.fake_simctl(f"echo '{listing({RUNTIME: [IPAD]})}'")
         result = self.run_script("simulator", "--name", IPAD, "--runtime", RUNTIME, "--timeout", "5")
         self.assertEqual((result.returncode, result.stdout), (0, f"UDID-{IPAD}\n"), result.stderr)
 
     def test_simulator_fails_when_the_device_never_appears(self):
-        self.fake_xcrun("exit 1")
+        self.fake_simctl("exit 1")
         result = self.run_script(
             "simulator", "--name", IPAD, "--runtime", RUNTIME, "--timeout", "0", "--interval", "0",
         )
