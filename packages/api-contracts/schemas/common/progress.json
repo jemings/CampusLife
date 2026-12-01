@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/common/progress.json",
+  "title": "Progress",
+  "description": "Where the user stands with a piece of work: a task, an assignment, or an application to an opportunity (U4, #10 decision 5). The user's own state, set only by Mutations. Closed.",
+  "enum": ["inbox", "planned", "in_progress", "blocked", "completed", "cancelled"]
+}

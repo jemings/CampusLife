@@ -9,6 +9,7 @@ from .headers import contract_headers
 from .jsonio import canonical_json
 from .policy import effective_cloud_policy, resolve_cloud_policy
 from .text_hash import text_hash
+from .time_rule import expand_time_rule
 from .violations import Rule, RuleViolation, SchemaViolation, Violation
 
 CONTRACT_VERSION = 1
@@ -59,6 +60,7 @@ __all__ = [
     "contract_headers",
     "contract_root",
     "effective_cloud_policy",
+    "expand_time_rule",
     "resolve_cloud_policy",
     "text_hash",
     "validate",

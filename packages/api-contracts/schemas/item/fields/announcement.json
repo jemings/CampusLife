@@ -7,6 +7,7 @@
   "properties": {
     "category": { "description": "What sort of notice it is.", "$ref": "../../common/open_name.json", "examples": ["academic", "administrative", "facility", "student_life"] },
     "organization_id": { "description": "id of the organization Item behind it.", "$ref": "../../common/uuid.json" },
-    "url": { "description": "Where it is published, as a capture url.", "$ref": "../../capture/capture.json#/properties/url" }
+    "url": { "description": "Where it is published, as a capture url.", "$ref": "../../capture/capture.json#/properties/url" },
+    "reminders": { "description": "When to be reminded of it (D19).", "$ref": "../../common/reminders.json" }
   }
 }

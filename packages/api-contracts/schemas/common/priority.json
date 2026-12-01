@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/common/priority.json",
+  "title": "Priority",
+  "description": "How much a piece of work matters beside the others: high or low; an Item without one is of normal priority, so normal is never written (#10 decision 4). Closed.",
+  "enum": ["high", "low"]
+}

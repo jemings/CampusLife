@@ -6,12 +6,8 @@
   "type": "object",
   "required": ["progress"],
   "properties": {
-    "progress": { "enum": ["inbox", "planned", "in_progress", "blocked", "completed", "cancelled"] },
-    "reminders": {
-      "description": "When each client schedules a local notification (D19).",
-      "type": "array",
-      "uniqueItems": true,
-      "items": { "$ref": "../../common/instant.json" }
-    }
+    "progress": { "description": "Where the task stands.", "$ref": "../../common/progress.json" },
+    "priority": { "description": "high or low; absent is normal.", "$ref": "../../common/priority.json" },
+    "reminders": { "description": "When to be reminded of it (D19).", "$ref": "../../common/reminders.json" }
   }
 }

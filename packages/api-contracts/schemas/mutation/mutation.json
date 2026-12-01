@@ -100,10 +100,13 @@
         "body": { "$ref": "../item/item.json#/properties/body" },
         "starts_at": { "$ref": "../item/item.json#/properties/starts_at" },
         "due_at": { "$ref": "../item/item.json#/properties/due_at" },
+        "ends_at": { "$ref": "../item/item.json#/properties/ends_at" },
         "all_day": { "$ref": "../item/item.json#/properties/all_day" },
         "fields": { "$ref": "../item/item.json#/properties/fields" }
       },
       "additionalProperties": false,
+      "dependentRequired": { "ends_at": ["starts_at"] },
+      "x-range-order": [{ "start": "starts_at", "end": "ends_at" }],
       "allOf": [{ "$ref": "../item/item.json#/$defs/dates_follow_all_day" }, { "$ref": "#/$defs/closed_fields_of_kind" }]
     },
     "closed_fields_of_kind": {
@@ -127,12 +130,12 @@
       "course": { "$ref": "../item/fields/course.json", "properties": { "term_id": true, "instructor": true, "room": true, "credits": true, "schedule_slots": true, "default_cloud_policy": true, "confirm_each_send": true }, "additionalProperties": false },
       "lecture_session": { "$ref": "../item/fields/lecture_session.json", "properties": { "course_id": true, "date": true }, "additionalProperties": false },
       "note": { "$ref": "../item/fields/note.json", "properties": { "forked_from_artifact": true }, "additionalProperties": false },
-      "task": { "$ref": "../item/fields/task.json", "properties": { "progress": true, "reminders": true }, "additionalProperties": false },
-      "assignment": { "$ref": "../item/fields/assignment.json", "properties": { "course_id": true, "due_text": true, "submission": true }, "additionalProperties": false },
-      "exam": { "$ref": "../item/fields/exam.json", "properties": { "course_id": true, "scope_text": true }, "additionalProperties": false },
-      "event": { "$ref": "../item/fields/event.json", "properties": { "category": true, "place_text": true, "organization_id": true, "url": true }, "additionalProperties": false },
-      "announcement": { "$ref": "../item/fields/announcement.json", "properties": { "category": true, "organization_id": true, "url": true }, "additionalProperties": false },
-      "opportunity": { "$ref": "../item/fields/opportunity.json", "properties": { "category": true, "eligibility_text": true, "due_text": true, "organization_id": true, "url": true }, "additionalProperties": false },
+      "task": { "$ref": "../item/fields/task.json", "properties": { "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
+      "assignment": { "$ref": "../item/fields/assignment.json", "properties": { "course_id": true, "due_text": true, "submission": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
+      "exam": { "$ref": "../item/fields/exam.json", "properties": { "course_id": true, "scope_text": true, "priority": true, "reminders": true }, "additionalProperties": false },
+      "event": { "$ref": "../item/fields/event.json", "properties": { "category": true, "place_text": true, "organization_id": true, "url": true, "reminders": true }, "additionalProperties": false },
+      "announcement": { "$ref": "../item/fields/announcement.json", "properties": { "category": true, "organization_id": true, "url": true, "reminders": true }, "additionalProperties": false },
+      "opportunity": { "$ref": "../item/fields/opportunity.json", "properties": { "category": true, "eligibility_text": true, "due_text": true, "organization_id": true, "url": true, "documents_text": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "organization": { "$ref": "../item/fields/organization.json", "properties": { "category": true, "url": true }, "additionalProperties": false }
     },
     "create_relation": {

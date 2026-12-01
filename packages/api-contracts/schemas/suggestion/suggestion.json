@@ -103,10 +103,13 @@
         "body": { "$ref": "../item/item.json#/properties/body" },
         "starts_at": { "$ref": "../item/item.json#/properties/starts_at" },
         "due_at": { "$ref": "../item/item.json#/properties/due_at" },
+        "ends_at": { "$ref": "../item/item.json#/properties/ends_at" },
         "all_day": { "$ref": "../item/item.json#/properties/all_day" },
         "fields": { "$ref": "../item/item.json#/properties/fields" },
         "status": { "$ref": "../item/item.json#/properties/status" }
       },
+      "dependentRequired": { "ends_at": ["starts_at"] },
+      "x-range-order": [{ "start": "starts_at", "end": "ends_at" }],
       "allOf": [
         { "$ref": "../item/item.json#/$defs/dates_follow_all_day" },
         { "$ref": "../item/item.json#/$defs/fields_of_kind" }
