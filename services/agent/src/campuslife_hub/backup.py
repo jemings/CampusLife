@@ -21,7 +21,9 @@ someone else put in the folder stays.
 A restore goes into an empty data root, under its hub.lock. Before the snapshot takes the database's
 place it gets a new epoch (D3), so every client syncs again from since=0 and sends again the Captures
 the Hub no longer has, and every client device turns dormant (D6), to be approved again: a device
-revoked after the backup is not active again, and one paired after it is unknown.
+revoked after the backup is not active again, and one paired after it is unknown. Devices send again what they sent
+within SENT_RETENTION_DAYS (D24 decision 5), so a restore says when the generation is older than that: the edits made
+after it and sent before then cannot be given back.
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from campuslife_contracts import SENT_RETENTION_DAYS
+
 from . import audit, store
 from .audit import AuditEvent
 from .blobs import BLOB_REFERENCES, READ_ONLY, BlobStore, copy_hashing, fsync_directory, with_lock_retry
@@ -49,9 +53,12 @@ from .core import Core, safe_data_root
 from .data_root import Layout
 from .db import BUSY_TIMEOUT_MS, Database, Snapshot, Tx
 from .lock import HubLock
+from .migrations import migrate
 from .store import Entity, EntityRef
 
 DEFAULT_KEEP = 5
+RESEND_WINDOW = timedelta(days=SENT_RETENTION_DAYS)
+"""How long after sending a Mutation a device keeps it, to send it again to a restored Hub (D24 decision 5)."""
 DEFAULT_WARN_AFTER = timedelta(days=7)
 FORMAT = 1
 MARKER = "campuslife-backup.json"
@@ -128,6 +135,8 @@ class Restored:
     epoch: str
     devices: tuple[KnownDevice, ...]
     """The client devices the restored Hub knows and did not count as revoked when the backup was taken, all dormant now."""
+    beyond_resend: bool
+    """Whether the snapshot was taken longer than RESEND_WINDOW ago, so devices no longer hold every edit sent after it."""
 
 
 @dataclass(frozen=True)
@@ -388,24 +397,27 @@ def _restore_blob(source: Path, layout: Layout, sha256: str) -> None:
     os.chmod(final, READ_ONLY)
 
 
-def _reissue(database: Path, epoch: str) -> list[str]:
-    """Give the snapshot its new epoch and make its client devices dormant before it takes the database's place, so a
-    crash after that never serves the backup's epoch (D3) or a device revoked since the backup (D6); the devices it
-    made dormant."""
+def _reissue(database: Path, epoch: str, restored_at: str) -> list[str]:
+    """Give the snapshot its new epoch, with the time of the restore, and make its client devices dormant before it
+    takes the database's place, so a crash after that never serves the backup's epoch (D3), a restored Hub that does
+    not know it was restored (D24) or a device revoked since the backup (D6); the devices it made dormant. A snapshot
+    of an older schema is migrated first, as opening it would."""
+    with closing(sqlite3.connect(database, isolation_level=None)) as older:
+        migrate(older)
     with closing(sqlite3.connect(database)) as copy, copy:
-        copy.execute("UPDATE hub_state SET epoch = ?", (epoch,))
+        copy.execute("UPDATE hub_state SET epoch = ?, restored_at = ?", (epoch, restored_at))
         made_dormant = copy.execute("UPDATE devices SET state = 'dormant' WHERE platform != 'windows_hub' AND state = 'active' RETURNING id")
         return sorted(device for (device,) in made_dormant)
 
 
-def _place(source: Path, name: str, manifest: dict, layout: Layout, epoch: str) -> list[str]:
+def _place(source: Path, name: str, manifest: dict, layout: Layout, epoch: str, restored_at: str) -> list[str]:
     snapshot = source / GENERATIONS / name / manifest["database"]["file"]
     layout.database.parent.mkdir(parents=True, exist_ok=True)
     partial = layout.database.with_name(layout.database.name + PARTIAL)
     try:
         if _copy(snapshot, partial) != manifest["database"]["sha256"]:
             raise RestoreRefused(f"the snapshot of generation {name} is damaged")
-        made_dormant = _reissue(partial, epoch)
+        made_dormant = _reissue(partial, epoch, restored_at)
         for blob in manifest["blobs"]:
             _restore_blob(source, layout, blob["sha256"])
         _replace_durably(partial, layout.database)
@@ -414,8 +426,7 @@ def _place(source: Path, name: str, manifest: dict, layout: Layout, epoch: str) 
         _remove(partial)
 
 
-def _after_restore(tx: Tx, manifest: dict, source: Path, made_dormant: list[str]) -> tuple[KnownDevice, ...]:
-    now = _now()
+def _after_restore(tx: Tx, manifest: dict, source: Path, made_dormant: list[str], now: datetime) -> tuple[KnownDevice, ...]:
     for device in made_dormant:
         audit.record(tx, AuditEvent.DORMANT, at=now, subject=device, details={"reason": "restore"})
     held = [blob["sha256"] for blob in manifest["blobs"]]
@@ -434,7 +445,9 @@ def _holds_only_its_lock(root: Path, layout: Layout) -> bool:
     return not root.exists() or (root.is_dir() and all(entry == layout.lock_file for entry in root.iterdir()))
 
 
-async def restore(source: Path, root: Path, *, generation: str | None = None, sync_roots: Iterable[Path] | None = None) -> Restored:
+async def restore(
+    source: Path, root: Path, *, generation: str | None = None, sync_roots: Iterable[Path] | None = None, clock: Callable[[], datetime] = _now
+) -> Restored:
     """Restore a generation, the newest finished one by default, into an empty data root under a new epoch, with every
     client device dormant.
 
@@ -452,15 +465,15 @@ async def restore(source: Path, root: Path, *, generation: str | None = None, sy
     if not _holds_only_its_lock(layout.root, layout):
         raise RestoreRefused(f"{layout.root} is not empty; restore into an empty or new data root")
     layout.root.mkdir(parents=True, exist_ok=True)
-    epoch = str(uuid.uuid4())
+    epoch, restored_at = str(uuid.uuid4()), clock()
     with HubLock.acquire(layout.lock_file) as lock:
         if not _holds_only_its_lock(layout.root, layout):
             raise RestoreRefused(f"{layout.root} is not empty; restore into an empty or new data root")
         try:
-            made_dormant = await asyncio.to_thread(_place, source, name, manifest, layout, epoch)
+            made_dormant = await asyncio.to_thread(_place, source, name, manifest, layout, epoch, instant(restored_at))
             db = await Database.open(layout, lock=lock, create=False)
             try:
-                devices = await db.write(lambda tx: _after_restore(tx, manifest, source, made_dormant))
+                devices = await db.write(lambda tx: _after_restore(tx, manifest, source, made_dormant, restored_at))
             finally:
                 await db.close()
         except BaseException:
@@ -468,4 +481,5 @@ async def restore(source: Path, root: Path, *, generation: str | None = None, sy
                 if placed.exists():
                     await asyncio.to_thread(_remove_tree, placed)
             raise
-    return Restored(layout.root, name, manifest["started_at"], epoch, devices)
+    beyond_resend = restored_at - datetime.fromisoformat(manifest["started_at"]) > RESEND_WINDOW
+    return Restored(layout.root, name, manifest["started_at"], epoch, devices, beyond_resend)

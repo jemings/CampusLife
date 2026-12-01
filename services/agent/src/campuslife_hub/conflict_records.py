@@ -27,14 +27,15 @@ def keep(tx: Tx, mutation_id: str, target: EntityRef, changes: dict[str, dict], 
     """Keep the changes of `keys` under mutation_id and return the ids a result names in conflict_record_ids.
 
     A Mutation has one record for good: when a resend is judged again after its result was forgotten, the record it
-    made, open or resolved, stays as it is and is named again.
+    made, open or resolved, stays as it is and is named again; one its entity took with it when it left the trash
+    stays a tombstone and is not named.
     """
     kept = {key: changes[key] for key in keys}
     if not kept:
         return ()
     record = EntityRef(Entity.CONFLICT_RECORD, mutation_id)
     if store.ever_written(tx, record):
-        return (mutation_id,)
+        return () if store.get(tx, record) is None else (mutation_id,)
     store.write(tx, record, {"id": mutation_id, "entity_ref": f"{target.entity.value}:{target.id}", "set": kept})
     return (mutation_id,)
 
@@ -69,6 +70,17 @@ def purge_with(tx: Tx, targets: Iterable[EntityRef]) -> None:
     """A purge of an entity takes its records with it, open or not: the user chose to destroy it (D24 decision 2)."""
     for record in _of(tx, (f"{target.entity.value}:{target.id}" for target in targets)):
         store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), None)
+
+
+def expire_with(tx: Tx, target: EntityRef) -> tuple[str, ...] | None:
+    """Tombstone the records of an entity leaving the trash and return their ids; None, writing nothing, while one of
+    them is open: a record the user has not settled keeps its entity in the trash (D24 decision 2)."""
+    held = _of(tx, [f"{target.entity.value}:{target.id}"])
+    if any("set" in record for record in held):
+        return None
+    for record in held:
+        store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), None)
+    return tuple(record["id"] for record in held)
 
 
 def open_count(runner: Tx | Snapshot) -> int:

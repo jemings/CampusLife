@@ -8,8 +8,9 @@
 - the job runner, started again after runner_restart_delay when it ends with an error, each end
   logged and counted in the status;
 - maintenance every maintenance_every: upload session expiry, Blob collection, forgetting
-  old Mutation results, making Devices unseen for longer than devices.dormant_after dormant and
-  finishing unfinished purges, which opening the Core also does once.
+  old Mutation results, making Devices unseen for longer than devices.dormant_after dormant, letting go
+  of the Items in the trash for longer than trash_after and finishing unfinished purges, which opening
+  the Core also does once. Making Devices dormant, letting go of the trash and the rest each fail on their own.
 Stopping closes the listeners, stops the runner, ends the handlers left running and leaves behind
 those that will not end. `run` then lets the process exit without waiting on them, nor on a
 thread a cancelled handler started with asyncio.to_thread, which runs on to its end: the loop's
@@ -36,7 +37,7 @@ import uvicorn
 from fastapi import APIRouter
 from starlette.types import ASGIApp
 
-from . import admin_token, devices, purge
+from . import admin_token, devices, purge, trash
 from .admin import Admin, create_app
 from .admin_auth import AdminAuth
 from .backup import BackupSettings
@@ -76,6 +77,8 @@ class HostConfig:
     devices: DeviceSettings = DeviceSettings()
     search_every: timedelta = timedelta(seconds=2)
     """How long a change waits at most, past the indexing before it, to be found by search (#11 decision 3)."""
+    trash_after: timedelta = trash.DEFAULT_TRASH_AFTER
+    """How long an Item stays in the trash before maintenance lets it go for good (serve --trash-days, D24 decision 9)."""
 
 
 @dataclass(frozen=True)
@@ -173,13 +176,18 @@ async def _keep_running(runner: JobRunner, stopping: asyncio.Event, record: Runn
             await _stopped_within(stopping, config.runner_restart_delay)
 
 
-async def _maintain(core: Core, stopping: asyncio.Event, every: timedelta, clock: Callable[[], datetime], dormant_after: timedelta) -> None:
+async def _maintain(core: Core, stopping: asyncio.Event, config: HostConfig, clock: Callable[[], datetime]) -> None:
+    every = config.maintenance_every
     while not await _stopped_within(stopping, every):
         now = clock()
         try:
-            await devices.mark_dormant(core, now=now, dormant_after=dormant_after)
+            await devices.mark_dormant(core, now=now, dormant_after=config.devices.dormant_after)
         except Exception:
             log.exception("making unseen devices dormant failed; it runs again in %s", every)
+        try:
+            await trash.expire(core.db, now=now, trash_after=config.trash_after)
+        except Exception:
+            log.exception("letting go of the trash failed; it runs again in %s", every)
         try:
             kept = await core.blobs.expire_sessions(now) + await core.blobs.collect_garbage(now)
             await forget_old_results(core.db, now)
@@ -236,7 +244,7 @@ async def serve(
     stopping = asyncio.Event()
     admin = Admin(
         core, runner, AdminAuth(admin_token, redactor, clock=clock), redactor, status=record.report, stop=stop.set,
-        backup_settings=config.backup, device_settings=config.devices, clock=clock,
+        backup_settings=config.backup, device_settings=config.devices, trash_after=config.trash_after, clock=clock,
     )
     sockets = [_bind(config.admin_port)]
     tasks: list[asyncio.Task] = []
@@ -250,7 +258,7 @@ async def serve(
         tasks = [asyncio.create_task(listener.serve(sockets=[bound])) for listener, bound in zip(listeners, sockets, strict=True)]
         tasks += [
             asyncio.create_task(_keep_running(runner, stopping, record, config)),
-            asyncio.create_task(_maintain(core, stopping, config.maintenance_every, clock, config.devices.dormant_after)),
+            asyncio.create_task(_maintain(core, stopping, config, clock)),
             asyncio.create_task(_index_for_search(core, stopping, config.search_every)),
         ]
         while not all(listener.started for listener in listeners):

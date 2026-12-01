@@ -43,6 +43,7 @@ from .local_import import UnimportableFile, import_files
 from .purge import PurgePlan, PurgeRefused
 from .redaction import Redactor
 from .staged_form import FormRefused, stage_form
+from .trash import DEFAULT_TRASH_AFTER
 
 PAGE_ROWS = 200
 STATUS_ERROR_CHARS = 200
@@ -88,6 +89,8 @@ class Admin:
     """Ask the host to stop, as a signal would."""
     backup_settings: BackupSettings = BackupSettings()
     device_settings: DeviceSettings = DeviceSettings()
+    trash_after: timedelta = DEFAULT_TRASH_AFTER
+    """How long an Item stays in the trash at least before maintenance lets it go (serve --trash-days)."""
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
 

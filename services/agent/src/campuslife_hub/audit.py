@@ -1,7 +1,7 @@
 """The Hub's audit log (D3, #19 decision 3): an append-only record of what happened that the Hub answers for.
 
 It is never synced and holds no token or secret. #19 records pairing, revokes, approvals, dormancy and token
-reissues, #18 the resolution of ConflictRecords; #8 adds its events to AuditEvent.
+reissues, #18 the resolution of ConflictRecords and trash expiry; #8 adds its events to AuditEvent.
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ class AuditEvent(enum.StrEnum):
     """A reissued token's first use ended the token before it."""
     CONFLICT_RESOLVED = "conflict_resolved"
     """A conflict.resolve resolved an open ConflictRecord; details name the record, its entity and the Mutation (D24)."""
+    TRASH_EXPIRED = "trash_expired"
+    """An Item left the trash for good; the subject names it, details the Relations and ConflictRecords that went with it
+    (D24 decision 9). Putting an Item in the trash is not audited: a restore undoes it."""
 
 
 @dataclass(frozen=True)

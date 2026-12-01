@@ -592,6 +592,7 @@ async def test_serve_puts_the_sync_listener_on_8730_beside_the_admin_listener_an
     assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
     assert (config.admin_port, config.sync_port) == (8731, 8730)
     assert config.devices == DeviceSettings(public_url=None, dormant_after=timedelta(days=90))
+    assert config.trash_after == timedelta(days=30)
     async with open_core(root, create=False, sync_roots=[]) as core:
         redactor = Redactor()
         app = sync_app(Hosted(core, runner=None, redactor=redactor, devices=config.devices))
@@ -643,6 +644,31 @@ def test_serve_takes_a_dormant_period_of_up_to_a_hundred_years(tmp_path, monkeyp
 
     [config] = started
     assert config.devices.dormant_after == timedelta(days=36500)
+
+
+@pytest.mark.parametrize("days", ["1", "3650"])
+def test_serve_takes_a_trash_period_from_one_day_to_ten_years(tmp_path, monkeypatch, days):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    started = []
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(config))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+
+    assert hub(root, "serve", "--trash-days", days) == 0
+
+    [config] = started
+    assert config.trash_after == timedelta(days=int(days))
+
+
+@pytest.mark.parametrize("days", ["0", "3651", "-1", "abc"])
+def test_a_trash_period_outside_one_day_to_ten_years_is_refused_before_anything_runs(tmp_path, capsys, monkeypatch, days):
+    monkeypatch.setattr(host, "run_hub", lambda *args, **kwargs: pytest.fail("serve ran"))
+
+    assert exit_code(tmp_path / "CampusLife", "serve", "--trash-days", days) == 2
+
+    shown = capsys.readouterr().err
+    assert f"argument --trash-days: {days!r} is not a whole number from 1 to 3650" in shown
+    assert "Traceback" not in shown
 
 
 @pytest.mark.parametrize("days", ["36501", "10000000000"])
@@ -981,6 +1007,26 @@ def test_backup_restore_and_fsck_from_the_cli(tmp_path, capsys):
     assert "approve" not in said and "revoke" not in said
     assert "purge those files again" in said
     assert "week4.txt" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("days", "warned"), [(59, False), (61, True)])
+def test_restoring_a_generation_older_than_what_devices_send_again_warns_that_later_edits_are_lost(tmp_path, capsys, days, warned):
+    root, restored, drive = tmp_path / "CampusLife", tmp_path / "Restored", tmp_path / "drive"
+    hub(root, "init")
+
+    async def back_up_long_ago():
+        async with open_core(root, create=False, sync_roots=[]) as core:
+            await backup.back_up(core, drive, clock=lambda: datetime.now(UTC) - timedelta(days=days))
+
+    asyncio.run(back_up_long_ago())
+    capsys.readouterr()
+
+    assert hub(restored, "restore", "--from", str(drive)) == 0
+
+    said = capsys.readouterr().out
+    assert ("warning: the generation is more than 60 days old" in said) is warned
+    assert ("cannot be given back" in said) is warned
+    assert ("approve the devices you have in hand right away" in said) is warned
 
 
 def test_a_backup_with_no_hub_serving_removes_no_generation_unless_told_how_many_to_keep(tmp_path, capsys):

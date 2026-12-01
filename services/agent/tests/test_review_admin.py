@@ -317,6 +317,8 @@ async def test_an_item_in_the_trash_says_what_it_rests_on_stays_classified(tmp_p
         listed = await client.get("/inbox")
 
     assert "in the trash" in page.text and "stay out of the Inbox" in page.text
+    assert "it leaves the trash for good 30 days after it was deleted at the earliest" in page.text
+    assert "leaves the trash for good, 30 days after it was deleted at the earliest" in listed.text
     assert f'id="capture-{capture_id}"' not in listed.text
 
 
