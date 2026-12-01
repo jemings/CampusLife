@@ -56,11 +56,20 @@ enum class OutboxEvent : TransferEvent {
     /** A conflict in which no key was written. */
     CONFLICTED,
 
+    /**
+     * A refusal the Hub kept in a ConflictRecord (conflict_record_ids, as for a patch to a deleted entity): kept as
+     * sent, so a restored Hub gets it again, and not with the rejected (D24).
+     */
+    RECORDED,
+
     /** A conflict in which the Hub wrote applied_fields. */
     PARTLY_APPLIED,
     REFUSED,
     BLOBS_MISSING,
     BLOBS_GONE,
+
+    /** A capture.commit got its COMMIT_RETRIES-th retry answer in a row, its Blobs uploaded after each (D24). */
+    RETRIES_SPENT,
     BLOBS_STORED,
 
     /** A Blob of a held capture.commit can no longer be uploaded from this device. */
@@ -71,7 +80,7 @@ enum class OutboxEvent : TransferEvent {
     PULL_BEGUN,
     PULL_DONE,
 
-    /** The Hub answered 409 epoch_changed: a Mutation it answered before goes to it again (D24). */
+    /** The Hub answered 409 epoch_changed: a Mutation kept as sent goes to it again; the rejected stay for the user (D24). */
     EPOCH_CHANGED,
 
     /** The device paired with another Hub: a Mutation the previous Hub refused goes to the new one (decision B). */
@@ -91,10 +100,12 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (STORED to BlobEvent.HUB_LOST_BLOB) to WAITING,
     (PENDING to OutboxEvent.APPLIED) to ACKED,
     (PENDING to OutboxEvent.CONFLICTED) to SETTLED,
+    (PENDING to OutboxEvent.RECORDED) to SETTLED,
     (PENDING to OutboxEvent.PARTLY_APPLIED) to ACKED,
     (PENDING to OutboxEvent.REFUSED) to REJECTED,
     (PENDING to OutboxEvent.BLOBS_MISSING) to HELD,
     (PENDING to OutboxEvent.BLOBS_GONE) to REJECTED,
+    (PENDING to OutboxEvent.RETRIES_SPENT) to REJECTED,
     (HELD to OutboxEvent.BLOBS_STORED) to PENDING,
     (HELD to OutboxEvent.BLOB_LOST) to REJECTED,
     (ACKED to OutboxEvent.PULL_BEGUN) to PULLING,
@@ -103,6 +114,5 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (ACKED to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (PULLING to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (SETTLED to OutboxEvent.EPOCH_CHANGED) to PENDING,
-    (REJECTED to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (REJECTED to OutboxEvent.HUB_CHANGED) to PENDING,
 )

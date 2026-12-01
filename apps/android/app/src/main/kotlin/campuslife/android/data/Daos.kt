@@ -21,8 +21,14 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET state = :state WHERE seq = :seq")
     fun move(seq: Long, state: String)
 
-    @Query("UPDATE mutation_outbox SET state = :state, result = :result, acked_at_ms = :ackedAtMs WHERE seq = :seq")
-    fun end(seq: Long, state: String, result: String, ackedAtMs: Long?)
+    @Query("UPDATE mutation_outbox SET first_sent_at_ms = :now WHERE seq IN (:seqs) AND first_sent_at_ms IS NULL")
+    fun sending(seqs: List<Long>, now: Long)
+
+    @Query("UPDATE mutation_outbox SET state = :state, result = :result WHERE seq = :seq")
+    fun end(seq: Long, state: String, result: String)
+
+    @Query("UPDATE mutation_outbox SET state = :state, retries = :retries WHERE seq = :seq")
+    fun retried(seq: Long, state: String, retries: Int)
 
     @Query(
         """
@@ -54,8 +60,8 @@ interface OutboxDao {
     @Query("SELECT COUNT(*) FROM mutation_outbox WHERE state IN (:states)")
     fun count(states: List<String>): Long
 
-    /** Sends a Mutation again: its old answer goes with the state it moves out of. */
-    @Query("UPDATE mutation_outbox SET state = :state, result = NULL, acked_at_ms = NULL WHERE seq = :seq")
+    /** Sends a Mutation again: its old answer and retry count go with the state it moves out of; its first sending stays. */
+    @Query("UPDATE mutation_outbox SET state = :state, result = NULL, retries = 0 WHERE seq = :seq")
     fun requeue(seq: Long, state: String)
 
     @Query("DELETE FROM mutation_outbox WHERE seq = :seq")
@@ -64,8 +70,8 @@ interface OutboxDao {
     @Query("DELETE FROM mutation_outbox WHERE state IN (:states)")
     fun removeIn(states: List<String>)
 
-    /** Forgets settled Mutations answered before [before]; a capture.commit stays as long as its originals (D24). */
-    @Query("DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND acked_at_ms < :before")
+    /** Forgets settled Mutations first sent before [before]; a capture.commit stays as long as its originals (D24). */
+    @Query("DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND first_sent_at_ms < :before")
     fun forget(before: Long): Int
 
     @Query(
