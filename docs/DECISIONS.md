@@ -924,7 +924,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - Windows `/conflicts`(#18 PR6, 결정 10): `conflicts_admin.py`가 로컬 UI에 열린 기록 목록(최근에 바뀐 것부터 200개)과 기록 화면을 둡니다. nav는 열린 수를 `Conflicts (N)`으로 보입니다. 세션 요청마다 `conflict_records.open_count`를 읽어 `admin_page.OPEN_CONFLICTS`에 둡니다.
   - 기록 화면은 키마다 Hub의 지금 값과 기록의 `to`를 나란히 보입니다. BOUND 묶음(`all_day`·`starts_at`·`due_at`)은 선택 하나입니다(E4). 고를 수 있는 것은 "Hub 값 유지"와 "제출값 채택"이고, x-text 열(`Item.body`)만 "새로 쓰기"를 더합니다. 새로 쓴 글은 CRLF→LF·NFC입니다(E5).
   - 해소는 `conflict.resolve` 하나를 Hub 자신의 장치로 `mutations.apply`에 보냅니다. `set`은 채택한 키뿐이고, 모두 유지하면 `set` 없이 기록만 닫습니다. 각 `from`/`from_hash`는 화면을 그릴 때의 값이고, mutation_id도 그때 정합니다. 그래서 그사이 바뀐 값은 새 기록으로 남고(결정 3), 같은 폼을 두 번 보내면 두 번째는 `duplicate`입니다.
-  - 구현자 결정 (2026-12-01): 휴지통의 Item에 값을 채택하면 `[restore, conflict.resolve]`를 한 배치로 보냅니다. 모두 유지하면 restore 없이 기록만 닫고 Item은 휴지통에 남습니다. `set` 없는 해소는 대상을 보지 않으므로(PR3) 되살릴 까닭이 없고, 묻지 않고 되살리지 않습니다. 대상이 없으면(tombstone, 한 번도 없던 Tag) 화면은 닫기만 줍니다.
+  - 구현자 결정 (2026-12-01, PR6 리뷰 반영): 휴지통의 Item에 값을 채택하면 `[restore, conflict.resolve]`를 한 배치로 보냅니다. applier는 배치의 Mutation을 하나씩 쓰므로 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값을 넣은 Item을 applier의 `could_be_created`로 미리 검사하고, 통과하지 못하면 아무것도 쓰지 않습니다. 휴지통의 Item에는 patch가 거부되므로 모든 키가 CAS를 이기고, 이 검사는 applier의 판정과 같습니다. 그래도 restore 뒤 해소가 거부되면(그사이 다른 변경) 결과 화면이 "휴지통에서 되돌렸지만 값은 쓰지 못함"을 말합니다. restore는 제출할 때 Item이 아직 휴지통에 있을 때만 보냅니다. 모두 유지하면 restore 없이 기록만 닫고 Item은 휴지통에 남습니다. `set` 없는 해소는 대상을 보지 않으므로(PR3) 되살릴 까닭이 없고, 묻지 않고 되살리지 않습니다. 대상이 없으면(tombstone, 한 번도 없던 Tag) 화면은 닫기만 줍니다.
 - 범위: 이 항목은 #18 PR1(계약과 경계)에서 적습니다. 기록 생성과 이주, 해소 op, 휴지통 만료, 시험용 모의 장치, Windows `/conflicts`, 클라이언트 규칙 문서(MULTI-DEVICE §3.2·§3.3·§8)는 #18의 뒤 PR입니다. 클라이언트 쪽(기준 epoch 헤더, 409 처리, 60일 보관, `rejected_mutation_count`)은 #3·#16이 구현합니다.
 
 ---
