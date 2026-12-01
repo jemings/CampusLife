@@ -79,9 +79,13 @@ class Entry:
 
     @property
     def days(self) -> DateRange | None:
-        """The local dates it falls on; None for an instant past the years DISPLAY_ZONE can hold."""
-        first, last = _day(self.start), _day(self.end if self.end is not None else self.start)
-        return DateRange(first, last) if first is not None and last is not None else None
+        """The local dates it falls on; None when it starts past the years DISPLAY_ZONE can hold, and open at the end
+        when only its end does."""
+        first = _day(self.start)
+        if first is None:
+            return None
+        last = _day(self.end) if self.end is not None else first
+        return DateRange(first, last if last is not None else date.max)
 
 
 def _moment(value: object) -> Moment | None:
@@ -110,8 +114,9 @@ def days_of(item: dict) -> list[DateRange]:
 
 
 ZONE_SPREAD = timedelta(days=2)
-"""How far the date a class has in its rule's zone can be from its date in DISPLAY_ZONE: UTC offsets run from -12 to
-+14 hours."""
+"""How far a class's date in DISPLAY_ZONE can be from its date in its rule's zone. DISPLAY_ZONE's UTC offset
+(+8:27:52 to +10) less the rule zone's (-15:56:08 to +15:02) runs from -6:34:08 to +25:56:08, and a wall-clock time is
+under 24 hours, so the date moves by -1 to +2 days."""
 
 
 def _shifted(day: date, by: timedelta) -> date:
@@ -145,7 +150,9 @@ def _order(entry: Entry) -> tuple:
 
 def entries(snap: Snapshot, window: DateRange) -> list[Entry]:
     """Every entry of an Item out of the trash that falls on a day of window, by its first day, all-day ones first, then
-    by start."""
+    by start. window must be closed at both ends: a timetable is expanded over it."""
+    if window.first is None or window.last is None:
+        raise ValueError("the agenda takes a range closed at both ends")
     found = []
     for (data,) in snap.execute("SELECT data FROM items WHERE json_extract(data, '$.deleted_at') IS NULL"):
         item = json.loads(data)
