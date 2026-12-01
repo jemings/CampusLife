@@ -9,9 +9,13 @@ import android.provider.Settings
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.alarm.AlarmSettings
+import campuslife.android.campus.Campus
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.SyncStore
+import campuslife.android.data.UserData
 import campuslife.android.link.DeviceLink
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.KeystoreKey
@@ -26,6 +30,7 @@ import campuslife.android.sync.SyncRunner
 import campuslife.android.sync.SyncSchedule
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
+import campuslife.android.ui.CampusModel
 import campuslife.android.ui.PairingModel
 import java.io.File
 import java.time.Clock
@@ -72,7 +77,27 @@ class AppGraph(private val context: Context) {
             { HubClient(it.url, it.hubId, it.token, http) },
             { SyncEngine(store, it, clock, BuildConfig.VERSION_NAME) },
             BuildConfig.VERSION_NAME,
+            passed = { alarms.replan() },
         )
+    }
+
+    /**
+     * The write seam of user data. Each write is the point that starts the passes again (#3 PR5 review: a stopped
+     * periodic pass does not come back from requestSync alone) and plans the alarms again (decision 9).
+     */
+    val items: UserData by lazy {
+        UserData(db) {
+            link.wrote()
+            alarms.replan()
+        }
+    }
+
+    val alarmSettings: AlarmSettings by lazy { AlarmSettings(context.getSharedPreferences(ALARM_SETTINGS, Context.MODE_PRIVATE)) }
+
+    val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
+
+    val campus: CampusModel by lazy {
+        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     val sync: SyncRunner = SyncRunner { unmetered -> link.sync(unmetered || largeAllowed()) }
@@ -102,6 +127,7 @@ class AppGraph(private val context: Context) {
         const val VAULT_KEY = "campuslife.hub-link"
         const val SENT_SECRETS = "pairing-secrets"
         const val SETTINGS = "sync"
+        const val ALARM_SETTINGS = "alarm-settings"
 
         /** The user's leave for Blobs over 50 MB to go over a metered network (D7); off by default. */
         const val LARGE_BLOBS_ON_METERED = "large_blobs_on_metered"
