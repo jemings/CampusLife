@@ -41,9 +41,9 @@ def test_ddl_creates_the_client_sync_tables(db):
     }
 
 
-def test_meta_holds_the_base_epoch_and_the_cursor_and_the_outbox_holds_the_first_send_time(db):
+def test_meta_holds_the_base_epoch_and_the_cursor_and_the_outbox_holds_the_first_answer_time(db):
     assert {"hub_id", "epoch", "cursor"} <= set(columns(db, "meta"))
-    assert "first_sent_at_ms" in columns(db, "mutation_outbox")
+    assert "first_answered_at_ms" in columns(db, "mutation_outbox")
     assert "acked_at_ms" not in columns(db, "mutation_outbox")
 
 
