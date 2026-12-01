@@ -21,7 +21,9 @@ someone else put in the folder stays.
 A restore goes into an empty data root, under its hub.lock. Before the snapshot takes the database's
 place it gets a new epoch (D3), so every client syncs again from since=0 and sends again the Captures
 the Hub no longer has, and every client device turns dormant (D6), to be approved again: a device
-revoked after the backup is not active again, and one paired after it is unknown.
+revoked after the backup is not active again, and one paired after it is unknown. Devices send again what they sent
+within SENT_RETENTION_DAYS (D24 decision 5), so a restore says when the generation is older than that: the edits made
+after it and sent before then cannot be given back.
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from campuslife_contracts import SENT_RETENTION_DAYS
+
 from . import audit, store
 from .audit import AuditEvent
 from .blobs import BLOB_REFERENCES, READ_ONLY, BlobStore, copy_hashing, fsync_directory, with_lock_retry
@@ -52,6 +56,8 @@ from .lock import HubLock
 from .store import Entity, EntityRef
 
 DEFAULT_KEEP = 5
+RESEND_WINDOW = timedelta(days=SENT_RETENTION_DAYS)
+"""How long after sending a Mutation a device keeps it, to send it again to a restored Hub (D24 decision 5)."""
 DEFAULT_WARN_AFTER = timedelta(days=7)
 FORMAT = 1
 MARKER = "campuslife-backup.json"
@@ -128,6 +134,8 @@ class Restored:
     epoch: str
     devices: tuple[KnownDevice, ...]
     """The client devices the restored Hub knows and did not count as revoked when the backup was taken, all dormant now."""
+    beyond_resend: bool
+    """Whether the snapshot was taken longer than RESEND_WINDOW ago, so devices no longer hold every edit sent after it."""
 
 
 @dataclass(frozen=True)
@@ -434,7 +442,9 @@ def _holds_only_its_lock(root: Path, layout: Layout) -> bool:
     return not root.exists() or (root.is_dir() and all(entry == layout.lock_file for entry in root.iterdir()))
 
 
-async def restore(source: Path, root: Path, *, generation: str | None = None, sync_roots: Iterable[Path] | None = None) -> Restored:
+async def restore(
+    source: Path, root: Path, *, generation: str | None = None, sync_roots: Iterable[Path] | None = None, clock: Callable[[], datetime] = _now
+) -> Restored:
     """Restore a generation, the newest finished one by default, into an empty data root under a new epoch, with every
     client device dormant.
 
@@ -468,4 +478,5 @@ async def restore(source: Path, root: Path, *, generation: str | None = None, sy
                 if placed.exists():
                     await asyncio.to_thread(_remove_tree, placed)
             raise
-    return Restored(layout.root, name, manifest["started_at"], epoch, devices)
+    beyond_resend = clock() - datetime.fromisoformat(manifest["started_at"]) > RESEND_WINDOW
+    return Restored(layout.root, name, manifest["started_at"], epoch, devices, beyond_resend)

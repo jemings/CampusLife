@@ -319,6 +319,12 @@ async def _restore(root: Path, source: Path, generation: str | None) -> None:
         print(f"Every device must be approved again with `{command} approve <id>` before it syncs.")
         print(f"Do not approve a device that was lost; revoke it with `{command} revoke <id>`.")
     print(f"Purges made after {restored.taken_at} are undone: purge those files again.")
+    if restored.beyond_resend:
+        days = backup.RESEND_WINDOW.days
+        print(
+            f"warning: the generation is more than {days} days old. Devices send again only what they sent in the last {days} days,"
+            f" so edits made after {restored.taken_at} and sent before then cannot be given back."
+        )
     for device in restored.devices:
         print(f"device {device.id} {device.platform} {device.name} paired {device.paired_at} dormant")
 
