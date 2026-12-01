@@ -102,22 +102,30 @@ def find_simulator(
         try:
             devices = json.loads(list_devices(max(deadline - clock(), 1)))["devices"]
             on_runtime = devices.get(runtime)
+            listed = [(str(device.get("name")), device.get("udid")) for device in on_runtime or []]
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as error:
-            seen = f"simctl failed: {error!r}"
+            seen = f"simctl failed: {_describe(error)}"
         else:
-            matches = [device["udid"] for device in on_runtime or [] if device.get("name") == name]
+            matches = [udid for listed_name, udid in listed if listed_name == name and udid]
             if matches:
                 log(f"attempt {attempt} at {clock() - started:.0f} s: {name} on {runtime} is {matches[0]}")
                 return matches[0]
             if on_runtime is None:
                 seen = f"{runtime} is not listed; runtimes: {sorted(devices)}"
             else:
-                seen = f"devices on {runtime}: {sorted(device.get('name') for device in on_runtime)}"
+                seen = f"devices on {runtime}: {sorted(listed_name for listed_name, _ in listed)}"
         log(f"attempt {attempt} at {clock() - started:.0f} s: no {name}; {seen}")
         remaining = deadline - clock()
         if remaining <= 0:
             raise SimulatorNotFound(f"no available {name} on {runtime} after {timeout_s:.0f} s; {seen}")
         sleep(min(interval_s, remaining))
+
+
+def _describe(error: Exception) -> str:
+    stderr = getattr(error, "stderr", None)
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode(errors="replace")
+    return f"{error!r}: {stderr.strip()}" if stderr and stderr.strip() else repr(error)
 
 
 def app_changed(paths: Iterable[str]) -> bool:
