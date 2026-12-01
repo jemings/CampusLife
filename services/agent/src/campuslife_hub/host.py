@@ -284,7 +284,7 @@ async def serve(
             await asyncio.wait(tasks)
         for left in await runner.end_left_running():
             log.warning("the handler of job %s does not end; the Hub stops without it", left)
-        if threads := sum(thread.name == WORK_THREAD for thread in threading.enumerate()):
+        if threads := _DaemonThreads.unfinished_calls():
             log.warning("%d threads a handler started still run; the Hub stops without them", threads)
         with contextlib.suppress(FileNotFoundError):
             core.layout.admin_port.unlink()
@@ -349,19 +349,36 @@ async def run_hub(root: Path, config: HostConfig = HostConfig(), *, registry: Jo
 
 class _DaemonThreads(concurrent.futures.ThreadPoolExecutor):
     """Each call on a daemon thread of its own, as the pool's threads are waited on at exit; a loop takes only a
-    ThreadPoolExecutor as its default executor."""
+    ThreadPoolExecutor as its default executor. A call is unfinished until its function returns."""
+
+    _unfinished = 0
+    _count_lock = threading.Lock()
+
+    @classmethod
+    def unfinished_calls(cls) -> int:
+        with cls._count_lock:
+            return cls._unfinished
+
+    @classmethod
+    def _count(cls, change: int) -> None:
+        with cls._count_lock:
+            cls._unfinished += change
 
     def submit(self, fn, /, *args, **kwargs):
         future: concurrent.futures.Future = concurrent.futures.Future()
+        self._count(1)
 
         def work() -> None:
             if not future.set_running_or_notify_cancel():
+                self._count(-1)
                 return
             try:
                 result = fn(*args, **kwargs)
             except BaseException as error:
+                self._count(-1)
                 future.set_exception(error)
             else:
+                self._count(-1)
                 future.set_result(result)
 
         threading.Thread(target=work, name=WORK_THREAD, daemon=True).start()
