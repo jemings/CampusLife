@@ -17,7 +17,8 @@ targets:
     sources: [CampusLife]
     dependencies:
       - package: CampusLifeKit
-    scheme: {}
+    scheme:
+      testTargets: [CampusLifeTests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados
@@ -32,3 +33,14 @@ targets:
           UIInterfaceOrientationPortraitUpsideDown
           UIInterfaceOrientationLandscapeLeft
           UIInterfaceOrientationLandscapeRight
+  CampusLifeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [CampusLifeTests]
+    dependencies:
+      - target: CampusLife
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados.tests
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: YES
