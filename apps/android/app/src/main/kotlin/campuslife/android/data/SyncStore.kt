@@ -39,15 +39,15 @@ class SyncStore(
 
     /**
      * The Hub answered 409 epoch_changed, as after a restore (D24): the cache goes, the feed is read from 0 under
-     * [epoch], and every Mutation the Hub answered or that was set aside as rejected goes to it again ahead of the
-     * unsent ones, each group in its first order. The restored Hub then tells which it still has (duplicate) from
-     * those it lost, and may take what an earlier Hub refused, as a commit whose Blob only this backup holds.
+     * [epoch], and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its
+     * first order. The restored Hub then tells which it still has (duplicate) from those it lost. The rejected list
+     * stays as it is: whether to send a refused Mutation again is the user's to decide (MULTI-DEVICE §3.2).
      */
     fun epochChanged(epoch: String): Unit = db.inTransaction {
         check(db.syncMeta().restart(epoch) == 1) { "the epoch changed before the Hub is known" }
         db.cache().clear()
         val unsent = db.outbox().inStates(UNSENT)
-        for (row in db.outbox().inStates(ANSWERED)) {
+        for (row in db.outbox().inStates(KEPT_AS_SENT)) {
             db.outbox().requeue(row.seq, TransferState.of(row.state).after(OutboxEvent.EPOCH_CHANGED).column)
         }
         for (row in unsent) {
@@ -59,6 +59,7 @@ class SyncStore(
     /**
      * The user confirmed pairing with a Hub other than the one this store synced with (decision B): the meta and the
      * cache go, and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent.
+     * What the previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
      * The next pass takes the new Hub's epoch as the base epoch.
      */
     fun changeHub(): Unit = db.inTransaction {
@@ -68,6 +69,7 @@ class SyncStore(
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
             db.outbox().requeue(row.seq, TransferState.REJECTED.after(OutboxEvent.HUB_CHANGED).column)
         }
+        db.outbox().forgetAnswers()
     }
 
     /**
@@ -90,7 +92,12 @@ class SyncStore(
         if (to.column != row.state) db.outbox().move(row.seq, to.column)
     }
 
-    /** Forgets settled Mutations answered more than SENT_RETENTION_DAYS ago (D24). */
+    /**
+     * Forgets settled Mutations answered more than SENT_RETENTION_DAYS ago (D24). An answer the Hub decided starts the
+     * retention again, a duplicate only when no answer came before. Either comes no earlier than the Hub applied the
+     * Mutation, so a restore from a backup younger than SENT_RETENTION_DAYS loses nothing kept here; and within 30 days
+     * of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still remembers it.
+     */
     fun forgetSent(): Int = db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
 
     fun backlog(): Backlog = Backlog(
@@ -113,6 +120,9 @@ class SyncStore(
     /** The next batch of POST /v1/mutations: pending Mutations in the order they were made. */
     fun nextBatch(max: Int = MAX_BATCH): List<Outgoing> =
         db.outbox().pending(max).map { Outgoing(it.mutationId, it.body) }
+
+    /** The Mutation the next batch starts with. */
+    fun firstPending(): String? = db.outbox().pending(1).firstOrNull()?.mutationId
 
     fun onResults(results: List<MutationResult>) = db.inTransaction { results.forEach(::answer) }
 
@@ -143,7 +153,8 @@ class SyncStore(
             MutationOutcome.APPLIED -> OutboxEvent.APPLIED
             MutationOutcome.CONFLICT ->
                 if (decided.appliedFields.isNullOrEmpty()) OutboxEvent.CONFLICTED else OutboxEvent.PARTLY_APPLIED
-            MutationOutcome.REJECTED -> OutboxEvent.REFUSED
+            MutationOutcome.REJECTED ->
+                if (decided.conflictRecordIds.isNullOrEmpty()) OutboxEvent.REFUSED else OutboxEvent.RECORDED
             MutationOutcome.RETRY -> missingBlobsEvent(row, result.missingBlobs.orEmpty())
             else -> null
         } ?: return
@@ -153,14 +164,14 @@ class SyncStore(
         val missing = result.missingBlobs.orEmpty()
         when (event) {
             OutboxEvent.BLOBS_MISSING -> {
-                db.outbox().move(row.seq, to.column)
+                db.outbox().retried(row.seq, to.column, row.retries + 1)
                 for (sha256 in missing) {
                     db.blobs().addIfAbsent(BlobRow(sha256, files.file(sha256).length(), TransferState.STORED.column))
                     moveBlob(sha256, BlobEvent.HUB_LOST_BLOB)
                 }
             }
             OutboxEvent.BLOBS_GONE -> {
-                db.outbox().end(row.seq, to.column, encode(result), null)
+                db.outbox().end(row.seq, to.column, encode(result))
                 for (sha256 in missing) {
                     if (files.has(sha256) || db.captures().stillNeed(sha256)) {
                         moveBlob(sha256, BlobEvent.HUB_LOST_BLOB)
@@ -169,16 +180,26 @@ class SyncStore(
                     }
                 }
             }
-            OutboxEvent.APPLIED, OutboxEvent.CONFLICTED, OutboxEvent.PARTLY_APPLIED ->
-                db.outbox().end(row.seq, to.column, encode(result), clock.millis())
-            else -> db.outbox().end(row.seq, to.column, encode(result), null)
+            OutboxEvent.RETRIES_SPENT -> db.outbox().end(row.seq, to.column, encode(result))
+            else ->
+                if (result.result == MutationOutcome.DUPLICATE) {
+                    db.outbox().remembered(row.seq, to.column, encode(result), clock.millis())
+                } else {
+                    db.outbox().decided(row.seq, to.column, encode(result), clock.millis())
+                }
         }
     }
 
+    /**
+     * A capture.commit the Hub answers retry missing_blobs uploads them and goes again, unless a copy is gone or this
+     * is its COMMIT_RETRIES-th retry answer in a row (MULTI-DEVICE §3.3). An upload that fails meanwhile is no answer
+     * and keeps the commit held, so it does not count.
+     */
     private fun missingBlobsEvent(row: OutboxRow, missing: List<String>): OutboxEvent? = when {
         row.entity != EntityName.CAPTURE.value || missing.isEmpty() -> null
-        missing.all(files::has) -> OutboxEvent.BLOBS_MISSING
-        else -> OutboxEvent.BLOBS_GONE
+        !missing.all(files::has) -> OutboxEvent.BLOBS_GONE
+        row.retries + 1 >= COMMIT_RETRIES -> OutboxEvent.RETRIES_SPENT
+        else -> OutboxEvent.BLOBS_MISSING
     }
 
     private fun moveBlob(sha256: String, event: BlobEvent) {
@@ -215,13 +236,16 @@ class SyncStore(
     companion object {
         const val MAX_BATCH = 200
 
+        /** How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list. */
+        const val COMMIT_RETRIES = 3
+
         private val UNSENT = listOf(TransferState.HELD.column, TransferState.PENDING.column)
 
-        private val ANSWERED = listOf(
+        /** Mutations the Hub applied or kept in a ConflictRecord: what a restored Hub may have lost (D24). */
+        private val KEPT_AS_SENT = listOf(
             TransferState.ACKED.column,
             TransferState.PULLING.column,
             TransferState.SETTLED.column,
-            TransferState.REJECTED.column,
         )
     }
 }

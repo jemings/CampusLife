@@ -33,8 +33,10 @@ android {
     }
 }
 
+val roomSchemas = layout.projectDirectory.dir("schemas")
+
 ksp {
-    arg("room.schemaLocation", layout.projectDirectory.dir("schemas").asFile.path)
+    arg("room.schemaLocation", roomSchemas.asFile.path)
 }
 
 val referenceDdl = layout.projectDirectory.file("../../../packages/api-contracts/ddl/client.sql")
@@ -53,6 +55,10 @@ tasks.withType<Test>().configureEach {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("campuslife.contract.ddl", referenceDdl.asFile.canonicalPath)
     systemProperty("campuslife.contract.fixtures", contractFixtures.asFile.canonicalPath)
+    inputs.dir(roomSchemas)
+        .withPropertyName("roomSchemas")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("campuslife.room.schemas", roomSchemas.asFile.canonicalPath)
     if (e2eHubUrl.isPresent) {
         systemProperty("campuslife.e2e.url", e2eHubUrl.get())
         systemProperty("campuslife.e2e.offer", e2eOffer.get())

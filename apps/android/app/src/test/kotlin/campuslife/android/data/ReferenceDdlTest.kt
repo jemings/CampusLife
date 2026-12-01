@@ -7,6 +7,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +43,19 @@ class ReferenceDdlTest {
             .filter { (name) -> name !in NOT_ROOMS }
 
         for ((name, sql) in statements) assertFalse("$name: $sql", KEPT_OUT.containsMatchIn(sql!!))
+    }
+
+    @Test
+    fun `the exported schema carries the identity hash Room writes into the database`() {
+        val created = room.openHelper.writableDatabase
+        val written = rowsOf({ created.query(it) }, "SELECT identity_hash FROM room_master_table").single().single()
+        val dir = checkNotNull(System.getProperty("campuslife.room.schemas")) { "campuslife.room.schemas is not set" }
+        val exported = File(dir, "${CampusLifeDatabase::class.java.name}/${created.version}.json").readText()
+
+        assertEquals(
+            Json.parseToJsonElement(exported).jsonObject.getValue("database").jsonObject.getValue("identityHash").jsonPrimitive.content,
+            written,
+        )
     }
 
     private data class Column(

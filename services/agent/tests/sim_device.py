@@ -3,7 +3,7 @@
 A SimDevice keeps what a client keeps (D24 decisions 4 to 6, MULTI-DEVICE-ARCHITECTURE §3):
 - `cache`: the rows the changes feed sent, by (entity, id), with the `cursor` and the base epoch they belong to;
 - `outbox`: the Mutations not answered yet, sent first in, first out;
-- `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after it was first sent, a capture.commit as long as
+- `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after its answer, a capture.commit as long as
   the device keeps its originals, to send again to a restored Hub;
 - `originals`: the bytes of its Captures, by sha256;
 - `rejected`: the rejected list, Mutations moved aside for the user.
@@ -82,7 +82,7 @@ def kept_by_hub(outcome: dict) -> bool:
 @dataclass
 class Sent:
     mutation: dict
-    sent_at: datetime
+    answered_at: datetime
 
 
 @dataclass
@@ -146,7 +146,8 @@ class SimHub:
         assert await devices.approve(self.core, device.device_id, now=self.clock())
 
     async def back_up(self) -> None:
-        await backup.back_up(self.core, self.drive)
+        """Write a generation dated by this clock, as restore reads its age by it."""
+        await backup.back_up(self.core, self.drive, clock=self.clock)
         self._backed_up = len(self.received)
 
     async def restore(self) -> backup.Restored:
@@ -197,8 +198,9 @@ class SimDevice:
         self.rejected: list[tuple[dict, dict]] = []
         self.results: dict[str, dict] = {}
         """The last answer to each Mutation this device submitted, by mutation_id."""
-        self.first_sent: dict[str, datetime] = {}
-        """When each Mutation first went to the Hub: its retention starts there (D24 decision 5)."""
+        self.answered_at: dict[str, datetime] = {}
+        """Where each Mutation's retention starts (D24 decision 5): the last answer the Hub decided, applied, conflict or
+        rejected, or the first duplicate when no answer came before."""
         self.retries: dict[str, int] = {}
         self.owed: set[str] = set()
         """Mutations kept as sent when a 409 came, not answered since."""
@@ -265,8 +267,6 @@ class SimDevice:
         an upload that cannot be made."""
         while self.outbox:
             batch = self.outbox[:BATCH]
-            for mutation in batch:
-                self.first_sent.setdefault(mutation["mutation_id"], self.hub.clock())
             response = await self._synced("POST", "/v1/mutations", json={"mutations": batch})
             if response is None:
                 return False
@@ -284,8 +284,12 @@ class SimDevice:
             if outcome["result"] == "retry":
                 return await self._upload_or_give_up(mutation, outcome["missing_blobs"])
             self._answered(mutation)
+            if result["result"] == "duplicate":
+                answered_at = self.answered_at.setdefault(mutation["mutation_id"], self.hub.clock())
+            else:
+                answered_at = self.answered_at[mutation["mutation_id"]] = self.hub.clock()
             if kept_by_hub(outcome):
-                self.sent.append(Sent(mutation, self.first_sent[mutation["mutation_id"]]))
+                self.sent.append(Sent(mutation, answered_at))
             else:
                 self.rejected.append((mutation, outcome))
         return True
@@ -319,9 +323,10 @@ class SimDevice:
         assert (await self._send("POST", f"/v1/blobs/uploads/{sha}/finalize")).status_code == 200
 
     def forget_sent(self) -> None:
-        """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after it was first sent, which the
-        Hub applied it no earlier than, so the Hub still remembers its result (D24 decision 5); and a
-        capture.commit once its originals are gone."""
+        """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after its answer, which came no
+        earlier than the Hub applied it, so a restore from a backup younger than that loses nothing kept here; and
+        within 30 days of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still
+        remembers it (D24 decision 5); and a capture.commit once its originals are gone."""
         now = self.hub.clock()
         self.forgotten |= {kept.mutation["mutation_id"] for kept in self.sent if not self._still_kept(kept, now)}
         self.sent = [kept for kept in self.sent if self._still_kept(kept, now)]
@@ -329,7 +334,7 @@ class SimDevice:
     def _still_kept(self, kept: Sent, now: datetime) -> bool:
         if kept.mutation["op"] == "capture.commit":
             return all(attachment["blob_sha256"] in self.originals for attachment in kept.mutation["capture"]["attachments"])
-        return now - kept.sent_at <= SENT_RETENTION
+        return now - kept.answered_at <= SENT_RETENTION
 
     async def sync(self, *, rounds: int = 4) -> bool:
         """Push, then pull, again while a refusal or an upload asks for it; whether it ended caught up."""

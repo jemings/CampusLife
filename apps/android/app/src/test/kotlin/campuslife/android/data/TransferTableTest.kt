@@ -38,9 +38,9 @@ class TransferTableTest {
     }
 
     @Test
-    fun `only a changed epoch takes a row out of settled, and only it or a changed Hub out of rejected`() {
+    fun `only a changed epoch takes a row out of settled, and only a changed Hub out of rejected`() {
         for (event in events - OutboxEvent.EPOCH_CHANGED) assertEquals("$event", SETTLED, SETTLED.after(event))
-        for (event in events - OutboxEvent.EPOCH_CHANGED - OutboxEvent.HUB_CHANGED) assertEquals("$event", REJECTED, REJECTED.after(event))
+        for (event in events - OutboxEvent.HUB_CHANGED) assertEquals("$event", REJECTED, REJECTED.after(event))
     }
 
     @Test
@@ -50,9 +50,9 @@ class TransferTableTest {
     }
 
     @Test
-    fun `a changed epoch sends every answered Mutation again and leaves the unsent as they are`() {
-        for (state in listOf(ACKED, PULLING, SETTLED, REJECTED)) assertEquals("$state", PENDING, state.after(OutboxEvent.EPOCH_CHANGED))
-        for (state in listOf(HELD, PENDING)) assertEquals("$state", state, state.after(OutboxEvent.EPOCH_CHANGED))
+    fun `a changed epoch sends every Mutation kept as sent again and leaves the unsent and the rejected as they are`() {
+        for (state in listOf(ACKED, PULLING, SETTLED)) assertEquals("$state", PENDING, state.after(OutboxEvent.EPOCH_CHANGED))
+        for (state in listOf(HELD, PENDING, REJECTED)) assertEquals("$state", state, state.after(OutboxEvent.EPOCH_CHANGED))
     }
 
     @Test
@@ -65,10 +65,12 @@ class TransferTableTest {
         val answers = listOf(
             OutboxEvent.APPLIED,
             OutboxEvent.CONFLICTED,
+            OutboxEvent.RECORDED,
             OutboxEvent.PARTLY_APPLIED,
             OutboxEvent.REFUSED,
             OutboxEvent.BLOBS_MISSING,
             OutboxEvent.BLOBS_GONE,
+            OutboxEvent.RETRIES_SPENT,
             OutboxEvent.UNSENDABLE,
         )
         for (state in outboxStates - PENDING) for (event in answers) assertEquals("$state $event", state, state.after(event))
@@ -78,6 +80,16 @@ class TransferTableTest {
     fun `a conflict in which the Hub wrote some keys waits for a pull as an applied Mutation does`() {
         assertEquals(PENDING.after(OutboxEvent.APPLIED), PENDING.after(OutboxEvent.PARTLY_APPLIED))
         assertEquals(SETTLED, PENDING.after(OutboxEvent.CONFLICTED))
+    }
+
+    @Test
+    fun `a refusal kept in a ConflictRecord settles as a conflict that wrote nothing does`() {
+        assertEquals(PENDING.after(OutboxEvent.CONFLICTED), PENDING.after(OutboxEvent.RECORDED))
+    }
+
+    @Test
+    fun `a commit that spent its retry answers needs attention`() {
+        assertEquals(REJECTED, PENDING.after(OutboxEvent.RETRIES_SPENT))
     }
 
     @Test

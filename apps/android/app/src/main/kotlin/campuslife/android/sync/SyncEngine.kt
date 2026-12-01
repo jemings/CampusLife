@@ -251,7 +251,7 @@ class SyncEngine(
                 when (val sent = hub.mutations(epoch(), batch.map { it.body })) {
                     is Answer.Ok -> {
                         store.onResults(sent.value.results)
-                        if (store.nextBatch(1).firstOrNull()?.mutationId == batch.first().mutationId) return
+                        if (store.firstPending() == batch.first().mutationId) return
                     }
                     is Answer.Refused -> {
                         if (sent.status != BAD_REQUEST || sent.code !in BATCH_REFUSALS) throw refusal(sent)

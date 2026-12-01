@@ -11,6 +11,7 @@ import campuslife.android.data.CaptureOutbox.CaptureTransfer
 import campuslife.android.data.CaptureOutbox.NewFile
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.SyncStore
+import campuslife.android.data.SyncStoreTest.MovingClock
 import campuslife.android.data.TransferState
 import campuslife.android.data.UserData
 import campuslife.wire.AttachmentRole
@@ -21,9 +22,9 @@ import campuslife.wire.ItemKind
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
-import java.time.Clock
+import java.net.ConnectException
+import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -57,7 +58,7 @@ class SyncEngineTest {
     val folder = TemporaryFolder()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00.123Z"), ZoneOffset.UTC)
+    private val clock = MovingClock(Instant.parse("2026-03-02T01:00:00.123Z"))
     private val photo = NewFile(role = AttachmentRole.PHOTO, cloudPolicy = CloudPolicy.LOCAL_ONLY, declaredMime = "image/jpeg")
     private val hub = FakeHub()
     private lateinit var blobDir: File
@@ -308,7 +309,7 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `a commit refused by a Hub restored without its Blob goes again to a Hub restored with it`() {
+    fun `a commit refused by a Hub restored without its Blob stays with the rejected when a Hub restored with it comes`() {
         val withoutBlob = hub.backup()
         val id = sealedCapture(ABC)
         hub.once({ it.path == "/v1/mutations" }, FakeHub.cut)
@@ -323,8 +324,31 @@ class SyncEngineTest {
 
         assertEquals(SyncOutcome.Synced(), engine().run(false))
 
-        assertNotNull(hub.row("capture", id))
-        assertEquals(CaptureTransfer.COMMITTED, transferOf(id))
+        assertNull(hub.row("capture", id))
+        assertEquals(CaptureTransfer.NEEDS_ATTENTION, transferOf(id))
+        assertEquals(1L, hub.statuses.last()["rejected_mutation_count"]?.jsonPrimitive?.long)
+    }
+
+    @Test
+    fun `a commit the Hub keeps answering retry though its Blob went up is set aside on the third answer`() {
+        val id = sealedCapture(ABC)
+        repeat(3) {
+            hub.once({ it.path == "/v1/mutations" }) { request ->
+                val mutationId = hub.requests.last().json().getValue("mutations").jsonArray.single().jsonObject
+                    .getValue("mutation_id").jsonPrimitive.content
+                hub.response(request, 200, """{"results":[{"mutation_id":"$mutationId","result":"retry","missing_blobs":["$ABC_SHA"]}]}""")
+            }
+        }
+
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertEquals(TransferState.HELD.column, commitRow(id).state)
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(3, hub.asked("POST", "/v1/mutations").size)
+        assertEquals(CaptureTransfer.NEEDS_ATTENTION, transferOf(id))
+        assertEquals(1L, hub.statuses.last()["rejected_mutation_count"]?.jsonPrimitive?.long)
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertEquals(3, hub.asked("POST", "/v1/mutations").size)
     }
 
     @Test
@@ -584,6 +608,19 @@ class SyncEngineTest {
         val threads = hub.requests.map { it.thread }
         assertTrue("second" in threads)
         assertEquals(threads.sortedBy { it == "second" }, threads)
+    }
+
+    @Test
+    fun `a sending that never reached the Hub does not start the retention`() {
+        items.create(course("A"))
+        hub.once({ it.path == "/v1/mutations" }) { throw ConnectException("connection refused") }
+        assertEquals(SyncOutcome.HubNotReached, engine().run(false))
+        clock.now = clock.now.plus(Duration.ofDays(61))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(1, db.outbox().inState(TransferState.SETTLED.column).count { it.op == "create" })
     }
 
     @Test(timeout = 10_000)
