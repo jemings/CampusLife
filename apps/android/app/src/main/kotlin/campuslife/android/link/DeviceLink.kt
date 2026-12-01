@@ -78,7 +78,14 @@ class DeviceLink(
     }
 
     /** The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again. */
-    fun wrote() {}
+    fun wrote() {
+        if (linked() == null) return
+        try {
+            startPasses()
+        } catch (_: Exception) {
+            // WorkManager not set up: what was written waits in the store, and the app's next start schedules the passes.
+        }
+    }
 
     /**
      * Pairs with the Hub at [hubUrl] using [secret], once: a second use makes the Hub revoke the Device it paired, so
@@ -132,6 +139,7 @@ class DeviceLink(
             }
         }
         if (outcome is SyncOutcome.Synced) vault.worked(link.token)
+        passed()
         outcome
     }
 

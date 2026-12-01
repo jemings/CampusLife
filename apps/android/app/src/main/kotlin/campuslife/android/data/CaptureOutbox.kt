@@ -93,13 +93,19 @@ class CaptureOutbox(
             db.captures().addAttachment(LocalAttachment(attachment.id, captureId, position, kept.sha256, body))
             db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
         }
+        wrote()
         return attachment.id
     }
 
     /** Seals the Capture; its capture.commit goes out once every Blob is stored (decision 6). Sealing again does nothing. */
-    fun seal(captureId: String, timeline: Timeline? = null): Unit = db.inTransaction {
+    fun seal(captureId: String, timeline: Timeline? = null) {
+        if (db.inTransaction { queueSeal(captureId, timeline) }) wrote()
+    }
+
+    /** Holding the transaction; false when the Capture was sealed already. */
+    private fun queueSeal(captureId: String, timeline: Timeline?): Boolean {
         val capture = requireNotNull(db.captures().get(captureId)) { "no capture $captureId" }
-        if (capture.seal == SEALED) return@inTransaction
+        if (capture.seal == SEALED) return false
         val draft = wireJson.decodeFromString(CaptureCommit.serializer(), capture.draft)
         val attachments = db.captures().attachments(captureId)
             .map { wireJson.decodeFromString(CommitAttachment.serializer(), it.body) }
@@ -107,6 +113,7 @@ class CaptureOutbox(
         val commit = draft.copy(attachments = attachments, timeline = timeline)
         db.enqueue(CommitCapture(UUID.randomUUID().toString(), commit), TransferState.HELD)
         db.settleHeldCommits()
+        return true
     }
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
