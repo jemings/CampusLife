@@ -185,3 +185,14 @@ def test_migration_0011_leaves_no_text_of_a_stash_it_drops_in_the_database_file(
     assert asyncio.run(open_the_hub()) == ((0,), True)
     wal = layout.database.with_name(layout.database.name + "-wal")
     assert LATE_TEXT.encode() not in b"".join(path.read_bytes() for path in (layout.database, wal) if path.exists())
+
+
+def test_migration_0013_leaves_a_hub_restored_at_null():
+    """A Hub migrated to 0013 was never restored since: a restore writes restored_at itself."""
+    conn = connect()
+    migrate(conn, MIGRATIONS[:12])
+    conn.execute("INSERT INTO hub_state (singleton, hub_id, epoch, change_seq) VALUES (1, 'h', 'e', 5)")
+
+    migrate(conn)
+
+    assert conn.execute("SELECT hub_id, epoch, change_seq, restored_at FROM hub_state").fetchall() == [("h", "e", 5, None)]

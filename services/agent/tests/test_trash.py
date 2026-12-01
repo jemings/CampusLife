@@ -12,9 +12,10 @@ from test_inbox import committed, relate, unclassified
 from test_search_index import index
 from test_user_data import ITEM, OTHER_ITEM, TAG, create_item, mutation, op, outcome, patch_item, relation, rows, task
 
-from campuslife_hub import audit, mutations, trash, user_data
+from campuslife_hub import audit, backup, identity, mutations, trash, user_data
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.clock import instant
+from campuslife_hub.core import open_core
 from campuslife_hub.search.index import Query
 
 __all__ = ["blob_store", "device", "index"]
@@ -244,3 +245,67 @@ async def test_the_search_follower_reads_the_tombstone_of_an_item_that_left_the_
     assert await index.find("그래프") == []
     assert (await index.query(db, Query.parse("그래프"))).hits == ()
     assert await index.documents() == []
+
+
+async def restored_hub(tmp_path, *batch_after_the_backup, restored_at=None):
+    """A Hub where ITEM went in the trash before a backup and `batch_after_the_backup` was applied after it, then that
+    backup restored, by the restore's clock at restored_at (default now), into tmp_path / "restored"."""
+    drive = tmp_path / "drive"
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await mutations.apply(core.db, [task(), op("delete", "item", ITEM)], core.hub_device)
+        deleted_at = rows(await feed(core.db), "item")[ITEM]["data"]["deleted_at"]
+        await backup.back_up(core, drive)
+        sent = await mutations.apply(core.db, list(batch_after_the_backup), core.hub_device)
+        assert all(result["result"] == "applied" for result in sent)
+    at = restored_at(deleted_at) if restored_at else datetime.now(UTC)
+    await backup.restore(drive, tmp_path / "restored", sync_roots=[], clock=lambda: at)
+    return tmp_path / "restored", at
+
+
+async def test_an_edit_resent_to_a_restored_hub_finds_an_item_the_trash_held_before_the_restore(tmp_path):
+    """D24 decision 5: the restore a device sent after the backup is sent again once the device is approved, within
+    SENT_RETENTION_DAYS of the restore; the first rounds of maintenance must not let the Item go before that."""
+    undo = op("restore", "item", ITEM)
+    root, restored_at = await restored_hub(tmp_path, undo)
+
+    async with open_core(root, create=False, sync_roots=[]) as core:
+        assert await trash.expire(core.db, now=restored_at + timedelta(days=59), trash_after=THIRTY_DAYS) == []
+        [again] = await mutations.apply(core.db, [undo], core.hub_device)
+
+    assert outcome(again) == {"result": "applied"}
+
+
+async def test_an_item_the_trash_held_before_the_restore_goes_once_devices_no_longer_keep_what_they_sent(tmp_path):
+    root, restored_at = await restored_hub(tmp_path)
+
+    async with open_core(root, create=False, sync_roots=[]) as core:
+        assert await trash.expire(core.db, now=restored_at + backup.RESEND_WINDOW, trash_after=THIRTY_DAYS) == []
+        gone = await trash.expire(core.db, now=restored_at + backup.RESEND_WINDOW + timedelta(days=1), trash_after=THIRTY_DAYS)
+
+    assert [expired.item for expired in gone] == [ITEM]
+
+
+async def test_an_item_deleted_the_moment_the_hub_was_restored_waits_as_one_deleted_before(tmp_path):
+    root, restored_at = await restored_hub(tmp_path, restored_at=lambda deleted_at: datetime.fromisoformat(deleted_at))
+
+    async with open_core(root, create=False, sync_roots=[]) as core:
+        assert await trash.expire(core.db, now=restored_at + timedelta(days=59), trash_after=THIRTY_DAYS) == []
+
+
+async def test_an_item_deleted_after_the_restore_goes_after_the_trash_period_alone(tmp_path):
+    root, restored_at = await restored_hub(tmp_path)
+
+    async with open_core(root, create=False, sync_roots=[]) as core:
+        await mutations.apply(core.db, [create_item(OTHER_ITEM), op("delete", "item", OTHER_ITEM)], core.hub_device)
+        gone = await trash.expire(core.db, now=later(31), trash_after=THIRTY_DAYS)
+
+    assert [expired.item for expired in gone] == [OTHER_ITEM]
+
+
+async def test_a_hub_never_restored_lets_an_item_go_after_the_trash_period_alone(tmp_path):
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await mutations.apply(core.db, [task(), op("delete", "item", ITEM)], core.hub_device)
+        assert await core.db.read(identity.restored_at) is None
+        gone = await trash.expire(core.db, now=later(31), trash_after=THIRTY_DAYS)
+
+    assert [expired.item for expired in gone] == [ITEM]

@@ -14,7 +14,7 @@ import pytest
 from test_blobs import WindowsError_
 from test_capture_commit import feed
 
-from campuslife_hub import artifacts, backup, changes, fsck, jobs, media, purge
+from campuslife_hub import artifacts, backup, changes, fsck, identity, jobs, media, purge
 from campuslife_hub.backup import BackupRefused, RestoreRefused
 from campuslife_hub.core import open_core, open_core_readonly
 from campuslife_hub.jobs import JobSpec, Pipeline
@@ -243,6 +243,42 @@ async def test_a_restore_says_whether_the_generation_is_older_than_what_devices_
     assert restored.beyond_resend is beyond
 
 
+async def test_a_restored_hub_knows_when_it_was_restored_and_a_hub_never_restored_does_not(tmp_path):
+    target = tmp_path / "drive"
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await backup.back_up(core, target, clock=Clock())
+        assert await core.db.read(identity.restored_at) is None
+
+    await backup.restore(target, tmp_path / "restored", sync_roots=[], clock=Clock(T0 + timedelta(days=3)))
+
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        assert await core.db.read(identity.restored_at) == "2026-03-05T01:00:00.000Z"
+
+
+def as_before_restored_at(target, name):
+    """Turn the generation's snapshot back into one taken by a Hub at the schema before 0013, as an older Hub took it."""
+    manifest = manifest_of(target, name)
+    snapshot = target / "generations" / name / manifest["database"]["file"]
+    os.chmod(snapshot, stat.S_IRUSR | stat.S_IWUSR)
+    with closing(sqlite3.connect(snapshot, isolation_level=None)) as conn:
+        conn.execute("ALTER TABLE hub_state DROP COLUMN restored_at")
+        conn.execute("PRAGMA user_version = 12")
+    manifest["database"]["sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    (target / "generations" / name / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+async def test_a_generation_an_older_hub_took_is_restored_knowing_when(tmp_path):
+    target = tmp_path / "drive"
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        generation = await backup.back_up(core, target, clock=Clock())
+    as_before_restored_at(target, generation.name)
+
+    await backup.restore(target, tmp_path / "restored", sync_roots=[], clock=Clock(T0 + timedelta(days=3)))
+
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        assert await core.db.read(identity.restored_at) == "2026-03-05T01:00:00.000Z"
+
+
 def device_row(device_id, name, state):
     return (
         "INSERT INTO devices (id, platform, device_name, app_version, state, created_at)"
@@ -295,6 +331,7 @@ async def test_a_restore_that_crashed_as_it_placed_the_database_never_serves_the
 
     async with open_core(restored, create=False, sync_roots=[]) as core:
         assert core.identity.epoch != old
+        assert await core.db.read(identity.restored_at) is not None
         assert await core.db.read(lambda snap: snap.execute("SELECT state FROM devices WHERE id = ?", (PHONE,)).fetchone()) == ("dormant",)
 
 
