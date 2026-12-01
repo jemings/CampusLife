@@ -104,6 +104,60 @@ async def test_an_empty_page_keeps_the_cursor(db):
     assert (body["changes"], body["next_since"], body["has_more"]) == ([], 99, False)
 
 
+MIB = 1024 * 1024
+OTHER_IDS = ["0f8fad5b-d9cb-469f-a165-70867728950e", "16fd2706-8baf-433b-82eb-8c7fada847da"]
+
+
+async def write_captures(db, notes):
+    ids = [CAPTURE_ID, *OTHER_IDS][: len(notes)]
+
+    def write_all(tx):
+        return [store.write(tx, EntityRef(Entity.CAPTURE, i), capture_row(i, note)) for i, note in zip(ids, notes, strict=True)]
+
+    await db.write(write_all)
+    return ids
+
+
+async def follow(db):
+    pages, since, has_more = [], 0, True
+    while has_more:
+        body = await page(db, since, 500)
+        pages.append(body)
+        since, has_more = body["next_since"], body["has_more"]
+    return pages
+
+
+async def test_a_page_stops_at_the_byte_cap_and_says_more_follows(db):
+    ids = await write_captures(db, ["a" * (7 * MIB)] * 3)
+    first = await page(db, 0, 500)
+    assert [row["id"] for row in first["changes"]] == ids[:2]
+    assert first["has_more"] is True
+    rest = await page(db, first["next_since"], 500)
+    assert [row["id"] for row in rest["changes"]] == ids[2:]
+    assert rest["has_more"] is False
+
+
+async def test_a_row_over_the_cap_is_a_page_of_its_own(db):
+    ids = await write_captures(db, ["a" * (17 * MIB), "b", "c"])
+    pages = await follow(db)
+    assert [[row["id"] for row in p["changes"]] for p in pages] == [ids[:1], ids[1:]]
+    assert [p["has_more"] for p in pages] == [True, False]
+
+
+async def test_following_byte_capped_pages_skips_and_repeats_nothing(db):
+    ids = await write_captures(db, ["a" * (9 * MIB), "b" * (9 * MIB), "c"])
+    pages = await follow(db)
+    assert [row["id"] for p in pages for row in p["changes"]] == ids
+    assert len(pages) == 2
+
+
+async def test_small_rows_still_fill_a_page_up_to_the_limit(db):
+    ids = await write_captures(db, ["a", "b", "c"])
+    body = await page(db, 0, 2)
+    assert [row["id"] for row in body["changes"]] == ids[:2]
+    assert body["has_more"] is True
+
+
 def with_evidence_of_an_unknown_kind():
     suggestion = contract_fixture("valid", "suggestion/suggestion", "create_assignment")
     return {**suggestion, "evidence": [contract_fixture("forward", "locator/locator", "kind_unknown"), *suggestion["evidence"]]}
