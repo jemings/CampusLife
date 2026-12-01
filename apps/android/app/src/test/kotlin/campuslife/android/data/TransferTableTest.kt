@@ -65,10 +65,12 @@ class TransferTableTest {
         val answers = listOf(
             OutboxEvent.APPLIED,
             OutboxEvent.CONFLICTED,
+            OutboxEvent.RECORDED,
             OutboxEvent.PARTLY_APPLIED,
             OutboxEvent.REFUSED,
             OutboxEvent.BLOBS_MISSING,
             OutboxEvent.BLOBS_GONE,
+            OutboxEvent.RETRIES_SPENT,
             OutboxEvent.UNSENDABLE,
         )
         for (state in outboxStates - PENDING) for (event in answers) assertEquals("$state $event", state, state.after(event))
@@ -78,6 +80,16 @@ class TransferTableTest {
     fun `a conflict in which the Hub wrote some keys waits for a pull as an applied Mutation does`() {
         assertEquals(PENDING.after(OutboxEvent.APPLIED), PENDING.after(OutboxEvent.PARTLY_APPLIED))
         assertEquals(SETTLED, PENDING.after(OutboxEvent.CONFLICTED))
+    }
+
+    @Test
+    fun `a refusal kept in a ConflictRecord settles as a conflict that wrote nothing does`() {
+        assertEquals(PENDING.after(OutboxEvent.CONFLICTED), PENDING.after(OutboxEvent.RECORDED))
+    }
+
+    @Test
+    fun `a commit that spent its retry answers needs attention`() {
+        assertEquals(REJECTED, PENDING.after(OutboxEvent.RETRIES_SPENT))
     }
 
     @Test
