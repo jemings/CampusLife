@@ -210,6 +210,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 
 - 비어 있거나 없는 data root에만 복원합니다. 기본으로 가장 최근에 끝난 세대를 고릅니다. 복원한 root를 계속 쓰려면 `campuslife-hub --root D:\CampusLife-restored autostart register`로 작업을 다시 등록합니다.
 - 복원하면 새 `epoch`를 발급합니다. 클라이언트는 `since=0`부터 다시 받고, Hub에 없는 Capture를 다시 올립니다(D3).
+- 복원한 Hub는 복원 시각을 기억합니다. 복원 전에 휴지통에 있던 Item은 휴지통 기간이 지나도 복원 뒤 60일(`backup.RESEND_WINDOW`)까지 남습니다. 백업 뒤 장치에서 되살린 Item을, 그 장치가 재승인 뒤 다시 보내는 restore가 찾을 수 있게 하기 위해서입니다. 복원 뒤에 지운 Item은 평소대로 휴지통 기간만 따릅니다.
 - **active였던 클라이언트 장치가 모두 dormant가 되어 다시 승인해야 합니다.** 출력이 그 장치들을 `device <id> <플랫폼> <이름> paired <시각> dormant`로 적고, 복원한 root를 넣은 승인·revoke 명령(`campuslife-hub --root <복원한 root> approve <id>`, `… revoke <id>`)을 알려 줍니다. 장치가 없으면 이 안내는 없습니다. 복원한 root로 Hub를 띄운 뒤, 손에 있는 장치는 승인하고 분실한 장치는 revoke합니다. `approve`는 승인한 장치의 플랫폼, 이름, 승인 전 마지막 접속·거부 시각을 출력합니다. 로컬 UI의 Devices에서도 됩니다. revoked 장치는 revoked로 남고 승인할 수 없습니다.
 - 백업 뒤에 pairing한 장치는 복원한 Hub가 모르므로(401 `unauthorized`) 다시 pairing합니다.
 - **백업 뒤에 한 purge는 복원으로 되돌려집니다.** 출력이 알려 주는 시각 뒤에 purge한 파일은 다시 purge합니다.
@@ -227,7 +228,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 |---|---|
 | 원본 Blob | 무기한(읽기 전용). Attachment·Artifact·Relation 어느 것도 가리키지 않게 된 Blob은 마지막으로 받은 지 7일 뒤 정리 |
 | tombstone(삭제 표시) | 무기한. purge 뒤에도 남음 |
-| 휴지통의 Item | 지운 지 30일(`serve --trash-days`, 1–3650일, `trash.DEFAULT_TRASH_AFTER`). 그동안은 restore로 되돌림. 지나면 1시간마다 하는 정리가 Item, 그 Item을 양끝 어느 쪽에 둔 Relation, 해소된 ConflictRecord를 함께 tombstone으로 만들고 audit `trash_expired`(참조만)를 남김. 그 Item과의 Relation으로만 분류됐던 Capture는 Inbox로 돌아옴. 열린 ConflictRecord가 있는 Item은 해소할 때까지 남음 |
+| 휴지통의 Item | 지운 지 30일(`serve --trash-days`, 1–3650일, `trash.DEFAULT_TRASH_AFTER`). 복원한 Hub에서 복원 전에 지운 Item은 복원 뒤 60일(`backup.RESEND_WINDOW`)도 지나야 함. 그동안은 restore로 되돌림. 지나면 1시간마다 하는 정리가 Item, 그 Item을 양끝 어느 쪽에 둔 Relation, 해소된 ConflictRecord를 함께 tombstone으로 만들고 audit `trash_expired`(참조만)를 남김. 그 Item과의 Relation으로만 분류됐던 Capture는 Inbox로 돌아옴. 열린 ConflictRecord가 있는 Item은 해소할 때까지 남음 |
 | ConflictRecord | 열린 것은 해소할 때까지. 해소된 것은 대상 Item이 휴지통에서 만료되거나 대상이 purge될 때까지(그 전에는 같은 Mutation의 재전송이 기록을 다시 만들지 않도록 남김). purge는 열린 기록도 함께 지움 |
 | purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |

@@ -194,7 +194,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
   - 행은 `{entity, id, rev, deleted, data}`입니다. entity는 capture, attachment, item, relation, tag, artifact, suggestion, conflict_record이고, 클라이언트는 모르는 entity의 행을 건너뜁니다(E18).
 - 쓰기: `POST /v1/mutations` → 필드 단위 compare-and-set(D18)
 - 충돌: 같은 키를 함께 바꾼 경우만 충돌로 판정하고, 진 값은 스칼라든 텍스트 본문이든 ConflictRecord 하나에 모두 보존합니다(D24). last-write-wins는 없습니다.
-- 복원·이전 뒤: `GET /v1/changes`와 `POST /v1/mutations`는 기준 epoch(`CampusLife-Epoch`)을 싣습니다. Hub의 epoch과 다르면 Hub가 본문을 읽기 전에 409 `epoch_changed`로 답하고, 클라이언트는 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 다시 보냅니다(D24).
+- 복원·이전 뒤: `GET /v1/changes`와 `POST /v1/mutations`는 기준 epoch(`CampusLife-Epoch`)을 싣습니다. Hub의 epoch과 다르면 Hub가 본문을 읽기 전에 409 `epoch_changed`로 답하고, 클라이언트는 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 다시 보냅니다(D24). 복원은 Hub에 복원 시각(`hub_state.restored_at`)을 남기고, 휴지통은 복원 전에 지운 Item을 복원 뒤 60일(`SENT_RETENTION_DAYS`)이 지날 때까지 만료하지 않습니다. 그 사이 장치가 다시 보내는 restore가 그 Item을 찾아야 하기 때문입니다.
 
 ## 11. 검색
 
