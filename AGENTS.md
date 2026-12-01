@@ -23,7 +23,7 @@ CampusLife is a local-first personal campus-life information hub, not only a lec
 - AI output never creates Items directly. It produces immutable Artifacts and Suggestions; an Item exists only after the user accepts (D9, D10).
 - Tailscale is private connectivity, not storage, message queue, or a guarantee that the laptop is awake.
 - Do not add SFTP, FolderSync, or any second ingestion path. Product sync is blob-first upload (sha256 keyed, order-independent chunks) followed by `capture.commit`, with hashes, ACK, retries, resumability, and idempotency (D7).
-- Clients must handle a hub `epoch` change (restore or migration) by resyncing from `since=0` and re-uploading captures the hub no longer has (D3).
+- Clients send their base epoch in the `CampusLife-Epoch` request header on `GET /v1/changes` and `POST /v1/mutations`. On 409 `epoch_changed` (after a restore or migration) they clear the cache, resync from `since=0`, and resend their kept Mutations in their first order, which also re-uploads captures the hub no longer has (D24).
 - Reminders are scheduled locally on each client from synced Item fields; the hub cannot push to phones (D19).
 - AI provider integrations must sit behind provider interfaces.
 - Original files are immutable by default; derived artifacts are versioned and reproducible.

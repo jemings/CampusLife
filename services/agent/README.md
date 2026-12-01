@@ -217,12 +217,17 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 ```
 
 - 비어 있거나 없는 data root에만 복원합니다. 기본으로 가장 최근에 끝난 세대를 고릅니다. 복원한 root를 계속 쓰려면 `campuslife-hub --root D:\CampusLife-restored autostart register`로 작업을 다시 등록합니다.
-- 복원하면 새 `epoch`를 발급합니다. 클라이언트는 `since=0`부터 다시 받고, Hub에 없는 Capture를 다시 올립니다(D3).
+- 복원하면 새 `epoch`를 발급합니다. 장치는 다시 승인한 뒤 첫 동기화에서 409 `epoch_changed`를 받고, 캐시를 비워 `since=0`부터 다시 받고, 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24, MULTI-DEVICE §3.2). 복원한 Hub가 이미 가진 것은 `duplicate`이고, 백업 뒤에 ACK되어 잃은 편집·삭제·해소·ConflictRecord와 Capture가 이 재전송으로 돌아옵니다. Hub에 없는 Capture는 그 commit이 `retry{missing_blobs}`를 받아 장치가 원본을 다시 올립니다.
 - 복원한 Hub는 복원 시각을 기억합니다. 복원 전에 휴지통에 있던 Item은 휴지통 기간이 지나도 복원 뒤 60일(`backup.RESEND_WINDOW`)까지 남습니다. 백업 뒤 장치에서 되살린 Item을, 그 장치가 재승인 뒤 다시 보내는 restore가 찾을 수 있게 하기 위해서입니다. 복원 뒤에 지운 Item은 평소대로 휴지통 기간만 따릅니다.
 - **active였던 클라이언트 장치가 모두 dormant가 되어 다시 승인해야 합니다.** 출력이 그 장치들을 `device <id> <플랫폼> <이름> paired <시각> dormant`로 적고, 복원한 root를 넣은 승인·revoke 명령(`campuslife-hub --root <복원한 root> approve <id>`, `… revoke <id>`)을 알려 줍니다. 장치가 없으면 이 안내는 없습니다. 복원한 root로 Hub를 띄운 뒤, 손에 있는 장치는 승인하고 분실한 장치는 revoke합니다. `approve`는 승인한 장치의 플랫폼, 이름, 승인 전 마지막 접속·거부 시각을 출력합니다. 로컬 UI의 Devices에서도 됩니다. revoked 장치는 revoked로 남고 승인할 수 없습니다.
 - 백업 뒤에 pairing한 장치는 복원한 Hub가 모르므로(401 `unauthorized`) 다시 pairing합니다.
 - **백업 뒤에 한 purge는 복원으로 되돌려집니다.** 출력이 알려 주는 시각 뒤에 purge한 파일은 다시 purge합니다.
-- 장치는 보낸 편집을 60일(`SENT_RETENTION_DAYS`) 보관했다가 복원된 Hub에 다시 보냅니다(D24). 그래서 60일보다 오래된 세대로 복원하면 출력이 `warning: the generation is more than 60 days old`로 시작하는 경고를 냅니다. 백업 뒤에 했지만 60일보다 먼저 보낸 편집은 장치가 이미 지웠으므로 되살아나지 않습니다. Windows 로컬 UI에서 백업 뒤에 한 편집과 백업 뒤 생긴 Suggestion의 수락은 나이와 상관없이 되살아나지 않습니다(Outbox가 없거나 다시 만든 Suggestion의 id가 다름).
+- 장치는 보낸 편집을 처음 보낸 시각부터 60일(`SENT_RETENTION_DAYS`) 보관했다가 복원된 Hub에 다시 보냅니다(D24). 그래서 60일보다 오래된 세대로 복원하면 출력이 `warning: the generation is more than 60 days old`로 시작하는 경고를 냅니다. 되도록 가장 최근 세대로 복원하고, 장치를 곧바로 다시 승인합니다.
+- 복원으로 되살릴 수 없는 것:
+  - 백업 뒤에 했지만 복원보다 60일 넘게 먼저 보낸 편집. 장치가 이미 지웠습니다. 옛 세대로 복원할수록 이 범위가 넓어집니다.
+  - Windows 로컬 UI에서 백업 뒤에 한 편집과 `/conflicts` 해소(Outbox가 없음).
+  - 백업 뒤 생긴 Suggestion의 수락. 다시 만든 Suggestion은 id가 달라 수락이 장치의 rejected 목록으로 갑니다.
+  - 장치에서 원본을 정리한(D14 자동 정리, 또는 "공간 확보" 수동 정리) Capture 가운데 복원한 세대에 없는 것. 보관 기간과 상관없이 올릴 원본이 없어, 장치는 그 commit을 rejected 목록으로 옮깁니다. 자동 정리는 `backed_up_at`이 찍힌 뒤에만 하므로 그 Blob을 담은 세대나 그 뒤 세대로 복원하면 남아 있습니다. 그보다 옛 세대로 복원하거나, `backed_up_at` 없이 "노트북에만 있음" 경고를 넘기고 수동 정리한 원본은 되살릴 수 없습니다.
 - 세대의 Blob이 하나라도 드라이브에 없거나 손상됐으면 복원 전체를 거부합니다(부분 복원은 조용한 데이터 손실이라 그런 옵션은 없습니다). `--generation`으로 다른 세대를 고르거나 다른 백업 드라이브를 씁니다. 원래 Hub가 남아 있으면 `fsck`로 그 Blob을 확인하고 새 백업을 만듭니다.
 - 복원이 DB를 놓은 뒤 끝나기 전에 끊기면(전원 차단 등) 그 세대의 백업 기록과 `backed_up_at`이 빠집니다. 데이터는 잃지 않고, 다음 백업이 `backed_up_at`을 다시 찍습니다.
 
@@ -241,9 +246,9 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
-| 장치가 보낸 Mutation(클라이언트 Outbox) | ACK 뒤 60일(계약 상수 `SENT_RETENTION_DAYS`, Hub 결과 보관 90일보다 짧음). `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
+| 장치가 보낸 Mutation(클라이언트 Outbox) | 처음 보낸 지 60일(계약 상수 `SENT_RETENTION_DAYS`). Hub는 적용한 때부터 90일 결과를 기억하고 적용은 처음 보낸 뒤라서, 장치가 보관 중이면 Hub도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
-| `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
+| `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급, 충돌 해소 `conflict_resolved`, 휴지통 만료 `trash_expired` 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | 장치 토큰 해시 | revoke된 장치도 남김(그 토큰에 `device_revoked`로 답하기 위해). 재발급으로 끝난 토큰은 새 토큰이 처음 성공할 때, 쓰이지 않은 새 토큰은 다시 재발급할 때 지움 |
 | pairing secret 해시 | 쓴 것은 남김(Hub를 다시 시작해도 재사용을 잡기 위해). 쓰지 않은 것은 새 코드를 만들 때 지움 |
 | 로그 `logs\hub.log` | 지금 파일과 이전 파일 5개(`hub.log.1`…`.5`), 각 5 MiB, 최대 30 MiB. 비밀 값과 강의 본문은 가림(E19) |

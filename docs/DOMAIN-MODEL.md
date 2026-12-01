@@ -46,9 +46,9 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - Relation `locators`는 사용자가 Suggestion을 수락할 때 Hub가 그 evidence에서 복사하는 근거 위치들입니다(D10). evidence Relation에만 있고, 각 Locator의 anchor(blob 또는 capture)는 `to`와 같습니다. 모르는 Relation type의 locators는 막지 않습니다(알려진 type은 Relation `type`의 `examples`, 곧 알려진 값 목록으로 판정합니다). 한 원본의 여러 곳(예: p.2와 p.5)은 Relation 하나의 locators에 함께 담깁니다. 클라이언트는 쓰지 않습니다.
 - AnnotationLayer(#17)의 스키마는 그 이슈가 추가합니다(E20).
 - ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hub가 쓰지 않은 값을 보존합니다(D24). Mutation 하나에 기록 하나라서 재전송이 기록을 겹쳐 만들지 않습니다.
-  - 대상은 `conflict` 결과의 `conflicted_fields` 전부(스칼라·날짜 묶음 포함)와 `rejected{deleted}`된 patch의 키 전부입니다. `suggestion.accept`가 거절된 것은 Suggestion이 의도를 가지므로 기록하지 않습니다.
+  - 대상은 `conflict` 결과의 `conflicted_fields` 전부(스칼라·날짜 묶음 포함)와 `rejected{deleted}`된 patch의 키 전부입니다. 즉시 purge한 엔터티에 온 patch와 `suggestion.accept`가 거절된 것(Suggestion이 의도를 가짐)은 기록하지 않습니다.
   - `set`(patch의 set 모양 그대로)과 `resolved` 중 정확히 하나를 가집니다. 클라이언트는 `set`이 있을 때만 열린 기록으로 봅니다. 해소는 어느 기기에서든 `conflict.resolve` op로 하고, Hub가 `set`을 지우고 `resolved`를 씁니다.
-  - 해소된 기록은 남아 같은 Mutation의 재전송이 기록을 다시 열지 못하게 합니다. 대상 엔터티를 즉시 purge하면 기록도 tombstone이 됩니다.
+  - 해소된 기록은 남아 같은 Mutation의 재전송이 기록을 다시 열지 못하게 합니다. 대상 엔터티를 즉시 purge하면 열린 기록까지 tombstone이 되고, Item이 휴지통에서 만료되면 해소된 기록이 함께 tombstone이 됩니다. 열린 기록이 있는 Item은 만료되지 않습니다.
 
 ### Hub 파생 (읽기 전용으로 동기화)
 
@@ -78,7 +78,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Entity | 주요 필드 |
 |---|---|
 | Device | id, platform(android\|ipados\|windows_hub), device_name, app_version, state(active\|dormant\|revoked), created_at, last_seen_at, last_rejected_at, last_status?(마지막 status heartbeat), last_status_at? |
-| audit_log | seq, at, event, subject?, details. pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급·retire를 기록하고(#19) 외부 AI 전송, 삭제, 충돌 해소가 더해집니다. append-only, Hub 전용, 동기화하지 않음 |
+| audit_log | seq, at, event, subject?, details. pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급·retire(#19), 충돌 해소 `conflict_resolved`와 휴지통 만료 `trash_expired`(#18)를 기록하고, 외부 AI 전송과 삭제가 더해집니다. append-only, Hub 전용, 동기화하지 않음 |
 
 - Hub는 토큰과 pairing secret의 SHA-256만 저장합니다(`device_tokens`, `pairing_secrets`). 이 값(예전 표의 `token_hash`)은 Hub DB에만 있고 wire에 나가지 않습니다(D6). 장치마다 current 토큰 하나와, 재발급한 뒤 아직 쓰이지 않은 pending 토큰 하나까지 있습니다. 계약의 Device 모양은 pairing offer(QR), pair 요청·응답, status heartbeat뿐입니다(E20, D23).
 - `windows_hub`는 Hub 자신의 Device 행이고 로컬 import가 씁니다. pair하는 장치는 `android`·`ipados`입니다.
@@ -194,7 +194,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
   - 행은 `{entity, id, rev, deleted, data}`입니다. entity는 capture, attachment, item, relation, tag, artifact, suggestion, conflict_record이고, 클라이언트는 모르는 entity의 행을 건너뜁니다(E18).
 - 쓰기: `POST /v1/mutations` → 필드 단위 compare-and-set(D18)
 - 충돌: 같은 키를 함께 바꾼 경우만 충돌로 판정하고, 진 값은 스칼라든 텍스트 본문이든 ConflictRecord 하나에 모두 보존합니다(D24). last-write-wins는 없습니다.
-- 복원·이전 뒤: `GET /v1/changes`와 `POST /v1/mutations`는 기준 epoch(`CampusLife-Epoch`)을 싣습니다. Hub의 epoch과 다르면 Hub가 본문을 읽기 전에 409 `epoch_changed`로 답하고, 클라이언트는 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 다시 보냅니다(D24). 복원은 Hub에 복원 시각(`hub_state.restored_at`)을 남기고, 휴지통은 복원 전에 지운 Item을 복원 뒤 60일(`SENT_RETENTION_DAYS`)이 지날 때까지 만료하지 않습니다. 그 사이 장치가 다시 보내는 restore가 그 Item을 찾아야 하기 때문입니다.
+- 복원·이전 뒤: `GET /v1/changes`와 `POST /v1/mutations`는 기준 epoch(`CampusLife-Epoch`)을 싣습니다. Hub의 epoch과 다르면 Hub가 본문을 읽기 전에 409 `epoch_changed`로 답하고, 클라이언트는 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24). 클라이언트가 보관하고 rejected 목록으로 옮기는 규칙은 MULTI-DEVICE §3.3에 있습니다. 복원은 Hub에 복원 시각(`hub_state.restored_at`)을 남기고, 휴지통은 복원 전에 지운 Item을 복원 뒤 60일(`SENT_RETENTION_DAYS`)이 지날 때까지 만료하지 않습니다. 그 사이 장치가 다시 보내는 restore가 그 Item을 찾아야 하기 때문입니다.
 
 ## 11. 검색
 
