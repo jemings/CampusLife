@@ -17,6 +17,7 @@ from campuslife_hub.extract import formats
 from campuslife_hub.extract.extractors import ARCHIVE, MEDIA, TEXT
 from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.extract.limits import MiB
+from campuslife_hub.extract.running import Answer, run_child
 from campuslife_hub.jobs import JobState, OutcomeCode
 
 __all__ = ["blob_store", "device"]
@@ -214,3 +215,58 @@ async def test_an_inner_archive_is_read_from_a_file_so_it_takes_no_memory_of_its
     assert (read.state, read.outcome_code) == (JobState.SUCCEEDED, None)
     [body] = (await bodies_by_blob(hub)).values()
     assert places(body)[1:] == [("paragraph", "정렬 노트", None, {"kind": "archive_member", "member": ["inner.zip", "노트.txt"]})]
+
+
+class FirstAttempt:
+    attempts = 1
+
+
+async def read_in_the_child(tmp_path, path, media_type, limits=MEDIA.limits):
+    """The media extractor's payload for path, read in the real child."""
+    request = {"op": "extract", "path": str(path), "entry": MEDIA.entry, "params": dict(MEDIA.accepts[media_type])}
+    judged = await run_child(FirstAttempt(), request, limits, tmp_path / "work")
+    assert isinstance(judged, Answer) and not judged.partial, judged
+    [block] = judged.result["blocks"]
+    return block["payload"]
+
+
+MP3_320 = b"\xff\xfb\xe0\x44" + bytes(1040)
+"""An MPEG-1 layer III frame at 320 kbit/s and 44.1 kHz: 1,044 bytes, 1,152 samples."""
+
+
+async def test_a_two_hour_mp3_at_320_kbits_states_its_length(tmp_path):
+    """Some 280 MiB: a length past any bound on the file's size, read in the few frames tinytag needs."""
+    path = tmp_path / "lecture.mp3"
+    frames = MP3_320 * 1024
+    with path.open("wb") as written:
+        for _ in range(7_340 * 44_100 // 1_152 // 1024):
+            written.write(frames)
+
+    payload = await read_in_the_child(tmp_path, path, formats.MP3)
+
+    assert 7_300_000 < payload["duration_ms"] < 7_400_000
+    assert payload["tracks"] == [{"type": "audio", "sample_rate": 44100, "channels": 2, "duration_ms": payload["duration_ms"]}]
+
+
+async def test_a_three_gib_wav_states_its_length(tmp_path):
+    """48 kHz, 24-bit stereo, a little over three hours; sparse, since tinytag reads only its chunk headers."""
+    data = 3 << 30
+    form = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, 48000, 48000 * 6, 6, 24)
+    path = tmp_path / "recording.wav"
+    with path.open("wb") as written:
+        written.write(b"RIFF" + struct.pack("<I", 4 + len(form) + 8 + data) + b"WAVE" + form + b"data" + struct.pack("<I", data))
+        written.truncate(12 + len(form) + 8 + data)
+
+    payload = await read_in_the_child(tmp_path, path, formats.WAV)
+
+    assert payload["duration_ms"] == round(data / (48000 * 6) * 1000)
+    assert payload["tracks"][0]["sample_rate"] == 48000
+
+
+async def test_junk_after_an_id3_tag_ends_at_the_read_budget_as_one_audio_track(tmp_path):
+    path = tmp_path / "noise.mp3"
+    path.write_bytes(b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff" * (8 * MiB))
+
+    payload = await read_in_the_child(tmp_path, path, formats.MP3, replace(MEDIA.limits, tinytag_read_bytes=MiB))
+
+    assert payload == {"tracks": [{"type": "audio"}]}
