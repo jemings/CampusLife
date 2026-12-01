@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from campuslife_contracts import validate
 from conftest import contract_fixture
@@ -102,6 +104,114 @@ async def test_an_empty_page_keeps_the_cursor(db):
     await db.write(lambda tx: store.write(tx, EntityRef(Entity.ITEM, ITEM_ID), item_row()))
     body = await page(db, 99, 10)
     assert (body["changes"], body["next_since"], body["has_more"]) == ([], 99, False)
+
+
+MIB = 1024 * 1024
+CAP = changes.PAGE_MAX_BYTES
+OTHER_IDS = ["0f8fad5b-d9cb-469f-a165-70867728950e", "16fd2706-8baf-433b-82eb-8c7fada847da"]
+MOST_PAGES = 20
+
+
+def serialized_size(row):
+    return len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+async def write_captures(db, notes):
+    ids = [CAPTURE_ID, *OTHER_IDS][: len(notes)]
+
+    def write_all(tx):
+        return [store.write(tx, EntityRef(Entity.CAPTURE, i), capture_row(i, note)) for i, note in zip(ids, notes, strict=True)]
+
+    await db.write(write_all)
+    return ids
+
+
+async def follow(db):
+    pages, since, has_more = [], 0, True
+    while has_more:
+        assert len(pages) < MOST_PAGES
+        body = await page(db, since, 500)
+        assert body["changes"]
+        pages.append(body)
+        since, has_more = body["next_since"], body["has_more"]
+    return pages
+
+
+async def row_sizes(db, count):
+    sizes, since = [], 0
+    for _ in range(count):
+        body = await page(db, since, 1)
+        sizes.append(serialized_size(body["changes"][0]))
+        since = body["next_since"]
+    return sizes
+
+
+async def test_the_cap_is_16_mib_as_decided_in_d34():
+    assert CAP == 16 * MIB
+
+
+async def test_a_page_stops_at_the_byte_cap_and_says_more_follows(db):
+    ids = await write_captures(db, ["a" * (CAP // 3 + 1)] * 3)
+    first = await page(db, 0, 500)
+    assert [row["id"] for row in first["changes"]] == ids[:2]
+    assert first["has_more"] is True
+    rest = await page(db, first["next_since"], 500)
+    assert [row["id"] for row in rest["changes"]] == ids[2:]
+    assert rest["has_more"] is False
+
+
+async def test_a_row_over_the_cap_is_a_page_of_its_own(db):
+    ids = await write_captures(db, ["a" * (CAP + 1), "b", "c"])
+    pages = await follow(db)
+    assert [[row["id"] for row in p["changes"]] for p in pages] == [ids[:1], ids[1:]]
+    assert [p["has_more"] for p in pages] == [True, False]
+
+
+async def test_following_byte_capped_pages_skips_and_repeats_nothing(db):
+    ids = await write_captures(db, ["a" * (CAP // 2 + 1), "b" * (CAP // 2 + 1), "c"])
+    pages = await follow(db)
+    assert [row["id"] for p in pages for row in p["changes"]] == ids
+    assert len(pages) == 2
+
+
+async def two_rows_summing_to(db, total):
+    """Two Captures whose feed rows add up to exactly `total` bytes; the second is written again to reach it."""
+    first, second = (CAPTURE_ID, OTHER_IDS[0])
+    await write_captures(db, ["a" * (CAP // 2), "b"])
+    sizes = await row_sizes(db, 2)
+    note = "b" * (1 + total - sum(sizes))
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.CAPTURE, second), capture_row(second, note)))
+    return first, second
+
+
+async def test_exact_bound_fits(db):
+    first, second = await two_rows_summing_to(db, CAP)
+    body = await page(db, 0, 500)
+    assert sum(serialized_size(row) for row in body["changes"]) == CAP
+    assert [row["id"] for row in body["changes"]] == [first, second]
+    assert body["has_more"] is False
+
+
+async def test_one_byte_over_the_bound_is_left_for_the_next_page(db):
+    first, second = await two_rows_summing_to(db, CAP + 1)
+    body = await page(db, 0, 500)
+    assert [row["id"] for row in body["changes"]] == [first]
+    assert body["has_more"] is True
+    rest = await page(db, body["next_since"], 500)
+    assert [row["id"] for row in rest["changes"]] == [second]
+
+
+async def test_korean_rows_are_counted_in_utf8_bytes(db):
+    ids = await write_captures(db, ["가" * (CAP // 6 + 1)] * 2)
+    pages = await follow(db)
+    assert [[row["id"] for row in p["changes"]] for p in pages] == [ids[:1], ids[1:]]
+
+
+async def test_small_rows_still_fill_a_page_up_to_the_limit(db):
+    ids = await write_captures(db, ["a", "b", "c"])
+    body = await page(db, 0, 2)
+    assert [row["id"] for row in body["changes"]] == ids[:2]
+    assert body["has_more"] is True
 
 
 def with_evidence_of_an_unknown_kind():

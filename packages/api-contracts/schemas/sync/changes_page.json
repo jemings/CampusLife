@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/sync/changes_page.json",
   "title": "Changes page",
-  "description": "GET /v1/changes?since=N (D3, E18): the current state of every row whose rev is above N. The client overwrites its rows, stores next_since, and asks again while has_more. Open: clients ignore members, and rows of entities, they do not know.",
+  "description": "GET /v1/changes?since=N (D3, E18): the current state of every row whose rev is above N. The client overwrites its rows, stores next_since, and asks again while has_more. The Hub ends a page early, at fewer rows than the limit, when its serialized size would pass the byte cap (D34); a single row larger than the cap is a page of its own. Open: clients ignore members, and rows of entities, they do not know.",
   "type": "object",
   "required": ["hub_id", "epoch", "changes", "next_since", "has_more"],
   "x-feed-order": true,

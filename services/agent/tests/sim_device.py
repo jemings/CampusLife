@@ -164,9 +164,13 @@ class SimHub:
 
     async def feed(self) -> dict[tuple[str, str], dict]:
         """Every row since=0 gives, as a client that starts from nothing caches it."""
-        page = await self.core.db.read(lambda snap: changes.page(snap, 0, 1_000_000))
-        assert not page["has_more"]
-        return {(row["entity"], row["id"]): row["data"] for row in page["changes"] if not row["deleted"]}
+        cache: dict[tuple[str, str], dict] = {}
+        since, has_more = 0, True
+        while has_more:
+            page = await self.core.db.read(lambda snap, since=since: changes.page(snap, since, 500))
+            cache.update({(row["entity"], row["id"]): row["data"] for row in page["changes"] if not row["deleted"]})
+            since, has_more = page["next_since"], page["has_more"]
+        return cache
 
     async def change_seq(self) -> int:
         (seq,) = await self.core.db.read(lambda snap: snap.execute("SELECT change_seq FROM hub_state").fetchone())
