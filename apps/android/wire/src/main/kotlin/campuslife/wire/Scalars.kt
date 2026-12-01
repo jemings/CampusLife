@@ -104,7 +104,7 @@ data class LocalTimeRule(
     @SerialName("until_date") val untilDate: LocalDate,
 )
 
-/** An Item's starts_at or due_at: an instant, or a [LocalDay] when all_day is true (D11). */
+/** An Item's starts_at, ends_at or due_at: an instant, or a [LocalDay] when all_day is true (D11). */
 @Serializable(with = DateValueSerializer::class)
 sealed interface DateValue {
     data class At(val instant: Instant) : DateValue
