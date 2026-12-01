@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/common/reminders.json",
+  "title": "Reminders",
+  "description": "The moments each client schedules a local notification for the Item at, from its synced copy (D19); the Hub never sends one. Each moment once.",
+  "type": "array",
+  "uniqueItems": true,
+  "items": { "$ref": "instant.json" }
+}

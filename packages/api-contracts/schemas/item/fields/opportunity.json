@@ -9,6 +9,10 @@
     "eligibility_text": { "description": "Who may apply, as worded by the notice.", "type": "string", "minLength": 1 },
     "due_text": { "description": "The deadline as originally worded, such as 3월 16일 18시까지 (D11).", "$ref": "../../common/original_text.json" },
     "organization_id": { "description": "id of the organization Item behind it.", "$ref": "../../common/uuid.json" },
-    "url": { "description": "Where it is published, as a capture url.", "$ref": "../../capture/capture.json#/properties/url" }
+    "url": { "description": "Where it is published, as a capture url.", "$ref": "../../capture/capture.json#/properties/url" },
+    "documents_text": { "description": "What to hand in with the application, as worded by the notice.", "$ref": "../../common/original_text.json" },
+    "progress": { "description": "Where the user's application stands; absent until the user tracks it.", "$ref": "../../common/progress.json" },
+    "priority": { "description": "high or low; absent is normal.", "$ref": "../../common/priority.json" },
+    "reminders": { "description": "When to be reminded of it (D19).", "$ref": "../../common/reminders.json" }
   }
 }

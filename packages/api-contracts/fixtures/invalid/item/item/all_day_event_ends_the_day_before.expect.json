@@ -1,0 +1,6 @@
+[
+  {
+    "path": "/ends_at",
+    "rule": "range_order"
+  }
+]

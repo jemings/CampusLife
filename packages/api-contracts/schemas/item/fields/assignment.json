@@ -8,6 +8,9 @@
   "properties": {
     "course_id": { "description": "id of the course Item.", "$ref": "../../common/uuid.json" },
     "due_text": { "description": "The deadline as originally worded, such as 23:59까지 (D11).", "$ref": "../../common/original_text.json" },
-    "submission": { "description": "How to hand it in, as worded by the course.", "type": "string", "minLength": 1 }
+    "submission": { "description": "How to hand it in, as worded by the course.", "type": "string", "minLength": 1 },
+    "progress": { "description": "Where the work stands; absent until the user tracks it.", "$ref": "../../common/progress.json" },
+    "priority": { "description": "high or low; absent is normal.", "$ref": "../../common/priority.json" },
+    "reminders": { "description": "When to be reminded of it (D19).", "$ref": "../../common/reminders.json" }
   }
 }

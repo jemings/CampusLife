@@ -69,14 +69,26 @@ def _member_fits(validator, schema: dict, name: str, value: object) -> bool:
     return next(validator.descend(value, member_schema), None) is None
 
 
+def _is_local_date(value: object) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("date"), str)
+
+
+def _positions(start: object, end: object) -> tuple[object, object]:
+    """Where two ends sit in their range: a pair of local_dates ({date, tz}) by their dates alone, as each is placed on
+    the calendar whatever its zone; any other pair as they are."""
+    if _is_local_date(start) and _is_local_date(end):
+        return start["date"], end["date"]
+    return start, end
+
+
 def _range_order(validator, pairs, instance, schema):
     if not isinstance(instance, dict):
         return
     for pair in pairs:
-        start, end = instance.get(pair["start"]), instance.get(pair["end"])
+        start, end = _positions(instance.get(pair["start"]), instance.get(pair["end"]))
         if not _comparable(start, end):
             continue
-        if not (_member_fits(validator, schema, pair["start"], start) and _member_fits(validator, schema, pair["end"], end)):
+        if not _members_fit(validator, schema, instance, [pair["start"], pair["end"]]):
             continue
         in_order = start < end if pair.get("strict", False) else start <= end
         if not in_order:

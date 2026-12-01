@@ -35,13 +35,13 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 | Entity | 주요 필드 |
 |---|---|
-| Item | id, kind, schema_version(≥ 1), title, body?, starts_at?, due_at?, all_day?, fields{…}, rev(≥ 0), deleted_at? |
+| Item | id, kind, schema_version(≥ 1), title, body?, starts_at?, ends_at?, due_at?, all_day?, fields{…}, rev(≥ 0), deleted_at? |
 | Relation | id = `"{from}\|{type}\|{to}"`, from, type, to, locators[]?(Hub) |
 | Tag | id, name, color(`#rrggbb`) |
 | AnnotationLayer | id, target_blob_sha256, page_number, author_device_id, rev, drawing_blob, strokes_blob, page_box, conflict_of? |
 | ConflictRecord | id(= 그 patch 또는 conflict.resolve의 mutation_id), entity_ref, set?{key: change}(열림, patch 또는 conflict.resolve가 진 키), resolved?{at, mutation_id}(해소). 모든 멤버를 Hub가 씀. `rejected{deleted}`인 conflict.resolve는 기록을 만들지 않음 |
 
-- Item에는 `status` 열이 없습니다. task의 상태는 `fields.progress` 하나입니다(U4).
+- Item에는 `status` 열이 없습니다. task의 상태는 `fields.progress` 하나입니다(U4). assignment와 opportunity도 같은 `progress`를 선택 field로 씁니다(#10 결정 5).
 - Relation `type`은 `about, supersedes, rendition_of, evidence, tagged, conflicts_with`이며 Hub가 보내는 쪽에서 열린 값입니다. Tag 부여는 `item:<id>` → `tag:<id>`인 `tagged` Relation입니다. `rendition_of`는 사용자가 수동으로 잇는 Relation(교수가 배포한 PDF가 PPTX의 렌디션)이고, Hub가 만든 렌디션은 Relation이 아니라 rendition Artifact입니다(D26).
 - Relation `locators`는 사용자가 Suggestion을 수락할 때 Hub가 그 evidence에서 복사하는 근거 위치들입니다(D10). evidence Relation에만 있고, 각 Locator의 anchor(blob 또는 capture)는 `to`와 같습니다. 모르는 Relation type의 locators는 막지 않습니다(알려진 type은 Relation `type`의 `examples`, 곧 알려진 값 목록으로 판정합니다). 한 원본의 여러 곳(예: p.2와 p.5)은 Relation 하나의 locators에 함께 담깁니다. 클라이언트는 쓰지 않습니다.
 - AnnotationLayer(#17)의 스키마는 그 이슈가 추가합니다(E20).
@@ -98,24 +98,32 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | term | year, semester(first\|summer\|second\|winter), starts_on, ends_on | MVP |
 | course | term_id?, instructor?, room?, credits?, schedule_slots[]?(local_time_rule), default_cloud_policy?, confirm_each_send? | MVP |
 | lecture_session | course_id, date(local_date) | 녹음 시작 시 생성 |
-| assignment | course_id, due_text, submission | MVP |
-| exam | course_id, scope_text | MVP |
-| task | progress(inbox/planned/in_progress/blocked/completed/cancelled), reminders[] | MVP |
+| assignment | course_id, due_text, submission, progress?, priority?, reminders[]? | MVP |
+| exam | course_id, scope_text, priority?, reminders[]? | MVP. 시작은 `starts_at`, 끝은 `ends_at` |
+| task | progress(inbox/planned/in_progress/blocked/completed/cancelled), priority?, reminders[]? | MVP |
 | note | forked_from_artifact? (`refs[]`는 #8이 추가, E20) | MVP |
-| event | category?, place_text?, organization_id?, url? | 시작은 `starts_at`. 끝 시각은 #10 |
-| announcement | category?, organization_id?, url? | 본문은 `body`, 공지가 정한 기한은 `due_at` |
-| opportunity | category?, eligibility_text?, due_text?, organization_id?, url? | 접수 시작 `starts_at`, 마감 `due_at` |
+| event | category?, place_text?, organization_id?, url?, reminders[]? | 시작은 `starts_at`, 끝은 `ends_at` |
+| announcement | category?, organization_id?, url?, reminders[]? | 본문은 `body`, 공지가 정한 기한은 `due_at` |
+| opportunity | category?, eligibility_text?, due_text?, documents_text?, organization_id?, url?, progress?, priority?, reminders[]? | 접수 시작 `starts_at`, 마감 `due_at`. `progress`는 사용자의 지원 진행 상태, `documents_text`는 제출 서류의 원문 |
 | organization | category?, url? | 다른 kind가 `organization_id`로 가리킴 |
 | place, person | — | 미룸: place는 소비자가 없고, person은 민감정보 |
 
-- 일정 로직에 필요한 날짜(`starts_at`, `due_at`, `all_day`)는 공통 열입니다. `all_day`가 true면 날짜는 `local_date`, 아니면 `instant`입니다. 상태 공통 열은 없습니다(U4).
+- 일정 로직에 필요한 날짜(`starts_at`, `ends_at`, `due_at`, `all_day`)는 공통 열입니다. `all_day`가 true면 날짜는 `local_date`, 아니면 `instant`입니다. 상태 공통 열은 없습니다(U4).
+  - `ends_at`은 끝나는 때입니다(#10 결정 2). `starts_at`이 있을 때만 두고 그보다 앞서지 않습니다(규칙 `range_order`). `local_date`이면 그날까지 포함하고, 두 `local_date`는 `tz`와 상관없이 `date`로 비교합니다. 같은 날이면 하루짜리 종일 일정입니다.
+  - 네 열은 함께만 성립하므로, patch가 그중 하나를 충돌로 잃으면 Hub는 같은 patch의 나머지 날짜 열도 함께 보류합니다(`BOUND_KEYS`).
+  - kind마다 날짜의 뜻이 다릅니다. opportunity의 `starts_at`은 접수 시작이고 행사 시작이 아닙니다.
+- 알림·우선순위·진행 상태는 공유 정의 하나를 `$ref`합니다(#10 결정 1·4·5).
+  - `reminders`(`common/reminders`): 알림을 울릴 `instant` 목록(중복 없음)입니다. 각 클라이언트가 동기화한 사본으로 OS 로컬 알림을 예약합니다(D19). task, assignment, exam, event, announcement, opportunity가 가집니다.
+  - `priority`(`common/priority`): `high` 또는 `low`이고, 없으면 보통입니다. `normal`은 쓰지 않습니다. task, assignment, exam, opportunity가 가집니다.
+  - `progress`(`common/progress`): task는 필수, assignment와 opportunity는 선택입니다. 그래서 patch의 `fields.progress`를 `to: null`로 지우는 것은 계약 검증을 통과하고, task에서 지우는 patch는 Hub 적용기가 `schema`로 거부합니다.
+  - 셋 다 닫힌 값 타입이라 첫 클라이언트 배포 뒤에는 멤버를 더할 수 없습니다(D20).
 - `kind`는 `^[a-z][a-z_]*$`인 열린 값입니다.
 - event·announcement·opportunity·organization(#9 결정 8)
   - `category`는 닫힌 enum이 아니라 `common/open_name`(`^[a-z][a-z_]*$`)인 열린 이름입니다. kind마다 `examples`는 클라이언트가 고르기 목록으로 내놓는 값이고, 그 밖의 값도 보존합니다.
   - 둘 이상의 kind가 정의한 field(`category`, `organization_id`, `url`, `course_id`, `due_text` 등)는 공유 정의 하나를 `$ref`합니다. 시험이 이런 이름을 스스로 찾으므로, 다음 kind가 기존 이름을 쓰는 순간 같은 규칙이 걸립니다. patch의 `fields.<key>`는 그 키를 정의한 kind 가운데 하나에만 맞아도 통과하므로, 한 kind만 느슨해지면 모든 kind의 patch가 느슨해지기 때문입니다.
   - 소속은 `organization_id`(organization Item의 id)로 가리킵니다. `course.term_id`와 같은 방식입니다.
   - `url`은 Capture `url`과 같은 규칙(`http(s)://`, 공백·제어문자 없음)입니다.
-  - 날짜는 공통 열을 씁니다(D10). 행사 끝 시각과 알림(reminders)은 #10이 정합니다.
+  - 날짜는 공통 열을 씁니다(D10). 행사 끝은 `ends_at`, 알림은 `reminders`입니다.
 - 클라이언트는 모르는 kind를 제목·날짜·본문만으로 렌더링합니다.
 - 성적, 주민등록번호, 금융정보 등 불필요하게 민감한 데이터는 기본 수집 대상이 아닙니다. 추가할 때는 별도 보호 정책과 사용자의 명시적 동의가 먼저입니다.
 
@@ -149,7 +157,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input |
 | processing_summary | Hub (계산값) | job 집계 |
 | Suggestion.state | 사용자가 결정, Hub가 기록 | open, accepted, dismissed, superseded |
-| task.progress | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |
+| progress(task·assignment·opportunity) | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |
 
 Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`은 위험한 구조나 상한을 넘는 입력이며, 세부 사유는 동기화하지 않는 job error에 남깁니다(U3).
 
@@ -159,12 +167,19 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 |---|---|
 | `instant` (UTC, RFC 3339 `Z`) | 생성·수정·촬영·녹음 등 이미 일어난 일 |
 | `local_date` (+ IANA tz) | 종일 일정, 날짜 마감 |
-| `local_time_rule` (`HH:MM` + IANA tz + 요일·기간) | 시간표 반복. 표시할 때 전개 |
+| `local_time_rule` (`HH:MM` + IANA tz + 요일·기간) | course 시간표(`schedule_slots`) 반복. 표시할 때 전개 |
 
 - 사용자 표시 시간대는 기본 Asia/Seoul이며 설정할 수 있습니다.
 - 마감 원문 표현은 `fields.due_text`에 보존합니다.
 - wire의 모든 문자열은 NFC여야 합니다. 아니면 Hub가 `rejected{not_canonical}`로 거부하고 조용히 고치지 않습니다. 원문 보존은 파일명만 합니다(`original_filename_raw`, U2).
 - `instant`는 `YYYY-MM-DDTHH:MM:SS.sssZ`(밀리초 3자리), `local_date`는 `{date, tz}`, `local_time_rule`은 `{weekdays(ISO, 월=1), start, end, tz, from_date, until_date}`입니다(E13).
+- `local_time_rule`의 전개는 세 언어가 같아야 하므로 참조 함수 `campuslife_contracts.expand_time_rule`과 vector `fixtures/time_rule/expand/`가 정합니다(#10 결정 11, `packages/api-contracts/HARNESS.md`).
+  - 요일은 규칙의 `tz`에서 셉니다. `from_date`부터 `until_date`까지 양 끝을 포함합니다.
+  - 시계가 건너뛴 벽시계 시각(gap)은 gap 길이만큼 뒤로 밀리고, 두 번 있는 시각(fold)은 첫 번째입니다. 시작만 밀려 끝보다 늦어지면 끝은 그 시작입니다.
+  - 시작이나 끝이 `instant`의 연도 범위(0001–9999)를 벗어나는 회차는 뺍니다.
+  - 하루가 통째로 빠진 zone에서는 gap 이동 때문에 두 날의 회차가 같은 시작·끝이 될 수 있습니다(Pacific/Apia 2011-12-30). 이런 회차는 하나로 합치고, 결과는 시작 순서입니다.
+- 두 `local_date`의 순서(예: `starts_at`과 `ends_at`)는 `tz`를 보지 않고 `date`로 정합니다. 날짜는 그 날짜 칸에 놓이기 때문입니다(규칙 `range_order`).
+- `local_time_rule`은 course 시간표에만 저장합니다. 반복 할 일과 반복 행사는 입력 폼이 규칙을 받아 회차마다 개별 Item을 한 번에 만들고, 시리즈로 잇지 않습니다(#10 결정 3). 회차마다 진행 상태와 알림 `instant`가 따로 있습니다.
 - 녹음 중 사진은 단조 시계(`elapsedRealtimeNanos`) 기준으로 녹음과 연결합니다(D15).
 
 ## 7. 출처 (D13)

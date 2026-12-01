@@ -134,8 +134,9 @@ def live(tx: Tx, ref: EntityRef) -> dict | None:
     return None if row is None or "deleted_at" in row else row
 
 
-BOUND_KEYS = (frozenset({"all_day", "starts_at", "due_at"}),)
-"""Keys an Item can hold only together (item.json dates_follow_all_day), so a patch writes or holds back each group whole."""
+BOUND_KEYS = (frozenset({"all_day", "starts_at", "due_at", "ends_at"}),)
+"""Keys an Item can hold only together (item.json dates_follow_all_day, and ends_at beside starts_at and not before it),
+so a patch writes or holds back each group whole."""
 
 
 def units(keys: Iterable[str]) -> list[tuple[str, ...]]:

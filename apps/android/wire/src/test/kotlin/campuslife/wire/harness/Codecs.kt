@@ -28,6 +28,8 @@ import campuslife.wire.PairRequest
 import campuslife.wire.PairResponse
 import campuslife.wire.PairingOffer
 import campuslife.wire.Platform
+import campuslife.wire.Priority
+import campuslife.wire.Progress
 import campuslife.wire.Relation
 import campuslife.wire.StoredBlob
 import campuslife.wire.Tag
@@ -36,6 +38,7 @@ import campuslife.wire.UploadRequest
 import campuslife.wire.UploadSession
 import campuslife.wire.wireJson
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -83,6 +86,9 @@ private val typed: Map<String, Codec<*>> = mapOf(
     "common/local_time_rule" to Codec(LocalTimeRule.serializer()),
     "common/open_name" to Codec(String.serializer()),
     "common/original_text" to Codec(String.serializer()),
+    "common/priority" to Codec(Priority.serializer()),
+    "common/progress" to Codec(Progress.serializer()),
+    "common/reminders" to Codec(ListSerializer(InstantSerializer)),
     "common/sha256" to Codec(String.serializer()),
     "common/tz" to Codec(String.serializer()),
     "common/uuid" to Codec(String.serializer()),

@@ -699,6 +699,23 @@ async def test_an_emptied_field_keeps_what_was_proposed(tmp_path, proposal, acti
     assert item[kept[0]] == kept[1]
 
 
+async def test_an_end_is_offered_shown_and_read_in_asia_seoul_like_the_start(tmp_path):
+    """#10 decision 2: ends_at is a date column of the Item beside starts_at."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, {**EVENT, "ends_at": "2026-03-10T03:00:00.000Z"})
+
+        page = await client.get(f"/suggestions/{suggestion['id']}")
+        await suggestion_sent(client, suggestion, **{"edit.ends_at": "2026-03-10T12:30"})
+        [item] = await items(admin)
+        shown = await client.get(f"/items/{item['id']}")
+
+    assert '<input type="datetime-local" name="edit.ends_at" value="2026-03-10T12:00">' in page.text
+    assert item["ends_at"] == "2026-03-10T03:30:00.000Z"
+    assert "<dt>ends_at</dt><dd>2026-03-10 12:30 +09:00</dd>" in shown.text
+
+
 async def test_a_time_is_shown_and_read_in_asia_seoul(tmp_path):
     """D11: an instant is kept in UTC and shown in Asia/Seoul; a field left as drawn keeps the instant to the millisecond."""
     async with hub(tmp_path) as (client, admin):

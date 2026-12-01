@@ -1,0 +1,18 @@
+{
+  "rule": {
+    "weekdays": [
+      7
+    ],
+    "start": "02:30",
+    "end": "03:15",
+    "tz": "America/New_York",
+    "from_date": "2026-03-08",
+    "until_date": "2026-03-08"
+  },
+  "occurrences": [
+    {
+      "start": "2026-03-08T07:30:00.000Z",
+      "end": "2026-03-08T07:30:00.000Z"
+    }
+  ]
+}

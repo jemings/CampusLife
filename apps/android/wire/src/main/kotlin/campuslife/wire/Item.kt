@@ -25,6 +25,7 @@ data class Item(
     val body: String? = null,
     @SerialName("starts_at") val startsAt: DateValue? = null,
     @SerialName("due_at") val dueAt: DateValue? = null,
+    @SerialName("ends_at") val endsAt: DateValue? = null,
     @SerialName("all_day") val allDay: Boolean? = null,
     val fields: JsonObject,
     val rev: Long,
@@ -42,6 +43,7 @@ data class ItemData(
     val body: String? = null,
     @SerialName("starts_at") val startsAt: DateValue? = null,
     @SerialName("due_at") val dueAt: DateValue? = null,
+    @SerialName("ends_at") val endsAt: DateValue? = null,
     @SerialName("all_day") val allDay: Boolean? = null,
     val fields: JsonObject,
 ) {
@@ -125,28 +127,42 @@ data class AssignmentFields(
     @SerialName("course_id") val courseId: String,
     @SerialName("due_text") val dueText: String? = null,
     val submission: String? = null,
+    val progress: Progress? = null,
+    val priority: Priority? = null,
+    val reminders: List<Instant>? = null,
 ) : ItemFields
 
 @Serializable
 data class ExamFields(
     @SerialName("course_id") val courseId: String,
     @SerialName("scope_text") val scopeText: String? = null,
-) : ItemFields
-
-@Serializable
-data class TaskFields(
-    val progress: TaskProgress,
+    val priority: Priority? = null,
     val reminders: List<Instant>? = null,
 ) : ItemFields
 
 @Serializable
-enum class TaskProgress {
+data class TaskFields(
+    val progress: Progress,
+    val priority: Priority? = null,
+    val reminders: List<Instant>? = null,
+) : ItemFields
+
+/** common/progress: a task's state, and an assignment's or an application's when the user tracks it (#10 decision 5). */
+@Serializable
+enum class Progress {
     @SerialName("inbox") INBOX,
     @SerialName("planned") PLANNED,
     @SerialName("in_progress") IN_PROGRESS,
     @SerialName("blocked") BLOCKED,
     @SerialName("completed") COMPLETED,
     @SerialName("cancelled") CANCELLED,
+}
+
+/** common/priority; an Item without one is of normal priority (#10 decision 4). */
+@Serializable
+enum class Priority {
+    @SerialName("high") HIGH,
+    @SerialName("low") LOW,
 }
 
 @Serializable
@@ -161,6 +177,7 @@ data class EventFields(
     @SerialName("place_text") val placeText: String? = null,
     @SerialName("organization_id") val organizationId: String? = null,
     val url: String? = null,
+    val reminders: List<Instant>? = null,
 ) : ItemFields
 
 @Serializable
@@ -168,6 +185,7 @@ data class AnnouncementFields(
     val category: String? = null,
     @SerialName("organization_id") val organizationId: String? = null,
     val url: String? = null,
+    val reminders: List<Instant>? = null,
 ) : ItemFields
 
 @Serializable
@@ -177,6 +195,10 @@ data class OpportunityFields(
     @SerialName("due_text") val dueText: String? = null,
     @SerialName("organization_id") val organizationId: String? = null,
     val url: String? = null,
+    @SerialName("documents_text") val documentsText: String? = null,
+    val progress: Progress? = null,
+    val priority: Priority? = null,
+    val reminders: List<Instant>? = null,
 ) : ItemFields
 
 @Serializable

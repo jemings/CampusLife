@@ -1,0 +1,17 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "event",
+  "schema_version": 1,
+  "title": "대동제",
+  "fields": {},
+  "rev": 17,
+  "all_day": true,
+  "starts_at": {
+    "date": "2026-05-20",
+    "tz": "Asia/Seoul"
+  },
+  "ends_at": {
+    "date": "2026-05-19",
+    "tz": "Asia/Seoul"
+  }
+}

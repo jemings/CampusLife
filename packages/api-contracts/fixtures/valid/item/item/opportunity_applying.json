@@ -1,0 +1,18 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "opportunity",
+  "schema_version": 1,
+  "title": "연구실 학부연구생 모집",
+  "fields": {
+    "category": "lab_recruitment",
+    "progress": "planned",
+    "priority": "high",
+    "documents_text": "지원서 1부, 성적증명서 1부",
+    "reminders": [
+      "2026-03-15T00:00:00.000Z"
+    ]
+  },
+  "rev": 17,
+  "starts_at": "2026-03-02T00:00:00.000Z",
+  "due_at": "2026-03-16T09:00:00.000Z"
+}
