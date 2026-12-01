@@ -94,7 +94,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - 형식: `op`로 구분하는 union입니다(E11). patch는 `{mutation_id, op: "patch", entity, id, set:{key:{from, to}}}`이고, `x-text` 열(긴 텍스트, 지금은 Item `body`)은 `from` 대신 `from_hash`를 보냅니다.
 - `POST /v1/mutations`의 배치는 1–200개이고 순서대로 적용합니다. 한 장치의 배치는 한 번에 하나씩 적용되므로, 응답을 못 받고 다시 보낸 배치는 앞 배치가 끝난 뒤 `duplicate`를 받습니다.
 - Hub의 현재 값이 `from`과 같으면 적용합니다. 다르면 그 키만 충돌입니다.
-  - 스칼라 필드: 충돌한 키만 빼고 나머지를 적용합니다. 날짜 묶음(`all_day`·`starts_at`·`due_at`)은 한 단위로 적용하거나 함께 뺍니다(D21).
+  - 스칼라 필드: 충돌한 키만 빼고 나머지를 적용합니다. 날짜 묶음(`all_day`·`starts_at`·`ends_at`·`due_at`)은 한 단위로 적용하거나 함께 뺍니다(D21, `ends_at`은 #10).
   - 텍스트 본문: Hub 값을 유지합니다.
   - 진 키는 스칼라든 본문이든 그 Mutation의 ConflictRecord 하나(`id = mutation_id`)에 제출한 change 그대로 남습니다. 결과의 `conflict_record_ids`가 그 id를 가리키고, 기록은 `entity: conflict_record` 행으로 모든 장치에 동기화됩니다. 같은 Mutation을 다시 보내도 기록이 겹쳐 생기지 않습니다(D24).
   - Relation은 patch가 없어 충돌이 없습니다. Tag `name`·`color`와 Attachment `cloud_policy`는 patch 대상이라 스칼라 필드와 같습니다.
