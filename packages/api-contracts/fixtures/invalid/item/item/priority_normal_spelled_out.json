@@ -1,0 +1,11 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "task",
+  "schema_version": 1,
+  "title": "할 일",
+  "fields": {
+    "progress": "inbox",
+    "priority": "normal"
+  },
+  "rev": 17
+}

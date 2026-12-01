@@ -209,7 +209,7 @@ loosen the patch of every kind."""
 
 
 def test_the_shared_fields_include_the_ones_the_later_kinds_were_built_on():
-    assert {"category", "organization_id", "url", "course_id", "due_text"} <= set(SHARED_FIELDS)
+    assert {"category", "organization_id", "url", "course_id", "due_text", "reminders", "priority", "progress"} <= set(SHARED_FIELDS)
 
 
 @pytest.mark.parametrize("name", sorted(SHARED_FIELDS))

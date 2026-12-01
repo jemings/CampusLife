@@ -1,0 +1,20 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "create",
+  "entity": "item",
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "data": {
+    "kind": "opportunity",
+    "title": "교내 성적우수 장학금",
+    "due_at": "2026-03-16T09:00:00.000Z",
+    "fields": {
+      "category": "scholarship",
+      "progress": "planned",
+      "priority": "high",
+      "documents_text": "지원서 1부",
+      "reminders": [
+        "2026-03-15T00:00:00.000Z"
+      ]
+    }
+  }
+}

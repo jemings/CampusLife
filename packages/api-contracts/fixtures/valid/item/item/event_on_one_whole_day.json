@@ -1,0 +1,19 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "event",
+  "schema_version": 1,
+  "title": "동아리 박람회",
+  "fields": {
+    "category": "club_meeting"
+  },
+  "rev": 17,
+  "all_day": true,
+  "starts_at": {
+    "date": "2026-03-04",
+    "tz": "Asia/Seoul"
+  },
+  "ends_at": {
+    "date": "2026-03-04",
+    "tz": "Asia/Seoul"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "assignment",
+  "schema_version": 1,
+  "title": "과제 2",
+  "fields": {
+    "course_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "progress": "in_progress",
+    "priority": "low",
+    "reminders": [
+      "2026-03-15T12:00:00.000Z"
+    ]
+  },
+  "rev": 17,
+  "due_at": "2026-03-16T14:59:00.000Z"
+}

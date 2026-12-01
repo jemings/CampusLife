@@ -1,0 +1,6 @@
+[
+  {
+    "path": "/proposed/ends_at",
+    "rule": "range_order"
+  }
+]

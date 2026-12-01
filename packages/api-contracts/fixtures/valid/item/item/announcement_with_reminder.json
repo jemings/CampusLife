@@ -1,0 +1,14 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "announcement",
+  "schema_version": 1,
+  "title": "수강 정정 안내",
+  "fields": {
+    "category": "academic",
+    "reminders": [
+      "2026-03-05T00:00:00.000Z"
+    ]
+  },
+  "rev": 17,
+  "due_at": "2026-03-06T08:59:00.000Z"
+}

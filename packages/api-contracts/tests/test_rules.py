@@ -92,6 +92,27 @@ def test_range_rule_skips_pairs_that_are_absent_or_not_comparable(make_contract)
     assert contract.validate("t/r", {"start_ms": True, "end_ms": 0}) == []
 
 
+def test_local_dates_are_ordered_by_their_date_whatever_their_zone(make_contract):
+    contract = make_contract({"t/r": {"type": "object", "x-range-order": [{"start": "starts_at", "end": "ends_at"}]}})
+
+    def dates(start, end, end_tz="Asia/Seoul"):
+        return {"starts_at": {"date": start, "tz": "Asia/Seoul"}, "ends_at": {"date": end, "tz": end_tz}}
+
+    assert contract.validate("t/r", dates("2027-03-16", "2027-03-16")) == []
+    assert contract.validate("t/r", dates("2027-03-16", "2027-03-17")) == []
+    assert contract.validate("t/r", dates("2027-03-16", "2027-03-15")) == [RuleViolation(path="/ends_at", rule=Rule.RANGE_ORDER)]
+    assert contract.validate("t/r", dates("2027-03-16", "2027-03-15", "America/New_York")) == [
+        RuleViolation(path="/ends_at", rule=Rule.RANGE_ORDER)
+    ]
+
+
+def test_range_rule_skips_a_local_date_beside_an_instant(make_contract):
+    contract = make_contract({"t/r": {"type": "object", "x-range-order": [{"start": "starts_at", "end": "ends_at"}]}})
+    day = {"date": "2027-03-16", "tz": "Asia/Seoul"}
+    assert contract.validate("t/r", {"starts_at": day, "ends_at": "2027-03-15T00:00:00.000Z"}) == []
+    assert contract.validate("t/r", {"starts_at": day, "ends_at": {"tz": "Asia/Seoul"}}) == []
+
+
 def test_box_must_stay_inside_the_unit_square(make_contract):
     contract = make_contract({"t/box": {"type": "array", "x-box-extent": True}})
     assert contract.validate("t/box", [0.5, 0.5, 0.5, 0.5]) == []

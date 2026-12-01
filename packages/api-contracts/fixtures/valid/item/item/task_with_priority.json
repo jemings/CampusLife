@@ -1,0 +1,16 @@
+{
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "kind": "task",
+  "schema_version": 1,
+  "title": "장학금 서류 준비",
+  "fields": {
+    "progress": "planned",
+    "priority": "high"
+  },
+  "rev": 17,
+  "all_day": true,
+  "due_at": {
+    "date": "2026-03-13",
+    "tz": "Asia/Seoul"
+  }
+}
