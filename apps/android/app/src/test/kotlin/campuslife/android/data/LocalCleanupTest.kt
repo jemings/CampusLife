@@ -219,7 +219,7 @@ class LocalCleanupTest {
         val warned = committed(ABC)
         backedUp(warned, BACKUP)
         val plan = cleanup.plan()
-        assertEquals(LocalCleanup.Plan(1, ABC.length.toLong(), 0, 0), plan)
+        assertEquals(LocalCleanup.Plan(1, ABC.length.toLong(), 0, 0, setOf(ABC_SHA)), plan)
         // A pass acknowledges another capture while the dialog is up: it is in no backup yet, and the user was not told.
         committed(NIST_448)
 
@@ -261,7 +261,13 @@ class LocalCleanupTest {
         captures.addFile(open, OPEN.byteInputStream(), photo)
 
         assertEquals(
-            LocalCleanup.Plan(files = 3, bytes = (ABC.length + NIST_448.length).toLong(), notBackedUp = 1, previousHubOnly = 1),
+            LocalCleanup.Plan(
+                files = 3,
+                bytes = (ABC.length + NIST_448.length).toLong(),
+                notBackedUp = 1,
+                previousHubOnly = 1,
+                copies = setOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA),
+            ),
             cleanup.plan(),
         )
         assertTrue("nothing goes as the user is asked", listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA).all(files::has))
@@ -275,7 +281,7 @@ class LocalCleanupTest {
         }
         for (sha in listOf(OTHER_SHA, REFUSED_SHA, OPEN_SHA)) assertTrue(sha, files.has(sha))
         for (id in listOf(pending, refused, open)) assertNotNull(id, db.captures().get(id))
-        assertEquals(LocalCleanup.Plan(0, 0, 0, 0), cleanup.plan())
+        assertEquals(LocalCleanup.Plan(0, 0, 0, 0, emptySet()), cleanup.plan())
     }
 
     @Test

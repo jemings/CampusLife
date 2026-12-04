@@ -60,7 +60,7 @@ class SettingsModelTest {
 
         rig.model.askToFree()
 
-        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = 1, previousHubOnly = 0), rig.model.state.value.freeing)
+        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = 1, previousHubOnly = 0, copies = setOf(sha)), rig.model.state.value.freeing)
         assertTrue(rig.files.has(sha))
 
         rig.model.confirmFree()
