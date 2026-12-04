@@ -50,6 +50,13 @@ jobs:
           gradle-version: ${{ steps.toolchain.outputs.gradle }}
           cache-provider: basic
       - run: gradle --continue --warning-mode all --no-build-cache test lint assembleDebug :wire:contractHarness
+      - name: Print the exceptions a failed unit test held back (temporary, #3 PR8 diagnosis)
+        if: ${{ failure() }}
+        run: |
+          ls -tr --full-time app/build/test-results/testDebugUnitTest/ | tail -n 80
+          grep -l "UncaughtExceptionsBeforeTest" app/build/test-results/testDebugUnitTest/*.xml | while read -r f; do
+            echo "== $f"; grep -n -A12 -E "UncaughtExceptionsBeforeTest|Suppressed:|Caused by:" "$f" | head -n 300
+          done
       - name: The Room schema the build exported is the one committed
         if: ${{ !cancelled() }}
         run: |
