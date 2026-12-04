@@ -1,10 +1,19 @@
 package campuslife.android.data
 
 import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Drops the local copies of originals the Hub holds (decision 8, D14). A copy is kept per sha256 and goes only when every
  * Attachment of it qualifies. Nothing the Hub has not acknowledged goes, whatever the settings.
+ *
+ * A Capture whose every copy is gone goes too, with its capture.commit, which is kept only as long as its originals are
+ * (MULTI-DEVICE §3.3); one that holds no file, such as a URL, keeps its commit.
  */
 class LocalCleanup(
     private val db: CampusLifeDatabase,
@@ -19,11 +28,66 @@ class LocalCleanup(
      */
     data class Plan(val files: Int, val bytes: Long, val notBackedUp: Int, val previousHubOnly: Int)
 
-    /** Drops each copy whose every Attachment is committed, in a Hub backup, and was backed up retentionDays ago or more. */
-    fun auto(): Int = 0
+    /**
+     * Drops each copy whose every Attachment is committed, in a Hub backup, and was backed up retentionDays ago or more.
+     * The retention counts from the backup, the latest of the three. A commit the previous Hub answered never qualifies
+     * here (#3 PR8 decision Q1).
+     */
+    fun auto(): Int {
+        val now = clock.instant()
+        val keep = Duration.ofDays(retentionDays().toLong())
+        return drop { it.commitState in COMMITTED && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
+    }
 
-    fun plan(): Plan = Plan(0, 0, 0, 0)
+    fun plan(): Plan {
+        val chosen = chosen(::freeable)
+        return Plan(
+            files = chosen.size,
+            bytes = chosen.keys.sumOf { files.file(it).length() },
+            notBackedUp = chosen.values.count { rows -> rows.any { it.commitState in COMMITTED && backedUpAt(it) == null } },
+            previousHubOnly = chosen.values.count { rows -> rows.any { it.commitState == TransferState.PREVIOUS_HUB.column } },
+        )
+    }
 
     /** The user's "free up space", after the warnings of [plan]: drops each copy whose every Attachment is committed. */
-    fun free(): Int = 0
+    fun free(): Int = drop(::freeable)
+
+    /** Committed to this Hub, or to the previous one (decision Q1); never one the Hub has not acknowledged. */
+    private fun freeable(row: KeptAttachment): Boolean =
+        row.commitState in COMMITTED || row.commitState == TransferState.PREVIOUS_HUB.column
+
+    /** The copies here whose every Attachment [qualifies], by sha256. */
+    private fun chosen(qualifies: (KeptAttachment) -> Boolean): Map<String, List<KeptAttachment>> =
+        db.captures().keptAttachments().groupBy { it.sha256 }.filter { (sha256, rows) -> files.has(sha256) && rows.all(qualifies) }
+
+    /**
+     * Forgets the chosen copies and the Captures left with none in one transaction, then deletes the files: a process
+     * that dies between leaves a file nothing names, never a row that names a deleted file.
+     */
+    private fun drop(qualifies: (KeptAttachment) -> Boolean): Int {
+        val dropped = db.inTransaction {
+            val chosen = chosen(qualifies)
+            for (sha256 in chosen.keys) db.blobs().remove(sha256)
+            for (captureId in chosen.values.flatten().map { it.captureId }.toSet()) {
+                if (db.captures().blobsOf(captureId).all { it in chosen || !files.has(it) }) {
+                    db.outbox().removeCommitsOf(captureId)
+                    db.captures().remove(captureId)
+                }
+            }
+            chosen.keys
+        }
+        for (sha256 in dropped) files.drop(sha256)
+        return dropped.size
+    }
+
+    /** When the Hub put the Attachment in a backup, from its feed row; null before that, or before the row came. */
+    private fun backedUpAt(row: KeptAttachment): Instant? = try {
+        row.feedRow?.let { Json.parseToJsonElement(it).jsonObject["backed_up_at"]?.jsonPrimitive?.contentOrNull }?.let(Instant::parse)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private companion object {
+        val COMMITTED = setOf(TransferState.ACKED.column, TransferState.PULLING.column, TransferState.SETTLED.column)
+    }
 }

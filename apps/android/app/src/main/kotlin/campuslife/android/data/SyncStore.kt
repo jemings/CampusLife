@@ -59,13 +59,18 @@ class SyncStore(
     /**
      * The user confirmed pairing with a Hub other than the one this store synced with (decision B): the meta and the
      * cache go, and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent.
-     * What the previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
-     * The next pass takes the new Hub's epoch as the base epoch.
+     * A capture.commit the previous Hub answered stays apart as previous_hub as long as its originals do, so the user
+     * can still free them (#3 PR8 decision Q1); it goes to no Hub again. What the previous Hub's answers started, a
+     * retention or retry answers in a row, means nothing to the new one. The next pass takes the new Hub's epoch as the
+     * base epoch.
      */
     fun changeHub(): Unit = db.inTransaction {
         db.syncMeta().clear()
         db.cache().clear()
-        db.outbox().removeIn(listOf(TransferState.ACKED.column, TransferState.PULLING.column, TransferState.SETTLED.column))
+        db.outbox().removeInExceptCommits(KEPT_AS_SENT)
+        for (row in db.outbox().inStates(KEPT_AS_SENT)) {
+            db.outbox().move(row.seq, TransferState.of(row.state).after(OutboxEvent.HUB_CHANGED).column)
+        }
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
             db.outbox().requeue(row.seq, TransferState.REJECTED.after(OutboxEvent.HUB_CHANGED).column)
         }

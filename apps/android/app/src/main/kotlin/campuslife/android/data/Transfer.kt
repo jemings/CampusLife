@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.android.data.TransferState.ACKED
 import campuslife.android.data.TransferState.HELD
 import campuslife.android.data.TransferState.PENDING
+import campuslife.android.data.TransferState.PREVIOUS_HUB
 import campuslife.android.data.TransferState.PULLING
 import campuslife.android.data.TransferState.REJECTED
 import campuslife.android.data.TransferState.RETRY_WAIT
@@ -121,4 +122,7 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (PULLING to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (SETTLED to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (REJECTED to OutboxEvent.HUB_CHANGED) to PENDING,
+    (ACKED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
+    (PULLING to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
+    (SETTLED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
 )

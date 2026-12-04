@@ -83,8 +83,13 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
     fun forgetAnswers()
 
-    @Query("DELETE FROM mutation_outbox WHERE state IN (:states)")
-    fun removeIn(states: List<String>)
+    /** Removes the Mutations in [states] but a capture.commit, which stays as long as its originals (D24). */
+    @Query("DELETE FROM mutation_outbox WHERE state IN (:states) AND op <> 'capture.commit'")
+    fun removeInExceptCommits(states: List<String>)
+
+    /** Removes the capture.commit of a Capture whose originals are gone from this device (MULTI-DEVICE §3.3). */
+    @Query("DELETE FROM mutation_outbox WHERE entity = 'capture' AND entity_id = :captureId")
+    fun removeCommitsOf(captureId: String)
 
     /** Forgets settled Mutations first answered before [before]; a capture.commit stays as long as its originals (D24). */
     @Query("DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND answered_at_ms < :before")
@@ -177,6 +182,17 @@ data class CaptureSummary(
     val attachments: Int,
 )
 
+/**
+ * One Attachment of a local Capture, with what its cleanup is decided by (decision 8): the state of its Capture's
+ * capture.commit, null while it has none, and the Hub's feed row of the Attachment, null before it came.
+ */
+data class KeptAttachment(
+    val sha256: String,
+    val captureId: String,
+    val commitState: String?,
+    val feedRow: String?,
+)
+
 @Dao
 interface CaptureDao {
     @Insert
@@ -242,4 +258,18 @@ interface CaptureDao {
         """,
     )
     fun observeSummaries(): Flow<List<CaptureSummary>>
+
+    @Query(
+        """
+        SELECT a.sha256 AS sha256, a.capture_id AS captureId,
+            (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = a.capture_id
+                ORDER BY o.seq DESC LIMIT 1) AS commitState,
+            (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feedRow
+        FROM local_attachment a ORDER BY a.sha256
+        """,
+    )
+    fun keptAttachments(): List<KeptAttachment>
+
+    @Query("SELECT DISTINCT sha256 FROM local_attachment WHERE capture_id = :captureId")
+    fun blobsOf(captureId: String): List<String>
 }

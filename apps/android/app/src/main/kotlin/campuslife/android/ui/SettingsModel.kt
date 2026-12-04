@@ -1,13 +1,19 @@
 package campuslife.android.ui
 
+import android.util.Log
 import campuslife.android.data.LocalCleanup
 import campuslife.android.settings.LocalSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-/** What the settings screen shows: local copies, large uploads, and whether the phone has a screen lock (decision 12). */
+/**
+ * What the settings screen shows: local copies (decision 8), large uploads (D7), and whether the phone has a screen lock
+ * (decision 12). The work runs in [scope], off the main thread in the app.
+ */
 class SettingsModel(
     private val settings: LocalSettings,
     private val cleanup: LocalCleanup,
@@ -31,16 +37,65 @@ class SettingsModel(
 
     val state: StateFlow<State> = current.asStateFlow()
 
-    fun load() = Unit
+    fun load() {
+        work {
+            val waiting = cleanup.plan().notBackedUp
+            current.update {
+                it.copy(
+                    retentionDays = settings.retentionDays,
+                    largeBlobsOnMetered = settings.largeBlobsOnMetered,
+                    deviceSecure = deviceSecure(),
+                    waitingForBackup = waiting,
+                )
+            }
+        }
+    }
 
-    fun setRetentionDays(days: Int) = Unit
+    fun setRetentionDays(days: Int) {
+        settings.retentionDays = days
+        current.update { it.copy(retentionDays = settings.retentionDays) }
+    }
 
-    fun setLargeBlobsOnMetered(on: Boolean) = Unit
+    fun setLargeBlobsOnMetered(on: Boolean) {
+        settings.largeBlobsOnMetered = on
+        current.update { it.copy(largeBlobsOnMetered = on) }
+    }
 
     /** Shows what "free up space" would drop, and its warnings, before anything goes. */
-    fun askToFree() = Unit
+    fun askToFree() {
+        work {
+            val plan = cleanup.plan()
+            current.update { it.copy(freeing = plan, freed = null) }
+        }
+    }
 
-    fun confirmFree() = Unit
+    /** The user confirmed what [askToFree] showed; nothing goes unless they were asked. */
+    fun confirmFree() {
+        if (current.value.freeing == null) return
+        current.update { it.copy(freeing = null) }
+        work {
+            val freed = cleanup.free()
+            val waiting = cleanup.plan().notBackedUp
+            current.update { it.copy(freed = freed, waitingForBackup = waiting) }
+        }
+    }
 
-    fun cancelFree() = Unit
+    fun cancelFree() {
+        current.update { it.copy(freeing = null) }
+    }
+
+    /** Runs [step] in [scope]; a store that cannot be read now leaves the screen as it was, not the app dead. */
+    private fun work(step: () -> Unit) {
+        scope.launch {
+            try {
+                step()
+            } catch (failure: Exception) {
+                Log.w(TAG, "the settings screen could not read or clean the local copies", failure)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "SettingsModel"
+    }
 }
