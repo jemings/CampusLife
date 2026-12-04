@@ -44,9 +44,14 @@ CREATE TABLE entity_cache (
 -- pull is running), settled (the result is in entity_cache, or the Hub wrote nothing and kept the
 -- keys in a ConflictRecord: a conflict without applied_fields, a rejected with conflict_record_ids),
 -- rejected (the rejected list, for the user: refused without a ConflictRecord, a Blob of a
--- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row).
+-- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row),
+-- previous_hub (a capture.commit the previous Hub answered, kept after pairing with another Hub as
+-- long as its originals are: never sent again, and only the user's "free up space" drops them).
 -- acked, pulling and settled are kept as sent and go again after a 409 epoch_changed; the rejected
--- list does not, as sending it again is the user's call (MULTI-DEVICE §3.2, §3.3).
+-- list does not, as sending it again is the user's call (MULTI-DEVICE §3.2, §3.3). Pairing with
+-- another Hub drops the acked, pulling and settled rows but a capture.commit, which goes to
+-- previous_hub, and sends the rejected to the new Hub (#3 decision B, PR8 decision Q1). A
+-- capture.commit goes with its originals when the local copies are cleaned up (D14).
 -- result is the mutation/result that ended the sending. answered_at_ms is where the
 -- retention of a Mutation kept as sent starts (D24 decision 5, MULTI-DEVICE §3.3): an answer the
 -- Hub decided (applied, conflict, rejected) sets it to its time, after a 409 too; a duplicate sets
