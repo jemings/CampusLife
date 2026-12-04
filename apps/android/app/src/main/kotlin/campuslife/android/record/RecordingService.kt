@@ -12,6 +12,7 @@ import android.media.AudioRecordingConfiguration
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.util.Log
 import campuslife.android.CampusLifeApplication
 import campuslife.android.MainActivity
 import campuslife.android.R
@@ -38,14 +39,12 @@ class RecordingService : Service() {
     private var listening = false
 
     /** A call: the audio mode goes to IN_CALL or IN_COMMUNICATION and back. */
-    private val modes = AudioManager.OnModeChangedListener { mode ->
-        recordings.interrupted(mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)
-    }
+    private val modes = AudioManager.OnModeChangedListener { mode -> recordings.interrupted(inCall(mode)) }
 
     /** The system silencing this app's microphone; an app sees only its own recordings' configurations. */
     private val silencing = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            recordings.silenced(configs.any { it.isClientSilenced })
+            recordings.silenced(silenced(configs))
         }
     }
 
@@ -56,15 +55,21 @@ class RecordingService : Service() {
         // A service started in the foreground says so at once, before the recording starts on its thread.
         if (action == ACTION_START) startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         handler.post {
-            when (action) {
-                ACTION_START -> start(intent.getStringExtra(EXTRA_COURSE_ID))
-                ACTION_PAUSE -> recordings.pause()
-                ACTION_RESUME -> recordings.resume()
-                ACTION_STOP -> {
-                    recordings.stop()
-                    finish()
+            try {
+                when (action) {
+                    ACTION_START -> start(intent.getStringExtra(EXTRA_COURSE_ID))
+                    ACTION_PAUSE -> recordings.pause()
+                    ACTION_RESUME -> recordings.resume()
+                    ACTION_STOP -> {
+                        recordings.stop()
+                        finish()
+                    }
+                    else -> finishIfIdle()
                 }
-                else -> finishIfIdle()
+            } catch (failure: Exception) {
+                // A journal that cannot be written: the recording goes on or has ended, and the app stays up.
+                Log.w(TAG, "recording command $action failed", failure)
+                finishIfIdle()
             }
         }
         return START_NOT_STICKY
@@ -79,6 +84,8 @@ class RecordingService : Service() {
 
     private fun start(courseId: String?) {
         if (courseId == null || recordings.state.value != Recordings.State.Idle) return finishIfIdle()
+        // A call under way as the recording starts is part of it from its start.
+        recordings.interrupted(inCall(audio.mode))
         try {
             recordings.start(courseId)
         } catch (_: Exception) {
@@ -86,6 +93,9 @@ class RecordingService : Service() {
             return finish()
         }
         startListening()
+        // What changed before the listeners came, and whether the system silences this recording, now it runs.
+        recordings.interrupted(inCall(audio.mode))
+        recordings.silenced(silenced(audio.activeRecordingConfigurations))
         // A recorder that stops on its own ends the recording: the service ends with it.
         scope.launch {
             recordings.state.first { it == Recordings.State.Idle }
@@ -135,12 +145,17 @@ class RecordingService : Service() {
             .build()
     }
 
+    private fun inCall(mode: Int) = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+
+    private fun silenced(configs: List<AudioRecordingConfiguration>) = configs.any { it.isClientSilenced }
+
     companion object {
         const val ACTION_START = "campuslife.android.record.START"
         const val ACTION_PAUSE = "campuslife.android.record.PAUSE"
         const val ACTION_RESUME = "campuslife.android.record.RESUME"
         const val ACTION_STOP = "campuslife.android.record.STOP"
         const val EXTRA_COURSE_ID = "course_id"
+        private const val TAG = "RecordingService"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
     }
