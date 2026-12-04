@@ -54,7 +54,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
     // 1 for the retention. Less than a day is not taken (#3 PR8 review).
     fun keepDays() {
         val typed = days.toIntOrNull()
-        if (typed != null && typed in MIN_RETENTION_DAYS..LocalSettings.MAX_RETENTION_DAYS) {
+        if (typed != null && typed in LocalSettings.MIN_RETENTION_DAYS..LocalSettings.MAX_RETENTION_DAYS) {
             model.setRetentionDays(typed)
         } else {
             days = state.retentionDays.toString()
@@ -132,6 +132,3 @@ private fun FreeDialog(plan: LocalCleanup.Plan, model: SettingsModel) {
         dismissButton = { TextButton(onClick = model::cancelFree) { Text(stringResource(R.string.settings_free_cancel)) } },
     )
 }
-
-/** Less than a day is not taken for the retention: a field cleared on the way to another number reads 0. */
-private const val MIN_RETENTION_DAYS = 1
