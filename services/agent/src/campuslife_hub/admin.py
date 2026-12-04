@@ -16,6 +16,7 @@ local paths, reprocess, backups, retry, cancel, status and stop (E11).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
@@ -94,6 +95,9 @@ class Admin:
     trash_after: timedelta = DEFAULT_TRASH_AFTER
     """How long an Item stays in the trash at least before maintenance lets it go (serve --trash-days)."""
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    tag_names: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while the local UI finds a Tag by name and makes one when there is none, so two sends of one name make one
+    Tag (#10 decision 13)."""
 
 
 def _admin(request: Request) -> Admin:

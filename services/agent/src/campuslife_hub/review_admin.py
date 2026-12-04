@@ -738,12 +738,13 @@ async def add_tag_form(request: Request, item_id: str) -> Response:
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, relation_mutation_id))
     if first is not None:
         return sent_before([first], f"/items/{item_id}")
-    same = await admin.core.db.read(lambda snap: _tag_named(snap, name))
-    batch = [] if same else [{"mutation_id": tag_mutation_id, "op": "create", "entity": "tag", "id": tag_id, "data": {"name": name, "color": color}}]
-    tag_id = same["id"] if same else tag_id
-    batch.append({"mutation_id": relation_mutation_id, "op": "create", "entity": "relation", "id": f"item:{item_id}|tagged|tag:{tag_id}",
-                  "data": {"from": f"item:{item_id}", "type": "tagged", "to": f"tag:{tag_id}"}})
-    return await _applied_or_refused(admin, batch, f"/items/{item_id}")
+    async with admin.tag_names:
+        same = await admin.core.db.read(lambda snap: _tag_named(snap, name))
+        batch = [] if same else [{"mutation_id": tag_mutation_id, "op": "create", "entity": "tag", "id": tag_id, "data": {"name": name, "color": color}}]
+        tag_id = same["id"] if same else tag_id
+        batch.append({"mutation_id": relation_mutation_id, "op": "create", "entity": "relation", "id": f"item:{item_id}|tagged|tag:{tag_id}",
+                      "data": {"from": f"item:{item_id}", "type": "tagged", "to": f"tag:{tag_id}"}})
+        return await _applied_or_refused(admin, batch, f"/items/{item_id}")
 
 
 @router.post("/items/{item_id}/tags/{tag_id}/remove")
