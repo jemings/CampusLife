@@ -18,6 +18,7 @@ import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.time.Instant
@@ -172,6 +173,14 @@ class Recordings(
         if (!keep(recording)) return
         states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
     }
+
+    /**
+     * Adds the photo [source] gives to the recording's Capture [captureId] if it is the one going on, as a photo of the
+     * recording's policy taken at [monoNs] and [at] (D15). False, with [source] not opened, when that recording is not
+     * going on, as when it ended as the photo was taken.
+     */
+    @Synchronized
+    fun photo(captureId: String, source: () -> InputStream, monoNs: Long, at: Instant): Boolean = false
 
     /** A call began ([on]) or ended: the audio mode went to or left IN_CALL or IN_COMMUNICATION. */
     @Synchronized

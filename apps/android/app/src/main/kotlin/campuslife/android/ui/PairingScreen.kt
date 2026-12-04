@@ -91,7 +91,10 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
             Mode.TYPING -> Typing(model, state.busy)
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        state.notice?.let { Text(stringResource(it.text, state.retryInMinutes ?: 0)) }
+        state.notice?.let {
+            val detail: Any = if (it == Notice.PAIRED_NOT_KEPT) state.orphanDevice.orEmpty() else state.retryInMinutes ?: 0
+            Text(stringResource(it.text, detail))
+        }
     }
     state.otherHub?.let { unsent ->
         AlertDialog(
@@ -174,4 +177,5 @@ private val Notice.text: Int
         Notice.REISSUE_REFUSED -> R.string.notice_reissue_refused
         Notice.REISSUE_NOT_REACHED -> R.string.notice_reissue_not_reached
         Notice.TRY_LATER -> R.string.notice_try_later
+        Notice.PAIRED_NOT_KEPT -> R.string.notice_paired_not_kept
     }

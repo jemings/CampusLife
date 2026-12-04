@@ -36,6 +36,8 @@ class PairingModel(
         val otherHub: Long? = null,
         /** When [notice] is [Notice.TRY_LATER], the minutes the Hub asked to wait. */
         val retryInMinutes: Long? = null,
+        /** When [notice] is [Notice.PAIRED_NOT_KEPT], the first characters of the Device id the Hub keeps for nothing. */
+        val orphanDevice: String? = null,
     )
 
     enum class Notice {
@@ -52,6 +54,9 @@ class PairingModel(
         REISSUE_REFUSED,
         REISSUE_NOT_REACHED,
         TRY_LATER,
+
+        /** The Hub paired this device, but the link could not be kept here: revoke that Device on the Hub, pair again. */
+        PAIRED_NOT_KEPT,
     }
 
     private val current = MutableStateFlow(State())

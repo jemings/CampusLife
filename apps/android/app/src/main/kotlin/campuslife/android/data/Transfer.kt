@@ -23,6 +23,12 @@ enum class TransferState(val column: String) {
     PULLING("pulling"),
     SETTLED("settled"),
     REJECTED("rejected"),
+
+    /**
+     * A capture.commit the previous Hub answered, kept after the user moved to another Hub (decision B) as long as its
+     * originals are: it is not sent, and only the user's "free up space" drops its originals (#3 PR8 decision Q1).
+     */
+    PREVIOUS_HUB("previous_hub"),
     ;
 
     fun after(event: TransferEvent): TransferState = TRANSITIONS[this to event] ?: this

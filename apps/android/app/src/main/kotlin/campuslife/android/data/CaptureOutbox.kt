@@ -40,10 +40,13 @@ class CaptureOutbox(
         val capturedMonoNs: Long? = null,
     )
 
+    /** A file to copy in: [open] is called once, as its turn comes. */
+    class Incoming(val open: () -> InputStream, val file: NewFile)
+
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
 
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
-    enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION }
+    enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION, PREVIOUS_HUB }
 
     fun open(
         origin: Origin,
@@ -67,6 +70,20 @@ class CaptureOutbox(
         db.captures().add(LocalCapture(draft.id, OPEN, text))
         return draft.id
     }
+
+    /**
+     * Makes a sealed Capture of [files] in one step: each is copied into the Blob store first, then the Capture, its
+     * files and its seal are written in one transaction, so a process that dies on the way leaves no Capture.
+     */
+    fun capture(
+        origin: Origin,
+        files: List<Incoming>,
+        links: List<CaptureLink> = emptyList(),
+        url: String? = null,
+    ): String = TODO("#3 PR8")
+
+    /** The links of a Capture made on this device. */
+    fun links(captureId: String): List<CaptureLink> = TODO("#3 PR8")
 
     /** Copies [source] into the Blob store and adds it to the open Capture; returns the Attachment id. */
     fun addFile(captureId: String, source: InputStream, file: NewFile): String {

@@ -47,6 +47,12 @@ class DeviceLink(
         class OtherHub internal constructor(val unsent: Long, internal val record: PairingVault.Record) : Paired
     }
 
+    /**
+     * The Hub paired a Device, and its token could not be kept here, not even under a new key: the Hub keeps a Device
+     * this device never uses, for the user to revoke there (#3 PR8 decision Q2).
+     */
+    class NotKept(val deviceId: String, cause: Throwable) : Exception("the link to device $deviceId could not be kept", cause)
+
     /** How a token reissue ended. */
     sealed interface Reissued {
         /** The new token is the one passes carry from now on. */

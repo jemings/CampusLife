@@ -15,10 +15,16 @@ interface Sealer {
 
     /** Throws [GeneralSecurityException] when [sealed] was not sealed with this key or was changed. */
     fun open(sealed: ByteArray): ByteArray
+
+    /** Puts a new key in place of one that no longer seals; what the old key sealed no longer opens. */
+    fun renew() = Unit
 }
 
-/** AES-GCM under the key [key] gives, which is asked for only when bytes are sealed or opened. */
-class GcmSealer(private val key: () -> SecretKey) : Sealer {
+/**
+ * AES-GCM under the key [key] gives, which is asked for only when bytes are sealed or opened; [forget] deletes that key
+ * so that [key] makes a new one.
+ */
+class GcmSealer(private val forget: () -> Unit = {}, private val key: () -> SecretKey) : Sealer {
     /** The length of the IV the cipher chose, the IV, then the ciphertext and its tag. */
     override fun seal(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -34,6 +40,8 @@ class GcmSealer(private val key: () -> SecretKey) : Sealer {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 1, ivBytes))
         return cipher.doFinal(sealed, 1 + ivBytes, sealed.size - 1 - ivBytes)
     }
+
+    override fun renew() = Unit
 
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -55,6 +63,11 @@ object KeystoreKey {
             .setKeySize(256)
             .build()
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply { init(spec) }.generateKey()
+    }
+
+    /** Deletes the key, so the next [get] makes a new one. */
+    fun forget(alias: String) {
+        KeyStore.getInstance(PROVIDER).apply { load(null) }.deleteEntry(alias)
     }
 
     private const val PROVIDER = "AndroidKeyStore"

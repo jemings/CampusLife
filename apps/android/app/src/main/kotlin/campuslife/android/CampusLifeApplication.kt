@@ -97,7 +97,7 @@ class AppGraph(
     /** The vault is kept out of backups: the Keystore key that opens it stays on this device. */
     val link: DeviceLink by lazy {
         DeviceLink(
-            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer(vaultKey)),
+            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer(key = vaultKey)),
             store,
             schedule,
             Pairing(),
