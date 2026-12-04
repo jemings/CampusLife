@@ -32,10 +32,13 @@ import campuslife.android.record.Recordings
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Recording a lecture (decision 13): the course, then start, pause, resume and stop, and recordings recovered. */
+/**
+ * Recording a lecture (decision 13): the course, then start, pause, resume and stop, and recordings recovered. [onPhoto]
+ * opens the camera, whose photos go in the recording going on (D15).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier) {
+fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier, onPhoto: () -> Unit = {}) {
     val context = LocalContext.current
     val timetable by model.timetable.collectAsState()
     val state by model.state.collectAsState()
@@ -85,6 +88,8 @@ fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier) {
                     OutlinedButton(onClick = model::pause) { Text(stringResource(R.string.record_pause)) }
                 }
                 Button(onClick = model::stop) { Text(stringResource(R.string.record_stop)) }
+                // D15: a photo taken now goes in this recording's Capture.
+                OutlinedButton(onClick = onPhoto) { Text(stringResource(R.string.capture_photo)) }
             }
         }
         if (unsealed.isNotEmpty()) {

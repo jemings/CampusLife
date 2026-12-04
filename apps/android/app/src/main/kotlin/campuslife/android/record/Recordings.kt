@@ -1,10 +1,12 @@
 package campuslife.android.record
 
 import campuslife.android.campus.Campus
+import campuslife.android.capture.PHOTO_MIME
 import campuslife.android.data.CaptureOutbox
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
+import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
 import campuslife.wire.LocalDay
 import campuslife.wire.Origin
@@ -180,7 +182,19 @@ class Recordings(
      * going on, as when it ended as the photo was taken.
      */
     @Synchronized
-    fun photo(captureId: String, source: () -> InputStream, monoNs: Long, at: Instant): Boolean = false
+    fun photo(captureId: String, source: () -> InputStream, monoNs: Long, at: Instant): Boolean {
+        val recording = live?.takeIf { it.captureId == captureId } ?: return false
+        val photo = CaptureOutbox.NewFile(
+            AttachmentRole.PHOTO,
+            recording.journal.cloudPolicy,
+            declaredMime = PHOTO_MIME,
+            capturedAt = at,
+            capturedAtPrecision = CapturedAtPrecision.EXACT,
+            capturedMonoNs = monoNs,
+        )
+        source().use { captures.addFile(captureId, it, photo) }
+        return true
+    }
 
     /** A call began ([on]) or ended: the audio mode went to or left IN_CALL or IN_COMMUNICATION. */
     @Synchronized

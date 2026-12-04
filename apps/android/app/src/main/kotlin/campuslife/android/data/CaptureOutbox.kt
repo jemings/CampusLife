@@ -54,7 +54,10 @@ class CaptureOutbox(
         categoryHint: String? = null,
         userNote: String? = null,
         url: String? = null,
-    ): String {
+    ): String = add(origin, links, categoryHint, userNote, url)
+
+    /** Holding the transaction when there is one: writes an open Capture; returns its id. */
+    private fun add(origin: Origin, links: List<CaptureLink>, categoryHint: String?, userNote: String?, url: String?): String {
         for (link in links) require(ITEM_REF.matches(link.to)) { "a link names an item, not ${link.to}" }
         val draft = CaptureCommit(
             id = UUID.randomUUID().toString(),
@@ -80,15 +83,36 @@ class CaptureOutbox(
         files: List<Incoming>,
         links: List<CaptureLink> = emptyList(),
         url: String? = null,
-    ): String = TODO("#3 PR8")
+    ): String {
+        val kept = files.map { incoming -> incoming.file to incoming.open().use { this.files.put(it) } }
+        val id = db.inTransaction {
+            val id = add(origin, links, categoryHint = null, userNote = null, url = url)
+            for ((file, blob) in kept) keep(id, blob, file)
+            queueSeal(id, timeline = null)
+            id
+        }
+        wrote()
+        return id
+    }
 
-    /** The links of a Capture made on this device. */
-    fun links(captureId: String): List<CaptureLink> = TODO("#3 PR8")
+    /** The links of a Capture made on this device; none once it is gone, as a recording that held nothing is. */
+    fun links(captureId: String): List<CaptureLink> =
+        db.captures().get(captureId)?.let { wireJson.decodeFromString(CaptureCommit.serializer(), it.draft).links }.orEmpty()
 
     /** Copies [source] into the Blob store and adds it to the open Capture; returns the Attachment id. */
     fun addFile(captureId: String, source: InputStream, file: NewFile): String {
         requireOpen(captureId)
         val kept = files.put(source)
+        val id = db.inTransaction {
+            requireOpen(captureId)
+            keep(captureId, kept, file)
+        }
+        wrote()
+        return id
+    }
+
+    /** Holding the transaction: adds the copy [kept] to the open Capture as [file]; returns the Attachment id. */
+    private fun keep(captureId: String, kept: BlobFiles.Kept, file: NewFile): String {
         val name = file.filename?.takeIf(String::isNotEmpty)
         val canonical = name?.let { nfc(it) }
         val attachment = CommitAttachment(
@@ -104,14 +128,10 @@ class CaptureOutbox(
             capturedMonoNs = file.capturedMonoNs,
             cloudPolicy = file.cloudPolicy,
         )
-        db.inTransaction {
-            requireOpen(captureId)
-            val body = wireJson.encodeToString(CommitAttachment.serializer(), attachment)
-            val position = db.captures().attachmentCount(captureId)
-            db.captures().addAttachment(LocalAttachment(attachment.id, captureId, position, kept.sha256, body))
-            db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
-        }
-        wrote()
+        val body = wireJson.encodeToString(CommitAttachment.serializer(), attachment)
+        val position = db.captures().attachmentCount(captureId)
+        db.captures().addAttachment(LocalAttachment(attachment.id, captureId, position, kept.sha256, body))
+        db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
         return attachment.id
     }
 
@@ -178,6 +198,7 @@ class CaptureOutbox(
         val commit = row.commitState?.let(TransferState::of)
         return when {
             commit == TransferState.REJECTED -> CaptureTransfer.NEEDS_ATTENTION
+            commit == TransferState.PREVIOUS_HUB -> CaptureTransfer.PREVIOUS_HUB
             commit != null && commit in COMMITTED -> CaptureTransfer.COMMITTED
             row.retrying > 0 -> CaptureTransfer.RETRY_WAIT
             row.uploading > 0 || commit == TransferState.PENDING -> CaptureTransfer.UPLOADING

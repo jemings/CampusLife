@@ -1,0 +1,138 @@
+package campuslife.android.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.compose.CameraXViewfinder
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import campuslife.android.R
+import campuslife.android.record.Recordings
+import java.io.File
+import java.util.UUID
+
+/** Photos taken in the app (D15) and files picked in the system file picker (decision 14). */
+@Composable
+fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val recording by model.recording.collectAsState()
+    val lastKept by model.lastKept.collectAsState()
+    var camera by rememberSaveable { mutableStateOf(false) }
+    var refused by rememberSaveable { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        camera = granted
+        refused = !granted
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
+    if (camera) {
+        Column(modifier.fillMaxSize()) {
+            if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
+            PhotoCamera(model, Modifier.weight(1f).fillMaxWidth()) { camera = false }
+        }
+        return
+    }
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
+        Button(
+            onClick = {
+                if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    camera = true
+                } else {
+                    ask.launch(Manifest.permission.CAMERA)
+                }
+            },
+        ) { Text(stringResource(R.string.capture_photo)) }
+        if (refused) Text(stringResource(R.string.capture_camera_needed))
+        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
+        when (lastKept) {
+            true -> Text(stringResource(R.string.capture_kept))
+            false -> Text(stringResource(R.string.capture_failed))
+            null -> Unit
+        }
+    }
+}
+
+/** The back camera with a shutter: the shot's time is taken as the shutter is pressed, the JPEG kept once written. */
+@Composable
+private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var request by remember { mutableStateOf<SurfaceRequest?>(null) }
+    val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
+    DisposableEffect(owner) {
+        val preview = Preview.Builder().build().apply { setSurfaceProvider { request = it } }
+        val provider = ProcessCameraProvider.getInstance(context)
+        var bound = true
+        provider.addListener(
+            {
+                try {
+                    if (bound) provider.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                } catch (_: IllegalArgumentException) {
+                    // No back camera: nothing to take a photo with.
+                    model.photoFailed()
+                }
+            },
+            context.mainExecutor,
+        )
+        onDispose {
+            bound = false
+            if (provider.isDone) provider.get().unbind(preview, capture)
+        }
+    }
+    Box(modifier) {
+        request?.let { CameraXViewfinder(surfaceRequest = it, modifier = Modifier.fillMaxSize()) }
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Button(
+                onClick = {
+                    val shot = model.shutter()
+                    val file = File(context.cacheDir, "photo-${UUID.randomUUID()}.jpg")
+                    capture.takePicture(
+                        ImageCapture.OutputFileOptions.Builder(file).build(),
+                        context.mainExecutor,
+                        object : ImageCapture.OnImageSavedCallback {
+                            override fun onImageSaved(output: ImageCapture.OutputFileResults) = model.keepPhoto(shot, file)
+
+                            override fun onError(exception: ImageCaptureException) {
+                                file.delete()
+                                model.photoFailed()
+                            }
+                        },
+                    )
+                },
+            ) { Text(stringResource(R.string.capture_shutter)) }
+            OutlinedButton(onClick = onClose) { Text(stringResource(R.string.capture_close)) }
+        }
+    }
+}
