@@ -13,7 +13,7 @@ from test_review_admin import (
     COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, page_at, proposed, row, sent, suggestion_sent,
 )
 
-from campuslife_hub import artifacts, item_form, jobs, mutations
+from campuslife_hub import artifacts, item_admin, item_form, jobs, mutations
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.item_form import Shape
 from campuslife_hub.store import Entity
@@ -639,3 +639,29 @@ async def test_reminders_a_due_change_cannot_move_are_left_and_said_so(tmp_path)
 
     assert item["due_at"] == {"date": "2027-03-18", "tz": "Asia/Seoul"} and item["fields"]["reminders"] == [R1]
     assert answer.status_code == 200 and "reminders were not moved" in answer.text
+
+
+async def test_an_item_made_of_a_suggestion_by_a_send_stopped_before_the_dismiss_is_the_one_the_resend_opens(tmp_path, monkeypatch):
+    """The resend finds the Item the first send made from the form's seed alone."""
+    apply_as_hub = item_admin.apply_as_hub
+
+    async def stopping(admin, batch):
+        if batch[0]["op"] == "suggestion.dismiss":
+            raise ConnectionResetError("the Hub stopped")
+        return await apply_as_hub(admin, batch)
+
+    async with hub(tmp_path, raise_app_exceptions=False) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        page = await client.get(f"/items/new?kind=task&suggestion={suggestion['id']}")
+        form = {**drawn(page.text, "/items"), "edit.fields.progress": "planned"}
+        monkeypatch.setattr(item_admin, "apply_as_hub", stopping)
+        stopped = await client.post("/items", data=form, headers=ORIGIN)
+        monkeypatch.setattr(item_admin, "apply_as_hub", apply_as_hub)
+        again = await client.post("/items", data=form, headers=ORIGIN)
+        [item] = await items(admin)
+        state = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"]
+
+    assert stopped.status_code == 500
+    assert (again.status_code, again.headers["location"], state) == (303, f"/items/{item['id']}", "dismissed")
