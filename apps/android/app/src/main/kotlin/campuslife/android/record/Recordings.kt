@@ -90,7 +90,7 @@ class Recordings(
     fun start(courseId: String): String {
         check(live == null) { "a recording is going on" }
         val course = requireNotNull(campus.course(courseId)) { "course $courseId is not shown" }
-        val today = Instant.ofEpochMilli(clock.wallMs()).atZone(ZoneId.of(Campus.DISPLAY_ZONE)).toLocalDate()
+        val today = Instant.ofEpochMilli(clock.wallMs()).atZone(java.time.ZoneOffset.UTC).toLocalDate()
         val session = campus.sessionFor(courseId, LocalDay(today, Campus.DISPLAY_ZONE))
         // A process that dies between the Capture and its folder leaves a recording Capture with no folder: recover
         // finds those by the Capture, under this root.
@@ -120,7 +120,7 @@ class Recordings(
             recording.recorder.start(recording.nextFile(), recording::nextFile, recording)
             // MediaRecorder does not say when it began: the start lies between before and now.
             val took = clock.monoNs() - before
-            recording.journal = recording.journal.copy(startUncertaintyMs = (took + NANOS_PER_MS - 1) / NANOS_PER_MS)
+            recording.journal = recording.journal.copy(startUncertaintyMs = took / NANOS_PER_MS)
             recording.write()
         } catch (failure: Exception) {
             live = null
@@ -261,7 +261,6 @@ class Recordings(
 
     private fun seal(captureId: String, dir: File, timeline: Timeline?): Boolean {
         if (!captures.isOpen(captureId)) {
-            dir.deleteRecursively()
             return false
         }
         // A journal that cannot be read leaves the course's policy unknown: the most restrictive one, which the user

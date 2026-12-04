@@ -53,7 +53,6 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         // A service started in the foreground says so at once, before the recording starts on its thread.
-        if (action == ACTION_START) startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         handler.post {
             try {
                 when (action) {
