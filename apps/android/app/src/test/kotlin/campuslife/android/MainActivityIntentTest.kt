@@ -8,14 +8,12 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
-import campuslife.wire.Origin
-import campuslife.wire.OriginType
-import java.io.File
-import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 /** The activity as an intent opens it: the wiring from the intent to the tab shown. */
 @RunWith(AndroidJUnit4::class)
@@ -34,22 +32,8 @@ class MainActivityIntentTest {
             compose.onNodeWithText(app.getString(R.string.tab_record)).assertIsSelected()
             assertEquals(COURSE, app.graph.record.course.value)
         }
-    }
-
-    @Test
-    fun `opening the app seals a recording whose process died`() {
-        val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
-        var id = ""
-        thread { id = app.graph.captures.open(Origin(OriginType.RECORD)) }.join()
-        File(app.filesDir, "${AppGraph.RECORDINGS}/$id").apply { mkdirs() }.resolve("seg-00000.m4a").writeText("abc")
-
-        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
-            compose.waitUntil(10_000) {
-                var open = true
-                thread { open = app.graph.captures.isOpen(id) }.join()
-                !open
-            }
-        }
+        // Opening on recording chooses the course; only the user's tap starts the recording (D19).
+        assertNull(shadowOf(app).nextStartedService)
     }
 
     private companion object {

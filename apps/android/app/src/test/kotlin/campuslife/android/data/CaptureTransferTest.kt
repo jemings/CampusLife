@@ -159,6 +159,14 @@ class CaptureTransferTest {
     }
 
     @Test
+    fun `a capture whose only note is empty is not sealed, since the Hub refuses an empty note`() {
+        val id = captures.open(Origin(OriginType.MANUAL), userNote = "")
+
+        assertThrows(IllegalArgumentException::class.java) { captures.seal(id) }
+        assertTrue(captures.isOpen(id))
+    }
+
+    @Test
     fun `a capture that holds a file, or is sealed, is not dropped`() {
         val id = captures.open(Origin(OriginType.CAMERA))
         captures.addFile(id, ABC.byteInputStream(), photo)
