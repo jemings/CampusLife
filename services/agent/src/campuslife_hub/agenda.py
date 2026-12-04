@@ -4,6 +4,7 @@ An Item's date columns and its kind decide each entry's role (ROLES); a course's
 expanded with the contract's reference expansion only around the range asked for. Every entry falls on local dates in
 DISPLAY_ZONE (D11): an instant on the day it is there, so 15:00:00.000Z is the next day, and a local_date on its own
 date whatever its zone. `days_of` places an Item's own dates the same way for the search dates filter (#11).
+`reminders` finds the reminder instants of a range; they are not entries, as a reminder is not a date of its Item (D19).
 """
 
 from __future__ import annotations
@@ -159,3 +160,17 @@ def entries(snap: Snapshot, window: DateRange) -> list[Entry]:
         candidates = [*_own(item), *(_classes(item, window) if item["kind"] == "course" else ())]
         found.extend(entry for entry in candidates if (days := entry.days) is not None and window.meets(days))
     return sorted(found, key=_order)
+
+
+def reminders(snap: Snapshot, window: DateRange) -> list[tuple[str, dict]]:
+    """Each reminder instant of an Item out of the trash, of any kind, that falls on a day of window in DISPLAY_ZONE, with
+    its Item, in time order."""
+    found = []
+    query = "SELECT data FROM items WHERE json_extract(data, '$.deleted_at') IS NULL AND json_extract(data, '$.fields.reminders') IS NOT NULL"
+    for (data,) in snap.execute(query):
+        item = json.loads(data)
+        for moment in item["fields"]["reminders"]:
+            day = display_day(moment) if isinstance(moment, str) else None
+            if day is not None and window.holds(day):
+                found.append((moment, item))
+    return sorted(found, key=lambda found: (found[0], found[1]["id"]))
