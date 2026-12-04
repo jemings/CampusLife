@@ -1,5 +1,7 @@
 package campuslife.android.data
 
+import android.util.Log
+import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -59,8 +61,11 @@ class LocalCleanup(
         )
     }
 
-    /** The user's "free up space", after the warnings of [plan]: drops each copy whose every Attachment is committed. */
-    fun free(plan: Plan): Int = drop(::freeable)
+    /**
+     * The user's "free up space", after the warnings of [plan]: drops the copies [plan] named whose every Attachment is
+     * still committed. A copy that came to qualify after the user was warned stays until they are asked again.
+     */
+    fun free(plan: Plan): Int = drop { it.sha256 in plan.copies && freeable(it) }
 
     /** Committed to this Hub, or to the previous one (decision Q1); never one the Hub has not acknowledged. */
     private fun freeable(row: KeptAttachment): Boolean =
@@ -86,7 +91,14 @@ class LocalCleanup(
             }
             chosen.keys
         }
-        for (sha256 in dropped) files.drop(sha256)
+        for (sha256 in dropped) {
+            // Its row is gone already: a file that cannot be deleted now is left, and the others still go.
+            try {
+                files.drop(sha256)
+            } catch (failure: IOException) {
+                Log.w(TAG, "the local copy $sha256 was not deleted", failure)
+            }
+        }
         return dropped.size
     }
 
@@ -98,6 +110,7 @@ class LocalCleanup(
     }
 
     private companion object {
+        const val TAG = "LocalCleanup"
         val COMMITTED = setOf(TransferState.ACKED.column, TransferState.PULLING.column, TransferState.SETTLED.column)
     }
 }
