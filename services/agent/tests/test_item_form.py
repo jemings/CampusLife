@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from test_admin import ORIGIN, hub, log_in
-from test_review_admin import COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, proposed, row, sent, suggestion_sent
+from test_review_admin import (
+    COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, page_at, proposed, row, sent, suggestion_sent,
+)
 
 from campuslife_hub import item_form, mutations
 from campuslife_hub.item_form import Shape
@@ -400,3 +402,86 @@ async def test_an_accept_with_a_time_seoul_skipped_says_what_it_was_taken_as(tmp
 
     assert item["due_at"] == "1987-05-09T17:30:00.000Z"
     assert answer.status_code == 200 and "1987-05-10 03:30" in answer.text and f'href="/items/{item["id"]}"' in answer.text
+
+
+EVENT_PROPOSAL = {"kind": "event", "title": "Career fair", "starts_at": "2027-04-02T01:00:00.000Z",
+                  "fields": {"category": "career", "place_text": "Gym"}}
+
+
+async def another_kind(admin, client, tmp_path, kind, **typed):
+    """An event Suggestion with evidence in an imported PDF, made as an Item of kind from its form."""
+    capture_id, attachment, artifact_id = await grounds(admin, tmp_path)
+    suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+    offered = await client.get(f"/suggestions/{suggestion['id']}")
+    page, answer = await sent(client, f"/items/new?kind={kind}&suggestion={suggestion['id']}", "/items", **typed)
+    return capture_id, attachment["blob_sha256"], suggestion, offered, page, answer
+
+
+async def test_a_suggestion_made_as_another_kind_keeps_its_evidence_and_is_dismissed_after(tmp_path):
+    """#9 decision 4 and #10 decision 9: the Item and an evidence Relation to each anchor first, then the dismiss."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, sha, suggestion, offered, page, answer = await another_kind(admin, client, tmp_path, "task", **{"edit.fields.progress": "planned"})
+        [item] = await items(admin)
+        relation = await row(admin, Entity.RELATION, f"item:{item['id']}|evidence|blob:{sha}")
+        state = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"]
+        inbox = await client.get("/inbox?show=captures")
+
+    assert 'action="/items/new"' in offered.text and f'name="suggestion" value="{suggestion["id"]}"' in offered.text
+    assert 'value="Career fair"' in page.text and 'name="repeat.' not in page.text
+    assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item['id']}"
+    assert (item["kind"], item["title"], item["starts_at"], item["fields"]) == ("task", "Career fair", EVENT_PROPOSAL["starts_at"], {"progress": "planned"})
+    assert relation == {"id": f"item:{item['id']}|evidence|blob:{sha}", "from": f"item:{item['id']}", "type": "evidence", "to": f"blob:{sha}",
+                        **{key: relation[key] for key in relation if key not in ("id", "from", "type", "to")}}
+    assert "locators" not in relation
+    assert state == "dismissed"
+    assert f'id="capture-{capture_id}"' not in inbox.text
+
+
+async def test_an_item_the_contract_refuses_is_not_sent_and_the_suggestion_stays_open(tmp_path):
+    """A task needs its progress: could_be_created says so before anything is sent."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture_id, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        before = await counts(admin)
+        _, answer = await sent(client, f"/items/new?kind=task&suggestion={suggestion['id']}", "/items")
+        after = await counts(admin)
+
+    assert answer.status_code == 400 and "progress" in answer.text
+    assert after == before
+
+
+async def test_a_create_the_applier_refuses_sends_no_dismiss(tmp_path):
+    """#10 decision 9: in one batch the dismiss would be applied though the create was refused (E12)."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        page = await client.get(f"/items/new?kind=task&suggestion={suggestion['id']}")
+        form = drawn(page.text, "/items")
+        taken = item_form.derived(form["seed"], "item", 0)
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": taken, "data": TASK}],
+                              admin.core.hub_device)
+
+        answer = await client.post("/items", data={**form, "edit.fields.progress": "planned"}, headers=ORIGIN)
+        dismissed = await admin.core.db.read(lambda snap: mutations.first_result(snap, item_form.derived(form["seed"], "dismiss", 0)))
+        state = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"]
+
+    assert answer.status_code == 409 and "id_reuse" in answer.text
+    assert dismissed is None and state == "open"
+
+
+async def test_a_suggestion_decided_already_is_not_made_as_another_kind(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        page = await client.get(f"/items/new?kind=task&suggestion={suggestion['id']}")
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "suggestion.dismiss", "suggestion_id": suggestion["id"]}],
+                              admin.core.hub_device)
+
+        answer = await client.post("/items", data={**drawn(page.text, "/items"), "edit.fields.progress": "planned"}, headers=ORIGIN)
+        listed = await items(admin)
+
+    assert answer.status_code == 409 and listed == []
