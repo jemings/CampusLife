@@ -179,3 +179,9 @@ async def test_an_item_in_the_trash_is_off_the_planner_and_on_its_trash(tmp_path
     assert "Thrown away" not in week.text and "Kept" in week.text
     assert trash.status_code == 200 and "Thrown away" in trash.text and "Kept" not in trash.text and kept not in trash.text
     assert restored.status_code == 303 and "deleted_at" not in item
+
+
+async def test_the_other_views_open_on_the_week_shown(tmp_path):
+    shown, _ = await planner(tmp_path, [], "/planner?view=week&date=2027-03-18")
+
+    assert 'href="/planner?view=month&amp;date=2027-03-15"' in shown.text and 'href="/planner?view=list&amp;from=2027-03-15"' in shown.text
