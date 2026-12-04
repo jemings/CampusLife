@@ -13,7 +13,11 @@ import java.time.Duration
  * rotates by size, so [SEGMENT_BYTES] keeps each segment within five minutes. Whether a file is complete when the next
  * one is reported started is for #53 to find on a device (O3).
  */
-class MediaSegmentRecorder(private val context: Context) : SegmentRecorder {
+class MediaSegmentRecorder(
+    private val context: Context,
+    /** Makes the MediaRecorder each recording runs on. */
+    private val newRecorder: (Context) -> MediaRecorder = ::MediaRecorder,
+) : SegmentRecorder {
     private var recorder: MediaRecorder? = null
     private var listener: SegmentRecorder.Listener? = null
     private var current: File? = null
@@ -23,7 +27,7 @@ class MediaSegmentRecorder(private val context: Context) : SegmentRecorder {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO is not granted")
         }
-        val media = MediaRecorder(context)
+        val media = newRecorder(context)
         try {
             media.setAudioSource(MediaRecorder.AudioSource.MIC)
             media.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)

@@ -62,6 +62,11 @@ class Recordings(
 
     val recovered: StateFlow<List<Recovered>> = recovering.asStateFlow()
 
+    private val failing = MutableStateFlow<List<String>>(emptyList())
+
+    /** The Captures of recordings that could not be sealed, such as on a full disk; their folders stay to try again. */
+    val unsealed: StateFlow<List<String>> = failing.asStateFlow()
+
     /**
      * Starts recording [courseId]: its lecture session today in the display zone is found or made first (decision 6,
      * D10), and the Capture links only that (decision 11). Returns the Capture id.
