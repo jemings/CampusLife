@@ -73,7 +73,6 @@ class MainActivity : ComponentActivity() {
     private fun chooseCourse(intent: Intent?) {
         intent?.takeIf { it.action == AlarmScheduler.ACTION_RECORD }?.getStringExtra(AlarmScheduler.EXTRA_COURSE_ID)?.let {
             (application as CampusLifeApplication).graph.record.choose(it)
-            (application as CampusLifeApplication).graph.record.start()
         }
     }
 

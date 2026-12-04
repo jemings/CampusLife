@@ -36,6 +36,7 @@ class MediaSegmentRecorder(
             media.setAudioChannels(1)
             media.setAudioSamplingRate(SAMPLE_RATE)
             media.setAudioEncodingBitRate(BIT_RATE)
+            media.setMaxFileSize(SEGMENT_BYTES)
             media.setOutputFile(first)
             media.setOnInfoListener { _, what, _ -> info(what, next) }
             media.setOnErrorListener { _, what, extra -> failed(IOException("MediaRecorder error $what ($extra)")) }
@@ -84,12 +85,13 @@ class MediaSegmentRecorder(
                 media.setNextOutputFile(file)
             }
             MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED -> {
+                current?.let { listener?.onSegmentClosed(it) }
                 current = coming
                 coming = null
                 current?.let { listener?.onSegmentOpened(it) }
             }
             // No next file was taken in time, and MediaRecorder has stopped.
-            MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED -> Unit
+            MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED -> failed(IOException("a segment filled before the next one opened"))
         }
     }
 
