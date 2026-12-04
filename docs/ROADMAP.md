@@ -66,7 +66,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 공유 메뉴로 URL/텍스트/다중 파일 수집 (즉시 Outbox 복사)
 - Room 기반 Outbox·entity cache, pairing
 - WorkManager 기반 Blob 업로드·`capture.commit`·Mutation 재시도, ACK 표시
-- 과목 Item의 `fields.reminders[]`로 수업 전 로컬 알림 예약 (D19)
+- 동기화된 Item의 `fields.reminders[]`(task·assignment·exam·event·opportunity·announcement)로 로컬 알림 예약 (D19, D35)
 - Cover/Inner 적응형 화면의 캡처 동선 (#15 Android 부분)
 
 완료 기준: 앱 재시작, 네트워크 변경, 노트북 오프라인 상황에서도 로컬 원본이 보존되고, 한 Capture의 녹음 세그먼트·사진·타임라인이 같은 Capture ID로 commit됩니다.
