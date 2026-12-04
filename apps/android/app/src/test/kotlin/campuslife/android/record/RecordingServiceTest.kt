@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.AppGraph
@@ -29,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 
 @RunWith(AndroidJUnit4::class)
 class RecordingServiceTest {
@@ -62,8 +64,8 @@ class RecordingServiceTest {
     fun `a recording starts its service in the foreground with a notification, as a microphone service`() {
         val service = startRecording()
 
-        assertNotNull(shadowOf(service).lastForegroundNotification)
-        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, service.foregroundServiceType)
+        assertNotNull(shadowOf(service.get()).lastForegroundNotification)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, service.get().foregroundServiceType)
         stopRecording(service)
     }
 
@@ -81,19 +83,23 @@ class RecordingServiceTest {
     }
 
     /** Starts recording a new course through the service, as the screen does, and waits for it to be recording. */
-    private fun startRecording(): RecordingService {
+    private fun startRecording(): ServiceController<RecordingService> {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         var course = ""
         thread { course = Campus(app.graph.items).addCourse("자료구조", CourseFields()) }.join()
         val start = Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_START).putExtra(RecordingService.EXTRA_COURSE_ID, course)
-        val service = Robolectric.buildService(RecordingService::class.java, start).create().startCommand(0, 1).get()
+        val service = Robolectric.buildService(RecordingService::class.java, start).create().startCommand(0, 1)
         waitFor { app.graph.recordings.state.value is Recordings.State.Recording }
         return service
     }
 
-    private fun stopRecording(service: RecordingService) {
-        service.onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)
+    /** Stops the recording and ends the service, so nothing it started outlives the test. */
+    private fun stopRecording(service: ServiceController<RecordingService>) {
+        service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)
         waitFor { app.graph.recordings.state.value == Recordings.State.Idle }
+        shadowOf(Looper.getMainLooper()).idle()
+        service.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun waitFor(condition: () -> Boolean) {
