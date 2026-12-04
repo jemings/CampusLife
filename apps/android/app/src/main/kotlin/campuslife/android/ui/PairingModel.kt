@@ -105,12 +105,8 @@ class PairingModel(
             }
         } ?: return
         finish {
-            try {
-                link.confirm(chosen)
-                Notice.PAIRED
-            } catch (notKept: DeviceLink.NotKept) {
-                notKept(notKept)
-            }
+            link.confirm(chosen)
+            Notice.PAIRED
         }
     }
 

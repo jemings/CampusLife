@@ -113,7 +113,7 @@ private const val TAG = "ShareActivity"
 private fun copyOf(shared: Intent, from: String?, resolver: ContentResolver, shares: Shares): Int = try {
     val text = shared.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
     val files = ContentFiles.shared(resolver, streams(shared), shared.type)
-    val kept = shares.keep(Origin(OriginType.SHARE, app = from), text, files)
+    val kept = shares.keep(Origin(OriginType.IMPORT, app = from), text, files)
     if (kept == null) R.string.share_nothing else R.string.share_kept
 } catch (failure: Exception) {
     Log.w(TAG, "a share was not kept", failure)
