@@ -1,6 +1,5 @@
 package campuslife.android.capture
 
-import campuslife.android.campus.Campus
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
@@ -22,7 +21,6 @@ internal const val PHOTO_MIME = "image/jpeg"
 class Photos(
     private val captures: CaptureOutbox,
     private val recordings: Recordings,
-    private val campus: Campus,
     private val clock: RecordingClock,
 ) {
     /** The shutter: its monotonic time, its wall time, and the recording going on then, if any. */
@@ -33,14 +31,14 @@ class Photos(
 
     /**
      * Keeps the photo [source] gives, taken at [shot]; returns the Capture it went in. A photo whose recording ended as
-     * it was taken is a Capture of its own, linked to the recording's session and of its course's policy (D7, D8); any
-     * other photo with no recording is local only (D8: no course).
+     * it was taken is a Capture of its own, linked to the recording's session and of the recording's policy, whatever
+     * became of its course meanwhile (D7, D8); any other photo with no recording is local only (D8: no course).
      */
     fun keep(shot: Shot, source: () -> InputStream): String {
         val during = shot.during
         if (during != null && recordings.photo(during.captureId, source, shot.monoNs, shot.at)) return during.captureId
         val links = during?.let { captures.links(it.captureId) }.orEmpty()
-        val policy = during?.let { campus.course(it.courseId)?.fields?.defaultCloudPolicy } ?: CloudPolicy.LOCAL_ONLY
+        val policy = during?.cloudPolicy ?: CloudPolicy.LOCAL_ONLY
         val photo = CaptureOutbox.NewFile(
             AttachmentRole.PHOTO,
             policy,

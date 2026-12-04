@@ -90,7 +90,7 @@ class RecordingsTest {
         sync = SyncStore(db, files, wall)
         recorder = FakeRecorder()
         recordings = Recordings(root, campus, captures, { recorder }, clock)
-        photos = Photos(captures, recordings, campus, clock)
+        photos = Photos(captures, recordings, clock)
     }
 
     @After

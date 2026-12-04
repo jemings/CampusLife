@@ -59,7 +59,7 @@ class CaptureModelTest {
         val campus = Campus(UserData(db))
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         model = CaptureModel(
-            Photos(captures, recordings, campus, StillClock),
+            Photos(captures, recordings, StillClock),
             Shares(captures),
             captures.observeRecent(),
             recordings.state,

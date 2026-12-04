@@ -164,7 +164,7 @@ class AppGraph(
     val shares: Shares by lazy { Shares(captures) }
 
     /** D15: photos, into the recording going on or a camera Capture of their own. */
-    val photos: Photos by lazy { Photos(captures, recordings, Campus(items), AndroidRecordingClock(context)) }
+    val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context)) }
 
     val capture: CaptureModel by lazy {
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
