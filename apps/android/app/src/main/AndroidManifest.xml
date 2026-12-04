@@ -21,8 +21,11 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
+    <!-- Decision 12: no backup and no device transfer; the vault's key stays in this device's Keystore. -->
     <application
         android:name=".CampusLifeApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity

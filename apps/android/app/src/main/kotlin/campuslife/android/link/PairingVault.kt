@@ -3,6 +3,7 @@ package campuslife.android.link
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -49,10 +50,24 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
         }
     }
 
-    /** Replaces the file whole: a write cut short leaves the record there was. */
+    /**
+     * Replaces the file whole: a write cut short leaves the record there was. A key the Keystore fails to seal with is
+     * replaced once, as the record is written whole under the new key anyway (#3 PR8 decision Q2); a second failure
+     * throws, and the record there was stays.
+     */
     @Synchronized
     fun write(record: Record) {
-        file.rewrite { it.write(sealer.seal(encode(record).toString().encodeToByteArray())) }
+        val plain = encode(record).toString().encodeToByteArray()
+        val sealed = try {
+            sealer.seal(plain)
+        } catch (_: GeneralSecurityException) {
+            sealer.renew()
+            sealer.seal(plain)
+        } catch (_: ProviderException) {
+            sealer.renew()
+            sealer.seal(plain)
+        }
+        file.rewrite { it.write(sealed) }
     }
 
     /**

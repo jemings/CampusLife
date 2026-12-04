@@ -41,7 +41,7 @@ class GcmSealer(private val forget: () -> Unit = {}, private val key: () -> Secr
         return cipher.doFinal(sealed, 1 + ivBytes, sealed.size - 1 - ivBytes)
     }
 
-    override fun renew() = Unit
+    override fun renew() = forget()
 
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"

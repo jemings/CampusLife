@@ -138,9 +138,13 @@ class DeviceLink(
         outcome
     }
 
-    /** Holding [lock]. */
+    /** Holding [lock]. Throws [NotKept] when the vault cannot keep [record]: the Hub paired a Device for nothing. */
     private fun keep(record: PairingVault.Record) {
-        vault.write(record)
+        try {
+            vault.write(record)
+        } catch (failure: Exception) {
+            throw NotKept(record.deviceId, failure)
+        }
         settle(record)
         store.resume()
         startPasses()
