@@ -5,9 +5,11 @@
   it alone, and the two for every chosen one.
 - POST /inbox/decide: those decisions, each its own Mutation, so one the Hub refuses does not hold back the others; a
   page then gives each one's answer.
-- GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, accepted with edits (#9 decision 3).
-- GET /items/{id}: an Item with its evidence and Tags; POST /items/{id}/tags adds a Tag, a new one or one of the same
-  name, and POST /items/{id}/tags/{tag_id}/remove takes it off.
+- GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, accepted with edits (#9 decision 3); a
+  create_item one also opens the new Item form of another kind (item_admin, #10 decision 9).
+- GET /items/{id}: an Item with its evidence, each place it points to quoted from the current extraction of its file
+  when a block of it is that place (#10 decision 7), and its Tags; POST /items/{id}/tags adds a Tag, a new one or one of
+  the same name, and POST /items/{id}/tags/{tag_id}/remove takes it off. Editing and the trash are item_admin's.
 - POST /captures/{id}/item: makes an Item of an unclassified Capture, with an evidence Relation to it.
 
 Every write is a Mutation through the applier, sent as the Hub's own Device. Each mutation_id, and the id of an Item or
@@ -18,19 +20,21 @@ file and is escaped like anything else shown. An instant is shown and typed in D
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
+from campuslife_contracts import canonical_json
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import inbox, item_form, mutations, store
+from . import artifacts, inbox, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
@@ -119,11 +123,49 @@ def _originals(snap: Snapshot, anchor: str | None) -> str:
     )
 
 
-def evidence_list(snap: Snapshot, locators: Sequence[dict]) -> str:
+def _said(locator: object) -> str:
+    return canonical_json(locator).decode("utf-8")
+
+
+def evidence_list(snap: Snapshot, locators: Sequence[dict], quotes: Mapping[str, list[str]] | None = None) -> str:
+    """Each Locator as a person reads it, with the files it is in and the text of the blocks quotes has for it."""
     if not locators:
         return "<p><small>No evidence.</small></p>"
-    lines = (f"<li>{escape(locator_text(locator))}{_originals(snap, anchor(locator))}</li>" for locator in locators)
+    lines = (
+        f"<li>{escape(locator_text(locator))}{_originals(snap, anchor(locator))}"
+        + "".join(f"<blockquote>{escape(text)}</blockquote>" for text in (quotes or {}).get(_said(locator), ())) + "</li>"
+        for locator in locators
+    )
     return f'<ul class="evidence">{"".join(lines)}</ul>'
+
+
+def _evidence_locators(snap: Snapshot, item_id: str) -> list[dict]:
+    return [locator for relation in _relations(snap, f"item:{item_id}")
+            if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}" for locator in relation.get("locators", [])]
+
+
+async def quotes_of(admin: Admin, item_id: str) -> dict[str, list[str]]:
+    """For each Locator of an Item's evidence, the text of each block of its Blob's current extraction whose refs hold
+    it (#10 decision 7); a Locator no block holds has none, and the page shows where it points and the file."""
+    def found(snap: Snapshot) -> tuple[set[str], list[str]]:
+        locators = _evidence_locators(snap, item_id)
+        blobs = sorted({locator["blob"] for locator in locators if isinstance(locator.get("blob"), str)})
+        current = artifacts.current_of(snap, [f"blob:{blob}" for blob in blobs], "extraction")
+        return {_said(locator) for locator in locators}, [artifact["content_blob"] for artifact in current.values()]
+
+    wanted, bodies = await admin.core.db.read(found)
+    quotes: dict[str, list[str]] = {}
+    for content in bodies:
+        try:
+            body = json.loads(await asyncio.to_thread(admin.core.blobs.path_of(content).read_bytes))
+        except (OSError, ValueError):
+            continue
+        for block in body.get("blocks", []):
+            if not isinstance(block.get("text"), str):
+                continue
+            for said in {_said(ref) for ref in block.get("refs", [])} & wanted:
+                quotes.setdefault(said, []).append(block["text"])
+    return quotes
 
 
 def _item_title(snap: Snapshot, item_id: str) -> str:
@@ -434,7 +476,7 @@ def _relations(snap: Snapshot, item_ref: str) -> list[dict]:
     )]
 
 
-def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
+def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mapping[str, list[str]]) -> str:
     item_id = item["id"]
     path = f"/items/{escape(item_id)}"
     relations = _relations(snap, f"item:{item_id}")
@@ -463,7 +505,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
     parts.append(
         "".join(
             f"<p><code>{escape(relation['to'])}</code>{_originals(snap, relation['to'])}</p>"
-            + (evidence_list(snap, relation["locators"]) if "locators" in relation else "")
+            + (evidence_list(snap, relation["locators"], quotes) if "locators" in relation else "")
             for relation in evidence
         )
         or "<p><small>No evidence.</small></p>"
@@ -498,7 +540,8 @@ async def item_page(request: Request, item_id: str) -> Response:
     item = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id)))
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
-    return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after)))
+    quotes = await quotes_of(admin, item_id)
+    return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
 
 
 def _tag_named(snap: Snapshot, name: str) -> dict | None:
