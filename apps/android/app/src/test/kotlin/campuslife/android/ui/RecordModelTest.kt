@@ -17,6 +17,7 @@ import java.io.File
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -62,11 +63,17 @@ class RecordModelTest {
                 sent += "stop"
             }
         }
-        model = RecordModel(recordings, commands, campus, CoroutineScope(Dispatchers.Unconfined))
+        model = RecordModel(recordings, commands, campus, scope)
     }
 
+    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
     @After
-    fun close() = db.close()
+    fun close() {
+        scope.cancel()
+        db.close()
+    }
 
     @Test
     fun `a recording starts of the course chosen, and none starts before one is`() {

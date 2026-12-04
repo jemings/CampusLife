@@ -20,6 +20,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -43,11 +44,17 @@ class CampusModelTest {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         campus = Campus(UserData(db))
         settings = AlarmSettings(context.getSharedPreferences("campus-model-test", Context.MODE_PRIVATE))
-        model = CampusModel(campus, settings, { replans++ }, CoroutineScope(Dispatchers.Unconfined))
+        model = CampusModel(campus, settings, { replans++ }, scope)
     }
 
+    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
     @After
-    fun close() = db.close()
+    fun close() {
+        scope.cancel()
+        db.close()
+    }
 
     @Test
     fun `a course typed with its slots is saved as typed fields, blank text left out`() {

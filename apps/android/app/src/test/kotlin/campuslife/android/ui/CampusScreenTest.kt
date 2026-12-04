@@ -19,6 +19,7 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -43,11 +44,17 @@ class CampusScreenTest {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         campus = Campus(UserData(db))
         val settings = AlarmSettings(context.getSharedPreferences("campus-screen-test", Context.MODE_PRIVATE))
-        model = CampusModel(campus, settings, {}, CoroutineScope(Dispatchers.Unconfined))
+        model = CampusModel(campus, settings, {}, scope)
     }
 
+    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
     @After
-    fun close() = db.close()
+    fun close() {
+        scope.cancel()
+        db.close()
+    }
 
     @Test
     fun `a draft being typed survives the screen being recreated`() {
