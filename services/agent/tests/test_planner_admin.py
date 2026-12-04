@@ -170,6 +170,8 @@ async def test_an_item_in_the_trash_is_off_the_planner_and_on_its_trash(tmp_path
         await log_in(client)
         item_id = await an_item(admin, {**TASK, "title": "Thrown away", "due_at": "2027-03-16T05:00:00.000Z"})
         kept = await an_item(admin, {**TASK, "title": "Kept", "due_at": "2027-03-16T05:00:00.000Z"})
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "item", "id": item_id, "set": {
+            "fields.reminders": {"from": None, "to": ["2027-03-16T01:00:00.000Z"]}}}], admin.core.hub_device)
         await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": item_id}], admin.core.hub_device)
         week = await client.get("/planner")
         trash = await client.get("/planner?trash=1")
@@ -178,10 +180,20 @@ async def test_an_item_in_the_trash_is_off_the_planner_and_on_its_trash(tmp_path
 
     assert "Thrown away" not in week.text and "Kept" in week.text
     assert trash.status_code == 200 and "Thrown away" in trash.text and "Kept" not in trash.text and kept not in trash.text
-    assert restored.status_code == 303 and "deleted_at" not in item
+    assert restored.status_code == 303 and "deleted_at" not in item and item["fields"]["reminders"] == ["2027-03-16T01:00:00.000Z"]
 
 
 async def test_the_other_views_open_on_the_week_shown(tmp_path):
     shown, _ = await planner(tmp_path, [], "/planner?view=week&date=2027-03-18")
 
     assert 'href="/planner?view=month&amp;date=2027-03-15"' in shown.text and 'href="/planner?view=list&amp;from=2027-03-15"' in shown.text
+
+
+async def test_a_list_shows_an_event_over_several_days_only_on_its_days_in_the_range(tmp_path):
+    shown, _ = await planner(tmp_path, [{**EVENT, "all_day": True, "starts_at": {"date": "2027-03-30", "tz": "Asia/Seoul"},
+                                         "ends_at": {"date": "2027-04-02", "tz": "Asia/Seoul"}},
+                                        {**EVENT, "title": "Without an end", "starts_at": "2027-03-31T01:00:00.000Z", "ends_at": "9999-12-31T23:59:59.999Z"}],
+                             "/planner?view=list&from=2027-03-15&to=2027-03-31")
+
+    assert re.findall(r'id="d(\d{4}-\d\d-\d\d)"', shown.text) == ["2027-03-30", "2027-03-31"]
+    assert "10:00–…" in day(shown, "2027-03-31")
