@@ -48,8 +48,26 @@ jobs:
       - run: swift build --build-tests
       - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: ${{ !cancelled() }}
       - name: Count the tests that ran
         run: uv run --no-project --python 3.12 ../../../tools/ipados_ci.py xunit "$RUNNER_TEMP"/xunit*.xml
+      - name: Run the contract harness over every fixture (HARNESS.md)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          "$(swift build --show-bin-path)/contract-harness" ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness" \
+            | tee "$RUNNER_TEMP/contract-harness.txt"
+      - name: The harness read every fixture and vector and printed no problem
+        if: ${{ !cancelled() }}
+        run: >-
+          uv run --no-project --python 3.12 ../../../tools/ipados_ci.py harness-summary
+          ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness.txt"
+      - name: Compare the harness output with the contract fixtures
+        if: ${{ !cancelled() }}
+        working-directory: packages/api-contracts
+        run: |
+          uv sync --frozen
+          uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"
 
   changes:
     runs-on: ubuntu-latest
@@ -125,3 +143,25 @@ jobs:
           -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
       - name: Count the tests that ran
         run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: ${{ !cancelled() }}
+      - name: Build the contract harness for the macOS host
+        if: ${{ !cancelled() }}
+        working-directory: apps/ipados/CampusLifeKit
+        run: swift build --product contract-harness
+      - name: Run the contract harness once on Apple's Foundation (decision 1)
+        if: ${{ !cancelled() }}
+        working-directory: apps/ipados/CampusLifeKit
+        run: |
+          set -o pipefail
+          "$(swift build --show-bin-path)/contract-harness" ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness" \
+            | tee "$RUNNER_TEMP/contract-harness.txt"
+      - name: The macOS harness read every fixture and vector and printed no problem
+        if: ${{ !cancelled() }}
+        run: python3 ../../tools/ipados_ci.py harness-summary ../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness.txt"
+      - name: Compare the macOS harness output with the contract fixtures
+        if: ${{ !cancelled() }}
+        working-directory: packages/api-contracts
+        run: |
+          uv sync --frozen
+          uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"

@@ -8,13 +8,16 @@ import unittest
 from pathlib import Path
 
 from ipados_ci import (
+    HarnessCounts,
     RunCounts,
     RunRejected,
     SimulatorNotFound,
     app_changed,
     count_xcresult,
+    count_fixture_files,
     count_xunit,
     find_simulator,
+    judge_harness_output,
     require_a_passing_run,
 )
 
@@ -230,6 +233,63 @@ class AppChangedTest(unittest.TestCase):
         self.assertFalse(app_changed([]))
 
 
+def fixture_tree(root: Path) -> Path:
+    """Two valid fixtures (one nested two levels), one forward, one invalid and two vectors."""
+    for relative in (
+        "valid/common/instant/a.json",
+        "valid/item/fields/task/b.json",
+        "forward/common/error/c.json",
+        "invalid/common/instant/d.json",
+        "policy/min/e.json",
+        "text_hash/f.json",
+    ):
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_text("{}")
+    (root / "valid/common/instant/notes.txt").write_text("not a fixture")
+    return root
+
+
+SUMMARY = "2 outputs written, 1 forward fixtures read, 2 vectors run"
+
+
+class HarnessSummaryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = fixture_tree(Path(tmp.name))
+        self.expected = count_fixture_files(self.root)
+
+    def test_counts_the_json_files_of_each_kind_and_every_vector_directory(self):
+        self.assertEqual(self.expected, HarnessCounts(written=2, forward_read=1, vectors_run=2))
+
+    def test_a_summary_that_matches_the_fixtures_is_accepted(self):
+        self.assertEqual(judge_harness_output(f"{SUMMARY}\n", self.expected), self.expected)
+
+    def test_a_problem_line_is_rejected_although_every_count_matches(self):
+        output = f"time_rule/expand/x.json: gives [], the vector expects [...]\n{SUMMARY}\n"
+        with self.assertRaisesRegex(RunRejected, "time_rule/expand/x.json"):
+            judge_harness_output(output, self.expected)
+
+    def test_each_count_short_of_the_fixtures_is_rejected(self):
+        for summary in (
+            "1 outputs written, 1 forward fixtures read, 2 vectors run",
+            "2 outputs written, 0 forward fixtures read, 2 vectors run",
+            "2 outputs written, 1 forward fixtures read, 1 vectors run",
+        ):
+            with self.subTest(summary), self.assertRaisesRegex(RunRejected, "fixtures hold"):
+                judge_harness_output(summary, self.expected)
+
+    def test_output_without_a_summary_last_is_rejected(self):
+        for output in ("", "\n", f"{SUMMARY}\nvalid/x.json: late problem\n", "Building for debugging...\n"):
+            with self.subTest(output), self.assertRaises(RunRejected):
+                judge_harness_output(output, self.expected)
+
+    def test_a_fixture_root_without_fixtures_is_rejected(self):
+        empty = count_fixture_files(self.root / "missing")
+        with self.assertRaisesRegex(RunRejected, "no fixture"):
+            judge_harness_output("0 outputs written, 0 forward fixtures read, 0 vectors run", empty)
+
+
 class GitScenario:
     def __init__(self, path: Path):
         self.path = path
@@ -362,3 +422,25 @@ class CommandLineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_harness_summary_accepts_a_summary_of_every_fixture(self):
+        root = fixture_tree(self.dir / "fixtures")
+        stdout = self.dir / "harness.txt"
+        stdout.write_text(f"{SUMMARY}\n")
+        result = self.run_script("harness-summary", str(root), str(stdout))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 outputs written, 1 forward fixtures read, 2 vectors run", result.stdout)
+
+    def test_harness_summary_rejects_a_problem_the_harness_printed(self):
+        root = fixture_tree(self.dir / "fixtures")
+        stdout = self.dir / "harness.txt"
+        stdout.write_text(f"forward/common/error/c.json: dataCorrupted\n{SUMMARY}\n")
+        result = self.run_script("harness-summary", str(root), str(stdout))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("forward/common/error/c.json", result.stderr)
+
+    def test_harness_summary_rejects_a_missing_stdout_file(self):
+        root = fixture_tree(self.dir / "fixtures")
+        result = self.run_script("harness-summary", str(root), str(self.dir / "harness.txt"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("harness.txt", result.stderr)
