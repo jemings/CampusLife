@@ -474,3 +474,65 @@ def moved(rule: dict, occurrence: Mapping[str, str]) -> list[tuple[str, str]]:
         if taken[11:] != wall:
             found.append((f"{taken[:11]}{wall}", taken))
     return found
+
+
+EDITED = ("title", "body", *DATE_COLUMNS)
+"""The columns the edit form draws; all_day is chosen by the page, as it changes what every date column holds (E13)."""
+X_TEXT = frozenset(name for name, member in _document(ITEM_SCHEMA)["properties"].items() if member.get("x-text"))
+"""The columns a patch compares by from_hash (E7)."""
+
+
+def value_of(item: Mapping[str, object], key: str) -> object:
+    fields = item.get("fields")
+    return (fields.get(key.removeprefix(FIELDS)) if isinstance(fields, dict) else None) if key.startswith(FIELDS) else item.get(key)
+
+
+def edited_keys(kind: str) -> list[str]:
+    return [*EDITED, *(f"{FIELDS}{key}" for key in sorted(KIND_FIELDS.get(kind, ())))]
+
+
+def edit(kind: str, current: Mapping[str, object], all_day: bool, choices_of: Mapping[str, Sequence[tuple[str, str]]] | None = None) -> ItemForm:
+    """The keys of an Item of kind holding the values current gives them. Made all day or timed, its date columns
+    hold nothing, so each is typed again (E13)."""
+    switching = all_day != (current.get("all_day") is True)
+    held = {key: None if switching and key in DATE_COLUMNS else value_of(current, key) for key in edited_keys(kind)}
+    return ItemForm(kind, held, all_day, choices_of or {})
+
+
+def clearable(kind: str, item: Mapping[str, object], key: str) -> bool:
+    """Whether the edit form offers to clear key: an optional column or field the Item has."""
+    required = key == "title" or key.startswith(FIELDS) and key.removeprefix(FIELDS) in required_fields(kind)
+    return not required and value_of(item, key) is not None
+
+
+def late_reminders(item: Mapping[str, object]) -> list[str]:
+    """The reminders of an Item after its due time; text order is time order for instants as the contract writes them."""
+    due, reminders = item.get("due_at"), value_of(item, "fields.reminders")
+    if not isinstance(due, str) or not isinstance(reminders, list):
+        return []
+    return [moment for moment in reminders if isinstance(moment, str) and moment > due]
+
+
+def late_line(item: Mapping[str, object]) -> str:
+    """A warning of the reminders after the due time, or nothing."""
+    late = late_reminders(item)
+    if not late:
+        return ""
+    return (f'<p class="warning">{len(late)} reminder{"s come" if len(late) > 1 else " comes"} after the due time: '
+            f"{escape(', '.join(map(in_display_zone, late)))}.</p>")
+
+
+def _moment(instant: str) -> datetime:
+    return datetime.strptime(instant, "%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def moved_with(reminders: object, due_from: object, due_to: object) -> list[str] | None:
+    """reminders moved by as much as the due time moves (#10 decision 1), or None when there is nothing to move or one
+    would leave the instant's years."""
+    if not isinstance(reminders, list) or not reminders or not isinstance(due_from, str) or not isinstance(due_to, str):
+        return None
+    try:
+        by = _moment(due_to) - _moment(due_from)
+        return [f"{(_moment(moment) + by).isoformat(timespec='milliseconds')}Z" for moment in reminders]
+    except (ValueError, OverflowError, TypeError):
+        return None

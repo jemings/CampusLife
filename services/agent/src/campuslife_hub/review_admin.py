@@ -33,7 +33,7 @@ from starlette.datastructures import FormData
 from . import inbox, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
-from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields
+from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
 from .store import Entity, EntityRef
 from .suggestions import KIND_FIELDS
 
@@ -405,11 +405,16 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     if suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
     mutation = {"mutation_id": mutation_id, "op": "suggestion.accept", "suggestion_id": suggestion_id}
-    edits = (await admin.core.db.read(lambda snap: item_form.accept(snap, suggestion))).typed(form)
+    surface = await admin.core.db.read(lambda snap: item_form.accept(snap, suggestion))
+    edits = surface.typed(form)
     [result] = await apply_as_hub(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
     if result["result"] == "duplicate":
         return sent_before([result["original"]], f"/items/{went}" if went else None)
+    said = [skipped_line(typed, taken) for typed, taken in surface.skipped(form)]
+    if result["result"] == "applied" and said:
+        link = f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else ""
+        return page("Accepted", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + link)
     if result["result"] == "applied":
         return RedirectResponse(f"/items/{went}" if went else "/inbox", status_code=303)
     link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
@@ -428,6 +433,11 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
     path = f"/items/{escape(item_id)}"
     relations = _relations(snap, f"item:{item_id}")
     parts = [f"<p>{escape(item['kind'])}</p>"]
+    trash = "restore" if "deleted_at" in item else "delete"
+    edit = "" if "deleted_at" in item else f'<a href="{path}/edit">Edit</a> '
+    parts.append(f'<p>{edit}<form method="post" action="{path}/{trash}">{hidden("mutation_id", new_id())}'
+                 f'<button>{"Restore it" if trash == "restore" else "Move it to the trash"}</button></form></p>')
+    parts.append(item_form.late_line(item))
     if "deleted_at" in item:
         parts.append(
             f'<p class="warning">This Item is in the trash since {escape(in_display_zone(item["deleted_at"]))}. Its Relations stay, so the Captures '
@@ -498,7 +508,7 @@ def _done(outcomes: list[dict]) -> bool:
     return all(outcome["result"] == "applied" for outcome in outcomes)
 
 
-async def _applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Response:
+async def applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Response:
     """A batch whose Mutations were all sent before writes nothing and says so; one that a send stopped part way is
     done once each Mutation, the earlier and the new, is applied."""
     results = await apply_as_hub(admin, batch)
@@ -533,7 +543,7 @@ async def add_tag_form(request: Request, item_id: str) -> Response:
         tag_id = same["id"] if same else tag_id
         batch.append({"mutation_id": relation_mutation_id, "op": "create", "entity": "relation", "id": f"item:{item_id}|tagged|tag:{tag_id}",
                       "data": {"from": f"item:{item_id}", "type": "tagged", "to": f"tag:{tag_id}"}})
-        return await _applied_or_refused(admin, batch, f"/items/{item_id}")
+        return await applied_or_refused(admin, batch, f"/items/{item_id}")
 
 
 @router.post("/items/{item_id}/tags/{tag_id}/remove")
@@ -545,7 +555,7 @@ async def remove_tag_form(request: Request, item_id: str, tag_id: str) -> Respon
     relation_id = f"item:{item_id}|tagged|tag:{tag_id}"
     if await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.RELATION, relation_id))) is None:
         return page("Not found", "<p>The Item has no such Tag.</p>", status=404)
-    return await _applied_or_refused(admin, [{"mutation_id": ids[0], "op": "delete", "entity": "relation", "id": relation_id}],
+    return await applied_or_refused(admin, [{"mutation_id": ids[0], "op": "delete", "entity": "relation", "id": relation_id}],
                                      f"/items/{item_id}")
 
 
@@ -566,4 +576,4 @@ async def item_of_capture_form(request: Request, capture_id: str) -> Response:
         {"mutation_id": relation_mutation_id, "op": "create", "entity": "relation", "id": f"item:{item_id}|evidence|capture:{capture_id}",
          "data": {"from": f"item:{item_id}", "type": "evidence", "to": f"capture:{capture_id}"}},
     ]
-    return await _applied_or_refused(admin, batch, f"/items/{item_id}")
+    return await applied_or_refused(admin, batch, f"/items/{item_id}")
