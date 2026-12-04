@@ -8,6 +8,7 @@ import campuslife.wire.CloudPolicy
 import campuslife.wire.CommitAttachment
 import campuslife.wire.CommitCapture
 import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import campuslife.wire.Timeline
 import campuslife.wire.wireJson
 import java.io.InputStream
@@ -112,7 +113,8 @@ class CaptureOutbox(
         val draft = wireJson.decodeFromString(CaptureCommit.serializer(), capture.draft)
         val attachments = db.captures().attachments(captureId)
             .map { wireJson.decodeFromString(CommitAttachment.serializer(), it.body) }
-        require(attachments.isNotEmpty() || draft.url != null || draft.userNote != null) {
+        // The Hub refuses an empty note (minLength), as it refuses no note.
+        require(attachments.isNotEmpty() || draft.url != null || !draft.userNote.isNullOrEmpty()) {
             "capture $captureId holds no file, url or note"
         }
         db.captures().setSeal(captureId, SEALED)
@@ -134,6 +136,17 @@ class CaptureOutbox(
 
     /** How many files the Capture holds. */
     fun fileCount(captureId: String): Int = db.captures().attachmentCount(captureId)
+
+    /** The seq after the highest the Capture's files of [role] hold, or 0 when it holds none. */
+    fun nextSeq(captureId: String, role: AttachmentRole): Long = db.captures().attachments(captureId)
+        .map { wireJson.decodeFromString(CommitAttachment.serializer(), it.body) }
+        .filter { it.role == role }
+        .maxOfOrNull { (it.seq ?: -1L) + 1 } ?: 0L
+
+    /** The open Captures of [origin], oldest first. */
+    fun openIds(origin: OriginType): List<String> = db.captures().withSeal(OPEN)
+        .filter { wireJson.decodeFromString(CaptureCommit.serializer(), it.draft).origin.type == origin }
+        .map { it.id }
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
