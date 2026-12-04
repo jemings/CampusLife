@@ -173,8 +173,8 @@ interface BlobDao {
 }
 
 /** Each local Capture with what its transfer state is read from, in the order they were made. */
-private const val SUMMARIES = """
-        SELECT c.id AS id, c.seal AS seal,
+private const val SUMMARY = """
+        SELECT c.id AS id, c.seal AS seal, c.draft AS draft,
             (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = c.id
                 ORDER BY o.seq DESC LIMIT 1) AS commitState,
             (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
@@ -182,13 +182,18 @@ private const val SUMMARIES = """
             (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
                 WHERE a.capture_id = c.id AND b.state = 'uploading') AS uploading,
             (SELECT COUNT(*) FROM local_attachment a WHERE a.capture_id = c.id) AS attachments
-        FROM local_capture c ORDER BY c.rowid
+        FROM local_capture c
         """
+
+private const val SUMMARIES = "$SUMMARY ORDER BY c.rowid"
+
+private const val RECENT = "$SUMMARY ORDER BY c.rowid DESC LIMIT :limit"
 
 /** A local Capture with what its transfer state is read from. */
 data class CaptureSummary(
     val id: String,
     val seal: String,
+    val draft: String,
     val commitState: String?,
     val retrying: Int,
     val uploading: Int,
@@ -262,6 +267,12 @@ interface CaptureDao {
 
     @Query(SUMMARIES)
     fun summaries(): List<CaptureSummary>
+
+    @Query(RECENT)
+    fun observeRecent(limit: Int): Flow<List<CaptureSummary>>
+
+    @Query(RECENT)
+    fun recent(limit: Int): List<CaptureSummary>
 
     @Query(
         """

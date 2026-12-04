@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,9 +39,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import campuslife.android.R
+import campuslife.android.campus.Campus
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.record.Recordings
+import campuslife.wire.OriginType
 import java.io.File
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /** Photos taken in the app (D15) and files picked in the system file picker (decision 14). */
@@ -47,6 +54,7 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
     val lastKept by model.lastKept.collectAsState()
+    val recent by model.recent.collectAsState()
     var camera by rememberSaveable { mutableStateOf(false) }
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -79,6 +87,8 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
             false -> Text(stringResource(R.string.capture_failed))
             null -> Unit
         }
+        Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
+        CaptureList(recent, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -141,5 +151,37 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 /** The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). */
 @Composable
 fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifier) {
-    Column(modifier) {}
+    if (entries.isEmpty()) {
+        Text(stringResource(R.string.capture_none), modifier)
+        return
+    }
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(entries, key = { it.id }) { entry ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(kindOf(entry.origin.type)))
+                Text(SHOWN_TIME.format(entry.createdAt))
+                Text(stringResource(stateOf(entry.transfer)))
+            }
+        }
+    }
 }
+
+private fun kindOf(type: OriginType): Int = when (type) {
+    OriginType.RECORD -> R.string.capture_kind_record
+    OriginType.CAMERA -> R.string.capture_kind_camera
+    OriginType.SHARE -> R.string.capture_kind_share
+    OriginType.IMPORT -> R.string.capture_kind_import
+    else -> R.string.capture_kind_other
+}
+
+private fun stateOf(transfer: CaptureOutbox.CaptureTransfer): Int = when (transfer) {
+    CaptureOutbox.CaptureTransfer.PENDING -> R.string.capture_transfer_pending
+    CaptureOutbox.CaptureTransfer.UPLOADING -> R.string.capture_transfer_uploading
+    CaptureOutbox.CaptureTransfer.RETRY_WAIT -> R.string.capture_transfer_retry_wait
+    CaptureOutbox.CaptureTransfer.COMMITTED -> R.string.capture_transfer_committed
+    CaptureOutbox.CaptureTransfer.NEEDS_ATTENTION -> R.string.capture_transfer_needs_attention
+    CaptureOutbox.CaptureTransfer.PREVIOUS_HUB -> R.string.capture_transfer_previous_hub
+}
+
+/** When a Capture was made, in the display zone. */
+private val SHOWN_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d HH:mm").withZone(ZoneId.of(Campus.DISPLAY_ZONE))

@@ -16,7 +16,6 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -192,10 +191,10 @@ class CaptureOutbox(
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
     /** The latest [limit] Captures, newest first, as they change. */
-    fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = flowOf(emptyList())
+    fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
 
     /** The latest [limit] Captures as they are now, newest first. */
-    fun recent(limit: Int = RECENT): List<Listed> = emptyList()
+    fun recent(limit: Int = RECENT): List<Listed> = db.captures().recent(limit).map(::listed)
 
     /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
     fun views(): List<CaptureView> = db.captures().summaries().map(::view)
@@ -206,6 +205,11 @@ class CaptureOutbox(
     }
 
     private fun view(row: CaptureSummary) = CaptureView(row.id, row.seal == SEALED, transferOf(row), row.attachments)
+
+    private fun listed(row: CaptureSummary): Listed {
+        val draft = wireJson.decodeFromString(CaptureCommit.serializer(), row.draft)
+        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row))
+    }
 
     private fun transferOf(row: CaptureSummary): CaptureTransfer {
         val commit = row.commitState?.let(TransferState::of)
