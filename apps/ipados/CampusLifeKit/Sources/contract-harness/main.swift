@@ -13,7 +13,7 @@ do {
     )
     report.problems.forEach { print($0) }
     print("\(report.written) outputs written, \(report.forwardRead) forward fixtures read, \(report.vectorsRun) vectors run")
-    exit(0)
+    exit(report.forwardProblems.isEmpty && report.vectorProblems.isEmpty ? 0 : 1)
 } catch {
     FileHandle.standardError.write(Data("contract-harness: \(error)\n".utf8))
     exit(2)

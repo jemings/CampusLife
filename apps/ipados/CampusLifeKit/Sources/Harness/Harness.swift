@@ -22,8 +22,7 @@ public func runHarness(fixtureRoot: URL, out: URL) throws -> HarnessReport {
         do {
             let output = try codec(for: fixture.schemaID).roundTrip(Data(contentsOf: fixture.url))
             try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            _ = output
-            try Data(contentsOf: fixture.url).write(to: target)
+            try output.write(to: target)
             report.written += 1
         } catch {
             try? files.removeItem(at: target)
