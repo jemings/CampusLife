@@ -88,7 +88,7 @@ class CampusLifeApplication : Application(), Configuration.Provider {
 /** The one store of the app and the one link its passes and pairings go through, so passes never overlap. */
 class AppGraph(
     private val context: Context,
-    /** Deletes the vault's key when the Keystore fails to seal with it, so a new one is made (#3 PR8 decision Q2). */
+    /** Deletes the vault's key when the Keystore fails to seal a new pairing with it, so a new one is made (#3 PR8 decision Q2). */
     private val forgetVaultKey: () -> Unit = { KeystoreKey.forget(VAULT_KEY) },
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },

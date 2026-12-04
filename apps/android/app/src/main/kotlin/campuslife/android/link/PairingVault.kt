@@ -51,13 +51,24 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
     }
 
     /**
-     * Replaces the file whole: a write cut short leaves the record there was. A key the Keystore fails to seal with is
-     * replaced once, as the record is written whole under the new key anyway (#3 PR8 decision Q2); a second failure
-     * throws, and the record there was stays.
+     * Replaces the file whole: a write cut short leaves the record there was. A key the Keystore fails to seal with
+     * throws, and the record there was stays, still under its key.
      */
     @Synchronized
     fun write(record: Record) {
-        val plain = encode(record).toString().encodeToByteArray()
+        val sealed = sealer.seal(plain(record))
+        file.rewrite { it.write(sealed) }
+    }
+
+    /**
+     * The record of a new pairing, replacing whatever record there was. A key the Keystore fails to seal with is
+     * renewed once and the record sealed under the new one (#3 PR8 decision Q2): the Hub has paired a Device already,
+     * and this record is all that can reach it. The record there was no longer opens once the key is renewed; if the
+     * new key fails too, this throws and there is no record left.
+     */
+    @Synchronized
+    fun replace(record: Record) {
+        val plain = plain(record)
         val sealed = try {
             sealer.seal(plain)
         } catch (_: GeneralSecurityException) {
@@ -70,9 +81,7 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
         file.rewrite { it.write(sealed) }
     }
 
-    /** The record of a new pairing, replacing whatever record there was. */
-    @Synchronized
-    fun replace(record: Record) = write(record)
+    private fun plain(record: Record): ByteArray = encode(record).toString().encodeToByteArray()
 
     /**
      * POST /v1/devices/me/token, sent with [used], answered [token]. The request went through, so [used] is the token
