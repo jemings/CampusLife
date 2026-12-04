@@ -20,25 +20,20 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
-import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from html import escape
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from campuslife_contracts import contract_root
-from campuslife_contracts.jsonio import NotStrictJson, loads_strict
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import inbox, mutations, store
+from . import inbox, item_form, mutations, store
 from .admin_page import page
-from .clock import DISPLAY_ZONE
 from .db import Snapshot
+from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields
 from .store import Entity, EntityRef
 from .suggestions import KIND_FIELDS
 
@@ -53,117 +48,17 @@ SHOWN = ("all", "suggestions", "captures")
 DECISIONS = ("accept", "dismiss")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 COLOR = re.compile(r"#[0-9a-f]{6}")
-ITEM_COLUMNS = ("title", "body", "starts_at", "ends_at", "due_at", "all_day")
-"""The columns an edit may give an Item it creates, besides its fields; kind is not one (#9 decision 4)."""
-TEXT_COLUMNS = frozenset({"title", "body"})
-INSTANT_COLUMNS = frozenset({"starts_at", "ends_at", "due_at"})
-"""An instant unless all_day makes them a local_date (E13)."""
-REVIEW_JSON_DEPTH = 64
-"""How deep the objects and lists of an edit may nest before it is sent as text."""
+MADE_FROM_A_CAPTURE = tuple(sorted(kind for kind in KIND_FIELDS if not required_fields(kind)))
+"""The kinds an Item made of a Capture may take: those whose fields need nothing this form does not ask."""
 HOW_EDITS_READ = (
     "A field left empty keeps what was proposed. A field the contract types as text is written as typed; any other is "
-    "read as JSON (a number, true, false, null, an object or a list) when it reads as one. Times are Asia/Seoul; with "
-    "all_day, starts_at, ends_at and due_at are dates, typed as JSON."
+    "read as JSON (a number, true, false, an object or a list) when it reads as one. Times are Asia/Seoul; with all_day, "
+    "starts_at, ends_at and due_at are dates."
 )
-
-
-def _fields_schema(kind: str) -> tuple[dict, Path]:
-    path = contract_root() / "schemas" / "item" / "fields" / f"{kind}.json"
-    return json.loads(path.read_text(encoding="utf-8")), path
-
-
-def _required_fields(kind: str) -> list[str]:
-    return _fields_schema(kind)[0].get("required", [])
-
-
-def _resolved(schema: dict, at: Path) -> dict:
-    while "$ref" in schema:
-        target, _, pointer = schema["$ref"].partition("#")
-        at = (at.parent / target).resolve() if target else at
-        schema = json.loads(at.read_text(encoding="utf-8"))
-        for part in filter(None, pointer.split("/")):
-            schema = schema[part]
-    return schema
-
-
-def _is_text(schema: dict) -> bool:
-    return schema.get("type") == "string" or ("enum" in schema and all(isinstance(value, str) for value in schema["enum"]))
-
-
-def _text_fields(kind: str) -> frozenset[str]:
-    schema, path = _fields_schema(kind)
-    return frozenset(key for key, member in schema.get("properties", {}).items() if _is_text(_resolved(member, path)))
-
-
-TEXT_FIELDS = {kind: _text_fields(kind) for kind in KIND_FIELDS}
-"""Of each kind, the fields whose edit is taken as typed: the contract types them as text."""
-
-
-MADE_FROM_A_CAPTURE = tuple(sorted(kind for kind in KIND_FIELDS if not _required_fields(kind)))
-"""The kinds an Item made of a Capture may take: those whose fields need nothing this form does not ask."""
 
 
 def _admin(request: Request) -> Admin:
     return request.app.state.admin
-
-
-def new_id() -> str:
-    return str(uuid.uuid4())
-
-
-def hidden(name: str, value: str) -> str:
-    return f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
-
-
-def normalized(text: str) -> str:
-    """What a form sends, as the Hub keeps text: NFC with LF line ends."""
-    return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
-
-
-def _local(instant: object) -> datetime | None:
-    """An instant in DISPLAY_ZONE; None for what is not one and for one past what datetime holds there, as Seoul's
-    9999-12-31T15:00:00.000Z, which falls in year 10000."""
-    if not isinstance(instant, str):
-        return None
-    try:
-        return datetime.strptime(instant, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC).astimezone(DISPLAY_ZONE)
-    except (ValueError, OverflowError):
-        return None
-
-
-def _offset(moment: datetime) -> str:
-    """+09:00, with seconds where the zone's offset has them: Seoul's mean time before 1908 is +08:27:52."""
-    seconds = int(moment.utcoffset().total_seconds())
-    sign, seconds = "-" if seconds < 0 else "+", abs(seconds)
-    return f"{sign}{seconds // 3600:02d}:{seconds // 60 % 60:02d}" + (f":{seconds % 60:02d}" if seconds % 60 else "")
-
-
-def _minute(local: datetime, sep: str = "T") -> str:
-    return local.replace(tzinfo=None).isoformat(sep, timespec="minutes")
-
-
-def _typed_instant(text: str) -> str | None:
-    """What a datetime-local field sends, read in DISPLAY_ZONE to the minute, as an instant; None for text that is not a
-    local time and for a time before the first instant, 0001-01-01T00:00:00.000Z."""
-    for shape in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f"):
-        try:
-            local = datetime.strptime(text, shape)
-        except ValueError:
-            continue
-        try:
-            moment = local.replace(second=0, microsecond=0, tzinfo=DISPLAY_ZONE).astimezone(UTC)
-        except OverflowError:
-            return None
-        return f"{moment.replace(tzinfo=None).isoformat(timespec='milliseconds')}Z"
-    return None
-
-
-def displayed(key: str, value: object) -> str:
-    """A value as a page shows it, an instant in DISPLAY_ZONE with its offset. Not escaped."""
-    local = _local(value) if key in INSTANT_COLUMNS else None
-    if local is not None:
-        return f"{_minute(local, ' ')} {_offset(local)}"
-    return _shown(value)
 
 
 def _ms(milliseconds: int) -> str:
@@ -290,7 +185,7 @@ def _capture_card(snap: Snapshot, capture: dict) -> str:
         f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])}</a>'
         for attachment in attachments
     )
-    said = [f"<small>{escape(capture['created_at'])} · {escape(capture['origin']['type'])}</small>"]
+    said = [f"<small>{escape(in_display_zone(capture['created_at']))} · {escape(capture['origin']['type'])}</small>"]
     if files:
         said.append(files)
     if "url" in capture:
@@ -436,117 +331,7 @@ async def decide_form(request: Request) -> Response:
                 '<p><a href="/inbox">Back to the Inbox</a></p>')
 
 
-def _shown(value: object) -> str:
-    """A value as an edit field shows it: text as it is, anything else as JSON."""
-    if value is None:
-        return ""
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-
-def text_keys(kind: str | None) -> Callable[[str], bool]:
-    """Whether the contract types a key of an Item of kind as text, so its edit is taken as typed."""
-    fields = TEXT_FIELDS.get(kind or "", frozenset())
-    return lambda key: key in TEXT_COLUMNS or key.removeprefix("fields.") in fields and key.startswith("fields.")
-
-
-def _as_sent(held: str) -> str:
-    """What a browser sends for a field drawn holding held, as the Hub reads it: the HTML parser makes a NUL U+FFFD."""
-    return normalized(held).replace("\0", "\ufffd")
-
-
-def _nested_past(value: object, room: int) -> bool:
-    if not isinstance(value, dict | list):
-        return False
-    return room == 0 or any(_nested_past(member, room - 1) for member in (value.values() if isinstance(value, dict) else value))
-
-
-def _json_or_text(text: str) -> object:
-    """Text read as JSON the way sync reads a body (loads_strict), else as itself; so is JSON nested past
-    REVIEW_JSON_DEPTH, which the applier's checks would recurse through."""
-    try:
-        value = loads_strict(text)
-    except NotStrictJson:
-        return text
-    return text if _nested_past(value, REVIEW_JSON_DEPTH) else value
-
-
-LOCAL_DATE_HINT = escape('a local_date, as {"date": "2027-03-16", "tz": "Asia/Seoul"}')
-
-
-@dataclass(frozen=True)
-class EditSurface:
-    """Each key an accept's edits may name (#9 decision 3) with the value the Suggestion proposes for it, and how its
-    field is drawn and read back, the same for the page and for the form it sends."""
-
-    proposed: dict[str, object]
-    is_text: Callable[[str], bool]
-    all_day: bool
-    """Whether starts_at, ends_at and due_at are local_dates (E13): as a create_item proposes, and for a patch_item as it
-    sets all_day or else as the Item has it."""
-
-    def timed(self, key: str) -> bool:
-        """Whether a key's field is a datetime-local one: an instant column that all_day does not make a local_date,
-        holding nothing or an instant DISPLAY_ZONE can show."""
-        value = self.proposed[key]
-        return key in INSTANT_COLUMNS and not self.all_day and (value is None or _local(value) is not None)
-
-    def held(self, key: str) -> str:
-        """The text a key's field holds as the page draws it."""
-        if self.timed(key):
-            local = _local(self.proposed[key])
-            return _minute(local) if local else ""
-        return _shown(self.proposed[key])
-
-    def control(self, key: str) -> str:
-        """A browser takes CR and LF out of an input's value, so text with either goes in a textarea; the HTML parser
-        drops the one LF right after <textarea>, so its text starts with one it may drop."""
-        name, held = escape(f"edit.{key}"), self.held(key)
-        if self.timed(key):
-            local = _local(self.proposed[key]) or datetime.now(DISPLAY_ZONE)
-            return f'<input type="datetime-local" name="{name}" value="{held}"> <small>{DISPLAY_ZONE.key} {_offset(local)}</small>'
-        if key == "body" or "\n" in normalized(held):
-            field = f'<textarea name="{name}" rows="4">\n{escape(held)}</textarea>'
-        else:
-            field = f'<input name="{name}" value="{escape(held)}">'
-        return f"{field} <small>{LOCAL_DATE_HINT}</small>" if key in INSTANT_COLUMNS and self.all_day else field
-
-    def edits(self, form: FormData) -> dict[str, object]:
-        """Each key whose field the user changed, with its new value. A field left empty or as the page drew it gives
-        the value proposed (orchestrator decision 2026-11-30: clearing a column is #10's Item editing). A time is read
-        in DISPLAY_ZONE, text the contract types as text is taken as typed, and other text is JSON when it reads as
-        JSON."""
-        edits = {}
-        for key in self.proposed:
-            sent = form.get(f"edit.{key}")
-            text = normalized(str(sent)) if sent is not None else ""
-            if text in ("", _as_sent(self.held(key))):
-                continue
-            if self.timed(key):
-                edits[key] = _typed_instant(text) or text
-            elif self.is_text(key):
-                edits[key] = text
-            else:
-                edits[key] = _json_or_text(text)
-        return edits
-
-
-def _edit_surface(snap: Snapshot, suggestion: dict) -> EditSurface:
-    proposed = suggestion["proposed"]
-    match suggestion["action"]:
-        case "create_item":
-            columns = {key: proposed.get(key) for key in ITEM_COLUMNS}
-            fields = {f"fields.{key}": proposed["fields"].get(key) for key in sorted(KIND_FIELDS.get(proposed["kind"], ()))}
-            return EditSurface(columns | fields, text_keys(proposed["kind"]), proposed.get("all_day") is True)
-        case "patch_item":
-            item = store.get(snap, EntityRef(Entity.ITEM, proposed["id"])) or {}
-            changes = proposed["set"]
-            all_day = changes["all_day"]["to"] if "all_day" in changes else item.get("all_day")
-            return EditSurface({key: change["to"] for key, change in changes.items()}, text_keys(item.get("kind")), all_day is True)
-        case _:
-            return EditSurface({}, text_keys(None), False)
-
-
-def _edit_field(key: str, surface: EditSurface, now: str | None = None) -> str:
+def _edit_field(key: str, surface: ItemForm, now: str | None = None) -> str:
     was = "" if now is None else f" <small>now {escape(now or 'empty')}</small>"
     return f"<p><label>{escape(key)} {surface.control(key)}</label>{was}</p>"
 
@@ -563,21 +348,21 @@ def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
         went = _where_it_went(snap, sid)
         parts.append(f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else "")
         return "".join(parts)
-    proposed, surface = suggestion["proposed"], _edit_surface(snap, suggestion)
+    proposed, surface = suggestion["proposed"], item_form.accept(snap, suggestion)
     if suggestion["action"] == "create_item":
-        fields = [f"<p>kind <strong>{escape(proposed['kind'])}</strong></p>"] + [_edit_field(key, surface) for key in surface.proposed]
+        fields = [f"<p>kind <strong>{escape(proposed['kind'])}</strong></p>"] + [_edit_field(key, surface) for key in surface.held]
     elif suggestion["action"] == "patch_item":
         item = store.get(snap, EntityRef(Entity.ITEM, proposed["id"]))
         fields = [
-            _edit_field(key, surface, displayed(key, _now_at(item, key)) if item else "unknown: this Hub does not have the Item")
-            for key in surface.proposed
+            _edit_field(key, surface, displayed(key, _now_at(item, key), item["kind"]) if item else "unknown: this Hub does not have the Item")
+            for key in surface.held
         ]
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
     accept = (
         f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}'
         f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
-        if surface.proposed or suggestion["action"] == "add_relation"
+        if surface.held or suggestion["action"] == "add_relation"
         else ""
     )
     dismiss = (
@@ -620,7 +405,7 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     if suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
     mutation = {"mutation_id": mutation_id, "op": "suggestion.accept", "suggestion_id": suggestion_id}
-    edits = (await admin.core.db.read(lambda snap: _edit_surface(snap, suggestion))).edits(form)
+    edits = (await admin.core.db.read(lambda snap: item_form.accept(snap, suggestion))).typed(form)
     [result] = await apply_as_hub(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
     if result["result"] == "duplicate":
@@ -645,12 +430,16 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
     parts = [f"<p>{escape(item['kind'])}</p>"]
     if "deleted_at" in item:
         parts.append(
-            f'<p class="warning">This Item is in the trash since {escape(item["deleted_at"])}. Its Relations stay, so the Captures '
+            f'<p class="warning">This Item is in the trash since {escape(in_display_zone(item["deleted_at"]))}. Its Relations stay, so the Captures '
             f"it rests on stay out of the Inbox until it is restored, it leaves the trash for good {trash_after.days} days after it "
             "was deleted at the earliest, or they are purged.</p>"
         )
-    columns = [(key, item[key]) for key in ("starts_at", "ends_at", "due_at", "all_day") if key in item] + sorted(item["fields"].items())
-    parts.append("<dl>" + "".join(f"<dt>{escape(key)}</dt><dd>{escape(displayed(key, value))}</dd>" for key, value in columns) + "</dl>")
+    columns = [(key, key, item[key]) for key in ("starts_at", "ends_at", "due_at", "all_day") if key in item] + [
+        (name, f"fields.{name}", value) for name, value in sorted(item["fields"].items())
+    ]
+    parts.append("<dl>" + "".join(
+        f"<dt>{escape(name)}</dt><dd>{escape(displayed(key, value, item['kind']))}</dd>" for name, key, value in columns
+    ) + "</dl>")
     if "body" in item:
         parts.append(f"<pre>{escape(item['body'])}</pre>")
     evidence = [relation for relation in relations if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}"]
