@@ -9,6 +9,11 @@ Usage:
   python3 tools/ipados_ci.py simulator --name NAME --runtime RUNTIME [--timeout S] [--interval S]
       Wait until simctl lists the named simulator on the runtime as available
       and print its UDID. Exit 1 when it is not listed within the timeout.
+  python3 tools/ipados_ci.py harness-summary FIXTURES STDOUT
+      Read what the contract harness printed and check its summary line
+      against the fixture files under FIXTURES. Exit 1 when it printed a
+      problem, when a count differs or is zero, or when it ends without its
+      summary.
   python3 tools/ipados_ci.py app-changed BASE HEAD
       Print true when a path that changed between the two commits of the
       repository in the working directory is one the macOS app job depends
@@ -19,12 +24,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
+from pathlib import Path
 
 APP_JOB_INPUTS = (
     "apps/ipados/",
@@ -42,6 +49,20 @@ class RunCounts:
 
     def __str__(self) -> str:
         return f"{self.passed} passed, {self.failed} failed, {self.skipped} skipped"
+
+
+SCHEMA_FIXTURE_KINDS = ("valid", "forward", "invalid")
+HARNESS_SUMMARY = re.compile(r"(\d+) outputs written, (\d+) forward fixtures read, (\d+) vectors run")
+
+
+@dataclass(frozen=True)
+class HarnessCounts:
+    written: int
+    forward_read: int
+    vectors_run: int
+
+    def __str__(self) -> str:
+        return f"{self.written} outputs written, {self.forward_read} forward fixtures read, {self.vectors_run} vectors run"
 
 
 class RunRejected(Exception):
@@ -77,6 +98,40 @@ def require_a_passing_run(counts: RunCounts) -> None:
         raise RunRejected(f"{counts.failed} failed")
     if not counts.passed:
         raise RunRejected(f"no test passed ({counts})")
+
+
+def count_fixture_files(root: Path) -> HarnessCounts:
+    """What the harness must report: every valid and forward fixture, and every file of the vector directories."""
+
+    def json_files(directory: Path) -> int:
+        return sum(1 for path in directory.rglob("*.json") if path.is_file())
+
+    vector_directories = [path for path in root.iterdir() if path.is_dir() and path.name not in SCHEMA_FIXTURE_KINDS] \
+        if root.is_dir() else []
+    return HarnessCounts(
+        written=json_files(root / "valid"),
+        forward_read=json_files(root / "forward"),
+        vectors_run=sum(json_files(directory) for directory in vector_directories),
+    )
+
+
+def judge_harness_output(output: str, expected: HarnessCounts) -> HarnessCounts:
+    """The harness prints one line per problem, then its summary; a clean run is the summary alone."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines:
+        raise RunRejected("the harness printed nothing")
+    *problems, last = lines
+    summary = HARNESS_SUMMARY.fullmatch(last.strip())
+    if summary is None:
+        raise RunRejected(f"the harness did not end with its summary: {last!r}")
+    if problems:
+        raise RunRejected(f"the harness printed {len(problems)} problem(s): " + "; ".join(problems))
+    if 0 in astuple(expected):
+        raise RunRejected(f"no fixture of some kind under the fixture root ({expected})")
+    counts = HarnessCounts(*(int(group) for group in summary.groups()))
+    if counts != expected:
+        raise RunRejected(f"the harness reported {counts}; the fixtures hold {expected}")
+    return counts
 
 
 def find_simulator(
@@ -165,6 +220,13 @@ def _read_xunit_reports(paths: list[str]) -> list[str]:
         raise RunRejected(f"cannot read the xunit report: {error}") from error
 
 
+def _read_harness_stdout(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        raise RunRejected(f"cannot read the harness output: {error}") from error
+
+
 def _judge(label: str, counts: RunCounts) -> None:
     print(f"{label}: {counts}")
     require_a_passing_run(counts)
@@ -184,6 +246,9 @@ def main(argv: list[str]) -> int:
     simulator.add_argument("--runtime", required=True)
     simulator.add_argument("--timeout", type=float, default=300)
     simulator.add_argument("--interval", type=float, default=10)
+    harness = commands.add_parser("harness-summary")
+    harness.add_argument("fixtures")
+    harness.add_argument("stdout")
     app = commands.add_parser("app-changed")
     app.add_argument("base")
     app.add_argument("head")
@@ -199,6 +264,8 @@ def main(argv: list[str]) -> int:
                 args.name, args.runtime, _list_devices_with_simctl,
                 timeout_s=args.timeout, interval_s=args.interval, log=_log,
             ))
+        elif args.command == "harness-summary":
+            print(judge_harness_output(_read_harness_stdout(args.stdout), count_fixture_files(Path(args.fixtures))))
         else:
             print("true" if app_changed(_changed_paths(args.base, args.head)) else "false")
     except (RunRejected, SimulatorNotFound) as error:
