@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from test_admin import hub, log_in
-from test_review_admin import COURSE, TASK, an_item, grounds, imported, items, new_id, proposed, row, suggestion_sent
+from test_admin import ORIGIN, hub, log_in
+from test_review_admin import COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, proposed, row, sent, suggestion_sent
 
 from campuslife_hub import item_form, mutations
 from campuslife_hub.item_form import Shape
@@ -95,3 +95,156 @@ async def test_reminders_are_drawn_and_read_as_times_in_seoul_with_room_for_one_
     assert '<input type="datetime-local" name="edit.fields.reminders" value="">' in page.text
     assert as_drawn.status_code == with_one_more.status_code == 303
     assert written == {TASK["title"]: [R1], "Another": [R1, R2]}
+
+
+async def made(client, kind, all_day=False, **typed):
+    """The new Item form of kind and the answer to it sent with what the user typed."""
+    return await sent(client, f"/items/new?kind={kind}" + ("&all_day=1" if all_day else ""), "/items", **typed)
+
+
+@pytest.mark.parametrize(("kind", "typed", "written"), [
+    ("task", {"edit.title": "Read chapter 4", "edit.fields.progress": "planned", "edit.fields.priority": "high"},
+     {"title": "Read chapter 4", "fields": {"progress": "planned", "priority": "high"}}),
+    ("event", {"edit.title": "Club fair", "edit.starts_at": "2027-03-16T09:00", "edit.ends_at": "2027-03-16T18:30", "edit.body": "Hall\r\nRoom 1"},
+     {"title": "Club fair", "starts_at": "2027-03-16T00:00:00.000Z", "ends_at": "2027-03-16T09:30:00.000Z", "body": "Hall\nRoom 1", "fields": {}}),
+    ("term", {"edit.title": "Spring", "edit.fields.year": "2027", "edit.fields.semester": "first", "edit.fields.starts_on": "2027-03-02",
+              "edit.fields.ends_on": '{"date": "2027-06-21", "tz": "America/New_York"}'},
+     {"title": "Spring", "fields": {"year": 2027, "semester": "first", "starts_on": {"date": "2027-03-02", "tz": "Asia/Seoul"},
+                                    "ends_on": {"date": "2027-06-21", "tz": "America/New_York"}}}),
+])
+async def test_a_new_item_is_made_of_what_its_form_takes(tmp_path, kind, typed, written):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        page, answer = await made(client, kind, **typed)
+        [item] = await items(admin)
+
+    assert 'href="/items/new"' in page.text
+    assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item['id']}"
+    assert {key: item[key] for key in written} == written and item["kind"] == kind
+    assert "all_day" not in item and "fields" in item
+
+
+async def test_an_all_day_item_takes_its_dates_as_dates(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        page, answer = await made(client, "event", all_day=True, **{"edit.title": "Festival", "edit.starts_at": "2027-05-20",
+                                                                     "edit.ends_at": "2027-05-22"})
+        [item] = await items(admin)
+
+    assert 'name="repeat.' not in page.text
+    assert answer.status_code == 303
+    assert (item["all_day"], item["starts_at"], item["ends_at"]) == (
+        True, {"date": "2027-05-20", "tz": "Asia/Seoul"}, {"date": "2027-05-22", "tz": "Asia/Seoul"})
+
+
+async def test_an_item_picks_its_course_among_the_courses(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        course = await an_item(admin, {**COURSE, "title": "Algorithms"})
+        await an_item(admin, {**COURSE, "title": "Gone"})
+        page, answer = await made(client, "assignment", **{"edit.title": "Homework 1", "edit.fields.course_id": course})
+        [homework] = [item for item in await items(admin) if item["kind"] == "assignment"]
+
+    assert f'<option value="{course}">Algorithms</option>' in page.text
+    assert answer.status_code == 303 and homework["fields"] == {"course_id": course}
+
+
+@pytest.mark.parametrize(("all_day", "typed"), [
+    (False, {"edit.starts_at": "2027-03-16T10:00", "edit.ends_at": "2027-03-16T09:59"}),
+    (False, {"edit.ends_at": "2027-03-16T09:59"}),
+    (True, {"edit.starts_at": "2027-03-16", "edit.ends_at": "2027-03-15"}),
+    (True, {"edit.ends_at": "2027-03-15"}),
+])
+async def test_an_end_before_its_start_or_without_one_is_refused_before_anything_is_sent(tmp_path, all_day, typed):
+    """x-range-order and dependentRequired, checked by the form before the applier sees the Mutation."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        before = await counts(admin)
+        _, answer = await made(client, "event", all_day, **{"edit.title": "Seminar", **typed})
+        after = await counts(admin)
+
+    assert answer.status_code == 400 and "ends_at" in answer.text
+    assert after == before
+
+
+async def test_a_new_item_form_sent_twice_makes_one_item(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        page, first = await made(client, "task", **{"edit.title": "Once", "edit.fields.progress": "inbox"})
+        again = await client.post("/items", data={**drawn(page.text, "/items"), "edit.title": "Twice", "edit.fields.progress": "inbox"},
+                                  headers=ORIGIN)
+        listed = await items(admin)
+
+    assert first.status_code == 303 and again.status_code == 200 and "sent before" in again.text
+    assert [item["title"] for item in listed] == ["Once"]
+
+
+async def test_a_time_seoul_skipped_is_kept_as_the_clock_read_then_and_said(tmp_path):
+    """Asia/Seoul went from 02:00 to 03:00 on 1987-05-10: 02:30 that day is 03:30 (#10 facts)."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, answer = await made(client, "event", **{"edit.title": "Night walk", "edit.starts_at": "1987-05-10T02:30"})
+        [item] = await items(admin)
+
+    assert item["starts_at"] == "1987-05-09T17:30:00.000Z"
+    assert answer.status_code == 200
+    assert "1987-05-10 02:30" in answer.text and "1987-05-10 03:30" in answer.text and f'href="/items/{item["id"]}"' in answer.text
+
+
+def repeat(weekdays, start, end, first, last):
+    return {"repeat.weekday": [str(day) for day in weekdays], "repeat.start": start, "repeat.end": end, "repeat.from": first, "repeat.until": last}
+
+
+async def test_a_repeating_event_is_one_item_for_each_day_of_its_rule_both_ends_included(tmp_path):
+    """#10 decision 3: the form takes a rule and makes each occurrence an Item of its own."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        page, answer = await made(client, "event", **{"edit.title": "Study group", **repeat([1, 3], "19:00", "21:00", "2027-03-01", "2027-03-15")})
+        made_ = sorted((item["starts_at"], item["ends_at"], item["title"]) for item in await items(admin))
+
+    assert 'name="repeat.until"' in page.text
+    assert answer.status_code == 200 and answer.text.count('href="/items/') >= 5
+    assert made_ == [(f"2027-03-{day:02d}T10:00:00.000Z", f"2027-03-{day:02d}T12:00:00.000Z", "Study group") for day in (1, 3, 8, 10, 15)]
+
+
+@pytest.mark.parametrize(("last", "status", "count"), [("2027-07-19", 200, 200), ("2027-07-20", 400, 0)])
+async def test_a_repeat_makes_at_most_two_hundred_items(tmp_path, last, status, count):
+    """One create a day from 2027-01-01: 200 days end on 2027-07-19."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, answer = await made(client, "task", **{"edit.title": "Stretch", "edit.fields.progress": "planned",
+                                                   **repeat(range(1, 8), "07:00", "07:10", "2027-01-01", last)})
+        listed = await items(admin)
+
+    assert answer.status_code == status
+    assert len(listed) == count
+    if status == 400:
+        assert "200" in answer.text
+
+
+@pytest.mark.parametrize("typed", [
+    repeat([1], "19:00", "21:00", "2027-03-01", ""),
+    repeat([1], "21:00", "19:00", "2027-03-01", "2027-03-15"),
+    repeat([], "19:00", "21:00", "2027-03-01", "2027-03-15"),
+    repeat([2], "19:00", "21:00", "2027-03-01", "2027-03-01"),
+    {**repeat([1], "19:00", "21:00", "2027-03-01", "2027-03-15"), "edit.starts_at": "2027-03-01T19:00"},
+], ids=["no-until", "end-before-start", "no-weekday", "no-day-in-range", "a-start-besides"])
+async def test_a_repeat_the_form_cannot_expand_is_refused_with_nothing_written(tmp_path, typed):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        before = await counts(admin)
+        _, answer = await made(client, "event", **{"edit.title": "Study group", **typed})
+        after = await counts(admin)
+
+    assert answer.status_code == 400
+    assert after == before
+
+
+async def test_a_repeat_on_a_day_seoul_skipped_says_which_occurrence_moved(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, answer = await made(client, "event", **{"edit.title": "Night walk", **repeat([7], "02:30", "04:00", "1987-05-03", "1987-05-10")})
+        made_ = sorted(item["starts_at"] for item in await items(admin))
+
+    assert made_ == ["1987-05-02T17:30:00.000Z", "1987-05-09T17:30:00.000Z"]
+    assert answer.status_code == 200 and "1987-05-10 03:30" in answer.text
