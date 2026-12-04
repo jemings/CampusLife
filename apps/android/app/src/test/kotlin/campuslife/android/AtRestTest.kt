@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.util.ReflectionHelpers
+import org.w3c.dom.Element
 import org.xmlpull.v1.XmlPullParser
 
 /**
@@ -28,7 +30,7 @@ class AtRestTest {
     fun `the data extraction rules keep every domain out of cloud backups and device transfers`() {
         val rules = context.resources.getIdentifier("data_extraction_rules", "xml", context.packageName)
         assertNotEquals("no data extraction rules", 0, rules)
-        assertEquals(rules, ReflectionHelpers.getField<Int>(context.applicationInfo, "dataExtractionRulesRes"))
+        assertEquals("@xml/data_extraction_rules", applicationAttribute("dataExtractionRules"))
 
         val excluded = mutableMapOf<String, MutableSet<String>>()
         val included = mutableListOf<String>()
@@ -52,7 +54,16 @@ class AtRestTest {
         assertEquals(mapOf("cloud-backup" to DOMAINS, "device-transfer" to DOMAINS), excluded)
     }
 
+    /** An attribute of <application> in the app's manifest, which Robolectric's ApplicationInfo does not carry for this one. */
+    private fun applicationAttribute(name: String): String? {
+        val manifest = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+            .parse(File("src/main/AndroidManifest.xml"))
+        val application = manifest.getElementsByTagName("application").item(0) as Element
+        return application.getAttributeNS(ANDROID, name).ifEmpty { null }
+    }
+
     private companion object {
+        const val ANDROID = "http://schemas.android.com/apk/res/android"
         val DOMAINS = setOf(
             "root", "file", "database", "sharedpref", "external",
             "device_root", "device_file", "device_database", "device_sharedpref",

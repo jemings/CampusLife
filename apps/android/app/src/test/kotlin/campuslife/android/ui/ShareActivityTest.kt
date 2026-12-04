@@ -8,8 +8,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import campuslife.android.data.CaptureOutbox
 import java.time.Duration
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,16 +57,18 @@ class ShareActivityTest {
     private fun provided(uri: String, content: String): Uri =
         Uri.parse(uri).also { shadowOf(app.contentResolver).registerInputStreamSupplier(it) { content.byteInputStream() } }
 
-    /** Starts the share screen with [intent] and waits until it finished. */
+    /** Starts the share screen with [intent], waits until it finished, and destroys it, as the system would. */
     private fun share(intent: Intent) {
-        val activity = Robolectric.buildActivity(ShareActivity::class.java, intent.setClass(app, ShareActivity::class.java)).setup().get()
+        val controller = Robolectric.buildActivity(ShareActivity::class.java, intent.setClass(app, ShareActivity::class.java)).setup()
         val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-        while (!activity.isFinishing) {
+        while (!controller.get().isFinishing) {
             assertTrue("timed out", System.nanoTime() < until)
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
+        controller.pause().stop().destroy()
     }
 
-    private fun captures(): List<CaptureOutbox.CaptureView> = runBlocking { app.graph.captures.observe().first() }
+    /** Read once, with no observer left behind on the app's store for a later test to trip on. */
+    private fun captures(): List<CaptureOutbox.CaptureView> = app.graph.captures.views()
 }
