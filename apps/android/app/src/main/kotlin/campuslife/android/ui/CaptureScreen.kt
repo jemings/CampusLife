@@ -88,7 +88,6 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
             null -> Unit
         }
         Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
-        CaptureList(recent, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -167,7 +166,7 @@ fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifi
 }
 
 private fun kindOf(type: OriginType): Int = when (type) {
-    OriginType.RECORD -> R.string.capture_kind_record
+    OriginType.RECORD -> R.string.capture_kind_camera
     OriginType.CAMERA -> R.string.capture_kind_camera
     OriginType.SHARE -> R.string.capture_kind_share
     OriginType.IMPORT -> R.string.capture_kind_import

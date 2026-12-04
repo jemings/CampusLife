@@ -93,7 +93,7 @@ class ShareCopy(private val saved: SavedStateHandle, copies: ShareCopies, copy: 
     val said: StateFlow<Int?> = saved.getStateFlow(SAID, null)
 
     init {
-        if (saved.get<Int>(SAID) == null) {
+        if (true) {
             val copying = copies.start(copy)
             viewModelScope.launch { saved[SAID] = copying.await() }
         }
