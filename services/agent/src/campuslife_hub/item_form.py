@@ -9,18 +9,19 @@ nothing. No codec makes null: a column is cleared only by the clear box of the e
 
 from __future__ import annotations
 
+import hashlib
 import json
 import unicodedata
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from functools import cache
 from html import escape
 from pathlib import Path
 
-from campuslife_contracts import contract_root
+from campuslife_contracts import contract_root, expand_time_rule, validate
 from campuslife_contracts.jsonio import NotStrictJson, loads_strict
 from starlette.datastructures import FormData
 
@@ -37,6 +38,9 @@ DATE_COLUMNS = ("starts_at", "ends_at", "due_at")
 FIELDS = "fields."
 JSON_DEPTH = 64
 """How deep the objects and lists of a typed value may nest before it is taken as text."""
+REPEAT_LIMIT = 200
+"""The most Items one repeat makes (#10 decision 3): one create each, and a client's batch holds at most 200 Mutations
+(batch_request maxItems), so one form writes no more than one batch may."""
 LOCAL_DATE_HINT = escape(f'a date, as 2027-03-16 in {DISPLAY_ZONE.key}, or a local_date, as {{"date": "2027-03-16", "tz": "Asia/Seoul"}}')
 
 
@@ -342,6 +346,29 @@ class ItemForm:
         """Each key whose field the user changed, with its new value; never null."""
         return {key: value for key in self.held if (value := self._typed(key, form)) is not None}
 
+    def skipped(self, form: FormData) -> list[tuple[str, str]]:
+        """Each local time typed that DISPLAY_ZONE skipped, with the time it was taken as: a time in the hour its clocks
+        were put forward is read on the offset before, so it lands that much later (#10 facts)."""
+        texts = []
+        for key in self.typed(form):
+            if self.timed(key):
+                texts.append(normalized(str(form.get(f"edit.{key}"))))
+            elif self.shape(key) is Shape.REMINDERS:
+                texts.extend(normalized(str(text)) for text in form.getlist(f"edit.{key}") if text)
+        return [(text[:16], taken) for text in texts if (taken := _taken_as(text)) is not None]
+
+
+def _taken_as(text: str) -> str | None:
+    instant = typed_instant(text)
+    taken = minute(local(instant)) if instant is not None else None
+    return taken if taken is not None and taken != text[:16] else None
+
+
+def skipped_line(typed: str, taken: str) -> str:
+    """Not escaped."""
+    return (f"{typed.replace('T', ' ')} does not exist in {DISPLAY_ZONE.key}: its clocks were put forward then, so it was "
+            f"taken as {taken.replace('T', ' ')}.")
+
 
 def picks(snap: Snapshot, kind: str | None, keys: Sequence[str]) -> dict[str, list[tuple[str, str]]]:
     """For each kind a PICK key among keys names, the (id, title) of its Items out of the trash, by title."""
@@ -377,3 +404,73 @@ def accept(snap: Snapshot, suggestion: dict) -> ItemForm:
         case _:
             return ItemForm(None, {}, False)
     return ItemForm(kind, held, all_day, picks(snap, kind, list(held)))
+
+
+def create(snap: Snapshot, kind: str, all_day: bool, prefill: Mapping[str, object] | None = None) -> ItemForm:
+    """The keys a new Item of kind takes, each holding what prefill gives it; all_day is chosen before the form."""
+    keys = [key for key in COLUMNS if key != "all_day"] + [f"{FIELDS}{key}" for key in sorted(KIND_FIELDS[kind])]
+    return ItemForm(kind, {key: (prefill or {}).get(key) for key in keys}, all_day, picks(snap, kind, keys))
+
+
+def item_data(kind: str, all_day: bool, typed: Mapping[str, object]) -> dict:
+    """A new Item's data of what its form took; the title loses the spaces around it."""
+    data: dict = {"kind": kind, "fields": {}} | ({"all_day": True} if all_day else {})
+    for key, value in typed.items():
+        if key.startswith(FIELDS):
+            data["fields"][key.removeprefix(FIELDS)] = value
+        else:
+            data[key] = value.strip() if key == "title" and isinstance(value, str) else value
+    return data
+
+
+def derived(seed: str, role: str, index: int) -> str:
+    """A UUIDv4 made of the seed a page drew, so the form sent again names the same Items and Mutations (D4)."""
+    digest = hashlib.sha256(f"{seed}/{role}/{index}".encode()).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+class Refused(ValueError):
+    """What a form asks that it does not send; the message says why. Not escaped."""
+
+
+REPEAT_FIELDS = ("repeat.start", "repeat.end", "repeat.from", "repeat.until")
+
+
+def repeat_rule(form: FormData) -> dict | None:
+    """The local_time_rule in DISPLAY_ZONE a form's repeat section asks for, or None when it asks none."""
+    weekdays = [str(day) for day in form.getlist("repeat.weekday")]
+    if not weekdays and not any(form.get(name) for name in REPEAT_FIELDS):
+        return None
+    start, end, first, last = (str(form.get(name) or "") for name in REPEAT_FIELDS)
+    days = sorted({int(day) for day in weekdays if day.isdecimal() and len(day) == 1})
+    return {"weekdays": days, "start": start, "end": end, "tz": DISPLAY_ZONE.key, "from_date": first, "until_date": last}
+
+
+def _days_of(rule: dict) -> int:
+    first, last = date.fromisoformat(rule["from_date"]), date.fromisoformat(rule["until_date"])
+    weeks, rest = divmod((last - first).days + 1, 7)
+    return weeks * len(rule["weekdays"]) + sum((first + timedelta(days=day)).isoweekday() in rule["weekdays"] for day in range(rest))
+
+
+def occurrences(rule: dict) -> list[dict[str, str]]:
+    """Each occurrence of a repeat's rule, by expand_time_rule; its days are counted first, so a rule of more than
+    REPEAT_LIMIT days is refused without being expanded."""
+    if validate("common/local_time_rule", rule):
+        raise Refused("A repeat takes one weekday or more, a start before its end, and the dates it runs from and until, both included.")
+    days = _days_of(rule)
+    if days > REPEAT_LIMIT:
+        raise Refused(f"The repeat falls on {days} days; one form makes at most {REPEAT_LIMIT} Items.")
+    found = expand_time_rule(rule)
+    if not found:
+        raise Refused(f"No day of the repeat falls from {rule['from_date']} until {rule['until_date']}.")
+    return found
+
+
+def moved(rule: dict, occurrence: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The start and end of an occurrence that DISPLAY_ZONE's skipped hour moved off the rule's wall times."""
+    found = []
+    for wall, instant in ((rule["start"], occurrence["start"]), (rule["end"], occurrence["end"])):
+        taken = minute(local(instant))
+        if taken[11:] != wall:
+            found.append((f"{taken[:11]}{wall}", taken))
+    return found
