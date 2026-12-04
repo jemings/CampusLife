@@ -48,7 +48,7 @@ public struct OriginType: RawRepresentable, Sendable, Hashable, Codable {
     public static let record = OriginType(rawValue: "record")
     public static let camera = OriginType(rawValue: "camera")
     public static let share = OriginType(rawValue: "share")
-    public static let import = OriginType(rawValue: "import")
+    public static let `import` = OriginType(rawValue: "import")
     public static let manual = OriginType(rawValue: "manual")
 }
 
