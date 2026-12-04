@@ -1,0 +1,510 @@
+package campuslife.android.record
+
+import campuslife.android.campus.Campus
+import campuslife.android.data.CaptureOutbox
+import campuslife.wire.AttachmentRole
+import campuslife.wire.CaptureLink
+import campuslife.wire.CaptureLinkType
+import campuslife.wire.CloudPolicy
+import campuslife.wire.LocalDay
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import campuslife.wire.Timeline
+import campuslife.wire.TimelineAnchor
+import campuslife.wire.TimelineEvent
+import campuslife.wire.TimelineEventType
+import campuslife.wire.wireJson
+import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+
+/**
+ * The recordings of this device (decision 13): it owns each recording's timeline and Capture, and keeps both in
+ * [root] as it goes, so a recording whose process died is sealed from what it left (D7).
+ *
+ * A recording is the folder `<root>/<capture id>`: its segment files, numbered in recording order, and its journal,
+ * the timeline so far. The segments become audio_segment files of the Capture only as it is sealed, until #53 finds
+ * whether MediaRecorder has finished a file when it reports the next one started.
+ *
+ * The timeline's media position 0 is the first segment's start. MediaRecorder does not say when that was: it lies
+ * between START, taken as the recorder is asked to start, and the first segment_open, and start_uncertainty_ms covers
+ * that time.
+ */
+class Recordings(
+    private val root: File,
+    private val campus: Campus,
+    private val captures: CaptureOutbox,
+    private val recorder: () -> SegmentRecorder,
+    private val clock: RecordingClock,
+) {
+    sealed interface State {
+        data object Idle : State
+
+        data class Recording(val captureId: String, val courseId: String, val paused: Boolean) : State
+    }
+
+    /** A recording whose process died, sealed from what it left; shown as recovered on this device only. */
+    data class Recovered(val captureId: String, val courseId: String, val startedAt: Instant)
+
+    private val states = MutableStateFlow<State>(State.Idle)
+    private val recovering = MutableStateFlow(readRecovered())
+    private var live: Live? = null
+
+    /** A call, and the system silencing the microphone, as last told: they go on through a pause and before a start. */
+    private var calling = false
+    private var silencing = false
+
+    /** Guards the recovered list alone, so seeing it never waits for a seal going on under the lock of this. */
+    private val recoveredLock = Any()
+
+    val state: StateFlow<State> = states.asStateFlow()
+
+    val recovered: StateFlow<List<Recovered>> = recovering.asStateFlow()
+
+    private val failing = MutableStateFlow<List<String>>(emptyList())
+
+    /** The Captures of recordings that could not be sealed, such as on a full disk; their folders stay to try again. */
+    val unsealed: StateFlow<List<String>> = failing.asStateFlow()
+
+    /**
+     * Starts recording [courseId]: its lecture session today in the display zone is found or made first (decision 6,
+     * D10), and the Capture links only that (decision 11). Returns the Capture id.
+     */
+    @Synchronized
+    fun start(courseId: String): String {
+        check(live == null) { "a recording is going on" }
+        val course = requireNotNull(campus.course(courseId)) { "course $courseId is not shown" }
+        val today = Instant.ofEpochMilli(clock.wallMs()).atZone(ZoneId.of(Campus.DISPLAY_ZONE)).toLocalDate()
+        val session = campus.sessionFor(courseId, LocalDay(today, Campus.DISPLAY_ZONE))
+        // A process that dies between the Capture and its folder leaves a recording Capture with no folder: recover
+        // finds those by the Capture, under this root.
+        check(root.isDirectory || root.mkdirs()) { "cannot make $root" }
+        val captureId = captures.open(Origin(OriginType.RECORD), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$session")))
+        val dir = File(root, captureId)
+        val before = clock.monoNs()
+        val wall = clock.wallMs()
+        val held = listOf(TimelineEventType.INTERRUPTED to calling, TimelineEventType.SILENCED to silencing).filter { it.second }.map { it.first }
+        val journal = Journal(
+            courseId = courseId,
+            cloudPolicy = course.fields.defaultCloudPolicy ?: CloudPolicy.LOCAL_ONLY,
+            bootId = clock.bootId(),
+            startedAtMs = wall,
+            anchors = listOf(TimelineAnchor(wall, before)),
+            events = listOf(TimelineEvent(TimelineEventType.START, before, 0)) + held.map { TimelineEvent(it, before, 0) },
+        )
+        val recording = Live(captureId, dir, journal, recorder(), runningSince = before)
+        recording.spans += held.map(::Span)
+        var running = false
+        try {
+            check(dir.mkdirs()) { "cannot make $dir" }
+            recording.write()
+            live = recording
+            states.value = State.Recording(captureId, courseId, paused = false)
+            running = true
+            recording.recorder.start(recording.nextFile(), recording::nextFile, recording)
+            // A journal that could not be written as the first segment opened has ended the recording already.
+            if (live !== recording) throw IOException("the journal of $captureId could not be written as it started")
+            // MediaRecorder does not say when it began: the start lies between before and now.
+            val took = clock.monoNs() - before
+            recording.journal = recording.journal.copy(startUncertaintyMs = (took + NANOS_PER_MS - 1) / NANOS_PER_MS)
+            recording.write()
+        } catch (failure: Exception) {
+            val ending = live === recording
+            live = null
+            states.value = State.Idle
+            // A recorder that runs with no recording to keep would hold the microphone with no notification.
+            if (running && ending) {
+                try {
+                    recording.recorder.stop()
+                } catch (_: Exception) {
+                    // The failure to report is the one that ended the start.
+                }
+            }
+            finish(captureId, dir, timeline = null)
+            throw failure
+        }
+        return captureId
+    }
+
+    @Synchronized
+    fun pause() {
+        val recording = live ?: return
+        if (recording.paused) return
+        recording.recorder.pause()
+        val now = clock.monoNs()
+        recording.event(TimelineEventType.PAUSE, now)
+        recording.mediaMs = recording.mediaAt(now)
+        recording.runningSince = null
+        recording.spans += Span(TimelineEventType.PAUSE)
+        if (!keep(recording)) return
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true)
+    }
+
+    @Synchronized
+    fun resume() {
+        val recording = live ?: return
+        if (!recording.paused) return
+        recording.recorder.resume()
+        val now = clock.monoNs()
+        recording.runningSince = now
+        recording.spans.removeAt(recording.spans.lastIndex)
+        recording.event(TimelineEventType.RESUME, now)
+        recording.closeEnded(now)
+        // A call or a silenced microphone that began while paused and goes on is recorded from here.
+        recording.reopen(TimelineEventType.INTERRUPTED, calling, now)
+        recording.reopen(TimelineEventType.SILENCED, silencing, now)
+        if (!keep(recording)) return
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
+    }
+
+    /** A call began ([on]) or ended: the audio mode went to or left IN_CALL or IN_COMMUNICATION. */
+    @Synchronized
+    fun interrupted(on: Boolean) {
+        calling = on
+        span(TimelineEventType.INTERRUPTED, on)
+    }
+
+    /** The system began ([on]) or stopped silencing this app's microphone. */
+    @Synchronized
+    fun silenced(on: Boolean) {
+        silencing = on
+        span(TimelineEventType.SILENCED, on)
+    }
+
+    @Synchronized
+    fun stop() {
+        val recording = live ?: return
+        recording.recorder.stop()
+        // A journal that could not be written as the last segment closed has ended it already.
+        if (live === recording) end(recording)
+    }
+
+    /**
+     * Seals each recording a process that died left, from what it left: its segments, the one being written too, the
+     * empty one dropped, and its timeline, which then has no stop (decision 13). One that left nothing is dropped, and
+     * so is a recording Capture whose process died before it made the folder. A recording that cannot be sealed keeps
+     * its folder for the next time and is named in [unsealed].
+     */
+    @Synchronized
+    fun recover() {
+        if (!root.isDirectory) return
+        val folders = root.listFiles { file -> file.isDirectory }.orEmpty().map { it.name }
+        val dead = (folders + captures.openIds(OriginType.RECORD)).toSortedSet() - setOfNotNull(live?.captureId)
+        for (captureId in dead) {
+            val dir = File(root, captureId)
+            val journal = readJournal(dir)
+            if (finish(captureId, dir, journal?.timeline()) && journal != null) {
+                remember { it + Recovered(captureId, journal.courseId, Instant.ofEpochMilli(journal.startedAtMs)) }
+            }
+        }
+    }
+
+    /** The user saw the recordings recovered; it does not wait for a seal going on. */
+    fun dismissRecovered() = remember { emptyList() }
+
+    /** A call or a silenced microphone: a span while recording, closed by a resume when it ends (E15). */
+    private fun span(type: TimelineEventType, on: Boolean) {
+        val recording = live ?: return
+        val open = recording.spans.lastOrNull { it.type == type && !it.ended }
+        val now = clock.monoNs()
+        when {
+            // Nothing is recorded while paused, so nothing is interrupted.
+            on && open == null && !recording.paused -> {
+                recording.spans += Span(type)
+                recording.event(type, now)
+            }
+            // While paused the pause is on top: the span closes as the pause does.
+            !on && open != null -> {
+                open.ended = true
+                recording.closeEnded(now)
+            }
+            else -> return
+        }
+        keep(recording)
+    }
+
+    /**
+     * Writes the journal of [recording]; one that cannot be written, as on a full disk, ends the recording, since the
+     * next segment could not be written either. False when it ended.
+     */
+    private fun keep(recording: Live): Boolean = try {
+        recording.write()
+        true
+    } catch (failure: Exception) {
+        Log.w(TAG, "the journal of recording ${recording.captureId} cannot be written; it ends", failure)
+        if (live === recording) {
+            // The recorder's own reports from here are not this recording's.
+            live = null
+            try {
+                recording.recorder.stop()
+            } catch (_: Exception) {
+                // The recorder is stopping anyway; the failure to report is the journal's.
+            }
+            end(recording)
+        }
+        false
+    }
+
+    /**
+     * The recording ended, by the user, by the recorder or by a journal that cannot be written: its stop, then its
+     * seal from the timeline it has, whether or not that reached the journal.
+     */
+    private fun end(recording: Live) {
+        val now = clock.monoNs()
+        recording.event(TimelineEventType.STOP, now)
+        recording.journal = recording.journal.copy(anchors = recording.journal.anchors + TimelineAnchor(clock.wallMs(), now))
+        try {
+            recording.write()
+        } catch (failure: Exception) {
+            Log.w(TAG, "the journal of recording ${recording.captureId} cannot be written as it stops", failure)
+        }
+        live = null
+        states.value = State.Idle
+        // The system silences a recording, not the microphone: the next recording starts unsilenced (calls are read
+        // again as it starts).
+        silencing = false
+        finish(recording.captureId, recording.dir, recording.journal.timeline())
+    }
+
+    /**
+     * Adds the segments in [dir] the Capture does not hold yet, in order and numbered from 0, and seals it; drops a
+     * Capture that has none, which the Hub would refuse. True when it was sealed here. One that fails, as on a full
+     * disk, keeps [dir] for the next [recover] and is named in [unsealed]; the failure goes no further.
+     */
+    private fun finish(captureId: String, dir: File, timeline: Timeline?): Boolean = try {
+        seal(captureId, dir, timeline).also { failing.value -= captureId }
+    } catch (failure: Exception) {
+        Log.w(TAG, "recording $captureId is not sealed yet", failure)
+        if (captureId !in failing.value) failing.value += captureId
+        false
+    }
+
+    private fun seal(captureId: String, dir: File, timeline: Timeline?): Boolean {
+        if (!captures.isOpen(captureId)) {
+            dir.deleteRecursively()
+            return false
+        }
+        // A journal that cannot be read leaves the course's policy unknown: the most restrictive one, which the user
+        // can lift later.
+        val policy = readJournal(dir)?.cloudPolicy ?: CloudPolicy.BLOCKED
+        val segments = dir.listFiles { file -> SEGMENT.matches(file.name) }.orEmpty().sortedBy { it.name }.filter { it.length() > 0 }
+        // A partial seal goes on from the segments added; the Capture may hold photos too (D15).
+        val held = captures.nextSeq(captureId, AttachmentRole.AUDIO_SEGMENT)
+        val sealed = if (segments.isEmpty() && captures.fileCount(captureId) == 0) {
+            captures.discard(captureId)
+            false
+        } else {
+            segments.drop(held.toInt()).forEachIndexed { index, file ->
+                file.inputStream().use {
+                    val seq = held + index
+                    captures.addFile(captureId, it, CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = seq))
+                }
+            }
+            captures.seal(captureId, timeline)
+            true
+        }
+        dir.deleteRecursively()
+        return sealed
+    }
+
+    private fun readJournal(dir: File): Journal? = try {
+        Journal.read(File(dir, JOURNAL).readText())
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: NoSuchElementException) {
+        null
+    }
+
+    private fun readRecovered(): List<Recovered> = try {
+        wireJson.parseToJsonElement(File(root, RECOVERED).readText()).jsonArray.map {
+            val row = it.jsonObject
+            Recovered(
+                row.getValue(CAPTURE_ID).jsonPrimitive.content,
+                row.getValue(COURSE_ID).jsonPrimitive.content,
+                Instant.ofEpochMilli(row.getValue(STARTED_AT_MS).jsonPrimitive.long),
+            )
+        }
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    } catch (_: NoSuchElementException) {
+        emptyList()
+    }
+
+    private fun remember(change: (List<Recovered>) -> List<Recovered>) = synchronized(recoveredLock) {
+        val list = change(recovering.value)
+        root.mkdirs()
+        val rows = list.map {
+            JsonObject(
+                mapOf(
+                    CAPTURE_ID to JsonPrimitive(it.captureId),
+                    COURSE_ID to JsonPrimitive(it.courseId),
+                    STARTED_AT_MS to JsonPrimitive(it.startedAt.toEpochMilli()),
+                ),
+            )
+        }
+        try {
+            replace(File(root, RECOVERED), JsonArray(rows).toString())
+        } catch (failure: Exception) {
+            // As on a full disk: the list is shown for now, and the recordings it names are sealed either way.
+            Log.w(TAG, "the recovered recordings cannot be kept on disk", failure)
+        }
+        recovering.value = list
+    }
+
+    /** What a recording keeps as it goes: enough to seal it if its process dies. Its timeline is the wire's. */
+    private data class Journal(
+        val courseId: String,
+        val cloudPolicy: CloudPolicy,
+        val bootId: String,
+        val startedAtMs: Long,
+        val startUncertaintyMs: Long? = null,
+        val anchors: List<TimelineAnchor>,
+        val events: List<TimelineEvent>,
+    ) {
+        fun timeline() = Timeline(bootId, anchors, startUncertaintyMs, events)
+
+        fun text(): String = JsonObject(
+            mapOf(
+                COURSE_ID to JsonPrimitive(courseId),
+                CLOUD_POLICY to JsonPrimitive(cloudPolicy.name),
+                STARTED_AT_MS to JsonPrimitive(startedAtMs),
+                TIMELINE to wireJson.encodeToJsonElement(Timeline.serializer(), timeline()),
+            ),
+        ).toString()
+
+        companion object {
+            fun read(text: String): Journal {
+                val row = wireJson.parseToJsonElement(text).jsonObject
+                val timeline = wireJson.decodeFromJsonElement(Timeline.serializer(), row.getValue(TIMELINE))
+                return Journal(
+                    courseId = row.getValue(COURSE_ID).jsonPrimitive.content,
+                    cloudPolicy = CloudPolicy.valueOf(row.getValue(CLOUD_POLICY).jsonPrimitive.content),
+                    bootId = timeline.bootId,
+                    startedAtMs = row.getValue(STARTED_AT_MS).jsonPrimitive.long,
+                    startUncertaintyMs = timeline.startUncertaintyMs,
+                    anchors = timeline.anchors,
+                    events = timeline.events,
+                )
+            }
+        }
+    }
+
+    /** A pause, call or silenced microphone a resume has not closed; [ended] when it ended under another span. */
+    private class Span(val type: TimelineEventType, var ended: Boolean = false)
+
+    /** The recording going on in this process; it changes only under the lock of [Recordings]. */
+    private inner class Live(
+        val captureId: String,
+        val dir: File,
+        var journal: Journal,
+        val recorder: SegmentRecorder,
+        /** The monotonic time media has run from; null while paused. */
+        var runningSince: Long?,
+    ) : SegmentRecorder.Listener {
+        /** Media time before [runningSince]. */
+        var mediaMs = 0L
+        val spans = mutableListOf<Span>()
+        private var next = 0
+
+        val paused: Boolean get() = runningSince == null
+
+        /** Whether the first segment has opened: media position 0 is its start. */
+        private var opened = false
+
+        fun mediaAt(now: Long): Long = mediaMs + (runningSince?.let { (now - it) / NANOS_PER_MS } ?: 0)
+
+        fun event(type: TimelineEventType, now: Long) {
+            journal = journal.copy(events = journal.events + TimelineEvent(type, now, mediaAt(now)))
+        }
+
+        /** A resume for each span on top that has ended: each resume closes the most recent span (E15). */
+        fun closeEnded(now: Long) {
+            while (spans.lastOrNull()?.ended == true) {
+                spans.removeAt(spans.lastIndex)
+                event(TimelineEventType.RESUME, now)
+            }
+        }
+
+        /** A span for a call or a silenced microphone still [on] that no span stands for. */
+        fun reopen(type: TimelineEventType, on: Boolean, now: Long) {
+            if (on && spans.none { it.type == type && !it.ended }) {
+                spans += Span(type)
+                event(type, now)
+            }
+        }
+
+        fun write() = replace(File(dir, JOURNAL), journal.text())
+
+        fun nextFile(): File = File(dir, String.format(Locale.ROOT, "seg-%05d.m4a", next++))
+
+        override fun onSegmentOpened(file: File) = segment(TimelineEventType.SEGMENT_OPEN)
+
+        override fun onSegmentClosed(file: File) = segment(TimelineEventType.SEGMENT_CLOSE)
+
+        override fun onError(cause: Throwable) = synchronized(this@Recordings) {
+            if (live === this) end(this)
+        }
+
+        private fun segment(type: TimelineEventType) = synchronized(this@Recordings) {
+            if (live === this) {
+                val now = clock.monoNs()
+                if (type == TimelineEventType.SEGMENT_OPEN && !opened) {
+                    opened = true
+                    if (!paused) runningSince = now
+                }
+                event(type, now)
+                keep(this)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "Recordings"
+        const val JOURNAL = "recording.json"
+        const val RECOVERED = "recovered.json"
+        const val CAPTURE_ID = "capture_id"
+        const val COURSE_ID = "course_id"
+        const val CLOUD_POLICY = "cloud_policy"
+        const val STARTED_AT_MS = "started_at_ms"
+        const val TIMELINE = "timeline"
+
+        /** D15 (a): AAC in MPEG-4. */
+        const val AUDIO_MIME = "audio/mp4"
+        const val NANOS_PER_MS = 1_000_000L
+        val SEGMENT = Regex("seg-\\d{5}\\.m4a")
+
+        /**
+         * Writes [text] to [file] whole or not at all, and on disk before it returns, as the Blob store does: a process
+         * or a device that dies mid-write leaves the one before.
+         */
+        fun replace(file: File, text: String) {
+            val partial = File(file.parentFile, "${file.name}.partial")
+            FileOutputStream(partial).use {
+                it.write(text.toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(partial.renameTo(file)) { "cannot replace $file" }
+            FileChannel.open(file.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        }
+    }
+}

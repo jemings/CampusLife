@@ -1,0 +1,762 @@
+package campuslife.android.record
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.campus.Campus
+import campuslife.android.data.BlobEvent
+import campuslife.android.data.BlobFiles
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.SyncStore
+import campuslife.android.data.UserData
+import campuslife.wire.AttachmentRole
+import campuslife.wire.CaptureLink
+import campuslife.wire.CaptureLinkType
+import campuslife.wire.CloudPolicy
+import campuslife.wire.CommitCapture
+import campuslife.wire.CourseFields
+import campuslife.wire.ItemKind
+import campuslife.wire.LectureSessionFields
+import campuslife.wire.LocalDay
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import campuslife.wire.Timeline
+import campuslife.wire.TimelineAnchor
+import campuslife.wire.TimelineEvent
+import campuslife.wire.TimelineEventType
+import campuslife.wire.TimelineEventType.INTERRUPTED
+import campuslife.wire.TimelineEventType.PAUSE
+import campuslife.wire.TimelineEventType.RESUME
+import campuslife.wire.TimelineEventType.SEGMENT_CLOSE
+import campuslife.wire.TimelineEventType.SEGMENT_OPEN
+import campuslife.wire.TimelineEventType.SILENCED
+import campuslife.wire.TimelineEventType.START
+import campuslife.wire.TimelineEventType.STOP
+import campuslife.wire.wireJson
+import java.io.File
+import java.io.IOException
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** A recording over a fake recorder (decision 13): its session, its Capture, its timeline, and what a dead one leaves. */
+@RunWith(AndroidJUnit4::class)
+class RecordingsTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val clock = FakeClock()
+    private lateinit var root: File
+    private lateinit var db: CampusLifeDatabase
+    private lateinit var items: UserData
+    private lateinit var campus: Campus
+    private lateinit var captures: CaptureOutbox
+    private lateinit var sync: SyncStore
+    private lateinit var recorder: FakeRecorder
+    private lateinit var recordings: Recordings
+
+    @Before
+    fun open() {
+        root = folder.newFolder("recordings")
+        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        val files = BlobFiles(folder.newFolder("blobs"))
+        val wall = Clock.fixed(Instant.ofEpochMilli(START_WALL), ZoneOffset.UTC)
+        items = UserData(db)
+        campus = Campus(items)
+        captures = CaptureOutbox(db, files, wall)
+        sync = SyncStore(db, files, wall)
+        recorder = FakeRecorder()
+        recordings = Recordings(root, campus, captures, { recorder }, clock)
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun `a recording is of its course's lecture session today, found or made as it starts, and links only that`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+
+        val first = recordings.start(course)
+        assertEquals(Recordings.State.Recording(first, course, paused = false), recordings.state.value)
+        recorder.write("abc")
+        recordings.stop()
+        val second = recordings.start(course)
+        recorder.write("de")
+        recordings.stop()
+
+        val session = items.items().single { it.kind == ItemKind.LECTURE_SESSION }
+        assertEquals(LectureSessionFields(course, LocalDay(LocalDate.of(2026, 3, 2), "Asia/Seoul")), session.typedFields())
+        val commits = captureCommits()
+        assertEquals(listOf(first, second), commits.map { it.capture.id })
+        for (commit in commits) {
+            assertEquals(Origin(OriginType.RECORD), commit.capture.origin)
+            assertEquals(listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${session.id}")), commit.capture.links)
+        }
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `no segment is a file of the capture until the recording is sealed`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(60_000)
+        recorder.rotate()
+        recorder.write("de")
+
+        assertEquals(0, captures.fileCount(id))
+        assertEquals(emptyList<String>(), sync.uploads().map { it.sha256 })
+
+        recordings.stop()
+
+        assertEquals(2, captures.fileCount(id))
+    }
+
+    @Test
+    fun `the segments go out in order as audio segments of the course's policy, with the recording's timeline`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.BLOCKED))
+        recorder.startTakesNs = ms(3)
+
+        recordings.start(course)
+        recorder.write("abc")
+        clock.advance(60_000)
+        recorder.rotate()
+        recorder.write("de")
+        clock.advance(10_000)
+        recordings.pause()
+        assertEquals(true, (recordings.state.value as Recordings.State.Recording).paused)
+        clock.advance(30_000)
+        recordings.resume()
+        clock.advance(5_000)
+        recordings.stop()
+
+        val capture = captureCommits().single().capture
+        assertEquals(
+            listOf(
+                Segment(ABC_SHA, 0, CloudPolicy.BLOCKED),
+                Segment(DE_SHA, 1, CloudPolicy.BLOCKED),
+            ),
+            capture.attachments.map {
+                assertEquals(AttachmentRole.AUDIO_SEGMENT to "audio/mp4", it.role to it.declaredMime)
+                Segment(it.blobSha256, it.seq, it.cloudPolicy)
+            },
+        )
+        assertEquals(
+            Timeline(
+                bootId = BOOT,
+                anchors = listOf(TimelineAnchor(START_WALL, START_MONO), TimelineAnchor(START_WALL + 105_003, START_MONO + ms(105_003))),
+                startUncertaintyMs = 3,
+                events = listOf(
+                    // The start lies within its uncertainty after START; the first segment is media position 0.
+                    event(START, 0, 0),
+                    event(SEGMENT_OPEN, 3, 0),
+                    event(SEGMENT_CLOSE, 60_003, 60_000),
+                    event(SEGMENT_OPEN, 60_003, 60_000),
+                    event(PAUSE, 70_003, 70_000),
+                    event(RESUME, 100_003, 70_000),
+                    event(SEGMENT_CLOSE, 105_003, 75_000),
+                    event(STOP, 105_003, 75_000),
+                ),
+            ),
+            capture.timeline,
+        )
+        assertEquals(listOf("start", "pause", "resume", "stop"), recorder.calls)
+    }
+
+    @Test
+    fun `segments of a course without a policy of its own are local only`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        recordings.stop()
+
+        assertEquals(listOf(CloudPolicy.LOCAL_ONLY), captureCommits().single().capture.attachments.map { it.cloudPolicy })
+    }
+
+    @Test
+    fun `a call or a silenced microphone is a span the next resume closes, and one going on through a pause opens again as it resumes`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(10_000)
+        recordings.interrupted(true)
+        recordings.interrupted(true)
+        clock.advance(5_000)
+        recordings.interrupted(false)
+        clock.advance(1_000)
+        recordings.silenced(true)
+        clock.advance(1_000)
+        recordings.pause()
+        recordings.silenced(false)
+        recordings.interrupted(true)
+        clock.advance(10_000)
+        recordings.resume()
+        clock.advance(1_000)
+        recordings.stop()
+
+        assertEquals(
+            listOf(
+                event(START, 0, 0),
+                event(SEGMENT_OPEN, 0, 0),
+                event(INTERRUPTED, 10_000, 10_000),
+                event(RESUME, 15_000, 15_000),
+                event(SILENCED, 16_000, 16_000),
+                event(PAUSE, 17_000, 17_000),
+                event(RESUME, 27_000, 17_000),
+                event(RESUME, 27_000, 17_000),
+                // the call that began while paused has not ended
+                event(INTERRUPTED, 27_000, 17_000),
+                event(SEGMENT_CLOSE, 28_000, 18_000),
+                event(STOP, 28_000, 18_000),
+            ),
+            captureCommits().single().capture.timeline!!.events,
+        )
+    }
+
+    @Test
+    fun `a call that begins while paused and goes on past the resume is recorded from the resume`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(1_000)
+        recordings.pause()
+        recordings.interrupted(true)
+        clock.advance(1_000)
+        recordings.resume()
+        clock.advance(1_000)
+        recordings.interrupted(false)
+        recordings.stop()
+
+        assertEquals(
+            listOf(
+                event(START, 0, 0),
+                event(SEGMENT_OPEN, 0, 0),
+                event(PAUSE, 1_000, 1_000),
+                event(RESUME, 2_000, 1_000),
+                event(INTERRUPTED, 2_000, 1_000),
+                event(RESUME, 3_000, 2_000),
+                event(SEGMENT_CLOSE, 3_000, 2_000),
+                event(STOP, 3_000, 2_000),
+            ),
+            captureCommits().single().capture.timeline!!.events,
+        )
+    }
+
+    @Test
+    fun `a recording started during a call or on a silenced microphone is interrupted and silenced from its start`() {
+        recordings.interrupted(true)
+        recordings.silenced(true)
+
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(1_000)
+        recordings.stop()
+
+        assertEquals(
+            listOf(
+                event(START, 0, 0),
+                event(INTERRUPTED, 0, 0),
+                event(SILENCED, 0, 0),
+                event(SEGMENT_OPEN, 0, 0),
+                event(SEGMENT_CLOSE, 1_000, 1_000),
+                event(STOP, 1_000, 1_000),
+            ),
+            captureCommits().single().capture.timeline!!.events,
+        )
+    }
+
+    @Test
+    fun `the session is of the day in the display zone, which is not the UTC day before 9 am in Seoul`() {
+        clock.wall = Instant.parse("2026-03-01T15:30:00Z").toEpochMilli()
+        val course = campus.addCourse("자료구조", CourseFields())
+
+        recordings.start(course)
+        recorder.write("abc")
+        recordings.stop()
+
+        val session = items.items().single { it.kind == ItemKind.LECTURE_SESSION }
+        assertEquals(LectureSessionFields(course, LocalDay(LocalDate.of(2026, 3, 2), "Asia/Seoul")), session.typedFields())
+    }
+
+    @Test
+    fun `the start uncertainty rounds the time the recorder took to start up to a whole millisecond`() {
+        recorder.startTakesNs = 2_500_000
+
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        recordings.stop()
+
+        assertEquals(3L, captureCommits().single().capture.timeline!!.startUncertaintyMs)
+    }
+
+    @Test
+    fun `a photo added to the recording's capture does not cost it a segment`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+
+        recordings.stop()
+
+        assertEquals(
+            listOf(ABC_SHA to 0L),
+            captureCommits().single().capture.attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.blobSha256 to it.seq },
+        )
+    }
+
+    @Test
+    fun `a recording that cannot be sealed, as on a full disk, keeps its folder, says so, and is sealed the next time`() {
+        val blobs = File(folder.root, "blobs")
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        blobs.setWritable(false)
+        try {
+            recordings.stop()
+
+            assertEquals(Recordings.State.Idle, recordings.state.value)
+            assertTrue(File(root, id).isDirectory)
+            assertTrue(captures.isOpen(id))
+            assertEquals(listOf(id), recordings.unsealed.value)
+        } finally {
+            blobs.setWritable(true)
+        }
+
+        recordings.recover()
+
+        assertEquals(listOf(ABC_SHA), captureCommits().single { it.capture.id == id }.capture.attachments.map { it.blobSha256 })
+        assertEquals(emptyList<String>(), recordings.unsealed.value)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
+    fun `a recording capture opened by a process that died before it made the folder is dropped`() {
+        val orphan = captures.open(Origin(OriginType.RECORD))
+        val photo = captures.open(Origin(OriginType.CAMERA))
+
+        recordings.recover()
+
+        assertFalse(captures.isOpen(orphan))
+        assertTrue(captures.isOpen(photo))
+        assertEquals(listOf(photo), views().map { it.id })
+    }
+
+    @Test
+    fun `the folder of a recording sealed just before its process died is deleted, and the capture is not sent twice`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        val left = folder.newFolder("left")
+        File(root, id).copyRecursively(left, overwrite = true)
+        recordings.stop()
+        // the process died after the seal and before the folder was deleted
+        left.copyRecursively(File(root, id), overwrite = true)
+
+        val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        next.recover()
+
+        assertFalse(File(root, id).exists())
+        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+    }
+
+    @Test
+    fun `a dead recording whose journal cannot be read is sealed at the most restrictive policy`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
+        recorder.write("abc")
+        assertTrue(File(root, "$id/recording.json").delete())
+
+        Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
+
+        assertEquals(listOf(CloudPolicy.BLOCKED), captureCommits().single().capture.attachments.map { it.cloudPolicy })
+    }
+
+    @Test
+    fun `a recording whose journal cannot be written once the recorder runs stops the recorder, so the microphone is not left open`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        recorder.beforeOpen = { it.parentFile!!.setWritable(false) }
+        var dir: File? = null
+        try {
+            assertThrows(IOException::class.java) { recordings.start(course) }
+            dir = root.listFiles { file -> file.isDirectory }.orEmpty().singleOrNull()
+        } finally {
+            root.listFiles().orEmpty().forEach { it.setWritable(true) }
+        }
+
+        assertEquals(listOf("start", "stop"), recorder.calls)
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        dir?.deleteRecursively()
+    }
+
+    @Test
+    fun `seeing the recovered recordings does not wait for a seal going on`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        val gate = CountDownLatch(1)
+        recorder.stopGate = gate
+        val stopper = thread { recordings.stop() }
+        assertTrue(recorder.stopping.await(5, TimeUnit.SECONDS))
+
+        val seer = thread { recordings.dismissRecovered() }
+        seer.join(5_000)
+        val waited = seer.isAlive
+        gate.countDown()
+        stopper.join()
+        seer.join()
+
+        assertFalse(waited)
+    }
+
+    @Test
+    fun `a silenced microphone that goes on through a pause is recorded again from the resume`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(1_000)
+        recordings.pause()
+        recordings.silenced(true)
+        clock.advance(1_000)
+        recordings.resume()
+        clock.advance(1_000)
+        recordings.silenced(false)
+        recordings.stop()
+
+        assertEquals(
+            listOf(
+                event(START, 0, 0),
+                event(SEGMENT_OPEN, 0, 0),
+                event(PAUSE, 1_000, 1_000),
+                event(RESUME, 2_000, 1_000),
+                event(SILENCED, 2_000, 1_000),
+                event(RESUME, 3_000, 2_000),
+                event(SEGMENT_CLOSE, 3_000, 2_000),
+                event(STOP, 3_000, 2_000),
+            ),
+            captureCommits().single().capture.timeline!!.events,
+        )
+    }
+
+    @Test
+    fun `a microphone silenced as one recording stops does not silence the next`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        recordings.start(course)
+        recorder.write("abc")
+        recordings.silenced(true)
+        recordings.stop()
+
+        recordings.start(course)
+        recorder.write("de")
+        clock.advance(1_000)
+        recordings.stop()
+
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), captureCommits().last().capture.timeline!!.events.map { it.type })
+    }
+
+    @Test
+    fun `a recording whose journal cannot be written as it stops, as on a full disk, still ends and is named unsealed`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        // The disk is full: neither the journal nor a Blob can be written.
+        assertTrue(File(root, "$id/recording.json.partial").mkdir())
+        val blobs = File(folder.root, "blobs")
+        blobs.setWritable(false)
+        try {
+            runCatching { recordings.stop() }
+
+            assertEquals(Recordings.State.Idle, recordings.state.value)
+            assertEquals(listOf(id), recordings.unsealed.value)
+            assertTrue(File(root, id).isDirectory)
+        } finally {
+            blobs.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `a recording whose journal cannot be written as a segment rotates ends there, and nothing escapes the recorder`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        assertTrue(File(root, "$id/recording.json.partial").mkdir())
+
+        recorder.rotate()
+
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+        assertEquals(listOf("start", "stop"), recorder.calls)
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
+        assertEquals(STOP, capture.timeline!!.events.last().type)
+    }
+
+    @Test
+    fun `recovered recordings that cannot be listed on disk are all still sealed, and listed for now`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val first = recordings.start(course)
+        recorder.write("abc")
+        val other = FakeRecorder()
+        val second = Recordings(root, campus, captures, { other }, clock).start(course)
+        other.write("de")
+        assertTrue(File(root, "recovered.json.partial").mkdir())
+
+        val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        next.recover()
+
+        assertEquals(setOf(first, second), captureCommits().map { it.capture.id }.toSet())
+        assertEquals(setOf(first, second), next.recovered.value.map { it.captureId }.toSet())
+        next.dismissRecovered()
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+    }
+
+    @Test
+    fun `a recording whose process died is sealed from what it left, its open segment too, and shown as recovered`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val id = recordings.start(course)
+        recorder.write("abc")
+        clock.advance(60_000)
+        recorder.rotate()
+        recorder.write("de")
+
+        val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        next.recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
+        assertEquals(listOf(TimelineAnchor(START_WALL, START_MONO)), capture.timeline!!.anchors)
+        val recovered = listOf(Recordings.Recovered(id, course, Instant.ofEpochMilli(START_WALL)))
+        assertEquals(recovered, next.recovered.value)
+        assertEquals(Recordings.State.Idle, next.state.value)
+        assertFalse(File(root, id).exists())
+
+        val later = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        assertEquals(recovered, later.recovered.value)
+        later.dismissRecovered()
+        assertEquals(emptyList<Recordings.Recovered>(), Recordings(root, campus, captures, { FakeRecorder() }, clock).recovered.value)
+    }
+
+    @Test
+    fun `the empty file a dead recording was writing when it died is dropped`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        recorder.rotate()
+
+        Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
+
+        assertEquals(listOf(ABC_SHA to 0L), captureCommits().single { it.capture.id == id }.capture.attachments.map { it.blobSha256 to it.seq })
+    }
+
+    @Test
+    fun `a recording that died as it began left nothing, and its capture is dropped rather than refused by the Hub`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+
+        val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        next.recover()
+
+        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertFalse(captures.isOpen(id))
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
+    fun `a recording stopped before it wrote anything is dropped`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+
+        recordings.stop()
+
+        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertFalse(captures.isOpen(id))
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `a dead recording sealed partway goes on from the files it already holds`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        recorder.rotate()
+        recorder.write("de")
+        // the process died after the first segment was added and before the seal
+        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, declaredMime = "audio/mp4", seq = 0))
+
+        Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
+
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), captureCommits().single().capture.attachments.map { it.blobSha256 to it.seq })
+    }
+
+    @Test
+    fun `the recording going on in this process is not taken for a dead one`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+
+        recordings.recover()
+
+        assertTrue(captures.isOpen(id))
+        assertTrue(recordings.state.value is Recordings.State.Recording)
+        recordings.stop()
+        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+    }
+
+    @Test
+    fun `a second recording at once, or one of a course not shown, is refused and leaves nothing`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val id = recordings.start(course)
+        assertThrows(IllegalStateException::class.java) { recordings.start(course) }
+        recorder.write("abc")
+        recordings.stop()
+
+        assertThrows(IllegalArgumentException::class.java) { recordings.start("c56a4180-65aa-42ec-a945-5fd21dec0538") }
+
+        assertEquals(listOf(id), views().map { it.id })
+        assertEquals(emptyList<String>(), root.list().orEmpty().filter { File(root, it).isDirectory })
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `a recorder that cannot start leaves nothing, and says why`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        recorder.failStart = IOException("microphone busy")
+
+        assertThrows(IOException::class.java) { recordings.start(course) }
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<String>(), root.list().orEmpty().filter { File(root, it).isDirectory })
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `a recorder that stops on its own ends the recording with what it wrote`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(1_000)
+
+        recorder.fail()
+
+        val capture = captureCommits().single().capture
+        assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
+        assertEquals(event(STOP, 1_000, 1_000), capture.timeline!!.events.last())
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `pausing, resuming or stopping with no recording does nothing`() {
+        recordings.pause()
+        recordings.resume()
+        recordings.interrupted(true)
+        recordings.stop()
+
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+        assertEquals(emptyList<String>(), recorder.calls)
+    }
+
+    private data class Segment(val sha256: String, val seq: Long?, val policy: CloudPolicy)
+
+    /** The capture.commits a pass sends, once every Blob is stored. */
+    private fun captureCommits(): List<CommitCapture> {
+        for (upload in sync.uploads()) sync.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
+        return sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
+    }
+
+    private fun views(): List<CaptureOutbox.CaptureView> = runBlocking { captures.observe().first() }
+
+    private fun event(type: TimelineEventType, afterMs: Long, mediaPosMs: Long) = TimelineEvent(type, START_MONO + ms(afterMs), mediaPosMs)
+
+    private fun ms(millis: Long) = millis * 1_000_000
+
+    private inner class FakeClock : RecordingClock {
+        var mono = START_MONO
+        var wall = START_WALL
+
+        fun advance(millis: Long) {
+            mono += ms(millis)
+            wall += millis
+        }
+
+        fun advanceNs(nanos: Long) {
+            mono += nanos
+            wall += nanos / 1_000_000
+        }
+
+        override fun monoNs(): Long = mono
+
+        override fun wallMs(): Long = wall
+
+        override fun bootId(): String = BOOT
+    }
+
+    /** Writes what the test says into the file it was given, and reports as MediaRecorder would. */
+    private inner class FakeRecorder : SegmentRecorder {
+        val calls = mutableListOf<String>()
+        var startTakesNs = 0L
+        var failStart: Exception? = null
+        var beforeOpen: (File) -> Unit = {}
+        var stopGate: CountDownLatch? = null
+        val stopping = CountDownLatch(1)
+        private lateinit var listener: SegmentRecorder.Listener
+        private lateinit var next: () -> File
+        private var current: File? = null
+
+        override fun start(first: File, next: () -> File, listener: SegmentRecorder.Listener) {
+            failStart?.let { throw it }
+            calls += "start"
+            this.listener = listener
+            this.next = next
+            clock.advanceNs(startTakesNs)
+            first.writeBytes(ByteArray(0))
+            current = first
+            beforeOpen(first)
+            listener.onSegmentOpened(first)
+        }
+
+        override fun pause() {
+            calls += "pause"
+        }
+
+        override fun resume() {
+            calls += "resume"
+        }
+
+        override fun stop() {
+            calls += "stop"
+            stopping.countDown()
+            stopGate?.await()
+            current?.let(listener::onSegmentClosed)
+            current = null
+        }
+
+        fun write(text: String) = current!!.appendText(text)
+
+        fun rotate() {
+            val file = next()
+            file.writeBytes(ByteArray(0))
+            listener.onSegmentClosed(current!!)
+            current = file
+            listener.onSegmentOpened(file)
+        }
+
+        fun fail() {
+            current = null
+            listener.onError(IOException("the recorder stopped"))
+        }
+    }
+
+    private companion object {
+        const val BOOT = "42"
+        const val START_MONO = 5_000_000_000_000L
+        val START_WALL = Instant.parse("2026-03-02T00:00:00Z").toEpochMilli()
+        const val ABC_SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        const val DE_SHA = "959a45d44e6fcf58361ed004681556fe50129f2109e817dec098c00c9e5d2578"
+    }
+}

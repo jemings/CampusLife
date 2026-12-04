@@ -4,19 +4,25 @@ import android.app.AlarmManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.ClassAlarms
+import campuslife.android.data.CaptureOutbox
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.SlotDraft
+import campuslife.wire.AttachmentRole
+import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import java.io.File
 import java.time.Duration
 import java.time.LocalDate
@@ -62,6 +68,22 @@ class AppGraphTest {
         val work = WorkManager.getInstance(app)
         assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().size)
         assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().size)
+    }
+
+    @Test
+    fun `a capture sealed with a link starts the passes again`() {
+        linked("https://hub.example.invalid/")
+
+        offMain {
+            val id = graph.captures.open(Origin(OriginType.CAMERA))
+            graph.captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+            WorkManager.getInstance(app).cancelAllWork().result.get()
+            graph.captures.seal(id)
+        }
+
+        val work = WorkManager.getInstance(app)
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().map { it.state })
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().map { it.state })
     }
 
     @Test

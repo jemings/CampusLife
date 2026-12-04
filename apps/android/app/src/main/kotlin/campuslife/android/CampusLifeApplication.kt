@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -14,6 +15,7 @@ import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.android.link.DeviceLink
@@ -22,6 +24,10 @@ import campuslife.android.link.KeystoreKey
 import campuslife.android.link.PairingInput
 import campuslife.android.link.PairingVault
 import campuslife.android.link.SentSecrets
+import campuslife.android.record.AndroidRecordingClock
+import campuslife.android.record.MediaSegmentRecorder
+import campuslife.android.record.Recordings
+import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubHttp
 import campuslife.android.sync.Pairing
@@ -33,15 +39,38 @@ import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.PairingModel
+import campuslife.android.ui.RecordModel
 import java.io.File
 import java.time.Clock
 import javax.crypto.SecretKey
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
+
+    /**
+     * A recording whose process died is sealed from what it left as a process starts again, whatever started it
+     * (decision 13): the service is START_NOT_STICKY, and a new process has no recording going on. The screen shows
+     * what was recovered as the list changes.
+     */
+    override fun onCreate() {
+        super.onCreate()
+        thread(name = "recording-recovery") {
+            try {
+                graph.recordings.recover()
+            } catch (failure: Exception) {
+                // The store cannot be read now; the folders stay for the next process.
+                Log.w(TAG, "recordings were not recovered", failure)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "CampusLifeApplication"
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -90,6 +119,18 @@ class AppGraph(
         }
     }
 
+    /** The write seam of Captures; a file added or a seal starts the passes again, as a write of user data does. */
+    val captures: CaptureOutbox by lazy { CaptureOutbox(db, files, clock) { link.wrote() } }
+
+    /** The recordings, kept in app storage as they go so a dead one is sealed from what it left (decision 13). */
+    val recordings: Recordings by lazy {
+        Recordings(File(context.filesDir, RECORDINGS), Campus(items), captures, { MediaSegmentRecorder(context) }, AndroidRecordingClock(context))
+    }
+
+    val record: RecordModel by lazy {
+        RecordModel(recordings, ServiceRecordCommands(context), Campus(items), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
     val alarmSettings: AlarmSettings by lazy { AlarmSettings(context.getSharedPreferences(ALARM_SETTINGS, Context.MODE_PRIVATE)) }
 
     val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
@@ -126,6 +167,7 @@ class AppGraph(
         const val SENT_SECRETS = "pairing-secrets"
         const val SETTINGS = "sync"
         const val ALARM_SETTINGS = "alarm-settings"
+        const val RECORDINGS = "recordings"
 
         /** The user's leave for Blobs over 50 MB to go over a metered network (D7); off by default. */
         const val LARGE_BLOBS_ON_METERED = "large_blobs_on_metered"

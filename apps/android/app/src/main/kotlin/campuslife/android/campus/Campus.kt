@@ -65,6 +65,10 @@ class Campus(private val data: UserData) {
         patch(before.id, changes(before.title, before.fields, title, fields, CourseFields.serializer()))
     }
 
+    /** The course shown as [id], if any. */
+    fun course(id: String): Course? = data.items().firstOrNull { it.id == id }
+        ?.let { item -> typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.pending) } }
+
     /** Deletes a term or a course. */
     fun remove(id: String) = data.delete(EntityRef(MutableEntity.ITEM, id))
 

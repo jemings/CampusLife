@@ -150,7 +150,7 @@ class AlarmScheduler(
         const val ACTION_FIRE = "campuslife.android.alarm.FIRE"
         const val ACTION_REPLAN = "campuslife.android.alarm.REPLAN"
 
-        /** What a pre-class notification opens: recording for the course in [EXTRA_COURSE_ID] (D19; PR7 records). */
+        /** What a pre-class notification opens: recording for the course in [EXTRA_COURSE_ID], to start with a tap (D19). */
         const val ACTION_RECORD = "campuslife.android.action.RECORD"
         const val EXTRA_COURSE_ID = "course_id"
         const val CHANNEL_CLASS = "class"

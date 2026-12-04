@@ -23,6 +23,7 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
+import campuslife.android.ui.RecordScreen
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         tab = savedInstanceState?.getInt(TAB) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
+        if (savedInstanceState == null) chooseCourse(intent)
         val pairing = graph.pairing
         pairing.load()
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
@@ -45,10 +47,12 @@ class MainActivity : ComponentActivity() {
                         PrimaryTabRow(selectedTabIndex = tab) {
                             Tab(selected = tab == LINK_TAB, onClick = { tab = LINK_TAB }, text = { Text(stringResource(R.string.tab_link)) })
                             Tab(selected = tab == CAMPUS_TAB, onClick = { tab = CAMPUS_TAB }, text = { Text(stringResource(R.string.tab_campus)) })
+                            Tab(selected = tab == RECORD_TAB, onClick = { tab = RECORD_TAB }, text = { Text(stringResource(R.string.tab_record)) })
                         }
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
-                            else -> CampusScreen(graph.campus)
+                            CAMPUS_TAB -> CampusScreen(graph.campus)
+                            else -> RecordScreen(graph.record)
                         }
                     }
                 }
@@ -59,7 +63,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == AlarmScheduler.ACTION_RECORD) tab = tabFor(intent)
+        if (intent.action in RECORDING) {
+            tab = tabFor(intent)
+            chooseCourse(intent)
+        }
+    }
+
+    /** A pre-class notification names its course: the recording screen has it chosen, and the user taps start (D19). */
+    private fun chooseCourse(intent: Intent?) {
+        intent?.takeIf { it.action == AlarmScheduler.ACTION_RECORD }?.getStringExtra(AlarmScheduler.EXTRA_COURSE_ID)?.let {
+            (application as CampusLifeApplication).graph.record.choose(it)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -70,9 +84,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val LINK_TAB = 0
         const val CAMPUS_TAB = 1
-        private const val TAB = "tab"
+        const val RECORD_TAB = 2
 
-        /** The tab an intent opens: a pre-class notification opens terms and courses until PR7 brings recording. */
-        fun tabFor(intent: Intent?): Int = if (intent?.action == AlarmScheduler.ACTION_RECORD) CAMPUS_TAB else LINK_TAB
+        /** What the recording's own notification opens: the recording going on. */
+        const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
+        private const val TAB = "tab"
+        private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
+
+        /** The tab an intent opens: a pre-class notification and a recording's notification open recording. */
+        fun tabFor(intent: Intent?): Int = if (intent?.action in RECORDING) RECORD_TAB else LINK_TAB
     }
 }
