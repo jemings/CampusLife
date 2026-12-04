@@ -16,6 +16,7 @@ local paths, reprocess, backups, retry, cancel, status and stop (E11).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
@@ -28,7 +29,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import backup, conflict_records, conflicts_admin, device_admin, ingest, jobs, purge, review_admin, search_admin
+from . import backup, conflict_records, conflicts_admin, device_admin, ingest, item_admin, jobs, purge, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -94,6 +95,9 @@ class Admin:
     trash_after: timedelta = DEFAULT_TRASH_AFTER
     """How long an Item stays in the trash at least before maintenance lets it go (serve --trash-days)."""
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    tag_names: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while the local UI finds a Tag by name and makes one when there is none, so two sends of one name make one
+    Tag (#10 decision 13)."""
 
 
 def _admin(request: Request) -> Admin:
@@ -597,7 +601,7 @@ def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) ->
     """The admin app for the listener on 127.0.0.1:port, its device, review, conflict and search routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
-    for added in (router, device_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, *routers):
+    for added in (router, device_admin.router, item_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, *routers):
         app.include_router(added)
     app.state.admin = admin
     return AdminGuard(conflicts_admin.counting(app, admin), admin.auth, port)

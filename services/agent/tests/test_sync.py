@@ -5,6 +5,8 @@ import asyncio
 import json
 import uuid
 
+import pytest
+
 from campuslife_contracts import CONTRACT_VERSION, MIN_CONTRACT_VERSION, contract_root
 from conftest import contract_fixture
 from fastapi import APIRouter, Request
@@ -234,6 +236,29 @@ async def test_a_body_whose_only_fault_is_nfd_is_not_canonical_and_any_other_fau
 
 def new_id():
     return str(uuid.uuid4())
+
+
+def nested(depth):
+    return "[" * depth + '"a"' + "]" * depth
+
+
+@pytest.mark.parametrize("depth", [900, 956, 958, 5_000, 1_000_000])
+async def test_a_body_nested_deep_is_refused_and_never_a_server_error(tmp_path, depth):
+    """#10 decision 8: the applier's checks recurse, so a deep value must stop at the envelope or as a rejected
+    Mutation, never as a 500."""
+    accept = ('{"mutations": [{"mutation_id": "%s", "op": "suggestion.accept", "suggestion_id": "%s", "edits": {"fields.reminders": %s}}]}'
+              % (new_id(), new_id(), nested(depth)))
+    patch = ('{"mutations": [{"mutation_id": "%s", "op": "patch", "entity": "item", "id": "%s", "set": {"fields.reminders": {"from": null, "to": %s}}}]}'
+             % (new_id(), new_id(), nested(depth)))
+    async with syncing(tmp_path) as (core, client, phone, runner):
+        answers = [await client.post("/v1/mutations", content=body.encode(), headers={"Content-Type": "application/json"}) for body in (accept, patch)]
+
+    for answer in answers:
+        assert answer.status_code in (200, 400), answer.text[:200]
+        if answer.status_code == 400:
+            assert answer.json()["code"] == "invalid_request"
+        else:
+            assert [result["result"] for result in answer.json()["results"]] == ["rejected"]
 
 
 def tag(name="시험", mutation_id=None, tag_id=None):

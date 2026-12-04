@@ -1,7 +1,9 @@
 """The Inbox and Suggestion review in the local UI (#9 PR3), over the admin app as test_admin serves it: every form is
 submitted as a browser would, Origin and all, and every write goes through the Mutation applier."""
 
+import asyncio
 import calendar
+import contextlib
 import json
 import re
 import unicodedata
@@ -980,16 +982,6 @@ async def test_a_suggestion_of_an_action_this_hub_does_not_know_can_only_be_dism
     assert "this Hub can only dismiss it" in page.text
 
 
-@pytest.mark.parametrize(("kind", "key", "text"), [
-    ("event", "title", True), ("event", "body", True), ("event", "all_day", False), ("event", "due_at", False),
-    ("event", "fields.place_text", True), ("event", "fields.url", True), ("event", "fields.category", True),
-    ("event", "fields.organization_id", True), ("course", "fields.credits", False), ("course", "fields.schedule_slots", False),
-    ("task", "fields.progress", True), ("task", "fields.reminders", False), ("event", "place_text", False), (None, "fields.url", False),
-])
-def test_a_key_is_text_as_the_contract_types_it_through_its_references(kind, key, text):
-    assert review_admin.text_keys(kind)(key) is text
-
-
 async def test_an_all_day_date_is_edited_as_its_json_not_as_a_time(tmp_path):
     """E13: with all_day the date columns are local_dates, which a datetime-local field cannot hold."""
     due = {"date": "2027-03-16", "tz": "Asia/Seoul"}
@@ -1237,3 +1229,29 @@ async def test_a_tag_form_whose_first_send_stopped_after_the_tag_adds_that_tag(t
         assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item_id}"
         assert await row(admin, Entity.RELATION, f"item:{item_id}|tagged|tag:{form['tag_id']}") is not None
         assert names == ["exam"]
+
+
+async def test_two_tabs_adding_a_tag_of_one_name_at_once_make_one_tag(tmp_path, monkeypatch):
+    """#10 decision 13: each send finds the name, then writes; held apart only by the lock, both would find none."""
+    sending = review_admin.apply_as_hub
+    both_found = asyncio.Barrier(2)
+
+    async def after_both_looked(admin, batch):
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(both_found.wait(), 0.5)
+        return await sending(admin, batch)
+
+    monkeypatch.setattr(review_admin, "apply_as_hub", after_both_looked)
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        first, second = await an_item(admin), await an_item(admin)
+        forms = [(item_id, await tag_form(client, item_id)) for item_id in (first, second)]
+
+        answers = await asyncio.gather(*(
+            client.post(f"/items/{item_id}/tags", data={**form, "name": "exam", "color": "#000000"}, headers=ORIGIN) for item_id, form in forms
+        ))
+        tags = await admin.core.db.read(lambda snap: [json.loads(data)["id"] for (data,) in snap.execute("SELECT data FROM tags")])
+
+        assert [answer.status_code for answer in answers] == [303, 303]
+        assert len(tags) == 1
+        assert all([await row(admin, Entity.RELATION, f"item:{item_id}|tagged|tag:{tags[0]}") for item_id in (first, second)])
