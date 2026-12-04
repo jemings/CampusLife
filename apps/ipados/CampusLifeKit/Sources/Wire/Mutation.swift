@@ -261,13 +261,7 @@ public struct MutationResult: Sendable, Hashable, Codable {
     public var conflictedFields: [String]?
     public var conflictRecordIDs: [String]?
     public var missingBlobs: [String]?
-    /// A struct cannot hold itself, so the result of a duplicate's original sits in an array of at most one.
-    private var originalResult: [MutationResult]
-
-    public var original: MutationResult? {
-        get { originalResult.first }
-        set { originalResult = newValue.map { [$0] } ?? [] }
-    }
+    public var original: FirstResult?
 
     enum CodingKeys: String, CodingKey {
         case result, reason, original
@@ -277,29 +271,24 @@ public struct MutationResult: Sendable, Hashable, Codable {
         case conflictRecordIDs = "conflict_record_ids"
         case missingBlobs = "missing_blobs"
     }
+}
 
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mutationID = try container.decode(String.self, forKey: .mutationID)
-        result = try container.decode(MutationOutcome.self, forKey: .result)
-        reason = try container.decodeIfPresent(RejectReason.self, forKey: .reason)
-        appliedFields = try container.decodeIfPresent([String].self, forKey: .appliedFields)
-        conflictedFields = try container.decodeIfPresent([String].self, forKey: .conflictedFields)
-        conflictRecordIDs = try container.decodeIfPresent([String].self, forKey: .conflictRecordIDs)
-        missingBlobs = try container.decodeIfPresent([String].self, forKey: .missingBlobs)
-        originalResult = try container.decodeIfPresent(MutationResult.self, forKey: .original).map { [$0] } ?? []
-    }
+/// The result a duplicate repeats: what the Hub gave the first time, applied, conflict or rejected, never another
+/// duplicate's.
+public struct FirstResult: Sendable, Hashable, Codable {
+    public var mutationID: String
+    public var result: MutationOutcome
+    public var reason: RejectReason?
+    public var appliedFields: [String]?
+    public var conflictedFields: [String]?
+    public var conflictRecordIDs: [String]?
 
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(mutationID, forKey: .mutationID)
-        try container.encode(result, forKey: .result)
-        try container.encodeIfPresent(reason, forKey: .reason)
-        try container.encodeIfPresent(appliedFields, forKey: .appliedFields)
-        try container.encodeIfPresent(conflictedFields, forKey: .conflictedFields)
-        try container.encodeIfPresent(conflictRecordIDs, forKey: .conflictRecordIDs)
-        try container.encodeIfPresent(missingBlobs, forKey: .missingBlobs)
-        try container.encodeIfPresent(original, forKey: .original)
+    enum CodingKeys: String, CodingKey {
+        case result, reason
+        case mutationID = "mutation_id"
+        case appliedFields = "applied_fields"
+        case conflictedFields = "conflicted_fields"
+        case conflictRecordIDs = "conflict_record_ids"
     }
 }
 
