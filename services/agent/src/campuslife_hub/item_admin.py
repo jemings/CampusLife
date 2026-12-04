@@ -181,17 +181,20 @@ async def create_form(request: Request) -> Response:
     if kind not in KIND_FIELDS or not UUID.fullmatch(seed):
         return refused("Send the form as the new Item page drew it.")
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, derived(seed, "mutation", 0)))
-    if first is not None:
-        return sent_before([first], None)
     suggestion_id = str(form.get("suggestion") or "")
     suggestion = await admin.core.db.read(lambda snap: _open_proposal(snap, suggestion_id)) if suggestion_id else None
+    if first is not None and suggestion and outcome_of(first)["result"] == "applied":
+        return await made_of(admin, seed, derived(seed, "item", 0), suggestion, [], first=first)
+    if first is not None:
+        return sent_before([first], None)
     if suggestion_id and suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
     if suggestion is False:
         return decided_already(suggestion_id)
     filled = item_form.prefill(suggestion["proposed"], kind, all_day) if suggestion else None
     drawn = await admin.core.db.read(lambda snap: item_form.create(snap, kind, all_day, filled))
-    values = {key: value for key, value in drawn.held.items() if value is not None} | drawn.typed(form)
+    emptied = drawn.emptied(form)
+    values = {key: value for key, value in drawn.held.items() if value is not None and key not in emptied} | drawn.typed(form)
     data = item_form.item_data(kind, all_day, values)
     try:
         rule = None if all_day else item_form.repeat_rule(form)
@@ -205,7 +208,7 @@ async def create_form(request: Request) -> Response:
         return refused_lines([violation_line(violation) for violation in violations])
     said = [skipped_line(typed, taken) for typed, taken in [*drawn.skipped(form), *moved]]
     if suggestion:
-        return await made_of(admin, seed, batch[0], suggestion, said)
+        return await made_of(admin, seed, batch[0]["id"], suggestion, said, create=batch[0])
     return await written(admin, batch, said)
 
 
@@ -214,24 +217,27 @@ def anchors(evidence: Sequence[dict]) -> list[str]:
     return list(dict.fromkeys(found for locator in evidence if (found := anchor(locator)) is not None))
 
 
-async def made_of(admin: Admin, seed: str, create: dict, suggestion: dict, said: Sequence[str]) -> Response:
-    """#10 decision 9: the Item and its evidence, then the dismiss once the create is applied."""
-    item = f"item:{create['id']}"
+async def made_of(admin: Admin, seed: str, item_id: str, suggestion: dict, said: Sequence[str], *,
+                  create: dict | None = None, first: dict | None = None) -> Response:
+    """#10 decision 9: the Item and its evidence, then the dismiss once the create is applied. Sent again after a send
+    that stopped past the create, the create's first result stands for it and the rest is sent."""
+    item = f"item:{item_id}"
     relations = [
         {"mutation_id": derived(seed, "evidence", index), "op": "create", "entity": "relation", "id": f"{item}|evidence|{to}",
          "data": {"from": item, "type": "evidence", "to": to}}
         for index, to in enumerate(anchors(suggestion["evidence"]))
     ]
-    results = await apply_as_hub(admin, [create, *relations])
+    sending = [create, *relations] if create is not None else relations
+    results = ([] if create is not None else [first]) + (await apply_as_hub(admin, sending) if sending else [])
     if outcome_of(results[0])["result"] == "applied":
         results += await apply_as_hub(admin, [{"mutation_id": derived(seed, "dismiss", 0), "op": "suggestion.dismiss",
                                                "suggestion_id": suggestion["id"]}])
     if not all(outcome_of(result)["result"] == "applied" for result in results):
-        link = f'<p><a href="/items/{escape(create["id"])}">Open the Item</a></p>' if outcome_of(results[0])["result"] == "applied" else ""
+        link = f'<p><a href="/items/{escape(item_id)}">Open the Item</a></p>' if outcome_of(results[0])["result"] == "applied" else ""
         return page("Not done", "<ul>" + "".join(f"<li>{escape(answer(result))}</li>" for result in results) + f"</ul>{link}", status=409)
-    if said:
+    if said and create is not None:
         return made_page([create], said)
-    return RedirectResponse(f"/items/{create['id']}", status_code=303)
+    return RedirectResponse(f"/items/{item_id}", status_code=303)
 
 
 def _from_field(key: str, now: object) -> str:
@@ -252,7 +258,7 @@ def edit_form(snap: Snapshot, item: dict, all_day: bool) -> str:
                  if item_form.clearable(kind, item, key) else "")
         rows.append(f"<p><label>{_label(form, key)} {form.control(key)}</label>{clear}</p>")
     move = ""
-    if isinstance(item.get("due_at"), str) and item_form.value_of(item, "fields.reminders"):
+    if item.get("due_at") is not None and item_form.value_of(item, "fields.reminders"):
         move = '<p><label><input type="checkbox" name="move_reminders" checked> Move the reminders with the due time</label></p>'
     other = "timed" if all_day else "all day"
     note = (f'<p class="warning">Made {"all day" if all_day else "timed"}, each date it has is typed again or cleared.</p>'
@@ -320,8 +326,8 @@ def _as_drawn(kind: str, item: dict, froms: dict[str, dict], all_day: bool) -> I
     return item_form.edit(kind, shown, all_day)
 
 
-def changes(form, kind: str, item: dict) -> tuple[dict[str, dict], ItemForm]:
-    """The set of the patch an edit form asks for, and the form as its page drew it."""
+def changes(form, kind: str, item: dict) -> tuple[dict[str, dict], ItemForm, list[str]]:
+    """The set of the patch an edit form asks for, the form as its page drew it, and what the page that follows says."""
     all_day = form.get("all_day") == "true"
     keys = item_form.edited_keys(kind)
     froms = _froms(form, [*keys, "all_day"])
@@ -338,12 +344,16 @@ def changes(form, kind: str, item: dict) -> tuple[dict[str, dict], ItemForm]:
         if again:
             raise Refused(f"Made {'all day' if all_day else 'timed'}, {', '.join(again)} is typed again as a "
                           f"{'date' if all_day else 'time'}, or cleared.")
-    reminders = "fields.reminders"
-    if form.get("move_reminders") and "due_at" in changed and reminders in froms and reminders not in changed:
-        moved = item_form.moved_with(froms[reminders]["from"], froms["due_at"]["from"], changed["due_at"]["to"])
+    reminders, said = "fields.reminders", []
+    held = froms.get(reminders, {}).get("from")
+    if form.get("move_reminders") and "due_at" in changed and changed["due_at"]["to"] is not None and held and reminders not in changed:
+        moved = item_form.moved_with(held, froms["due_at"]["from"], changed["due_at"]["to"])
         if moved is not None:
             changed[reminders] = {**froms[reminders], "to": moved}
-    return changed, drawn
+        else:
+            said.append("The reminders were not moved: the due time went from a date to a time or back, so there is no "
+                        "length to move them by, or one would leave the years an instant holds.")
+    return changed, drawn, said
 
 
 def _could_be(item: dict, changed: dict[str, dict], mutation_id: str) -> list[str]:
@@ -371,7 +381,7 @@ async def edit_sent(request: Request, item_id: str) -> Response:
     if "deleted_at" in item:
         return in_the_trash(item_id)
     try:
-        changed, drawn = changes(form, item["kind"], item)
+        changed, drawn, notes = changes(form, item["kind"], item)
     except Unreadable:
         return refused("Send the form as the Item's edit page drew it.")
     except Refused as why:
@@ -381,7 +391,7 @@ async def edit_sent(request: Request, item_id: str) -> Response:
     lines = _could_be(item, changed, mutation_id)
     if lines:
         return refused_lines(lines)
-    said = [skipped_line(typed, taken) for typed, taken in drawn.skipped(form)]
+    said = [*notes, *(skipped_line(typed, taken) for typed, taken in drawn.skipped(form))]
     [result] = await apply_as_hub(admin, [{"mutation_id": mutation_id, "op": "patch", "entity": "item", "id": item_id, "set": changed}])
     link = f'<p><a href="/items/{escape(item_id)}">Open the Item</a></p>'
     match result["result"]:

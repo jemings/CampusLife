@@ -4,7 +4,8 @@ Each key is drawn as the contract types it (Shape), not by its name: an instant,
 an instant, is a datetime-local field in DISPLAY_ZONE (D11); a local_date is its JSON, or a date alone in DISPLAY_ZONE;
 reminders are one such field per moment and one empty; a `<kind>_id` picks an Item of that kind; an enum or a boolean
 is a choice; other text is taken as typed; anything else is strict JSON. A field left empty or as it was drawn gives
-nothing. No codec makes null: a column is cleared only by the clear box of the edit form (D28).
+nothing, and on a new Item's form an emptied field is not written at all. No codec makes null: a column is cleared only
+by the clear box of the edit form (D28).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import unicodedata
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from functools import cache
 from html import escape
@@ -346,6 +347,10 @@ class ItemForm:
         """Each key whose field the user changed, with its new value; never null."""
         return {key: value for key in self.held if (value := self._typed(key, form)) is not None}
 
+    def emptied(self, form: FormData) -> set[str]:
+        """The keys whose field the form sends empty or not at all."""
+        return {key for key in self.held if not any(normalized(str(text)) for text in form.getlist(f"edit.{key}"))}
+
     def skipped(self, form: FormData) -> list[tuple[str, str]]:
         """Each local time typed that DISPLAY_ZONE skipped, with the time it was taken as: a time in the hour its clocks
         were put forward is read on the offset before, so it lands that much later (#10 facts)."""
@@ -505,12 +510,34 @@ def clearable(kind: str, item: Mapping[str, object], key: str) -> bool:
     return not required and value_of(item, key) is not None
 
 
+def _local_day(value: object) -> date | None:
+    if not isinstance(value, dict) or not isinstance(value.get("date"), str):
+        return None
+    try:
+        return date.fromisoformat(value["date"])
+    except ValueError:
+        return None
+
+
+def _instant(moment: datetime) -> str:
+    return f"{moment.astimezone(UTC).replace(tzinfo=None).isoformat(timespec='milliseconds')}Z"
+
+
 def late_reminders(item: Mapping[str, object]) -> list[str]:
-    """The reminders of an Item after its due time; text order is time order for instants as the contract writes them."""
+    """The reminders of an Item after its due time: after the instant, or for an all-day due date (a local_date, that day
+    included) from 00:00 of the next day in DISPLAY_ZONE (orchestrator decision 2026-12-05). Text order is time order for
+    instants as the contract writes them."""
     due, reminders = item.get("due_at"), value_of(item, "fields.reminders")
-    if not isinstance(due, str) or not isinstance(reminders, list):
+    if not isinstance(reminders, list):
         return []
-    return [moment for moment in reminders if isinstance(moment, str) and moment > due]
+    if isinstance(due, str):
+        return [moment for moment in reminders if isinstance(moment, str) and moment > due]
+    day = _local_day(due)
+    try:
+        bound = _instant(datetime.combine(day + timedelta(days=1), time(), DISPLAY_ZONE)) if day is not None else None
+    except OverflowError:
+        bound = None
+    return [moment for moment in reminders if isinstance(moment, str) and moment >= bound] if bound is not None else []
 
 
 def late_line(item: Mapping[str, object]) -> str:
@@ -526,14 +553,28 @@ def _moment(instant: str) -> datetime:
     return datetime.strptime(instant, "%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _days_later(moment: str, days: int) -> str:
+    """moment as many days later on DISPLAY_ZONE's wall clock; a wall time it skipped is read as typed_instant reads it."""
+    wall = local(moment)
+    if wall is None:
+        raise ValueError(moment)
+    return _instant((wall.replace(tzinfo=None) + timedelta(days=days)).replace(tzinfo=DISPLAY_ZONE))
+
+
 def moved_with(reminders: object, due_from: object, due_to: object) -> list[str] | None:
-    """reminders moved by as much as the due time moves (#10 decision 1), or None when there is nothing to move or one
-    would leave the instant's years."""
-    if not isinstance(reminders, list) or not reminders or not isinstance(due_from, str) or not isinstance(due_to, str):
+    """reminders moved by as much as the due time moves (#10 decision 1): an instant by its length, an all-day date by
+    its days on DISPLAY_ZONE's wall clock (orchestrator decision 2026-12-05). None when a move from one to the other has
+    no length, or a reminder would leave the years an instant holds."""
+    if not isinstance(reminders, list) or not reminders:
         return None
     try:
-        by = _moment(due_to) - _moment(due_from)
-        return [f"{(_moment(moment) + by).isoformat(timespec='milliseconds')}Z" for moment in reminders]
+        if isinstance(due_from, str) and isinstance(due_to, str):
+            by = _moment(due_to) - _moment(due_from)
+            return [f"{(_moment(moment) + by).isoformat(timespec='milliseconds')}Z" for moment in reminders]
+        first, last = _local_day(due_from), _local_day(due_to)
+        if first is None or last is None:
+            return None
+        return [_days_later(moment, (last - first).days) for moment in reminders]
     except (ValueError, OverflowError, TypeError):
         return None
 

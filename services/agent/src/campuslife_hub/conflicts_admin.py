@@ -113,12 +113,12 @@ async def conflicts_page(request: Request) -> Response:
     return page("Conflicts", intro + "<table><tr><th>Sent to</th><th>Keys</th><th></th></tr>" + "".join(rows) + "</table>" + note)
 
 
-def _value_cell(key: str, value: object) -> str:
+def _value_cell(key: str, value: object, kind: str | None) -> str:
     if value is None:
         return "<td><small>(none)</small></td>"
     if isinstance(value, str) and (key == "body" or "\n" in value):
         return f"<td><pre>{escape(value)}</pre></td>"
-    return f"<td>{escape(displayed(key, value))}</td>"
+    return f"<td>{escape(displayed(key, value, kind))}</td>"
 
 
 def _from_fields(target: EntityRef, key: str, now: object) -> str:
@@ -132,8 +132,10 @@ def _unit_rows(target: EntityRef, row: dict | None, record: dict, unit: tuple[st
     changes = record["set"]
     first = unit[0]
     hub = {key: None if row is None else value_of(row, key) for key in unit}
+    kind = row.get("kind") if row is not None and target.entity is Entity.ITEM else None
     cells = "".join(
-        f"<tr><th><code>{escape(key)}</code></th>{_value_cell(key, hub[key])}{_value_cell(key, changes[key]['to'])}</tr>" for key in unit
+        f"<tr><th><code>{escape(key)}</code></th>{_value_cell(key, hub[key], kind)}{_value_cell(key, changes[key]['to'], kind)}</tr>"
+        for key in unit
     )
     carried = "".join(_from_fields(target, key, hub[key]) + hidden(f"to.{key}", json.dumps(changes[key]["to"], ensure_ascii=False)) for key in unit)
     choice = f"choice.{first}"

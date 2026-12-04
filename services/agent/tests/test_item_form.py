@@ -598,7 +598,8 @@ async def test_a_reminders_conflict_from_the_edit_form_is_shown_in_seoul(tmp_pat
         record = re.search(r'href="/conflicts/([^"]+)"', (await client.get("/conflicts")).text).group(1)
         shown = await client.get(f"/conflicts/{record}")
 
-    assert in_seoul(R2) in shown.text and R2 not in shown.text
+    seen = re.sub(r"<input[^>]*>", "", shown.text)
+    assert in_seoul(R2) in seen and R2 not in seen, "the hidden from and to carry the stored instants; what is shown is in Seoul"
 
 
 ALL_DAY_DUE = {"date": "2027-03-16", "tz": "Asia/Seoul"}
