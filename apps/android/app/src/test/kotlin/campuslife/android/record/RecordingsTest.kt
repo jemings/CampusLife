@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.campus.Campus
+import campuslife.android.capture.Photos
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
@@ -14,6 +15,7 @@ import campuslife.android.data.UserData
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
+import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
@@ -74,6 +76,7 @@ class RecordingsTest {
     private lateinit var sync: SyncStore
     private lateinit var recorder: FakeRecorder
     private lateinit var recordings: Recordings
+    private lateinit var photos: Photos
 
     @Before
     fun open() {
@@ -87,6 +90,7 @@ class RecordingsTest {
         sync = SyncStore(db, files, wall)
         recorder = FakeRecorder()
         recordings = Recordings(root, campus, captures, { recorder }, clock)
+        photos = Photos(captures, recordings, campus, clock)
     }
 
     @After
@@ -316,6 +320,85 @@ class RecordingsTest {
         assertEquals(
             listOf(ABC_SHA to 0L),
             captureCommits().single().capture.attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.blobSha256 to it.seq },
+        )
+    }
+
+    @Test
+    fun `a photo taken while recording is a photo of the recording's capture, at its shutter, of the course's policy, with no seq`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.BLOCKED)))
+        recorder.write("abc")
+        clock.advance(1_000)
+        val shot = photos.shutter()
+        clock.advance(500)
+
+        assertEquals(id, photos.keep(shot) { "칠판".byteInputStream() })
+        recordings.stop()
+
+        val attachments = captureCommits().single().capture.attachments
+        assertEquals(listOf(AttachmentRole.PHOTO, AttachmentRole.AUDIO_SEGMENT), attachments.map { it.role })
+        val photo = attachments.first()
+        assertEquals(null, photo.seq)
+        assertEquals(START_MONO + ms(1_000), photo.capturedMonoNs)
+        assertEquals(Instant.ofEpochMilli(START_WALL + 1_000), photo.capturedAt)
+        assertEquals(CapturedAtPrecision.EXACT, photo.capturedAtPrecision)
+        assertEquals(CloudPolicy.BLOCKED, photo.cloudPolicy)
+        assertEquals("image/jpeg", photo.declaredMime)
+        assertEquals(listOf(ABC_SHA to 0L), attachments.drop(1).map { it.blobSha256 to it.seq })
+    }
+
+    @Test
+    fun `a photo taken with no recording going on is a camera capture of its own, sealed at once, local only`() {
+        clock.advance(1_000)
+        val id = photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(Origin(OriginType.CAMERA), capture.origin)
+        assertEquals(emptyList<CaptureLink>(), capture.links)
+        val photo = capture.attachments.single()
+        assertEquals(AttachmentRole.PHOTO, photo.role)
+        assertEquals(CloudPolicy.LOCAL_ONLY, photo.cloudPolicy)
+        assertEquals(START_MONO + ms(1_000), photo.capturedMonoNs)
+        assertEquals(null, photo.seq)
+    }
+
+    @Test
+    fun `a photo whose recording ended as it was taken is a capture of its own, linked to the recording's session`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val recording = recordings.start(course)
+        recorder.write("abc")
+        val shot = photos.shutter()
+        recordings.stop()
+
+        val id = photos.keep(shot) { "칠판".byteInputStream() }
+
+        val commits = captureCommits().associateBy { it.capture.id }
+        val links = commits.getValue(recording).capture.links
+        assertEquals(listOf(AttachmentRole.AUDIO_SEGMENT), commits.getValue(recording).capture.attachments.map { it.role })
+        val capture = commits.getValue(id).capture
+        assertEquals(Origin(OriginType.CAMERA), capture.origin)
+        assertEquals(links, capture.links)
+        assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.role to it.cloudPolicy })
+    }
+
+    @Test
+    fun `a seal cut short goes on from the last segment's seq, whatever photos the capture holds`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+        recorder.write("abc")
+        recorder.rotate()
+        photos.keep(photos.shutter()) { "판서".byteInputStream() }
+        recorder.write("de")
+        // A seal that added the first segment, then its process died.
+        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))
+
+        Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
+
+        val attachments = captureCommits().single().capture.attachments
+        assertEquals(listOf(null, null), attachments.filter { it.role == AttachmentRole.PHOTO }.map { it.seq })
+        assertEquals(
+            listOf(ABC_SHA to 0L, DE_SHA to 1L),
+            attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.blobSha256 to it.seq },
         )
     }
 

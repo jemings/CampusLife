@@ -1,0 +1,304 @@
+package campuslife.android.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.data.CaptureOutbox.NewFile
+import campuslife.wire.AttachmentRole
+import campuslife.wire.ChangesPage
+import campuslife.wire.CloudPolicy
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import campuslife.wire.RejectReason
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** Decision 8 (D14): which local originals go, by themselves and by the user's "free up space", and which never do. */
+@RunWith(AndroidJUnit4::class)
+class LocalCleanupTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val clock = SyncStoreTest.MovingClock(BACKUP)
+    private val photo = NewFile(role = AttachmentRole.PHOTO, cloudPolicy = CloudPolicy.LOCAL_ONLY, declaredMime = "image/jpeg")
+    private var retentionDays = 7
+    private lateinit var db: CampusLifeDatabase
+    private lateinit var files: BlobFiles
+    private lateinit var captures: CaptureOutbox
+    private lateinit var sync: SyncStore
+    private lateinit var cleanup: LocalCleanup
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        files = BlobFiles(folder.newFolder("blobs"))
+        captures = CaptureOutbox(db, files, clock)
+        sync = SyncStore(db, files, clock)
+        sync.knowHub(HUB_ID, EPOCH)
+        cleanup = LocalCleanup(db, files, clock) { retentionDays }
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun `an original goes once committed, in a Hub backup, and kept the retention days after that backup`() {
+        val id = committed(ABC)
+        val commit = commitOf(id)
+        backedUp(id, BACKUP)
+
+        clock.now = BACKUP.plus(Duration.ofDays(7)).minusMillis(1)
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        assertEquals(1, cleanup.auto())
+
+        assertFalse(files.has(ABC_SHA))
+        assertNull(db.blobs().get(ABC_SHA))
+        assertNull(db.captures().get(id))
+        assertNull(db.outbox().byMutationId(commit))
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+    }
+
+    @Test
+    fun `an original the Hub has not acknowledged stays, whatever its age and backup`() {
+        val pending = sealed(ABC)
+        storeBlob(ABC_SHA)
+        val held = sealed(NIST_448)
+        val refused = sealed(EMPTY)
+        storeBlob(EMPTY_SHA)
+        answer(commitOf(refused), MutationOutcome.REJECTED)
+        val open = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(open, OTHER.byteInputStream(), photo)
+        for (id in listOf(pending, held, refused, open)) backedUp(id, BACKUP)
+
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+
+        assertEquals(0, cleanup.auto())
+        for (sha in listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA, OTHER_SHA)) assertTrue(sha, files.has(sha))
+    }
+
+    @Test
+    fun `an original in no Hub backup stays by itself, as when no backup ever ran`() {
+        val id = committed(ABC)
+        db.cache().put(CachedRow("attachment", attachmentsOf(id).single(), 1, "{}"))
+
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+        assertNotNull(db.captures().get(id))
+    }
+
+    @Test
+    fun `a copy goes only once every attachment of it qualifies`() {
+        val first = committed(ABC)
+        val second = committed(ABC)
+        backedUp(first, BACKUP)
+        clock.now = BACKUP.plus(Duration.ofDays(30))
+
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+        assertNotNull(db.captures().get(first))
+
+        backedUp(second, BACKUP.plus(Duration.ofDays(29)))
+        clock.now = BACKUP.plus(Duration.ofDays(36))
+
+        assertEquals(1, cleanup.auto())
+        assertFalse(files.has(ABC_SHA))
+        assertNull(db.captures().get(first))
+        assertNull(db.captures().get(second))
+    }
+
+    @Test
+    fun `the retention is the user's to set`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        retentionDays = 30
+
+        clock.now = BACKUP.plus(Duration.ofDays(29))
+        assertEquals(0, cleanup.auto())
+        clock.now = BACKUP.plus(Duration.ofDays(30))
+        assertEquals(1, cleanup.auto())
+
+        val next = committed(NIST_448)
+        backedUp(next, clock.now)
+        retentionDays = 0
+        assertEquals(1, cleanup.auto())
+        assertFalse(files.has(NIST_448_SHA))
+    }
+
+    @Test
+    fun `a capture keeps its rows while a copy of it stays, and the copies that went are no longer uploaded`() {
+        val both = sealed(ABC, NIST_448)
+        storeBlob(ABC_SHA)
+        storeBlob(NIST_448_SHA)
+        settle(commitOf(both))
+        backedUp(both, BACKUP)
+        val waiting = sealed(NIST_448)
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+
+        assertEquals(1, cleanup.auto())
+
+        assertFalse(files.has(ABC_SHA))
+        assertNull(db.blobs().get(ABC_SHA))
+        assertTrue(files.has(NIST_448_SHA))
+        assertNotNull(db.captures().get(both))
+        assertNotNull(db.outbox().byMutationId(commitOf(both)))
+        assertNotNull(db.captures().get(waiting))
+    }
+
+    @Test
+    fun `a commit the previous Hub answered is never dropped by itself`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        sync.changeHub()
+        sync.knowHub(OTHER_HUB_ID, EPOCH)
+
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `free up space names what it would drop and its warnings, then drops every committed copy and nothing else`() {
+        val previous = committed(ABC)
+        backedUp(previous, BACKUP)
+        sync.changeHub()
+        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        val fresh = committed(NIST_448)
+        backedUp(fresh, BACKUP)
+        val notBackedUp = committed(EMPTY)
+        val pending = sealed(OTHER)
+        storeBlob(OTHER_SHA)
+        val refused = sealed(REFUSED)
+        storeBlob(REFUSED_SHA)
+        answer(commitOf(refused), MutationOutcome.REJECTED)
+        val open = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(open, OPEN.byteInputStream(), photo)
+
+        assertEquals(
+            LocalCleanup.Plan(files = 3, bytes = (ABC.length + NIST_448.length).toLong(), notBackedUp = 1, previousHubOnly = 1),
+            cleanup.plan(),
+        )
+        assertTrue("nothing goes as the user is asked", listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA).all(files::has))
+
+        assertEquals(3, cleanup.free())
+
+        for (sha in listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA)) assertFalse(sha, files.has(sha))
+        for (id in listOf(previous, fresh, notBackedUp)) {
+            assertNull(id, db.captures().get(id))
+            assertNull(id, db.outbox().inStates(TransferState.entries.map { it.column }).firstOrNull { it.entityId == id })
+        }
+        for (sha in listOf(OTHER_SHA, REFUSED_SHA, OPEN_SHA)) assertTrue(sha, files.has(sha))
+        for (id in listOf(pending, refused, open)) assertNotNull(id, db.captures().get(id))
+        assertEquals(LocalCleanup.Plan(0, 0, 0, 0), cleanup.plan())
+    }
+
+    @Test
+    fun `a committed capture of a url alone keeps its commit, as it holds no original`() {
+        val id = captures.open(Origin(OriginType.SHARE), url = "https://example.invalid/notice")
+        captures.seal(id)
+        val commit = commitOf(id)
+        settle(commit)
+
+        assertEquals(0, cleanup.free())
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+        assertEquals(0, cleanup.auto())
+
+        assertNotNull(db.outbox().byMutationId(commit))
+        assertNotNull(db.captures().get(id))
+    }
+
+    /** A sealed capture of one photo per content, its commit applied and pulled. */
+    private fun committed(content: String): String {
+        val id = sealed(content)
+        storeBlob(sha(content))
+        settle(commitOf(id))
+        return id
+    }
+
+    private fun sealed(vararg contents: String): String {
+        val id = captures.open(Origin(OriginType.CAMERA))
+        for (content in contents) captures.addFile(id, content.byteInputStream(), photo)
+        captures.seal(id)
+        return id
+    }
+
+    private fun settle(commit: String) {
+        answer(commit, MutationOutcome.APPLIED)
+        sync.beginPull()
+        sync.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false))
+    }
+
+    /** The Hub's feed row of each attachment of [captureId], put in a backup at [at]. */
+    private fun backedUp(captureId: String, at: Instant) {
+        for (attachment in attachmentsOf(captureId)) {
+            db.cache().put(CachedRow("attachment", attachment, 1, """{"id":"$attachment","backed_up_at":"$at"}"""))
+        }
+    }
+
+    private fun attachmentsOf(captureId: String): List<String> = db.captures().attachments(captureId).map { it.id }
+
+    private fun commitOf(captureId: String): String =
+        db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == captureId }.mutationId
+
+    private fun storeBlob(sha256: String) {
+        sync.onUpload(sha256, BlobEvent.SESSION_OPENED)
+        sync.onUpload(sha256, BlobEvent.HUB_HAS_BLOB)
+    }
+
+    private fun answer(mutationId: String, outcome: MutationOutcome) {
+        assertTrue(mutationId in sync.nextBatch().map { it.mutationId })
+        val reason = if (outcome == MutationOutcome.REJECTED) RejectReason.SCHEMA else null
+        sync.onResults(listOf(MutationResult(mutationId, outcome, reason = reason)))
+    }
+
+    private fun views(): List<CaptureOutbox.CaptureView> = runBlocking { captures.observe().first() }
+
+    private fun sha(content: String): String = when (content) {
+        ABC -> ABC_SHA
+        NIST_448 -> NIST_448_SHA
+        EMPTY -> EMPTY_SHA
+        else -> error("no sha for $content")
+    }
+
+    private companion object {
+        const val HUB_ID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
+        const val OTHER_HUB_ID = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
+        const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
+        val BACKUP: Instant = Instant.parse("2026-03-02T01:00:00.123Z")
+        const val ABC = "abc"
+        const val ABC_SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        const val NIST_448 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+        const val NIST_448_SHA = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        const val EMPTY = ""
+        const val EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        const val OTHER = "abcd"
+        const val OTHER_SHA = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+        const val REFUSED = "a"
+        const val REFUSED_SHA = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+        const val OPEN = "b"
+        const val OPEN_SHA = "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+    }
+}

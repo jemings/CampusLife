@@ -1,0 +1,90 @@
+package campuslife.android.ui
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.data.LocalCleanup
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** The settings screen's model: decision 8's settings and "free up space", and decision 12's screen-lock warning. */
+@RunWith(AndroidJUnit4::class)
+class SettingsModelTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val rigs = mutableListOf<SettingsRig>()
+
+    @After
+    fun close() = rigs.forEach(SettingsRig::close)
+
+    @Test
+    fun `the screen shows the settings, the copies waiting for a backup, and a phone with no screen lock`() {
+        val rig = rig(secure = false)
+        rig.settings.retentionDays = 30
+        rig.committed("abc")
+
+        rig.model.load()
+
+        assertEquals(
+            SettingsModel.State(retentionDays = 30, largeBlobsOnMetered = false, deviceSecure = false, waitingForBackup = 1),
+            rig.model.state.value,
+        )
+    }
+
+    @Test
+    fun `what the user sets is kept and shown`() {
+        val rig = rig()
+        rig.model.load()
+
+        rig.model.setRetentionDays(14)
+        rig.model.setLargeBlobsOnMetered(true)
+
+        assertEquals(14, rig.settings.retentionDays)
+        assertEquals(true, rig.settings.largeBlobsOnMetered)
+        assertEquals(14, rig.model.state.value.retentionDays)
+        assertEquals(true, rig.model.state.value.largeBlobsOnMetered)
+        assertTrue(rig.model.state.value.deviceSecure)
+    }
+
+    @Test
+    fun `free up space shows what would go and its warnings first, and drops nothing until the user confirms`() {
+        val rig = rig()
+        val sha = rig.committed("abc")
+        rig.model.load()
+
+        rig.model.askToFree()
+
+        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = 1, previousHubOnly = 0), rig.model.state.value.freeing)
+        assertTrue(rig.files.has(sha))
+
+        rig.model.confirmFree()
+
+        assertFalse(rig.files.has(sha))
+        assertNull(rig.model.state.value.freeing)
+        assertEquals(1, rig.model.state.value.freed)
+        assertEquals(0, rig.model.state.value.waitingForBackup)
+    }
+
+    @Test
+    fun `free up space the user cancels drops nothing`() {
+        val rig = rig()
+        val sha = rig.committed("abc")
+        rig.model.load()
+
+        rig.model.askToFree()
+        rig.model.cancelFree()
+        rig.model.confirmFree()
+
+        assertTrue(rig.files.has(sha))
+        assertNull(rig.model.state.value.freeing)
+        assertNull(rig.model.state.value.freed)
+    }
+
+    private fun rig(secure: Boolean = true) = SettingsRig(folder.newFolder(), secure).also { rigs += it }
+}

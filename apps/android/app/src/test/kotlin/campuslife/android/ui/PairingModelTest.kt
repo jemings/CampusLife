@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.link.BrokenSealer
 import campuslife.android.link.LinkRig
 import campuslife.android.link.LinkRig.Companion.FIRST
 import campuslife.android.link.LinkRig.Companion.FIRST_RECORD
@@ -148,6 +149,21 @@ class PairingModelTest {
         model.scanned(offer(FIRST, FakeHub.HUB_ID))
         model.typed("first.example.invalid", FakeHub.SECRET)
 
+        assertEquals(State(notice = Notice.SECRET_SENT), model.state.value)
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
+    fun `a pairing whose link cannot be kept says which Device the Hub keeps for nothing, and the code is spent`() {
+        rig.close()
+        rig = LinkRig(folder.root, sealer = BrokenSealer())
+        val model = started()
+
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+
+        assertEquals(State(notice = Notice.PAIRED_NOT_KEPT, orphanDevice = FakeHub.DEVICE_ID.take(8)), model.state.value)
+        model.scanned(offer(FIRST, FakeHub.HUB_ID))
+        model.typed("first.example.invalid", FakeHub.SECRET)
         assertEquals(State(notice = Notice.SECRET_SENT), model.state.value)
         assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
     }

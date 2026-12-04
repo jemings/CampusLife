@@ -15,6 +15,7 @@ import campuslife.android.sync.RecordedSchedule
 import campuslife.android.sync.SyncEngine
 import campuslife.android.sync.WorkManagerSchedule
 import java.io.File
+import java.security.ProviderException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -26,7 +27,7 @@ import okhttp3.OkHttpClient
  * A [DeviceLink] over an in-memory store and a vault in [dir], with a fake Hub at [FIRST] and another at [SECOND]. Unless
  * [workManagerUp], the link's schedule is the app's boundary over a WorkManager that cannot be set up yet.
  */
-class LinkRig(dir: File, workManagerUp: Boolean = true) : AutoCloseable {
+class LinkRig(dir: File, workManagerUp: Boolean = true, sealer: Sealer? = null) : AutoCloseable {
     val clock: Clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00.123Z"), ZoneOffset.UTC)
     val first = FakeHub()
     val second = FakeHub(hubId = SECOND_HUB_ID, epoch = SECOND_EPOCH).apply { token = SECOND_TOKEN }
@@ -39,7 +40,7 @@ class LinkRig(dir: File, workManagerUp: Boolean = true) : AutoCloseable {
     val items = UserData(db)
     val store = SyncStore(db, files, clock)
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-    val vault = PairingVault(File(dir, "link"), GcmSealer { key })
+    val vault = PairingVault(File(dir, "link"), sealer ?: GcmSealer { key })
 
     /** The titles of the Items shown each time a pass ended, as the hook after a pass saw them. */
     val afterPasses = mutableListOf<List<String>>()
@@ -68,5 +69,18 @@ class LinkRig(dir: File, workManagerUp: Boolean = true) : AutoCloseable {
         val SECOND = "https://second.example.invalid/".toHttpUrl()
         val FIRST_RECORD = PairingVault.Record(FIRST, FakeHub.HUB_ID, FakeHub.DEVICE_ID, FakeHub.TOKEN)
         val SECOND_RECORD = PairingVault.Record(SECOND, SECOND_HUB_ID, FakeHub.DEVICE_ID, SECOND_TOKEN)
+    }
+}
+
+/** A Keystore that fails every time, new key or not, as the Keystore does when its hardware fails. */
+class BrokenSealer : Sealer {
+    var renewals = 0
+
+    override fun seal(plain: ByteArray): ByteArray = throw ProviderException("Keystore operation failed")
+
+    override fun open(sealed: ByteArray): ByteArray = throw ProviderException("Keystore operation failed")
+
+    override fun renew() {
+        renewals++
     }
 }

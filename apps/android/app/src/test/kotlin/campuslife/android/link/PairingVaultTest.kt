@@ -3,6 +3,7 @@ package campuslife.android.link
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.KeyStoreException
 import java.security.ProviderException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -137,6 +138,45 @@ class PairingVaultTest {
         first[first.size - 1] = (first[first.size - 1].toInt() xor 1).toByte()
         assertThrows(GeneralSecurityException::class.java) { sealer.open(first) }
         assertThrows(GeneralSecurityException::class.java) { GcmSealer { newKey() }.open(second) }
+    }
+
+    @Test
+    fun `a key that no longer seals is replaced once, and the record is sealed under the new one`() {
+        var broken = true
+        var forgotten = 0
+        val sealer = GcmSealer(
+            forget = {
+                broken = false
+                forgotten++
+            },
+        ) { if (broken) throw ProviderException("Keystore operation failed") else key }
+
+        PairingVault(file, sealer).write(RECORD)
+
+        assertEquals(1, forgotten)
+        assertEquals(RECORD, PairingVault(file, GcmSealer { key }).read())
+    }
+
+    @Test
+    fun `a key that fails under its new key too leaves the record there was`() {
+        vault.write(RECORD)
+        var forgotten = 0
+        val failing = PairingVault(file, GcmSealer({ forgotten++ }) { throw KeyStoreException("Keystore operation failed") })
+
+        assertThrows(KeyStoreException::class.java) { failing.write(RECORD.copy(token = "fake-token-2")) }
+
+        assertEquals(1, forgotten)
+        assertEquals(RECORD, vault.read())
+    }
+
+    @Test
+    fun `a record that cannot be written for another reason keeps the key`() {
+        var forgotten = 0
+        val vault = PairingVault(File(folder.root, "missing/link"), GcmSealer({ forgotten++ }) { key })
+
+        assertThrows(IOException::class.java) { vault.write(RECORD) }
+
+        assertEquals(0, forgotten)
     }
 
     private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()

@@ -89,6 +89,21 @@ class DeviceLinkTest {
     }
 
     @Test
+    fun `a pairing whose link cannot be kept, not even under a new key, names the Device the Hub paired and starts nothing`() {
+        rig.close()
+        val sealer = BrokenSealer()
+        rig = LinkRig(folder.root, sealer = sealer)
+
+        val failure = assertThrows(DeviceLink.NotKept::class.java) { link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone") }
+
+        assertEquals(FakeHub.DEVICE_ID, failure.deviceId)
+        assertEquals(1, sealer.renewals)
+        assertNull(link.linked())
+        assertEquals(RecordedSchedule(), schedule)
+        assertEquals(1, first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
     fun `a refused pairing is sent once and keeps the link there was`() {
         link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone")
         first.once({ it.path == "/v1/pair" }) { request -> first.refusal(request, 401, "unauthorized") }
