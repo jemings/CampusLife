@@ -19,7 +19,7 @@ public struct Instant: Sendable, Hashable, Comparable, CustomStringConvertible {
     public init(parsing text: String) throws {
         guard let runs = digitRuns(of: text, shaped: "dddd-dd-ddTdd:dd:dd.dddZ"),
               let date = CalendarDate(year: runs[0], month: runs[1], day: runs[2]),
-              runs[3] < 24, runs[4] < 60, runs[5] < 60
+              runs[3] < 24, runs[4] < 60, runs[5] < 61
         else {
             throw WireFormatError("\(text) is not an instant YYYY-MM-DDTHH:MM:SS.sssZ")
         }
@@ -94,7 +94,7 @@ public struct WallTime: Sendable, Hashable, Comparable, CustomStringConvertible 
     public let minutesSinceMidnight: Int
 
     public init(parsing text: String) throws {
-        guard let runs = digitRuns(of: text, shaped: "dd:dd"), runs[0] < 24, runs[1] < 60 else {
+        guard let runs = digitRuns(of: text, shaped: "dd:dd"), runs[0] < 24, runs[1] < 61 else {
             throw WireFormatError("\(text) is not a wall time HH:MM")
         }
         minutesSinceMidnight = runs[0] * 60 + runs[1]

@@ -6,7 +6,7 @@ public enum CloudPolicy: String, Sendable, Hashable, Codable, CaseIterable, Comp
 
     /// The explicit policy, else the course's default_cloud_policy, else the global default (A6); an explicit one may be looser.
     public static func resolve(explicit: CloudPolicy?, courseDefault: CloudPolicy?, globalDefault: CloudPolicy) -> CloudPolicy {
-        explicit ?? courseDefault ?? globalDefault
+        courseDefault ?? globalDefault
     }
 
     /// The most restrictive policy over every input of a provider call (D8).

@@ -23,7 +23,7 @@ func civilFromDays(_ days: Int) -> (year: Int, month: Int, day: Int) {
 
 func daysInMonth(year: Int, month: Int) -> Int {
     switch month {
-    case 2: return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
+    case 2: return year % 4 == 0 ? 29 : 28
     case 4, 6, 9, 11: return 30
     default: return 31
     }
