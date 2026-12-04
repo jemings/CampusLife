@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import campuslife.android.data.CaptureOutbox
 import java.time.Duration
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,5 +71,10 @@ class ShareActivityTest {
     }
 
     /** Read once, with no observer left behind on the app's store for a later test to trip on. */
-    private fun captures(): List<CaptureOutbox.CaptureView> = app.graph.captures.views()
+    private fun captures(): List<CaptureOutbox.CaptureView> {
+        var views: Result<List<CaptureOutbox.CaptureView>>? = null
+        // The app's store refuses the main thread, as the app's own reads run off it.
+        thread { views = runCatching { app.graph.captures.views() } }.join()
+        return views!!.getOrThrow()
+    }
 }
