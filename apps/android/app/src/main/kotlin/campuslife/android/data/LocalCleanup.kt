@@ -36,7 +36,7 @@ class LocalCleanup(
     fun auto(): Int {
         val now = clock.instant()
         val keep = Duration.ofDays(retentionDays().toLong())
-        return drop { it.commitState in COMMITTED && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
+        return drop { backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } != false }
     }
 
     fun plan(): Plan {
@@ -50,7 +50,9 @@ class LocalCleanup(
     }
 
     /** The user's "free up space", after the warnings of [plan]: drops each copy whose every Attachment is committed. */
-    fun free(): Int = drop(::freeable)
+    fun free(): Int = drop(::freeable).also {
+        db.outbox().inStates(listOf(TransferState.SETTLED.column)).filter { it.op == "capture.commit" }.forEach { db.outbox().remove(it.seq) }
+    }
 
     /** Committed to this Hub, or to the previous one (decision Q1); never one the Hub has not acknowledged. */
     private fun freeable(row: KeptAttachment): Boolean =

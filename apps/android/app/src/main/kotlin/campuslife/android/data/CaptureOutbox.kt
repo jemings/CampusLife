@@ -177,7 +177,6 @@ class CaptureOutbox(
     /** The seq after the highest the Capture's files of [role] hold, or 0 when it holds none. */
     fun nextSeq(captureId: String, role: AttachmentRole): Long = db.captures().attachments(captureId)
         .map { wireJson.decodeFromString(CommitAttachment.serializer(), it.body) }
-        .filter { it.role == role }
         .maxOfOrNull { (it.seq ?: -1L) + 1 } ?: 0L
 
     /** The open Captures of [origin], oldest first. */

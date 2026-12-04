@@ -67,7 +67,12 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
             sealer.renew()
             sealer.seal(plain)
         }
-        file.rewrite { it.write(sealed) }
+        try {
+            file.rewrite { it.write(sealed) }
+        } catch (failure: IOException) {
+            sealer.renew()
+            throw failure
+        }
     }
 
     /**

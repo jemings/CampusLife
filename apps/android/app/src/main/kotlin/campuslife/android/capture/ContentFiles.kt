@@ -11,7 +11,6 @@ import android.provider.OpenableColumns
  */
 object ContentFiles {
     fun shared(resolver: ContentResolver, uris: List<Uri>, fallbackMime: String?): List<Shares.Shared> {
-        require(uris.all { it.scheme == ContentResolver.SCHEME_CONTENT }) { "only content:// files are taken" }
         return uris.map { uri ->
             Shares.Shared(
                 open = { requireNotNull(resolver.openInputStream(uri)) { "the provider gave nothing for $uri" } },

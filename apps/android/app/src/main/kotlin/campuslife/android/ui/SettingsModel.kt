@@ -71,7 +71,6 @@ class SettingsModel(
 
     /** The user confirmed what [askToFree] showed; nothing goes unless they were asked. */
     fun confirmFree() {
-        if (current.value.freeing == null) return
         current.update { it.copy(freeing = null) }
         work {
             val freed = cleanup.free()
