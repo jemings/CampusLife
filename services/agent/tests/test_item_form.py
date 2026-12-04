@@ -2,6 +2,7 @@
 sent as a browser would, and every write goes through the Mutation applier."""
 
 import json
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -251,7 +252,7 @@ async def test_a_repeat_on_a_day_seoul_skipped_says_which_occurrence_moved(tmp_p
         made_ = sorted(item["starts_at"] for item in await items(admin))
 
     assert made_ == ["1987-05-02T17:30:00.000Z", "1987-05-09T17:30:00.000Z"]
-    assert answer.status_code == 200 and "1987-05-10 03:30" in answer.text
+    assert answer.status_code == 200 and "1987-05-10 02:30 does not exist in Asia/Seoul" in answer.text
 
 
 DUE_AT = "2027-03-16T14:59:00.000Z"
@@ -515,3 +516,125 @@ async def test_the_item_page_quotes_the_block_each_locator_of_its_evidence_names
     assert "<blockquote>장학금 신청: 3월 16일까지 &lt;b&gt;학과 사무실&lt;/b&gt;</blockquote>" in page.text
     assert "Unrelated page" not in page.text
     assert "p.5" in page.text and f'href="/attachments/{attachment["id"]}/original"' in page.text
+
+
+async def test_an_edit_with_a_time_seoul_skipped_says_what_it_was_taken_as(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "due_at": DUE_AT})
+        _, answer = await edited(client, item_id, **{"edit.due_at": "1987-05-10T02:30"})
+        item = await row(admin, Entity.ITEM, item_id)
+
+    assert item["due_at"] == "1987-05-09T17:30:00.000Z"
+    assert answer.status_code == 200 and "1987-05-10 02:30 does not exist in Asia/Seoul" in answer.text
+
+
+async def test_a_repeat_over_the_whole_calendar_is_refused_without_being_expanded(tmp_path, monkeypatch):
+    """PR1 review: expanding 0001-01-01..9999-12-31 weekly takes seconds; its days are counted instead."""
+    called = []
+    monkeypatch.setattr(item_form, "expand_time_rule", lambda rule: called.append(rule) or [])
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, answer = await made(client, "event", **{"edit.title": "Forever", **repeat([1], "19:00", "21:00", "0001-01-01", "9999-12-31")})
+
+    assert answer.status_code == 400 and "200" in answer.text
+    assert called == []
+
+
+async def test_a_repeat_form_sent_twice_makes_its_items_once(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        page, first = await made(client, "event", **{"edit.title": "Study group", **repeat([1, 3], "19:00", "21:00", "2027-03-01", "2027-03-15")})
+        again = await client.post("/items", data={**drawn(page.text, "/items"), "edit.title": "Study group",
+                                                  **repeat([1, 3], "19:00", "21:00", "2027-03-01", "2027-03-15")}, headers=ORIGIN)
+        listed = await items(admin)
+
+    assert first.status_code == 200 and again.status_code == 200 and "sent before" in again.text
+    assert len(listed) == 5
+
+
+async def test_a_create_sent_before_without_its_dismiss_dismisses_on_the_resend(tmp_path):
+    """#10 decision 9: a create applied before, by a send that stopped there, is followed by the dismiss."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        page = await client.get(f"/items/new?kind=task&suggestion={suggestion['id']}")
+        form = drawn(page.text, "/items")
+        seed = form["seed"]
+        data = {"kind": "task", "title": EVENT_PROPOSAL["title"], "starts_at": EVENT_PROPOSAL["starts_at"], "fields": {"progress": "planned"}}
+        await mutations.apply(admin.core.db, [{"mutation_id": item_form.derived(seed, "mutation", 0), "op": "create", "entity": "item",
+                                               "id": item_form.derived(seed, "item", 0), "data": data}], admin.core.hub_device)
+        await client.post("/items", data={**form, "edit.fields.progress": "planned"}, headers=ORIGIN)
+        state = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"]
+        relation = await row(admin, Entity.RELATION, f"item:{item_form.derived(seed, 'item', 0)}|evidence|blob:{attachment['blob_sha256']}")
+
+    assert state == "dismissed"
+    assert relation is not None
+
+
+async def test_a_prefilled_value_can_be_dropped_from_the_new_item_form(tmp_path):
+    """Orchestrator decision 2026-12-05: on a new Item form an emptied field is not written; what it shows is what is made."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, EVENT_PROPOSAL, [page_at(attachment["blob_sha256"])])
+        await sent(client, f"/items/new?kind=task&suggestion={suggestion['id']}", "/items",
+                   **{"edit.fields.progress": "planned", "edit.starts_at": ""})
+        [item] = await items(admin)
+
+    assert "starts_at" not in item
+
+
+async def test_a_reminders_conflict_from_the_edit_form_is_shown_in_seoul(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "due_at": DUE_AT, "fields": {"progress": "inbox", "reminders": [R1]}})
+        page = await client.get(f"/items/{item_id}/edit")
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "item", "id": item_id, "set": {
+            "fields.reminders": {"from": [R1], "to": [R2]}}}], admin.core.hub_device)
+        await client.post(f"/items/{item_id}/edit", data={**drawn(page.text, f"/items/{item_id}/edit"),
+                                                          "edit.due_at": "2027-03-17T23:59"}, headers=ORIGIN)
+        record = re.search(r'href="/conflicts/([^"]+)"', (await client.get("/conflicts")).text).group(1)
+        shown = await client.get(f"/conflicts/{record}")
+
+    assert in_seoul(R2) in shown.text and R2 not in shown.text
+
+
+ALL_DAY_DUE = {"date": "2027-03-16", "tz": "Asia/Seoul"}
+
+
+async def test_moving_an_all_day_due_date_moves_the_reminders_as_many_days_in_seoul(tmp_path):
+    """Orchestrator decision 2026-12-05: #10 decision 1 for a local_date due, by Asia/Seoul's wall clock."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "all_day": True, "due_at": ALL_DAY_DUE, "fields": {"progress": "inbox", "reminders": [R1]}})
+        page, answer = await edited(client, item_id, **{"edit.due_at": "2027-03-18"})
+        item = await row(admin, Entity.ITEM, item_id)
+
+    assert '<input type="checkbox" name="move_reminders" checked>' in page.text
+    assert answer.status_code == 303
+    assert (item["due_at"], item["fields"]["reminders"]) == ({"date": "2027-03-18", "tz": "Asia/Seoul"}, ["2027-03-17T23:00:00.000Z"])
+
+
+@pytest.mark.parametrize(("reminder", "late"), [("2027-03-16T14:59:00.000Z", False), ("2027-03-16T15:00:00.000Z", True)],
+                         ids=["23:59-that-day", "00:00-the-next-day"])
+async def test_a_reminder_from_the_day_after_an_all_day_due_date_is_warned_of(tmp_path, reminder, late):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "all_day": True, "due_at": ALL_DAY_DUE, "fields": {"progress": "inbox", "reminders": [reminder]}})
+        page = await client.get(f"/items/{item_id}")
+
+    assert ("after the due time" in page.text) is late
+
+
+async def test_reminders_a_due_change_cannot_move_are_left_and_said_so(tmp_path):
+    """Made all day, a timed due has no number of days to move by."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "due_at": DUE_AT, "fields": {"progress": "inbox", "reminders": [R1]}})
+        _, answer = await edited(client, item_id, "?all_day=1", **{"edit.due_at": "2027-03-18"})
+        item = await row(admin, Entity.ITEM, item_id)
+
+    assert item["due_at"] == {"date": "2027-03-18", "tz": "Asia/Seoul"} and item["fields"]["reminders"] == [R1]
+    assert answer.status_code == 200 and "reminders were not moved" in answer.text
