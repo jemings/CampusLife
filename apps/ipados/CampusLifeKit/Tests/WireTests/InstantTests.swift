@@ -29,4 +29,14 @@ struct InstantTests {
         #expect(throws: (any Error).self) { try WallTime(parsing: "24:00") }
         #expect(throws: (any Error).self) { try WallTime(parsing: "9:00") }
     }
+
+    @Test(arguments: ["2026-03-02T09:00:60.000Z", "1900-02-29T00:00:00.000Z", "2100-02-29T00:00:00.000Z"])
+    func leapSecondsAndCenturyLeapDaysAreRefused(text: String) {
+        #expect(throws: (any Error).self) { try Instant(parsing: text) }
+    }
+
+    @Test func aWallTimeHasAtMostFiftyNineMinutesAndTheFourHundredthYearIsLeap() throws {
+        #expect(throws: (any Error).self) { try WallTime(parsing: "12:60") }
+        #expect(try CalendarDate(parsing: "2000-02-29").text == "2000-02-29")
+    }
 }

@@ -58,6 +58,22 @@ struct ContractHarnessTests {
         #expect(!FileManager.default.fileExists(atPath: out.appending(path: "common/instant/no_millis.json").path))
     }
 
+    @Test func theOutputIsTheModelsEncodingNotTheFixtureBytes() throws {
+        let root = scratchDirectory()
+        let out = scratchDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: out)
+        }
+        let instants = root.appending(path: "valid/common/instant", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: instants, withIntermediateDirectories: true)
+        try Data("  \"2026-03-02T09:00:00.000Z\"\n".utf8).write(to: instants.appending(path: "spaced.json"))
+
+        _ = try runHarness(fixtureRoot: root, out: out)
+
+        #expect(try Data(contentsOf: out.appending(path: "common/instant/spaced.json")) == Data("\"2026-03-02T09:00:00.000Z\"".utf8))
+    }
+
     private func jsonFiles(under directory: URL) -> [URL] {
         let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)
         return (entries?.allObjects ?? []).compactMap { $0 as? URL }.filter { $0.pathExtension == "json" }
