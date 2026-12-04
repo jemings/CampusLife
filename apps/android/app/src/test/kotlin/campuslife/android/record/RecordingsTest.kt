@@ -586,6 +586,11 @@ class RecordingsTest {
             wall += millis
         }
 
+        fun advanceNs(nanos: Long) {
+            mono += nanos
+            wall += nanos / 1_000_000
+        }
+
         override fun monoNs(): Long = mono
 
         override fun wallMs(): Long = wall
@@ -610,7 +615,7 @@ class RecordingsTest {
             calls += "start"
             this.listener = listener
             this.next = next
-            clock.mono += startTakesNs
+            clock.advanceNs(startTakesNs)
             first.writeBytes(ByteArray(0))
             current = first
             beforeOpen(first)
