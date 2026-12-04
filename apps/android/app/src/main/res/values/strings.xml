@@ -140,7 +140,7 @@
     <string name="capture_transfer_needs_attention">확인 필요</string>
     <string name="capture_transfer_previous_hub">이전 Hub에 보냄</string>
     <string name="settings_retention_days">백업된 원본을 이 휴대폰에 두는 날 수</string>
-    <string name="settings_retention_hint">Hub 백업에 든 원본은 이 날 수가 지나면 이 휴대폰에서 지웁니다(0–365).</string>
+    <string name="settings_retention_hint">Hub 백업에 든 원본은 이 날 수가 지나면 이 휴대폰에서 지웁니다(1–365). 입력을 마치면 저장합니다.</string>
     <string name="settings_large_on_metered">50 MB가 넘는 파일도 데이터 요금제 네트워크로 올리기</string>
     <string name="settings_free">공간 확보</string>
     <string name="settings_free_summary">원본 %1$d개(%2$s)를 이 휴대폰에서 지웁니다.</string>
