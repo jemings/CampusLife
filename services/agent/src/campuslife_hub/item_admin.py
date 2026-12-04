@@ -1,7 +1,11 @@
 """Making Items in the local UI (#10 PR3), beside the Inbox.
 
 - GET /items/new: the kinds; with ?kind= the form of a new Item of that kind, and with &all_day=1 its dates are dates.
-- POST /items: the Item, or with a repeat one Item for each occurrence of its rule (#10 decision 3).
+  With &suggestion= it holds what that create_item Suggestion proposes, for an Item of another kind (#9 decision 4).
+- POST /items: the Item, or with a repeat one Item for each occurrence of its rule (#10 decision 3). Made from a
+  Suggestion, it goes in two batches (#10 decision 9): first the Item with an evidence Relation to each file or Capture
+  the Suggestion's evidence is in, checked with could_be_created before it is sent; then, only once the create is
+  applied, the Suggestion's dismiss. In one batch the dismiss would be applied though the create was refused (E12).
 - GET /items/{id}/edit and POST /items/{id}/edit: an Item's keys as it has them, one patch of what the user changed or
   cleared; ?all_day=1 or 0 makes it all day or timed, and each date it has is then typed again.
 - POST /items/{id}/delete and POST /items/{id}/restore: into the trash and back.
@@ -33,10 +37,10 @@ from . import item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import FIELDS, ItemForm, Refused, derived, hidden, in_display_zone, new_id, skipped_line
-from .review_admin import UUID, answer, applied_or_refused, apply_as_hub, outcome_of, refused, sent_before
+from .review_admin import UUID, anchor, answer, applied_or_refused, apply_as_hub, evidence_list, label, outcome_of, refused, sent_before
 from .store import Entity, EntityRef
 from .suggestions import KIND_FIELDS
-from .user_data import ITEM_DATA, with_value
+from .user_data import ITEM_DATA, could_be_created, with_value
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -70,25 +74,51 @@ def _repeat_section() -> str:
     )
 
 
-def new_item_form(snap: Snapshot, kind: str, all_day: bool) -> str:
-    form = item_form.create(snap, kind, all_day)
+def new_item_form(snap: Snapshot, kind: str, all_day: bool, suggestion: dict | None = None) -> str:
+    form = item_form.create(snap, kind, all_day, item_form.prefill(suggestion["proposed"], kind, all_day) if suggestion else None)
     other = "timed" if all_day else "all day"
-    switch = f'<a href="/items/new?kind={escape(kind)}{"" if all_day else "&amp;all_day=1"}">{other}</a>'
+    source = f"&amp;suggestion={escape(suggestion['id'])}" if suggestion else ""
+    switch = f'<a href="/items/new?kind={escape(kind)}{"" if all_day else "&amp;all_day=1"}{source}">{other}</a>'
     fields = "".join(f"<p><label>{_label(form, key)} {form.control(key)}</label></p>" for key in form.held)
+    origin = (f'<p>From the Suggestion <a href="/suggestions/{escape(suggestion["id"])}">{escape(label(snap, suggestion))}</a>, '
+              f"dismissed once the Item is made. Its evidence goes with the Item:</p>{evidence_list(snap, suggestion['evidence'])}"
+              f"{hidden('suggestion', suggestion['id'])}") if suggestion else ""
+    repeat = "" if all_day or suggestion else _repeat_section()
     return (
         f"<p>kind <strong>{escape(kind)}</strong> · dates are {'dates' if all_day else 'times'} · make it {switch}</p>"
         f'<form method="post" action="/items">{hidden("kind", kind)}{hidden("all_day", "true" if all_day else "false")}{hidden("seed", new_id())}'
-        f"{fields}{'' if all_day else _repeat_section()}<p><button>Make the Item</button></p></form>"
+        f"{origin}{fields}{repeat}<p><button>Make the Item</button></p></form>"
     )
+
+
+def _open_proposal(snap: Snapshot, suggestion_id: str) -> dict | None | bool:
+    """The create_item Suggestion while it is open; None when there is no such Suggestion, False when it is decided."""
+    suggestion = store.get(snap, EntityRef(Entity.SUGGESTION, suggestion_id))
+    if suggestion is None:
+        return None
+    return suggestion if suggestion["state"] == "open" and suggestion["action"] == "create_item" else False
+
+
+def decided_already(suggestion_id: str) -> Response:
+    return page("Decided already", f'<p>The Suggestion is no longer open, so no Item is made of it here.</p><p><a href="/suggestions/'
+                f'{escape(suggestion_id)}">Open the Suggestion</a></p>', status=409)
 
 
 @router.get("/items/new")
 async def new_item_page(request: Request) -> Response:
-    kind, all_day = request.query_params.get("kind"), request.query_params.get("all_day") == "1"
+    admin = _admin(request)
+    kind, suggestion_id = request.query_params.get("kind"), request.query_params.get("suggestion")
     if kind not in KIND_FIELDS:
         links = "".join(f'<li><a href="/items/new?kind={kind}">{kind}</a></li>' for kind in KINDS)
         return page("New Item", f"<ul>{links}</ul>")
-    return page(f"New {kind}", await _admin(request).core.db.read(lambda snap: new_item_form(snap, kind, all_day)))
+    suggestion = await admin.core.db.read(lambda snap: _open_proposal(snap, suggestion_id)) if suggestion_id else None
+    if suggestion_id and suggestion is None:
+        return page("Not found", "<p>No such Suggestion.</p>", status=404)
+    if suggestion is False:
+        return decided_already(suggestion_id)
+    proposed_all_day = suggestion is not None and suggestion["proposed"].get("all_day") is True
+    all_day = {"1": True, "0": False}.get(request.query_params.get("all_day") or "", proposed_all_day)
+    return page(f"New {kind}", await admin.core.db.read(lambda snap: new_item_form(snap, kind, all_day, suggestion)))
 
 
 def violation_line(violation: object) -> str:
@@ -153,18 +183,55 @@ async def create_form(request: Request) -> Response:
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, derived(seed, "mutation", 0)))
     if first is not None:
         return sent_before([first], None)
-    drawn = await admin.core.db.read(lambda snap: item_form.create(snap, kind, all_day))
-    data = item_form.item_data(kind, all_day, drawn.typed(form))
+    suggestion_id = str(form.get("suggestion") or "")
+    suggestion = await admin.core.db.read(lambda snap: _open_proposal(snap, suggestion_id)) if suggestion_id else None
+    if suggestion_id and suggestion is None:
+        return page("Not found", "<p>No such Suggestion.</p>", status=404)
+    if suggestion is False:
+        return decided_already(suggestion_id)
+    filled = item_form.prefill(suggestion["proposed"], kind, all_day) if suggestion else None
+    drawn = await admin.core.db.read(lambda snap: item_form.create(snap, kind, all_day, filled))
+    values = {key: value for key, value in drawn.held.items() if value is not None} | drawn.typed(form)
+    data = item_form.item_data(kind, all_day, values)
     try:
         rule = None if all_day else item_form.repeat_rule(form)
+        if rule is not None and suggestion:
+            raise Refused("An Item made of a Suggestion is one Item; it takes no repeat.")
         batch, moved = creates(seed, data, rule)
     except Refused as why:
         return refused_lines([str(why)])
     violations = validate("mutation/mutation", batch[0])
-    if violations:
+    if violations or suggestion and not could_be_created(Entity.ITEM, {"id": batch[0]["id"], **data}, batch[0]["mutation_id"]):
         return refused_lines([violation_line(violation) for violation in violations])
     said = [skipped_line(typed, taken) for typed, taken in [*drawn.skipped(form), *moved]]
+    if suggestion:
+        return await made_of(admin, seed, batch[0], suggestion, said)
     return await written(admin, batch, said)
+
+
+def anchors(evidence: Sequence[dict]) -> list[str]:
+    """The files and Captures a Suggestion's evidence is in, each once, in order."""
+    return list(dict.fromkeys(found for locator in evidence if (found := anchor(locator)) is not None))
+
+
+async def made_of(admin: Admin, seed: str, create: dict, suggestion: dict, said: Sequence[str]) -> Response:
+    """#10 decision 9: the Item and its evidence, then the dismiss once the create is applied."""
+    item = f"item:{create['id']}"
+    relations = [
+        {"mutation_id": derived(seed, "evidence", index), "op": "create", "entity": "relation", "id": f"{item}|evidence|{to}",
+         "data": {"from": item, "type": "evidence", "to": to}}
+        for index, to in enumerate(anchors(suggestion["evidence"]))
+    ]
+    results = await apply_as_hub(admin, [create, *relations])
+    if outcome_of(results[0])["result"] == "applied":
+        results += await apply_as_hub(admin, [{"mutation_id": derived(seed, "dismiss", 0), "op": "suggestion.dismiss",
+                                               "suggestion_id": suggestion["id"]}])
+    if not all(outcome_of(result)["result"] == "applied" for result in results):
+        link = f'<p><a href="/items/{escape(create["id"])}">Open the Item</a></p>' if outcome_of(results[0])["result"] == "applied" else ""
+        return page("Not done", "<ul>" + "".join(f"<li>{escape(answer(result))}</li>" for result in results) + f"</ul>{link}", status=409)
+    if said:
+        return made_page([create], said)
+    return RedirectResponse(f"/items/{create['id']}", status_code=303)
 
 
 def _from_field(key: str, now: object) -> str:

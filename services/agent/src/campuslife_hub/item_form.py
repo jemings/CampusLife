@@ -536,3 +536,12 @@ def moved_with(reminders: object, due_from: object, due_to: object) -> list[str]
         return [f"{(_moment(moment) + by).isoformat(timespec='milliseconds')}Z" for moment in reminders]
     except (ValueError, OverflowError, TypeError):
         return None
+
+
+def prefill(proposed: Mapping[str, object], kind: str, all_day: bool) -> dict[str, object]:
+    """What a create_item proposes, for a new Item of another kind (#9 decision 4): its columns, its dates only while
+    all_day is as it proposes, and the fields kind has."""
+    same_dates = (proposed.get("all_day") is True) == all_day
+    columns = {key: proposed.get(key) for key in COLUMNS if key != "all_day" and (same_dates or key not in DATE_COLUMNS)}
+    fields = proposed.get("fields") if isinstance(proposed.get("fields"), dict) else {}
+    return columns | {f"{FIELDS}{key}": value for key, value in fields.items() if key in KIND_FIELDS.get(kind, ())}

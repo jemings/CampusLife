@@ -96,7 +96,7 @@ def locator_text(locator: dict) -> str:
             return f"a place of kind {kind} this Hub cannot show"
 
 
-def _anchor(locator: dict) -> str | None:
+def anchor(locator: dict) -> str | None:
     if "blob" in locator:
         return f"blob:{locator['blob']}"
     if "capture" in locator:
@@ -119,10 +119,10 @@ def _originals(snap: Snapshot, anchor: str | None) -> str:
     )
 
 
-def _evidence(snap: Snapshot, locators: Sequence[dict]) -> str:
+def evidence_list(snap: Snapshot, locators: Sequence[dict]) -> str:
     if not locators:
         return "<p><small>No evidence.</small></p>"
-    lines = (f"<li>{escape(locator_text(locator))}{_originals(snap, _anchor(locator))}</li>" for locator in locators)
+    lines = (f"<li>{escape(locator_text(locator))}{_originals(snap, anchor(locator))}</li>" for locator in locators)
     return f'<ul class="evidence">{"".join(lines)}</ul>'
 
 
@@ -167,7 +167,7 @@ def _suggestion_card(snap: Snapshot, suggestion: dict) -> str:
     return (
         f'<section class="card"><label><input type="checkbox" name="chosen" value="{sid}"> '
         f'<a href="/suggestions/{sid}">{escape(label(snap, suggestion))}</a></label>{kind}'
-        f"{_conflicts(snap, suggestion)}{_evidence(snap, suggestion['evidence'])}"
+        f"{_conflicts(snap, suggestion)}{evidence_list(snap, suggestion['evidence'])}"
         + "".join(hidden(f"mutation_id.{suggestion['id']}.{decision}", new_id()) for decision in DECISIONS)
         + f"<p>{buttons}</p></section>"
     )
@@ -343,7 +343,7 @@ def _now_at(item: dict, key: str) -> object:
 def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
     sid = suggestion["id"]
     parts = [f"<p>{escape(suggestion['action'])} · {escape(suggestion['state'])}</p>", _conflicts(snap, suggestion),
-             "<h2>Evidence</h2>", _evidence(snap, suggestion["evidence"])]
+             "<h2>Evidence</h2>", evidence_list(snap, suggestion["evidence"])]
     if suggestion["state"] != "open":
         went = _where_it_went(snap, sid)
         parts.append(f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else "")
@@ -369,7 +369,13 @@ def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
         f'<form method="post" action="/inbox/decide">{hidden(f"mutation_id.{sid}.dismiss", new_id())}'
         f'<p><button name="decide" value="{escape(sid)}:dismiss">Dismiss</button></p></form>'
     )
-    return "".join(parts) + accept + dismiss
+    another = ""
+    if suggestion["action"] == "create_item":
+        kinds = "".join(f"<option>{kind}</option>" for kind in sorted(KIND_FIELDS) if kind != proposed["kind"])
+        another = (f'<form method="get" action="/items/new">{hidden("suggestion", sid)}'
+                   f'<p><label>Make it as another kind <select name="kind">{kinds}</select></label> <button>Open its form</button> '
+                   "<small>The Suggestion is dismissed once the Item is made, with its evidence.</small></p></form>")
+    return "".join(parts) + accept + dismiss + another
 
 
 def sent_before(firsts: list[dict], to: str | None) -> Response:
@@ -457,7 +463,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta) -> str:
     parts.append(
         "".join(
             f"<p><code>{escape(relation['to'])}</code>{_originals(snap, relation['to'])}</p>"
-            + (_evidence(snap, relation["locators"]) if "locators" in relation else "")
+            + (evidence_list(snap, relation["locators"]) if "locators" in relation else "")
             for relation in evidence
         )
         or "<p><small>No evidence.</small></p>"
