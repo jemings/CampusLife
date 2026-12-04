@@ -187,6 +187,9 @@ class CaptureOutbox(
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
+    /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
+    fun views(): List<CaptureView> = db.captures().summaries().map(::view)
+
     private fun requireOpen(captureId: String) {
         val capture = requireNotNull(db.captures().get(captureId)) { "no capture $captureId" }
         check(capture.seal == OPEN) { "capture $captureId is sealed; what comes after goes in a new Capture (D7)" }

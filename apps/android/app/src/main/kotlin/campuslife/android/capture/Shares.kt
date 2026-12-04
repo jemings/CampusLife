@@ -37,6 +37,9 @@ class Shares(private val captures: CaptureOutbox) {
     private companion object {
         const val TEXT_MIME = "text/plain"
 
+        /** U+FEFF, which ECMAScript's \s, the contract's pattern language, counts as whitespace. */
+        const val ZERO_WIDTH_NO_BREAK = 0xFEFF
+
         /** capture/commit_attachment's declared_mime, which has no parameters. */
         val MIME = Regex("[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
 
@@ -48,7 +51,7 @@ class Shares(private val captures: CaptureOutbox) {
         fun isUrl(text: String): Boolean {
             val start = URL_START.find(text)?.takeIf { it.range.first == 0 } ?: return false
             val rest = text.substring(start.range.last + 1)
-            return rest.isNotEmpty() && rest.none { it.isWhitespace() || it.isISOControl() || it == '﻿' || Character.isSpaceChar(it) }
+            return rest.isNotEmpty() && rest.none { it.isWhitespace() || it.isISOControl() || it.code == ZERO_WIDTH_NO_BREAK || Character.isSpaceChar(it) }
         }
     }
 }

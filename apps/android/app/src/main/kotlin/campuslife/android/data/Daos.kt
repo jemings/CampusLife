@@ -172,6 +172,19 @@ interface BlobDao {
     fun bytes(): Long
 }
 
+/** Each local Capture with what its transfer state is read from, in the order they were made. */
+private const val SUMMARIES = """
+        SELECT c.id AS id, c.seal AS seal,
+            (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = c.id
+                ORDER BY o.seq DESC LIMIT 1) AS commitState,
+            (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
+                WHERE a.capture_id = c.id AND b.state = 'retry_wait') AS retrying,
+            (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
+                WHERE a.capture_id = c.id AND b.state = 'uploading') AS uploading,
+            (SELECT COUNT(*) FROM local_attachment a WHERE a.capture_id = c.id) AS attachments
+        FROM local_capture c ORDER BY c.rowid
+        """
+
 /** A local Capture with what its transfer state is read from. */
 data class CaptureSummary(
     val id: String,
@@ -244,20 +257,11 @@ interface CaptureDao {
     )
     fun unacknowledged(): Long
 
-    @Query(
-        """
-        SELECT c.id AS id, c.seal AS seal,
-            (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = c.id
-                ORDER BY o.seq DESC LIMIT 1) AS commitState,
-            (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
-                WHERE a.capture_id = c.id AND b.state = 'retry_wait') AS retrying,
-            (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
-                WHERE a.capture_id = c.id AND b.state = 'uploading') AS uploading,
-            (SELECT COUNT(*) FROM local_attachment a WHERE a.capture_id = c.id) AS attachments
-        FROM local_capture c ORDER BY c.rowid
-        """,
-    )
+    @Query(SUMMARIES)
     fun observeSummaries(): Flow<List<CaptureSummary>>
+
+    @Query(SUMMARIES)
+    fun summaries(): List<CaptureSummary>
 
     @Query(
         """
