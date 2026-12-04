@@ -20,6 +20,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 
@@ -72,15 +73,35 @@ class LinkRig(dir: File, workManagerUp: Boolean = true, sealer: Sealer? = null) 
     }
 }
 
-/** A Keystore that fails every time, new key or not, as the Keystore does when its hardware fails. */
-class BrokenSealer : Sealer {
+/**
+ * The Keystore key as the vault sees it. [renew] deletes the key and makes another, so what was sealed under the old
+ * one no longer opens, as KeystoreKey.forget does; the next [sealFailures] seals fail as the Keystore's hardware does.
+ */
+class FakeKeystore : Sealer {
+    private var key: SecretKey = newKey()
+    var sealFailures = 0
+    var failure: () -> Exception = { ProviderException("Keystore operation failed") }
     var renewals = 0
+        private set
 
-    override fun seal(plain: ByteArray): ByteArray = throw ProviderException("Keystore operation failed")
+    override fun seal(plain: ByteArray): ByteArray {
+        if (sealFailures > 0) {
+            sealFailures--
+            throw failure()
+        }
+        return GcmSealer { key }.seal(plain)
+    }
 
-    override fun open(sealed: ByteArray): ByteArray = throw ProviderException("Keystore operation failed")
+    override fun open(sealed: ByteArray): ByteArray = GcmSealer { key }.open(sealed)
 
     override fun renew() {
+        key = newKey()
         renewals++
+    }
+
+    private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    companion object {
+        const val ALWAYS = Int.MAX_VALUE
     }
 }

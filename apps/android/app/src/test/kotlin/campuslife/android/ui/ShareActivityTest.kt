@@ -2,12 +2,22 @@ package campuslife.android.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
+import campuslife.android.data.BlobEvent
 import campuslife.android.data.CaptureOutbox
+import campuslife.wire.CommitCapture
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import campuslife.wire.wireJson
+import java.io.IOException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 
 /** Decision 14: what another app shares is copied into a Capture before the share screen goes. */
 @RunWith(AndroidJUnit4::class)
@@ -40,10 +51,69 @@ class ShareActivityTest {
     }
 
     @Test
-    fun `a shared URL is a capture with no file`() {
-        share(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.invalid/notice"))
+    fun `a shared URL is a capture with no file, from the app that shared it`() {
+        share(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.invalid/notice")
+                .putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://com.example.notes")),
+        )
 
         assertEquals(listOf(true to 0), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(Origin(OriginType.SHARE, app = "com.example.notes")), commits().map { it.capture.origin })
+    }
+
+    @Test
+    fun `a referrer that names no app leaves the app out, as the contract has no empty one`() {
+        share(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.invalid/notice")
+                .putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://")),
+        )
+
+        assertEquals(listOf(Origin(OriginType.SHARE)), commits().map { it.capture.origin })
+    }
+
+    @Test
+    fun `a screen turned while it copies still finishes once the copy is done`() {
+        val gate = CountDownLatch(1)
+        val uri = Uri.parse("content://campuslife.test/slow")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) {
+            gate.await()
+            "abc".byteInputStream()
+        }
+        val controller = Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup()
+
+        controller.recreate()
+        gate.countDown()
+        finished(controller)
+
+        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(Origin(OriginType.SHARE)), commits().map { it.capture.origin })
+    }
+
+    @Test
+    fun `a share whose process died while it copied is copied again as the screen comes back`() {
+        val opened = AtomicInteger()
+        val gate = CountDownLatch(1)
+        val uri = Uri.parse("content://campuslife.test/restored")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) {
+            if (opened.incrementAndGet() == 1) {
+                // The copy of the process that died: it never ends.
+                gate.await()
+                throw IOException("the process died")
+            }
+            "abc".byteInputStream()
+        }
+        val dead = Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup()
+        try {
+            waitUntil { opened.get() == 1 }
+            val saved = Bundle().also { dead.saveInstanceState(it) }
+
+            finished(Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup(saved))
+        } finally {
+            gate.countDown()
+        }
+        finished(dead)
+
+        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
     }
 
     @Test
@@ -62,21 +132,41 @@ class ShareActivityTest {
 
     /** Starts the share screen with [intent], waits until it finished, and destroys it, as the system would. */
     private fun share(intent: Intent) {
-        val controller = Robolectric.buildActivity(ShareActivity::class.java, intent.setClass(app, ShareActivity::class.java)).setup()
+        finished(Robolectric.buildActivity(ShareActivity::class.java, intent.setClass(app, ShareActivity::class.java)).setup())
+    }
+
+    private fun shareOf(uri: Uri): Intent =
+        Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).setClass(app, ShareActivity::class.java)
+
+    /** Waits until the screen [controller] holds now finished, and destroys it, as the system would. */
+    private fun finished(controller: ActivityController<ShareActivity>) {
+        waitUntil { controller.get().isFinishing }
+        controller.pause().stop().destroy()
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
         val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-        while (!controller.get().isFinishing) {
+        while (!condition()) {
             assertTrue("timed out", System.nanoTime() < until)
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
-        controller.pause().stop().destroy()
+    }
+
+    /** The capture.commits a pass would send once every Blob is stored, read off the main thread. */
+    private fun commits(): List<CommitCapture> = offMain {
+        val store = app.graph.store
+        for (upload in store.uploads()) store.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
+        store.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
     }
 
     /** Read once, with no observer left behind on the app's store for a later test to trip on. */
-    private fun captures(): List<CaptureOutbox.CaptureView> {
-        var views: Result<List<CaptureOutbox.CaptureView>>? = null
-        // The app's store refuses the main thread, as the app's own reads run off it.
-        thread { views = runCatching { app.graph.captures.views() } }.join()
-        return views!!.getOrThrow()
+    private fun captures(): List<CaptureOutbox.CaptureView> = offMain { app.graph.captures.views() }
+
+    /** The app's store refuses the main thread, as the app's own reads run off it. */
+    private fun <T> offMain(block: () -> T): T {
+        var result: Result<T>? = null
+        thread { result = runCatching(block) }.join()
+        return result!!.getOrThrow()
     }
 }

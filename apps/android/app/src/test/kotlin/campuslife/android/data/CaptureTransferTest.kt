@@ -71,6 +71,25 @@ class CaptureTransferTest {
     }
 
     @Test
+    fun `the capture screen lists the latest captures newest first, with where each came from, when, and its transfer state`() {
+        val photoCapture = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(photoCapture, ABC.byteInputStream(), photo)
+        captures.seal(photoCapture)
+        val shared = captures.open(Origin(OriginType.SHARE, app = "com.example.notes"), url = "https://example.invalid/notice")
+        captures.seal(shared)
+
+        assertEquals(
+            listOf(
+                CaptureOutbox.Listed(shared, Origin(OriginType.SHARE, app = "com.example.notes"), clock.instant(), CaptureTransfer.UPLOADING),
+                CaptureOutbox.Listed(photoCapture, Origin(OriginType.CAMERA), clock.instant(), CaptureTransfer.PENDING),
+            ),
+            captures.recent(),
+        )
+        assertEquals(listOf(shared), captures.recent(limit = 1).map { it.id })
+        assertEquals(captures.recent(), runBlocking { captures.observeRecent().first() })
+    }
+
+    @Test
     fun `a sealed capture is committed once every blob is stored`() {
         val id = captures.open(Origin(OriginType.CAMERA), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$SESSION")))
         captures.addFile(id, ABC.byteInputStream(), photo)

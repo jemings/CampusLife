@@ -50,6 +50,9 @@ class SettingsRig(dir: File, secure: Boolean = true) : AutoCloseable {
         return sha256
     }
 
+    /** The user paired with another Hub: what the Hub there was answered is kept apart as previous_hub (decision Q1). */
+    fun movedHub() = sync.changeHub()
+
     override fun close() = db.close()
 
     private companion object {

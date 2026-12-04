@@ -181,6 +181,69 @@ class LocalCleanupTest {
     }
 
     @Test
+    fun `a commit the previous Hub answered is not dropped by itself even once a backup of it shows up again`() {
+        val id = committed(ABC)
+        sync.changeHub()
+        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        // Paired again with the Hub there was: its feed from since=0 brings the backup back.
+        backedUp(id, BACKUP)
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `a capture whose last copy goes after the others went in an earlier pass goes with its commit`() {
+        val both = sealed(ABC, NIST_448)
+        storeBlob(ABC_SHA)
+        storeBlob(NIST_448_SHA)
+        val bothCommit = commitOf(both)
+        settle(bothCommit)
+        backedUp(both, BACKUP)
+        val waiting = sealed(NIST_448)
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        assertEquals(1, cleanup.auto())
+
+        settle(commitOf(waiting))
+        backedUp(waiting, BACKUP)
+        assertEquals(1, cleanup.auto())
+
+        assertNull(db.captures().get(both))
+        assertNull(db.outbox().byMutationId(bothCommit))
+        assertNull(db.captures().get(waiting))
+    }
+
+    @Test
+    fun `free up space drops only what the user was warned of`() {
+        val warned = committed(ABC)
+        backedUp(warned, BACKUP)
+        val plan = cleanup.plan()
+        assertEquals(LocalCleanup.Plan(1, ABC.length.toLong(), 0, 0), plan)
+        // A pass acknowledges another capture while the dialog is up: it is in no backup yet, and the user was not told.
+        committed(NIST_448)
+
+        assertEquals(1, cleanup.free(plan))
+
+        assertFalse(files.has(ABC_SHA))
+        assertTrue(files.has(NIST_448_SHA))
+    }
+
+    @Test
+    fun `free up space keeps a copy the user was warned of that no longer qualifies`() {
+        val id = sealed(ABC)
+        storeBlob(ABC_SHA)
+        settle(commitOf(id))
+        val plan = cleanup.plan()
+        // Another capture of the same bytes comes before the user confirms, and the Hub has not acknowledged it.
+        sealed(ABC)
+
+        assertEquals(0, cleanup.free(plan))
+
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
     fun `free up space names what it would drop and its warnings, then drops every committed copy and nothing else`() {
         val previous = committed(ABC)
         backedUp(previous, BACKUP)
@@ -203,7 +266,7 @@ class LocalCleanupTest {
         )
         assertTrue("nothing goes as the user is asked", listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA).all(files::has))
 
-        assertEquals(3, cleanup.free())
+        assertEquals(3, cleanup.free(cleanup.plan()))
 
         for (sha in listOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA)) assertFalse(sha, files.has(sha))
         for (id in listOf(previous, fresh, notBackedUp)) {
@@ -222,7 +285,7 @@ class LocalCleanupTest {
         val commit = commitOf(id)
         settle(commit)
 
-        assertEquals(0, cleanup.free())
+        assertEquals(0, cleanup.free(cleanup.plan()))
         clock.now = BACKUP.plus(Duration.ofDays(3650))
         assertEquals(0, cleanup.auto())
 

@@ -101,7 +101,7 @@ class RecordingsTest {
         val course = campus.addCourse("자료구조", CourseFields())
 
         val first = recordings.start(course)
-        assertEquals(Recordings.State.Recording(first, course, paused = false), recordings.state.value)
+        assertEquals(Recordings.State.Recording(first, course, paused = false, CloudPolicy.LOCAL_ONLY), recordings.state.value)
         recorder.write("abc")
         recordings.stop()
         val second = recordings.start(course)
@@ -379,6 +379,21 @@ class RecordingsTest {
         assertEquals(Origin(OriginType.CAMERA), capture.origin)
         assertEquals(links, capture.links)
         assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.role to it.cloudPolicy })
+    }
+
+    @Test
+    fun `a photo whose recording ended as it was taken keeps the recording's policy, though its course was removed meanwhile`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.BLOCKED))
+        recordings.start(course)
+        recorder.write("abc")
+        val shot = photos.shutter()
+        recordings.stop()
+        campus.remove(course)
+
+        val id = photos.keep(shot) { "칠판".byteInputStream() }
+
+        val capture = captureCommits().single { it.capture.id == id }.capture
+        assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.BLOCKED), capture.attachments.map { it.role to it.cloudPolicy })
     }
 
     @Test

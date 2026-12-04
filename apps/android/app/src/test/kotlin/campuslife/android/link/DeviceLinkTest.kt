@@ -91,7 +91,7 @@ class DeviceLinkTest {
     @Test
     fun `a pairing whose link cannot be kept, not even under a new key, names the Device the Hub paired and starts nothing`() {
         rig.close()
-        val sealer = BrokenSealer()
+        val sealer = FakeKeystore().apply { sealFailures = FakeKeystore.ALWAYS }
         rig = LinkRig(folder.root, sealer = sealer)
 
         val failure = assertThrows(DeviceLink.NotKept::class.java) { link.pair(FIRST, FakeHub.SECRET, FakeHub.HUB_ID, "phone") }
