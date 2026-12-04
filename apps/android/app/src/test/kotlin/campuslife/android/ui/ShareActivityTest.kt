@@ -48,7 +48,9 @@ class ShareActivityTest {
 
     @Test
     fun `a file URI, which would read this app's own files, is not taken`() {
-        val own = Uri.fromFile(app.filesDir.resolve("blobs").apply { mkdirs() }.resolve("x"))
+        // The file is there and the resolver would hand its bytes: only the scheme keeps it out.
+        val file = app.filesDir.resolve("blobs").apply { mkdirs() }.resolve("x").apply { writeText("abc") }
+        val own = Uri.fromFile(file).also { shadowOf(app.contentResolver).registerInputStreamSupplier(it) { file.inputStream() } }
 
         share(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, own))
 
