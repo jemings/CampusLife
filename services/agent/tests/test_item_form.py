@@ -1,7 +1,8 @@
 """The Item form of the local UI (#10 PR3), over the admin app as test_review_admin serves it: every form is drawn and
 sent as a browser would, and every write goes through the Mutation applier."""
 
-from datetime import UTC, datetime
+import json
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,7 +12,8 @@ from test_review_admin import (
     COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, page_at, proposed, row, sent, suggestion_sent,
 )
 
-from campuslife_hub import item_form, mutations
+from campuslife_hub import artifacts, item_form, jobs, mutations
+from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.item_form import Shape
 from campuslife_hub.store import Entity
 
@@ -485,3 +487,31 @@ async def test_a_suggestion_decided_already_is_not_made_as_another_kind(tmp_path
         listed = await items(admin)
 
     assert answer.status_code == 409 and listed == []
+
+
+async def extraction_of(admin, sha, blocks):
+    """The extraction of the Blob sha, one block per (page, text)."""
+    body = {"v": 1, "blocks": [{"id": f"b{index}", "block_type": "paragraph", "text": text, "refs": [page_at(sha, page)]}
+                               for index, (page, text) in enumerate(blocks)]}
+    content = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
+    job = await admin.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("extract.text", f"blob:{sha}", (sha,), {"n": new_id()}), Pipeline("text-1")))
+    await admin.core.db.write(lambda tx: artifacts.record(tx, job, "extraction", content))
+
+
+async def test_the_item_page_quotes_the_block_each_locator_of_its_evidence_names(tmp_path):
+    """#10 decision 7: the extraction block whose refs hold the Locator; without one, where it points and the file."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, attachment, artifact_id = await grounds(admin, tmp_path)
+        sha = attachment["blob_sha256"]
+        await extraction_of(admin, sha, [(2, "장학금 신청: 3월 16일까지 <b>학과 사무실</b>"), (3, "Unrelated page")])
+        suggestion = await proposed(admin, artifact_id, TASK, [page_at(sha, 2), page_at(sha, 5)])
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "suggestion.accept", "suggestion_id": suggestion["id"]}],
+                              admin.core.hub_device)
+        item_id = (await row(admin, Entity.SUGGESTION, suggestion["id"]))["created_item_id"]
+
+        page = await client.get(f"/items/{item_id}")
+
+    assert "<blockquote>장학금 신청: 3월 16일까지 &lt;b&gt;학과 사무실&lt;/b&gt;</blockquote>" in page.text
+    assert "Unrelated page" not in page.text
+    assert "p.5" in page.text and f'href="/attachments/{attachment["id"]}/original"' in page.text
