@@ -168,7 +168,6 @@ class Recordings(
         recording.closeEnded(now)
         // A call or a silenced microphone that began while paused and goes on is recorded from here.
         recording.reopen(TimelineEventType.INTERRUPTED, calling, now)
-        recording.reopen(TimelineEventType.SILENCED, silencing, now)
         if (!keep(recording)) return
         states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
     }
