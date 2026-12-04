@@ -3,7 +3,7 @@ sent as a browser would, and every write goes through the Mutation applier."""
 
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -665,3 +665,16 @@ async def test_an_item_made_of_a_suggestion_by_a_send_stopped_before_the_dismiss
 
     assert stopped.status_code == 500
     assert (again.status_code, again.headers["location"], state) == (303, f"/items/{item['id']}", "dismissed")
+
+
+async def test_a_repeat_form_sent_again_after_its_results_are_forgotten_makes_no_more_items(tmp_path):
+    """D18: past RESULT_RETENTION a create is judged again against its first payload, which only the same Item id finds."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        fields = {"edit.title": "Study group", **repeat([1, 3], "19:00", "21:00", "2027-03-01", "2027-03-15")}
+        page, _ = await made(client, "event", **fields)
+        await mutations.forget_old_results(admin.core.db, datetime.now(UTC) + mutations.RESULT_RETENTION + timedelta(days=1))
+        await client.post("/items", data={**drawn(page.text, "/items"), **fields}, headers=ORIGIN)
+        listed = await items(admin)
+
+    assert len(listed) == 5
