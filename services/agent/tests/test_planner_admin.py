@@ -197,3 +197,13 @@ async def test_a_list_shows_an_event_over_several_days_only_on_its_days_in_the_r
 
     assert re.findall(r'id="d(\d{4}-\d\d-\d\d)"', shown.text) == ["2027-03-30", "2027-03-31"]
     assert "10:00–…" in day(shown, "2027-03-31")
+
+
+async def test_a_list_shows_an_event_begun_before_its_range_only_from_its_first_day(tmp_path):
+    shown, _ = await planner(tmp_path, [{**EVENT, "all_day": True, "starts_at": {"date": "2027-03-30", "tz": "Asia/Seoul"},
+                                         "ends_at": {"date": "2027-04-02", "tz": "Asia/Seoul"}},
+                                        {**EVENT, "title": "Since ever", "starts_at": "0001-01-01T00:00:00.000Z", "ends_at": "2027-04-01T01:00:00.000Z"}],
+                             "/planner?view=list&from=2027-04-01&to=2027-04-30")
+
+    assert re.findall(r'id="d(\d{4}-\d\d-\d\d)"', shown.text) == ["2027-04-01", "2027-04-02"]
+    assert "…–10:00" in day(shown, "2027-04-01")
