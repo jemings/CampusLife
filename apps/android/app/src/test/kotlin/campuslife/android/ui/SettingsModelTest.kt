@@ -86,5 +86,20 @@ class SettingsModelTest {
         assertNull(rig.model.state.value.freed)
     }
 
+    @Test
+    fun `free up space drops what the dialog showed, not a capture a pass acknowledged meanwhile`() {
+        val rig = rig()
+        val warned = rig.committed("abc")
+        rig.model.load()
+        rig.model.askToFree()
+        val later = rig.committed("de")
+
+        rig.model.confirmFree()
+
+        assertFalse(rig.files.has(warned))
+        assertTrue(rig.files.has(later))
+        assertEquals(1, rig.model.state.value.freed)
+    }
+
     private fun rig(secure: Boolean = true) = SettingsRig(folder.newFolder(), secure).also { rigs += it }
 }

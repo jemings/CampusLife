@@ -1,6 +1,8 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -96,5 +98,25 @@ class SettingsScreenTest {
         field.performTextReplacement("0")
         field.performImeAction()
         assertEquals(14, rig.settings.retentionDays)
+    }
+
+    @Test
+    fun `a retention is kept as the user leaves the field`() {
+        val rig = SettingsRig(folder.root).also { rig = it }
+        rig.model.load()
+        lateinit var focus: FocusManager
+        compose.setContent {
+            focus = LocalFocusManager.current
+            SettingsScreen(rig.model)
+        }
+        val field = compose.onNode(hasSetTextAction())
+
+        field.performClick()
+        field.performTextReplacement("30")
+        assertEquals(7, rig.settings.retentionDays)
+        compose.runOnIdle { focus.clearFocus() }
+        compose.waitForIdle()
+
+        assertEquals(30, rig.settings.retentionDays)
     }
 }

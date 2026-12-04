@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
+import campuslife.android.R
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.CaptureOutbox
 import campuslife.wire.CommitCapture
@@ -26,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowToast
 
 /** Decision 14: what another app shares is copied into a Capture before the share screen goes. */
 @RunWith(AndroidJUnit4::class)
@@ -126,6 +128,45 @@ class ShareActivityTest {
         share(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, own))
 
         assertEquals(emptyList<CaptureOutbox.CaptureView>(), captures())
+    }
+
+    @Test
+    fun `a share the user left while it copied is still kept, and the user told`() {
+        val gate = CountDownLatch(1)
+        val uri = Uri.parse("content://campuslife.test/left")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) {
+            gate.await()
+            "abc".byteInputStream()
+        }
+        val controller = Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup()
+
+        // Back while it copies: the screen goes, the copy does not.
+        controller.get().finish()
+        controller.pause().stop().destroy()
+        gate.countDown()
+
+        waitUntil { ShadowToast.getLatestToast() != null }
+        assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
+        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+    }
+
+    @Test
+    fun `a screen restored after its copy ended does not copy again`() {
+        val opened = AtomicInteger()
+        val uri = Uri.parse("content://campuslife.test/done")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) {
+            opened.incrementAndGet()
+            "abc".byteInputStream()
+        }
+        val first = Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup()
+        waitUntil { first.get().isFinishing }
+        val saved = Bundle().also { first.saveInstanceState(it) }
+        first.pause().stop().destroy()
+
+        finished(Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup(saved))
+
+        assertEquals(1, opened.get())
+        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
     }
 
     private fun provided(uri: String, content: String): Uri =

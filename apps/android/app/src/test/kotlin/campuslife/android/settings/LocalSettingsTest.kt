@@ -35,12 +35,14 @@ class LocalSettingsTest {
     }
 
     @Test
-    fun `a retention outside 0 to 365 days is kept at the nearer end`() {
+    fun `a retention outside 1 to 365 days is kept at the nearer end, a 0 kept before too`() {
         val settings = LocalSettings(prefs)
 
-        settings.retentionDays = -1
-        assertEquals(0, settings.retentionDays)
+        settings.retentionDays = 0
+        assertEquals(1, settings.retentionDays)
         settings.retentionDays = 1000
         assertEquals(365, settings.retentionDays)
+        prefs.edit().putInt(LocalSettings.RETENTION_DAYS, 0).commit()
+        assertEquals(1, settings.retentionDays)
     }
 }
