@@ -86,7 +86,8 @@ class ShareActivityTest {
         finished(controller)
 
         assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
-        assertEquals(listOf(Origin(OriginType.SHARE)), commits().map { it.capture.origin })
+        // Robolectric names a referrer of its own for every screen; only the origin's type is this test's.
+        assertEquals(listOf(OriginType.SHARE), commits().map { it.capture.origin.type })
     }
 
     @Test
