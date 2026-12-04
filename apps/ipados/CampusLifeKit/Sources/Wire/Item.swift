@@ -160,7 +160,7 @@ public struct AssignmentFields: Sendable, Hashable, Codable {
     public var courseID: String
     public var dueText: String?
     public var submission: String?
-    public var progress: Progress?
+    public var progress: ItemProgress?
     public var priority: Priority?
     public var reminders: [Instant]?
 
@@ -185,13 +185,13 @@ public struct ExamFields: Sendable, Hashable, Codable {
 }
 
 public struct TaskFields: Sendable, Hashable, Codable {
-    public var progress: Progress
+    public var progress: ItemProgress
     public var priority: Priority?
     public var reminders: [Instant]?
 }
 
 /// common/progress: a task's state, and an assignment's or an application's when the user tracks it (#10 decision 5).
-public enum Progress: String, Sendable, Hashable, Codable, CaseIterable {
+public enum ItemProgress: String, Sendable, Hashable, Codable, CaseIterable {
     case inbox, planned, blocked, completed, cancelled
     case inProgress = "in_progress"
 }
@@ -243,7 +243,7 @@ public struct OpportunityFields: Sendable, Hashable, Codable {
     public var organizationID: String?
     public var url: String?
     public var documentsText: String?
-    public var progress: Progress?
+    public var progress: ItemProgress?
     public var priority: Priority?
     public var reminders: [Instant]?
 

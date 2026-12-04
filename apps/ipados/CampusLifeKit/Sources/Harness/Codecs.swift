@@ -38,7 +38,7 @@ func codec(for schemaID: String) throws -> Codec {
     case "common/open_name": return Codec(String.self)
     case "common/original_text": return Codec(String.self)
     case "common/priority": return Codec(Priority.self)
-    case "common/progress": return Codec(Wire.Progress.self)
+    case "common/progress": return Codec(ItemProgress.self)
     case "common/reminders": return Codec([Instant].self)
     case "common/sha256": return Codec(String.self)
     case "common/tz": return Codec(String.self)
