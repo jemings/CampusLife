@@ -6,8 +6,11 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -15,6 +18,7 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
+import campuslife.android.capture.ShareCopies
 import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
@@ -162,6 +166,15 @@ class AppGraph(
 
     /** Decision 14: what other apps share and the system file picker gives. */
     val shares: Shares by lazy { Shares(captures) }
+
+    /** Work that outlives every screen and ends with the process: the copies of shares (decision 14). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** A share's copy goes on and is told of when the user has left its screen. */
+    val shareCopies: ShareCopies by lazy {
+        val main = Handler(Looper.getMainLooper())
+        ShareCopies(scope) { said -> main.post { Toast.makeText(context, said, Toast.LENGTH_SHORT).show() } }
+    }
 
     /** D15: photos, into the recording going on or a camera Capture of their own. */
     val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context)) }

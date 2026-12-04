@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -31,15 +30,14 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
 import campuslife.android.capture.ContentFiles
+import campuslife.android.capture.ShareCopies
 import campuslife.android.capture.Shares
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Takes what another app shares (ACTION_SEND, ACTION_SEND_MULTIPLE) and makes it a Capture, copying every content://
@@ -54,8 +52,9 @@ class ShareActivity : ComponentActivity() {
                 val shared = intent
                 val from = referrer?.takeIf { it.scheme == ANDROID_APP }?.host?.takeIf { it.isNotEmpty() }
                 val resolver = application.contentResolver
-                val shares = (application as CampusLifeApplication).graph.shares
-                ShareCopy(createSavedStateHandle()) { copyOf(shared, from, resolver, shares) }
+                val graph = (application as CampusLifeApplication).graph
+                val shares = graph.shares
+                ShareCopy(createSavedStateHandle(), graph.shareCopies) { copyOf(shared, from, resolver, shares) }
             }
         }
     }
@@ -73,9 +72,9 @@ class ShareActivity : ComponentActivity() {
             }
         }
         val model = copy
+        // The app tells how the share ended (ShareCopies); this screen only goes once it did.
         lifecycleScope.launch {
-            val said = model.said.filterNotNull().first()
-            Toast.makeText(this@ShareActivity, said, Toast.LENGTH_SHORT).show()
+            model.said.filterNotNull().first()
             finish()
         }
     }
@@ -86,19 +85,17 @@ class ShareActivity : ComponentActivity() {
 }
 
 /**
- * The copy of one share, which starts as the model is made and outlives a turned screen. A model made again after the
+ * The screen's hold on the copy of one share, which [copies] runs in the app's scope. A model made again after the
  * process died copies again unless its saved state says the copy ended: the grant to read lasts as long as the task.
  */
-class ShareCopy(private val saved: SavedStateHandle, copy: () -> Int) : ViewModel() {
-    /** What to tell the user as the share ends, once the copy ended; null while it runs. */
+class ShareCopy(private val saved: SavedStateHandle, copies: ShareCopies, copy: () -> Int) : ViewModel() {
+    /** What the user was told as the share ended, once the copy ended; null while it runs. */
     val said: StateFlow<Int?> = saved.getStateFlow(SAID, null)
 
     init {
         if (saved.get<Int>(SAID) == null) {
-            viewModelScope.launch {
-                val said = withContext(Dispatchers.IO) { copy() }
-                saved[SAID] = said
-            }
+            val copying = copies.start(copy)
+            viewModelScope.launch { saved[SAID] = copying.await() }
         }
     }
 
