@@ -74,7 +74,7 @@ class SettingsModel(
         val plan = current.value.freeing ?: return
         current.update { it.copy(freeing = null) }
         work {
-            val freed = cleanup.free(cleanup.plan())
+            val freed = cleanup.free(plan)
             val waiting = cleanup.plan().notBackedUp
             current.update { it.copy(freed = freed, waitingForBackup = waiting) }
         }

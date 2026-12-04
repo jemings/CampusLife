@@ -72,6 +72,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
             value = days,
             onValueChange = { days = it },
             modifier = Modifier.fillMaxWidth().onFocusChanged {
+                if (editing && !it.isFocused) keepDays()
                 editing = it.isFocused
             },
             label = { Text(stringResource(R.string.settings_retention_days)) },
