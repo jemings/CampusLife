@@ -422,6 +422,104 @@ class RecordingsTest {
     }
 
     @Test
+    fun `a silenced microphone that goes on through a pause is recorded again from the resume`() {
+        recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        clock.advance(1_000)
+        recordings.pause()
+        recordings.silenced(true)
+        clock.advance(1_000)
+        recordings.resume()
+        clock.advance(1_000)
+        recordings.silenced(false)
+        recordings.stop()
+
+        assertEquals(
+            listOf(
+                event(START, 0, 0),
+                event(SEGMENT_OPEN, 0, 0),
+                event(PAUSE, 1_000, 1_000),
+                event(RESUME, 2_000, 1_000),
+                event(SILENCED, 2_000, 1_000),
+                event(RESUME, 3_000, 2_000),
+                event(SEGMENT_CLOSE, 3_000, 2_000),
+                event(STOP, 3_000, 2_000),
+            ),
+            captureCommits().single().capture.timeline!!.events,
+        )
+    }
+
+    @Test
+    fun `a microphone silenced as one recording stops does not silence the next`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        recordings.start(course)
+        recorder.write("abc")
+        recordings.silenced(true)
+        recordings.stop()
+
+        recordings.start(course)
+        recorder.write("de")
+        clock.advance(1_000)
+        recordings.stop()
+
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), captureCommits().last().capture.timeline!!.events.map { it.type })
+    }
+
+    @Test
+    fun `a recording whose journal cannot be written as it stops, as on a full disk, still ends and is named unsealed`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        // The disk is full: neither the journal nor a Blob can be written.
+        assertTrue(File(root, "$id/recording.json.partial").mkdir())
+        val blobs = File(folder.root, "blobs")
+        blobs.setWritable(false)
+        try {
+            runCatching { recordings.stop() }
+
+            assertEquals(Recordings.State.Idle, recordings.state.value)
+            assertEquals(listOf(id), recordings.unsealed.value)
+            assertTrue(File(root, id).isDirectory)
+        } finally {
+            blobs.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `a recording whose journal cannot be written as a segment rotates ends there, and nothing escapes the recorder`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        assertTrue(File(root, "$id/recording.json.partial").mkdir())
+
+        recorder.rotate()
+
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+        assertEquals(listOf("start", "stop"), recorder.calls)
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
+        assertEquals(STOP, capture.timeline!!.events.last().type)
+    }
+
+    @Test
+    fun `recovered recordings that cannot be listed on disk are all still sealed, and listed for now`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val first = recordings.start(course)
+        recorder.write("abc")
+        val other = FakeRecorder()
+        val second = Recordings(root, campus, captures, { other }, clock).start(course)
+        other.write("de")
+        assertTrue(File(root, "recovered.json.partial").mkdir())
+
+        val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+        next.recover()
+
+        assertEquals(setOf(first, second), captureCommits().map { it.capture.id }.toSet())
+        assertEquals(setOf(first, second), next.recovered.value.map { it.captureId }.toSet())
+        next.dismissRecovered()
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+    }
+
+    @Test
     fun `a recording whose process died is sealed from what it left, its open segment too, and shown as recovered`() {
         val course = campus.addCourse("자료구조", CourseFields())
         val id = recordings.start(course)

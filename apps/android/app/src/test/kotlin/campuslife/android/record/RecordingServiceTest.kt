@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(AndroidJUnit4::class)
 class RecordingServiceTest {
@@ -53,11 +55,12 @@ class RecordingServiceTest {
 
     @Test
     fun `the system does not start a recording service again after it killed the process`() {
-        val service = Robolectric.buildService(RecordingService::class.java).create().get()
+        val service = Robolectric.buildService(RecordingService::class.java).create()
 
-        val restart = service.onStartCommand(Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 1)
+        val restart = service.get().onStartCommand(Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 1)
 
         assertEquals(Service.START_NOT_STICKY, restart)
+        end(service)
     }
 
     @Test
@@ -76,19 +79,39 @@ class RecordingServiceTest {
         val service = startRecording()
 
         val id = (app.graph.recordings.state.value as Recordings.State.Recording).captureId
-        val journal = File(app.filesDir, "${AppGraph.RECORDINGS}/$id/recording.json").readText()
-        val timeline = wireJson.decodeFromJsonElement(Timeline.serializer(), wireJson.parseToJsonElement(journal).jsonObject.getValue("timeline"))
-        assertEquals(listOf(TimelineEventType.START, TimelineEventType.INTERRUPTED), timeline.events.take(2).map { it.type })
+        assertEquals(listOf(TimelineEventType.START, TimelineEventType.INTERRUPTED), journalEvents(id).take(2))
         stopRecording(service)
     }
 
+    @Test
+    fun `a recording the system silences as it starts is silenced from then on`() {
+        val service = startRecording { started ->
+            val audio = shadowOf(started.getSystemService(AudioManager::class.java))
+            val config = audio.createActiveRecordingConfiguration(1, MediaRecorder.AudioSource.MIC, app.packageName)
+            ReflectionHelpers.setField(config, "mClientSilenced", true)
+            audio.setActiveRecordingConfigurations(listOf(config), false)
+        }
+
+        val id = (app.graph.recordings.state.value as Recordings.State.Recording).captureId
+        waitFor { TimelineEventType.SILENCED in journalEvents(id) }
+        stopRecording(service)
+    }
+
+    private fun journalEvents(id: String): List<TimelineEventType> {
+        val journal = File(app.filesDir, "${AppGraph.RECORDINGS}/$id/recording.json").readText()
+        val timeline = wireJson.decodeFromJsonElement(Timeline.serializer(), wireJson.parseToJsonElement(journal).jsonObject.getValue("timeline"))
+        return timeline.events.map { it.type }
+    }
+
     /** Starts recording a new course through the service, as the screen does, and waits for it to be recording. */
-    private fun startRecording(): ServiceController<RecordingService> {
+    private fun startRecording(before: (RecordingService) -> Unit = {}): ServiceController<RecordingService> {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         var course = ""
         thread { course = Campus(app.graph.items).addCourse("자료구조", CourseFields()) }.join()
         val start = Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_START).putExtra(RecordingService.EXTRA_COURSE_ID, course)
-        val service = Robolectric.buildService(RecordingService::class.java, start).create().startCommand(0, 1)
+        val service = Robolectric.buildService(RecordingService::class.java, start).create()
+        before(service.get())
+        service.startCommand(0, 1)
         waitFor { app.graph.recordings.state.value is Recordings.State.Recording }
         return service
     }
@@ -97,6 +120,12 @@ class RecordingServiceTest {
     private fun stopRecording(service: ServiceController<RecordingService>) {
         service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)
         waitFor { app.graph.recordings.state.value == Recordings.State.Idle }
+        end(service)
+    }
+
+    /** Waits for the service to finish what it was told on its thread, then destroys it. */
+    private fun end(service: ServiceController<RecordingService>) {
+        waitFor { shadowOf(service.get()).isStoppedBySelf }
         shadowOf(Looper.getMainLooper()).idle()
         service.destroy()
         shadowOf(Looper.getMainLooper()).idle()

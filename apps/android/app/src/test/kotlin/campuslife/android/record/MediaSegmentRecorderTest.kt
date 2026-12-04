@@ -57,12 +57,20 @@ class MediaSegmentRecorderTest {
 
     @Test
     fun `as a file nears its size the next one is given, and as it starts the one before closes`() {
-        val recorder = MediaSegmentRecorder(app) { context -> MediaRecorder(context).also(made::add) }
+        val given = mutableListOf<File>()
+        val recorder = MediaSegmentRecorder(app) { context ->
+            object : MediaRecorder(context) {
+                override fun setNextOutputFile(file: File) {
+                    given += file
+                }
+            }.also(made::add)
+        }
         recorder.start(nextFile(), ::nextFile, heard)
         val media = made.single()
         val info = shadowOf(media).infoListener
 
         info.onInfo(media, MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING, 0)
+        assertEquals(listOf(File(folder.root, "seg-1")), given)
         assertEquals(listOf("open seg-0"), heard.said)
         info.onInfo(media, MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED, 0)
         recorder.stop()
