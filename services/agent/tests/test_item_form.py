@@ -248,3 +248,155 @@ async def test_a_repeat_on_a_day_seoul_skipped_says_which_occurrence_moved(tmp_p
 
     assert made_ == ["1987-05-02T17:30:00.000Z", "1987-05-09T17:30:00.000Z"]
     assert answer.status_code == 200 and "1987-05-10 03:30" in answer.text
+
+
+DUE_AT = "2027-03-16T14:59:00.000Z"
+"""23:59 on 2027-03-16 in Seoul."""
+
+
+async def edited(client, item_id, query="", **typed):
+    return await sent(client, f"/items/{item_id}/edit{query}", f"/items/{item_id}/edit", **typed)
+
+
+async def test_an_item_is_edited_key_by_key_and_keeps_what_was_left_alone(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "body": "Pages 1-9", "due_at": DUE_AT, "fields": {"progress": "inbox", "priority": "low"}})
+
+        page, answer = await edited(client, item_id, **{"edit.title": "Read chapter 4", "edit.due_at": "2027-03-17T09:00",
+                                                         "edit.fields.progress": "in_progress"})
+        item = await row(admin, Entity.ITEM, item_id)
+        shown = await client.get(f"/items/{item_id}")
+
+    assert '<input type="datetime-local" name="edit.due_at" value="2027-03-16T23:59">' in page.text
+    assert answer.status_code == 303 and answer.headers["location"] == f"/items/{item_id}"
+    assert (item["title"], item["body"], item["due_at"], item["fields"]) == (
+        "Read chapter 4", "Pages 1-9", "2027-03-17T00:00:00.000Z", {"progress": "in_progress", "priority": "low"})
+    assert f'href="/items/{item_id}/edit"' in shown.text
+
+
+async def test_an_edit_compares_with_what_its_page_showed_so_a_change_since_is_kept_as_a_conflict(tmp_path):
+    """#10 decision 12: from and from_hash are drawn into the page, so a value changed since loses compare-and-set (D18)."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "body": "Pages 1-9", "due_at": DUE_AT})
+        page = await client.get(f"/items/{item_id}/edit")
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "item", "id": item_id, "set": {
+            "title": {"from": TASK["title"], "to": "Changed elsewhere"}}}], admin.core.hub_device)
+
+        answer = await client.post(f"/items/{item_id}/edit", data={**drawn(page.text, f"/items/{item_id}/edit"), "edit.title": "Mine",
+                                                                   "edit.body": "Pages 1-12"}, headers=ORIGIN)
+        item = await row(admin, Entity.ITEM, item_id)
+        records = (await counts(admin))["conflict_records"]
+
+    assert answer.status_code == 409 and "conflict" in answer.text and 'href="/conflicts' in answer.text
+    assert (item["title"], item["body"]) == ("Changed elsewhere", "Pages 1-12")
+    assert records == 1
+
+
+async def test_an_edit_form_sent_twice_is_a_duplicate(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        page, first = await edited(client, item_id, **{"edit.title": "Once"})
+        again = await client.post(f"/items/{item_id}/edit", data={**drawn(page.text, f"/items/{item_id}/edit"), "edit.title": "Twice"},
+                                  headers=ORIGIN)
+
+        assert first.status_code == 303 and again.status_code == 200 and "sent before" in again.text
+        assert (await row(admin, Entity.ITEM, item_id))["title"] == "Once"
+
+
+@pytest.mark.parametrize(("typed", "due_at"), [
+    ({"clear": "due_at"}, None), ({"edit.due_at": ""}, DUE_AT), ({"edit.due_at": "null"}, DUE_AT),
+], ids=["clear-box", "emptied", "null"])
+async def test_a_column_is_cleared_by_its_clear_box_alone(tmp_path, typed, due_at):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "due_at": DUE_AT})
+        page, _ = await edited(client, item_id, **typed)
+        item = await row(admin, Entity.ITEM, item_id)
+
+    assert '<input type="checkbox" name="clear" value="due_at">' in page.text
+    assert 'name="clear" value="title"' not in page.text and 'name="clear" value="fields.progress"' not in page.text
+    assert item.get("due_at") == due_at
+
+
+@pytest.mark.parametrize("typed", [{"clear": "starts_at"}, {"edit.ends_at": "2027-03-10T09:59"}], ids=["start-cleared", "end-before"])
+async def test_an_edit_that_leaves_an_end_before_its_start_or_alone_is_refused_before_anything_is_sent(tmp_path, typed):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {"kind": "event", "title": "Fair", "starts_at": "2027-03-10T01:00:00.000Z",
+                                        "ends_at": "2027-03-10T03:00:00.000Z", "fields": {}})
+        page = await client.get(f"/items/{item_id}/edit")
+        before = await counts(admin)
+        answer = await client.post(f"/items/{item_id}/edit", data={**drawn(page.text, f"/items/{item_id}/edit"), **typed}, headers=ORIGIN)
+        after = await counts(admin)
+
+    assert answer.status_code == 400 and "ends_at" in answer.text
+    assert after == before
+
+
+async def test_making_an_item_all_day_takes_each_of_its_dates_again(tmp_path):
+    """E13: all_day changes what every date column holds, so each one present is typed again or cleared."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {"kind": "event", "title": "Fair", "starts_at": "2027-03-10T01:00:00.000Z", "fields": {}})
+        _, untyped = await edited(client, item_id, "?all_day=1")
+        page, answer = await edited(client, item_id, "?all_day=1", **{"edit.starts_at": "2027-03-10"})
+        item = await row(admin, Entity.ITEM, item_id)
+        timed_page, timed = await edited(client, item_id, "?all_day=0", **{"edit.starts_at": "2027-03-10T09:00"})
+        timed_item = await row(admin, Entity.ITEM, item_id)
+
+    assert untyped.status_code == 400 and "starts_at" in untyped.text
+    assert '<input name="edit.starts_at" value="">' in page.text
+    assert answer.status_code == 303 and (item["all_day"], item["starts_at"]) == (True, {"date": "2027-03-10", "tz": "Asia/Seoul"})
+    assert timed.status_code == 303 and "all_day" not in timed_item and timed_item["starts_at"] == "2027-03-10T00:00:00.000Z"
+
+
+async def test_moving_the_due_time_moves_the_reminders_with_it_unless_asked_not_to(tmp_path):
+    """#10 decision 1: an edit that moves the deadline offers to move the reminders too."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        moved_id = await an_item(admin, {**TASK, "due_at": DUE_AT, "fields": {"progress": "inbox", "reminders": [R1]}})
+        kept_id = await an_item(admin, {**TASK, "due_at": DUE_AT, "fields": {"progress": "inbox", "reminders": [R1]}})
+        page, _ = await edited(client, moved_id, **{"edit.due_at": "2027-03-17T23:59"})
+        kept_page = await client.get(f"/items/{kept_id}/edit")
+        form = {key: value for key, value in drawn(kept_page.text, f"/items/{kept_id}/edit").items() if key != "move_reminders"}
+        await client.post(f"/items/{kept_id}/edit", data={**form, "edit.due_at": "2027-03-14T23:59"}, headers=ORIGIN)
+        moved, kept = await row(admin, Entity.ITEM, moved_id), await row(admin, Entity.ITEM, kept_id)
+        warned = await client.get(f"/items/{kept_id}")
+
+    assert '<input type="checkbox" name="move_reminders" checked>' in page.text
+    assert (moved["due_at"], moved["fields"]["reminders"]) == ("2027-03-17T14:59:00.000Z", ["2027-03-16T23:00:00.000Z"])
+    assert (kept["due_at"], kept["fields"]["reminders"]) == ("2027-03-14T14:59:00.000Z", [R1])
+    assert "after the due time" in warned.text
+
+
+async def test_an_item_goes_to_the_trash_and_back_from_its_page_and_is_not_edited_there(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin)
+        page = await client.get(f"/items/{item_id}")
+        _, deleted = await sent(client, f"/items/{item_id}", f"/items/{item_id}/delete")
+        trashed = await row(admin, Entity.ITEM, item_id)
+        edit_page = await client.get(f"/items/{item_id}/edit")
+        _, restored = await sent(client, f"/items/{item_id}", f"/items/{item_id}/restore")
+        back = await row(admin, Entity.ITEM, item_id)
+
+    assert f'action="/items/{item_id}/restore"' not in page.text
+    assert deleted.status_code == 303 and "deleted_at" in trashed
+    assert edit_page.status_code == 409 and f'action="/items/{item_id}/edit"' not in edit_page.text
+    assert restored.status_code == 303 and "deleted_at" not in back
+
+
+async def test_an_accept_with_a_time_seoul_skipped_says_what_it_was_taken_as(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, TASK)
+
+        _, answer = await suggestion_sent(client, suggestion, **{"edit.due_at": "1987-05-10T02:30"})
+        [item] = await items(admin)
+
+    assert item["due_at"] == "1987-05-09T17:30:00.000Z"
+    assert answer.status_code == 200 and "1987-05-10 03:30" in answer.text and f'href="/items/{item["id"]}"' in answer.text
