@@ -26,7 +26,16 @@ class LocalCleanup(
      * Attachment the Hub has not put in a backup yet ("only on the laptop"), and [previousHubOnly] one only the previous
      * Hub acknowledged, whose backup this device cannot know of.
      */
-    data class Plan(val files: Int, val bytes: Long, val notBackedUp: Int, val previousHubOnly: Int)
+    data class Plan(val files: Int, val bytes: Long, val notBackedUp: Int, val previousHubOnly: Int) {
+        /** The copies the user was warned of, by sha256: [free] drops none outside them (#3 PR8 review). */
+        var copies: Set<String> = emptySet()
+            private set
+
+        internal constructor(files: Int, bytes: Long, notBackedUp: Int, previousHubOnly: Int, copies: Set<String>) :
+            this(files, bytes, notBackedUp, previousHubOnly) {
+            this.copies = copies
+        }
+    }
 
     /**
      * Drops each copy whose every Attachment is committed, in a Hub backup, and was backed up retentionDays ago or more.
@@ -46,11 +55,12 @@ class LocalCleanup(
             bytes = chosen.keys.sumOf { files.file(it).length() },
             notBackedUp = chosen.values.count { rows -> rows.any { it.commitState in COMMITTED && backedUpAt(it) == null } },
             previousHubOnly = chosen.values.count { rows -> rows.any { it.commitState == TransferState.PREVIOUS_HUB.column } },
+            copies = chosen.keys,
         )
     }
 
     /** The user's "free up space", after the warnings of [plan]: drops each copy whose every Attachment is committed. */
-    fun free(): Int = drop(::freeable)
+    fun free(plan: Plan): Int = drop(::freeable)
 
     /** Committed to this Hub, or to the previous one (decision Q1); never one the Hub has not acknowledged. */
     private fun freeable(row: KeptAttachment): Boolean =

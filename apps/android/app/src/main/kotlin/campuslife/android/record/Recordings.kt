@@ -59,7 +59,8 @@ class Recordings(
     sealed interface State {
         data object Idle : State
 
-        data class Recording(val captureId: String, val courseId: String, val paused: Boolean) : State
+        /** [cloudPolicy] is the recording's own, fixed as it started (D8), whatever becomes of its course. */
+        data class Recording(val captureId: String, val courseId: String, val paused: Boolean, val cloudPolicy: CloudPolicy) : State
     }
 
     /** A recording whose process died, sealed from what it left; shown as recovered on this device only. */
@@ -118,7 +119,7 @@ class Recordings(
             check(dir.mkdirs()) { "cannot make $dir" }
             recording.write()
             live = recording
-            states.value = State.Recording(captureId, courseId, paused = false)
+            states.value = State.Recording(captureId, courseId, paused = false, journal.cloudPolicy)
             running = true
             recording.recorder.start(recording.nextFile(), recording::nextFile, recording)
             // A journal that could not be written as the first segment opened has ended the recording already.
@@ -156,7 +157,7 @@ class Recordings(
         recording.runningSince = null
         recording.spans += Span(TimelineEventType.PAUSE)
         if (!keep(recording)) return
-        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true)
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true, recording.journal.cloudPolicy)
     }
 
     @Synchronized
@@ -173,7 +174,7 @@ class Recordings(
         recording.reopen(TimelineEventType.INTERRUPTED, calling, now)
         recording.reopen(TimelineEventType.SILENCED, silencing, now)
         if (!keep(recording)) return
-        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false, recording.journal.cloudPolicy)
     }
 
     /**

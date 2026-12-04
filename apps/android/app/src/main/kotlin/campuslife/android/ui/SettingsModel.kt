@@ -71,10 +71,10 @@ class SettingsModel(
 
     /** The user confirmed what [askToFree] showed; nothing goes unless they were asked. */
     fun confirmFree() {
-        if (current.value.freeing == null) return
+        val plan = current.value.freeing ?: return
         current.update { it.copy(freeing = null) }
         work {
-            val freed = cleanup.free()
+            val freed = cleanup.free(plan)
             val waiting = cleanup.plan().notBackedUp
             current.update { it.copy(freed = freed, waitingForBackup = waiting) }
         }

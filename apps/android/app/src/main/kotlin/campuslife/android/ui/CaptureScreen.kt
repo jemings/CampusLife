@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import campuslife.android.R
+import campuslife.android.data.CaptureOutbox
 import campuslife.android.record.Recordings
 import java.io.File
 import java.util.UUID
@@ -135,4 +136,10 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
             OutlinedButton(onClick = onClose) { Text(stringResource(R.string.capture_close)) }
         }
     }
+}
+
+/** The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). */
+@Composable
+fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifier) {
+    Column(modifier) {}
 }

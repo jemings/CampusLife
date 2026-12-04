@@ -94,10 +94,11 @@ class AppGraph(
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
     private val clock: Clock = Clock.systemUTC()
-    private val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
+    /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
+    internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
     private val http by lazy { HubHttp.client() }
-    private val store by lazy { SyncStore(db, files, clock) }
+    internal val store by lazy { SyncStore(db, files, clock) }
     private val scheduler by lazy { SyncScheduler(WorkManager.getInstance(context)) }
 
     /** WorkManager is set up when a schedule first changes, not when the app opens. */
@@ -166,7 +167,7 @@ class AppGraph(
     val photos: Photos by lazy { Photos(captures, recordings, Campus(items), AndroidRecordingClock(context)) }
 
     val capture: CaptureModel by lazy {
-        CaptureModel(photos, shares, recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     val settingsModel: SettingsModel by lazy {

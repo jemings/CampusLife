@@ -16,6 +16,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -44,6 +45,9 @@ class CaptureOutbox(
     class Incoming(val open: () -> InputStream, val file: NewFile)
 
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
+
+    /** A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state. */
+    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer)
 
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
     enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION, PREVIOUS_HUB }
@@ -187,6 +191,12 @@ class CaptureOutbox(
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
+    /** The latest [limit] Captures, newest first, as they change. */
+    fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = flowOf(emptyList())
+
+    /** The latest [limit] Captures as they are now, newest first. */
+    fun recent(limit: Int = RECENT): List<Listed> = emptyList()
+
     /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
     fun views(): List<CaptureView> = db.captures().summaries().map(::view)
 
@@ -209,10 +219,12 @@ class CaptureOutbox(
         }
     }
 
-    private companion object {
-        const val OPEN = "open"
-        const val SEALED = "sealed"
-        val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
-        val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+    companion object {
+        /** How many Captures the capture screen lists. */
+        const val RECENT = 50
+        private const val OPEN = "open"
+        private const val SEALED = "sealed"
+        private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
+        private val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
     }
 }

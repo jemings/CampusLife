@@ -70,6 +70,10 @@ class PairingVault(private val file: File, private val sealer: Sealer) {
         file.rewrite { it.write(sealed) }
     }
 
+    /** The record of a new pairing, replacing whatever record there was. */
+    @Synchronized
+    fun replace(record: Record) = write(record)
+
     /**
      * POST /v1/devices/me/token, sent with [used], answered [token]. The request went through, so [used] is the token
      * now, and [token] the one to use; one given before and never used no longer works.
