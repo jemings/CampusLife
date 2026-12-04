@@ -47,7 +47,7 @@ class LocalCleanup(
     fun auto(): Int {
         val now = clock.instant()
         val keep = Duration.ofDays(retentionDays().toLong())
-        return drop { freeable(it) && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
+        return drop { it.commitState in COMMITTED && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
     }
 
     fun plan(): Plan {
@@ -65,7 +65,7 @@ class LocalCleanup(
      * The user's "free up space", after the warnings of [plan]: drops the copies [plan] named whose every Attachment is
      * still committed. A copy that came to qualify after the user was warned stays until they are asked again.
      */
-    fun free(plan: Plan): Int = drop(::freeable)
+    fun free(plan: Plan): Int = drop { it.sha256 in plan.copies && freeable(it) }
 
     /** Committed to this Hub, or to the previous one (decision Q1); never one the Hub has not acknowledged. */
     private fun freeable(row: KeptAttachment): Boolean =
@@ -84,7 +84,7 @@ class LocalCleanup(
             val chosen = chosen(qualifies)
             for (sha256 in chosen.keys) db.blobs().remove(sha256)
             for (captureId in chosen.values.flatten().map { it.captureId }.toSet()) {
-                if (db.captures().blobsOf(captureId).all { it in chosen }) {
+                if (db.captures().blobsOf(captureId).all { it in chosen || !files.has(it) }) {
                     db.outbox().removeCommitsOf(captureId)
                     db.captures().remove(captureId)
                 }

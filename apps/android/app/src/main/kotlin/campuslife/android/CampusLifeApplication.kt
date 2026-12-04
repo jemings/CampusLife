@@ -116,6 +116,7 @@ class AppGraph(
             BuildConfig.VERSION_NAME,
             passed = {
                 alarms.replan()
+                cleanUp()
             },
         )
     }
