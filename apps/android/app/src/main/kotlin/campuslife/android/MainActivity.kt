@@ -7,23 +7,29 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
+import campuslife.android.ui.CaptureScreen
+import campuslife.android.ui.DeviceNotSecure
 import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
+import campuslife.android.ui.SettingsScreen
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -41,23 +47,37 @@ class MainActivity : ComponentActivity() {
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
         thread(name = "alarm-plan") { graph.alarms.replan() }
         setContent {
+            val settings by graph.settingsModel.state.collectAsState()
+            val secure = settings.deviceSecure
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        PrimaryTabRow(selectedTabIndex = tab) {
+                        // Decision 12: the data is protected at rest only under a screen lock.
+                        if (!secure) DeviceNotSecure(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        PrimaryScrollableTabRow(selectedTabIndex = tab) {
                             Tab(selected = tab == LINK_TAB, onClick = { tab = LINK_TAB }, text = { Text(stringResource(R.string.tab_link)) })
                             Tab(selected = tab == CAMPUS_TAB, onClick = { tab = CAMPUS_TAB }, text = { Text(stringResource(R.string.tab_campus)) })
                             Tab(selected = tab == RECORD_TAB, onClick = { tab = RECORD_TAB }, text = { Text(stringResource(R.string.tab_record)) })
+                            Tab(selected = tab == CAPTURE_TAB, onClick = { tab = CAPTURE_TAB }, text = { Text(stringResource(R.string.tab_capture)) })
+                            Tab(selected = tab == SETTINGS_TAB, onClick = { tab = SETTINGS_TAB }, text = { Text(stringResource(R.string.tab_settings)) })
                         }
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
-                            else -> RecordScreen(graph.record)
+                            RECORD_TAB -> RecordScreen(graph.record) { tab = CAPTURE_TAB }
+                            CAPTURE_TAB -> CaptureScreen(graph.capture)
+                            else -> SettingsScreen(graph.settingsModel)
                         }
                     }
                 }
             }
         }
+    }
+
+    /** A screen lock the user set meanwhile, or copies a pass dropped, show as the app comes back. */
+    override fun onResume() {
+        super.onResume()
+        (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -85,6 +105,8 @@ class MainActivity : ComponentActivity() {
         const val LINK_TAB = 0
         const val CAMPUS_TAB = 1
         const val RECORD_TAB = 2
+        const val CAPTURE_TAB = 3
+        const val SETTINGS_TAB = 4
 
         /** What the recording's own notification opens: the recording going on. */
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
