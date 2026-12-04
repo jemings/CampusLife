@@ -125,5 +125,4 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (ACKED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
     (PULLING to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
     (SETTLED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
-    (PREVIOUS_HUB to OutboxEvent.EPOCH_CHANGED) to PENDING,
 )
