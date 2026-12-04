@@ -40,8 +40,6 @@ class MainActivity : ComponentActivity() {
         pairing.load()
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
         thread(name = "alarm-plan") { graph.alarms.replan() }
-        // A recording whose process died is sealed from what it left (decision 13): START_NOT_STICKY, so it is now.
-        thread(name = "recording-recovery") { graph.recordings.recover() }
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {

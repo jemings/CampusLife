@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -42,12 +43,34 @@ import campuslife.android.ui.RecordModel
 import java.io.File
 import java.time.Clock
 import javax.crypto.SecretKey
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
+
+    /**
+     * A recording whose process died is sealed from what it left as a process starts again, whatever started it
+     * (decision 13): the service is START_NOT_STICKY, and a new process has no recording going on. The screen shows
+     * what was recovered as the list changes.
+     */
+    override fun onCreate() {
+        super.onCreate()
+        thread(name = "recording-recovery") {
+            try {
+                graph.recordings.recover()
+            } catch (failure: Exception) {
+                // The store cannot be read now; the folders stay for the next process.
+                Log.w(TAG, "recordings were not recovered", failure)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "CampusLifeApplication"
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()

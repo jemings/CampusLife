@@ -41,6 +41,7 @@ fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier) {
     val state by model.state.collectAsState()
     val course by model.course.collectAsState()
     val recovered by model.recovered.collectAsState()
+    val unsealed by model.unsealed.collectAsState()
     // The microphone and the recording's notification are asked for as the user taps start, then it starts.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) model.start()
@@ -85,6 +86,10 @@ fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier) {
                 }
                 Button(onClick = model::stop) { Text(stringResource(R.string.record_stop)) }
             }
+        }
+        if (unsealed.isNotEmpty()) {
+            HorizontalDivider()
+            Text(stringResource(R.string.record_unsealed, unsealed.size), color = MaterialTheme.colorScheme.error)
         }
         if (recovered.isNotEmpty()) {
             HorizontalDivider()

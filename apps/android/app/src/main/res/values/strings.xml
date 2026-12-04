@@ -106,6 +106,7 @@
     <string name="record_stop">중지</string>
     <string name="record_recovered">복구된 녹음</string>
     <string name="record_recovered_seen">확인</string>
+    <string name="record_unsealed">녹음 %1$d개를 저장하지 못했습니다. 저장 공간을 확보하면 앱이 다시 시작될 때 다시 저장합니다.</string>
     <string name="record_channel">녹음</string>
     <string name="record_notification">강의를 녹음하고 있습니다</string>
 </resources>

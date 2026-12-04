@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** What the recording screen asks of the recording service; it records in the foreground, as the user asked. */
 interface RecordCommands {
@@ -25,7 +26,7 @@ class RecordModel(
     private val recordings: Recordings,
     private val commands: RecordCommands,
     campus: Campus,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) {
     private val chosen = MutableStateFlow<String?>(null)
 
@@ -35,6 +36,9 @@ class RecordModel(
     val state: StateFlow<Recordings.State> = recordings.state
 
     val recovered: StateFlow<List<Recordings.Recovered>> = recordings.recovered
+
+    /** Recordings that could not be sealed, as on a full disk; they are tried again as the app starts again. */
+    val unsealed: StateFlow<List<String>> = recordings.unsealed
 
     /** The course the next recording is of: the one a pre-class notification named, or the one the user picked. */
     val course: StateFlow<String?> = chosen.asStateFlow()
@@ -54,5 +58,8 @@ class RecordModel(
 
     fun stop() = commands.stop()
 
-    fun dismissRecovered() = recordings.dismissRecovered()
+    /** The list is kept on disk: written off the main thread. */
+    fun dismissRecovered() {
+        scope.launch { recordings.dismissRecovered() }
+    }
 }
