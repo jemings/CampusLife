@@ -67,7 +67,8 @@ class RecordingService : Service() {
                     else -> finishIfIdle()
                 }
             } catch (failure: Exception) {
-                // A journal that cannot be written: the recording goes on or has ended, and the app stays up.
+                // Recordings ends a recording whose journal or seal fails, so what lands here was not foreseen: it is
+                // logged and the app stays up; a recording it ended takes the service down with it.
                 Log.w(TAG, "recording command $action failed", failure)
                 finishIfIdle()
             }

@@ -118,15 +118,18 @@ class Recordings(
             states.value = State.Recording(captureId, courseId, paused = false)
             running = true
             recording.recorder.start(recording.nextFile(), recording::nextFile, recording)
+            // A journal that could not be written as the first segment opened has ended the recording already.
+            if (live !== recording) throw IOException("the journal of $captureId could not be written as it started")
             // MediaRecorder does not say when it began: the start lies between before and now.
             val took = clock.monoNs() - before
             recording.journal = recording.journal.copy(startUncertaintyMs = (took + NANOS_PER_MS - 1) / NANOS_PER_MS)
             recording.write()
         } catch (failure: Exception) {
+            val ending = live === recording
             live = null
             states.value = State.Idle
             // A recorder that runs with no recording to keep would hold the microphone with no notification.
-            if (running) {
+            if (running && ending) {
                 try {
                     recording.recorder.stop()
                 } catch (_: Exception) {
@@ -149,7 +152,7 @@ class Recordings(
         recording.mediaMs = recording.mediaAt(now)
         recording.runningSince = null
         recording.spans += Span(TimelineEventType.PAUSE)
-        recording.write()
+        if (!keep(recording)) return
         states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true)
     }
 
@@ -166,7 +169,7 @@ class Recordings(
         // A call or a silenced microphone that began while paused and goes on is recorded from here.
         recording.reopen(TimelineEventType.INTERRUPTED, calling, now)
         recording.reopen(TimelineEventType.SILENCED, silencing, now)
-        recording.write()
+        if (!keep(recording)) return
         states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
     }
 
@@ -188,7 +191,8 @@ class Recordings(
     fun stop() {
         val recording = live ?: return
         recording.recorder.stop()
-        end(recording)
+        // A journal that could not be written as the last segment closed has ended it already.
+        if (live === recording) end(recording)
     }
 
     /**
@@ -232,17 +236,49 @@ class Recordings(
             }
             else -> return
         }
-        recording.write()
+        keep(recording)
     }
 
-    /** The recording ended, by the user or by the recorder: its stop, then its seal. */
+    /**
+     * Writes the journal of [recording]; one that cannot be written, as on a full disk, ends the recording, since the
+     * next segment could not be written either. False when it ended.
+     */
+    private fun keep(recording: Live): Boolean = try {
+        recording.write()
+        true
+    } catch (failure: Exception) {
+        Log.w(TAG, "the journal of recording ${recording.captureId} cannot be written; it ends", failure)
+        if (live === recording) {
+            // The recorder's own reports from here are not this recording's.
+            live = null
+            try {
+                recording.recorder.stop()
+            } catch (_: Exception) {
+                // The recorder is stopping anyway; the failure to report is the journal's.
+            }
+            end(recording)
+        }
+        false
+    }
+
+    /**
+     * The recording ended, by the user, by the recorder or by a journal that cannot be written: its stop, then its
+     * seal from the timeline it has, whether or not that reached the journal.
+     */
     private fun end(recording: Live) {
         val now = clock.monoNs()
         recording.event(TimelineEventType.STOP, now)
         recording.journal = recording.journal.copy(anchors = recording.journal.anchors + TimelineAnchor(clock.wallMs(), now))
-        recording.write()
+        try {
+            recording.write()
+        } catch (failure: Exception) {
+            Log.w(TAG, "the journal of recording ${recording.captureId} cannot be written as it stops", failure)
+        }
         live = null
         states.value = State.Idle
+        // The system silences a recording, not the microphone: the next recording starts unsilenced (calls are read
+        // again as it starts).
+        silencing = false
         finish(recording.captureId, recording.dir, recording.journal.timeline())
     }
 
@@ -326,7 +362,12 @@ class Recordings(
                 ),
             )
         }
-        replace(File(root, RECOVERED), JsonArray(rows).toString())
+        try {
+            replace(File(root, RECOVERED), JsonArray(rows).toString())
+        } catch (failure: Exception) {
+            // As on a full disk: the list is shown for now, and the recordings it names are sealed either way.
+            Log.w(TAG, "the recovered recordings cannot be kept on disk", failure)
+        }
         recovering.value = list
     }
 
@@ -432,7 +473,7 @@ class Recordings(
                     if (!paused) runningSince = now
                 }
                 event(type, now)
-                write()
+                keep(this)
             }
         }
     }
