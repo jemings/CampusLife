@@ -11,7 +11,8 @@ import java.time.Duration
 /**
  * [SegmentRecorder] over MediaRecorder.setNextOutputFile (D15 (a)): AAC in MPEG-4, so each segment is audio/mp4. It
  * rotates by size, so [SEGMENT_BYTES] keeps each segment within five minutes. Whether a file is complete when the next
- * one is reported started is for #53 to find on a device (O3).
+ * one is reported started is for #53 to find on a device (O3), and so is what a file open when the process died holds:
+ * until then such a file is sealed as it is unless it is empty.
  */
 class MediaSegmentRecorder(
     private val context: Context,
@@ -61,12 +62,15 @@ class MediaSegmentRecorder(
 
     override fun stop() {
         val media = recorder ?: return
+        val last = current
         try {
             media.stop()
         } catch (_: RuntimeException) {
-            // Stopped before any audio came: the file holds nothing, and the recording drops it.
+            // MediaRecorder.stop throws when no audio came before it; its documentation says the output file is not
+            // properly made then and should be deleted. It may still hold a header, so it is deleted rather than left
+            // to be sealed as a segment nothing can play.
+            last?.delete()
         }
-        val last = current
         val told = listener
         release()
         last?.let { told?.onSegmentClosed(it) }
