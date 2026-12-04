@@ -10,6 +10,8 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.ClassAlarms
+import campuslife.android.data.BlobEvent
+import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
@@ -18,13 +20,17 @@ import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.SlotDraft
 import campuslife.wire.AttachmentRole
+import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.crypto.KeyGenerator
@@ -32,6 +38,7 @@ import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -98,6 +105,32 @@ class AppGraphTest {
         assertEquals(0, classAlarms())
     }
 
+    @Test
+    fun `the end of a pass drops the originals the Hub holds and backed up long enough ago, whatever its outcome`() {
+        linked("https://127.0.0.1:9/")
+        val sha256 = offMain {
+            graph.store.knowHub(HUB_ID, EPOCH)
+            val id = graph.captures.open(Origin(OriginType.CAMERA))
+            graph.captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+            graph.captures.seal(id)
+            val attachment = graph.db.captures().attachments(id).single()
+            graph.store.onUpload(attachment.sha256, BlobEvent.SESSION_OPENED)
+            graph.store.onUpload(attachment.sha256, BlobEvent.HUB_HAS_BLOB)
+            val commit = graph.db.outbox().overlayOf("capture", id).single().mutationId
+            graph.store.onResults(listOf(MutationResult(commit, MutationOutcome.APPLIED)))
+            graph.store.beginPull()
+            graph.store.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false))
+            val backup = Instant.now().minus(Duration.ofDays(30))
+            graph.db.cache().put(CachedRow("attachment", attachment.id, 1, """{"id":"${attachment.id}","backed_up_at":"$backup"}"""))
+            attachment.sha256
+        }
+
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertNull(offMain { graph.db.blobs().get(sha256) })
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), offMain { graph.captures.views() })
+    }
+
     /** A course meeting at noon every day of the coming week in the display zone. */
     private fun everyDay(): CourseDraft {
         val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
@@ -129,5 +162,6 @@ class AppGraphTest {
     private companion object {
         const val HUB_ID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val DEVICE_ID = "7d444840-9dc0-4c8a-9a1b-2a3b4c5d6e7f"
+        const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
     }
 }

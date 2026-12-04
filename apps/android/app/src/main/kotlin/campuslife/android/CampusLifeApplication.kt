@@ -1,21 +1,29 @@
 package campuslife.android
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
+import campuslife.android.capture.Photos
+import campuslife.android.capture.ShareCopies
+import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.LocalCleanup
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.android.link.DeviceLink
@@ -28,6 +36,7 @@ import campuslife.android.record.AndroidRecordingClock
 import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
+import campuslife.android.settings.LocalSettings
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubHttp
 import campuslife.android.sync.Pairing
@@ -38,8 +47,10 @@ import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
+import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.PairingModel
 import campuslife.android.ui.RecordModel
+import campuslife.android.ui.SettingsModel
 import java.io.File
 import java.time.Clock
 import javax.crypto.SecretKey
@@ -81,14 +92,17 @@ class CampusLifeApplication : Application(), Configuration.Provider {
 /** The one store of the app and the one link its passes and pairings go through, so passes never overlap. */
 class AppGraph(
     private val context: Context,
+    /** Deletes the vault's key when the Keystore fails to seal a new pairing with it, so a new one is made (#3 PR8 decision Q2). */
+    private val forgetVaultKey: () -> Unit = { KeystoreKey.forget(VAULT_KEY) },
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
     private val clock: Clock = Clock.systemUTC()
-    private val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
+    /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
+    internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
     private val http by lazy { HubHttp.client() }
-    private val store by lazy { SyncStore(db, files, clock) }
+    internal val store by lazy { SyncStore(db, files, clock) }
     private val scheduler by lazy { SyncScheduler(WorkManager.getInstance(context)) }
 
     /** WorkManager is set up when a schedule first changes, not when the app opens. */
@@ -97,14 +111,17 @@ class AppGraph(
     /** The vault is kept out of backups: the Keystore key that opens it stays on this device. */
     val link: DeviceLink by lazy {
         DeviceLink(
-            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer(vaultKey)),
+            PairingVault(File(context.noBackupFilesDir, VAULT), GcmSealer(forgetVaultKey, vaultKey)),
             store,
             schedule,
             Pairing(),
             { HubClient(it.url, it.hubId, it.token, http) },
             { SyncEngine(store, it, clock, BuildConfig.VERSION_NAME) },
             BuildConfig.VERSION_NAME,
-            passed = { alarms.replan() },
+            passed = {
+                alarms.replan()
+                cleanUp()
+            },
         )
     }
 
@@ -141,6 +158,40 @@ class AppGraph(
 
     val sync: SyncRunner = SyncRunner { unmetered -> link.sync(unmetered || largeAllowed()) }
 
+    /** The settings of this device alone: local copies and large uploads. */
+    val settings: LocalSettings by lazy { LocalSettings(context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)) }
+
+    /** Decision 8: originals the Hub holds and backed up go after the retention the user set. */
+    val cleanup: LocalCleanup by lazy { LocalCleanup(db, files, clock) { settings.retentionDays } }
+
+    /** Decision 14: what other apps share and the system file picker gives. */
+    val shares: Shares by lazy { Shares(captures) }
+
+    /** Work that outlives every screen and ends with the process: the copies of shares (decision 14). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** A share's copy goes on and is told of when the user has left its screen. */
+    val shareCopies: ShareCopies by lazy {
+        val main = Handler(Looper.getMainLooper())
+        ShareCopies(scope) { said -> main.post { Toast.makeText(context, said, Toast.LENGTH_SHORT).show() } }
+    }
+
+    /** D15: photos, into the recording going on or a camera Capture of their own. */
+    val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context)) }
+
+    val capture: CaptureModel by lazy {
+        CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    val settingsModel: SettingsModel by lazy {
+        SettingsModel(
+            settings,
+            cleanup,
+            { context.getSystemService(KeyguardManager::class.java).isDeviceSecure },
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
+
     val pairing: PairingModel by lazy {
         val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         PairingModel(
@@ -155,8 +206,16 @@ class AppGraph(
     private fun largeAllowed(): Boolean {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true ||
-            context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).getBoolean(LARGE_BLOBS_ON_METERED, false)
+        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true || settings.largeBlobsOnMetered
+    }
+
+    /** After each pass, which may have brought backups: a cleanup that fails waits for the next pass, not the sync. */
+    private fun cleanUp() {
+        try {
+            cleanup.auto()
+        } catch (failure: Exception) {
+            Log.w(TAG, "local copies were not cleaned up", failure)
+        }
     }
 
     companion object {
@@ -165,11 +224,12 @@ class AppGraph(
         const val VAULT = "hub-link"
         const val VAULT_KEY = "campuslife.hub-link"
         const val SENT_SECRETS = "pairing-secrets"
-        const val SETTINGS = "sync"
+        const val SETTINGS = LocalSettings.FILE
         const val ALARM_SETTINGS = "alarm-settings"
         const val RECORDINGS = "recordings"
 
         /** The user's leave for Blobs over 50 MB to go over a metered network (D7); off by default. */
-        const val LARGE_BLOBS_ON_METERED = "large_blobs_on_metered"
+        const val LARGE_BLOBS_ON_METERED = LocalSettings.LARGE_BLOBS_ON_METERED
+        private const val TAG = "AppGraph"
     }
 }

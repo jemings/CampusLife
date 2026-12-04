@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.data.CaptureOutbox.CaptureTransfer
 import campuslife.android.data.CaptureOutbox.NewFile
 import campuslife.wire.AttachmentRole
 import campuslife.wire.ChangesPage
@@ -15,12 +16,15 @@ import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.RejectReason
+import campuslife.wire.SENT_RETENTION_DAYS
 import java.io.File
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,6 +274,43 @@ class SyncStoreTest {
         assertEquals(listOf(refused, waiting), sync.nextBatch().map { it.mutationId })
         sync.knowHub(OTHER_HUB_ID, EPOCH_2)
         assertEquals(SyncMeta(hubId = OTHER_HUB_ID, epoch = EPOCH_2, cursor = 0), sync.standing())
+    }
+
+    @Test
+    fun `a confirmed change of Hub keeps each capture commit the previous Hub answered apart, and never sends it again`() {
+        val settled = sealedCapture(ABC)
+        storeBlob(ABC_SHA)
+        answer(commitOf(settled), MutationOutcome.APPLIED)
+        sync.beginPull()
+        sync.applyPage(lastPage(cursor = 2))
+        val acked = sealedCapture(NIST_448)
+        storeBlob(NIST_448_SHA)
+        answer(commitOf(acked), MutationOutcome.APPLIED)
+        val edit = create("edit")
+        answer(edit, MutationOutcome.APPLIED)
+
+        sync.changeHub()
+
+        assertNull(db.outbox().byMutationId(edit))
+        for (capture in listOf(settled, acked)) {
+            assertEquals(TransferState.PREVIOUS_HUB.column, db.outbox().byMutationId(commitOf(capture))?.state)
+        }
+        assertEquals(emptyList<SyncStore.Outgoing>(), sync.nextBatch())
+        assertEquals(
+            listOf(CaptureTransfer.PREVIOUS_HUB, CaptureTransfer.PREVIOUS_HUB),
+            runBlocking { captures.observe().first() }.map { it.transfer },
+        )
+
+        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        sync.epochChanged(EPOCH_2)
+        sync.changeHub()
+        clock.now = clock.now.plus(Duration.ofDays(SENT_RETENTION_DAYS + 1))
+        sync.forgetSent()
+
+        assertEquals(emptyList<SyncStore.Outgoing>(), sync.nextBatch())
+        for (capture in listOf(settled, acked)) {
+            assertEquals(TransferState.PREVIOUS_HUB.column, db.outbox().byMutationId(commitOf(capture))?.state)
+        }
     }
 
     @Test

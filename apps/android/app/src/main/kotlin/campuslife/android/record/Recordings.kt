@@ -1,10 +1,12 @@
 package campuslife.android.record
 
 import campuslife.android.campus.Campus
+import campuslife.android.capture.PHOTO_MIME
 import campuslife.android.data.CaptureOutbox
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
+import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
 import campuslife.wire.LocalDay
 import campuslife.wire.Origin
@@ -18,6 +20,7 @@ import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.time.Instant
@@ -56,7 +59,8 @@ class Recordings(
     sealed interface State {
         data object Idle : State
 
-        data class Recording(val captureId: String, val courseId: String, val paused: Boolean) : State
+        /** [cloudPolicy] is the recording's own, fixed as it started (D8), whatever becomes of its course. */
+        data class Recording(val captureId: String, val courseId: String, val paused: Boolean, val cloudPolicy: CloudPolicy) : State
     }
 
     /** A recording whose process died, sealed from what it left; shown as recovered on this device only. */
@@ -115,7 +119,7 @@ class Recordings(
             check(dir.mkdirs()) { "cannot make $dir" }
             recording.write()
             live = recording
-            states.value = State.Recording(captureId, courseId, paused = false)
+            states.value = State.Recording(captureId, courseId, paused = false, journal.cloudPolicy)
             running = true
             recording.recorder.start(recording.nextFile(), recording::nextFile, recording)
             // A journal that could not be written as the first segment opened has ended the recording already.
@@ -153,7 +157,7 @@ class Recordings(
         recording.runningSince = null
         recording.spans += Span(TimelineEventType.PAUSE)
         if (!keep(recording)) return
-        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true)
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = true, recording.journal.cloudPolicy)
     }
 
     @Synchronized
@@ -170,7 +174,27 @@ class Recordings(
         recording.reopen(TimelineEventType.INTERRUPTED, calling, now)
         recording.reopen(TimelineEventType.SILENCED, silencing, now)
         if (!keep(recording)) return
-        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false)
+        states.value = State.Recording(recording.captureId, recording.journal.courseId, paused = false, recording.journal.cloudPolicy)
+    }
+
+    /**
+     * Adds the photo [source] gives to the recording's Capture [captureId] if it is the one going on, as a photo of the
+     * recording's policy taken at [monoNs] and [at] (D15). False, with [source] not opened, when that recording is not
+     * going on, as when it ended as the photo was taken.
+     */
+    @Synchronized
+    fun photo(captureId: String, source: () -> InputStream, monoNs: Long, at: Instant): Boolean {
+        val recording = live?.takeIf { it.captureId == captureId } ?: return false
+        val photo = CaptureOutbox.NewFile(
+            AttachmentRole.PHOTO,
+            recording.journal.cloudPolicy,
+            declaredMime = PHOTO_MIME,
+            capturedAt = at,
+            capturedAtPrecision = CapturedAtPrecision.EXACT,
+            capturedMonoNs = monoNs,
+        )
+        source().use { captures.addFile(captureId, it, photo) }
+        return true
     }
 
     /** A call began ([on]) or ended: the audio mode went to or left IN_CALL or IN_COMMUNICATION. */

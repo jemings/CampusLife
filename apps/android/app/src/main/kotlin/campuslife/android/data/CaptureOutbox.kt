@@ -40,10 +40,16 @@ class CaptureOutbox(
         val capturedMonoNs: Long? = null,
     )
 
+    /** A file to copy in: [open] is called once, as its turn comes. */
+    class Incoming(val open: () -> InputStream, val file: NewFile)
+
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
 
+    /** A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state. */
+    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer)
+
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
-    enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION }
+    enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION, PREVIOUS_HUB }
 
     fun open(
         origin: Origin,
@@ -51,7 +57,10 @@ class CaptureOutbox(
         categoryHint: String? = null,
         userNote: String? = null,
         url: String? = null,
-    ): String {
+    ): String = add(origin, links, categoryHint, userNote, url)
+
+    /** Holding the transaction when there is one: writes an open Capture; returns its id. */
+    private fun add(origin: Origin, links: List<CaptureLink>, categoryHint: String?, userNote: String?, url: String?): String {
         for (link in links) require(ITEM_REF.matches(link.to)) { "a link names an item, not ${link.to}" }
         val draft = CaptureCommit(
             id = UUID.randomUUID().toString(),
@@ -68,10 +77,45 @@ class CaptureOutbox(
         return draft.id
     }
 
+    /**
+     * Makes a sealed Capture of [files] in one step: each is copied into the Blob store first, then the Capture, its
+     * files and its seal are written in one transaction, so a process that dies on the way leaves no Capture.
+     */
+    fun capture(
+        origin: Origin,
+        files: List<Incoming>,
+        links: List<CaptureLink> = emptyList(),
+        url: String? = null,
+    ): String {
+        val kept = files.map { incoming -> incoming.file to incoming.open().use { this.files.put(it) } }
+        val id = db.inTransaction {
+            val id = add(origin, links, categoryHint = null, userNote = null, url = url)
+            for ((file, blob) in kept) keep(id, blob, file)
+            queueSeal(id, timeline = null)
+            id
+        }
+        wrote()
+        return id
+    }
+
+    /** The links of a Capture made on this device; none once it is gone, as a recording that held nothing is. */
+    fun links(captureId: String): List<CaptureLink> =
+        db.captures().get(captureId)?.let { wireJson.decodeFromString(CaptureCommit.serializer(), it.draft).links }.orEmpty()
+
     /** Copies [source] into the Blob store and adds it to the open Capture; returns the Attachment id. */
     fun addFile(captureId: String, source: InputStream, file: NewFile): String {
         requireOpen(captureId)
         val kept = files.put(source)
+        val id = db.inTransaction {
+            requireOpen(captureId)
+            keep(captureId, kept, file)
+        }
+        wrote()
+        return id
+    }
+
+    /** Holding the transaction: adds the copy [kept] to the open Capture as [file]; returns the Attachment id. */
+    private fun keep(captureId: String, kept: BlobFiles.Kept, file: NewFile): String {
         val name = file.filename?.takeIf(String::isNotEmpty)
         val canonical = name?.let { nfc(it) }
         val attachment = CommitAttachment(
@@ -87,14 +131,10 @@ class CaptureOutbox(
             capturedMonoNs = file.capturedMonoNs,
             cloudPolicy = file.cloudPolicy,
         )
-        db.inTransaction {
-            requireOpen(captureId)
-            val body = wireJson.encodeToString(CommitAttachment.serializer(), attachment)
-            val position = db.captures().attachmentCount(captureId)
-            db.captures().addAttachment(LocalAttachment(attachment.id, captureId, position, kept.sha256, body))
-            db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
-        }
-        wrote()
+        val body = wireJson.encodeToString(CommitAttachment.serializer(), attachment)
+        val position = db.captures().attachmentCount(captureId)
+        db.captures().addAttachment(LocalAttachment(attachment.id, captureId, position, kept.sha256, body))
+        db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
         return attachment.id
     }
 
@@ -150,6 +190,15 @@ class CaptureOutbox(
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
+    /** The latest [limit] Captures, newest first, as they change. */
+    fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
+
+    /** The latest [limit] Captures as they are now, newest first. */
+    fun recent(limit: Int = RECENT): List<Listed> = db.captures().recent(limit).map(::listed)
+
+    /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
+    fun views(): List<CaptureView> = db.captures().summaries().map(::view)
+
     private fun requireOpen(captureId: String) {
         val capture = requireNotNull(db.captures().get(captureId)) { "no capture $captureId" }
         check(capture.seal == OPEN) { "capture $captureId is sealed; what comes after goes in a new Capture (D7)" }
@@ -157,10 +206,16 @@ class CaptureOutbox(
 
     private fun view(row: CaptureSummary) = CaptureView(row.id, row.seal == SEALED, transferOf(row), row.attachments)
 
+    private fun listed(row: CaptureSummary): Listed {
+        val draft = wireJson.decodeFromString(CaptureCommit.serializer(), row.draft)
+        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row))
+    }
+
     private fun transferOf(row: CaptureSummary): CaptureTransfer {
         val commit = row.commitState?.let(TransferState::of)
         return when {
             commit == TransferState.REJECTED -> CaptureTransfer.NEEDS_ATTENTION
+            commit == TransferState.PREVIOUS_HUB -> CaptureTransfer.PREVIOUS_HUB
             commit != null && commit in COMMITTED -> CaptureTransfer.COMMITTED
             row.retrying > 0 -> CaptureTransfer.RETRY_WAIT
             row.uploading > 0 || commit == TransferState.PENDING -> CaptureTransfer.UPLOADING
@@ -168,10 +223,12 @@ class CaptureOutbox(
         }
     }
 
-    private companion object {
-        const val OPEN = "open"
-        const val SEALED = "sealed"
-        val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
-        val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+    companion object {
+        /** How many Captures the capture screen lists. */
+        const val RECENT = 50
+        private const val OPEN = "open"
+        private const val SEALED = "sealed"
+        private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
+        private val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
     }
 }

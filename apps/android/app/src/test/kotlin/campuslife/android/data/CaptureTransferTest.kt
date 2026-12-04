@@ -19,6 +19,7 @@ import campuslife.wire.OriginType
 import campuslife.wire.RejectReason
 import campuslife.wire.wireJson
 import java.io.File
+import java.io.IOException
 import java.text.Normalizer
 import java.time.Clock
 import java.time.Instant
@@ -67,6 +68,25 @@ class CaptureTransferTest {
         val files = BlobFiles(blobDir)
         captures = CaptureOutbox(db, files, clock)
         sync = SyncStore(db, files, clock)
+    }
+
+    @Test
+    fun `the capture screen lists the latest captures newest first, with where each came from, when, and its transfer state`() {
+        val photoCapture = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(photoCapture, ABC.byteInputStream(), photo)
+        captures.seal(photoCapture)
+        val shared = captures.open(Origin(OriginType.SHARE, app = "com.example.notes"), url = "https://example.invalid/notice")
+        captures.seal(shared)
+
+        assertEquals(
+            listOf(
+                CaptureOutbox.Listed(shared, Origin(OriginType.SHARE, app = "com.example.notes"), clock.instant(), CaptureTransfer.UPLOADING),
+                CaptureOutbox.Listed(photoCapture, Origin(OriginType.CAMERA), clock.instant(), CaptureTransfer.PENDING),
+            ),
+            captures.recent(),
+        )
+        assertEquals(listOf(shared), captures.recent(limit = 1).map { it.id })
+        assertEquals(captures.recent(), runBlocking { captures.observeRecent().first() })
     }
 
     @Test
@@ -541,6 +561,54 @@ class CaptureTransferTest {
         sync.onResults(listOf(MutationResult(mutationId, MutationOutcome.RETRY, missingBlobs = listOf(ABC_SHA))))
 
         assertCommitted(id)
+    }
+
+    @Test
+    fun `a capture made in one step is sealed with its files in order and goes out once its blobs are stored`() {
+        val link = CaptureLink(CaptureLinkType.ABOUT, "item:$SESSION")
+        val id = captures.capture(
+            Origin(OriginType.SHARE, app = "com.example.mail"),
+            listOf(
+                CaptureOutbox.Incoming({ NIST_448.byteInputStream() }, photo.copy(role = AttachmentRole.FILE, filename = "강의.pdf")),
+                CaptureOutbox.Incoming({ ABC.byteInputStream() }, photo),
+            ),
+            links = listOf(link),
+            url = "https://example.invalid/notice",
+        )
+
+        assertEquals(listOf(CaptureOutbox.CaptureView(id, sealed = true, CaptureTransfer.PENDING, attachments = 2)), views())
+        assertEquals(listOf(link), captures.links(id))
+        storeEveryBlob()
+        val commit = commits().single().capture
+        assertEquals(id, commit.id)
+        assertEquals(Origin(OriginType.SHARE, app = "com.example.mail"), commit.origin)
+        assertEquals("https://example.invalid/notice", commit.url)
+        assertEquals(listOf(link), commit.links)
+        assertEquals(listOf(NIST_448_SHA to "강의.pdf", ABC_SHA to null), commit.attachments.map { it.blobSha256 to it.originalFilename })
+    }
+
+    @Test
+    fun `a capture made in one step whose file fails on the way leaves no capture`() {
+        assertThrows(IOException::class.java) {
+            captures.capture(
+                Origin(OriginType.SHARE),
+                listOf(
+                    CaptureOutbox.Incoming({ ABC.byteInputStream() }, photo),
+                    CaptureOutbox.Incoming({ throw IOException("the provider went away") }, photo),
+                ),
+            )
+        }
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<SyncStore.Upload>(), sync.uploads())
+        assertEquals(emptyList<SyncStore.Outgoing>(), sync.nextBatch())
+    }
+
+    @Test
+    fun `a capture made in one step with nothing in it is refused, as the Hub would refuse it`() {
+        assertThrows(IllegalArgumentException::class.java) { captures.capture(Origin(OriginType.SHARE), emptyList()) }
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
     }
 
     private fun sealedCapture(vararg contents: String): String {

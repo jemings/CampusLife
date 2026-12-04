@@ -139,6 +139,69 @@ class PairingVaultTest {
         assertThrows(GeneralSecurityException::class.java) { GcmSealer { newKey() }.open(second) }
     }
 
+    @Test
+    fun `a new pairing whose key no longer seals renews it once, and the record is sealed under the new key`() {
+        val keystore = FakeKeystore().apply { sealFailures = 1 }
+        val vault = PairingVault(file, keystore)
+
+        vault.replace(RECORD)
+
+        assertEquals(1, keystore.renewals)
+        assertEquals(RECORD, vault.read())
+    }
+
+    @Test
+    fun `a new pairing whose key fails under the new key too throws, and the record there was no longer opens`() {
+        val keystore = FakeKeystore()
+        val vault = PairingVault(file, keystore)
+        vault.write(RECORD)
+        keystore.sealFailures = FakeKeystore.ALWAYS
+
+        assertThrows(ProviderException::class.java) { vault.replace(RECORD.copy(token = "fake-token-2")) }
+
+        assertEquals(1, keystore.renewals)
+        keystore.sealFailures = 0
+        assertNull(vault.read())
+    }
+
+    @Test
+    fun `a token the Keystore cannot seal throws, keeps the key, and the record there was still opens`() {
+        val keystore = FakeKeystore()
+        val vault = PairingVault(file, keystore)
+        val pending = RECORD.copy(pendingToken = "fake-token-1")
+        vault.write(pending)
+        keystore.sealFailures = FakeKeystore.ALWAYS
+
+        assertThrows(ProviderException::class.java) { vault.reissued(RECORD.token, "fake-token-2") }
+        assertThrows(ProviderException::class.java) { vault.worked("fake-token-1") }
+
+        assertEquals(0, keystore.renewals)
+        keystore.sealFailures = 0
+        assertEquals(pending, vault.read())
+    }
+
+    @Test
+    fun `a seal that fails for another reason keeps the key`() {
+        val keystore = FakeKeystore().apply {
+            sealFailures = 1
+            failure = { IllegalStateException("not a Keystore failure") }
+        }
+
+        assertThrows(IllegalStateException::class.java) { PairingVault(file, keystore).replace(RECORD) }
+
+        assertEquals(0, keystore.renewals)
+    }
+
+    @Test
+    fun `a record that cannot be written for another reason keeps the key`() {
+        var forgotten = 0
+        val vault = PairingVault(File(folder.root, "missing/link"), GcmSealer({ forgotten++ }) { key })
+
+        assertThrows(IOException::class.java) { vault.replace(RECORD) }
+
+        assertEquals(0, forgotten)
+    }
+
     private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     private companion object {

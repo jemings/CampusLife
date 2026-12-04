@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.android.data.TransferState.ACKED
 import campuslife.android.data.TransferState.HELD
 import campuslife.android.data.TransferState.PENDING
+import campuslife.android.data.TransferState.PREVIOUS_HUB
 import campuslife.android.data.TransferState.PULLING
 import campuslife.android.data.TransferState.REJECTED
 import campuslife.android.data.TransferState.RETRY_WAIT
@@ -16,7 +17,7 @@ import org.junit.Test
 class TransferTableTest {
     private val events: List<TransferEvent> = BlobEvent.entries + OutboxEvent.entries
     private val blobStates = listOf(WAITING, UPLOADING, RETRY_WAIT, STORED)
-    private val outboxStates = listOf(HELD, PENDING, ACKED, PULLING, SETTLED, REJECTED)
+    private val outboxStates = listOf(HELD, PENDING, ACKED, PULLING, SETTLED, REJECTED, PREVIOUS_HUB)
 
     @Test
     fun `a blob row moves only on blob events and an outbox row only on outbox events`() {
@@ -38,15 +39,22 @@ class TransferTableTest {
     }
 
     @Test
-    fun `only a changed epoch takes a row out of settled, and only a changed Hub out of rejected`() {
-        for (event in events - OutboxEvent.EPOCH_CHANGED) assertEquals("$event", SETTLED, SETTLED.after(event))
+    fun `only a changed epoch or Hub takes a row out of settled, and only a changed Hub out of rejected`() {
+        for (event in events - OutboxEvent.EPOCH_CHANGED - OutboxEvent.HUB_CHANGED) assertEquals("$event", SETTLED, SETTLED.after(event))
         for (event in events - OutboxEvent.HUB_CHANGED) assertEquals("$event", REJECTED, REJECTED.after(event))
     }
 
     @Test
-    fun `a changed Hub sends the rejected to it and moves no other row`() {
+    fun `a changed Hub sends the rejected to it, keeps what the previous Hub answered apart, and moves no other row`() {
         assertEquals(PENDING, REJECTED.after(OutboxEvent.HUB_CHANGED))
-        for (state in blobStates + outboxStates - REJECTED) assertEquals("$state", state, state.after(OutboxEvent.HUB_CHANGED))
+        val answered = listOf(ACKED, PULLING, SETTLED)
+        for (state in answered) assertEquals("$state", PREVIOUS_HUB, state.after(OutboxEvent.HUB_CHANGED))
+        for (state in blobStates + outboxStates - REJECTED - answered) assertEquals("$state", state, state.after(OutboxEvent.HUB_CHANGED))
+    }
+
+    @Test
+    fun `a commit the previous Hub answered stays apart whatever happens, a changed epoch too`() {
+        for (event in events) assertEquals("$event", PREVIOUS_HUB, PREVIOUS_HUB.after(event))
     }
 
     @Test

@@ -36,6 +36,8 @@ class PairingModel(
         val otherHub: Long? = null,
         /** When [notice] is [Notice.TRY_LATER], the minutes the Hub asked to wait. */
         val retryInMinutes: Long? = null,
+        /** When [notice] is [Notice.PAIRED_NOT_KEPT], the first characters of the Device id the Hub keeps for nothing. */
+        val orphanDevice: String? = null,
     )
 
     enum class Notice {
@@ -52,6 +54,9 @@ class PairingModel(
         REISSUE_REFUSED,
         REISSUE_NOT_REACHED,
         TRY_LATER,
+
+        /** The Hub paired this device, but the link could not be kept here: revoke that Device on the Hub, pair again. */
+        PAIRED_NOT_KEPT,
     }
 
     private val current = MutableStateFlow(State())
@@ -100,8 +105,12 @@ class PairingModel(
             }
         } ?: return
         finish {
-            link.confirm(chosen)
-            Notice.PAIRED
+            try {
+                link.confirm(chosen)
+                Notice.PAIRED
+            } catch (notKept: DeviceLink.NotKept) {
+                notKept(notKept)
+            }
         }
     }
 
@@ -183,6 +192,8 @@ class PairingModel(
                     }
                 }
                 Notice.TRY_LATER
+            } catch (notKept: DeviceLink.NotKept) {
+                notKept(notKept)
             } catch (_: HubTrouble.OtherHub) {
                 Notice.OTHER_HUB_ANSWERED
             } catch (_: HubTrouble.NotReached) {
@@ -200,8 +211,22 @@ class PairingModel(
                 Notice.FAILED
             }
             val linked = linked()
-            current.update { it.copy(linked = linked, busy = false, notice = notice, retryInMinutes = minutesFor(notice)) }
+            current.update {
+                it.copy(
+                    linked = linked,
+                    busy = false,
+                    notice = notice,
+                    retryInMinutes = minutesFor(notice),
+                    orphanDevice = it.orphanDevice.takeIf { notice == Notice.PAIRED_NOT_KEPT },
+                )
+            }
         }
+    }
+
+    /** The Hub paired a Device whose link this device could not keep: the user revokes it on the Hub (decision Q2). */
+    private fun notKept(failure: DeviceLink.NotKept): Notice {
+        current.update { it.copy(orphanDevice = failure.deviceId.take(ORPHAN_SHOWN)) }
+        return Notice.PAIRED_NOT_KEPT
     }
 
     /** A link that cannot be read is shown as none: the user can pair again. */
@@ -213,7 +238,8 @@ class PairingModel(
 
     private fun waiting(): Boolean = current.value.let { it.busy || it.otherHub != null }
 
-    private fun note(notice: Notice) = current.update { it.copy(notice = notice, retryInMinutes = minutesFor(notice)) }
+    private fun note(notice: Notice) =
+        current.update { it.copy(notice = notice, retryInMinutes = minutesFor(notice), orphanDevice = null) }
 
     /** The whole minutes, rounded up, until the Hub takes a pairing again; only [Notice.TRY_LATER] has them. */
     private fun minutesFor(notice: Notice?): Long? =
@@ -222,5 +248,8 @@ class PairingModel(
     private companion object {
         const val MINUTE = 60_000L
         const val UNAUTHORIZED = 401
+
+        /** The first characters of a Device id, enough to find it among the Hub's devices (decision Q2). */
+        const val ORPHAN_SHOWN = 8
     }
 }

@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.android.data.TransferState.ACKED
 import campuslife.android.data.TransferState.HELD
 import campuslife.android.data.TransferState.PENDING
+import campuslife.android.data.TransferState.PREVIOUS_HUB
 import campuslife.android.data.TransferState.PULLING
 import campuslife.android.data.TransferState.REJECTED
 import campuslife.android.data.TransferState.RETRY_WAIT
@@ -23,6 +24,12 @@ enum class TransferState(val column: String) {
     PULLING("pulling"),
     SETTLED("settled"),
     REJECTED("rejected"),
+
+    /**
+     * A capture.commit the previous Hub answered, kept after the user moved to another Hub (decision B) as long as its
+     * originals are: it is not sent, and only the user's "free up space" drops its originals (#3 PR8 decision Q1).
+     */
+    PREVIOUS_HUB("previous_hub"),
     ;
 
     fun after(event: TransferEvent): TransferState = TRANSITIONS[this to event] ?: this
@@ -115,4 +122,7 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (PULLING to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (SETTLED to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (REJECTED to OutboxEvent.HUB_CHANGED) to PENDING,
+    (ACKED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
+    (PULLING to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
+    (SETTLED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
 )
