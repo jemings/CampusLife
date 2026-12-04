@@ -82,6 +82,7 @@ class MediaSegmentRecorder(
             MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING -> {
                 val file = next()
                 coming = file
+                media.setNextOutputFile(file)
             }
             MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED -> {
                 current?.let { listener?.onSegmentClosed(it) }

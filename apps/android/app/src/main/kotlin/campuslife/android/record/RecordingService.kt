@@ -96,6 +96,7 @@ class RecordingService : Service() {
         startListening()
         // What changed before the listeners came, and whether the system silences this recording, now it runs.
         recordings.interrupted(inCall(audio.mode))
+        recordings.silenced(silenced(audio.activeRecordingConfigurations))
         // A recorder that stops on its own ends the recording: the service ends with it.
         scope.launch {
             recordings.state.first { it == Recordings.State.Idle }
