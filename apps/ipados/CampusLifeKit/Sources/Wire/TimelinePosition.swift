@@ -12,7 +12,7 @@ extension Timeline {
     /// gave adding none.
     public func segmentStarts(segments: Int64) -> [Int64]? {
         var starts: [Int64] = [0]
-        for event in events where event.type == .segmentOpen && event.mediaPosMs > 0 && event.mediaPosMs != starts.last {
+        for event in events where event.type == .segmentOpen && event.mediaPosMs > 0 {
             starts.append(event.mediaPosMs)
         }
         return Int64(starts.count) == segments ? starts : nil
@@ -24,14 +24,14 @@ extension Timeline {
     /// pause and keeps running through a call.
     public func position(atMonoNs monoNs: Int64) -> Int64? {
         let ordered = events.enumerated()
-            .sorted { ($0.element.monoNs, $0.offset) < ($1.element.monoNs, $1.offset) }
+            .sorted { $0.offset < $1.offset }
             .map(\.element)
         guard let first = ordered.first, let last = ordered.last, first.monoNs <= monoNs, monoNs <= last.monoNs else {
             return nil
         }
         for (here, after) in zip(ordered, ordered.dropFirst()) where here.monoNs <= monoNs && monoNs <= after.monoNs {
             let ran = (monoNs - here.monoNs) / nanosecondsPerMillisecond
-            return here.mediaPosMs + min(ran, after.mediaPosMs - here.mediaPosMs)
+            return here.mediaPosMs + ran
         }
         return last.mediaPosMs
     }

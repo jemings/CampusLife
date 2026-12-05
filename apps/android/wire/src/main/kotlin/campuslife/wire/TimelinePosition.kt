@@ -17,7 +17,7 @@ private const val NS_PER_MS = 1_000_000L
 fun Timeline.segmentStarts(segments: Long): List<Long>? {
     val starts = mutableListOf(0L)
     for (event in events) {
-        if (event.type == TimelineEventType.SEGMENT_OPEN && event.mediaPosMs > 0 && event.mediaPosMs != starts.last()) {
+        if (event.type == TimelineEventType.SEGMENT_OPEN && event.mediaPosMs > 0) {
             starts += event.mediaPosMs
         }
     }
@@ -31,12 +31,12 @@ fun Timeline.segmentStarts(segments: Long): List<Long>? {
  * keeps running through a call.
  */
 fun Timeline.positionAt(monoNs: Long): Long? {
-    val ordered = events.sortedBy { it.monoNs }
+    val ordered = events
     if (ordered.isEmpty() || monoNs < ordered.first().monoNs || monoNs > ordered.last().monoNs) return null
     for ((here, after) in ordered.zipWithNext()) {
         if (monoNs in here.monoNs..after.monoNs) {
             val ran = (monoNs - here.monoNs) / NS_PER_MS
-            return here.mediaPosMs + minOf(ran, after.mediaPosMs - here.mediaPosMs)
+            return here.mediaPosMs + ran
         }
     }
     return ordered.last().mediaPosMs

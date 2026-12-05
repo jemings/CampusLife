@@ -33,7 +33,7 @@ def segment_starts(timeline: dict, segments: int) -> list[int] | None:
     starts = [0]
     for event in timeline["events"]:
         position = event["media_pos_ms"]
-        if event["type"] == "segment_open" and position > 0 and position != starts[-1]:
+        if event["type"] == "segment_open" and position > 0:
             starts.append(position)
     return starts if len(starts) == segments else None
 
@@ -46,13 +46,13 @@ def position_at(timeline: dict, mono_ns: int) -> int | None:
     runs with the clock from the earlier one's, but never past the later one's: it holds still through a pause and
     keeps running through a call.
     """
-    events = sorted(timeline["events"], key=lambda event: event["mono_ns"])
+    events = timeline["events"]
     if mono_ns < events[0]["mono_ns"] or mono_ns > events[-1]["mono_ns"]:
         return None
     for here, after in zip(events, events[1:]):
         if here["mono_ns"] <= mono_ns <= after["mono_ns"]:
             ran = (mono_ns - here["mono_ns"]) // NS_PER_MS
-            return here["media_pos_ms"] + min(ran, after["media_pos_ms"] - here["media_pos_ms"])
+            return here["media_pos_ms"] + ran
     return events[-1]["media_pos_ms"]
 
 
