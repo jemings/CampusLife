@@ -1,6 +1,7 @@
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ from ipados_ci import (
 )
 
 SCRIPT = Path(__file__).with_name("ipados_ci.py")
+IPADOS_WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ipados.yml"
 
 IPAD = "iPad Pro 13-inch (M5)"
 RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
@@ -444,3 +446,31 @@ if __name__ == "__main__":
         result = self.run_script("harness-summary", str(root), str(self.dir / "harness.txt"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("harness.txt", result.stderr)
+
+
+class SimulatorSigningTest(unittest.TestCase):
+    """The simulator build is signed ad-hoc, which needs no Apple signing material, and CI holds none (#16 PR5)."""
+
+    def setUp(self):
+        self.text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
+
+    def test_the_simulator_build_is_signed_ad_hoc_with_no_team(self):
+        builds = re.findall(r"xcodebuild build-for-testing\b.*?(?=\n\s*- |\Z)", self.text, re.S)
+        self.assertEqual(len(builds), 1)
+        settings = dict(re.findall(r"\b([A-Z_]+)=(\S*)", builds[0]))
+        self.assertEqual(settings.get("CODE_SIGNING_ALLOWED"), "YES")
+        self.assertEqual(settings.get("CODE_SIGN_IDENTITY"), "-")
+        self.assertEqual(settings.get("DEVELOPMENT_TEAM"), "")
+
+    def test_the_workflow_holds_no_signing_material(self):
+        for pattern in (
+            r"secrets\.",
+            r"PROVISIONING_PROFILE",
+            r"CODE_SIGN_IDENTITY=(?!-(\s|$))",
+            r"DEVELOPMENT_TEAM=\S",
+            r"Apple (Development|Distribution)",
+            r"iPhone (Developer|Distribution)",
+            r"\.(p12|mobileprovision|cer)\b",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, self.text, re.M))
