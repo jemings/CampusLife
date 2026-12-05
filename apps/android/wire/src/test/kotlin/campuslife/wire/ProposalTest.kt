@@ -1,0 +1,56 @@
+package campuslife.wire
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.reflect.KClass
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProposalTest {
+    private val fixtures = Paths.get(System.getProperty("campuslife.contract.fixtures"))
+
+    private fun suggestion(path: Path): Suggestion = wireJson.decodeFromString(Suggestion.serializer(), path.readText())
+
+    private fun suggestions(kind: String): List<Path> =
+        Files.list(fixtures.resolve(kind).resolve("suggestion/suggestion")).use { paths -> paths.iterator().asSequence().sorted().toList() }
+
+    private val proposalOf: Map<String, KClass<out Proposal>> = mapOf(
+        "create_item" to Proposal.NewItem::class,
+        "patch_item" to Proposal.ItemPatch::class,
+        "add_relation" to Proposal.NewRelation::class,
+    )
+
+    @Test
+    fun `each valid and forward suggestion of a known action reads as its typed proposal`() {
+        val read = (suggestions("valid") + suggestions("forward")).mapNotNull { path ->
+            val suggestion = suggestion(path)
+            proposalOf[suggestion.action.value]?.let { expected -> Triple(path.name, expected, suggestion.proposal()::class) }
+        }
+
+        assertTrue(read.size >= 10)
+        read.forEach { (name, expected, actual) -> assertEquals(name, expected, actual) }
+    }
+
+    @Test
+    fun `an action this build does not know reads as Unknown and keeps what was proposed`() {
+        val suggestion = suggestion(fixtures.resolve("forward/suggestion/suggestion/action_unknown.json"))
+
+        assertEquals(Proposal.Unknown(SuggestionAction("merge_items"), suggestion.proposed), suggestion.proposal())
+    }
+
+    @Test
+    fun `a patch proposal reads its item and set keys, a create its kind`() {
+        val patch = suggestion(fixtures.resolve("valid/suggestion/suggestion/patch_due_date.json")).proposal()
+        val create = suggestion(fixtures.resolve("valid/suggestion/suggestion/create_assignment.json")).proposal()
+
+        assertEquals("16fd2706-8baf-433b-82eb-8c7fada847da", (patch as Proposal.ItemPatch).id)
+        assertEquals(setOf("due_at"), patch.set.keys)
+        assertEquals(JsonPrimitive("2026-03-23T14:59:00.000Z"), patch.set.getValue("due_at").to)
+        assertEquals(ItemKind.ASSIGNMENT, (create as Proposal.NewItem).item.kind)
+    }
+}
