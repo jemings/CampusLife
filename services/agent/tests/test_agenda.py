@@ -196,8 +196,16 @@ async def test_a_timetable_at_either_end_of_the_calendar_is_cut_without_overflow
     ({"kind": "task", "due_at": "9999-12-31T15:00:00.000Z"}, []),
     ({"kind": "event", "starts_at": "9999-12-31T10:00:00.000Z", "ends_at": "9999-12-31T16:00:00.000Z"},
      [DateRange(date(9999, 12, 31), date(9999, 12, 31))]),
+    ({"kind": "event", "starts_at": "2026-05-20T13:00:00.000Z", "ends_at": "2026-05-20T15:00:00.000Z"},
+     [DateRange(date(2026, 5, 20), date(2026, 5, 20))]),
+    ({"kind": "event", "starts_at": "2026-05-20T15:00:00.000Z", "ends_at": "2026-05-20T15:00:00.000Z"},
+     [DateRange(date(2026, 5, 21), date(2026, 5, 21))]),
+    ({"kind": "event", "starts_at": "2026-05-20T13:00:00.000Z", "ends_at": "2026-05-22T15:00:00.000Z"},
+     [DateRange(date(2026, 5, 20), date(2026, 5, 22))]),
+    ({"kind": "event", "starts_at": "2026-05-20T13:00:00.000Z", "ends_at": "2026-05-20T15:00:00.001Z"},
+     [DateRange(date(2026, 5, 20), date(2026, 5, 21))]),
 ], ids=["instant", "all-day-span", "two-dates", "lecture-date", "timetable-is-not-a-date", "past-seoul-years",
-        "end-past-seoul-years"])
+        "end-past-seoul-years", "end-at-seoul-midnight", "zero-length-at-midnight", "days-to-midnight", "just-past-midnight"])
 def test_the_days_of_an_item_are_those_of_its_own_dates(data, days):
     assert agenda.days_of({"id": "x", "title": "t", "fields": {}, **data}) == days
 

@@ -2,6 +2,7 @@
 the trash."""
 
 import re
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -207,3 +208,77 @@ async def test_a_list_shows_an_event_begun_before_its_range_only_from_its_first_
 
     assert re.findall(r'id="d(\d{4}-\d\d-\d\d)"', shown.text) == ["2027-04-01", "2027-04-02"]
     assert "…–10:00" in day(shown, "2027-04-01")
+
+
+async def test_the_coming_deadlines_and_reminders_leave_out_completed_and_cancelled_items(tmp_path):
+    shown, _ = await planner(tmp_path, [
+        {**TASK, "title": "Finished", "due_at": "2027-03-16T05:00:00.000Z", "fields": {"progress": "completed", "reminders": ["2027-03-16T00:00:00.000Z"]}},
+        {**TASK, "title": "Dropped", "due_at": "2027-03-16T05:00:00.000Z", "fields": {"progress": "cancelled", "reminders": ["2027-03-16T00:00:00.000Z"]}},
+        {**TASK, "title": "Going", "due_at": "2027-03-16T05:00:00.000Z", "fields": {"progress": "planned", "reminders": ["2027-03-16T00:00:00.000Z"]}},
+    ], "/planner")
+
+    for name in ("upcoming", "reminders"):
+        assert "Going" in part(shown, name) and "Finished" not in part(shown, name) and "Dropped" not in part(shown, name)
+
+
+async def test_the_coming_deadlines_hold_only_what_is_due(tmp_path):
+    shown, _ = await planner(tmp_path, [{**EVENT, "title": "Exam day", "starts_at": "2027-03-16T01:00:00.000Z"}], "/planner")
+
+    assert "Exam day" not in part(shown, "upcoming")
+
+
+async def test_the_coming_reminders_are_in_time_order_whatever_order_the_items_were_made_in(tmp_path):
+    shown, _ = await planner(tmp_path, [
+        {**TASK, "title": "Made first", "fields": {"progress": "planned", "reminders": ["2027-03-20T00:00:00.000Z"]}},
+        {**TASK, "title": "Made second", "fields": {"progress": "planned", "reminders": ["2027-03-16T00:00:00.000Z"]}},
+    ], "/planner")
+    reminders = part(shown, "reminders")
+
+    assert reminders.index("Made second") < reminders.index("Made first")
+
+
+async def test_a_month_starting_on_a_sunday_puts_its_first_day_under_sunday(tmp_path):
+    shown, _ = await planner(tmp_path, [], "/planner?view=month&date=2026-11-10")
+    table = shown.text.split('<table class="calendar">', 1)[1]
+    head, first_week = re.findall(r"<tr>(.*?)</tr>", table, re.S)[:2]
+
+    assert re.findall(r"<th>(\w+)</th>", head) == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    assert first_week.split("<td><section")[0].count("<td></td>") == 6 and 'id="d2026-11-01"' in first_week
+
+
+async def test_the_first_month_of_the_calendar_is_drawn_without_a_link_before_it(tmp_path):
+    shown, _ = await planner(tmp_path, [], "/planner?view=month&date=0001-01-15")
+
+    assert shown.status_code == 200 and 'id="d0001-01-01"' in shown.text and "date=0000" not in shown.text
+
+
+async def test_the_other_views_open_on_the_week_shown_not_on_today(tmp_path):
+    shown, _ = await planner(tmp_path, [], "/planner?view=week&date=2027-04-08")
+
+    assert 'href="/planner?view=month&amp;date=2027-04-05"' in shown.text and 'href="/planner?view=list&amp;from=2027-04-05"' in shown.text
+
+
+async def test_the_trash_lists_the_items_deleted_last_first(tmp_path):
+    async with hub(tmp_path, clock=at()) as (client, admin):
+        await log_in(client)
+        ids = [await an_item(admin, {**TASK, "title": f"Deleted {n}"}) for n in range(3)]
+        for item_id in ids:
+            await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": item_id}], admin.core.hub_device)
+            time.sleep(0.005)
+        trash = await client.get("/planner?trash=1")
+
+    assert trash.text.index("Deleted 2") < trash.text.index("Deleted 1") < trash.text.index("Deleted 0")
+
+
+async def test_a_trash_query_other_than_1_is_the_planner(tmp_path):
+    shown, _ = await planner(tmp_path, [{**TASK, "title": "Kept", "due_at": "2027-03-16T05:00:00.000Z"}], "/planner?trash=0")
+
+    assert shown.status_code == 200 and "Kept" in day(shown, "2027-03-16") and "<strong>Trash</strong>" not in shown.text
+
+
+async def test_a_time_ending_at_00_00_in_seoul_is_not_on_the_day_it_ends(tmp_path):
+    """Orchestrator decision 2026-12-05: an end at 00:00 in Asia/Seoul after the start ends the day before."""
+    shown, _ = await planner(tmp_path, [{**EVENT, "starts_at": "2027-03-16T13:00:00.000Z", "ends_at": "2027-03-16T15:00:00.000Z"}], "/planner")
+
+    assert "Club fair" in day(shown, "2027-03-16") and "22:00–00:00" in day(shown, "2027-03-16")
+    assert "Club fair" not in day(shown, "2027-03-17")
