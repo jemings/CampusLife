@@ -400,7 +400,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **결정:**
 - Hub는 백업 세대가 완료되면 해당 Blob을 참조하는 Attachment의 `backed_up_at`을 갱신해 피드로 보냅니다. *(D21로 대체됨: 그 Blob을 처음 담은 세대가 끝날 때 한 번 찍습니다)*
 - **자동 삭제 조건:** `committed ∧ backed_up_at 존재 ∧ 보존 기간(기본 7일, 설정) 경과`. ACK 전 삭제는 어떤 설정으로도 허용하지 않습니다.
-- **수동 정리:** 사용자가 "공간 확보"를 누르면 committed 항목만 대상입니다. `backed_up_at`이 없으면 "노트북에만 있음" 경고를 거칩니다.
+- **수동 정리:** 사용자가 "공간 확보"를 누르면 committed 항목만 대상입니다. `backed_up_at`이 없으면 "노트북에만 있음" 경고를 거칩니다. *(D25로 보충: 다른 Hub로 다시 pairing하기 전 이전 Hub가 받은 commit(`previous_hub`)도 대상이고 "이전 Hub에만 있음" 경고를 거침. 자동 정리의 N일은 `backed_up_at`부터 셈)*
 - **백업이 없을 때:** 백업이 한 번도 돌지 않았으면 자동 삭제가 일어나지 않고 Hub와 앱이 경고합니다.
 - **iPad 캐시:** 다운로드 캐시는 LRU로 정리합니다. 사용자가 "오프라인 보관"으로 고정한 자료와 미전송 레이어는 제외합니다.
 
@@ -472,7 +472,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - `packages/api-contracts/`에 다음을 둡니다.
   - `schemas/`: manifest·commit, Item kind, Locator, Mutation, changes, AnnotationLayer payload, error *(D20으로 대체됨: manifest는 없음(D7), AnnotationLayer payload는 #17)*
   - `openapi.yaml` *(D20으로 대체됨: `openapi/sync.yaml`)*
-  - 클라이언트 로컬 sync 테이블 DDL: `entity_cache`, `mutation_outbox`, `blob_transfer`, `meta(cursor, hub_id, epoch)` *(D20으로 대체됨: 클라이언트 DDL은 계약 패키지가 아니라 각 앱 이슈(#3, #16)가 만듦(U1))*
+  - 클라이언트 로컬 sync 테이블 DDL: `entity_cache`, `mutation_outbox`, `blob_transfer`, `meta(cursor, hub_id, epoch)` *(D20으로 대체됨: 클라이언트 DDL은 계약 패키지가 아니라 각 앱 이슈(#3, #16)가 만듦(U1))* *(D25로 대체됨, #3 결정 17: 참조 DDL은 다시 계약 패키지의 `ddl/client.sql`이고, Room과 iPad 저장소가 그것을 따름)*
   - `fixtures/`
 - 버전 규칙: 경로는 `/v1`입니다. 스키마는 추가하는 변경만 하위 호환으로 허용합니다. Hub는 `GET /v1/hub`로 `min_client_version`을 알립니다. *(D20으로 대체됨: `contract_version`·`min_contract_version` 정수와 요청 헤더 `CampusLife-Contract`(E18), 첫 클라이언트 배포 전까지는 깨는 변경 허용(E21))*
 
@@ -511,7 +511,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **결정:**
 - 알림 시각은 Item 필드 `fields.reminders[]`입니다. 각 클라이언트가 동기화된 사본으로 OS 로컬 알림을 예약합니다.
-  - Android: 정확한 시각 알람에는 권한이 필요할 수 있으므로, 권한이 없으면 근사 알람으로 대체합니다.
+  - Android: 정확한 시각 알람에는 권한이 필요할 수 있으므로, 권한이 없으면 근사 알람으로 대체합니다. *(D25로 보충: 수업 전 알림은 시간표와 장치 로컬 리드 시간(계약 필드 아님)에서 나오고, 근사 알람은 두 개를 걺)*
   - iPad: `UNUserNotificationCenter`로 예약합니다. 앱당 대기 알림 개수 제한을 고려해 가까운 것부터 예약합니다.
 - Reminder 엔터티는 없앱니다.
 
@@ -937,6 +937,58 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 버린 안: 처음 보낸 시각(아래 경계를 깸), 확실히 닿지 못한 예외(연결 거부 등)일 때만 시작점을 되돌리기(예외 분류에 묶이고 연결 timeout 같은 애매한 경우가 남음).
     - 모의 장치(`answered_at`)와 Android(`mutation_outbox.answered_at_ms`, 참조 DDL `ddl/client.sql`)가 이 규칙을 따릅니다.
 - 범위: 이 항목은 #18 PR1(계약과 경계)에서 적고, 뒤 PR(기록 생성과 이주, 해소 op, 휴지통 만료, 시험용 모의 장치, Windows `/conflicts`, 클라이언트 규칙 문서)이 위 절을 더했습니다. 클라이언트 쪽(기준 epoch 헤더, 409 처리, 60일 보관, rejected 목록, `rejected_mutation_count`)은 #3·#16이 구현합니다.
+
+---
+
+## D25. Android 캡처 앱 (#3, 2026-11-28 ~ 2026-12-05)
+
+**문제:** 첫 클라이언트인 Android 앱을 만들며 앞 결정이 정하지 않았거나 구현과 맞지 않는 곳이 드러났습니다.
+- D19는 알림 시각을 Item 필드 `fields.reminders[]`로만 정했습니다. 수업 전 알림은 시간표에서 나오는 시각이라 그 필드에 없습니다. 리드 시간을 계약 필드로 두면 같은 수업에 iPad도 함께 울립니다. 정확 알람 권한이 없을 때의 근사 알람도 Doze에서 한 시간까지 늦을 수 있었습니다.
+- 휴대폰에 남는 원본·캐시·토큰을 어떻게 보호할지(at-rest) 정하지 않았습니다(#12가 위임).
+- D17의 클라이언트 DDL 줄에 단 D20 대체 표시(U1)는 클라이언트 DDL을 각 앱 이슈가 만든다고 했습니다. 그런데 Room 표를 비교할 기준이 없으면 Android와 iPad의 sync 표가 서로 다르게 자랄 수 있었습니다.
+- D20 E21은 "첫 클라이언트 배포(#3 릴리스)" 뒤 계약을 additive-only로 묶었지만, 그 시점을 가리키는 커밋이 없었습니다.
+
+**검토한 안:** 버린 안이 있는 결정만 그 아래 "버린 안"에 적습니다. 근거는 #3 본문의 결정 1–18과 PR별 착륙 기록에 있습니다.
+
+**결정** (오케스트레이터 결정 2026-11-28 ~ 2026-12-05, 사용자가 결정을 위임). 앞 항목에서 이 결정과 어긋나는 문장에는 `D25로 대체됨`이나 `D25로 보충`을 달았습니다.
+- **알림 보정 (D19 보정, #3 결정 9):**
+  - 수업 전 알림의 켜고 끔과 리드 시간(기본 켜짐, 10분, 0–120분)은 장치 로컬 설정이고 계약 필드가 아닙니다. 그래서 iPad와 이중으로 울리지 않습니다.
+  - 스케줄러는 시간표의 수업과 함께 모든 Item의 `fields.reminders[]`도 예약합니다. 지금 8일 안에서 가까운 100개입니다. #10이 6개 kind에 `reminders`를 더했으므로(D35) 그 Item의 알림도 이 스케줄러가 겁니다.
+  - `SCHEDULE_EXACT_ALARM`이 있으면 정확 알람 하나입니다. 없으면 근사 알람 두 개를 겁니다. 10분 창의 `setWindow`(창 안에 울리지만 Doze를 기다림) 하나와 `setAndAllowWhileIdle`(Doze에도 울리지만 Android 12부터 늦을 수 있음) 하나이고, 먼저 울린 쪽이 짝을 취소합니다. 그래서 Doze가 아닐 때는 리드가 10분 이상이면 수업 전에 울립니다. Doze에서는 늦을 수 있습니다(실기기 확인은 #53).
+  - 다시 계획하는 때: BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, 패키지 교체, 정확 알람 권한 변경, 앱 화면을 열 때, 알림이 울린 직후, 수업 전 알림 설정을 바꿀 때, sync pass 뒤(pull), 로컬 편집 뒤, 그리고 하루에 한 번.
+  - 근거: `setWindow`는 창을 지키지만 Doze가 끝나기를 기다리고, Doze에도 울리는 근사 알람은 Android 12부터 한 시간까지 늦을 수 있습니다. 두 알람이 서로의 빈틈을 메웁니다.
+- **at-rest (#3 결정 12, #12에서 위임):**
+  - 앱이 따로 암호화하지 않고 OS의 파일 기반 암호화(credential-encrypted 저장소)에 맡깁니다. `isDeviceSecure()`가 false면, 곧 화면 잠금이 없으면 화면에 경고합니다.
+  - `allowBackup="false"`와 `dataExtractionRules`로 클라우드 백업과 기기 이전 모두에서 모든 도메인을 뺍니다. vault를 여는 Keystore 키가 기기를 떠나지 않듯 앱 데이터도 이 기기에만 둡니다. 전에는 vault만 백업에서 빠지고 Room과 원본은 백업되어, 복원한 기기가 연결 없이 데이터만 갖는 길이 있었습니다(#3 PR5 리뷰).
+  - 장치 토큰은 vault 파일 `noBackupFilesDir/hub-link`에 둡니다. 파일 전체를 Android Keystore의 AES-256-GCM 키(alias `campuslife.hub-link`)로 봉인합니다. 키는 사용자 인증에 묶지 않습니다.
+  - 키는 다시 pairing할 때 봉인이 실패한 경우에만 한 번 새로 만듭니다(#3 PR8 결정 Q2). 새 키로도 실패하면 화면이 device_id 앞 8자를 보이고, 사용자가 Hub에서 그 장치를 폐기한 뒤 새 QR로 다시 연결하게 합니다. 자동 revoke는 계약 경로가 없어 두지 않습니다.
+  - 앱 잠금은 두지 않습니다. 빠른 캡처를 막고, 사용자 인증에 묶인 키는 잠긴 휴대폰의 백그라운드 업로드를 깹니다. iPadOS(#16)도 이 결정을 따릅니다.
+  - 버린 안: 앱 잠금(위 두 이유), 토큰을 메모리에만 쥐기(프로세스가 죽으면 Hub에 고아 장치가 남음).
+- **참조 DDL과 첫 릴리스 (#3 결정 17):**
+  - 클라이언트 sync 저장소의 참조 DDL은 계약 패키지의 `packages/api-contracts/ddl/client.sql`입니다. D17에 단 D20 대체 표시(U1)의 "각 앱 이슈가 만듦"을 뒤집습니다(#20 E20의 "첫 PR"도 #3 PR3으로 바꿈). 근거: Room 표를 비교할 기준 없이는 검증할 수 없습니다.
+  - 계약 패키지의 pytest가 이 DDL을 sqlite3로 실행해 보고, 허용한 구문만 쓰는지 봅니다. Android 단위 시험은 Room이 만든 표·열·키·인덱스를 이 파일과 비교합니다. iPad 저장소(#16)도 같은 파일을 따릅니다.
+  - **첫 릴리스** = #3이 닫히는 때입니다. 그 커밋은 이 항목을 더한 PR(#3 9/9)이 `main`에 착륙한 커밋이고, 그 뒤 계약은 additive-only입니다(D20 E21). 이 PR은 문서만 바꾸므로 첫 릴리스의 계약은 그 부모의 계약과 같습니다. 이 항목을 쓴 기준은 `main` e46998444ef138bb97902a2e36aa44eb7c434023이고, 그때 `packages/api-contracts`의 git tree는 37e688de81c436620bd065881c14ebb8bc38b1e9입니다. 첫 릴리스 커밋에서 `git rev-parse <commit>:packages/api-contracts`가 이 값과 같아야 합니다. 착륙 직전에 오케스트레이터가 `git rev-parse origin/main:packages/api-contracts`를 다시 확인하고, 다르면 착륙 전에 이 줄을 고칩니다. 착륙 SHA는 이슈 #3의 착륙 기록 댓글에 남습니다.
+  - D17:475의 표시가 인용한 D20 U1(:528)은 언어별 검증을 말하고 DDL을 말하지 않습니다. 클라이언트 DDL을 앱 이슈에 맡긴 것은 #20 본문의 E20(D21의 E20과 다름)입니다. D17:475에는 머리말의 정의대로 `D25로 대체됨`을 달았습니다.
+- **로컬 정리 (D14 보충, #3 결정 8, PR8 결정 Q1·Q3):**
+  - 자동 정리는 `committed ∧ backed_up_at ∧ N일`이고, N일은 `backed_up_at`부터 셉니다. N은 장치 설정이며 기본 7, 1–365입니다. 원본 사본은 sha256마다 하나이고, 그 sha를 담은 모든 Attachment가 조건을 채울 때만 지웁니다. 매 sync pass 뒤에 돕니다.
+  - 원본을 모두 지운 Capture는 그 `capture.commit`과 함께 지웁니다(MULTI-DEVICE §3.3).
+  - 수동 "공간 확보"는 경고한 목록 안에서만 지웁니다. 경고는 "노트북에만 있음"(`backed_up_at` 없음)과 "이전 Hub에만 있음"(아래 `previous_hub`) 두 가지입니다.
+- **다른 Hub로 다시 pairing (#3 결정 B, PR8 결정 Q1):**
+  - pairing 응답의 `hub_id`가 저장소가 동기화하던 Hub와 다르면 사용자에게 묻습니다. 확인하면 Room 트랜잭션 하나로 meta와 cache를 지우고, 이전 Hub가 답한 Mutation(acked·pulling·settled)을 지우며, rejected는 새 Hub로 다시 보냅니다. 보내지 않은 Mutation은 그대로 갑니다.
+  - 이전 Hub가 답한 `capture.commit`은 지우지 않고 `previous_hub`로 둡니다. 다시 보내지 않고(epoch이 바뀌어도), 자동 정리에서 빠지며, "공간 확보"가 "이전 Hub에만 있음" 경고를 거쳐 지웁니다.
+  - 버린 안: 막고 초기화를 강요하기와 전부 초기화(미전송을 잃음), 답을 받은 행도 다시 보내기(60일 안의 것만 넘어가는 반쪽 이전), commit을 영구 보관(공간을 되찾을 수 없음), pairing 때 Capture 행을 지움(모든 참조가 조건을 채운다는 검사가 공허하게 참이 되어 원본이 경고 없이 지워짐).
+- **녹음 (D15 O3의 출발점, #3 결정 13):** 구현 수단 (a) `MediaRecorder.setNextOutputFile`을 `SegmentRecorder` seam 뒤에 둡니다. 타임라인과 Capture는 순수 JVM 코드가 소유합니다.
+  - AAC 64 kbit/s이고, 세그먼트는 2,400,000바이트(64 kbit/s로 약 5분, 실기기 확인은 #53)에서 회전합니다.
+  - FGS 타입은 microphone이고 `START_NOT_STICKY`입니다. 프로세스가 새로 시작되면 남은 녹음을 봉인하고 "복구된 녹음"으로 표시합니다.
+  - O3를 확정하는 실기기 측정은 #53이 합니다. 그때까지 세그먼트 해시와 업로드는 봉인 뒤에만 합니다.
+  - 버린 안: adapter가 timeline을 직접 씀(기기 없이 시험할 수 없음), 에뮬레이터 CI(두지 않음).
+- **공유 (#3 결정 14):** 텍스트가 URL 하나뿐이면 `capture.url`, 그 밖의 텍스트는 `text` Attachment(UTF-8 Blob)이고 `user_note`에 넣지 않습니다. 파일은 `content://`만 받고, 읽기 권한이 사는 동안 앱 수명의 작업으로 복사합니다.
+- **빌드 (#3 결정 1):** Gradle wrapper를 커밋하지 않고 `gradle/actions/setup-gradle`(SHA로 고정)에 버전 카탈로그의 Gradle 버전을 고정해 씁니다. 버린 안: wrapper jar 커밋(로컬에서 받아야 함), 러너 기본 Gradle(이미지 갱신 때 바뀜). 받아들인 단점: 로컬과 Android Studio 빌드는 사람이 wrapper를 더해야 합니다(`apps/android/README.md`).
+
+**결과:**
+- 앱은 `apps/android`이고, 사용자에게 보이는 설정·보존 동작·이 휴대폰에 남는 데이터는 `apps/android/README.md`에 적었습니다. 클라이언트 동작의 요약은 MULTI-DEVICE §5, 보안은 PRIVACY-SECURITY "Multi-device Security"에 있습니다.
+- D14의 수동 정리, D19의 Android 알림, D17의 클라이언트 DDL 줄은 이 항목을 따르고, 각 줄에 그 표시를 달았습니다. ARCHITECTURE §9와 MULTI-DEVICE §5도 고쳤습니다.
+- 남은 한계: 원본 파일을 지우다 프로세스가 죽으면 아무 행도 가리키지 않는 파일이 남을 수 있고, 이를 찾는 sweep은 없습니다. 공유 복사가 Capture를 저장한 직후 프로세스가 죽으면 같은 공유가 두 번 담길 수 있습니다. 정리가 행을 지운 뒤 파일을 지우기 전에 같은 바이트를 다시 담으면 새 사본이 지워질 수 있습니다(#136). 실기기 확인(녹음 세그먼트, 통화·무음, 복구 시점, 알람)은 #53에 있습니다.
 
 ---
 
