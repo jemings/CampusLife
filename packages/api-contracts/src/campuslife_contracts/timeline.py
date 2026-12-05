@@ -3,7 +3,8 @@
 A capture-anchored media_time is a position on the recording a Capture's timeline describes, its audio_segment
 Attachments joined in seq order. These functions turn a segment's own offset and a photo's shutter time into such a
 position. The caller makes sure a mono_ns comes from the timeline's boot: the clock restarts with each boot, and the
-functions cannot tell.
+functions cannot tell. All three read the events in mono_ns order, events of the same mono_ns as listed (a stable
+sort). capture_ms is null past int64, which no language holds.
 
 fixtures/timeline/segment_starts/<case>.json: {"timeline", "segments", "expected": [ms, ...] | null}
 fixtures/timeline/position/<case>.json: {"timeline", "mono_ns", "expected": ms | null}
@@ -21,6 +22,11 @@ from .violations import describe
 
 TIMELINE_DIR = "timeline"
 NS_PER_MS = 1_000_000
+INT64_MAX = 2**63 - 1
+
+
+def _in_clock_order(timeline: dict) -> list[dict]:
+    return sorted(timeline["events"], key=lambda event: event["mono_ns"])
 
 
 def segment_starts(timeline: dict, segments: int) -> list[int] | None:
@@ -28,10 +34,10 @@ def segment_starts(timeline: dict, segments: int) -> list[int] | None:
     start for each of the segments.
 
     The first segment begins at 0, whether or not a segment_open marks it. Each later one begins at the media_pos_ms
-    of a segment_open past 0, in the order the events are listed; an open at the start the last one gave adds none.
+    of a segment_open past 0, in clock order; an open at the start the last one gave adds none.
     """
     starts = [0]
-    for event in timeline["events"]:
+    for event in _in_clock_order(timeline):
         position = event["media_pos_ms"]
         if event["type"] == "segment_open" and position > 0 and position != starts[-1]:
             starts.append(position)
@@ -42,11 +48,10 @@ def position_at(timeline: dict, mono_ns: int) -> int | None:
     """The position on the recording at the monotonic time mono_ns, in whole milliseconds; None before the first
     event or after the last one.
 
-    The events are taken in mono_ns order, events of the same mono_ns as listed. Between two of them the position
-    runs with the clock from the earlier one's, but never past the later one's: it holds still through a pause and
-    keeps running through a call.
+    Between two events in clock order the position runs with the clock from the earlier one's, but never past the
+    later one's: it holds still through a pause and keeps running through a call.
     """
-    events = sorted(timeline["events"], key=lambda event: event["mono_ns"])
+    events = _in_clock_order(timeline)
     if mono_ns < events[0]["mono_ns"] or mono_ns > events[-1]["mono_ns"]:
         return None
     for here, after in zip(events, events[1:]):
@@ -58,11 +63,12 @@ def position_at(timeline: dict, mono_ns: int) -> int | None:
 
 def capture_ms(timeline: dict, segments: int, seq: int, local_ms: int) -> int | None:
     """The position on the recording of local_ms into the segment of seq; None when the timeline gives no start for
-    that segment (segment_starts)."""
+    that segment (segment_starts) or the position is past int64."""
     starts = segment_starts(timeline, segments)
     if starts is None or not 0 <= seq < len(starts):
         return None
-    return starts[seq] + local_ms
+    place = starts[seq] + local_ms
+    return place if place <= INT64_MAX else None
 
 
 OPERATIONS = {
