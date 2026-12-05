@@ -219,7 +219,7 @@ public final class PairingModel: @unchecked Sendable {
                 lock.lock()
                 sentHere.remove(secret)
                 putOff.insert(secret)
-                retryAt = now() + seconds * 1000
+                retryAt = now().saturating(plus: max(0, seconds).saturating(times: 1000))
                 // A secret still kept as sent on disk needs a new code after a restart, and nothing is revoked.
                 try? sent.remove(secret)
                 lock.unlock()
@@ -285,11 +285,30 @@ public final class PairingModel: @unchecked Sendable {
 
     /// The whole minutes, rounded up, until the Hub takes a pairing again; only tryLater has them.
     private func minutes(for notice: Notice?) -> Int64? {
-        notice == .tryLater ? max(1, (retryAt - now() + Self.minute - 1) / Self.minute) : nil
+        notice == .tryLater ? max(1, retryAt.saturating(minus: now()).saturating(plus: Self.minute - 1) / Self.minute) : nil
     }
 
     private static let minute: Int64 = 60_000
     private static let unauthorized = 401
     /// The first characters of a Device id, enough to find it among the Hub's devices (decision Q2).
     private static let orphanShown = 8
+}
+
+/// The Hub's Retry-After can be any number, so the times made from it stop at the ends of the range: a wait too long to
+/// count stays a wait too long to see out.
+extension Int64 {
+    fileprivate func saturating(plus other: Int64) -> Int64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? (other > 0 ? .max : .min) : sum
+    }
+
+    fileprivate func saturating(minus other: Int64) -> Int64 {
+        let (difference, overflow) = subtractingReportingOverflow(other)
+        return overflow ? (other < 0 ? .max : .min) : difference
+    }
+
+    fileprivate func saturating(times other: Int64) -> Int64 {
+        let (product, overflow) = multipliedReportingOverflow(by: other)
+        return overflow ? ((self < 0) == (other < 0) ? .max : .min) : product
+    }
 }
