@@ -28,8 +28,7 @@ public enum TransferState: String, Sendable, Hashable, CaseIterable {
     }
 
     public func after(_ event: TransferEvent) -> TransferState {
-        _ = transitions
-        return self
+        transitions[Move(from: self, event: event)] ?? self
     }
 
     public func after(_ event: BlobEvent) -> TransferState {

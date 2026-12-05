@@ -45,13 +45,11 @@ public final class SyncStore {
 
     /// The Hub this store syncs with, its base epoch and the feed cursor; nil before the first GET /v1/hub.
     public func standing() throws -> SyncMeta? {
-        try unimplemented()
-        return try db.meta()
+        try db.meta()
     }
 
     /// Takes the epoch of the first GET /v1/hub as the base epoch; only epochChanged changes it later (D24).
     public func knowHub(hubID: String, epoch: String) throws {
-        try unimplemented()
         try db.inTransaction {
             if try db.meta() == nil {
                 try db.putMeta(SyncMeta(hubID: hubID, epoch: epoch, cursor: 0))
@@ -63,7 +61,6 @@ public final class SyncStore {
     /// epoch, and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its first
     /// order. The rejected list stays as it is: whether to send a refused Mutation again is the user's to decide.
     public func epochChanged(_ epoch: String) throws {
-        try unimplemented()
         try db.inTransaction {
             guard try db.restart(epoch: epoch) == 1 else {
                 throw StoreError.notNow("the epoch changed before the Hub is known")
@@ -89,7 +86,6 @@ public final class SyncStore {
     /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
     /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
     public func changeHub() throws {
-        try unimplemented()
         try db.inTransaction {
             try db.clearMeta()
             try db.clearCache()
@@ -106,19 +102,16 @@ public final class SyncStore {
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
     public func stop(_ reason: String) throws {
-        try unimplemented()
         try db.setStopped(reason)
     }
 
     /// The user acted on a stop, or the stop no longer holds: the next pass asks the Hub again.
     public func resume() throws {
-        try unimplemented()
         try db.setStopped(nil)
     }
 
     /// Sets a Mutation aside that makes the Hub refuse any batch it is in; the user sees it with the rejected.
     public func refuse(mutationID: String) throws {
-        try unimplemented()
         try db.inTransaction {
             guard let row = try db.outbox(mutationID: mutationID) else { return }
             let from = try TransferState.of(row.state)
@@ -133,13 +126,11 @@ public final class SyncStore {
     /// retention again, a duplicate only when no answer came before. A capture.commit is kept.
     @discardableResult
     public func forgetSent() throws -> Int {
-        try unimplemented()
-        return try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
+        try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
     }
 
     public func backlog() throws -> Backlog {
-        try unimplemented()
-        return Backlog(
+        Backlog(
             pendingCaptures: try db.unacknowledged(),
             pendingMutations: try db.count(in: unsentStates),
             rejectedMutations: try db.count(in: [.rejected]),
@@ -150,14 +141,12 @@ public final class SyncStore {
 
     /// Blobs the Hub does not have yet, oldest first.
     public func uploads() throws -> [Upload] {
-        try unimplemented()
-        return try db.unstoredBlobs().map { row in
+        try db.unstoredBlobs().map { row in
             Upload(sha256: row.sha256, size: row.size, state: try TransferState.of(row.state), file: files.file(row.sha256))
         }
     }
 
     public func onUpload(sha256: String, event: BlobEvent) throws {
-        try unimplemented()
         if event == .copyLost {
             return try lose(sha256)
         }
@@ -166,18 +155,15 @@ public final class SyncStore {
 
     /// The next batch of POST /v1/mutations: pending Mutations in the order they were made.
     public func nextBatch(max: Int = SyncStore.maxBatch) throws -> [Outgoing] {
-        try unimplemented()
-        return try db.pending(max: max).map { Outgoing(mutationID: $0.mutationID, body: $0.body) }
+        try db.pending(max: max).map { Outgoing(mutationID: $0.mutationID, body: $0.body) }
     }
 
     /// The Mutation the next batch starts with.
     public func firstPending() throws -> String? {
-        try unimplemented()
-        return try db.pending(max: 1).first?.mutationID
+        try db.pending(max: 1).first?.mutationID
     }
 
     public func onResults(_ results: [MutationResult]) throws {
-        try unimplemented()
         try db.inTransaction {
             for result in results {
                 try answer(result)
@@ -187,14 +173,12 @@ public final class SyncStore {
 
     /// Marks the start of a pull: Mutations applied before it leave the overlay when it finishes.
     public func beginPull() throws {
-        try unimplemented()
         try db.inTransaction { try moveAll(.acked, .pullBegun) }
     }
 
     /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
     /// entity are kept, so a later version reads the ones this version does not without a since=0.
     public func applyPage(_ page: ChangesPage) throws {
-        try unimplemented()
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")

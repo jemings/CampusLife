@@ -40,7 +40,6 @@ public final class UserData {
 
     /// Creates an Item and returns its id.
     public func create(_ data: ItemData) throws -> String {
-        try unimplemented()
         guard !data.title.isEmpty else { throw StoreError.refused("an Item has a title") }
         var canonical = data
         canonical.title = nfc(data.title)
@@ -57,7 +56,6 @@ public final class UserData {
     /// the user saw there, null for absent, as its from (D18), so a value another device wrote since is a conflict at
     /// the Hub; any other key goes out over what is shown now. A key already at its value is left out.
     public func patch(_ ref: EntityRef, _ changes: [String: JSONValue], seen: [String: JSONValue] = [:]) throws {
-        try unimplemented()
         for key in changes.keys where key.wholeMatch(of: #/[a-z][a-z_]*|fields\.[a-z][a-z_]*/#) == nil || key == fieldsKey {
             throw StoreError.refused("\(key) is not a set key")
         }
@@ -86,7 +84,6 @@ public final class UserData {
     }
 
     public func delete(_ ref: EntityRef) throws {
-        try unimplemented()
         try db.inTransaction {
             _ = try requireShown(ref)
             try db.enqueue(.delete(Delete(mutationID: newID(), entity: ref.entity, id: ref.id)), state: .pending)
@@ -95,7 +92,6 @@ public final class UserData {
 
     /// Items as shown now, soft-deleted ones left out: the Hub's rows first, by id, then those made here, in order.
     public func items() throws -> [ItemView] {
-        try unimplemented()
         let entity = EntityName.item.rawValue
         let bases = try db.cachedRows(entity: entity)
         let layers = try db.overlays(entity: entity)

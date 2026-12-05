@@ -64,7 +64,6 @@ public final class CaptureOutbox {
 
     /// Copies source into the Blob store and adds it to the open Capture; returns the Attachment id.
     public func addFile(captureID: String, source: InputStream, file: NewFile) throws -> String {
-        try unimplemented()
         try requireOpen(captureID)
         let kept = try files.put(source)
         return try db.inTransaction {
@@ -76,7 +75,6 @@ public final class CaptureOutbox {
     /// Seals the Capture; its capture.commit goes out once every Blob is stored. Sealing again does nothing. A Capture
     /// with no file, url or note is refused, as the Hub would refuse it: discard it instead.
     public func seal(captureID: String, timeline: Timeline? = nil) throws {
-        try unimplemented()
         try db.inTransaction {
             guard let capture = try db.capture(id: captureID) else {
                 throw StoreError.refused("no capture \(captureID)")
@@ -100,7 +98,6 @@ public final class CaptureOutbox {
 
     /// Drops an open Capture that holds no file, such as a recording that died as it began.
     public func discard(captureID: String) throws {
-        try unimplemented()
         try db.inTransaction {
             try requireOpen(captureID)
             guard try db.attachmentCount(captureID: captureID) == 0 else {
@@ -112,8 +109,7 @@ public final class CaptureOutbox {
 
     /// Whether the Capture is there and still takes files.
     public func isOpen(captureID: String) throws -> Bool {
-        try unimplemented()
-        return try db.capture(id: captureID)?.seal == Self.openSeal
+        try db.capture(id: captureID)?.seal == Self.openSeal
     }
 
     private func keep(_ captureID: String, _ kept: BlobFiles.Kept, _ file: NewFile) throws -> String {
