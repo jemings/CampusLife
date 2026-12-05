@@ -1,0 +1,9 @@
+{
+  "locator": {
+    "v": 1,
+    "kind": "web_snapshot",
+    "blob": "1111111111111111111111111111111111111111111111111111111111111111",
+    "url": "https://example.invalid/notice"
+  },
+  "text": "https://example.invalid/notice"
+}

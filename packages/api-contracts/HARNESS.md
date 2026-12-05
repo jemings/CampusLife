@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -115,6 +115,39 @@ Artifact를 다시 만들면 같은 (subject_ref, artifact_type)에 Artifact가 
 - `fixtures/timeline/segment_starts/*.json`: `{"timeline", "segments", "expected": [ms, ...]|null}`. `fixtures/timeline/position/*.json`: `{"timeline", "mono_ns", "expected": ms|null}`. `fixtures/timeline/capture_ms/*.json`: `{"timeline", "segments", "seq", "local_ms", "expected": ms|null}`. `timeline`은 계약에 맞는 `capture/timeline`이고 정수는 0 이상의 int64입니다. Android 녹음기처럼 첫 세그먼트를 0의 `segment_open`으로 여는 timeline과, commit fixture처럼 첫 open이 없는 timeline을 함께 담고, `mono_ns`가 2^53을 넘는 경우(`mono_above_2_pow_53`)도 담습니다.
 - Python 참조 함수: `campuslife_contracts.segment_starts`, `position_at`, `capture_ms`. Kotlin은 `Timeline.segmentStarts`·`positionAt`·`captureMs`, Swift는 `Timeline.segmentStarts(segments:)`·`position(atMonoNs:)`·`captureMs(segments:seq:localMs:)`입니다.
 - 하네스는 모든 vector에 대해 결과가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+## locator_text vector (#64)
+
+근거(Suggestion evidence, Relation locators)는 Locator를 사람이 읽는 글로 보입니다(#9 결정 10). 같은 Locator가 기기마다 다른 자리로 읽히지 않도록 규칙을 vector로 둡니다(#64 결정 6).
+
+- `fixtures/locator_text/*.json`: `{"locator": <locator/locator>, "text": "<글>"}`. `locator`는 계약에 맞는 값이고 `text`는 비어 있지 않습니다.
+- 규칙(kind별):
+  - `pdf_page`: `p.<page>`, `box`가 있으면 뒤에 `, part of the page`.
+  - `slide`: `slide <slide>`, `shape`가 있으면 뒤에 `, shape <shape>`.
+  - `doc_path`: 문단 `¶<block_index + 1>`. `heading_path`가 비어 있지 않으면 `§ ` + 제목들을 ` › `로 이은 것 + 공백 + 문단입니다.
+  - `sheet_range`: `sheet`가 있으면 `<sheet>!<a1>`, 없으면 `a1`.
+  - `media_time`: 시작과 끝을 각각 `HH:MM:SS`(1초 미만은 버림, 시는 두 자리 이상)로 쓰고, 둘이 같은 글이면 하나만, 다르면 `<시작>–<끝>`(U+2013)입니다(`media_time_within_one_second`, `media_time_past_99_hours`).
+  - `image_region`: `part of the image`. `web_snapshot`: `url`, `anchor`가 있으면 `#<anchor>`를 붙임.
+  - `line_range`: 한 줄이면 `L<start_line>`, 아니면 `L<start_line>–<end_line>`.
+  - `archive_member`: `member`를 ` › `로 이은 것. `document`: `the whole file`.
+  - 모르는 kind: `a place of kind <kind> this Hub cannot show`. `blob`이 있으면 화면이 그 원본을 옆에 보입니다(위 "Locator·Suggestion").
+  - `v`와 모르는 멤버는 글에 쓰지 않습니다(`a_later_version_of_a_known_kind`).
+- 영어 단어(`p.`, `part of the page`, `slide`, `shape`, `¶`, `L`, `part of the image`, `the whole file`, 모르는 kind의 문장)는 Hub 화면의 것입니다. 클라이언트는 화면 단어를 인자로 받는 함수(Kotlin `Locator.text(LocatorWords)`, Swift `Locator.text(_:)`)로 구현하고, 하네스는 Hub의 영어 단어를 넘겨 vector와 비교합니다. 규칙이 정하는 것은 단어 밖의 글입니다: `§`, ` › `, `!`, `#`, 시트·URL·경로·제목 같은 Locator의 문자열(코드 포인트 그대로), `media_time`의 `HH:MM:SS`와 그 사이의 `–`. 쪽·슬라이드·도형·문단·줄 번호는 규칙이 단어 함수에 정수로 넘기고, 그 숫자를 어떤 모양으로 쓸지와 `line_range`의 두 번호 사이 글(Hub는 `–`)은 단어 함수가 정합니다. 문단 번호는 `block_index + 1`이라 2^63까지 가므로 int64를 넘지 않게 셉니다(`doc_path_largest_block_index`; Kotlin `ULong`, Swift `UInt64`).
+- Python 참조 구현은 Hub의 `campuslife_hub.review_admin.locator_text`이고, Hub 시험(`tests/test_review_admin.py`)이 모든 vector로 검사합니다. 이 패키지는 vector 모양과 입력을 검사합니다(`campuslife_contracts.review_vectors`).
+- 하네스는 모든 vector에 대해 결과가 `text`와 코드 포인트 단위로 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Swift `String ==`처럼 정규 등가로 비교하지 않습니다. Locator의 문자열은 계약 규칙 `nfc`로 NFC만 받으므로 NFD 입력 vector는 둘 수 없고, `doc_path_precomposed_heading`이 NFD로 풀리는 글자(é, 한글)를 담습니다. Hub는 글을 정규화하지 않습니다.
+
+## inbox vector (#64)
+
+Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Capture입니다(#9 결정 1, DOMAIN-MODEL §4). 클라이언트는 entity_cache 행에서 Hub와 같은 목록을 계산해야 하므로 vector를 둡니다(#64 결정 6·7).
+
+- `fixtures/inbox/*.json`: `{"rows": [{"entity", "id", "rev", "data"}, ...], "suggestions": [<id>, ...], "captures": [<id>, ...]}`. `rows`는 캐시가 가진 행입니다: `data`는 그 entity의 계약 행(`suggestion`, `capture`, `attachment`, `relation`, `item`), `id`는 `data`의 id, (entity, id)마다 한 행, `rev`는 0 이상의 정수이고 행마다 다릅니다. `suggestions`와 `captures`는 그 entity의 행을 한 번씩 가리킵니다.
+- 규칙:
+  - `suggestions`: `state`가 `open`인 Suggestion을 rev가 큰 것부터. 모르는 action도 열려 있으면 들어갑니다(화면은 기각만 받음).
+  - `captures`: 어떤 Relation도 양 끝(`from`, `to`) 가운데 하나에 그 Capture(`capture:<id>`), 그 Capture의 Attachment(`attachment:<id>`), 그 Attachment의 Blob(`blob:<sha256>`)을 갖지 않는 Capture를 rev가 큰 것부터. Relation type은 보지 않습니다. 그래서 두 Blob 사이의 Relation도 분류하고, 다른 Capture와 나눈 Blob에 닿는 Relation은 두 Capture를 함께 분류합니다(D2).
+  - 다른 entity의 행과 모르는 entity의 행은 보지 않습니다.
+- 화면은 부분마다 앞 200개(Hub `INBOX_ROWS`)를 그립니다. vector는 자르지 않은 목록을 담습니다.
+- Python 참조 구현은 Hub의 `campuslife_hub.inbox.compute`입니다. Hub 시험(`tests/test_inbox.py`)은 rows를 rev 순서로 저장해 Hub가 매기는 rev의 순서를 vector와 같게 하고 비교합니다.
+- Kotlin은 `Inbox.of(rows)`(`CachedEntity`), Swift는 `Inbox(rows:)`(`CachedEntity`)입니다. 하네스는 모든 vector에 대해 두 목록의 id가 vector와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
 ## Artifact 본문
 

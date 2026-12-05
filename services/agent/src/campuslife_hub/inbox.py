@@ -27,7 +27,7 @@ class Inbox:
     suggestions: list[dict]
     """Open Suggestion rows, the last written first."""
     captures: list[dict]
-    """Unclassified Capture rows, the last taken in first."""
+    """Unclassified Capture rows, the last written first."""
 
 
 def _anchors(capture: dict, attachments: list[dict]) -> set[str]:

@@ -1,0 +1,12 @@
+{
+  "locator": {
+    "v": 1,
+    "kind": "archive_member",
+    "blob": "1111111111111111111111111111111111111111111111111111111111111111",
+    "member": [
+      "실습/lab1.zip",
+      "src/main.py"
+    ]
+  },
+  "text": "실습/lab1.zip › src/main.py"
+}

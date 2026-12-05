@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -35,6 +36,8 @@ val contractSchemas = contractPackage.dir("schemas")
 val contractInit = contractPackage.file("src/campuslife_contracts/__init__.py")
 
 tasks.test {
+    // InboxTest prints its timing on synthetic rows, which the PR of #64 quotes (decision 7).
+    testLogging.events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
     inputs.dir(contractFixtures)
         .withPropertyName("contractFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
