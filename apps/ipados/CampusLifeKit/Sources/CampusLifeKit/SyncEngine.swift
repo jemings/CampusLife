@@ -230,7 +230,8 @@ public final class SyncEngine: @unchecked Sendable {
                 _ = try moved(blob, .deferred)
                 return .hubFull
             }
-            if refused.status == 401 || refused.code.map { SyncEngine.passRefusals.contains($0) } == true {
+            let forThePass = refused.code.map { SyncEngine.passRefusals.contains($0) } ?? false
+            if refused.status == 401 || forThePass {
                 throw SyncEngine.refusal(refused)
             }
             lastError = "the Hub refused a Blob upload: \(refused.status) \(refused.code?.rawValue ?? "")"

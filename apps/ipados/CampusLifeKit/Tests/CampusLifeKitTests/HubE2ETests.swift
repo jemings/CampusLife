@@ -4,11 +4,13 @@ import Wire
 
 @testable import CampusLifeKit
 
+private let e2eHubURL = ProcessInfo.processInfo.environment["CAMPUSLIFE_E2E_URL"].flatMap { URL(string: $0) }
+
 /// Decision 9: the Swift sync engine against a Hub that services/agent/e2e/hub_session.py serves on 127.0.0.1, so the
 /// Hub judges every request this client makes. It runs only under that script, which sets the variables read here.
-@Suite(.enabled(if: HubE2ETests.hubURL != nil, "runs under services/agent/e2e/hub_session.py"))
+@Suite(.enabled(if: e2eHubURL != nil, "runs under services/agent/e2e/hub_session.py"))
 struct HubE2ETests {
-    static let hubURL = ProcessInfo.processInfo.environment["CAMPUSLIFE_E2E_URL"].flatMap { URL(string: $0) }
+    static let hubURL = e2eHubURL
     static let offerFile = ProcessInfo.processInfo.environment["CAMPUSLIFE_E2E_OFFER"]
     static let appVersion = "0.1.0"
     static let staleEpoch = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
