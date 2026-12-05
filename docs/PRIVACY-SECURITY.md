@@ -138,7 +138,9 @@ OpenAI API 공식 정책 안내에 따르면 API 입력과 출력은 명시적�
 - 분실한 iPad/Fold8을 로컬 UI "Devices"나 `campuslife-hub revoke <id>`로 revoke하면 다음 요청부터 `device_revoked`로 거부하고 열린 업로드 세션을 지운다. 이미 인증된 요청은 끝까지 간다. 다른 장치와 데이터는 영향받지 않는다.
 - 재승인은 같은 device_id와 토큰을 되살리므로, 승인 화면은 마지막 접속·거부 시각을 보여 주고 "손에 있는 장치만 승인하라"고 경고한다.
 - pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급과 옛 토큰 폐기는 `audit_log`에 남는다. append-only이고 Hub가 지우지 않는다(백업에 함께 들어감).
-- 로컬 cache와 offline Outbox에도 민감한 자료가 남을 수 있으므로 OS 잠금/암호화 및 앱 잠금 정책을 사용한다.
+- 로컬 cache와 offline Outbox에도 민감한 자료가 남는다. 앱은 따로 암호화하지 않고 OS의 저장소 암호화(Android는 credential-encrypted 저장소)에 맡기며, 앱 잠금은 두지 않는다(D25). 앱 잠금은 빠른 캡처를 막고, 사용자 인증에 묶인 키는 잠긴 기기의 백그라운드 업로드를 깨기 때문이다. iPadOS(#16)도 같은 결정을 따른다.
+  - OS 암호화는 화면 잠금이 있어야 뜻이 있으므로, Android 앱은 화면 잠금이 없으면 모든 탭 위에 경고한다.
+  - Android 앱 데이터는 클라우드 백업과 기기 이전에서 모두 빠진다(`allowBackup=false`, `dataExtractionRules`의 전 도메인). 장치 토큰은 `noBackupFilesDir/hub-link`에 Keystore 키(alias `campuslife.hub-link`, 사용자 인증에 묶지 않음)로 봉인한다. 자세한 위치와 보존 동작은 `apps/android/README.md`에 있다.
 - iPadOS background URLSession task는 인증 만료/작업 복구 상황을 고려하고 로그에 credential이나 문서 내용을 남기지 않는다.
 - Tailscale 연결 여부만으로 앱 사용자를 인증된 것으로 취급하지 않는다. Tailscale network policy와 CampusLife application auth를 함께 적용한다.
 - 각 자료의 `cloud_policy`는 장치가 바뀌어도 동일하게 적용한다.
