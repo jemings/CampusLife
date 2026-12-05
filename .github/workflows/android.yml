@@ -25,7 +25,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: apps/android
@@ -50,6 +50,25 @@ jobs:
           gradle-version: ${{ steps.toolchain.outputs.gradle }}
           cache-provider: basic
       - run: gradle --continue --warning-mode all --no-build-cache test lint assembleDebug :wire:contractHarness
+      - name: Run the unit tests again and print what a failed one held back (temporary, #132 diagnosis)
+        if: ${{ !cancelled() }}
+        run: |
+          r=app/build/test-results/testDebugUnitTest
+          fails=0
+          for i in $(seq 1 30); do
+            if gradle --warning-mode none --no-build-cache -q :app:testDebugUnitTest --rerun > /tmp/unit-$i.log 2>&1; then
+              echo "round $i green"
+            else
+              fails=$((fails+1)); echo "round $i RED"
+              grep -E "FAILED|tests completed" /tmp/unit-$i.log | head -n 20
+              for f in $(grep -l "UncaughtExceptions" $r/*.xml); do
+                echo "== $f"; grep -n -B2 -A40 -E "UncaughtExceptions|Suppressed:|Caused by:" "$f" | head -n 400
+              done
+              echo "== suites by start time"
+              grep -h -o '<testsuite name="[^"]*"[^>]*timestamp="[^"]*"' $r/*.xml | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/' | sort | tail -n 80
+            fi
+          done
+          echo "rounds red: $fails of 30"
       - name: The Room schema the build exported is the one committed
         if: ${{ !cancelled() }}
         run: |
