@@ -27,15 +27,17 @@ class ModelScopeTest {
         runTest {}
         val db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()
         val scope = ModelScope()
+        val suspended = CountDownLatch(1)
         val running = CountDownLatch(1)
         val closed = CountDownLatch(1)
         val query = scope.launch {
-            withContext(Dispatchers.IO) {
-                running.countDown()
-                closed.await(1, TimeUnit.SECONDS)
-                UserData(db).items()
-            }
+            // An unconfined coroutine goes on in the thread that resumed it, as the model's collector goes on in Room's.
+            withContext(Dispatchers.IO) { suspended.await() }
+            running.countDown()
+            closed.await(1, TimeUnit.SECONDS)
+            UserData(db).items()
         }
+        suspended.countDown()
         running.await()
 
         scope.close()
