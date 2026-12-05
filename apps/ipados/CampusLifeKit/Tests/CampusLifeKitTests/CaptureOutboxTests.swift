@@ -57,10 +57,16 @@ struct CaptureOutboxTests {
         #expect(throws: StoreError.self) { try add(StoreFixture.nist448, to: id) }
     }
 
-    @Test func aLinkThatNamesNoItemIsRefused() throws {
-        let link = CaptureLink(type: .about, to: "course:4b7e3f0a-2c1d-4e5f-8a9b-0c1d2e3f4a5b")
-
-        #expect(throws: StoreError.self) { try captures.open(origin: Origin(type: .camera), links: [link]) }
+    @Test func aLinkNamesAnItem() throws {
+        let session = "4b7e3f0a-2c1d-4e5f-8a9b-0c1d2e3f4a5b"
+        for to in [session, "tag:\(session)", "item:\(session.uppercased())", "course:\(session)"] {
+            let link = CaptureLink(type: .about, to: to)
+            #expect(throws: StoreError.self, "\(to)") { try captures.open(origin: Origin(type: .camera), links: [link]) }
+        }
+        let named = try captures.open(
+            origin: Origin(type: .camera), links: [CaptureLink(type: .about, to: "item:\(session)")]
+        )
+        #expect(try captures.isOpen(captureID: named))
     }
 
     @Test func aFilenameGoesOutNFCWithTheNameAsReceivedBesideIt() throws {

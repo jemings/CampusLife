@@ -67,12 +67,23 @@ struct StoreSchemaTests {
     @Test func textGoesInAndComesOutAsWritten() throws {
         let connection = try SQLiteConnection(path: ":memory:")
         try connection.execute(script: "CREATE TABLE t (v)")
-        let values: [SQLValue] = [.null, .integer(Int64.max), .integer(Int64.min), .real(2.5), .text("가\u{0}나 🎓")]
+        let decomposed = "강의".decomposedStringWithCanonicalMapping
+        let values: [SQLValue] = [
+            .null, .integer(Int64.max), .integer(Int64.min), .real(2.5), .text("가\u{0}나 🎓"), .text(decomposed),
+        ]
         for value in values {
             try connection.run("INSERT INTO t (v) VALUES (?)", [value])
         }
 
-        #expect(try connection.rows("SELECT v FROM t ORDER BY rowid").map { $0["v"] } == values)
+        let read = try connection.rows("SELECT v FROM t ORDER BY rowid").map { $0["v"] }
+        #expect(read == values)
+        // String == holds canonically equivalent texts equal, so the code points are compared apart.
+        let texts = read.compactMap { value -> String? in
+            if case .text(let text) = value { return text }
+            return nil
+        }
+        #expect(texts.last?.unicodeScalars.elementsEqual(decomposed.unicodeScalars) == true)
+        #expect(texts.last?.unicodeScalars.count == 5)
     }
 
     private struct Column: Hashable {
