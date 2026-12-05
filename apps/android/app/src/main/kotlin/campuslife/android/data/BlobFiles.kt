@@ -40,8 +40,7 @@ open class BlobFiles(private val dir: File) {
                     Files.move(part.file.toPath(), file(part.kept.sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
                 if (parts.isNotEmpty()) syncDirectory()
-                record(parts.map { it.kept })
-            }
+            }.let { record(parts.map { it.kept }) }
         } finally {
             for (part in parts) part.file.delete()
         }
@@ -51,8 +50,7 @@ open class BlobFiles(private val dir: File) {
      * Runs [unname], which removes every row that names the copies it returns, then deletes those copies, while no
      * [put] runs (#136). A copy whose delete fails is left, and the others still go.
      */
-    fun forget(unname: () -> Set<String>): Forgotten = synchronized(lock) {
-        val copies = unname()
+    fun forget(unname: () -> Set<String>): Forgotten = unname().let { copies -> synchronized(lock) {
         val left = mutableMapOf<String, IOException>()
         for (sha256 in copies) {
             try {
@@ -62,7 +60,7 @@ open class BlobFiles(private val dir: File) {
             }
         }
         Forgotten(copies, left)
-    }
+    } }
 
     /** Whether the copy of [sha256] is here and still holds those bytes; a read that fails throws instead. */
     fun verify(sha256: String): Boolean {
