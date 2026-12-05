@@ -21,6 +21,15 @@ public struct HubRequest: Sendable {
     }
 }
 
+extension HubRequest: CustomStringConvertible {
+    /// The Authorization header carries the token, so only its name is shown.
+    public var description: String {
+        let shown = headers.sorted { $0.key < $1.key }
+            .map { name, value in name.lowercased() == "authorization" ? name : "\(name): \(value)" }
+        return "HubRequest(\(method) \(url), headers: [\(shown.joined(separator: ", "))], body: \(body?.count ?? 0) bytes)"
+    }
+}
+
 /// What came back to one request. Header names are kept lowercased, as HTTP compares them.
 public struct HubResponse: Sendable {
     public var status: Int
@@ -110,5 +119,18 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
         ) {
             completionHandler(nil)
         }
+    }
+}
+
+/// For POST /v1/pair, as Android's HubHttp.pairingClient: each request goes on a session of its own, so no connection
+/// is reused and nothing sends it again after a connection fails. The Hub takes a second pair with the same secret as
+/// a reused secret and revokes the Device it paired (D23).
+public final class PairingTransport: HubTransport {
+    public init() {}
+
+    public func send(_ request: HubRequest) throws -> HubResponse {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpMaximumConnectionsPerHost = 1
+        return try URLSessionTransport(configuration: configuration).send(request)
     }
 }

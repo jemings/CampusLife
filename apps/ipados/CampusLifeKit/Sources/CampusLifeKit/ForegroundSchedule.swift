@@ -1,0 +1,127 @@
+import Foundation
+
+/// Where a ForegroundSchedule runs its work: the app's is a queue of its own, a test's turns its clock by hand.
+public protocol PassTimer: Sendable {
+    /// Runs work soon, one piece at a time with the rest.
+    func soon(_ work: @escaping @Sendable () -> Void)
+    /// Runs work, one piece at a time with the rest, once the milliseconds have gone by.
+    func after(milliseconds: Int64, _ work: @escaping @Sendable () -> Void)
+}
+
+/// The sync passes of an app that is open, as Android's SyncScheduler keeps them with WorkManager: a pass when asked,
+/// and while the passes are kept, one at once and one each period the app stays active. Passes that run in the
+/// background come with the background uploader (#16 PR6).
+public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
+    /// Android's SyncScheduler.PERIOD_MINUTES.
+    public static let periodMilliseconds: Int64 = 15 * 60_000
+
+    private let timer: any PassTimer
+    private let lock = NSLock()
+    private var pass: (@Sendable () throws -> SyncOutcome)?
+    private var ended: (@Sendable (Result<SyncOutcome, any Error>) -> Void)?
+    private var asked = false
+    private var kept = false
+    private var active = true
+    /// Moves on each time the periodic passes stop or start again, so a tick from an earlier round does nothing.
+    private var round = 0
+
+    public init(timer: any PassTimer) {
+        self.timer = timer
+    }
+
+    /// What a pass runs, and what is told of how each one ended.
+    public func use(pass: @escaping @Sendable () throws -> SyncOutcome, ended: @escaping @Sendable (Result<SyncOutcome, any Error>) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.pass = pass
+        self.ended = ended
+    }
+
+    /// A pass that waits already sends this change too, so asking again adds nothing.
+    public func requestSync() {
+        lock.lock()
+        defer { lock.unlock() }
+        if asked { return }
+        asked = true
+        timer.soon { [self] in run() }
+    }
+
+    public func keepPeriodic() {
+        lock.lock()
+        defer { lock.unlock() }
+        if kept { return }
+        kept = true
+        if active {
+            startRound()
+        }
+    }
+
+    /// Large Blobs wait for the background uploader (#16 PR6).
+    public func requestLarge() {}
+
+    public func stopUntilUserActs() {
+        lock.lock()
+        defer { lock.unlock() }
+        kept = false
+        round += 1
+    }
+
+    /// The app came to the foreground: kept passes start again with one at once.
+    public func becameActive() {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { return }
+        active = true
+        if kept {
+            startRound()
+        }
+    }
+
+    public func wentToBackground() {
+        lock.lock()
+        defer { lock.unlock() }
+        active = false
+        round += 1
+    }
+
+    /// Called with the lock held.
+    private func startRound() {
+        round += 1
+        let round = self.round
+        if !asked {
+            asked = true
+            timer.soon { [self] in run() }
+        }
+        tick(round)
+    }
+
+    private func tick(_ round: Int) {
+        timer.after(milliseconds: Self.periodMilliseconds) { [self] in
+            lock.lock()
+            guard round == self.round else {
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+            requestSync()
+            tick(round)
+        }
+    }
+
+    private func run() {
+        lock.lock()
+        asked = false
+        let pass = self.pass
+        let ended = self.ended
+        lock.unlock()
+        guard let pass else { return }
+        let result = Result { try pass() }
+        switch result {
+        case .success(.unauthorized), .success(.revoked), .success(.wrongHub), .success(.contractTooOld):
+            stopUntilUserActs()
+        default:
+            break
+        }
+        ended?(result)
+    }
+}

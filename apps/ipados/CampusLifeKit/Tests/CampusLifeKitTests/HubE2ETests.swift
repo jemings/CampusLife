@@ -23,7 +23,7 @@ struct HubE2ETests {
         let url = try #require(Self.hubURL)
         let offer = try WireJSON.decode(PairingOffer.self, from: Data(contentsOf: URL(fileURLWithPath: try #require(Self.offerFile))))
         let transport = URLSessionTransport()
-        let paired = try Pairing(transport: transport).pair(
+        let paired = try Pairing().pair(
             hubURL: url,
             request: PairRequest(secret: offer.secret, platform: .ipados, deviceName: "e2e iPad", appVersion: Self.appVersion),
             expectedHubID: offer.hubID

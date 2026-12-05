@@ -1,14 +1,15 @@
 import Foundation
 import Wire
 
-/// POST /v1/pair, the one call made without a token (D23). The Hub takes a second pair with the same secret as a reused
-/// secret and revokes the Device it paired, so the transport given must never send a request twice.
+/// POST /v1/pair, the one call made without a token (D23). It is never sent twice: see PairingTransport.
 public struct Pairing: Sendable {
     /// A paired Device: hubID is the CampusLife-Hub-Id of the answer, the id every later answer must carry (D3).
-    public struct Paired: Sendable, Hashable {
+    public struct Paired: Sendable, Hashable, CustomStringConvertible {
         public let hubID: String
         public let deviceID: String
         public let token: String
+
+        public var description: String { "Paired(hubID: \(hubID), deviceID: \(deviceID))" }
     }
 
     /// The Hub refused the secret; retryAfterSeconds is set once failed attempts are rate limited.
@@ -18,9 +19,9 @@ public struct Pairing: Sendable {
         public let retryAfterSeconds: Int64?
     }
 
-    private let transport: any HubTransport
+    let transport: any HubTransport
 
-    public init(transport: any HubTransport) {
+    public init(transport: any HubTransport = PairingTransport()) {
         self.transport = transport
     }
 
