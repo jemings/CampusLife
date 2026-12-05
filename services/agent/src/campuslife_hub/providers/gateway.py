@@ -202,14 +202,18 @@ def _spent(tx: Tx, *, since: str | None = None, job_key: str | None = None) -> D
 
 
 class ProviderGateway:
+    """The adapters and the key store it holds are its own: a handler that could reach them could send past the
+    policy, the asking first, the budget and the audit log (tests/test_extract_boundary.py checks no other module
+    names them)."""
+
     def __init__(
         self, db: Database, *, providers: Mapping[str, Provider], keys: KeyStore, redactor: Redactor | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.db = db
-        self.providers = dict(providers)
-        self.keys = keys
-        self.redactor = redactor
+        self._adapters = dict(providers)
+        self._key_store = keys
+        self._redactor = redactor
         self._clock = clock
 
     async def transcribe(self, inputs: Iterable[str], audio: Audio, *, job_key: str | None = None, route: Route | None = None):
@@ -237,7 +241,7 @@ class ProviderGateway:
             raise ValueError("a provider call has at least one input")
         if route is None:
             route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
-        provider = None if route is None else self.providers.get(route.provider)
+        provider = None if route is None else self._adapters.get(route.provider)
         decided = await self.db.write(lambda tx: self._judge(tx, capability, inputs, payload, job_key, route, provider, self._clock()))
         if not isinstance(decided, _Send):
             return decided
@@ -287,13 +291,13 @@ class ProviderGateway:
         key = None
         if not local:
             try:
-                key = self.keys.read(route.provider)
+                key = self._key_store.read(route.provider)
             except KeyUnusable as unusable:
                 return Denied(DenyReason.NOT_SET_UP, estimate, str(unusable))
             if key is None:
                 return Denied(DenyReason.NOT_SET_UP, estimate, f"no key is stored for {route.provider}")
-            if self.redactor is not None:
-                self.redactor.register(key)
+            if self._redactor is not None:
+                self._redactor.register(key)
         job_total = estimate.approve_usd
         confirmed = False
         if not local and (cost is None or settings.confirm_each_send or any(course["fields"].get("confirm_each_send") is True for course in policy.courses_of(tx, inputs))):
