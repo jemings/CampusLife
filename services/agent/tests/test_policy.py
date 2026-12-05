@@ -70,6 +70,17 @@ async def test_no_input_and_an_input_without_a_policy_are_refused(tmp_path):
             await effective(core, ["a" * 64])
 
 
+async def test_a_blob_an_attachment_holds_and_an_artifact_made_from_a_stricter_input_takes_the_stricter(tmp_path):
+    """D8's derived rule: the same bytes imported again under cloud_allowed do not loosen what they were made from."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        strict = (await imported(core, tmp_path, b"recording", "local_only")).removeprefix("blob:")
+        note = await made(core, tmp_path, "note", (strict,), b"note text")
+        again = await imported(core, tmp_path, b"note text", "cloud_allowed")
+
+        assert again == f"blob:{note['content_blob']}"
+        assert await effective(core, [again]) == "local_only"
+
+
 async def test_one_input_without_a_policy_refuses_the_call_beside_inputs_with_one(tmp_path):
     """An input that reaches no policy is not left out: what it holds would go out under the others' policy."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:

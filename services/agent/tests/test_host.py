@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from conftest import SignedAs
+from fake_provider import KEY, PROMPT, imported, set_up
 from sync_client import epoch_of
 from sync_contract import checked
 from fastapi import FastAPI
@@ -31,8 +32,10 @@ from campuslife_hub.job_runner import JobRegistry, JobRunner
 from campuslife_hub.jobs import JobSpec, JobState, Pipeline, Succeeded
 from campuslife_hub.local_import import import_files
 from campuslife_hub.pipelines import default_registry
-from campuslife_hub.providers.gateway import ProviderGateway
-from campuslife_hub.redaction import Redactor, file_handler
+from campuslife_hub.providers import Capability, Route
+from campuslife_hub.providers.gateway import Denied, DenyReason, ProviderGateway
+from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.redaction import REDACTED, Redactor, file_handler
 from campuslife_hub.sync import create_sync_app, refuse_every_bearer
 
 TOKEN = secrets.token_urlsafe(32)
@@ -314,10 +317,17 @@ async def test_the_jobs_a_served_hub_runs_reach_providers_through_its_gateway(tm
         await until(ran)
         keys = core.layout.provider_keys
 
-    [gateway] = seen
+        [gateway] = seen
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+        await core.db.write(lambda tx: set_up(tx, route=Route("openai", "gpt-test"), prices={}))
+        unkeyed = await gateway.call(Capability.GENERATE, [handout], PROMPT)
+        KeyStore(keys).store("openai", KEY)
+        keyed = await gateway.call(Capability.GENERATE, [handout], PROMPT)
+
     assert isinstance(gateway, ProviderGateway)
-    assert set(gateway.providers) == {"openai"}
-    assert (gateway.keys.directory, gateway.redactor) == (keys, redactor)
+    assert isinstance(unkeyed, Denied) and (unkeyed.reason, unkeyed.detail) == (DenyReason.NOT_SET_UP, "no key is stored for openai")
+    assert isinstance(keyed, Denied) and keyed.reason == DenyReason.CONFIRMATION_REQUIRED, "an unknown price asks first: nothing went out"
+    assert redactor.redact(f"sent {KEY}") == f"sent {REDACTED}"
 
 
 async def test_a_failed_index_round_is_logged_and_the_next_one_runs(tmp_path, caplog):

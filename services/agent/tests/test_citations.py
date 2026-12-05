@@ -41,8 +41,17 @@ def test_the_cited_aliases_map_to_the_locators_of_their_blocks_each_once_in_orde
     assert citations.resolve(["B:3", "B:1", "B:3"], held()) == [SPOKEN, PAGE_1]
 
 
-def test_marks_in_text_are_read_in_order():
-    assert citations.marks("판서[B:2]와 설명[B:3][B:2]. [b:1] [B:01] B:1") == ["B:2", "B:3", "B:2"]
+def test_marks_in_text_are_read_in_order_and_a_misshapen_one_is_read_as_it_is():
+    """What looks like a mark is read whole, so resolve() refuses a misshapen one rather than leave it in the text."""
+    assert citations.marks("판서[B:2]와 설명[B:3][B:2]. [b:1] [B:01] B:1 [B: 4, B:5]") == ["B:2", "B:3", "B:2", "B:01", "B: 4, B:5"]
+
+
+@pytest.mark.parametrize("text", ["see [B:0]", "see [B:01]", "see [B:1234567]", "see [B:2, B:3]", "see [B: 1]", "see [ B:1]"])
+def test_a_mark_shaped_citation_the_prompt_did_not_hold_is_refused(text):
+    """Decision 6: the prompt names each block [B:n], one alias a mark; a mark of any other shape, a list among them,
+    is refused as one the prompt did not hold."""
+    with pytest.raises(CitationRefused):
+        citations.resolve(citations.marks(f"[B:1] {text}"), held())
 
 
 @pytest.mark.parametrize("cited", ["B:4", "B:0", "B:01", "b:1", BLOCK, "[B:1]", "", "B:1 "])

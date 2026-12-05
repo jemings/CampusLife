@@ -99,6 +99,14 @@ async def test_an_image_goes_with_its_prompt_as_a_data_url():
     assert sent["max_output_tokens"] == 50
 
 
+async def test_an_image_is_sent_not_to_be_stored():
+    backend = RecordingBackend(answer(TEXT_ANSWER))
+
+    await OpenAI(network_backend=backend).call(Capability.SEE, "gpt-vision", Image(b"\xff\xd8\xff", "image/jpeg", "칠판", max_output_tokens=50), KEY)
+
+    assert json.loads(request_of(backend)[2])["store"] is False
+
+
 @pytest.mark.parametrize(
     ("usage", "expected"),
     [

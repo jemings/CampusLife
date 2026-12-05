@@ -197,6 +197,38 @@ def test_the_check_sees_an_adapter_imported_past_the_gateway(monkeypatch, tmp_pa
     assert hub_importers_of("campuslife_hub.providers.openai") == {"providers/gateway.py", "rogue.py", "absolute.py"}
 
 
+GATEWAY_INSIDES = frozenset({"_adapters", "_key_store"})
+"""What ProviderGateway holds and keeps to itself: with either, a handler could send past the policy, the asking first,
+the budget and the audit log."""
+
+
+def hub_modules_naming(names: frozenset[str]) -> set[str]:
+    """The Hub modules that reach an attribute of one of these names, as obj.name or by the name as a string."""
+    found = set()
+    for path in PACKAGE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Attribute) and node.attr in names) or (isinstance(node, ast.Constant) and node.value in names):
+                found.add(path.relative_to(PACKAGE).as_posix())
+    return found
+
+
+def test_only_the_gateway_reaches_the_adapters_and_the_keys_it_holds():
+    """D8: a handler gets the gateway in its context and nothing in it to send with but call()."""
+    assert hub_modules_naming(GATEWAY_INSIDES) == {"providers/gateway.py"}
+    assert hub_importers_of("campuslife_hub.providers.gateway.adapters") == {"host.py"}
+    assert hub_importers_of("campuslife_hub.providers.keys") == {"providers/gateway.py", "host.py", "cli.py"}
+
+
+def test_the_check_sees_the_gateways_insides_reached_past_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys.modules[__name__], "PACKAGE", tmp_path)
+    (tmp_path / "providers").mkdir()
+    (tmp_path / "providers" / "gateway.py").write_text("class G:\n    def __init__(self):\n        self._adapters = {}\n", encoding="utf-8")
+    (tmp_path / "rogue.py").write_text("def send(context):\n    return context.gateway._adapters\n", encoding="utf-8")
+    (tmp_path / "by_name.py").write_text("def key(gateway):\n    return getattr(gateway, '_key_store')\n", encoding="utf-8")
+
+    assert hub_modules_naming(GATEWAY_INSIDES) == {"providers/gateway.py", "rogue.py", "by_name.py"}
+
+
 @pytest.mark.parametrize("module", sorted(GATES))
 def test_no_module_reaches_a_gated_module_by_name(module):
     """__import__ and importlib take the name as a string."""

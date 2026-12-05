@@ -236,6 +236,18 @@ def test_migration_0014_keeps_every_job_row_as_it_was_and_lets_a_job_wait_for_co
         conn.execute("INSERT INTO processing_jobs SELECT * FROM processing_jobs WHERE id = 'j1'")
 
 
+def test_migration_0014_lets_a_job_wait_for_a_provider_to_be_set_up():
+    """#8: not_set_up is apart from policy_blocked, whose retry decision 10 offers with a cloud permission."""
+    conn = connect()
+    migrate(conn, MIGRATIONS[:13])
+    conn.executemany(f"INSERT INTO processing_jobs ({', '.join(JOB_COLUMNS)}) VALUES ({', '.join('?' * len(JOB_COLUMNS))})", OLD_JOBS)
+
+    migrate(conn)
+
+    conn.execute("UPDATE processing_jobs SET outcome_code = 'not_set_up', error = 'no key' WHERE id = 'j4'")
+    assert conn.execute("SELECT state, outcome_code FROM processing_jobs WHERE id = 'j4'").fetchone() == ("blocked", "not_set_up")
+
+
 def test_migration_0014_keeps_the_indexes_and_the_trigger_that_releases_a_gone_blobs_jobs():
     conn = connect()
     migrate(conn, MIGRATIONS[:13])

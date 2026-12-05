@@ -216,6 +216,20 @@ async def in_state(db, state):
     return await job(db, queued.id)
 
 
+async def test_a_job_with_no_provider_set_up_waits_blocked_and_runs_again_once_retried(db):
+    """#8: not_set_up is a reason of its own, a route, an adapter or a key missing, so the local UI offers to set one
+    up and not decision 10's cloud permission; once there, the Jobs page's Retry runs the job again."""
+    queued = await enqueue(db)
+    await claim(db)
+    await db.write(lambda tx: jobs.finish(tx, queued.id, Blocked(OutcomeCode("not_set_up"), "no key is stored for openai")))
+    blocked = await job(db, queued.id)
+
+    retried = await db.write(lambda tx: jobs.retry(tx, queued.id, now=NOW + timedelta(hours=1)))
+
+    assert (blocked.state, blocked.outcome_code, blocked.error) == (JobState.BLOCKED, "not_set_up", "no key is stored for openai")
+    assert (retried.state, retried.outcome_code) == (JobState.PENDING, None)
+
+
 @pytest.mark.parametrize("state", [JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, JobState.SUCCEEDED, JobState.CANCELLED])
 async def test_retry_refuses_a_job_that_did_not_fail_or_block(db, state):
     before = await in_state(db, state)
