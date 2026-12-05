@@ -256,12 +256,16 @@ async def test_a_restored_hub_knows_when_it_was_restored_and_a_hub_never_restore
 
 
 def as_before_restored_at(target, name):
-    """Turn the generation's snapshot back into one taken by a Hub at the schema before 0013, as an older Hub took it."""
+    """Turn the generation's snapshot back into one taken by a Hub at the schema before 0013, as an older Hub took it:
+    without the restored_at 0013 added and the provider tables 0014 added. processing_jobs keeps the CHECK 0014
+    widened, which 0014 makes again as it is."""
     manifest = manifest_of(target, name)
     snapshot = target / "generations" / name / manifest["database"]["file"]
     os.chmod(snapshot, stat.S_IRUSR | stat.S_IWUSR)
     with closing(sqlite3.connect(snapshot, isolation_level=None)) as conn:
         conn.execute("ALTER TABLE hub_state DROP COLUMN restored_at")
+        for table in ("provider_settings", "provider_allowed", "provider_routes", "provider_prices", "provider_approvals"):
+            conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version = 12")
     manifest["database"]["sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     (target / "generations" / name / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
