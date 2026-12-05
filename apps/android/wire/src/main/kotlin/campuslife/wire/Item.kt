@@ -9,6 +9,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -31,6 +32,8 @@ data class Item(
     val rev: Long,
     @SerialName("deleted_at") val deletedAt: Instant? = null,
     @SerialName("evidence_purged_at") val evidencePurgedAt: Instant? = null,
+    /** How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it. */
+    @SerialName("processing_summary") val processingSummary: JsonObject? = null,
 ) {
     fun typedFields(): ItemFields = ItemFields.read(kind, fields)
 }
@@ -168,6 +171,8 @@ enum class Priority {
 @Serializable
 data class NoteFields(
     @SerialName("forked_from_artifact") val forkedFromArtifact: String? = null,
+    /** The evidence the body's `[^key]` marks cite (#8 decision 5), kept as JSON: the app does not read Locators yet. */
+    val refs: JsonArray? = null,
 ) : ItemFields
 
 /** The category of event, announcement, opportunity and organization is an open name (#9 decision 8), so a String. */
