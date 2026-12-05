@@ -6,9 +6,12 @@ In one write transaction it judges the call and, when the call may go, appends p
 the send is on disk before the network is touched and a Hub that stops during the call still knows it sent; the
 answer appends provider_result with what was used and what it cost. Judging, in order:
 1. A job_key that already made an Artifact calls nothing (AlreadyMade): what a job made is not bought twice (D4).
-2. The effective policy of the inputs (policy.effective_policy; no input is a ValueError). blocked goes nowhere; a
-   provider inside the Hub takes local_only; an external one takes only cloud_allowed and only when allowed.
-3. Something to send to: a route, an adapter and, for an external provider, a key (not_set_up otherwise).
+2. The effective policy of the inputs (policy.effective_policy; no input is a ValueError). blocked goes nowhere, so
+   it is policy_blocked before anything else is looked at; a provider inside the Hub takes local_only; an external one
+   takes only cloud_allowed and only when allowed.
+3. Something to send to: a route, an adapter and, for an external provider, a key it can use (not_set_up otherwise).
+   The key is read only once the inputs may go, and a key file that cannot be used, a copy from another user or
+   machine, is not set up too: the job waits for the key to be stored again rather than failing its attempts away.
 4. Asking first: an external send asks when confirm_each_send is set for the Hub or for a course an input is about,
    or when a price it needs is unknown (the closed side), until the user approves the job's sends up to an amount.
 5. The budget: a send that costs anything and would pass the monthly budget (an unset one is 0) or the cap of its job
@@ -26,7 +29,7 @@ import enum
 import json
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -39,11 +42,12 @@ from ..redaction import Redactor
 from . import PAYLOADS, Audio, Capability, Image, Payload, Prompt, Provider, ProviderFailed, Reply, Route
 from . import settings as provider_settings
 from .approvals import ApprovalKind, approval
-from .keys import KeyStore
+from .keys import KeyStore, KeyUnusable
 from .openai import OpenAI
 
 CLOUD = "cloud_allowed"
 LOCAL = "local_only"
+BLOCKED = "blocked"
 
 
 class DenyReason(enum.StrEnum):
@@ -146,6 +150,7 @@ class AlreadyMade:
 @dataclass(frozen=True)
 class _Send:
     call_id: str
+    key: str | None = field(repr=False)
 
 
 def adapters() -> dict[str, Provider]:
@@ -233,16 +238,10 @@ class ProviderGateway:
         if route is None:
             route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
         provider = None if route is None else self.providers.get(route.provider)
-        key = None
-        if provider is not None and not provider.local:
-            key = self.keys.read(route.provider)
-            if key is not None and self.redactor is not None:
-                self.redactor.register(key)
-        decided = await self.db.write(
-            lambda tx: self._judge(tx, capability, inputs, payload, job_key, route, provider, key is not None, self._clock())
-        )
+        decided = await self.db.write(lambda tx: self._judge(tx, capability, inputs, payload, job_key, route, provider, self._clock()))
         if not isinstance(decided, _Send):
             return decided
+        key = decided.key
         named = {"call_id": decided.call_id, "job_key": job_key, "provider": route.provider, "model": route.model}
         try:
             reply = await provider.call(capability, route.model, payload, key)
@@ -259,7 +258,7 @@ class ProviderGateway:
 
     def _judge(
         self, tx: Tx, capability: Capability, inputs: tuple[str, ...], payload: Payload, job_key: str | None, route: Route | None,
-        provider: Provider | None, has_key: bool, now: datetime,
+        provider: Provider | None, now: datetime,
     ) -> _Send | Denied | AlreadyMade:
         if job_key is not None:
             made = tuple(artifact_id for (artifact_id,) in tx.execute("SELECT id FROM artifacts WHERE job_key = ? ORDER BY id", (job_key,)))
@@ -275,6 +274,8 @@ class ProviderGateway:
             capability, route, local, inputs, payload.size, units, cost, effective, job_key, job_spent,
             _spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
         )
+        if effective == BLOCKED:
+            return Denied(DenyReason.POLICY_BLOCKED, estimate, "an input's cloud_policy is blocked; it goes to no provider")
         if route is None:
             return Denied(DenyReason.NOT_SET_UP, estimate, f"no provider is set for {capability}")
         if provider is None:
@@ -283,8 +284,16 @@ class ProviderGateway:
             return Denied(DenyReason.POLICY_BLOCKED, estimate, f"an input's cloud_policy is {effective}; {route.provider} needs {LOCAL if local else CLOUD}")
         if not local and route.provider not in settings.allowed:
             return Denied(DenyReason.POLICY_BLOCKED, estimate, f"{route.provider} is not on the provider allow-list")
-        if not local and not has_key:
-            return Denied(DenyReason.NOT_SET_UP, estimate, f"no key is stored for {route.provider}")
+        key = None
+        if not local:
+            try:
+                key = self.keys.read(route.provider)
+            except KeyUnusable as unusable:
+                return Denied(DenyReason.NOT_SET_UP, estimate, str(unusable))
+            if key is None:
+                return Denied(DenyReason.NOT_SET_UP, estimate, f"no key is stored for {route.provider}")
+            if self.redactor is not None:
+                self.redactor.register(key)
         job_total = estimate.approve_usd
         confirmed = False
         if not local and (cost is None or settings.confirm_each_send or any(course["fields"].get("confirm_each_send") is True for course in policy.courses_of(tx, inputs))):
@@ -308,4 +317,4 @@ class ProviderGateway:
             "local": local, "inputs": list(inputs), "bytes": payload.size, "policy": effective, "confirmed": confirmed,
             "budget_approved": budget_approved, "estimate_usd": _usd(cost),
         })
-        return _Send(call_id)
+        return _Send(call_id, key)
