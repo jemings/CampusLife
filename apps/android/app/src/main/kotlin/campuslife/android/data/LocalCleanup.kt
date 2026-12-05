@@ -1,7 +1,6 @@
 package campuslife.android.data
 
 import android.util.Log
-import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -68,30 +67,26 @@ class LocalCleanup(
         db.captures().keptAttachments().groupBy { it.sha256 }.filter { (sha256, rows) -> files.has(sha256) && rows.all(qualifies) }
 
     /**
-     * Forgets the chosen copies and the Captures left with none in one transaction, then deletes the files: a process
-     * that dies between leaves a file nothing names, never a row that names a deleted file.
+     * Forgets the chosen copies and the Captures left with none in one transaction, then deletes the files before a
+     * capture can put the same bytes back (#136): a process that dies between leaves a file nothing names, never a row
+     * that names a deleted file.
      */
     private fun drop(qualifies: (KeptAttachment) -> Boolean): Int {
-        val dropped = db.inTransaction {
-            val chosen = chosen(qualifies)
-            for (sha256 in chosen.keys) db.blobs().remove(sha256)
-            for (captureId in chosen.values.flatten().map { it.captureId }.toSet()) {
-                if (db.captures().blobsOf(captureId).all { it in chosen || !files.has(it) }) {
-                    db.outbox().removeCommitsOf(captureId)
-                    db.captures().remove(captureId)
+        val forgotten = files.forget {
+            db.inTransaction {
+                val chosen = chosen(qualifies)
+                for (sha256 in chosen.keys) db.blobs().remove(sha256)
+                for (captureId in chosen.values.flatten().map { it.captureId }.toSet()) {
+                    if (db.captures().blobsOf(captureId).all { it in chosen || !files.has(it) }) {
+                        db.outbox().removeCommitsOf(captureId)
+                        db.captures().remove(captureId)
+                    }
                 }
-            }
-            chosen.keys
-        }
-        for (sha256 in dropped) {
-            // Its row is gone already: a file that cannot be deleted now is left, and the others still go.
-            try {
-                files.drop(sha256)
-            } catch (failure: IOException) {
-                Log.w(TAG, "the local copy $sha256 was not deleted", failure)
+                chosen.keys
             }
         }
-        return dropped.size
+        for ((sha256, failure) in forgotten.left) Log.w(TAG, "the local copy $sha256 was not deleted", failure)
+        return forgotten.copies.size
     }
 
     /** When the Hub put the Attachment in a backup, from its feed row; null before that, or before the row came. */
