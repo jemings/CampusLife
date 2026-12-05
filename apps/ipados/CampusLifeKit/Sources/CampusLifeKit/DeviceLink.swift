@@ -103,44 +103,118 @@ public final class DeviceLink: @unchecked Sendable {
 
     /// The Hub and token the next pass uses; nil before pairing.
     public func current() -> HubLink? {
-        nil
+        vault.read().map { HubLink(url: $0.hubURL, hubID: $0.hubID, token: $0.latest) }
     }
 
     public func linked() -> Linked? {
-        nil
+        vault.read().map { Linked(hubURL: $0.hubURL, hubID: $0.hubID, deviceID: $0.deviceID) }
     }
 
     /// The app opened: the kept link, with the passes that run by themselves kept when there is one, so a move to
     /// another Hub cut short has a pass to finish it.
     public func opened() -> Linked? {
-        nil
+        let linked = linked()
+        if linked != nil {
+            schedule.keepPeriodic()
+        }
+        return linked
     }
 
     /// The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again.
     public func wrote() {
-
+        if linked() != nil {
+            startPasses()
+        }
     }
 
     /// Pairs with the Hub at hubURL using secret, once: a second use makes the Hub revoke the Device it paired, so
     /// nothing here sends it again (D23). expectedHubID is the offer's hub_id when a QR code gave one. Throws
     /// Pairing.Refused or a HubTrouble when no Device was paired, NotKept when one was and its link cannot be kept.
     public func pair(hubURL: URL, secret: String, expectedHubID: String?, deviceName: String) throws -> Paired {
-        .linked
+        let request = PairRequest(secret: secret, platform: .ipados, deviceName: deviceName, appVersion: appVersion)
+        let paired = try pairing.pair(hubURL: hubURL, request: request, expectedHubID: expectedHubID)
+        let record = PairingVault.Record(hubURL: hubURL, hubID: paired.hubID, deviceID: paired.deviceID, token: paired.token)
+        lock.lock()
+        defer { lock.unlock() }
+        if let standing = try store.standing(), standing.hubID != record.hubID {
+            let backlog = try store.backlog()
+            return .otherHub(OtherHub(unsent: backlog.pendingMutations + backlog.rejectedMutations, record: record))
+        }
+        try keep(record)
+        return .linked
     }
 
     /// The user confirmed moving to the other Hub: what waits here goes to it, and the previous Hub's data goes.
     public func confirm(_ other: OtherHub) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        try keep(other.record)
     }
 
     /// Asks the Hub for another token (POST /v1/devices/me/token). Throws a HubTrouble when no answer came.
     public func reissue() throws -> Reissued {
-        .notPaired
+        guard let link = current() else { return .notPaired }
+        switch try client(link).reissue() {
+        case .ok(let issued):
+            try vault.reissued(used: link.token, token: issued.token)
+            startPasses()
+            return .done
+        case .refused(let refused):
+            return .refused(status: refused.status, code: refused.code)
+        }
     }
 
     /// One sync pass with the latest link. A token the vault has replaced since the pass began is refused once the
     /// new one is used, so the pass runs once more with the new one; only a refused latest token is unauthorized.
     public func sync(allowLarge: Bool) throws -> SyncOutcome {
-        .notPaired
+        lock.lock()
+        defer { lock.unlock() }
+        guard let record = vault.read() else { return .notPaired }
+        try settle(record)
+        var link = HubLink(url: record.hubURL, hubID: record.hubID, token: record.latest)
+        var outcome = try engineFor(link).run(allowLarge: allowLarge)
+        if outcome == .unauthorized, let latest = current(), latest.token != link.token {
+            link = latest
+            outcome = try engineFor(link).run(allowLarge: allowLarge)
+        }
+        if case .synced = outcome {
+            try vault.worked(link.token)
+        }
+        passed()
+        return outcome
+    }
+
+    /// Holding lock. Throws NotKept when the vault cannot keep record: the Hub paired a Device for nothing.
+    private func keep(_ record: PairingVault.Record) throws {
+        do {
+            try vault.replace(record)
+        } catch {
+            throw NotKept(deviceID: record.deviceID, cause: "\(error)")
+        }
+        try settle(record)
+        try store.resume()
+        startPasses()
+    }
+
+    /// The vault names a Hub other than the one the store synced with only once the user confirmed moving to it, so
+    /// the store follows; this also finishes a move whose process died between writing the vault and the store.
+    private func settle(_ record: PairingVault.Record) throws {
+        guard let standing = try store.standing() else { return }
+        if standing.hubID != record.hubID {
+            try store.changeHub()
+        }
+    }
+
+    /// The user acted: a failed pass may have stopped the passes that run by themselves.
+    private func startPasses() {
+        schedule.keepPeriodic()
+        schedule.requestSync()
+    }
+
+    private func engineFor(_ link: HubLink) -> SyncEngine {
+        if let cached, cached.link == link { return cached.engine }
+        let made = engine(client(link))
+        cached = (link: link, engine: made)
+        return made
     }
 }
