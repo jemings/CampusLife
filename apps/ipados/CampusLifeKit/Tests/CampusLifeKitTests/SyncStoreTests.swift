@@ -71,6 +71,8 @@ struct SyncStoreTests {
         #expect(try store.batch() == [])
         #expect(try sync.backlog().rejectedMutations == 3)
         #expect(try store.db.outbox(mutationID: try store.commitOf(gone)) == refusal)
+        #expect(try store.db.blob(sha256: F.abcSHA) == nil)
+        #expect(try store.db.blob(sha256: F.nist448SHA) == nil)
     }
 
     @Test func aRefusalTheHubKeptInAConflictRecordIsKeptAsSentNotWithTheRejected() throws {
