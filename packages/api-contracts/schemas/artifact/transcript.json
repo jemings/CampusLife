@@ -21,6 +21,5 @@
       }
     }
   },
-  "x-unique-block-id": true,
-  "x-block-anchor": true
+  "x-unique-block-id": true
 }
