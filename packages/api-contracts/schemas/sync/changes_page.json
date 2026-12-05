@@ -39,7 +39,7 @@
           "additionalProperties": { "$ref": "#/$defs/job_count" }
         }
       },
-      "dependentRequired": { "blocked_reasons": ["blocked"] }
+      "dependentRequired": { "blocked": ["blocked_reasons"], "blocked_reasons": ["blocked"] }
     },
     "job_count": { "description": "How many jobs; a state with none is left out.", "$ref": "../common/int64.json", "minimum": 1 },
     "change": {
