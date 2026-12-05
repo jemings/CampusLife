@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`와 `fixtures/time_rule/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector").
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -93,9 +93,30 @@ uv run campuslife-contracts compare fixtures/valid <out>
 - Python 참조 함수: `campuslife_contracts.expand_time_rule(rule) -> [{"start", "end"}]`. 계약에 맞는 규칙만 받습니다.
 - 하네스는 모든 vector에 대해 그 언어의 함수를 호출하고, 결과가 `occurrences`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Kotlin은 #3, Swift는 #16이 이 vector로 검증합니다.
 
+## current vector (#8)
+
+Artifact를 다시 만들면 같은 (subject_ref, artifact_type)에 Artifact가 여럿 생깁니다(D9). 어느 것이 지금 것(current)인지 가리키는 멤버나 포인터는 없고, Hub와 각 클라이언트가 같은 규칙으로 고릅니다(#8 결정 4). 언어마다 고른 것이 다르면 기기마다 다른 노트·전사를 보이므로 vector를 둡니다.
+
+- 규칙: 그 subject_ref와 artifact_type의 Artifact 가운데 `(created_at, id)`가 가장 큰 것입니다. 없으면 null입니다. purge된 Artifact는 tombstone으로 이미 지워져 후보가 아닙니다. `created_at`은 고정 형식(`YYYY-MM-DDTHH:MM:SS.sssZ`)이고 id는 소문자 hex이므로 둘 다 문자열로 비교합니다. Hub는 같은 (subject_ref, artifact_type)의 직전 `created_at`보다 1 ms 이상 늦게 기록하므로(#8 PR2) 시계가 뒤로 가도 기록 순서와 같습니다.
+- `fixtures/current/pick/*.json`: `{"artifacts": [<artifact/artifact>, ...], "subject_ref": <entity_ref>, "artifact_type": <name>, "expected": <id>|null}`. `artifacts`는 계약에 맞는 행이고 id가 겹치지 않습니다. 같은 시각이면 id가 큰 것(`same_instant_larger_id`), 1 ms라도 늦은 것이 id보다 앞섬(`later_instant_beats_larger_id`), 다른 subject·type은 후보가 아님(`other_subjects_and_types`), 후보가 없음(`none_of_the_type`)을 담습니다.
+- Python 참조 함수: `campuslife_contracts.current_artifact(artifacts, subject_ref, artifact_type) -> artifact | None`. Kotlin은 `currentArtifact`, Swift는 `currentArtifact`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다.
+- 하네스는 모든 vector에 대해 고른 Artifact의 `id`(없으면 null)가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+## timeline vector (#8)
+
+전사는 세그먼트(`audio_segment` Blob)마다 저장하고 근거도 그 Blob 앵커 `media_time`입니다(#8 결정 2). 노트가 녹음 전체의 자리를 인용할 때는 Capture `timeline`으로 Capture 앵커 `media_time`(세그먼트를 seq 순서로 이은 녹음의 위치, D15)을 계산합니다. 사진의 셔터 시각(`captured_mono_ns`)도 같은 방법으로 녹음 위치가 됩니다(#8 결정 14). 언어마다 위치가 다르면 근거 재생이 어긋나므로 vector를 둡니다.
+
+- `segment_starts(timeline, segments)`: 세그먼트마다 녹음에서 시작하는 위치(ms)를 seq 순서로 냅니다. 첫 세그먼트는 `segment_open`이 있든 없든 0입니다. 그 뒤는 0보다 큰 `segment_open`의 `media_pos_ms`를 events에 적힌 순서대로 쓰고, 직전 시작과 같은 위치의 open은 더하지 않습니다(`an_open_repeated_at_the_same_place`). 시작의 수가 `segments`(그 Capture의 `audio_segment` 수)와 다르면 null입니다.
+- `position(timeline, mono_ns)`: 단조 시계 `mono_ns`의 녹음 위치(ms, 1 ms 미만은 버림)입니다. events는 `mono_ns` 순서로 보고, 같은 `mono_ns`끼리는 적힌 순서입니다(`events_listed_out_of_order`). 두 event 사이에서는 앞 event의 `media_pos_ms`부터 시계와 같은 속도로 흐르되 뒤 event의 `media_pos_ms`를 넘지 않습니다. 그래서 일시정지 동안은 멈춰 있고, 통화 중단(`interrupted`) 동안은 흐릅니다. 첫 event 앞이나 마지막 event 뒤는 null입니다.
+- `capture_ms(timeline, segments, seq, local_ms)`: seq 세그먼트 안의 `local_ms`가 녹음에서 놓이는 위치, 곧 `segment_starts[seq] + local_ms`입니다. 시작이 없으면(`segment_starts`가 null이거나 seq가 범위 밖) null입니다.
+- `mono_ns`가 timeline과 같은 boot의 값인지는 함수가 알 수 없습니다. 부팅마다 시계가 다시 시작하므로 호출자(#8 PR3 planner)가 `boot_id`로 확인한 뒤 부릅니다.
+- `fixtures/timeline/segment_starts/*.json`: `{"timeline", "segments", "expected": [ms, ...]|null}`. `fixtures/timeline/position/*.json`: `{"timeline", "mono_ns", "expected": ms|null}`. `fixtures/timeline/capture_ms/*.json`: `{"timeline", "segments", "seq", "local_ms", "expected": ms|null}`. `timeline`은 계약에 맞는 `capture/timeline`이고 정수는 0 이상의 int64입니다. Android 녹음기처럼 첫 세그먼트를 0의 `segment_open`으로 여는 timeline과, commit fixture처럼 첫 open이 없는 timeline을 함께 담고, `mono_ns`가 2^53을 넘는 경우(`mono_above_2_pow_53`)도 담습니다.
+- Python 참조 함수: `campuslife_contracts.segment_starts`, `position_at`, `capture_ms`. Kotlin은 `Timeline.segmentStarts`·`positionAt`·`captureMs`, Swift는 `Timeline.segmentStarts(segments:)`·`position(atMonoNs:)`·`captureMs(segments:seq:localMs:)`입니다.
+- 하네스는 모든 vector에 대해 결과가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
 ## Artifact 본문
 
-텍스트 계열 Artifact(지금은 `extraction`, 이후 #8의 type)의 `content_blob`은 `artifact/body` envelope JSON `{v, blocks:[{id, block_type, text?, payload?, refs:[Locator]}]}`입니다(D13, #5 결정 8). `artifact_type`마다 본문 스키마가 envelope을 좁히며, 지금은 `extraction`(`artifact/extraction`)이 있습니다. 하네스는 두 스키마를 다른 Hub 송신 모양처럼 왕복하고 forward를 디코드합니다.
+텍스트 계열 Artifact의 `content_blob`은 `artifact/body` envelope JSON `{v, blocks:[{id, block_type, text?, payload?, refs:[Locator]}]}`입니다(D13, #5 결정 8). `artifact_type`마다 본문 스키마가 envelope을 좁힙니다: `extraction`(`artifact/extraction`), `identify`(`artifact/identify`), `transcript`(`artifact/transcript`), `lecture_note`(`artifact/lecture_note`). 하네스는 이 스키마들을 다른 Hub 송신 모양처럼 왕복하고 forward를 디코드합니다.
 
 `rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다.
 
@@ -104,7 +125,7 @@ uv run campuslife-contracts compare fixtures/valid <out>
 어느 type이 JSON 본문 스키마를 갖는지는 `tests/test_schema_conventions.py`의 `ARTIFACT_BODY_SCHEMAS`가 고정하고, 바이트 자체가 본문인 type(`rendition`, `web_snapshot`)은 `BYTES_AS_BODY`가 고정합니다.
 
 - `blocks`의 순서가 ordinal(0부터)입니다. `refs`는 블록의 근거 위치이고, 비어 있으면 근거 없는 블록으로 표시합니다. 모르는 `block_type`은 `text`만으로 표시하고 `payload`는 해석하지 않습니다.
-- 알려진 `block_type`은 `block_type`의 `examples`입니다(D20: 규범 목록). 문서 추출기(#6), 한글 문서 추출기(#7), 코드·자막·압축·미디어 추출기(#13, D33)가 정한 어휘는 다음과 같습니다. `tests/test_open_closed.py`의 `KNOWN_BLOCK_TYPES`가 목록을 고정합니다.
+- 알려진 `block_type`은 `block_type`의 `examples`입니다(D20: 규범 목록). 문서 추출기(#6), 한글 문서 추출기(#7), 코드·자막·압축·미디어 추출기(#13, D33), 강의 노트(#8)가 정한 어휘는 다음과 같습니다. `tests/test_open_closed.py`의 `KNOWN_BLOCK_TYPES`가 목록을 고정합니다.
 
   | `block_type` | 뜻 | `payload` |
   |---|---|---|
@@ -120,6 +141,8 @@ uv run campuslife-contracts compare fixtures/valid <out>
   | `code` | 소스 파일, 구조화 텍스트(JSON, XML, YAML), 노트북 셀의 한 부분. `text`는 쓰인 그대로의 줄이고, 실행하지 않고 읽기만 합니다. ref는 보통 `line_range`이고, 노트북은 markdown 셀 heading 아래의 `doc_path`입니다(#13). | 없음 |
   | `cue` | 자막 큐 하나(SRT, VTT, SMI). `text`는 큐의 줄을 LF로 잇습니다. ref는 보통 자막 파일의 `media_time`(`blob` 앵커, 큐의 시작에서 끝까지)입니다(#13). | 없음 |
   | `archive_listing` | 압축 파일(ZIP)의 멤버 경로(`archive_member`와 같은 경로)를 압축 파일 순서대로 한 줄에 하나씩. 안쪽 압축 파일의 멤버는 `member` 배열 순서대로 바깥부터 ` › `(공백, U+203A, 공백)로 이어, 안쪽 압축 파일의 줄 바로 뒤에 적습니다. 블록 상한을 넘으면 `table`처럼 줄 사이에서 여러 블록으로 나뉩니다. ref는 보통 압축 파일의 `document`입니다. 멤버에서 읽은 블록은 그 멤버를 `archive_member`로 인용합니다(#13). | `{executables?}`: 바이트가 프로그램처럼 시작하는(`MZ`, ELF, `#!`) 멤버의 줄을 블록 안 순서대로 담습니다. 없으면 `executables`도 payload도 없고, 빈 배열은 쓰지 않습니다(스키마가 막음). 각 값이 그 블록 text의 한 줄인지는 계약이 보지 않고, Hub 추출기 시험(#13 PR4)이 확인합니다. 클라이언트는 표시만 하고 실행하지 않습니다. |
+  | `question` | 학생이 생각해 볼 질문(#8 결정 15). `text`가 질문이고 답은 없습니다. | 없음 |
+  | `quiz` | 객관식 문제(#8 결정 15). `text`가 문제입니다. 퀴즈 Item은 #66의 몫입니다. | `{choices, answer, explanation?}`: `choices`는 보이는 순서의 비어 있지 않은 문자열 2개 이상, `answer`는 맞는 보기의 번호(0부터)이고 `choices` 수보다 작습니다(규칙 `choice_index`, 스키마가 표현할 수 없어 Hub 검증기가 거부). `explanation`은 풀이이고 없으면 빠집니다. |
   | `media_info` | 오디오·비디오 파일의 컨테이너가 적은 정보. ref는 보통 `document`입니다. 전사와 프레임은 추출이 아닙니다(#8). | `{duration_ms?, tracks}`: `tracks`는 필수이고 컨테이너 순서의 트랙 배열입니다(비어 있을 수 있음). `duration_ms`는 컨테이너가 적은 길이(0 이상)이고, 적지 않았거나 읽을 수 없으면(fragmented MP4의 mvhd 0, timescale 0) 없습니다. 트랙 컨테이너가 없는 파일(MP3, AAC, WAV)은 오디오 트랙 하나입니다. 트랙은 열린 객체 `{type, codec?, duration_ms?, language?, sample_rate?, channels?, width?, height?}`이고, `type`은 열린 값(`audio`, `video`, `subtitle`)이고, 다른 handler의 트랙(tmcd·hint·meta)은 내지 않습니다. `language`는 ISO 639-2/T 소문자 세 글자(MP4 mdhd와 같음)이고, `und`와 MOV 숫자 코드이면 없습니다. `codec`은 컨테이너가 부르는 이름(MP4 sample entry의 `mp4a`, `avc1` 등)이고, 출력 가능한 ASCII이며 양 끝 공백이 없습니다. 파일이 적지 않은 멤버는 없습니다. |
 
   - 추출기가 위치를 확신할 수 없는 블록은 `document`를 인용합니다(#6 결정 9, D13). 그리드(1,048,576행, XFD열)를 넘는 구분자 파일의 행, 읽지 못한 시트 이름이 그런 경우입니다. 이때 행의 탭 필드는 열과 대응하지 않지만 `formulas` 키는 여전히 절대 주소입니다(valid `rows_without_a_place`). 스키마는 block_type별로 ref kind를 강제하지 않습니다.
@@ -131,6 +154,9 @@ uv run campuslife-contracts compare fixtures/valid <out>
   - `block_id`: 블록 `id`는 `canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal])`의 SHA-256입니다. 같은 Blob·추출기·버전·params이면 id가 같습니다. 버전이나 params(예: 같은 Blob을 Markdown과 plain으로 읽음)가 다르면 다른 Artifact에 다른 id가 생기고, 옛 Artifact는 남습니다.
   - 상한 표의 해시는 id에 넣지 않습니다. 같은 (blob, 추출기, 버전, params) 안에서 상한을 바꿔 다시 추출하면, 같은 ordinal이 다른 내용으로 같은 id를 가질 수 있습니다. 그래서 인용의 기준은 그 subject의 `current` extraction Artifact 하나입니다(#8).
   - `block_anchor`: 모든 ref는 kind와 상관없이 `blob`이 본문의 `blob`과 같고 `capture`가 없습니다. 모르는 kind도 예외가 아닙니다. 그래서 추출 블록의 `media_time`은 `blob` 앵커만 씁니다(D33). 추출기 출력은 신뢰할 수 없는 입력이고 이 규칙은 Hub 검증기만 읽기 때문입니다. 정확한 위치를 모르는 블록은 `document`를 씁니다.
+- transcript 본문(`artifact/transcript`, #8 결정 2)은 음성 인식이 세그먼트 Blob 하나(`blob`, Artifact의 `subject_ref`는 `blob:<세그먼트>`)에서 들은 것을 말한 순서의 `paragraph` 블록으로 담습니다. 블록마다 ref가 1개 이상이고 모두 `media_time`이며, 규칙 `block_anchor`로 본문 `blob` 앵커만 씁니다. 녹음 전체의 위치는 저장하지 않고 필요할 때 timeline으로 계산합니다(위 "timeline vector").
+- lecture_note 본문(`artifact/lecture_note`, #8 결정 3·7·15)은 강의 세션 하나(`subject_ref`는 `item:<lecture_session>`)의 입력(전사, 사진, 문서)으로 모델 호출 한 번이 쓴 노트입니다. 블록은 읽는 순서이고 `heading`, `paragraph`(수식은 text에 씀), `question`, `quiz` 등입니다. ref는 모델이 인용한 입력 블록을 Hub가 Locator로 바꾼 것이고(D13), 녹음의 자리는 timeline이 있으면 Capture 앵커, 없으면 세그먼트 Blob 앵커 `media_time`입니다. ref가 없는 블록은 근거 없음으로 표시합니다. `warnings[].code`는 열린 값이고 지금은 `inputs_excluded`(provider가 받을 수 없는 정책의 입력을 노트에서 뺌, payload `{count}` 필수, #8 결정 7) 하나입니다.
+- transcript와 lecture_note의 블록 id는 `canonical_json([job_key, ordinal])`의 SHA-256입니다(job_key는 그 Artifact의 것). 계약은 본문 안에서 id가 겹치지 않는지만 봅니다(규칙 `unique_block_id`). 만드는 법은 Hub 시험이 확인합니다.
 - 본문·블록 크기(블록 수, `text` 길이 등) 상한은 계약에 두지 않습니다. #5 PR2의 상한 표(S7)가 Hub에서 강제합니다.
 - identify 본문(`artifact/identify`)은 Blob 바이트가 보여 주는 형식(`media_type`, 바이트로 더 가를 수 없으면 `text/plain` 같은 계열)과 판별기 `identifier`만 담고 `blocks`는 비어 있습니다. 파일 이름·신고 MIME으로 좁힌 값은 Attachment마다 Hub가 계산해 `detected_mime`에 씁니다. 이름과 바이트가 어긋난다는 사실은 저장하지 않습니다.
 - extraction `warnings[].code`는 읽지 못했거나 일부만 읽은 이유입니다(`no_text_layer`, `limit_reached`, `replaced_characters`, `objects_skipped`: 그림·도형·포함 객체를 블록 없이 건너뜀, `syntax_error`: 소스나 구조화 텍스트가 파싱되지 않아 구조 없이 줄로 읽음, `outputs_skipped`: 노트북 셀 출력을 뺌, `member_unreadable`: 압축 파일 멤버를 읽지 못해 목록에만 둠, `malformed_cues`: 시각을 읽지 못한 자막 큐를 뺌). warning은 성공하거나 일부만 읽은 본문에만 붙습니다. 처리 결과(`outcome_code`)는 ProcessingJob이 가지며 본문에 싣지 않습니다(D1).
