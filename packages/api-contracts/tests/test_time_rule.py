@@ -132,3 +132,16 @@ def test_time_rule_vectors_sit_under_an_operation(tmp_path):
         "fixtures/time_rule/expand/notes.txt: not a .json file",
         "fixtures/time_rule/later: not one of expand",
     ]
+
+
+def test_a_wall_time_is_the_moment_that_reads_back_as_it_in_the_zone():
+    """America/Nuuk's clocks went back at 2023-10-28 23:00 (-01:00 to -02:00) with no repeated wall time: 23:15 is 01:15Z."""
+    occurrences = [
+        expand_time_rule(rule([6], start, end, "America/Nuuk", "2023-10-28", "2023-10-28"))[0]
+        for start, end in (("23:00", "23:10"), ("23:15", "23:45"), ("23:59", "23:59"))
+    ]
+    assert occurrences == [
+        {"start": "2023-10-29T01:00:00.000Z", "end": "2023-10-29T01:10:00.000Z"},
+        {"start": "2023-10-29T01:15:00.000Z", "end": "2023-10-29T01:45:00.000Z"},
+        {"start": "2023-10-29T01:59:00.000Z", "end": "2023-10-29T01:59:00.000Z"},
+    ]
