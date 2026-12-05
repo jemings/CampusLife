@@ -197,7 +197,7 @@ public final class SyncEngine: @unchecked Sendable {
                 case .copyGone:
                     return try copyLost(blob)
                 case .copyUnreadable:
-                    return try moved(blob, .deferred)
+                    return try moved(blob, .sessionLost)
                 case .refused(let put):
                     if put.status == 404 { return try moved(blob, .sessionLost) }
                     if put.code == .chunkMismatch { return try copyLost(blob) }
@@ -237,11 +237,7 @@ public final class SyncEngine: @unchecked Sendable {
 
         /// The store hashes the copy again before it drops anything; a read of it that fails waits for later.
         private func copyLost(_ blob: SyncStore.Upload) throws -> Step {
-            do {
-                return try moved(blob, .copyLost)
-            } catch is BlobReadFailure {
-                return try moved(blob, .deferred)
-            }
+            return try moved(blob, .copyLost)
         }
 
         /// A refusal of one Blob's upload leaves that Blob to wait and the pass goes on to the next Blob, the push and
