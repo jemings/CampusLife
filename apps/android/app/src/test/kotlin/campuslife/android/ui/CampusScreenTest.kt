@@ -17,9 +17,6 @@ import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -47,12 +44,11 @@ class CampusScreenTest {
         model = CampusModel(campus, settings, {}, scope)
     }
 
-    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
-    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.cancel()
+        scope.close()
         db.close()
     }
 

@@ -26,9 +26,6 @@ import campuslife.wire.OriginType
 import java.io.File
 import java.time.Clock
 import java.time.Instant
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -80,8 +77,7 @@ class CaptureScreenTest {
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
         val db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        // Stopped before the store closes, so no collector of it runs a query on a closed store into a later test.
-        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val scope = ModelScope()
         try {
             val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
             val campus = Campus(UserData(db))
@@ -103,7 +99,7 @@ class CaptureScreenTest {
             }
             compose.onNodeWithText(context.getString(R.string.capture_transfer_uploading)).assertIsDisplayed()
         } finally {
-            scope.cancel()
+            scope.close()
             db.close()
         }
     }
