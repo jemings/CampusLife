@@ -11,8 +11,8 @@ final class PairingScreen: ObservableObject {
     init(model: PairingModel) {
         self.model = model
         state = model.state
-        // The screen lasts as long as the app, so holding it here keeps nothing alive that would go.
-        model.changed = { state in
+        model.changed = { [weak self] state in
+            guard let self else { return }
             Task { @MainActor in self.state = state }
         }
     }
