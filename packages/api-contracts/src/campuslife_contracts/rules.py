@@ -305,17 +305,20 @@ def _box_extent(validator, enabled, instance, schema):
         yield ValidationError(f"box {instance!r} reaches past the unit square")
 
 
-def _extracted_blocks(validator, schema, instance) -> Iterator[tuple[int, dict, Callable[[], bool]]]:
-    """(ordinal, block, fits) for each object block, when the source blob and the extractor fit their schemas.
+BODY_MEMBER_TYPES = {"blob": str, "extractor": dict}
+
+
+def _blocks(validator, schema, instance, needs: tuple[str, ...]) -> Iterator[tuple[int, dict, Callable[[], bool]]]:
+    """(ordinal, block, fits) for each object block, when the body members the rule reads (needs) fit their schemas.
 
     fits says whether the block fits its own schema. A rule asks it only for a block it would report, so a body
     whose blocks hold is validated once, by `items`, and not again per rule.
     """
-    if not isinstance(instance, dict) or not all(name in instance for name in ("blob", "extractor", "blocks")):
+    if not isinstance(instance, dict) or not all(name in instance for name in (*needs, "blocks")):
         return
-    if not _members_fit(validator, schema, instance, ["blob", "extractor"]):
+    if not _members_fit(validator, schema, instance, list(needs)):
         return
-    if not (isinstance(instance["blob"], str) and isinstance(instance["extractor"], dict) and isinstance(instance["blocks"], list)):
+    if not (all(isinstance(instance[name], BODY_MEMBER_TYPES[name]) for name in needs) and isinstance(instance["blocks"], list)):
         return
     block_schema = schema.get("properties", {}).get("blocks", {}).get("items", True)
     for ordinal, block in enumerate(instance["blocks"]):
@@ -326,7 +329,7 @@ def _extracted_blocks(validator, schema, instance) -> Iterator[tuple[int, dict, 
 def _block_id(validator, enabled, instance, schema):
     """A block's id is sha256(canonical_json([blob, extractor id, extractor version, extractor params, ordinal])), the
     ordinal its index."""
-    for ordinal, block, fits in _extracted_blocks(validator, schema, instance):
+    for ordinal, block, fits in _blocks(validator, schema, instance, ("blob", "extractor")):
         extractor = instance["extractor"]
         derived = [instance["blob"], extractor.get("id"), extractor.get("version"), extractor.get("params"), ordinal]
         if not isinstance(block.get("id"), str) or not all(isinstance(part, str) for part in derived[:3]) or not isinstance(derived[3], dict):
@@ -337,9 +340,8 @@ def _block_id(validator, enabled, instance, schema):
 
 
 def _block_anchor(validator, enabled, instance, schema):
-    """Every ref of an extracted block names the blob it was extracted from, whatever its kind, and none is in a
-    recording."""
-    for ordinal, block, fits in _extracted_blocks(validator, schema, instance):
+    """Every ref of a block names the body's blob, whatever its kind, and none is in a recording."""
+    for ordinal, block, fits in _blocks(validator, schema, instance, ("blob",)):
         refs = block.get("refs")
         for index, ref in enumerate(refs if isinstance(refs, list) else []):
             if not isinstance(ref, dict):
@@ -349,7 +351,29 @@ def _block_anchor(validator, enabled, instance, schema):
                 if fits():
                     yield ValidationError("the ref does not name the extracted blob", path=[*at, "blob"])
             elif "capture" in ref and fits():
-                yield ValidationError("an extracted block is not in a recording", path=[*at, "capture"])
+                yield ValidationError("a block of this body is anchored by its blob, not by a recording", path=[*at, "capture"])
+
+
+def _unique_block_id(validator, enabled, instance, schema):
+    """No two blocks share an id; the later of a pair is reported."""
+    seen = set()
+    for ordinal, block, fits in _blocks(validator, schema, instance, ()):
+        id_ = block.get("id")
+        if not isinstance(id_, str):
+            continue
+        if id_ in seen and fits():
+            yield ValidationError(f"block {ordinal}'s id is an earlier block's", path=["blocks", ordinal, "id"])
+        seen.add(id_)
+
+
+def _choice_index(validator, enabled, instance, schema):
+    if not isinstance(instance, dict) or not all(name in instance for name in ("choices", "answer")):
+        return
+    if not _members_fit(validator, schema, instance, ["choices", "answer"]):
+        return
+    choices, answer = instance["choices"], instance["answer"]
+    if isinstance(choices, list) and isinstance(answer, int) and answer >= len(choices):
+        yield ValidationError(f"answer {answer} is past the last of {len(choices)} choices", path=["answer"])
 
 
 class RuleKeyword(NamedTuple):
@@ -376,6 +400,8 @@ RULE_KEYWORDS = {
     "x-byte-range": RuleKeyword(Rule.BYTE_RANGE, _byte_range),
     "x-block-id": RuleKeyword(Rule.BLOCK_ID, _block_id),
     "x-block-anchor": RuleKeyword(Rule.BLOCK_ANCHOR, _block_anchor),
+    "x-unique-block-id": RuleKeyword(Rule.UNIQUE_BLOCK_ID, _unique_block_id),
+    "x-choice-index": RuleKeyword(Rule.CHOICE_INDEX, _choice_index),
     "x-set-owner": RuleKeyword(Rule.OWNER, set_owner),
     "x-set-type": RuleKeyword(Rule.SET_TYPE, set_type),
 }

@@ -34,7 +34,8 @@
     },
     "captured_mono_ns": { "$ref": "timeline.json#/$defs/mono_ns", "x-owner": "client" },
     "cloud_policy": { "$ref": "../common/cloud_policy.json", "x-owner": "user" },
-    "backed_up_at": { "$ref": "../common/instant.json", "x-owner": "hub" }
+    "backed_up_at": { "$ref": "../common/instant.json", "x-owner": "hub" },
+    "processing_summary": { "description": "How the Hub's jobs about the row stand (#8 decision 13).", "$ref": "../sync/changes_page.json#/$defs/processing_summary", "x-owner": "hub" }
   },
   "allOf": [{ "$ref": "#/$defs/consistency" }],
   "x-raw-form": [{ "raw": "original_filename_raw", "text": "original_filename" }],

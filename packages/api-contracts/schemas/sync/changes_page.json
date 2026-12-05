@@ -14,6 +14,34 @@
     "has_more": { "type": "boolean" }
   },
   "$defs": {
+    "processing_summary": {
+      "description": "The Hub's jobs about a feed row, counted by state (D1, E20, #8 decision 13): an Attachment's are the jobs whose subject is its blob, a Capture's its own and its Attachments', an Item's the jobs whose subject is the Item. The Hub computes it each time it sends the row and stores it nowhere, so a job that changes state sends the row again; a client shows it and never sends it. A state no job is in is absent, and so is the member when no job is about the row. Open: a newer Hub may count other states.",
+      "type": "object",
+      "properties": {
+        "pending": { "$ref": "#/$defs/job_count" },
+        "running": { "$ref": "#/$defs/job_count" },
+        "retry_wait": { "$ref": "#/$defs/job_count" },
+        "succeeded": { "$ref": "#/$defs/job_count" },
+        "failed": { "$ref": "#/$defs/job_count" },
+        "blocked": { "$ref": "#/$defs/job_count" },
+        "cancelled": { "$ref": "#/$defs/job_count" },
+        "blocked_reasons": {
+          "description": "The blocked jobs counted by their outcome_code; with blocked, whose count is their sum (not checked by the contract).",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "description": "Known codes are the examples: needs_conversion, a tool the job needs is missing; policy_blocked, an input's cloud_policy does not let it go to the provider; budget_blocked, the cost would pass the budget; confirmation_required, the user has not yet confirmed the send (#8 decision 9). A newer Hub may send others, which a client shows by name.",
+            "type": "string",
+            "pattern": "^[a-z][a-z_]*$",
+            "examples": ["needs_conversion", "policy_blocked", "budget_blocked", "confirmation_required"],
+            "x-open": true
+          },
+          "additionalProperties": { "$ref": "#/$defs/job_count" }
+        }
+      },
+      "dependentRequired": { "blocked": ["blocked_reasons"], "blocked_reasons": ["blocked"] }
+    },
+    "job_count": { "description": "How many jobs; a state with none is left out.", "$ref": "../common/int64.json", "minimum": 1 },
     "change": {
       "type": "object",
       "required": ["entity", "id", "rev", "deleted"],
