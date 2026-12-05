@@ -391,6 +391,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이렇게 하면 LLM이 페이지 번호나 시각을 직접 만드는 경로가 없습니다.
   - *(#8 결정 6)* 프롬프트에는 64자리 block id 대신 프롬프트마다 짧은 별칭(`[B:12]`)을 쓰고, Hub `citations`가 별칭을 실제 block id로 사상한 뒤 검증합니다. LLM이 인용하는 것은 여전히 입력 블록뿐이고, Locator로 바꾸는 것은 Hub입니다.
 - **Artifact 본문:** 구조화 JSON(`blocks[{text, refs:[ref_id]}]`)이며 Markdown은 렌더링 결과입니다. Note로 fork할 때 refs도 복사됩니다.
+  - *(#8 결정 5)* 블록의 refs는 Locator 배열이고, Note로 옮긴 근거는 Note `fields.refs` `[{key, locators}]`에 둡니다. 본문의 `[^key]` 표식이 key를 가리킵니다(계약 `item/fields/note`).
 
 ---
 
