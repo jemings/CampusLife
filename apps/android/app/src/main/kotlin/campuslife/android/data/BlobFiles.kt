@@ -73,8 +73,8 @@ open class BlobFiles(private val dir: File) {
         return hex(digest) == sha256
     }
 
-    /** Deletes the copy of [sha256], if there is one; a delete that fails throws. */
-    open fun drop(sha256: String) {
+    /** Deletes the copy of [sha256], if there is one; a delete that fails throws. [forget] is how others delete. */
+    protected open fun drop(sha256: String) {
         Files.deleteIfExists(file(sha256).toPath())
     }
 

@@ -1,5 +1,6 @@
 package campuslife.android.data
 
+import android.util.Log
 import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
@@ -217,18 +218,25 @@ class SyncStore(
 
     /**
      * The uploader found the copy of a Blob the Hub does not have yet gone, or the Hub found the bytes it got
-     * different. Hashed again here, a copy that still holds its bytes is uploaded again; otherwise the file
-     * and its row go.
+     * different. Hashed again here, a copy that still holds its bytes is uploaded again; otherwise its row and then
+     * the file go, with no capture putting the same bytes back between (#136).
      */
     private fun lose(sha256: String) {
         if (db.blobs().get(sha256)?.state.let { it == null || it == TransferState.STORED.column }) return
         if (files.verify(sha256)) return db.inTransaction { moveBlob(sha256, BlobEvent.SESSION_LOST) }
-        files.drop(sha256)
-        db.inTransaction {
-            if (db.blobs().get(sha256)?.state == TransferState.STORED.column) return@inTransaction
-            db.blobs().remove(sha256)
-            db.settleHeldCommits()
+        val forgotten = files.forget {
+            if (files.verify(sha256)) {
+                db.inTransaction { moveBlob(sha256, BlobEvent.SESSION_LOST) }
+                return@forget emptySet()
+            }
+            db.inTransaction {
+                if (db.blobs().get(sha256)?.state == TransferState.STORED.column) return@inTransaction emptySet()
+                db.blobs().remove(sha256)
+                db.settleHeldCommits()
+                setOf(sha256)
+            }
         }
+        for ((copy, failure) in forgotten.left) Log.w(TAG, "the lost copy $copy was not deleted", failure)
     }
 
     private fun moveAll(state: TransferState, event: OutboxEvent) {
@@ -240,6 +248,7 @@ class SyncStore(
 
     companion object {
         const val MAX_BATCH = 200
+        private const val TAG = "SyncStore"
 
         /** How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list. */
         const val COMMIT_RETRIES = 3
