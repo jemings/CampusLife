@@ -1,0 +1,292 @@
+"""ProviderGateway (D8, #8 decisions 8, 9, 11 and 12): the one way out of the Hub to an AI provider.
+
+call(capability, inputs, payload) answers, or says why it did not with Denied(reason, estimate); the caller decides
+what a denial becomes (a job: Denied.blocked(); a request in the local UI: a confirmation page, from the estimate).
+In one write transaction it judges the call and, when the call may go, appends provider_send to the audit log, so
+the send is on disk before the network is touched and a Hub that stops during the call still knows it sent; the
+answer appends provider_result with what was used and what it cost. Judging, in order:
+1. A job_key that already made an Artifact calls nothing (AlreadyMade): what a job made is not bought twice (D4).
+2. The effective policy of the inputs (policy.effective_policy; no input is a ValueError). blocked goes nowhere; a
+   provider inside the Hub takes local_only; an external one takes only cloud_allowed and only when allowed.
+3. Something to send to: a route, an adapter and, for an external provider, a key (not_set_up otherwise).
+4. Asking first: an external send asks when confirm_each_send is set for the Hub or for a course an input is about,
+   or when a price it needs is unknown (the closed side), until the user approves the job's sends up to an estimate.
+5. The budget: a send that costs anything and would pass the monthly budget (an unset one is 0) or the cap of its job
+   is budget_blocked until the user approves the job past it.
+Spending is read from the audit log: a send's cost is its result's, else its estimate, since a send whose result is
+missing may have been billed. There is no ledger of answers (decision 12): a Hub that stops between an answer and the
+record of what it made calls once more, and the audit log shows both calls.
+"""
+
+from __future__ import annotations
+
+import enum
+import json
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from .. import audit, policy
+from ..audit import AuditEvent
+from ..clock import DISPLAY_ZONE, instant
+from ..db import Database, Tx
+from ..jobs import Blocked, OutcomeCode
+from ..redaction import Redactor
+from . import PAYLOADS, Audio, Capability, Image, Payload, Prompt, Provider, ProviderFailed, Reply, Route
+from . import settings as provider_settings
+from .approvals import ApprovalKind, approval
+from .keys import KeyStore
+from .openai import OpenAI
+
+CLOUD = "cloud_allowed"
+LOCAL = "local_only"
+
+
+class DenyReason(enum.StrEnum):
+    POLICY_BLOCKED = "policy_blocked"
+    """An input's policy does not let it go to this provider, or the provider is not on the allow-list."""
+    NOT_SET_UP = "not_set_up"
+    """No route for the capability, no adapter for its provider, or no key stored for it."""
+    CONFIRMATION_REQUIRED = "confirmation_required"
+    BUDGET_BLOCKED = "budget_blocked"
+
+
+OUTCOMES: Mapping[DenyReason, OutcomeCode] = {
+    DenyReason.POLICY_BLOCKED: OutcomeCode.POLICY_BLOCKED,
+    DenyReason.NOT_SET_UP: OutcomeCode.POLICY_BLOCKED,
+    DenyReason.CONFIRMATION_REQUIRED: OutcomeCode.CONFIRMATION_REQUIRED,
+    DenyReason.BUDGET_BLOCKED: OutcomeCode.BUDGET_BLOCKED,
+}
+"""What a job blocked by a denial records: a provider not set up waits on a setting, as a policy block does."""
+
+
+def _usd(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """What a call would send and cost, against what was spent: what a confirmation page shows (D8)."""
+
+    capability: Capability
+    route: Route | None
+    local: bool
+    inputs: tuple[str, ...]
+    bytes: int
+    units: Mapping[str, int]
+    """The most the call may use, by the unit prices are set in."""
+    cost_usd: Decimal | None
+    """None: a price it needs is unknown."""
+    policy: str
+    job_key: str | None
+    job_spent_usd: Decimal
+    month_spent_usd: Decimal
+    """This month in the display zone (D11)."""
+    monthly_budget_usd: Decimal | None
+    job_cap_usd: Decimal | None
+
+    def to_json(self) -> dict:
+        return {
+            "capability": self.capability.value,
+            "provider": None if self.route is None else self.route.provider,
+            "model": None if self.route is None else self.route.model,
+            "local": self.local,
+            "inputs": list(self.inputs),
+            "bytes": self.bytes,
+            "units": dict(self.units),
+            "cost_usd": _usd(self.cost_usd),
+            "policy": self.policy,
+            "job_key": self.job_key,
+            "job_spent_usd": _usd(self.job_spent_usd),
+            "month_spent_usd": _usd(self.month_spent_usd),
+            "monthly_budget_usd": _usd(self.monthly_budget_usd),
+            "job_cap_usd": _usd(self.job_cap_usd),
+        }
+
+
+@dataclass(frozen=True)
+class Denied:
+    reason: DenyReason
+    estimate: Estimate
+    detail: str
+
+    def blocked(self) -> Blocked:
+        """What a job that got this denial finishes as, to wait for the user or a setting and then for retry."""
+        return Blocked(OUTCOMES[self.reason], self.detail)
+
+
+@dataclass(frozen=True)
+class Answered:
+    reply: Reply
+    route: Route
+    cost_usd: Decimal | None
+    call_id: str
+
+
+@dataclass(frozen=True)
+class AlreadyMade:
+    """The job_key already recorded these Artifacts: the job is done, and nothing was sent."""
+
+    job_key: str
+    artifact_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Send:
+    call_id: str
+
+
+def adapters() -> dict[str, Provider]:
+    """The providers this Hub can send to, by name."""
+    return {"openai": OpenAI()}
+
+
+def _cost(settings: provider_settings.ProviderSettings, route: Route, units: Mapping[str, int]) -> Decimal | None:
+    total = Decimal(0)
+    for unit, count in units.items():
+        if count == 0:
+            continue
+        price = settings.price(route, unit)
+        if price is None:
+            return None
+        total += price * count
+    return total
+
+
+def _month_start(now: datetime) -> str:
+    local = now.astimezone(DISPLAY_ZONE)
+    return instant(local.replace(day=1, hour=0, minute=0, second=0, microsecond=0))
+
+
+def _spent(tx: Tx, *, since: str | None = None, job_key: str | None = None) -> Decimal:
+    """What the sends since that instant, or of that job_key, cost: each its result's cost, else its estimate."""
+    rows = tx.execute(
+        "SELECT sent.details_json, (SELECT result.details_json FROM audit_log AS result WHERE result.event = ?"
+        "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
+        " FROM audit_log AS sent WHERE sent.event = ? AND (? IS NULL OR sent.at >= ?)"
+        " AND (? IS NULL OR json_extract(sent.details_json, '$.job_key') = ?)",
+        (AuditEvent.PROVIDER_RESULT.value, AuditEvent.PROVIDER_SEND.value, since, since, job_key, job_key),
+    )
+    total = Decimal(0)
+    for sent, result in rows:
+        answered = json.loads(result) if result is not None else {}
+        cost = answered.get("cost_usd") or json.loads(sent).get("estimate_usd")
+        total += Decimal(cost) if cost is not None else 0
+    return total
+
+
+class ProviderGateway:
+    def __init__(
+        self, db: Database, *, providers: Mapping[str, Provider], keys: KeyStore, redactor: Redactor | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self.db = db
+        self.providers = dict(providers)
+        self.keys = keys
+        self.redactor = redactor
+        self._clock = clock
+
+    async def transcribe(self, inputs: Iterable[str], audio: Audio, *, job_key: str | None = None, route: Route | None = None):
+        return await self.call(Capability.TRANSCRIBE, inputs, audio, job_key=job_key, route=route)
+
+    async def see(self, inputs: Iterable[str], image: Image, *, job_key: str | None = None, route: Route | None = None):
+        return await self.call(Capability.SEE, inputs, image, job_key=job_key, route=route)
+
+    async def generate(self, inputs: Iterable[str], prompt: Prompt, *, job_key: str | None = None, route: Route | None = None):
+        return await self.call(Capability.GENERATE, inputs, prompt, job_key=job_key, route=route)
+
+    async def call(
+        self, capability: Capability, inputs: Iterable[str], payload: Payload, *, job_key: str | None = None, route: Route | None = None,
+    ) -> Answered | Denied | AlreadyMade:
+        """Send payload made from inputs (entity refs, policy's) to route, by default the one set for capability.
+
+        job_key: the job the call is for, or a key of its own for a request outside the job runner; its approvals
+        and spending are counted under it.
+        """
+        capability = Capability(capability)
+        if not isinstance(payload, PAYLOADS[capability]):
+            raise TypeError(f"{capability} takes {PAYLOADS[capability].__name__}, not {type(payload).__name__}")
+        inputs = tuple(inputs)
+        if not inputs:
+            raise ValueError("a provider call has at least one input")
+        if route is None:
+            route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
+        provider = None if route is None else self.providers.get(route.provider)
+        key = None
+        if provider is not None and not provider.local:
+            key = self.keys.read(route.provider)
+            if key is not None and self.redactor is not None:
+                self.redactor.register(key)
+        decided = await self.db.write(
+            lambda tx: self._judge(tx, capability, inputs, payload, job_key, route, provider, key is not None, self._clock())
+        )
+        if not isinstance(decided, _Send):
+            return decided
+        named = {"call_id": decided.call_id, "job_key": job_key, "provider": route.provider, "model": route.model}
+        try:
+            reply = await provider.call(capability, route.model, payload, key)
+        except Exception as error:
+            failed = {**named, "failed": type(error).__name__}
+            await self.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_RESULT, at=self._clock(), subject=job_key, details=failed))
+            if isinstance(error, ProviderFailed) and (key is None or key not in str(error)):
+                raise
+            raise ProviderFailed(f"{route.provider} {route.model} failed: {type(error).__name__}") from None
+        cost = Decimal(0) if provider.local else await self.db.read(lambda snap: _cost(provider_settings.read(snap), route, reply.usage))
+        answered = {**named, "usage": dict(reply.usage), "cost_usd": _usd(cost)}
+        await self.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_RESULT, at=self._clock(), subject=job_key, details=answered))
+        return Answered(reply, route, cost, decided.call_id)
+
+    def _judge(
+        self, tx: Tx, capability: Capability, inputs: tuple[str, ...], payload: Payload, job_key: str | None, route: Route | None,
+        provider: Provider | None, has_key: bool, now: datetime,
+    ) -> _Send | Denied | AlreadyMade:
+        if job_key is not None:
+            made = tuple(artifact_id for (artifact_id,) in tx.execute("SELECT id FROM artifacts WHERE job_key = ? ORDER BY id", (job_key,)))
+            if made:
+                return AlreadyMade(job_key, made)
+        effective = policy.effective_policy(tx, inputs)
+        settings = provider_settings.read(tx)
+        local = provider is not None and provider.local
+        units = payload.units()
+        cost = Decimal(0) if local else None if route is None else _cost(settings, route, units)
+        job_spent = _spent(tx, job_key=job_key) if job_key is not None else Decimal(0)
+        estimate = Estimate(
+            capability, route, local, inputs, payload.size, units, cost, effective, job_key, job_spent,
+            _spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
+        )
+        if route is None:
+            return Denied(DenyReason.NOT_SET_UP, estimate, f"no provider is set for {capability}")
+        if provider is None:
+            return Denied(DenyReason.NOT_SET_UP, estimate, f"this Hub has no adapter for {route.provider}")
+        if effective not in ((LOCAL, CLOUD) if local else (CLOUD,)):
+            return Denied(DenyReason.POLICY_BLOCKED, estimate, f"an input's cloud_policy is {effective}; {route.provider} needs {LOCAL if local else CLOUD}")
+        if not local and route.provider not in settings.allowed:
+            return Denied(DenyReason.POLICY_BLOCKED, estimate, f"{route.provider} is not on the provider allow-list")
+        if not local and not has_key:
+            return Denied(DenyReason.NOT_SET_UP, estimate, f"no key is stored for {route.provider}")
+        job_total = None if cost is None else job_spent + cost
+        confirmed = False
+        if not local and (cost is None or settings.confirm_each_send or any(course["fields"].get("confirm_each_send") is True for course in policy.courses_of(tx, inputs))):
+            approved = approval(tx, job_key, ApprovalKind.CONFIRMATION)
+            if approved is None or not approved.covers(job_total):
+                why = "its price is unknown" if cost is None else "sends are confirmed first"
+                return Denied(DenyReason.CONFIRMATION_REQUIRED, estimate, f"a send to {route.provider} {route.model} waits for the user: {why}")
+            confirmed = True
+        budget_approved = False
+        if cost is not None and cost > 0:
+            monthly = settings.monthly_budget_usd if settings.monthly_budget_usd is not None else Decimal(0)
+            over = estimate.month_spent_usd + cost > monthly or (settings.job_cap_usd is not None and job_total > settings.job_cap_usd)
+            if over:
+                approved = approval(tx, job_key, ApprovalKind.BUDGET)
+                if approved is None or not approved.covers(job_total):
+                    return Denied(DenyReason.BUDGET_BLOCKED, estimate, f"a send of {cost} USD would pass the budget")
+                budget_approved = True
+        call_id = str(uuid.uuid4())
+        audit.record(tx, AuditEvent.PROVIDER_SEND, at=now, subject=job_key, details={
+            "call_id": call_id, "job_key": job_key, "capability": capability.value, "provider": route.provider, "model": route.model,
+            "local": local, "inputs": list(inputs), "bytes": payload.size, "policy": effective, "confirmed": confirmed,
+            "budget_approved": budget_approved, "estimate_usd": _usd(cost),
+        })
+        return _Send(call_id)

@@ -29,6 +29,7 @@ from .blobs import BlobStore
 from .db import Database, Tx
 from .ingest import INGEST, INGEST_PIPELINE, CaptureView, FileStatusOf, enqueue_held, run_ingest
 from .jobs import MAX_ATTEMPTS, Failed, Finished, Job, JobSpec, JobState, Pipeline
+from .providers.gateway import ProviderGateway
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +162,8 @@ class JobContext:
     registry: JobRegistry
     work_root: Path | None = None
     """Where a handler makes its job's directory (Layout.work); a handler that needs one fails without it."""
+    gateway: ProviderGateway | None = None
+    """The one way to an AI provider (D8, #8 decision 8); a handler that needs one fails without it."""
 
     def work_dir(self, job: Job) -> Path:
         if self.work_root is None:
