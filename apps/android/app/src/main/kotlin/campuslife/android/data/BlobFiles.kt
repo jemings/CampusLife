@@ -2,6 +2,7 @@ package campuslife.android.data
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.channels.FileChannel
@@ -14,27 +15,53 @@ import java.security.MessageDigest
 open class BlobFiles(private val dir: File) {
     data class Kept(val sha256: String, val size: Long)
 
+    /** The copies [forget] deleted or tried to, and those whose delete failed, with why. */
+    data class Forgotten(val copies: Set<String>, val left: Map<String, IOException>)
+
+    private class Part(val file: File, val kept: Kept)
+
+    private val lock = Any()
+
     fun file(sha256: String): File = File(dir, sha256)
 
     fun has(sha256: String): Boolean = file(sha256).isFile
 
     /**
-     * Copies [source] in, hashing it on the way, and puts it in place of any copy under the same sha256;
-     * the file is on disk under its sha256 before this returns.
+     * Copies each of [sources] in, hashing it on the way, then puts the copies in place of any under the same sha256
+     * and runs [record], which writes the rows that name them, while no [forget] runs (#136): a row [record] writes
+     * never names a copy [forget] deletes. The copies are on disk under their sha256 before [record] runs.
      */
-    fun put(source: InputStream): Kept {
-        dir.mkdirs()
-        val part = File.createTempFile("incoming-", ".part", dir)
+    fun <T> put(sources: List<() -> InputStream>, record: (List<Kept>) -> T): T {
+        val parts = mutableListOf<Part>()
         try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val size = FileOutputStream(part).use { out -> pump(source, digest, out).also { out.fd.sync() } }
-            val sha256 = hex(digest)
-            Files.move(part.toPath(), file(sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
-            syncDirectory()
-            return Kept(sha256, size)
+            for (source in sources) parts += source().use(::copyIn)
+            return synchronized(lock) {
+                for (part in parts) {
+                    Files.move(part.file.toPath(), file(part.kept.sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
+                if (parts.isNotEmpty()) syncDirectory()
+                record(parts.map { it.kept })
+            }
         } finally {
-            part.delete()
+            for (part in parts) part.file.delete()
         }
+    }
+
+    /**
+     * Runs [unname], which removes every row that names the copies it returns, then deletes those copies, while no
+     * [put] runs (#136). A copy whose delete fails is left, and the others still go.
+     */
+    fun forget(unname: () -> Set<String>): Forgotten = synchronized(lock) {
+        val copies = unname()
+        val left = mutableMapOf<String, IOException>()
+        for (sha256 in copies) {
+            try {
+                drop(sha256)
+            } catch (failure: IOException) {
+                left[sha256] = failure
+            }
+        }
+        Forgotten(copies, left)
     }
 
     /** Whether the copy of [sha256] is here and still holds those bytes; a read that fails throws instead. */
@@ -49,6 +76,19 @@ open class BlobFiles(private val dir: File) {
     /** Deletes the copy of [sha256], if there is one; a delete that fails throws. */
     open fun drop(sha256: String) {
         Files.deleteIfExists(file(sha256).toPath())
+    }
+
+    private fun copyIn(source: InputStream): Part {
+        dir.mkdirs()
+        val part = File.createTempFile("incoming-", ".part", dir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val size = FileOutputStream(part).use { out -> pump(source, digest, out).also { out.fd.sync() } }
+            return Part(part, Kept(hex(digest), size))
+        } catch (failure: Throwable) {
+            part.delete()
+            throw failure
+        }
     }
 
     private fun pump(source: InputStream, digest: MessageDigest, out: OutputStream?): Long {

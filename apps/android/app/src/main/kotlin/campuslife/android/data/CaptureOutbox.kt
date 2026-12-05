@@ -87,12 +87,13 @@ class CaptureOutbox(
         links: List<CaptureLink> = emptyList(),
         url: String? = null,
     ): String {
-        val kept = files.map { incoming -> incoming.file to incoming.open().use { this.files.put(it) } }
-        val id = db.inTransaction {
-            val id = add(origin, links, categoryHint = null, userNote = null, url = url)
-            for ((file, blob) in kept) keep(id, blob, file)
-            queueSeal(id, timeline = null)
-            id
+        val id = this.files.put(files.map { it.open }) { kept ->
+            db.inTransaction {
+                val id = add(origin, links, categoryHint = null, userNote = null, url = url)
+                for ((incoming, blob) in files.zip(kept)) keep(id, blob, incoming.file)
+                queueSeal(id, timeline = null)
+                id
+            }
         }
         wrote()
         return id
@@ -105,10 +106,11 @@ class CaptureOutbox(
     /** Copies [source] into the Blob store and adds it to the open Capture; returns the Attachment id. */
     fun addFile(captureId: String, source: InputStream, file: NewFile): String {
         requireOpen(captureId)
-        val kept = files.put(source)
-        val id = db.inTransaction {
-            requireOpen(captureId)
-            keep(captureId, kept, file)
+        val id = files.put(listOf({ source })) { (kept) ->
+            db.inTransaction {
+                requireOpen(captureId)
+                keep(captureId, kept, file)
+            }
         }
         wrote()
         return id
