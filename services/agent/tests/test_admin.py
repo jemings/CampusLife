@@ -59,10 +59,14 @@ class Clock:
 
 @asynccontextmanager
 async def hub(
-    tmp_path, *, routers=(), clock=None, raise_app_exceptions=True, stop=lambda: None, served_as=lambda app: app, registry=None, **admin_options,
+    tmp_path, *, routers=(), clock=None, raise_app_exceptions=True, stop=lambda: None, served_as=lambda app: app, registry=None,
+    gateway_of=None, **admin_options,
 ):
-    """An admin app over a fresh Hub, and a client that talks to it as a browser on this machine would."""
+    """An admin app over a fresh Hub, and a client that talks to it as a browser on this machine would. gateway_of makes
+    the ProviderGateway the admin listener asks through from the Core."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[], purge_hooks=PurgeHooks()) as core:
+        if gateway_of is not None:
+            admin_options["gateway"] = gateway_of(core)
         redactor = Redactor()
         auth = AdminAuth(TOKEN, redactor, **({"clock": clock} if clock else {}))
         if registry is None:

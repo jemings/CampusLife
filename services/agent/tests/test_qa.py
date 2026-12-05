@@ -1,0 +1,513 @@
+"""Questions answered from the searched blocks (#11 decision 8, PR4) in the local UI, against the fake provider.
+
+The admin app is test_admin's, with a ProviderGateway over the fake provider. Every text here is synthetic.
+"""
+
+import hashlib
+import html
+import json
+import re
+import uuid
+from decimal import Decimal
+
+import pytest
+from fake_provider import FAKE, KEY, LLM, Clock, FakeProvider, set_up
+from test_admin import ORIGIN, hub, log_in, source
+
+from campuslife_contracts import validate
+from campuslife_hub import artifacts, audit, jobs, mutations
+from campuslife_hub.audit import AuditEvent
+from campuslife_hub.jobs import JobSpec, Pipeline
+from campuslife_hub.local_import import import_files
+from campuslife_hub.providers import Capability, ProviderFailed, Route
+from campuslife_hub.providers.gateway import ProviderGateway
+from campuslife_hub.providers.keys import KeyStore
+
+NOT_FOUND = "자료에서 찾지 못함"
+"""Decision 8's answer when no block may be sent."""
+TERM = "연결리스트"
+"""What each question asks about and each block holds."""
+
+
+def new_id():
+    return str(uuid.uuid4())
+
+
+def gateway_of(*providers, key=True):
+    def made(core):
+        keys = KeyStore(core.layout.provider_keys)
+        if key:
+            keys.store(FAKE, KEY)
+        return ProviderGateway(core.db, providers={provider.name: provider for provider in providers}, keys=keys, clock=Clock())
+    return made
+
+
+async def material(admin, tmp_path, text, policy, *, links=(), page=2, name=f"{TERM} 자료.pdf"):
+    """A file imported under policy and its extraction of one block holding text: (Blob, Artifact id, the block's Locator)."""
+    content = f"%PDF synthetic {new_id()}".encode()
+    sha = hashlib.sha256(content).hexdigest()
+    done = await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", content)], names=[name], links=list(links), cloud_policy=policy)
+    assert done.result["result"] == "applied", done.result
+    locator = {"v": 1, "kind": "pdf_page", "blob": sha, "page": page}
+    body = {"v": 1, "blocks": [{"id": "b0", "block_type": "paragraph", "text": text, "refs": [locator]}]}
+    content_blob = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
+    job = await admin.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("extract.text", f"blob:{sha}", (sha,), {"n": new_id()}), Pipeline("text-1")))
+    made = await admin.core.db.write(lambda tx: artifacts.record(tx, job, "extraction", content_blob))
+    return sha, made["id"], locator
+
+
+async def course(admin, title):
+    course_id = new_id()
+    [result] = await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": course_id,
+                                                      "data": {"kind": "course", "title": title, "fields": {}}}], admin.core.hub_device)
+    assert result["result"] == "applied", result
+    return course_id
+
+
+async def indexed(admin):
+    await admin.core.search.catch_up(admin.core.db, admin.core.blobs)
+
+
+KEY_FIELD = re.compile(r'name="key" value="(qa:[0-9a-f-]{36})"')
+
+
+def form_of(page, action):
+    """The hidden fields of the form on page that posts to action."""
+    found = re.search(rf'<form method="post" action="{re.escape(action)}">(.*?)</form>', page.text, re.S)
+    assert found, page.text
+    return {html.unescape(name): html.unescape(value) for name, value in re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', found.group(1))}
+
+
+async def asked(client, question=f"{TERM}의 삽입은?", **filters):
+    """The answer to question as the ask page's form sends it."""
+    form = await client.get("/ask")
+    assert form.status_code == 200
+    key = KEY_FIELD.search(form.text).group(1)
+    return await client.post("/ask", headers=ORIGIN, data={"key": key, "q": question, **filters})
+
+
+async def sent_to(client, page, action, **more):
+    return await client.post(action, headers=ORIGIN, data={**form_of(page, action), **more})
+
+
+def provider_entries(entries):
+    return [entry for entry in entries if entry.event in (AuditEvent.PROVIDER_SEND, AuditEvent.PROVIDER_RESULT)]
+
+
+async def logged(admin):
+    return provider_entries(await admin.core.db.read(audit.entries))
+
+
+async def test_the_ask_page_draws_a_request_key_of_its_own_each_time(tmp_path):
+    async with hub(tmp_path, gateway_of=gateway_of(FakeProvider())) as (client, _):
+        await log_in(client)
+        first, second = await client.get("/ask"), await client.get("/ask")
+
+    keys = [KEY_FIELD.search(page.text).group(1) for page in (first, second)]
+    assert keys[0] != keys[1]
+    assert '<a href="/ask">Ask</a>' in first.text
+
+
+async def test_a_cloud_allowed_block_goes_to_an_external_provider_and_a_local_only_one_is_left_out_and_counted(tmp_path):
+    fake = FakeProvider(text="삽입은 상수 시간입니다[B:1].")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} 공개 블록: 삽입은 O(1)", "cloud_allowed")
+        await material(admin, tmp_path, f"{TERM} 녹음 블록: 집에만 둠", "local_only")
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert answer.status_code == 200
+    [(capability, model, prompt, _)] = fake.calls
+    assert (capability, model) == (Capability.GENERATE, LLM.model)
+    assert "공개 블록" in prompt.text and "녹음 블록" not in prompt.text
+    assert "1개 제외" in answer.text
+    assert "삽입은 상수 시간입니다" in answer.text
+
+
+async def test_a_blocked_block_goes_to_no_provider_not_even_one_inside_the_hub(tmp_path):
+    local = FakeProvider(name="local-fake", local=True, text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(local, key=False)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, route=Route("local-fake", "small"), prices={}, allow=False, monthly_usd=None))
+        await material(admin, tmp_path, f"{TERM} 집 블록", "local_only")
+        await material(admin, tmp_path, f"{TERM} 막힌 블록", "blocked")
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    [(_, _, prompt, key)] = local.calls
+    assert "집 블록" in prompt.text and "막힌 블록" not in prompt.text
+    assert key is None
+    assert "1개 제외" in answer.text
+
+
+async def test_without_a_block_it_may_send_it_calls_no_provider_and_logs_no_send(tmp_path):
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} 녹음 블록", "local_only")
+        await material(admin, tmp_path, f"{TERM} 막힌 블록", "blocked")
+        await indexed(admin)
+
+        excluded = await asked(client)
+        nothing = await asked(client, "없는낱말")
+        entries = await logged(admin)
+
+    assert (fake.calls, entries) == ([], [])
+    for answer in (excluded, nothing):
+        assert answer.status_code == 200
+        assert NOT_FOUND in answer.text
+    assert "2개 제외" in excluded.text
+    assert "개 제외" not in nothing.text
+
+
+async def test_a_file_name_or_an_item_found_is_not_evidence(tmp_path):
+    """Decision 8: only Artifact blocks go into the prompt; an Item's text and a file name hold no policy or Locator."""
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", b"%PDF no text")], names=[f"{TERM} 이름뿐.pdf"], cloud_policy="cloud_allowed")
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "item", "id": new_id(),
+                                               "data": {"kind": "note", "title": f"{TERM} 메모", "fields": {}}}], admin.core.hub_device)
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert fake.calls == []
+    assert NOT_FOUND in answer.text
+
+
+async def test_a_citation_of_a_block_the_prompt_did_not_hold_is_taken_out_of_the_answer(tmp_path):
+    """Decision 8 and #8's citations: the set checked against is this prompt's blocks; an alias outside it, or a mark
+    of another shape, is removed, and the page says how many were."""
+    fake = FakeProvider(text="맞는 인용[B:1]. 없는 블록[B:9]. 여럿[B:1, B:2]. 모양[b:1]끝.")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        _, _, locator = await material(admin, tmp_path, f"{TERM} 인용 블록", "cloud_allowed", page=7)
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert answer.status_code == 200
+    assert "[B:9]" not in answer.text and "B:2" not in answer.text and "[B:1]" not in answer.text
+    assert "없는 블록. 여럿. 모양[b:1]끝." in answer.text
+    assert "2 citations" in answer.text
+    assert "p.7" in answer.text
+    note = form_of(answer, "/ask/note")
+    assert json.loads(note["refs"]) == [{"key": "1", "locators": [locator]}]
+    assert note["body"] == "맞는 인용[^1]. 없는 블록. 여럿. 모양[b:1]끝."
+
+
+async def test_a_send_and_its_result_are_in_the_audit_log_under_the_request_key(tmp_path):
+    fake = FakeProvider(text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        _, artifact_id, _ = await material(admin, tmp_path, f"{TERM} 기록 블록", "cloud_allowed")
+        await indexed(admin)
+
+        await asked(client)
+        sent, result = await logged(admin)
+
+    assert (sent.event, result.event) == (AuditEvent.PROVIDER_SEND, AuditEvent.PROVIDER_RESULT)
+    assert re.fullmatch(r"qa:[0-9a-f-]{36}", sent.details["job_key"])
+    assert sent.details["inputs"] == [f"artifact:{artifact_id}"]
+    assert sent.details["policy"] == "cloud_allowed"
+    assert result.details["call_id"] == sent.details["call_id"]
+
+
+async def test_a_course_filter_keeps_the_question_to_that_courses_files(tmp_path):
+    fake = FakeProvider(text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        algorithms, systems = await course(admin, "알고리즘"), await course(admin, "운영체제")
+        await material(admin, tmp_path, f"{TERM} 알고리즘 블록", "cloud_allowed", links=[f"item:{algorithms}"])
+        await material(admin, tmp_path, f"{TERM} 운영체제 블록", "cloud_allowed", links=[f"item:{systems}"])
+        await indexed(admin)
+
+        answer = await asked(client, course=algorithms)
+
+    assert answer.status_code == 200
+    [(_, _, prompt, _)] = fake.calls
+    assert "알고리즘 블록" in prompt.text and "운영체제 블록" not in prompt.text
+
+
+@pytest.mark.parametrize("filters", [{"course": "not-an-id"}, {"kind": "Note"}, {"from": "2026-13-01"}])
+async def test_a_filter_the_form_does_not_send_is_refused_before_anything_is_asked(tmp_path, filters):
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+
+        answer = await asked(client, **filters)
+
+    assert answer.status_code == 400
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("key", ["", "qa:not-a-uuid", f"job:{uuid.uuid4()}", f"qa:{uuid.uuid4()} "])
+async def test_a_request_key_the_page_did_not_draw_is_refused(tmp_path, key):
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+
+        answer = await client.post("/ask", headers=ORIGIN, data={"key": key, "q": TERM})
+
+    assert answer.status_code == 400
+    assert fake.calls == []
+
+
+def approve_usd(page):
+    return form_of(page, "/ask/approve")["approve_usd"]
+
+
+async def test_a_send_asked_about_first_shows_what_to_approve_and_after_approval_the_same_key_is_answered(tmp_path):
+    fake = FakeProvider(text="확인 뒤의 답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, confirm_each_send=True))
+        await material(admin, tmp_path, f"{TERM} 확인 블록", "cloud_allowed")
+        await indexed(admin)
+
+        asking = await asked(client)
+        calls_before = list(fake.calls)
+        fields = form_of(asking, "/ask/approve")
+        answered = await sent_to(client, asking, "/ask/approve")
+        [sent] = [entry for entry in await logged(admin) if entry.event == AuditEvent.PROVIDER_SEND]
+
+    assert asking.status_code == 200 and calls_before == []
+    assert fields["kind"] == "confirmation"
+    assert Decimal(fields["approve_usd"]) == Decimal(sent.details["estimate_usd"]) > 0
+    assert f"{fields['approve_usd']} USD" in asking.text
+    assert answered.status_code == 200 and "확인 뒤의 답" in answered.text
+    assert len(fake.calls) == 1
+    assert sent.details["job_key"] == fields["key"] and sent.details["confirmed"] is True
+
+
+async def test_after_a_send_that_failed_one_approval_of_the_retry_is_enough(tmp_path):
+    """#8 PR2's review: what a retry asks to approve is the key's sends so far and this one (Estimate.approve_usd), so
+    approving it once lets the retry go; approving the send alone would ask again without end."""
+    fake = FakeProvider(text="다시 물은 답[B:1]", fail=ProviderFailed("fake is down"))
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, confirm_each_send=True))
+        await material(admin, tmp_path, f"{TERM} 재시도 블록", "cloud_allowed")
+        await indexed(admin)
+
+        first = await asked(client)
+        failed = await sent_to(client, first, "/ask/approve")
+        fake.fail = None
+        again = await sent_to(client, failed, "/ask")
+        answered = await sent_to(client, again, "/ask/approve")
+
+    assert failed.status_code == 502 and "fake is down" in failed.text and KEY not in failed.text
+    assert form_of(failed, "/ask")["key"] == form_of(first, "/ask/approve")["key"]
+    assert Decimal(approve_usd(again)) == 2 * Decimal(approve_usd(first))
+    assert answered.status_code == 200 and "다시 물은 답" in answered.text
+    assert len(fake.calls) == 2
+
+
+async def test_a_send_past_the_budget_is_approved_as_a_budget_and_then_answered(tmp_path):
+    fake = FakeProvider(text="예산 뒤의 답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, monthly_usd=Decimal("0")))
+        await material(admin, tmp_path, f"{TERM} 예산 블록", "cloud_allowed")
+        await indexed(admin)
+
+        asking = await asked(client)
+        answered = await sent_to(client, asking, "/ask/approve")
+
+    assert form_of(asking, "/ask/approve")["kind"] == "budget"
+    assert "budget" in asking.text
+    assert "예산 뒤의 답" in answered.text and len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "why"),
+    [
+        (lambda tx: None, "no provider is set for generate"),
+        (lambda tx: set_up(tx, allow=False), "not on the provider allow-list"),
+    ],
+)
+async def test_a_question_nothing_is_set_up_for_or_the_policy_stops_says_why_and_asks_nothing(tmp_path, setting, why):
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(setting)
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert why in answer.text
+    assert 'action="/ask/approve"' not in answer.text
+    assert fake.calls == []
+
+
+async def test_an_approval_of_a_kind_or_an_amount_the_page_did_not_draw_is_refused_and_records_nothing(tmp_path):
+    fake = FakeProvider(text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, confirm_each_send=True))
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+        asking = await asked(client)
+
+        answers = [await sent_to(client, asking, "/ask/approve", **wrong) for wrong in ({"kind": "everything"}, {"approve_usd": "-1"}, {"approve_usd": "NaN"}, {"key": "qa:x"})]
+        approvals = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM provider_approvals").fetchone()[0])
+
+    assert [answer.status_code for answer in answers] == [400] * 4
+    assert (approvals, fake.calls) == (0, [])
+
+
+async def test_saving_an_answer_as_a_note_sends_a_create_the_contract_takes_with_refs_to_the_cited_blocks(tmp_path):
+    fake = FakeProvider(text="삽입은 O(1)입니다[B:1]. 둘째도 그렇습니다[B:2][B:1].")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        _, _, first = await material(admin, tmp_path, f"{TERM} 첫 블록", "cloud_allowed", page=3)
+        _, _, second = await material(admin, tmp_path, f"{TERM} 둘째 블록", "cloud_allowed", page=5)
+        await indexed(admin)
+        answer = await asked(client, f"{TERM}란?")
+        [(_, _, prompt, _)] = fake.calls
+        in_prompt = sorted([first, second], key=lambda locator: prompt.text.index("첫 블록" if locator is first else "둘째 블록"))
+
+        saved = await sent_to(client, answer, "/ask/note")
+        again = await sent_to(client, answer, "/ask/note")
+        notes = await admin.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM items WHERE json_extract(data, '$.kind') = 'note'")])
+
+    assert saved.status_code == 303
+    [note] = notes
+    assert saved.headers["location"] == f"/items/{note['id']}"
+    assert note["title"] == f"{TERM}란?"
+    assert note["body"] == "삽입은 O(1)입니다[^1]. 둘째도 그렇습니다[^2][^1]."
+    assert note["fields"]["refs"] == [{"key": "1", "locators": [in_prompt[0]]}, {"key": "2", "locators": [in_prompt[1]]}]
+    assert validate("item/item", note) == []
+    assert again.status_code == 200 and "sent before" in again.text.lower()
+
+
+def test_the_note_create_passes_the_mutation_contract_and_names_refs_by_mark():
+    from campuslife_hub import qa
+
+    answer = qa.Answer(
+        pieces=(("첫째", 1), ("와 둘째", 2), ("끝", None)),
+        cited=(
+            qa.Cited(1, "B:1", ({"v": 1, "kind": "pdf_page", "blob": "a" * 64, "page": 1},)),
+            qa.Cited(2, "B:3", ({"v": 1, "kind": "slide", "blob": "b" * 64, "slide": 4}, {"v": 1, "kind": "pdf_page", "blob": "a" * 64, "page": 9})),
+        ),
+        dropped=0,
+        excluded=0,
+    )
+    seed = new_id()
+
+    mutation = qa.note_create(seed, "질문 제목", qa.note_body(answer), qa.note_refs(answer))
+
+    assert validate("mutation/mutation", mutation) == []
+    assert mutation["op"] == "create" and mutation["entity"] == "item"
+    assert mutation["data"]["kind"] == "note"
+    assert mutation["data"]["body"] == "첫째[^1]와 둘째[^2]끝"
+    assert [ref["key"] for ref in mutation["data"]["fields"]["refs"]] == ["1", "2"]
+    assert qa.note_create(seed, "질문 제목", qa.note_body(answer), qa.note_refs(answer)) == mutation
+
+
+async def test_a_note_whose_refs_the_contract_refuses_writes_nothing(tmp_path):
+    async with hub(tmp_path, gateway_of=gateway_of(FakeProvider())) as (client, admin):
+        await log_in(client)
+        refs = [{"key": "a b", "locators": [{"v": 1, "kind": "pdf_page", "blob": "a" * 64, "page": 1}]}]
+        answers = [
+            await client.post("/ask/note", headers=ORIGIN, data={"seed": new_id(), "title": "질문", "body": "답[^1]", "refs": json.dumps(refs)}),
+            await client.post("/ask/note", headers=ORIGIN, data={"seed": new_id(), "title": "질문", "body": "답", "refs": "not json"}),
+            await client.post("/ask/note", headers=ORIGIN, data={"seed": "x", "title": "질문", "body": "답", "refs": "[]"}),
+        ]
+        notes = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM items").fetchone()[0])
+
+    assert [answer.status_code for answer in answers] == [400, 400, 400]
+    assert notes == 0
+
+
+async def test_the_question_the_answer_and_the_blocks_are_escaped_where_the_page_writes_them(tmp_path):
+    fake = FakeProvider(text='<img src=x onerror=alert(1)>답[B:1]<script>alert(2)</script>')
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} <b onclick=alert(4)>블록</b>", "cloud_allowed", name="<svg onload=alert(3)>.pdf")
+        await indexed(admin)
+
+        answer = await asked(client, f'{TERM} "><script>alert(5)</script>')
+        failed_form = await client.get("/ask", params={"q": '"><script>alert(6)</script>'})
+
+    assert answer.status_code == 200
+    for raw in ("<img", "<script", "<svg", "<b onclick"):
+        assert raw not in answer.text
+        assert raw not in failed_form.text
+    assert "&lt;img src=x onerror=alert(1)&gt;답" in answer.text
+    assert "&lt;svg onload=alert(3)&gt;.pdf" in answer.text
+
+
+@pytest.mark.parametrize("action", ["/ask", "/ask/approve", "/ask/note"])
+@pytest.mark.parametrize("origin", [None, "null", "http://campuslife.example"])
+async def test_a_post_from_another_origin_or_without_one_is_refused_and_asks_or_writes_nothing(tmp_path, action, origin):
+    fake = FakeProvider(text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(lambda tx: set_up(tx, confirm_each_send=True))
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+        fields = {
+            "/ask": {"key": f"qa:{uuid.uuid4()}", "q": TERM},
+            "/ask/approve": {"key": f"qa:{uuid.uuid4()}", "kind": "confirmation", "approve_usd": "1", "q": TERM},
+            "/ask/note": {"seed": new_id(), "title": "질문", "body": "답", "refs": "[]"},
+        }[action]
+
+        answer = await client.post(action, headers={} if origin is None else {"origin": origin}, data=fields)
+        written = await admin.core.db.read(lambda snap: [snap.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("provider_approvals", "items")])
+
+    assert answer.status_code == 403
+    assert (fake.calls, written) == ([], [0, 0])
+
+
+@pytest.mark.parametrize(("method", "path"), [("GET", "/ask"), ("POST", "/ask"), ("POST", "/ask/approve"), ("POST", "/ask/note")])
+async def test_the_ask_pages_take_a_session(tmp_path, method, path):
+    async with hub(tmp_path, gateway_of=gateway_of(FakeProvider())) as (client, _):
+        answer = await client.request(method, path, headers=ORIGIN)
+
+    assert answer.status_code == 401
+
+
+async def test_without_a_gateway_the_ask_page_says_so_and_asks_nothing(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert answer.status_code == 503
+
+
+async def test_the_gateway_says_which_policies_the_provider_set_for_a_capability_takes(tmp_path):
+    """What Q&A filters its blocks by before the call, which the gateway judges again (decision 8)."""
+    async with hub(tmp_path, gateway_of=gateway_of(FakeProvider(), FakeProvider(name="local-fake", local=True))) as (_, admin):
+        gateway = admin.gateway
+        unset = await gateway.takes(Capability.GENERATE)
+        await admin.core.db.write(set_up)
+        external = await gateway.takes(Capability.GENERATE)
+        await admin.core.db.write(lambda tx: set_up(tx, route=Route("local-fake", "small"), prices={}))
+        local = await gateway.takes(Capability.GENERATE)
+        await admin.core.db.write(lambda tx: set_up(tx, route=Route("nowhere", "x"), prices={}))
+        no_adapter = await gateway.takes(Capability.GENERATE)
+
+    assert (unset, external, local, no_adapter) == ({"cloud_allowed"}, {"cloud_allowed"}, {"local_only", "cloud_allowed"}, {"cloud_allowed"})
