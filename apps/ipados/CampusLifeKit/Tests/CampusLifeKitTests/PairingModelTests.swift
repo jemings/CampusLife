@@ -132,6 +132,16 @@ final class PairingModelTests {
         #expect(model.state == State(notice: .secretSent))
     }
 
+    @Test func a401WithRetryAfterWhoseCodeIsNotUnauthorizedIsNoPairingPutOff() throws {
+        rig.first.once({ $0.path == "/v1/pair" }) { [rig] _ in Self.putOff(rig.first, 401, "invalid_request", seconds: 60) }
+
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+
+        #expect(model.state == State(notice: .refused))
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+        #expect(model.state == State(notice: .secretSent))
+    }
+
     @Test func aPairingWhoseLinkCannotBeKeptSaysWhichDeviceTheHubKeepsForNothingAndTheCodeIsSpent() throws {
         rig.secrets.writeFailures = MemorySecretStore.always
 
@@ -321,8 +331,12 @@ final class PairingModelTests {
     }
 
     static func putOff(_ hub: FakeHub, _ status: Int, _ code: String, seconds: Int) -> HubResponse {
+        putOff(hub, status, code, "\(seconds)")
+    }
+
+    static func putOff(_ hub: FakeHub, _ status: Int, _ code: String, _ retryAfter: String) -> HubResponse {
         var refused = hub.refusal(status, code)
-        refused.headers["retry-after"] = "\(seconds)"
+        refused.headers["retry-after"] = retryAfter
         return refused
     }
 }

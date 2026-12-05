@@ -26,7 +26,7 @@ final class AppServices {
             let status = SyncStatus(schedule: parts.schedule)
             let link = parts.link
             parts.schedule.pass = {
-                let outcome = try? link.sync(allowLarge: false)
+                let outcome = Result { try link.sync(allowLarge: false) }
                 Task { @MainActor in status.ended(outcome) }
             }
             return .success(AppServices(pairing: PairingScreen(model: parts.pairing), status: status))

@@ -10,6 +10,18 @@ struct PairingInputTests {
     /// One scalar that UTF-16 writes as two units.
     static let phone = "\u{1F4F1}"
 
+    @Test func aHubURLOfAtMost267CharactersIsAnOfferAndALongerOneIsNot() {
+        let host = [String](repeating: String(repeating: "a", count: 63), count: 3).joined(separator: ".")
+            + "." + String(repeating: "a", count: 61)
+        let id = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+        func offer(_ url: String) -> String { #"{"hub_url":"\#(url)","hub_id":"\#(id)","secret":"\#(Self.secret)"}"# }
+        let longest = "https://\(host):65535"
+
+        #expect(longest.utf8.count == 267)
+        #expect(PairingInput.offer(offer(longest)) == PairingOffer(hubURL: longest, hubID: id, secret: Self.secret))
+        #expect(PairingInput.offer(offer("https://\(host)a:65535")) == nil)
+    }
+
     @Test func everyValidAndForwardOfferFixtureIsAnOffer() throws {
         let offers = try Self.offers("valid") + Self.offers("forward")
         #expect(offers.count >= 4)

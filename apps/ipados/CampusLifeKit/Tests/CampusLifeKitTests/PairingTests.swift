@@ -25,6 +25,24 @@ struct PairingTests {
         ])
     }
 
+    @Test func nothingThatCarriesATokenOrSecretNamesItWhenPrinted() throws {
+        let values: [Any] = [
+            Pairing.Paired(hubID: FakeHub.hubID, deviceID: FakeHub.deviceID, token: "fake-token-1"),
+            PairingOffer(hubURL: "https://hub.example.invalid", hubID: FakeHub.hubID, secret: "fake-secret-1"),
+            request("fake-secret-2"),
+            try WireJSON.decode(PairResponse.self, from: Data(#"{"device_id":"\#(FakeHub.deviceID)","token":"fake-token-2"}"#.utf8)),
+            HubRequest(method: "GET", url: Self.url, headers: ["Authorization": "Bearer fake-token-3"]),
+        ]
+
+        for value in values {
+            for printed in ["\(value)", String(reflecting: value)] {
+                #expect(!printed.contains("fake-token") && !printed.contains("fake-secret"), "\(printed)")
+            }
+        }
+        #expect("\(values[0])".contains(FakeHub.deviceID))
+        #expect("\(values[4])".contains("Authorization"))
+    }
+
     @Test func anAnswerFromAHubOtherThanTheOffersPairsNothing() throws {
         let other = FakeHub(hubID: StoreFixture.otherHubID)
 

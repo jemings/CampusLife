@@ -33,6 +33,18 @@ struct HostAppTests {
         #expect(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
     }
 
+    /// Decision 13: a locked iPad that was unlocked once since it started can still sync in the background.
+    @Test func theStoreOpensFromTheFirstUnlock() throws {
+        let directory = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        ).appending(path: "CampusLife", directoryHint: .isDirectory)
+
+        for path in [directory.path, directory.appending(path: "store.db").path] {
+            let protection = try FileManager.default.attributesOfItem(atPath: path)[.protectionKey] as? FileProtectionType
+            #expect(protection == .completeUntilFirstUserAuthentication, "\(path): \(String(describing: protection))")
+        }
+    }
+
     @Test func theCameraIsAskedForWithAReasonAsTheQRCodeNeedsIt() throws {
         let reason = try #require(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)
         #expect(!reason.isEmpty)
