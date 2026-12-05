@@ -187,7 +187,7 @@ public final class SyncStore {
             }
             for (change, text) in zip(page.changes, received.rowTexts) {
                 if let text, !change.deleted {
-                    try db.putCached(CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: text))
+                    try db.putCached(CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: nfc(text)))
                 } else {
                     try db.removeCached(entity: change.entity.rawValue, id: change.id)
                 }

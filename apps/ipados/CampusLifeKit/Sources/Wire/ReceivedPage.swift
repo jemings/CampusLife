@@ -127,9 +127,6 @@ private enum RawJSON {
             let start = at
             try skipString()
             let quoted = bytes[start..<at]
-            if quoted.contains(Self.backslash) {
-                return try WireJSON.decode([String].self, from: Data([UInt8(ascii: "[")] + quoted + [UInt8(ascii: "]")]))[0]
-            }
             return String(decoding: quoted.dropFirst().dropLast(), as: UTF8.self)
         }
 

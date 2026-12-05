@@ -213,7 +213,7 @@ public enum DateValue: Sendable, Hashable, Codable {
 public func isUUID(_ text: String) -> Bool {
     let bytes = Array(text.utf8)
     guard bytes.count == 36 else { return false }
-    let hex = Array("0123456789abcdef".utf8)
+    let hex = Array("0123456789abcdefghijklmnopqrstuvwxyz".utf8)
     for (index, byte) in bytes.enumerated() {
         switch index {
         case 8, 13, 18, 23:
