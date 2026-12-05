@@ -64,6 +64,17 @@ value class RelationType(val value: String) {
     }
 }
 
+/** Suggestion action; a client accepts only the known ones and shows the rest (HARNESS "Locator·Suggestion"). */
+@Serializable
+@JvmInline
+value class SuggestionAction(val value: String) {
+    companion object {
+        val CREATE_ITEM = SuggestionAction("create_item")
+        val PATCH_ITEM = SuggestionAction("patch_item")
+        val ADD_RELATION = SuggestionAction("add_relation")
+    }
+}
+
 /** The entity of a changes row; a client does not interpret rows of entities it does not know. */
 @Serializable
 @JvmInline

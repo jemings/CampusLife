@@ -50,6 +50,10 @@ sealed interface FeedRow {
 
     data class OfAttachment(val attachment: Attachment) : FeedRow
 
+    data class OfRelation(val relation: Relation) : FeedRow
+
+    data class OfSuggestion(val suggestion: Suggestion) : FeedRow
+
     data class Kept(val entity: EntityName, val data: JsonObject) : FeedRow
 
     companion object {
@@ -57,6 +61,8 @@ sealed interface FeedRow {
             EntityName.ITEM -> OfItem(wireJson.decodeFromJsonElement(Item.serializer(), data))
             EntityName.CAPTURE -> OfCapture(wireJson.decodeFromJsonElement(Capture.serializer(), data))
             EntityName.ATTACHMENT -> OfAttachment(wireJson.decodeFromJsonElement(Attachment.serializer(), data))
+            EntityName.RELATION -> OfRelation(wireJson.decodeFromJsonElement(Relation.serializer(), data))
+            EntityName.SUGGESTION -> OfSuggestion(wireJson.decodeFromJsonElement(Suggestion.serializer(), data))
             else -> Kept(entity, data)
         }
     }
