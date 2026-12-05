@@ -137,6 +137,50 @@ class PairingModelTest {
     }
 
     @Test
+    fun `a Retry-After of the largest Long keeps the secret put off`() = putOffForever("9223372036854775807")
+
+    @Test
+    fun `a Retry-After whose milliseconds overflow keeps the secret put off`() = putOffForever("9223372036854776")
+
+    private fun putOffForever(retryAfter: String) {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 401, "unauthorized").newBuilder().header("Retry-After", retryAfter).build()
+        }
+
+        model.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(State(notice = Notice.TRY_LATER, retryInMinutes = Long.MAX_VALUE / 60_000), model.state.value)
+        time = 10L * 365 * 24 * 3_600_000
+        model.typed("first.example.invalid", FakeHub.SECRET)
+
+        assertEquals(1, rig.first.asked("POST", "/v1/pair").size)
+        assertEquals(Notice.TRY_LATER, model.state.value.notice)
+    }
+
+    @Test
+    fun `a negative Retry-After is no wait at all`() {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 401, "unauthorized").newBuilder().header("Retry-After", "-9223372036854775808").build()
+        }
+
+        model.typed("first.example.invalid", FakeHub.SECRET)
+        assertEquals(State(notice = Notice.TRY_LATER, retryInMinutes = 1), model.state.value)
+        model.typed("first.example.invalid", FakeHub.SECRET)
+
+        assertEquals(2, rig.first.asked("POST", "/v1/pair").size)
+    }
+
+    @Test
+    fun `an unauthorized 401 with Retry-After under another code is refused and puts nothing off`() {
+        rig.first.once({ it.path == "/v1/pair" }) { request ->
+            rig.first.refusal(request, 401, "invalid_request").newBuilder().header("Retry-After", "60").build()
+        }
+
+        model.typed("first.example.invalid", FakeHub.SECRET)
+
+        assertEquals(State(notice = Notice.REFUSED), model.state.value)
+    }
+
+    @Test
     fun `only an unauthorized 401 with Retry-After is a pairing put off`() {
         rig.first.once({ it.path == "/v1/pair" }) { request ->
             rig.first.refusal(request, 400, "invalid_request").newBuilder().header("Retry-After", "60").build()
