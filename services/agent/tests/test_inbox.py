@@ -1,8 +1,11 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_capture_commit import apply, blob_store, commit, device, new_id, store_bytes, text_capture
 
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_inbox_vectors
 from campuslife_hub import artifacts, inbox, jobs, store, suggestions
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.store import Entity, EntityRef
@@ -159,3 +162,23 @@ async def test_open_suggestions_come_the_last_proposed_first(db, device, blob_st
     made = [await proposed(db, artifact_id, f"review {index}") for index in range(3)]
 
     assert [suggestion["id"] for suggestion in (await db.read(inbox.compute)).suggestions] == [each["id"] for each in reversed(made)]
+
+
+INBOX_VECTORS = discover_inbox_vectors(contract_root())
+
+
+@pytest.mark.parametrize("vector", INBOX_VECTORS, ids=[f"inbox/{vector.name}" for vector in INBOX_VECTORS])
+async def test_the_inbox_of_the_contract_vector(db, vector):
+    """#64 decision 6: the rows a client caches give the Inbox the Hub computes. The rows are stored in rising rev, so
+    the Hub's own revs keep their order."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+
+    def stored(tx):
+        for row in sorted(case["rows"], key=lambda row: row["rev"]):
+            store.write(tx, EntityRef(Entity(row["entity"]), row["id"]), row["data"])
+
+    await db.write(stored)
+    box = await db.read(inbox.compute)
+
+    assert ([suggestion["id"] for suggestion in box.suggestions], [capture["id"] for capture in box.captures]) == (
+        case["suggestions"], case["captures"])

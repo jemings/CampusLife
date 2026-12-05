@@ -14,6 +14,8 @@ from html.parser import HTMLParser
 
 from test_admin import ORIGIN, browser_origin, hub, log_in, source, submitted
 
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_locator_text_vectors
 from campuslife_hub import artifacts, inbox, jobs, mutations, purge, review_admin, store, suggestions
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.local_import import import_files
@@ -404,33 +406,15 @@ async def test_a_form_posted_from_another_origin_is_refused(tmp_path):
         assert (await row(admin, Entity.SUGGESTION, suggestion["id"]))["state"] == "open"
 
 
-SHA = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+LOCATOR_TEXT = discover_locator_text_vectors(contract_root())
 
 
-@pytest.mark.parametrize(("locator", "text"), [
-    ({"v": 1, "kind": "pdf_page", "blob": SHA, "page": 2}, "p.2"),
-    ({"v": 1, "kind": "pdf_page", "blob": SHA, "page": 2, "box": [0.1, 0.2, 0.3, 0.4]}, "p.2, part of the page"),
-    ({"v": 1, "kind": "slide", "blob": SHA, "slide": 5, "shape": 3}, "slide 5, shape 3"),
-    ({"v": 1, "kind": "doc_path", "blob": SHA, "heading_path": ["2", "Grading"], "block_index": 3}, "§ 2 › Grading ¶4"),
-    ({"v": 1, "kind": "doc_path", "blob": SHA, "heading_path": [], "block_index": 0}, "¶1"),
-    ({"v": 1, "kind": "sheet_range", "blob": SHA, "sheet": "Week 3", "a1": "B2:C4"}, "Week 3!B2:C4"),
-    ({"v": 1, "kind": "sheet_range", "blob": SHA, "a1": "A1"}, "A1"),
-    ({"v": 1, "kind": "media_time", "capture": "0f8fad5b-d9cb-469f-a165-70867728950e", "start_ms": 1930000, "end_ms": 1985000},
-     "00:32:10–00:33:05"),
-    ({"v": 1, "kind": "media_time", "capture": "0f8fad5b-d9cb-469f-a165-70867728950e", "start_ms": 3723000, "end_ms": 3723400}, "01:02:03"),
-    ({"v": 1, "kind": "image_region", "blob": SHA, "box": [0, 0, 1, 1]}, "part of the image"),
-    ({"v": 1, "kind": "web_snapshot", "blob": SHA, "url": "https://example.invalid/notice", "anchor": "apply"}, "https://example.invalid/notice#apply"),
-    ({"v": 1, "kind": "document", "blob": SHA}, "the whole file"),
-    ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["실습/lab1.zip", "src/main.py"]}, "실습/lab1.zip › src/main.py"),
-    ({"v": 1, "kind": "archive_member", "blob": SHA, "member": ["README.md"]}, "README.md"),
-    ({"v": 1, "kind": "line_range", "blob": SHA, "start_line": 3, "end_line": 9}, "L3–9"),
-    ({"v": 1, "kind": "line_range", "blob": SHA, "start_line": 12, "end_line": 12}, "L12"),
-    ({"v": 1, "kind": "media_time", "blob": SHA, "start_ms": 5000, "end_ms": 6000}, "00:00:05–00:00:06"),
-    ({"v": 2, "kind": "annotation", "blob": SHA}, "a place of kind annotation this Hub cannot show"),
-])
-def test_a_locator_reads_as_a_place_in_the_original(locator, text):
-    """#9 decision 10: evidence is shown as text, with the original to download beside it."""
-    assert review_admin.locator_text(locator) == text
+@pytest.mark.parametrize("vector", LOCATOR_TEXT, ids=[f"locator_text/{vector.name}" for vector in LOCATOR_TEXT])
+def test_a_locator_reads_as_a_place_in_the_original(vector):
+    """#9 decision 10: evidence is shown as text, with the original to download beside it. The contract's locator_text
+    vectors hold the words, which the Android and iPad apps check their own rule against (#64 decision 6)."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+    assert review_admin.locator_text(case["locator"]) == case["text"]
 
 
 @pytest.mark.parametrize(("method", "path"), [
