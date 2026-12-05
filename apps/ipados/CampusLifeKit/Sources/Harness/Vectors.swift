@@ -29,6 +29,49 @@ private struct TimeRuleVector: Decodable {
     let occurrences: [Occurrence]
 }
 
+private struct CurrentVector: Decodable {
+    let artifacts: [[String: JSONValue]]
+    let subjectRef: String
+    let artifactType: String
+    let expected: String?
+
+    enum CodingKeys: String, CodingKey {
+        case artifacts, expected
+        case subjectRef = "subject_ref"
+        case artifactType = "artifact_type"
+    }
+}
+
+private struct SegmentStartsVector: Decodable {
+    let timeline: Timeline
+    let segments: Int64
+    let expected: [Int64]?
+}
+
+private struct PositionVector: Decodable {
+    let timeline: Timeline
+    let monoNs: Int64
+    let expected: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case timeline, expected
+        case monoNs = "mono_ns"
+    }
+}
+
+private struct CaptureMsVector: Decodable {
+    let timeline: Timeline
+    let segments: Int64
+    let seq: Int64
+    let localMs: Int64
+    let expected: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case timeline, segments, seq, expected
+        case localMs = "local_ms"
+    }
+}
+
 /// One check per vector file; a check gives nil when the Swift function agrees with the vector.
 func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     var all: [() -> String?] = []
@@ -43,6 +86,19 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "time_rule/expand", TimeRuleVector.self) { vector in
         (try vector.rule.occurrences(), vector.occurrences)
+    }
+    all += checks(root, "current/pick", CurrentVector.self) { (vector) -> (actual: JSONValue?, expected: JSONValue?) in
+        let picked = currentArtifact(vector.artifacts, subjectRef: vector.subjectRef, artifactType: vector.artifactType)
+        return (picked?["id"], vector.expected.map(JSONValue.string))
+    }
+    all += checks(root, "timeline/segment_starts", SegmentStartsVector.self) { vector in
+        (vector.timeline.segmentStarts(segments: vector.segments), vector.expected)
+    }
+    all += checks(root, "timeline/position", PositionVector.self) { vector in
+        (vector.timeline.position(atMonoNs: vector.monoNs), vector.expected)
+    }
+    all += checks(root, "timeline/capture_ms", CaptureMsVector.self) { vector in
+        (vector.timeline.captureMs(segments: vector.segments, seq: vector.seq, localMs: vector.localMs), vector.expected)
     }
     return all
 }

@@ -54,14 +54,14 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 | Entity | 주요 필드 |
 |---|---|
-| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
+| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|lecture_note, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
 | Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
 | ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error (상세는 동기화하지 않고 `processing_summary`만 노출) |
 
-- Artifact의 provider·model·prompt_version은 모델을 쓴 job에만 있습니다(렌디션에는 없음). `processing_summary`의 모양은 #8이 정합니다(E20). 유효 `cloud_policy`는 저장하지 않고 호출 때 계산합니다(D8).
-- ContentBlock은 테이블이 아니라 extraction Artifact 본문의 block입니다(D26). `id = sha256(canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal]))`, block_type, text 또는 payload, refs(Locator)를 가집니다. 같은 Blob을 같은 추출기·버전·params로 읽으면 id가 같습니다.
-- 알려진 block_type은 `heading`(payload `{level}`), `paragraph`, `page`(PDF 쪽, 텍스트 층이 없으면 text 없음), `table`(문서 안 표, payload 없음), `table_row`(시트·CSV의 행, payload `{formulas?}`), `table_header`, `notes`(슬라이드 노트)(#6), `footnote`(각주·미주), `equation`(한컴 수식 스크립트)(#7), `code`(소스·구조화 텍스트·노트북 셀), `cue`(자막 큐), `archive_listing`(압축 파일 멤버 목록, payload `{executables?}`), `media_info`(컨테이너 정보, payload `{duration_ms?, tracks[]}`)(#13, D33)입니다. 각 블록의 text·ref·payload 규칙은 `packages/api-contracts/HARNESS.md`의 "Artifact 본문"에 있습니다. extraction warning은 `no_text_layer`, `limit_reached`, `replaced_characters`, `objects_skipped`, `syntax_error`, `outputs_skipped`, `member_unreadable`, `malformed_cues`입니다.
-- 본문이 있는 Artifact의 `content_blob`은 공통 envelope `artifact/body` `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고 type마다 스키마가 좁힙니다(`extraction`, `identify`). `rendition`은 본문이 없고 `content_blob`이 렌디션 PDF 자체입니다. 파이프라인은 렌디션을 Relation으로 잇지 않습니다(D26).
+- Artifact의 provider·model·prompt_version은 모델을 쓴 job에만 있습니다(렌디션에는 없음). `processing_summary`는 Hub가 피드의 Capture·Attachment·Item 행을 보낼 때마다 계산해 싣는 열린 객체이고 저장하지 않습니다(#8 결정 13): job이 하나 이상인 state별 개수와, blocked job을 outcome_code별로 센 `blocked_reasons`입니다. Attachment는 그 blob이 subject인 job, Capture는 자기와 Attachment들의 job, Item은 그 Item이 subject인 job을 셉니다. 유효 `cloud_policy`는 저장하지 않고 호출 때 계산합니다(D8).
+- ContentBlock은 테이블이 아니라 extraction Artifact 본문의 block입니다(D26). `id = sha256(canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal]))`, block_type, text 또는 payload, refs(Locator)를 가집니다. 같은 Blob을 같은 추출기·버전·params로 읽으면 id가 같습니다. transcript·lecture_note 본문의 block id는 `sha256(canonical_json([job_key, ordinal]))`이고, 계약은 본문 안에서 겹치지 않는지만 봅니다(#8).
+- 알려진 block_type은 `heading`(payload `{level}`), `paragraph`, `page`(PDF 쪽, 텍스트 층이 없으면 text 없음), `table`(문서 안 표, payload 없음), `table_row`(시트·CSV의 행, payload `{formulas?}`), `table_header`, `notes`(슬라이드 노트)(#6), `footnote`(각주·미주), `equation`(한컴 수식 스크립트)(#7), `code`(소스·구조화 텍스트·노트북 셀), `cue`(자막 큐), `archive_listing`(압축 파일 멤버 목록, payload `{executables?}`), `media_info`(컨테이너 정보, payload `{duration_ms?, tracks[]}`)(#13, D33), `question`(학생이 생각할 질문, text 필수, payload 없음), `quiz`(객관식, text 필수, payload `{choices[2+], answer, explanation?}`)(#8)입니다. 각 블록의 text·ref·payload 규칙은 `packages/api-contracts/HARNESS.md`의 "Artifact 본문"에 있습니다. extraction warning은 `no_text_layer`, `limit_reached`, `replaced_characters`, `objects_skipped`, `syntax_error`, `outputs_skipped`, `member_unreadable`, `malformed_cues`입니다.
+- 본문이 있는 Artifact의 `content_blob`은 공통 envelope `artifact/body` `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고 type마다 스키마가 좁힙니다(`extraction`, `identify`, `transcript`, `lecture_note`). `rendition`은 본문이 없고 `content_blob`이 렌디션 PDF 자체입니다. 파이프라인은 렌디션을 Relation으로 잇지 않습니다(D26).
 - `web_snapshot` Artifact는 Hub가 링크 Capture의 `url`을 가져온 결과입니다(#63). subject는 `capture:<id>`, `content_blob`은 받은 응답 본문 바이트 그대로(envelope 없음), `input_hashes`는 빈 배열, 가져온 시각은 `created_at`입니다. `fetched`에 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type을 둡니다. 200 응답만 저장하므로 상태 코드는 없고, 사용자가 준 URL은 Capture `url`에 그대로 남습니다.
 - Suggestion `proposed`의 모양은 action을 따릅니다. create_item은 Item create의 data, patch_item은 `{entity: item, id, set}`, add_relation은 Relation이며, Hub가 보내는 모양이라 안쪽도 열려 있습니다. 다만 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보냅니다). 모르는 action은 표시만 하고 수락할 수 없습니다.
 - `suggestion.accept`의 `edits`는 patch의 set처럼 키를 쓰고, 값은 그 키에 쓸 값입니다(#9 결정 3·4).
@@ -101,7 +101,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | assignment | course_id, due_text, submission, progress?, priority?, reminders[]? | MVP |
 | exam | course_id, scope_text, priority?, reminders[]? | MVP. 시작은 `starts_at`, 끝은 `ends_at` |
 | task | progress(inbox/planned/in_progress/blocked/completed/cancelled), priority?, reminders[]? | MVP |
-| note | forked_from_artifact? (`refs[]`는 #8이 추가, E20) | MVP |
+| note | forked_from_artifact?, refs[]?{key, locators[]} (본문의 `[^key]` 표식이 가리키는 근거, #8 결정 5) | MVP |
 | event | category?, place_text?, organization_id?, url?, reminders[]? | 시작은 `starts_at`, 끝은 `ends_at` |
 | announcement | category?, organization_id?, url?, reminders[]? | 본문은 `body`, 공지가 정한 기한은 `due_at` |
 | opportunity | category?, eligibility_text?, due_text?, documents_text?, organization_id?, url?, progress?, priority?, reminders[]? | 접수 시작 `starts_at`, 마감 `due_at`. `progress`는 사용자의 지원 진행 상태, `documents_text`는 제출 서류의 원문 |
@@ -155,7 +155,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | 전송 | 클라이언트 로컬 | pending, uploading, committed, retry_wait, needs_attention |
 | ProcessingJob.state | Hub | pending, running, retry_wait, succeeded, failed, blocked, cancelled |
 | ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input |
-| processing_summary | Hub (계산값) | job 집계 |
+| processing_summary | Hub (계산값) | state별 job 수, blocked_reasons{outcome_code: 수} |
 | Suggestion.state | 사용자가 결정, Hub가 기록 | open, accepted, dismissed, superseded |
 | progress(task·assignment·opportunity) | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |
 
@@ -192,7 +192,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 
 ## 8. AI 산출물과 사용자 편집 (D9)
 
-- Artifact는 생성 후 바뀌지 않습니다. 재실행은 새 Artifact를 만들고, Hub가 `current` 포인터를 옮깁니다.
+- Artifact는 생성 후 바뀌지 않습니다. 재실행은 새 Artifact를 만듭니다. current는 저장한 포인터가 아니라 규칙입니다: 같은 (subject_ref, artifact_type)의 Artifact 가운데 `(created_at, id)`가 가장 큰 것이고, 각 클라이언트가 이 규칙으로 고릅니다(#8 결정 4, 계약 `fixtures/current`). Hub는 #8 PR2부터 같은 규칙으로 고르고, 그 전의 `current_of`는 기록 순서(rowid)로 고릅니다.
 - 사용자가 AI 노트를 고치면 `note` Item으로 fork되고, 이후 편집은 Note의 Mutation입니다.
 - Artifact는 기록된 입력으로 재실행할 수 있지만 결과가 같다고 보장하지 않으므로 백업 대상입니다.
 

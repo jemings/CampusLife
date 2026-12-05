@@ -18,8 +18,12 @@ ENTITY = {
     },
 }
 DAY = {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "x-calendar-date": True}
-TASK = {"type": "object", "required": ["progress"], "properties": {"progress": {"enum": ["open", "done"]}, "note": {"type": "string"}}}
-EXAM = {"type": "object", "required": ["note"], "properties": {"note": {"type": "integer"}, "room": {"type": "string"}}}
+STEPS = {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}}}}
+TIMED_STEPS = {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "minutes": {"type": "integer"}}}}
+TASK = {"type": "object", "required": ["progress"],
+        "properties": {"progress": {"enum": ["open", "done"]}, "note": {"type": "string"}, "steps": STEPS}}
+EXAM = {"type": "object", "required": ["note"],
+        "properties": {"note": {"type": "integer"}, "room": {"type": "string"}, "steps": TIMED_STEPS}}
 PATCH = {
     "type": "object",
     "required": ["entity", "set"],
@@ -32,11 +36,21 @@ PATCH = {
         },
     },
     "x-set-targets": {
-        "thing": {"schema": "../t/thing.json", "fields": ["../t/task.json", "../t/exam.json"]},
+        "thing": {"schema": "../t/thing.json", "fields": ["../t/task.json", "../t/exam.json"], "closed_fields": "#/$defs/closed"},
         "other": {"schema": "../t/other.json"},
     },
     "x-set-owner": True,
     "x-set-type": True,
+    "$defs": {
+        "closed": {
+            "task": {"$ref": "../t/task.json", "properties": {"progress": True, "note": True,
+                     "steps": {"items": {"properties": {"name": True}, "additionalProperties": False}}},
+                     "additionalProperties": False},
+            "exam": {"$ref": "../t/exam.json", "properties": {"note": True, "room": True,
+                     "steps": {"items": {"properties": {"name": True, "minutes": True}, "additionalProperties": False}}},
+                     "additionalProperties": False},
+        },
+    },
 }
 SCHEMAS = {
     "t/thing": ENTITY, "common/day": DAY, "t/task": TASK, "t/exam": EXAM,
@@ -172,6 +186,30 @@ def test_fields_keys_are_checked_against_every_kind_that_defines_them(patch):
     assert patch({"fields.note": {"from": None, "to": True}}) == [set_type("/set/fields.note/to")]
     assert patch({"fields.progress": {"from": "open", "to": "later"}}) == [set_type("/set/fields.progress/to")]
     assert patch({"fields.colour": {"from": None, "to": "x"}}) == [set_type("/set/fields.colour")]
+
+
+def test_a_fields_to_fits_a_defining_kind_and_its_closed_view(patch):
+    assert patch({"fields.steps": {"from": None, "to": [{"name": "read"}]}}) == []
+    assert patch({"fields.steps": {"from": None, "to": [{"name": "read", "minutes": 5}]}}) == []
+    assert patch({"fields.steps": {"from": None, "to": [{"name": "read", "extra": 1}]}}) == [set_type("/set/fields.steps/to")]
+
+
+def test_a_fields_to_fits_one_kind_s_schema_and_the_same_kind_s_closed_view(patch):
+    """minutes "5" fits the task's open steps and the exam's closed view, but no one kind's both."""
+    assert patch({"fields.steps": {"from": None, "to": [{"name": "read", "minutes": "5"}]}}) == [
+        set_type("/set/fields.steps/to")
+    ]
+
+
+def test_a_fields_from_is_what_the_hub_sent_and_stays_open(patch):
+    assert patch({"fields.steps": {"from": [{"name": "read", "extra": 1}], "to": None}}) == []
+
+
+def test_a_target_without_closed_fields_judges_to_open(make_contract):
+    targets = {**PATCH["x-set-targets"], "thing": {key: value for key, value in PATCH["x-set-targets"]["thing"].items()
+                                                   if key != "closed_fields"}}
+    contract = make_contract({**SCHEMAS, "t/patch": {**PATCH, "x-set-targets": targets}})
+    assert contract.validate("t/patch", {"entity": "thing", "set": {"fields.steps": {"from": None, "to": [{"extra": 1}]}}}) == []
 
 
 def test_null_to_is_refused_for_a_field_every_defining_kind_requires(patch):

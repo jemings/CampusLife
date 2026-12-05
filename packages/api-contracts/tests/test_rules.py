@@ -657,3 +657,103 @@ UNTYPED = {
 )
 def test_block_rules_stay_silent_on_shapes_their_schema_lets_through(make_contract, body):
     assert make_contract({"t/x": UNTYPED}).validate("t/x", body) == []
+
+
+TRANSCRIBED = {
+    "type": "object",
+    "properties": {
+        "blob": HEX64,
+        "blocks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": HEX64, "refs": {"type": "array", "items": {"type": "object", "properties": {"start_ms": {"type": "integer", "minimum": 0}}}}},
+            },
+        },
+    },
+    "x-unique-block-id": True,
+    "x-block-anchor": True,
+}
+"""A body without an extractor (#8: transcript, lecture_note): its block ids are only unique, and an anchored one's refs
+name its blob."""
+
+
+def generated(*ids, blob=SOURCE):
+    return {"blob": blob, "blocks": [{"id": id_, "refs": [{"blob": SOURCE}]} for id_ in ids]}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (generated("ab" * 32, "cd" * 32, "ef" * 32), []),
+        (generated("ab" * 32, "cd" * 32, "ab" * 32), [RuleViolation("/blocks/2/id", Rule.UNIQUE_BLOCK_ID)]),
+        (generated("ab" * 32, "ab" * 32, "ab" * 32),
+         [RuleViolation("/blocks/1/id", Rule.UNIQUE_BLOCK_ID), RuleViolation("/blocks/2/id", Rule.UNIQUE_BLOCK_ID)]),
+        (generated("AB" * 32, "AB" * 32), [SchemaViolation("/blocks/0/id", "pattern"), SchemaViolation("/blocks/1/id", "pattern")]),
+        (generated("ab" * 32) | {"blocks": [{"id": "ab" * 32, "refs": []}, {"id": "ab" * 32, "refs": [{"blob": SOURCE, "start_ms": -1}]}]},
+         [SchemaViolation("/blocks/1/refs/0/start_ms", "minimum")]),
+    ],
+    ids=["distinct", "repeated", "thrice", "malformed-ids", "malformed-block"],
+)
+def test_unique_block_id_refuses_a_repeated_id(make_contract, body, expected):
+    assert make_contract({"t/x": TRANSCRIBED}).validate("t/x", body) == expected
+
+
+def test_unique_block_id_needs_no_blob(make_contract):
+    body = {"blocks": [{"id": "ab" * 32, "refs": []}, {"id": "ab" * 32, "refs": []}]}
+    assert make_contract({"t/x": TRANSCRIBED}).validate("t/x", body) == [RuleViolation("/blocks/1/id", Rule.UNIQUE_BLOCK_ID)]
+
+
+@pytest.mark.parametrize(
+    ("refs", "expected"),
+    [
+        ([{"blob": SOURCE, "start_ms": 0}], []),
+        ([{"blob": OTHER_BLOB, "start_ms": 0}], [RuleViolation("/blocks/0/refs/0/blob", Rule.BLOCK_ANCHOR)]),
+        ([{"capture": "16fd2706-8baf-433b-82eb-8c7fada847da", "start_ms": 0}], [RuleViolation("/blocks/0/refs/0/blob", Rule.BLOCK_ANCHOR)]),
+        ([{"blob": SOURCE, "capture": "16fd2706-8baf-433b-82eb-8c7fada847da"}], [RuleViolation("/blocks/0/refs/0/capture", Rule.BLOCK_ANCHOR)]),
+    ],
+    ids=["own-blob", "other-blob", "capture-only", "blob-and-capture"],
+)
+def test_block_anchor_ties_a_body_without_an_extractor_to_its_blob(make_contract, refs, expected):
+    body = {"blob": SOURCE, "blocks": [{"id": "ab" * 32, "refs": refs}]}
+    assert make_contract({"t/x": TRANSCRIBED}).validate("t/x", body) == expected
+
+
+def test_block_anchor_judges_an_extraction_whatever_its_extractor(make_contract):
+    body = extracted(block(0, {"blob": OTHER_BLOB}, id_="ab" * 32), extractor={"id": "text"})
+    anchored = {key: value for key, value in EXTRACTED.items() if key != "x-block-id"}
+    assert make_contract({"t/x": anchored}).validate("t/x", body) == [
+        RuleViolation("/blocks/0/refs/0/blob", Rule.BLOCK_ANCHOR)
+    ]
+
+
+QUIZ = {
+    "type": "object",
+    "properties": {
+        "choices": {"type": "array", "minItems": 2, "items": {"type": "string"}},
+        "answer": {"type": "integer", "minimum": 0},
+    },
+    "x-choice-index": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"choices": ["a", "b"], "answer": 0}, []),
+        ({"choices": ["a", "b", "c"], "answer": 2}, []),
+        ({"choices": ["a", "b"], "answer": 2}, [RuleViolation("/answer", Rule.CHOICE_INDEX)]),
+        ({"choices": ["a", "b"], "answer": 9}, [RuleViolation("/answer", Rule.CHOICE_INDEX)]),
+        ({"choices": ["a", "b"], "answer": -1}, [SchemaViolation("/answer", "minimum")]),
+        ({"choices": ["a"], "answer": 1}, [SchemaViolation("/choices", "minItems")]),
+        ({"choices": ["a", 2], "answer": 2}, [SchemaViolation("/choices/1", "type")]),
+        ({"choices": ["a", "b"], "answer": 1.5}, [SchemaViolation("/answer", "type")]),
+        ({"choices": ["a", "b"]}, []),
+        ({"answer": 4}, []),
+        ({"choices": "ab", "answer": 4}, [SchemaViolation("/choices", "type")]),
+    ],
+    ids=["first", "last", "one-past", "far-past", "negative", "too-few-choices", "malformed-choice", "fractional",
+         "no-answer", "no-choices", "choices-string"],
+)
+def test_choice_index_keeps_the_answer_among_the_choices(make_contract, payload, expected):
+    assert make_contract({"t/q": QUIZ}).validate("t/q", payload) == expected

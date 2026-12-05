@@ -2,9 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/item/fields/note.json",
   "title": "note fields",
-  "description": "A user note; the text is the Item's body. refs[] arrives with the Artifact body shape (#8). Open.",
+  "description": "A user note; the text is the Item's body. Open.",
   "type": "object",
   "properties": {
-    "forked_from_artifact": { "description": "id of the Artifact this note was forked from (D9).", "$ref": "../../common/uuid.json" }
+    "forked_from_artifact": { "description": "id of the Artifact this note was forked from (D9).", "$ref": "../../common/uuid.json" },
+    "refs": {
+      "description": "The evidence the body cites (#8 decision 5): the body marks a place with [^key], and the ref of that key holds its Locators. A client sends refs only to a Hub that takes them; that each key is one of the body's marks, and that no two refs share a key, the contract does not check. Replaced whole, as any array a patch sets (D18).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/ref" }
+    }
+  },
+  "$defs": {
+    "ref": {
+      "type": "object",
+      "required": ["key", "locators"],
+      "properties": {
+        "key": { "description": "The mark's name, as the body writes it between [^ and ]: no whitespace, ] or ^.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\s\\]^]*$" },
+        "locators": { "description": "Where the cited evidence is; at least one. Only known kinds of version 1: a client writes them (locator input view).", "type": "array", "minItems": 1, "items": { "$ref": "../../locator/locator.json#/$defs/input" } }
+      }
+    }
   }
 }

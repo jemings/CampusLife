@@ -1,0 +1,84 @@
+{
+  "hub_id": "c56a4180-65aa-42ec-a945-5fd21dec0538",
+  "epoch": "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70",
+  "next_since": 42,
+  "has_more": false,
+  "changes": [
+    {
+      "entity": "capture",
+      "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+      "rev": 40,
+      "deleted": false,
+      "data": {
+        "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+        "created_at": "2026-03-02T00:30:00.000Z",
+        "origin": {
+          "type": "record"
+        },
+        "device_id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+        "processing_summary": {
+          "running": 1,
+          "succeeded": 3,
+          "blocked": 2,
+          "blocked_reasons": {
+            "policy_blocked": 1,
+            "confirmation_required": 1
+          }
+        }
+      }
+    },
+    {
+      "entity": "attachment",
+      "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "rev": 41,
+      "deleted": false,
+      "data": {
+        "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "capture_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+        "blob_sha256": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+        "role": "audio_segment",
+        "seq": 0,
+        "declared_mime": "audio/mp4",
+        "detected_mime": "audio/mp4",
+        "cloud_policy": "cloud_allowed",
+        "processing_summary": {
+          "pending": 1,
+          "retry_wait": 1,
+          "failed": 1,
+          "cancelled": 1,
+          "blocked": 1,
+          "blocked_reasons": {
+            "needs_conversion": 1
+          }
+        }
+      }
+    },
+    {
+      "entity": "item",
+      "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "rev": 42,
+      "deleted": false,
+      "data": {
+        "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "kind": "lecture_session",
+        "schema_version": 1,
+        "title": "자료구조 4주차",
+        "fields": {
+          "course_id": "c56a4180-65aa-42ec-a945-5fd21dec0538",
+          "date": {
+            "date": "2026-03-23",
+            "tz": "Asia/Seoul"
+          }
+        },
+        "rev": 42,
+        "processing_summary": {
+          "succeeded": 1,
+          "blocked": 1,
+          "blocked_reasons": {
+            "budget_blocked": 1
+          }
+        }
+      }
+    }
+  ]
+}

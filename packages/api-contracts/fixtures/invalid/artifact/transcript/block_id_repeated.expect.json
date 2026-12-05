@@ -1,0 +1,6 @@
+[
+  {
+    "path": "/blocks/2/id",
+    "rule": "unique_block_id"
+  }
+]

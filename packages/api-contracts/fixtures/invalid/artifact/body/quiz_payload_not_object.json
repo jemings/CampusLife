@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "962d1780e880e1bf5494e1fac698e0eea3b9110cbccedcc0de18833f10179955",
+      "block_type": "quiz",
+      "text": "단일 연결 리스트에서 앞 노드를 알 때 삽입의 시간 복잡도는?",
+      "payload": [
+        "O(1)",
+        "O(n)"
+      ],
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 6200,
+          "end_ms": 14800
+        }
+      ]
+    }
+  ]
+}

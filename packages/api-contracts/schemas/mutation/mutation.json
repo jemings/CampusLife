@@ -129,7 +129,7 @@
       "term": { "$ref": "../item/fields/term.json", "properties": { "year": true, "semester": true, "starts_on": true, "ends_on": true }, "additionalProperties": false },
       "course": { "$ref": "../item/fields/course.json", "properties": { "term_id": true, "instructor": true, "room": true, "credits": true, "schedule_slots": true, "default_cloud_policy": true, "confirm_each_send": true }, "additionalProperties": false },
       "lecture_session": { "$ref": "../item/fields/lecture_session.json", "properties": { "course_id": true, "date": true }, "additionalProperties": false },
-      "note": { "$ref": "../item/fields/note.json", "properties": { "forked_from_artifact": true }, "additionalProperties": false },
+      "note": { "$ref": "../item/fields/note.json", "properties": { "forked_from_artifact": true, "refs": { "items": { "$ref": "#/$defs/closed_note_ref" } } }, "additionalProperties": false },
       "task": { "$ref": "../item/fields/task.json", "properties": { "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "assignment": { "$ref": "../item/fields/assignment.json", "properties": { "course_id": true, "due_text": true, "submission": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "exam": { "$ref": "../item/fields/exam.json", "properties": { "course_id": true, "scope_text": true, "priority": true, "reminders": true }, "additionalProperties": false },
@@ -137,6 +137,50 @@
       "announcement": { "$ref": "../item/fields/announcement.json", "properties": { "category": true, "organization_id": true, "url": true, "reminders": true }, "additionalProperties": false },
       "opportunity": { "$ref": "../item/fields/opportunity.json", "properties": { "category": true, "eligibility_text": true, "due_text": true, "organization_id": true, "url": true, "documents_text": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "organization": { "$ref": "../item/fields/organization.json", "properties": { "category": true, "url": true }, "additionalProperties": false }
+    },
+    "closed_note_ref": {
+      "description": "A Note's ref as a client sends it (#8 decision 5): key and locators only, each Locator closed (closed_locator).",
+      "properties": { "key": true, "locators": { "items": { "$ref": "#/$defs/closed_locator" } } },
+      "additionalProperties": false
+    },
+    "closed_locator": {
+      "description": "A Locator a client sends: the input view (known kinds, v 1) with each kind taking only the members it defines. An unknown kind is the input view's to refuse.",
+      "allOf": [
+        { "if": { "$ref": "#/$defs/locator_kind_is/pdf_page" }, "then": { "$ref": "#/$defs/closed_locators/pdf_page" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/slide" }, "then": { "$ref": "#/$defs/closed_locators/slide" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/doc_path" }, "then": { "$ref": "#/$defs/closed_locators/doc_path" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/sheet_range" }, "then": { "$ref": "#/$defs/closed_locators/sheet_range" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/media_time" }, "then": { "$ref": "#/$defs/closed_locators/media_time" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/image_region" }, "then": { "$ref": "#/$defs/closed_locators/image_region" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/web_snapshot" }, "then": { "$ref": "#/$defs/closed_locators/web_snapshot" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/line_range" }, "then": { "$ref": "#/$defs/closed_locators/line_range" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/archive_member" }, "then": { "$ref": "#/$defs/closed_locators/archive_member" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/document" }, "then": { "$ref": "#/$defs/closed_locators/document" } }
+      ]
+    },
+    "locator_kind_is": {
+      "pdf_page": { "properties": { "kind": { "const": "pdf_page" } }, "required": ["kind"] },
+      "slide": { "properties": { "kind": { "const": "slide" } }, "required": ["kind"] },
+      "doc_path": { "properties": { "kind": { "const": "doc_path" } }, "required": ["kind"] },
+      "sheet_range": { "properties": { "kind": { "const": "sheet_range" } }, "required": ["kind"] },
+      "media_time": { "properties": { "kind": { "const": "media_time" } }, "required": ["kind"] },
+      "image_region": { "properties": { "kind": { "const": "image_region" } }, "required": ["kind"] },
+      "web_snapshot": { "properties": { "kind": { "const": "web_snapshot" } }, "required": ["kind"] },
+      "line_range": { "properties": { "kind": { "const": "line_range" } }, "required": ["kind"] },
+      "archive_member": { "properties": { "kind": { "const": "archive_member" } }, "required": ["kind"] },
+      "document": { "properties": { "kind": { "const": "document" } }, "required": ["kind"] }
+    },
+    "closed_locators": {
+      "pdf_page": { "properties": { "v": true, "kind": true, "blob": true, "page": true, "box": true }, "additionalProperties": false },
+      "slide": { "properties": { "v": true, "kind": true, "blob": true, "slide": true, "shape": true }, "additionalProperties": false },
+      "doc_path": { "properties": { "v": true, "kind": true, "blob": true, "heading_path": true, "block_index": true }, "additionalProperties": false },
+      "sheet_range": { "properties": { "v": true, "kind": true, "blob": true, "sheet": true, "a1": true }, "additionalProperties": false },
+      "media_time": { "properties": { "v": true, "kind": true, "capture": true, "blob": true, "start_ms": true, "end_ms": true }, "additionalProperties": false },
+      "image_region": { "properties": { "v": true, "kind": true, "blob": true, "box": true }, "additionalProperties": false },
+      "web_snapshot": { "properties": { "v": true, "kind": true, "blob": true, "url": true, "anchor": true }, "additionalProperties": false },
+      "line_range": { "properties": { "v": true, "kind": true, "blob": true, "start_line": true, "end_line": true }, "additionalProperties": false },
+      "archive_member": { "properties": { "v": true, "kind": true, "blob": true, "member": true }, "additionalProperties": false },
+      "document": { "properties": { "v": true, "kind": true, "blob": true }, "additionalProperties": false }
     },
     "create_relation": {
       "type": "object",
@@ -209,7 +253,8 @@
             "../item/fields/term.json", "../item/fields/course.json", "../item/fields/lecture_session.json",
             "../item/fields/note.json", "../item/fields/task.json", "../item/fields/assignment.json", "../item/fields/exam.json",
             "../item/fields/event.json", "../item/fields/announcement.json", "../item/fields/opportunity.json", "../item/fields/organization.json"
-          ]
+          ],
+          "closed_fields": "#/$defs/closed_fields"
         },
         "attachment": { "schema": "../capture/attachment.json" },
         "relation": { "schema": "../relation/relation.json" },
@@ -309,7 +354,8 @@
             "../item/fields/term.json", "../item/fields/course.json", "../item/fields/lecture_session.json",
             "../item/fields/note.json", "../item/fields/task.json", "../item/fields/assignment.json", "../item/fields/exam.json",
             "../item/fields/event.json", "../item/fields/announcement.json", "../item/fields/opportunity.json", "../item/fields/organization.json"
-          ]
+          ],
+          "closed_fields": "#/$defs/closed_fields"
         },
         "attachment": { "schema": "../capture/attachment.json" },
         "relation": { "schema": "../relation/relation.json" },

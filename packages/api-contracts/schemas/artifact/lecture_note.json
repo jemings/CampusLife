@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/artifact/lecture_note.json",
+  "title": "Lecture note body",
+  "description": "The body of a lecture_note Artifact (#8 decisions 3, 7 and 15): the note one model call wrote of a lecture session from its inputs (transcripts, photos, documents), as blocks in reading order, such as heading, paragraph (a formula written in its text), question and quiz. The Artifact's subject_ref is item:<lecture_session>. Each ref is a Locator the Hub made from an input ContentBlock the model cited (D13); a place on a recording is a media_time anchored by its Capture when the recording has a timeline (fixtures/timeline), by its segment's blob otherwise. A block with no refs rests on no evidence, and a client shows it as unsupported. A block's id is the lowercase hex sha256 of canonical_json([job_key, ordinal]), job_key the Artifact's and ordinal the block's index in blocks; the contract checks only that no two blocks share one (rule unique_block_id), and the Hub's tests check the derivation. Open, as artifact/body.",
+  "$ref": "body.json",
+  "type": "object",
+  "properties": {
+    "warnings": { "description": "What the note left out; absent when there is nothing to say.", "type": "array", "items": { "$ref": "#/$defs/warning" } }
+  },
+  "$defs": {
+    "warning": {
+      "type": "object",
+      "required": ["code"],
+      "allOf": [
+        { "if": { "$ref": "#/$defs/code_is/inputs_excluded" }, "then": { "required": ["payload"], "properties": { "payload": { "$ref": "#/$defs/inputs_excluded_payload" } } } }
+      ],
+      "properties": {
+        "code": {
+          "description": "inputs_excluded: inputs the provider may not receive under their effective cloud_policy were left out of the note (#8 decision 7), payload inputs_excluded_payload. Known codes are the examples; a newer Hub may send others, which a client shows by name.",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$",
+          "examples": ["inputs_excluded"],
+          "x-open": true
+        },
+        "payload": { "description": "Detail whose shape the code names. Open: a client ignores members it does not know, and the payload of a code it does not know.", "type": "object" }
+      }
+    },
+    "code_is": {
+      "inputs_excluded": { "properties": { "code": { "const": "inputs_excluded" } }, "required": ["code"] }
+    },
+    "inputs_excluded_payload": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "count": { "description": "How many inputs were left out.", "$ref": "../common/int64.json", "minimum": 1 }
+      }
+    }
+  },
+  "x-unique-block-id": true
+}

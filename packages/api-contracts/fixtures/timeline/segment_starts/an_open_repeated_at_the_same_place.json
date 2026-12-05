@@ -1,0 +1,48 @@
+{
+  "timeline": {
+    "boot_id": "b-reopened-1",
+    "anchors": [
+      {
+        "wall_ms": 1772411400000,
+        "mono_ns": 1000000000000
+      }
+    ],
+    "events": [
+      {
+        "type": "start",
+        "mono_ns": 1000000000000,
+        "media_pos_ms": 0
+      },
+      {
+        "type": "segment_close",
+        "mono_ns": 1300000000000,
+        "media_pos_ms": 300000
+      },
+      {
+        "type": "segment_open",
+        "mono_ns": 1300000000000,
+        "media_pos_ms": 300000
+      },
+      {
+        "type": "segment_open",
+        "mono_ns": 1300010000000,
+        "media_pos_ms": 300000
+      },
+      {
+        "type": "stop",
+        "mono_ns": 1400010000000,
+        "media_pos_ms": 400000
+      },
+      {
+        "type": "segment_close",
+        "mono_ns": 1400010000000,
+        "media_pos_ms": 400000
+      }
+    ]
+  },
+  "segments": 2,
+  "expected": [
+    0,
+    300000
+  ]
+}
