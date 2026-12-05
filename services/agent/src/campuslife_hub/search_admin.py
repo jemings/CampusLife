@@ -15,13 +15,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Mapping
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from starlette.datastructures import QueryParams
 
 from . import store
 from .admin_page import page
@@ -50,14 +50,14 @@ class Unparsed(ValueError):
     """A filter parameter that is not what the form sends."""
 
 
-def _id(params: QueryParams, name: str) -> str | None:
+def _id(params: Mapping, name: str) -> str | None:
     value = params.get(name) or None
     if value is not None and not UUID.fullmatch(value):
         raise Unparsed(f"{name} is not an id")
     return value
 
 
-def _date(params: QueryParams, name: str) -> date | None:
+def _date(params: Mapping, name: str) -> date | None:
     value = params.get(name) or None
     try:
         return None if value is None else date.fromisoformat(value)
@@ -65,7 +65,8 @@ def _date(params: QueryParams, name: str) -> date | None:
         raise Unparsed(f"{name} is not a date as YYYY-MM-DD") from None
 
 
-def _filter(params: QueryParams) -> Filter:
+def parse_filter(params: Mapping) -> Filter:
+    """The filter a search or a question form sends; Unparsed for one it does not."""
     kind = params.get("kind") or None
     if kind is not None and not KIND.fullmatch(kind):
         raise Unparsed("kind is not a kind")
@@ -88,7 +89,7 @@ def _options(name: str, choices: list[tuple[str, str]], chosen: str | None) -> s
     return f'<label>{name.capitalize()} <select name="{name}"><option value="">any</option>{listed}</select></label>'
 
 
-def _choices(snap: Snapshot) -> dict[str, list[tuple[str, str]]]:
+def choices(snap: Snapshot) -> dict[str, list[tuple[str, str]]]:
     def items(kind: str) -> list[tuple[str, str]]:
         rows = snap.execute("SELECT id, json_extract(data, '$.title') FROM items WHERE json_extract(data, '$.kind') = ?"
                             " AND json_extract(data, '$.deleted_at') IS NULL ORDER BY 2, 1", (kind,))
@@ -98,14 +99,23 @@ def _choices(snap: Snapshot) -> dict[str, list[tuple[str, str]]]:
     return {"course": items("course"), "term": items("term"), "tag": tags, "kind": [(kind, kind) for kind in KINDS]}
 
 
-def _form(params: QueryParams, choices: dict[str, list[tuple[str, str]]]) -> str:
+FILTERS = ("course", "term", "tag", "kind", "from", "to")
+"""The names the filter fields send."""
+
+
+def filter_fields(params: Mapping, choices: dict[str, list[tuple[str, str]]]) -> str:
+    """The filter fields of a search or a question form, holding what params chose. Escaped."""
     filters = " ".join(_options(name, listed, params.get(name)) for name, listed in choices.items())
     dates = " ".join(
         f'<label>{label} <input type="date" name="{name}" value="{escape(params.get(name) or "")}"></label>' for name, label in (("from", "From"), ("to", "To"))
     )
+    return f"{filters} {dates}"
+
+
+def _form(params: Mapping, choices: dict[str, list[tuple[str, str]]]) -> str:
     return (
         f'<form method="get" action="/search"><p><input type="search" name="q" value="{escape(params.get("q") or "")}" autofocus> '
-        f"<button>Search</button></p><p>{filters} {dates}</p></form>"
+        f"<button>Search</button></p><p>{filter_fields(params, choices)}</p></form>"
         "<p><small>Words are found anywhere in a Korean word, and as whole words in English. Dates are Asia/Seoul: an "
         "Item's start, due date or lecture date, a file's time of taking.</small></p>"
     )
@@ -115,7 +125,8 @@ def _written(pieces: tuple[Piece, ...]) -> str:
     return "".join(f"<mark>{escape(piece.text)}</mark>" if piece.marked else escape(piece.text) for piece in pieces)
 
 
-def _files_of(snap: Snapshot, sha256: str) -> str:
+def files_of(snap: Snapshot, sha256: str) -> str:
+    """The files and pages that hold the Blob, linked. Escaped."""
     attachments = [json.loads(data) for (data,) in snap.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY id", (sha256,))]
     links = [
         f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or sha256[:12])}</a>'
@@ -140,7 +151,7 @@ def _holder(snap: Snapshot, hit: Hit) -> str:
         name = (attachment or {}).get("original_filename") or identifier
         return f'<a href="/attachments/{escape(identifier)}/original">{escape(name)}</a>'
     places = "; ".join(escape(locator_text(locator)) for locator in hit.refs or [])
-    return _files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
+    return files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
 
 
 def _results(found: Page, holders: list[str], snippets: list[str]) -> str:
@@ -162,9 +173,9 @@ def _snippets(found: Page, query: Query) -> list[str]:
 async def search_page(request: Request) -> Response:
     core = _admin(request).core
     params = request.query_params
-    form = _form(params, await core.db.read(_choices))
+    form = _form(params, await core.db.read(choices))
     try:
-        query = Query.parse(params.get("q") or "", filter=_filter(params), limit=RESULTS)
+        query = Query.parse(params.get("q") or "", filter=parse_filter(params), limit=RESULTS)
     except (Unparsed, QueryTooLong) as error:
         return page("Search", f'{form}<p class="warning">{escape(str(error))}</p>', status=400)
     if query.plan is None:
