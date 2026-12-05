@@ -630,7 +630,17 @@ async def test_stopping_names_the_threads_a_handler_left_blocking(tmp_path, capl
         released.set()
 
 
+async def calls_back_to(count):
+    """Wait until the calls counted are count again. Not on a thread: the loop's executor would count that thread."""
+    for _ in range(1000):
+        if host._DaemonThreads.unfinished_calls() == count:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{host._DaemonThreads.unfinished_calls()} calls are counted, not {count}")
+
+
 async def test_stopping_does_not_count_a_thread_that_returned_and_is_still_ending(tmp_path, caplog):
+    before = host._DaemonThreads.unfinished_calls()
     started, released = threading.Event(), threading.Event()
     result_given, may_end, add_callback = threading.Event(), threading.Event(), threading.Event()
 
@@ -660,6 +670,8 @@ async def test_stopping_does_not_count_a_thread_that_returned_and_is_still_endin
     finally:
         released.set()
         may_end.set()
+        # The handler's thread ends on its own once released; one still ending would be counted by the next test (#142).
+        await calls_back_to(before)
 
 
 def test_a_raising_call_is_not_counted_afterwards():
