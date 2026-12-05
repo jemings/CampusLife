@@ -4,6 +4,10 @@ import kotlin.reflect.KClass
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -36,15 +40,11 @@ sealed interface Locator {
     @Serializable
     data class SheetRange(val v: Long, override val blob: String, val sheet: String? = null, val a1: String) : Locator
 
-    /** A span of a Capture's recording (capture) or of the Blob's own timeline (blob); exactly one of the two. */
-    @Serializable
-    data class MediaTime(
-        val v: Long,
-        val capture: String? = null,
-        override val blob: String? = null,
-        @SerialName("start_ms") val startMs: Long,
-        @SerialName("end_ms") val endMs: Long,
-    ) : Locator
+    /** A span, or with startMs = endMs an instant, of the timeline its anchor names (D15, D33). */
+    @Serializable(with = MediaTimeSerializer::class)
+    data class MediaTime(val v: Long, val anchor: MediaAnchor, val startMs: Long, val endMs: Long) : Locator {
+        override val blob: String? get() = (anchor as? MediaAnchor.Blob)?.sha256
+    }
 
     @Serializable
     data class ImageRegion(val v: Long, override val blob: String, val box: JsonArray) : Locator
@@ -81,6 +81,45 @@ sealed interface Locator {
             val kind = (json["kind"] as? JsonPrimitive)?.contentOrNull ?: error("a Locator without a kind")
             return knownKinds.firstOrNull { it.kind == kind }?.decode(json) ?: Unknown(kind, json)
         }
+    }
+}
+
+/** The timeline a media_time is on: a Capture's recording (capture) or a Blob's own timeline (blob). */
+sealed interface MediaAnchor {
+    data class Capture(val id: String) : MediaAnchor
+
+    data class Blob(val sha256: String) : MediaAnchor
+}
+
+/** A media_time as the Hub writes it: capture and blob are two members, of which exactly one is there. */
+@Serializable
+private class MediaTimeMembers(
+    val v: Long,
+    val capture: String? = null,
+    val blob: String? = null,
+    @SerialName("start_ms") val startMs: Long,
+    @SerialName("end_ms") val endMs: Long,
+)
+
+internal object MediaTimeSerializer : KSerializer<Locator.MediaTime> {
+    override val descriptor: SerialDescriptor = MediaTimeMembers.serializer().descriptor
+
+    override fun serialize(encoder: Encoder, value: Locator.MediaTime) {
+        val members = when (val anchor = value.anchor) {
+            is MediaAnchor.Capture -> MediaTimeMembers(value.v, capture = anchor.id, startMs = value.startMs, endMs = value.endMs)
+            is MediaAnchor.Blob -> MediaTimeMembers(value.v, blob = anchor.sha256, startMs = value.startMs, endMs = value.endMs)
+        }
+        encoder.encodeSerializableValue(MediaTimeMembers.serializer(), members)
+    }
+
+    override fun deserialize(decoder: Decoder): Locator.MediaTime {
+        val members = decoder.decodeSerializableValue(MediaTimeMembers.serializer())
+        val anchor = when {
+            members.capture != null && members.blob == null -> MediaAnchor.Capture(members.capture)
+            members.blob != null && members.capture == null -> MediaAnchor.Blob(members.blob)
+            else -> throw SerializationException("a media_time has exactly one of capture and blob")
+        }
+        return Locator.MediaTime(members.v, anchor, members.startMs, members.endMs)
     }
 }
 
