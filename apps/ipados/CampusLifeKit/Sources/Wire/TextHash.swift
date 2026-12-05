@@ -47,19 +47,16 @@ public struct SHA256: Sendable {
     private var state: [UInt32] = [
         0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
     ]
+    /// The bytes after the last whole 64-byte block, fewer than 64.
     private var pending: [UInt8] = []
     private var length: UInt64 = 0
 
     public init() {}
 
     public mutating func update(_ bytes: some Sequence<UInt8>) {
-        for byte in bytes {
-            pending.append(byte)
-            length &+= 1
-            if pending.count == 64 {
-                compress(pending[...])
-                pending.removeAll(keepingCapacity: true)
-            }
+        let absorbed: Void? = bytes.withContiguousStorageIfAvailable { absorb($0) }
+        if absorbed == nil {
+            Array(bytes).withUnsafeBufferPointer { absorb($0) }
         }
     }
 
@@ -75,8 +72,10 @@ public struct SHA256: Sendable {
         for shift in stride(from: 56, through: 0, by: -8) {
             tail.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
         }
-        for block in stride(from: 0, to: tail.count, by: 64) {
-            copy.compress(tail[block..<(block + 64)])
+        tail.withUnsafeBufferPointer { blocks in
+            for block in stride(from: 0, to: blocks.count, by: 64) {
+                copy.compress(blocks.baseAddress! + block)
+            }
         }
         return copy.state.flatMap { word in [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: word >> UInt32($0)) } }
     }
@@ -86,44 +85,68 @@ public struct SHA256: Sendable {
         finalize().map { zeroPadded(Int($0), radix: 16, width: 2) }.joined()
     }
 
-    private mutating func compress(_ block: ArraySlice<UInt8>) {
-        let start = block.startIndex
-        var schedule = [UInt32](repeating: 0, count: 64)
-        for index in 0..<16 {
-            var word: UInt32 = 0
-            for offset in 0..<4 {
-                word = (word << 8) | UInt32(block[start + index * 4 + offset])
+    private mutating func absorb(_ input: UnsafeBufferPointer<UInt8>) {
+        guard let base = input.baseAddress else { return }
+        length &+= UInt64(input.count)
+        var at = 0
+        if !pending.isEmpty {
+            at = min(64 - pending.count, input.count)
+            pending.append(contentsOf: input[0..<at])
+            guard pending.count == 64 else { return }
+            let block = pending
+            block.withUnsafeBufferPointer { compress($0.baseAddress!) }
+            pending.removeAll(keepingCapacity: true)
+        }
+        while input.count - at >= 64 {
+            compress(base + at)
+            at += 64
+        }
+        pending.append(contentsOf: input[at...])
+    }
+
+    /// One 64-byte block at block.
+    private mutating func compress(_ block: UnsafePointer<UInt8>) {
+        withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 64) { schedule in
+            for index in 0..<16 {
+                let at = index * 4
+                schedule[index] = UInt32(block[at]) << 24 | UInt32(block[at + 1]) << 16 | UInt32(block[at + 2]) << 8
+                    | UInt32(block[at + 3])
             }
-            schedule[index] = word
-        }
-        for index in 16..<64 {
-            let early = schedule[index - 15]
-            let late = schedule[index - 2]
-            let sigma0 = rotatedRight(early, by: 7) ^ rotatedRight(early, by: 18) ^ (early >> 3)
-            let sigma1 = rotatedRight(late, by: 17) ^ rotatedRight(late, by: 19) ^ (late >> 10)
-            schedule[index] = schedule[index - 16] &+ sigma0 &+ schedule[index - 7] &+ sigma1
-        }
-        var a = state[0], b = state[1], c = state[2], d = state[3]
-        var e = state[4], f = state[5], g = state[6], h = state[7]
-        for index in 0..<64 {
-            let sum1 = rotatedRight(e, by: 6) ^ rotatedRight(e, by: 11) ^ rotatedRight(e, by: 25)
-            let choice = (e & f) ^ (~e & g)
-            let first = h &+ sum1 &+ choice &+ roundConstants[index] &+ schedule[index]
-            let sum0 = rotatedRight(a, by: 2) ^ rotatedRight(a, by: 13) ^ rotatedRight(a, by: 22)
-            let majority = (a & b) ^ (a & c) ^ (b & c)
-            let second = sum0 &+ majority
-            h = g
-            g = f
-            f = e
-            e = d &+ first
-            d = c
-            c = b
-            b = a
-            a = first &+ second
-        }
-        let rounds = [a, b, c, d, e, f, g, h]
-        for index in 0..<8 {
-            state[index] = state[index] &+ rounds[index]
+            for index in 16..<64 {
+                let early = schedule[index - 15]
+                let late = schedule[index - 2]
+                let sigma0 = rotatedRight(early, by: 7) ^ rotatedRight(early, by: 18) ^ (early >> 3)
+                let sigma1 = rotatedRight(late, by: 17) ^ rotatedRight(late, by: 19) ^ (late >> 10)
+                schedule[index] = schedule[index - 16] &+ sigma0 &+ schedule[index - 7] &+ sigma1
+            }
+            var a = state[0], b = state[1], c = state[2], d = state[3]
+            var e = state[4], f = state[5], g = state[6], h = state[7]
+            roundConstants.withUnsafeBufferPointer { constants in
+                for index in 0..<64 {
+                    let sum1 = rotatedRight(e, by: 6) ^ rotatedRight(e, by: 11) ^ rotatedRight(e, by: 25)
+                    let choice = (e & f) ^ (~e & g)
+                    let first = h &+ sum1 &+ choice &+ constants[index] &+ schedule[index]
+                    let sum0 = rotatedRight(a, by: 2) ^ rotatedRight(a, by: 13) ^ rotatedRight(a, by: 22)
+                    let majority = (a & b) ^ (a & c) ^ (b & c)
+                    let second = sum0 &+ majority
+                    h = g
+                    g = f
+                    f = e
+                    e = d &+ first
+                    d = c
+                    c = b
+                    b = a
+                    a = first &+ second
+                }
+            }
+            state[0] = state[0] &+ a
+            state[1] = state[1] &+ b
+            state[2] = state[2] &+ c
+            state[3] = state[3] &+ d
+            state[4] = state[4] &+ e
+            state[5] = state[5] &+ f
+            state[6] = state[6] &+ g
+            state[7] = state[7] &+ h
         }
     }
 }
