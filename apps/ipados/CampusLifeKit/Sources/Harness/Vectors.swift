@@ -72,6 +72,36 @@ private struct CaptureMsVector: Decodable {
     }
 }
 
+private struct LocatorTextVector: Decodable {
+    let locator: [String: JSONValue]
+    let text: String
+}
+
+private struct InboxVector: Decodable {
+    let rows: [CachedEntity]
+    let suggestions: [String]
+    let captures: [String]
+}
+
+/// The words of the Hub's review page, which the locator_text vectors hold (#64 decision 6).
+let hubWords = LocatorWords(
+    page: { "p.\($0)" },
+    partOfPage: ", part of the page",
+    slide: { "slide \($0)" },
+    shape: { ", shape \($0)" },
+    paragraph: { "¶\($0)" },
+    line: { "L\($0)" },
+    lines: { "L\($0)–\($1)" },
+    partOfImage: "part of the image",
+    wholeFile: "the whole file",
+    unknownKind: { "a place of kind \($0) this Hub cannot show" }
+)
+
+private func identifier(_ row: [String: JSONValue]) -> String? {
+    if case .string(let id)? = row["id"] { return id }
+    return nil
+}
+
 /// One check per vector file; a check gives nil when the Swift function agrees with the vector.
 func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     var all: [() -> String?] = []
@@ -99,6 +129,15 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "timeline/capture_ms", CaptureMsVector.self) { vector in
         (vector.timeline.captureMs(segments: vector.segments, seq: vector.seq, localMs: vector.localMs), vector.expected)
+    }
+    all += checks(root, "locator_text", LocatorTextVector.self) { vector in
+        (try Locator.read(vector.locator).text(hubWords), vector.text)
+    }
+    all += checks(root, "inbox", InboxVector.self) { (vector) -> (actual: [[String?]], expected: [[String?]]) in
+        let inbox = try Inbox(rows: vector.rows)
+        let actual = [inbox.suggestions.map(identifier), inbox.captures.map { Optional($0.id) }]
+        let expected = [vector.suggestions.map { Optional($0) }, vector.captures.map { Optional($0) }]
+        return (actual, expected)
     }
     return all
 }
