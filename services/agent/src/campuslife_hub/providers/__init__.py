@@ -1,8 +1,11 @@
 """AI providers (D8, #8 decisions 8 and 16): what a call asks for, and what a provider answers.
 
 A provider is reached only through gateway.ProviderGateway, which alone imports an adapter. The adapters live beside it
-(openai); the tests send to a fake one. Each payload bounds, in the units a price is set in, what its call may use,
-so the gateway can price a call before it is made.
+(openai); the tests send to a fake one. Each payload estimates, in the units a price is set in, what its call uses,
+so the gateway can price a call before it is made. The estimate is not a bound the provider keeps to, and a reply's
+usage may come in other units: an image's tokens are input_tokens where the estimate counts images, and a
+transcription may report tokens where it counts audio_seconds. Real calls are to settle the units and prices (#138);
+until then a job whose usage passed its estimate asks to be approved again for the larger total.
 """
 
 from __future__ import annotations
