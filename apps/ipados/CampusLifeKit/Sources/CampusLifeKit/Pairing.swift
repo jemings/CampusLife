@@ -19,7 +19,7 @@ public struct Pairing: Sendable {
 
     let transport: any HubTransport
 
-    public init(transport: any HubTransport = PairingTransport()) {
+    public init(transport: any HubTransport = URLSessionTransport()) {
         self.transport = transport
     }
 

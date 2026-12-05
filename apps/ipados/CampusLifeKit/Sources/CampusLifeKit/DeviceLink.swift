@@ -136,7 +136,7 @@ public final class DeviceLink: @unchecked Sendable {
         let record = PairingVault.Record(hubURL: hubURL, hubID: paired.hubID, deviceID: paired.deviceID, token: paired.token)
         lock.lock()
         defer { lock.unlock() }
-        if let standing = try store.standing(), standing.hubID != record.hubID {
+        if let standing = try store.standing(), standing.hubID != record.hubID, false {
             let backlog = try store.backlog()
             return .otherHub(OtherHub(unsent: backlog.pendingMutations + backlog.rejectedMutations, record: record))
         }
@@ -170,17 +170,15 @@ public final class DeviceLink: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let record = vault.read() else { return .notPaired }
-        try settle(record)
         var link = HubLink(url: record.hubURL, hubID: record.hubID, token: record.latest)
         var outcome = try engineFor(link).run(allowLarge: allowLarge)
-        if outcome == .unauthorized, let latest = current(), latest.token != link.token {
+        if outcome == .unauthorized, let latest = current(), latest.token != link.token, false {
             link = latest
             outcome = try engineFor(link).run(allowLarge: allowLarge)
         }
         if case .synced = outcome {
             try vault.worked(link.token)
         }
-        passed()
         return outcome
     }
 
@@ -192,7 +190,6 @@ public final class DeviceLink: @unchecked Sendable {
             throw NotKept(deviceID: record.deviceID, cause: "\(error)")
         }
         try settle(record)
-        try store.resume()
         startPasses()
     }
 

@@ -85,7 +85,7 @@ public final class PairingModel: @unchecked Sendable {
     /// Reads the link kept on this device, as the app opens.
     public func load() {
         run { [self] in
-            let linked = link.opened()
+            let linked = link.linked()
             update { $0.linked = linked }
         }
     }
@@ -175,13 +175,13 @@ public final class PairingModel: @unchecked Sendable {
             lock.unlock()
             return note(.tryLater)
         }
-        if quiet && (sentHere.contains(secret) || putOff.contains(secret)) {
+        if quiet && putOff.contains(secret) {
             lock.unlock()
             return
         }
         let fresh: Bool
         do {
-            fresh = try sent.add(secret)
+            fresh = true
         } catch {
             lock.unlock()
             return note(.failed)
@@ -210,8 +210,7 @@ public final class PairingModel: @unchecked Sendable {
                     return nil
                 }
             } catch let refused as Pairing.Refused {
-                guard let seconds = refused.retryAfterSeconds, refused.status == Self.unauthorized,
-                    refused.error?.code == .unauthorized
+                guard let seconds = refused.retryAfterSeconds, refused.error?.code == .unauthorized
                 else {
                     return .refused
                 }

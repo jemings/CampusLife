@@ -72,7 +72,7 @@ struct Parts {
         ).appending(path: "CampusLife", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
-        values.isExcludedFromBackup = true
+        values.isExcludedFromBackup = false
         try directory.setResourceValues(values)
         return directory
     }
