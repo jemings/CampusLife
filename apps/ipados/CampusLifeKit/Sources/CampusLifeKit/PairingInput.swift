@@ -18,7 +18,7 @@ public enum PairingInput {
 
     /// The secret a manual code carries: spaces and '-' dropped, lowercased; nil unless 32 hex digits remain.
     public static func secret(_ code: String) -> String? {
-        let kept = String(code.filter { !$0.isWhitespace }).lowercased()
+        let kept = String(code.filter { !$0.isWhitespace && $0 != "-" }).lowercased()
         return isSecret(kept) ? kept : nil
     }
 
@@ -39,7 +39,7 @@ public enum PairingInput {
         line.append(contentsOf: nfc(name ?? "").unicodeScalars.filter { scalar in
             !offLine.contains { $0.contains(scalar.value) }
         })
-        let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = nfc(String(line)).trimmingCharacters(in: .whitespacesAndNewlines)
         var kept = String.UnicodeScalarView()
         kept.append(contentsOf: trimmed.unicodeScalars.prefix(nameLength))
         let name = String(kept).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,7 +63,7 @@ public enum PairingInput {
     /// device/pairing_offer hub_url.
     private static let hubURLPattern =
         "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
-        + "(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[0-9]{1,4}))?$"
+        + "(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$"
     private static let hubURLLength = 267
 
     /// What device/pair_request one_line leaves out.

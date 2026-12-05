@@ -80,6 +80,9 @@ public final class PairingVault: @unchecked Sendable {
         let data = try Self.encoded(record)
         do {
             try store.write(data)
+        } catch is SecretStoreFailure {
+            try store.remove()
+            try store.write(data)
         }
     }
 
@@ -89,8 +92,8 @@ public final class PairingVault: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard var record = read(), used == record.token || used == record.pendingToken else { return }
-        record.token = token
-        record.pendingToken = nil
+        record.token = used
+        record.pendingToken = token
         try write(record)
     }
 
