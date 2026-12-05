@@ -10,9 +10,11 @@ answer appends provider_result with what was used and what it cost. Judging, in 
    provider inside the Hub takes local_only; an external one takes only cloud_allowed and only when allowed.
 3. Something to send to: a route, an adapter and, for an external provider, a key (not_set_up otherwise).
 4. Asking first: an external send asks when confirm_each_send is set for the Hub or for a course an input is about,
-   or when a price it needs is unknown (the closed side), until the user approves the job's sends up to an estimate.
+   or when a price it needs is unknown (the closed side), until the user approves the job's sends up to an amount.
 5. The budget: a send that costs anything and would pass the monthly budget (an unset one is 0) or the cap of its job
    is budget_blocked until the user approves the job past it.
+An approval covers what the job's sends cost in all, so the amount to approve for a call is Estimate.approve_usd, what
+the job spent so far and this send, not the send alone: after a send that failed, approving the send alone asks again.
 Spending is read from the audit log: a send's cost is its result's, else its estimate, since a send whose result is
 missing may have been billed. There is no ledger of answers (decision 12): a Hub that stops between an answer and the
 record of what it made calls once more, and the audit log shows both calls.
@@ -87,6 +89,12 @@ class Estimate:
     monthly_budget_usd: Decimal | None
     job_cap_usd: Decimal | None
 
+    @property
+    def approve_usd(self) -> Decimal | None:
+        """What approving this call approves: the job's sends so far and this one, as an approval covers the job's
+        sends in all. None: its price is unknown, approved as unknown."""
+        return None if self.cost_usd is None else self.job_spent_usd + self.cost_usd
+
     def to_json(self) -> dict:
         return {
             "capability": self.capability.value,
@@ -103,6 +111,7 @@ class Estimate:
             "month_spent_usd": _usd(self.month_spent_usd),
             "monthly_budget_usd": _usd(self.monthly_budget_usd),
             "job_cap_usd": _usd(self.job_cap_usd),
+            "approve_usd": _usd(self.approve_usd),
         }
 
 
@@ -266,7 +275,7 @@ class ProviderGateway:
             return Denied(DenyReason.POLICY_BLOCKED, estimate, f"{route.provider} is not on the provider allow-list")
         if not local and not has_key:
             return Denied(DenyReason.NOT_SET_UP, estimate, f"no key is stored for {route.provider}")
-        job_total = None if cost is None else job_spent + cost
+        job_total = estimate.approve_usd
         confirmed = False
         if not local and (cost is None or settings.confirm_each_send or any(course["fields"].get("confirm_each_send") is True for course in policy.courses_of(tx, inputs))):
             approved = approval(tx, job_key, ApprovalKind.CONFIRMATION)

@@ -1,8 +1,9 @@
 """What the user approved before a send (#8 decision 9): Hub-local rows in provider_approvals, never synced.
 
 An approval is for one job_key, or for a request outside the job runner under a key of its own (#11's questions), and
-covers that key's sends while what they cost in all stays within the estimate approved. A NULL estimate approves sends
-the Hub cannot price, and only those; an amount covers priced sends up to it, and never an unknown cost.
+covers that key's sends while what they cost in all stays within the estimate approved: a denial's
+Estimate.approve_usd, the key's sends so far and the one denied. A NULL estimate approves sends the Hub cannot price,
+and only those; an amount covers priced sends up to it, and never an unknown cost.
 """
 
 from __future__ import annotations
