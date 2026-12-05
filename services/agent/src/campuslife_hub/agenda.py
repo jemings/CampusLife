@@ -3,7 +3,8 @@
 An Item's date columns and its kind decide each entry's role (ROLES); a course's schedule_slots are local_time_rules,
 expanded with the contract's reference expansion only around the range asked for. Every entry falls on local dates in
 DISPLAY_ZONE (D11): an instant on the day it is there, so 15:00:00.000Z is the next day, and a local_date on its own
-date whatever its zone. `days_of` places an Item's own dates the same way for the search dates filter (#11).
+date whatever its zone. A time that ends at 00:00 there after it starts ends on the day before. `days_of` places an Item's own dates the same way for the search dates filter (#11).
+`reminders` finds the reminder instants of a range; they are not entries, as a reminder is not a date of its Item (D19).
 """
 
 from __future__ import annotations
@@ -11,12 +12,12 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 
 from campuslife_contracts import expand_time_rule
 
-from .clock import display_day
+from .clock import DISPLAY_ZONE, display_day
 from .db import Snapshot
 
 
@@ -67,6 +68,16 @@ def _day(moment: Moment) -> date | None:
     return moment if isinstance(moment, date) else display_day(moment)
 
 
+def _last_day(start: Moment, end: Moment) -> date | None:
+    """The day end falls on, or the day before when it is a time after start at 00:00 in DISPLAY_ZONE (orchestrator
+    decision 2026-12-05)."""
+    last = _day(end)
+    if last is None or isinstance(end, date) or isinstance(start, date) or end <= start:
+        return last
+    wall = datetime.strptime(end, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC).astimezone(DISPLAY_ZONE)
+    return last - timedelta(days=1) if wall.time() == time() else last
+
+
 @dataclass(frozen=True)
 class Entry:
     """One date of an Item on the agenda."""
@@ -84,7 +95,7 @@ class Entry:
         first = _day(self.start)
         if first is None:
             return None
-        last = _day(self.end) if self.end is not None else first
+        last = _last_day(self.start, self.end) if self.end is not None else first
         return DateRange(first, last if last is not None else date.max)
 
 
@@ -159,3 +170,17 @@ def entries(snap: Snapshot, window: DateRange) -> list[Entry]:
         candidates = [*_own(item), *(_classes(item, window) if item["kind"] == "course" else ())]
         found.extend(entry for entry in candidates if (days := entry.days) is not None and window.meets(days))
     return sorted(found, key=_order)
+
+
+def reminders(snap: Snapshot, window: DateRange) -> list[tuple[str, dict]]:
+    """Each reminder instant of an Item out of the trash, of any kind, that falls on a day of window in DISPLAY_ZONE, with
+    its Item, in time order."""
+    found = []
+    query = "SELECT data FROM items WHERE json_extract(data, '$.deleted_at') IS NULL AND json_extract(data, '$.fields.reminders') IS NOT NULL"
+    for (data,) in snap.execute(query):
+        item = json.loads(data)
+        for moment in item["fields"]["reminders"]:
+            day = display_day(moment) if isinstance(moment, str) else None
+            if day is not None and window.holds(day):
+                found.append((moment, item))
+    return sorted(found, key=lambda found: (found[0], found[1]["id"]))

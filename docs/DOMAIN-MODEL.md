@@ -169,7 +169,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 | `local_date` (+ IANA tz) | 종일 일정, 날짜 마감 |
 | `local_time_rule` (`HH:MM` + IANA tz + 요일·기간) | course 시간표(`schedule_slots`) 반복. 표시할 때 전개 |
 
-- 사용자 표시 시간대는 기본 Asia/Seoul이며 설정할 수 있습니다.
+- 사용자 표시 시간대는 Asia/Seoul 하나이고 설정은 없습니다(Hub의 `clock.DISPLAY_ZONE`, D28). instant는 그 시간대의 날짜에 놓이므로 `15:00:00.000Z`는 다음 날이고, local_date는 tz와 상관없이 그 날짜에 놓입니다(D35).
 - 마감 원문 표현은 `fields.due_text`에 보존합니다.
 - wire의 모든 문자열은 NFC여야 합니다. 아니면 Hub가 `rejected{not_canonical}`로 거부하고 조용히 고치지 않습니다. 원문 보존은 파일명만 합니다(`original_filename_raw`, U2).
 - `instant`는 `YYYY-MM-DDTHH:MM:SS.sssZ`(밀리초 3자리), `local_date`는 `{date, tz}`, `local_time_rule`은 `{weekdays(ISO, 월=1), start, end, tz, from_date, until_date}`입니다(E13).

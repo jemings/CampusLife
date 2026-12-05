@@ -324,6 +324,16 @@ async def test_an_event_is_found_on_every_day_from_its_start_to_its_end(db, devi
     assert await found(db, index, "축제기간", filter=Filter(dates=DateRange(None, date(2026, 5, 19)))) == []
 
 
+async def test_an_event_ending_at_00_00_in_seoul_is_not_found_on_the_next_day(db, device, blob_store, index):
+    """Orchestrator decision 2026-12-05: the dates filter and the planner end a time at 00:00 in Seoul on the day before."""
+    late = new_id()
+    await apply(db, device, item(late, "event", "자정끝 행사", None, starts_at="2026-05-20T13:00:00.000Z", ends_at="2026-05-20T15:00:00.000Z"))
+    await index.catch_up(db, blob_store)
+
+    assert await found(db, index, "자정끝", filter=Filter(dates=DateRange(date(2026, 5, 20), date(2026, 5, 20)))) == [f"item:{late}"]
+    assert await found(db, index, "자정끝", filter=Filter(dates=DateRange(date(2026, 5, 21), date(2026, 5, 21)))) == []
+
+
 async def linked_page_with_a_file(db, device, blob_store, tmp_path, links):
     """A Capture of a url and a file, whose links commit puts on the file alone (A5), and the web snapshot of its page
     with an extraction; the page's Blob."""

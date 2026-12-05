@@ -540,7 +540,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - `duplicate`는 이미 처리한 `mutation_id`의 재전송이며 `original`에 처음 결과를 담습니다.
   - 배치는 순서대로 처리하고 첫 `retry` 뒤는 `not_attempted`입니다. 배치가 형식에 맞으면 HTTP 200입니다. HTTP 409는 업로드 세션 같은 단일 자원에만 씁니다. *(D24로 대체됨: 기준 epoch이 Hub와 다른 배치는 Hub가 본문을 읽기 전에 409 `epoch_changed`로 통째로 거절합니다)*
   - D4·D7의 `id_reuse` 응답과 D18의 결과 표현을 대체합니다.
-- **E13. 시간 표기:** `instant`는 정확히 `YYYY-MM-DDTHH:MM:SS.sssZ`(UTC, 밀리초 3자리)입니다. `local_date`는 `{date, tz}`, `local_time_rule`은 `{weekdays(ISO, 월=1), start, end, tz, from_date, until_date}`(end > start)입니다. Item `starts_at`·`due_at`은 `all_day`가 true면 local_date, 아니면 instant입니다. 날짜 부분은 실제 달력 날짜여야 합니다(규칙 `calendar`).
+- **E13. 시간 표기:** `instant`는 정확히 `YYYY-MM-DDTHH:MM:SS.sssZ`(UTC, 밀리초 3자리)입니다. `local_date`는 `{date, tz}`, `local_time_rule`은 `{weekdays(ISO, 월=1), start, end, tz, from_date, until_date}`(end > start)입니다. Item `starts_at`·`ends_at`·`due_at`은 `all_day`가 true면 local_date, 아니면 instant입니다(`ends_at`은 D35로 더해짐). 날짜 부분은 실제 달력 날짜여야 합니다(규칙 `calendar`).
 - **E15. 녹음 타임라인:** 이벤트는 `{type, mono_ns, media_pos_ms}`이고 wall clock은 timeline의 `boot_id`, `anchors:[{wall_ms, mono_ns}]`(1개 이상), `start_uncertainty_ms?`에만 둡니다. `mono_ns`는 2^53을 넘을 수 있는 int64입니다. D15의 이벤트 문장을 대체합니다.
 - **E17. Locator:** `locator/locator` 하나이고 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, document`입니다. 이 계약의 `v`는 1이고, 1 이상으로 늘 수 있습니다. *(D33으로 더해짐: `line_range`, `archive_member`)*
   - page·slide·shape는 1부터, `block_index`는 0부터 셉니다.
@@ -1140,7 +1140,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 학기: 그 학기 Item, `fields.term_id`가 그 학기인 과목, 그 과목들에 속하는 것, 그 학기에 `about`인 것.
   - 태그: 그 Tag로 `tagged`된 Item, 그 Item에 `about`인 holder(한 단계).
   - kind: 그 kind의 Item. `file`이면 모든 holder.
-  - 날짜: Item의 starts_at·due_at·lecture_session의 date, holder의 촬영 시각(Attachment의 `captured_at`, 없으면 Capture의 `created_at`)이 범위 안. instant는 Asia/Seoul의 local date로 셉니다(D11). 양 끝을 포함합니다.
+  - 날짜: Item의 starts_at·due_at·lecture_session의 date, holder의 촬영 시각(Attachment의 `captured_at`, 없으면 Capture의 `created_at`)이 범위 안. instant는 Asia/Seoul의 local date로 셉니다(D11). 양 끝을 포함합니다. *(D35로 대체됨: Item의 날짜는 `agenda.days_of`의 각 구간(starts_at–ends_at, due_at, lecture_session의 date)이 범위와 겹치는 것입니다. 촬영 시각은 그대로입니다)*
 - **여러 필터는 한 구성원이 모두 만족해야 통과합니다.** 공유 Blob은 holder 하나라도 과목에 닿으면 그 과목의 자료입니다. 그러나 "A 과목 + 3월 16일 이후"에는 A 과목으로 3월 2일에 받고 B 과목으로 9월에 다시 받은 Blob이 걸리지 않습니다. 버린 안: 필터마다 출처 집합을 따로 구해 교집합. 위 Blob이 holder 둘의 조건을 섞어 걸립니다.
 - holder는 Capture 행이 있는 것만 셉니다(`holders`도 같은 SQL). 그래서 사라진 Capture의 스냅샷 Blob은 어떤 필터에도 걸리지 않습니다.
 
@@ -1184,14 +1184,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 버린 안: Inbox 엔터티, 읽음 상태(주인이 둘이 되고 기기 간 동기화가 필요함).
 - **snooze는 두지 않습니다(#9 결정 2).** "나중에"는 open으로 두는 것입니다. `state`는 닫힌 enum이고(D20), Hub는 다시 알릴 수 없습니다(D19).
 - **수정 후 수락(#9 결정 3·4):** `create_item`의 edits는 제안에 없던 사용자 열과 그 kind의 `fields.<key>`도 받고, Hub는 결과를 닫힌 create로 판정합니다. `patch_item`은 제안한 키로 제한합니다(새 키에는 CAS할 `from`이 없음). 수락하면서 kind를 바꾸지 않습니다.
-  - 다른 kind로 만들기(오케스트레이터 결정, 2026-11-30): 지금 Hub UI에서 할 수 있는 것은 기각, 그리고 근거 Capture가 미분류일 때의 "항목으로 만들기"(필수 field가 없는 6종)입니다. 결정 4의 "dismiss + 미리 채운 create + evidence Relation"은 Item 생성·편집 화면과 함께 #10이 맡습니다.
+  - 다른 kind로 만들기(오케스트레이터 결정, 2026-11-30): 지금 Hub UI에서 할 수 있는 것은 기각, 그리고 근거 Capture가 미분류일 때의 "항목으로 만들기"(필수 field가 없는 6종)입니다. 결정 4의 "dismiss + 미리 채운 create + evidence Relation"은 Item 생성·편집 화면과 함께 #10이 맡습니다. *(D35로 대체됨: Suggestion 화면의 **Make it as another kind**가 create와 evidence를 보낸 뒤 create가 applied이면 dismiss를 보냅니다)*
   - 비운 칸(오케스트레이터 결정, 2026-11-30): 수락 폼에서 비운 칸은 edits에서 빠지고 제안값이 남습니다. 수락으로 열을 지우는 기능은 두지 않습니다. 사용자가 확정한 값이 말없이 사라지는 것이 더 나쁘고, 열 지우기는 #10의 Item 편집 몫입니다.
   - 편집값 해석은 계약 타입으로 정합니다. 스키마가 글자(`type: string`, 또는 글자만으로 된 enum)로 정한 열·field는 친 그대로 글자입니다("301", "true"도 글자). 그 밖은 JSON으로 읽고, 읽히지 않으면 글자로 보내 적용기가 판정합니다.
-    - JSON은 sync가 본문을 읽듯이 엄격하게 읽습니다(`loads_strict`, PR3 리뷰 3차). NaN·Infinity, double을 넘는 수, 외톨이 surrogate escape, 같은 멤버를 두 번 쓴 객체는 글자로 보냅니다. 파싱한 값의 중첩이 `REVIEW_JSON_DEPTH`(64)를 넘어도 글자로 보냅니다. 적용기의 검사가 그 깊이만큼 재귀하기 때문입니다. sync 경로의 같은 재귀는 #10의 메모입니다.
+    - JSON은 sync가 본문을 읽듯이 엄격하게 읽습니다(`loads_strict`, PR3 리뷰 3차). NaN·Infinity, double을 넘는 수, 외톨이 surrogate escape, 같은 멤버를 두 번 쓴 객체는 글자로 보냅니다. 파싱한 값의 중첩이 `REVIEW_JSON_DEPTH`(64)를 넘어도 글자로 보냅니다. 적용기의 검사가 그 깊이만큼 재귀하기 때문입니다. sync 경로의 같은 재귀는 #10의 메모입니다. *(D35: sync 경로는 400 아니면 rejected이고 500이 되지 않음을 시험으로 고정했습니다)*
   - 시각(D11): `starts_at`·`due_at`이 instant이면 Asia/Seoul 로컬 시각으로 보이고 `datetime-local`로 받아 UTC instant로 바꿉니다. 친 시각의 초 이하는 버리고, 그리던 값 그대로 두면 제안한 instant를 그대로 씁니다. 표시 시간대는 코드 상수 하나(`DISPLAY_ZONE`)이고 설정은 범위 밖입니다.
     - 화면은 계약의 instant 전부(0001–9999년)를 받습니다(PR3 리뷰 2차, 오케스트레이터 결정 2026-11-30). 1908년 4월 전 Asia/Seoul은 평균 태양시 +08:27:52이므로 오프셋을 초까지 보이고, 친 분을 그 오프셋으로 바꿔 UTC의 초를 남깁니다(구현자 선택). 그래서 친 분이 그대로 다시 보입니다.
     - Asia/Seoul로 바꾸면 10000년이 되는 instant(`9999-12-31T15:00:00.000Z` 이후)는 원문 그대로 보이고 글자 칸으로 고칩니다. instant가 되지 않는 입력(없는 날짜, 0001-01-01T00:00:00.000Z 이전이 되는 `0001-01-01T08:27`까지의 시각, 10000년 이후)은 글자 그대로 보내 적용기가 `schema`로 거부하므로 아무것도 쓰지 않고 열도 지우지 않습니다.
-  - all_day(E13, PR3 리뷰 2차): all_day이면 `starts_at`·`due_at`은 local_date이므로 `{"date": …, "tz": …}` JSON 칸으로 그리고, 값이 없으면 빈 칸입니다. 어느 쪽으로 그릴지는 create_item이면 제안한 all_day, patch_item이면 그 patch가 바꾸는 all_day, 없으면 Item의 all_day로 정합니다. 수락 폼에서 all_day를 고쳐도 칸 모양은 그대로이고, 다른 모양의 날짜는 JSON 칸에 instant 글자나 local_date JSON으로 칩니다.
+  - all_day(E13, PR3 리뷰 2차): all_day이면 `starts_at`·`due_at`은 local_date이므로 `{"date": …, "tz": …}` JSON 칸으로 그리고, 값이 없으면 빈 칸입니다. 어느 쪽으로 그릴지는 create_item이면 제안한 all_day, patch_item이면 그 patch가 바꾸는 all_day, 없으면 Item의 all_day로 정합니다. 수락 폼에서 all_day를 고쳐도 칸 모양은 그대로이고, 다른 모양의 날짜는 JSON 칸에 instant 글자나 local_date JSON으로 칩니다. *(D35로 더해짐: `2027-03-16`처럼 날짜만 치면 Asia/Seoul의 그날입니다)*
 - **`created_item_id`(#9 결정 5):** Suggestion의 Hub 소유 열이고, `create_item` 수락 트랜잭션에서만 씁니다. 다른 기기는 이 열로 수락한 Item을 찾습니다. 버린 안: Item id 유도식 공개(다른 기기는 mutation_id를 모름).
 - **fingerprint는 `propose`가 계산합니다(#9 결정 6, PR2 리뷰).** 시그니처는 `propose(tx, artifact_id, action, proposed, evidence, *, conflicts_with)`이고 producer는 정규화를 모릅니다. 값은 `[action, …키]`의 `canonical_json`을 sha256한 것입니다.
   - `create_item`: kind, 정렬한 evidence 앵커, 주 날짜(`due_at`, 없으면 `starts_at`), 정규화한 제목(NFC, casefold, 공백·구두점·형식 문자(Cf) 제거).
@@ -1228,7 +1228,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/item/fields/{event,announcement,opportunity,organization}.json`, Suggestion `created_item_id`, mutation `edits` 설명에 있습니다(#9 PR1).
 - 코드는 `services/agent/src/campuslife_hub/`의 `suggestions.py`(`fingerprint`, `accepted_write`, `propose`, `accept`), `inbox.py`, `review_admin.py`(로컬 UI)에 있습니다.
 - 운영 방법은 `services/agent/README.md`의 "Inbox와 Suggestion 검토"에 있습니다.
-- 범위 밖: AI 분류·producer(#8), Android 검토 화면(#64), iPad(#16), 행사 끝 시각·reminders·Item 목록(#10), 검색 색인(#11), 실제 브라우저로 사용자 Hub의 `/inbox` 확인(#14).
+- 범위 밖: AI 분류·producer(#8), Android 검토 화면(#64), iPad(#16), 행사 끝 시각·reminders·Item 목록(#10) *(D35: Item 목록 화면은 만들지 않고, 날짜가 있는 것은 Planner, 전부는 검색(#11)이 대신합니다)*, 검색 색인(#11), 실제 브라우저로 사용자 Hub의 `/inbox` 확인(#14).
 
 ---
 
@@ -1631,6 +1631,62 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 값의 근거: JSON 본문 상한 8 MiB(D22)의 두 배라 큰 행 둘이 한 페이지에 들어가 왕복 수가 불필요하게 늘지 않고, 클라이언트가 본문과 디코드한 트리를 함께 올려도 수십~백여 MiB에 머물 것으로 추정합니다(계산 없는 추정이며 휴대기기에서 잰 값이 아닙니다).
 - 계약의 모양은 그대로입니다. `changes_page.has_more`가 이미 있고 클라이언트는 `has_more` 동안 다시 요청합니다. `changes_query.limit`과 `changes_page`의 설명문에 "Hub는 바이트 상한 때문에 limit보다 적게 낼 수 있다"를 더했습니다.
 - 버린 안: 클라이언트 스트리밍 디코드(두 클라이언트가 각자 구현), 응답이 크면 limit을 줄여 다시 요청(큰 응답을 이미 받은 뒤라 늦음).
+
+---
+
+## D35. Planner: 일정 열, 알림, 반복, Item 폼, `/planner` (#10, 2026-12-01 ~ 2026-12-05)
+
+**문제:** Item의 마감·일정·알림을 다룰 곳이 없었습니다. 행사 끝 시각이 없었고, `fields.reminders`는 task에만 있었습니다. 반복 일정을 만드는 방법도 없었습니다. 로컬 UI에는 Item을 만들고 고치는 화면도, 날짜로 보는 화면도 없었습니다.
+
+**결정** (오케스트레이터 결정 2026-12-01, 근거는 #10 grilling. 각 PR의 결정은 그 착륙 기록):
+- **계약(PR1, #119)**
+  - 공통 열 `ends_at`을 둡니다. date_value이고 `all_day`를 따르며 `BOUND_KEYS`에 듭니다. `starts_at`이 있을 때만 두고, local_date 끝은 그날을 포함합니다. `range_order`는 local_date 쌍도 비교합니다.
+  - 공유 field를 둡니다.
+    - `reminders`(instant[], D19): task, assignment, exam, event, opportunity, announcement
+    - `priority`(`high|low`, 없으면 보통): task, assignment, exam, opportunity
+    - `progress`: task, assignment, opportunity
+    - 제출 서류는 `opportunity.fields.documents_text`입니다.
+  - 반복 전개의 참조 함수는 `campuslife_contracts.expand_time_rule`이고, vector는 `fixtures/time_rule/expand/`입니다. 구현자가 정하고 리뷰가 받아들인 규칙은 넷입니다.
+    - (a) gap에 밀린 시작이 끝을 넘으면 끝 = 시작(길이 0)입니다. 길이를 유지하거나 회차를 버리는 것보다 잃는 정보가 적고 결정적입니다.
+    - (b) instant 연도 0001–9999 밖의 회차는 뺍니다. instant가 표현하지 못하기 때문입니다.
+    - (c) 두 `local_date`는 tz를 보지 않고 date로 비교합니다. "local_date는 그 날짜에 놓는다"와 같은 규칙입니다.
+    - (d) 하루가 빠진 zone에서 같은 (start, end) 회차는 하나로 합칩니다. 같은 시각의 같은 수업은 하나이기 때문입니다. 버린 안: 중복을 vector로 고정하기(클라이언트마다 다시 걸러야 함).
+- **agenda(PR2, #124)**
+  - `agenda.entries(snap, DateRange)`가 날짜에 놓이는 것을 정합니다. kind별 역할 표는 HAPPENS, OPENS(opportunity의 `starts_at`은 접수 시작), DUE, SESSION(lecture_session의 date), CLASS(course 시간표)입니다. term과 reminders는 넣지 않습니다.
+  - instant는 Asia/Seoul의 날짜(15:00:00.000Z는 다음 날)에, local_date는 tz와 상관없이 그 날짜에 놓습니다.
+  - `entries`는 닫힌 창만 받습니다. 열린 끝 하나에 0001–9999 규칙이면 41만 회차를 전개하기 때문입니다(리뷰의 로컬 합성 측정 8.00 s). 시간표는 창 양쪽으로 `ZONE_SPREAD` 2일만 넓혀 전개합니다. Asia/Seoul의 UTC 오프셋(+8:27:52~+10)과 규칙 zone의 오프셋(−15:56:08~+15:02)의 차이와 하루보다 짧은 벽시계 시각을 합치면, 날짜는 −1~+2일 움직입니다.
+  - 검색 날짜 필터(D27)는 `agenda.days_of`를 씁니다. course 시간표는 `days_of`에 들어가지 않습니다. 검색 날짜는 Item 자신의 날짜만 봅니다.
+- **Item 폼(PR3, #126)**
+  - 반복은 폼이 규칙을 받아 회차마다 Item을 만드는 것입니다. 회차는 `starts_at`/`ends_at`에 쓰고, task도 마찬가지입니다. until은 필수이고 시리즈 연결은 없습니다. `local_time_rule`은 course 시간표에만 저장합니다.
+  - 반복 회차는 200개까지입니다. 상한은 `batch_request` maxItems이고, 회차 수는 전개하기 전에 셉니다.
+  - 폼의 Item id와 Mutation id(create, evidence, dismiss)는 폼의 seed에서 파생한 UUIDv4입니다. evidence Relation의 id는 양끝으로 정해지는 `item:<id>|evidence|<to>`입니다. 그래서 다시 보내면 duplicate입니다. 결과가 잊힌 뒤(RESULT_RETENTION)에도 같은 Item id의 create로 판정됩니다.
+  - 휴지통에 있는 Item은 편집할 수 없습니다(409). 먼저 복원합니다.
+  - 편집 폼에서 비운 칸은 바꾸지 않고, 지우기 상자로만 지웁니다. 생성 폼에서 비운 칸은 "넣지 않음"입니다. 생성에는 전의 값이 없으므로 보이는 값이 만들어질 값입니다. codec은 `null`을 만들지 않습니다.
+  - 종일과 시각을 바꿀 때 날짜를 변환하지 않습니다. 날짜를 다시 칩니다.
+  - 마감을 옮기는 편집은 알림도 같이 옮기자고 제안합니다. 마감 뒤의 알림은 경고합니다. 종일 마감이면 Asia/Seoul 날짜 차이만큼 옮기고, 마감 다음 날 00:00(Seoul)부터의 알림을 경고합니다. 옮길 길이가 없으면(종일↔시각) 옮기지 않았다고 적습니다.
+  - "다른 kind로 만들기"는 두 batch입니다. `[create item, evidence Relation…]`을 보내고, create가 applied일 때만 `[suggestion.dismiss]`를 보냅니다. 한 batch이면 create가 거부돼도 dismiss가 적용되어 제안을 잃습니다(E12). 첫 전송이 create만 쓰고 멈췄으면, 다시 보낼 때 남은 evidence와 dismiss를 보냅니다.
+  - Asia/Seoul이 건너뛴 벽시계 시각(1948–88년 등)을 치면 실제로 저장한 시각을 안내합니다.
+  - sync 경로의 깊은 중첩은 400 `invalid_request` 아니면 rejected이고, 500이 되지 않습니다(시험으로 고정).
+- **`/planner`(PR4)**
+  - 주(월–일), 달, 목록을 그립니다. 목록은 366일까지이고, 주지 않으면 오늘부터 28일입니다. 모든 범위는 닫혀 있습니다.
+  - Week·Month·List 화면 끝에, 지금부터 14번째 날 끝까지의 마감(DUE)과 알림을 보입니다. progress가 completed·cancelled인 Item은 뺍니다. 알림은 `agenda.reminders`가 찾고, 날짜 항목(entry)이 아닙니다.
+  - Windows의 알림은 이 구역뿐입니다(#10 결정 6). CSP가 스크립트를 막아 브라우저 알림이 불가능하고, Hub toast는 새 스케줄러가 됩니다. 폰과 iPad는 마지막 sync의 알림으로 울린다는 한계를 화면에 적습니다(D19 결과).
+  - 휴지통 필터(`/planner?trash=1`)는 휴지통의 Item을 최근에 지운 것부터 200개 보이고, 하나씩 복원합니다.
+  - 시각 일정의 끝이 Asia/Seoul의 00:00과 정확히 같고 시작보다 뒤이면, 그 날은 일정의 날에 넣지 않습니다(오케스트레이터 결정 2026-12-05). 22:00–24:00 일정은 그날에만 놓입니다. `agenda.Entry.days`에서 정하므로 Planner와 검색 날짜 거름(D27)이 같은 규칙을 씁니다. 버린 안: Planner에서만 거르기(화면과 검색이 다른 규칙을 씀).
+  - Item 목록 화면은 두지 않습니다. 날짜가 없는 Item(예: due_at 없는 task)은 Planner에 나오지 않고, 검색(#11)으로 찾습니다.
+  - Planner는 화면마다 살아 있는 Item을 읽습니다. 합성 Item 20,000개 기준 로컬에서 한 화면에 0.4초를 쟀습니다(PR4 리뷰, 운영 수치가 아님). 색인은 두지 않았고, 느리다고 측정되면 다시 봅니다. #9에서 넘어온 "목록 화면을 만들 때 색인 검토"는 이것으로 닫습니다.
+- 버린 안
+  - 마감 기준 상대 알림 offset: 깨는 변경이고 #3 결정 9와 D19를 다시 짜야 합니다.
+  - `fields.ends_at`(event만): "일정 로직 날짜는 공통 열"(D10)과 어긋납니다.
+  - Item에 반복 규칙을 두고 표시할 때 전개하거나 완료 때 굴리기: 회차별 완료를 표현하지 못하고, 알림이 상대 시각이어야 합니다.
+
+**결과:**
+- D27의 검색 날짜 규칙은 "`agenda.days_of`의 각 구간(starts_at–ends_at, due_at, lecture_session의 date)이 범위와 겹침"이 되었습니다.
+- D28의 "다른 kind로 만들기는 #10" 항목은 Suggestion 화면의 **Make it as another kind**가 되었습니다.
+- 계약은 `schemas/item/item.json`(`ends_at`)과 `schemas/common/{reminders,priority,progress}.json`, vector는 `fixtures/time_rule/expand/`에 있습니다.
+- 코드는 `services/agent/src/campuslife_hub/`의 `agenda.py`, `item_form.py`, `item_admin.py`, `planner_admin.py`에 있습니다.
+- 운영 방법은 `services/agent/README.md`의 "Item과 Planner"에 있습니다.
+- 범위 밖: 모바일 Planner 화면(#117), 알림 예약 엔진(#3 결정 9, #16), 실기기 알림(#53, #115), 외부 캘린더, "자정"·"주말까지" 해석(#8).
 
 ## 미결 결정
 
