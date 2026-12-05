@@ -148,13 +148,15 @@ jobs:
           echo "DESTINATION=platform=iOS Simulator,arch=arm64,id=$udid" >> "$GITHUB_ENV"
       - name: Generate the Xcode project from project.yml
         run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml'
-      - name: Build for testing, unsigned
+      # Ad-hoc, as Xcode signs a simulator build to run locally: no certificate, team or profile. An unsigned app
+      # host has no entitlements, and every Keychain call fails with errSecMissingEntitlement (#16 PR5 decision).
+      - name: Build for testing, ad-hoc signed for the simulator
         run: >-
           xcodebuild build-for-testing
           -project CampusLife.xcodeproj -scheme CampusLife
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
-          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
       - name: Test on the iPad simulator
         run: >-
           xcodebuild test-without-building
