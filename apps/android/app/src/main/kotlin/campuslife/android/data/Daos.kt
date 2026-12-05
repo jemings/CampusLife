@@ -125,7 +125,44 @@ interface OutboxDao {
         """,
     )
     fun itemLayers(): List<ItemLayer>
+
+    @Query(
+        """
+        SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId ORDER BY seq DESC LIMIT 1
+        """,
+    )
+    fun lastOf(entity: String, entityId: String): OutboxRow?
+
+    @Query(REVIEW_LAYERS)
+    fun observeReviewLayers(): Flow<List<ReviewLayer>>
+
+    @Query(REVIEW_LAYERS)
+    fun reviewLayers(): List<ReviewLayer>
 }
+
+/**
+ * What the Inbox is computed from (#64): the cached rows it reads and the Items an accept made, then every Mutation of a
+ * Suggestion this device keeps and the unfinished creates of Relations, in the order they were made.
+ */
+private const val REVIEW_LAYERS = """
+        SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
+            WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation', 'item')
+        UNION ALL
+        SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
+            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))
+        ORDER BY seq
+        """
+
+/** A cached row (state null) or an outbox row of what the Inbox shows. */
+data class ReviewLayer(
+    val entity: String,
+    val id: String,
+    val rev: Long,
+    val json: String,
+    val seq: Long,
+    val state: String?,
+    val result: String?,
+)
 
 /** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)
