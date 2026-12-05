@@ -117,7 +117,7 @@ public final class CaptureOutbox {
         let canonical = name.map(nfc)
         let attachment = CommitAttachment(
             id: newID(), blobSHA256: kept.sha256, role: file.role, seq: file.seq, originalFilename: canonical,
-            originalFilenameRaw: name == canonical ? nil : name, declaredMime: file.declaredMime,
+            originalFilenameRaw: sameScalars(name, canonical) ? nil : name, declaredMime: file.declaredMime,
             capturedAt: file.capturedAt, capturedAtPrecision: file.capturedAtPrecision,
             capturedMonoNs: file.capturedMonoNs, cloudPolicy: file.cloudPolicy
         )
@@ -136,5 +136,17 @@ public final class CaptureOutbox {
         guard try isOpen(captureID: captureID) else {
             throw StoreError.refused("capture \(captureID) is not open")
         }
+    }
+}
+
+/// String == compares canonical equivalence; the raw filename is kept when its code points differ.
+private func sameScalars(_ first: String?, _ second: String?) -> Bool {
+    switch (first, second) {
+    case (nil, nil):
+        true
+    case (let first?, let second?):
+        first.unicodeScalars.elementsEqual(second.unicodeScalars)
+    default:
+        false
     }
 }
