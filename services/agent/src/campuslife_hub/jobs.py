@@ -44,6 +44,8 @@ class OutcomeCode(enum.StrEnum):
     POLICY_BLOCKED = "policy_blocked"
     BUDGET_BLOCKED = "budget_blocked"
     UNSAFE_INPUT = "unsafe_input"
+    CONFIRMATION_REQUIRED = "confirmation_required"
+    """A cloud send waits for the user to confirm it (#8 decision 9): asked before each send, or the price is unknown."""
 
 
 MAX_ATTEMPTS = 5
