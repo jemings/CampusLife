@@ -184,7 +184,7 @@ class PairingModel(
                 synchronized(lock) {
                     sentHere -= secret
                     putOff += secret
-                    retryAt = now() + seconds * 1000
+                    retryAt = now().saturatingPlus(maxOf(0L, seconds).saturatingTimes(1000L))
                     try {
                         sent.remove(secret)
                     } catch (_: IOException) {
@@ -243,7 +243,7 @@ class PairingModel(
 
     /** The whole minutes, rounded up, until the Hub takes a pairing again; only [Notice.TRY_LATER] has them. */
     private fun minutesFor(notice: Notice?): Long? =
-        if (notice == Notice.TRY_LATER) maxOf(1L, (retryAt - now() + MINUTE - 1) / MINUTE) else null
+        if (notice == Notice.TRY_LATER) maxOf(1L, retryAt.saturatingMinus(now()).saturatingPlus(MINUTE - 1) / MINUTE) else null
 
     private companion object {
         const val MINUTE = 60_000L
@@ -253,3 +253,25 @@ class PairingModel(
         const val ORPHAN_SHOWN = 8
     }
 }
+
+/** The Hub's Retry-After can be any number, so the times made from it stop at the ends of the range. */
+private fun Long.saturatingPlus(other: Long): Long =
+    try {
+        Math.addExact(this, other)
+    } catch (_: ArithmeticException) {
+        if (other > 0) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
+private fun Long.saturatingMinus(other: Long): Long =
+    try {
+        Math.subtractExact(this, other)
+    } catch (_: ArithmeticException) {
+        if (other < 0) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
+private fun Long.saturatingTimes(other: Long): Long =
+    try {
+        Math.multiplyExact(this, other)
+    } catch (_: ArithmeticException) {
+        if ((this < 0) == (other < 0)) Long.MAX_VALUE else Long.MIN_VALUE
+    }
