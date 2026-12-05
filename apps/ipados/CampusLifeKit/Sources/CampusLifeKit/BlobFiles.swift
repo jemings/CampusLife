@@ -65,7 +65,7 @@ public struct BlobFiles: Sendable {
         guard has(sha256), let source = InputStream(url: file(sha256)) else { return false }
         var digest = SHA256()
         _ = try pump(source, into: &digest) { _ in }
-        return true
+        return digest.hex() == sha256
     }
 
     /// Deletes the copy of sha256, if there is one; a delete that fails throws.

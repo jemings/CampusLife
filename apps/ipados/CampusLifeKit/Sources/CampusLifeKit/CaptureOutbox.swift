@@ -92,6 +92,7 @@ public final class CaptureOutbox {
             commit.attachments = attachments
             commit.timeline = timeline
             try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
+            try db.settleHeldCommits()
         }
     }
 
