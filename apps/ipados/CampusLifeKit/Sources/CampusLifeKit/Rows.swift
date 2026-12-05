@@ -14,7 +14,8 @@ public struct SyncMeta: Sendable, Hashable {
     }
 }
 
-/// entity_cache: the Hub's last state of one changes-feed row; data is the row JSON.
+/// entity_cache: the Hub's last state of one changes-feed row. data is the row encoded again from the decoded page
+/// (keys sorted, numbers as JSONValue holds them), not the text the Hub sent, which client.sql describes.
 public struct CachedRow: Sendable, Hashable {
     public var entity: String
     public var id: String

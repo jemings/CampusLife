@@ -177,7 +177,8 @@ public final class SyncStore {
     }
 
     /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
-    /// entity are kept, so a later version reads the ones this version does not without a since=0.
+    /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
+    /// JSON encoded again from the decoded page, not as the Hub's text.
     public func applyPage(_ page: ChangesPage) throws {
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
