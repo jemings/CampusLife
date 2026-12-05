@@ -157,10 +157,14 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 ## 5. 클라이언트 동작
 
 ### Android
-- 로컬 저장은 Room 하나입니다. 계약 패키지의 sync 테이블(`entity_cache`, `mutation_outbox`, `blob_transfer`, `meta`) 형태를 따릅니다.
-- 녹음은 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15).
-- Share Intent의 `content://` 권한은 일시적이므로 받는 즉시 app-private Outbox로 복사하면서 sha256을 계산합니다.
-- 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다.
+- 로컬 저장은 Room 하나입니다. 표는 계약 패키지의 참조 DDL `ddl/client.sql`(`meta`, `entity_cache`, `mutation_outbox`, `blob_transfer`, `local_capture`, `local_attachment`)과 같고, 단위 시험이 둘을 비교합니다(D25).
+- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 녹음은 마이크 foreground service(`START_NOT_STICKY`)에서 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15). 프로세스가 죽은 녹음은 다음에 프로세스가 시작될 때 남은 것으로 봉인합니다.
+- Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
+- 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다. 15분 주기 pass와 변경 뒤에 요청하는 pass가 있습니다. 50 MB가 넘는 Blob은 사용자가 허락하지 않으면 요금제 없는 네트워크를 기다립니다(D7).
+- 알림은 각 기기의 AlarmManager에 예약합니다. 수업 전 알림의 리드 시간은 장치 설정이고, 정확 알람 권한이 없으면 근사 알람 두 개를 겁니다(D19, D25).
+- 장치 토큰은 백업에서 빠지는 vault 파일에 Keystore 키로 봉인하고, 앱 데이터는 클라우드 백업과 기기 이전에서 모두 뺍니다. 앱 잠금은 없습니다(D25).
+- 사용자에게 보이는 설정, 이 기기에 남는 데이터, 보존 동작은 `apps/android/README.md`에 있습니다.
 
 ### iPadOS
 - 로컬 저장은 SQLite(GRDB 등)이고, Android와 같은 sync 테이블 형태를 따릅니다.
