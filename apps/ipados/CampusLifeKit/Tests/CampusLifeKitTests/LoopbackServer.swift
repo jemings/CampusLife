@@ -25,6 +25,25 @@ final class LoopbackServer: @unchecked Sendable {
     private let lock = NSLock()
     private var bodies: [String] = []
     private var accepted = 0
+    private let stopping = Stopping()
+
+    /// Set as the server goes; the thread that takes connections sees it and closes the socket.
+    final class Stopping: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+
+        var stopped: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return done
+        }
+
+        func stop() {
+            lock.lock()
+            done = true
+            lock.unlock()
+        }
+    }
 
     init(reply: @escaping @Sendable (Int) -> Reply) throws {
         // A write to a connection the client closed must fail, not end the test process.
@@ -57,7 +76,14 @@ final class LoopbackServer: @unchecked Sendable {
         self.listener = listener
         port = UInt16(bigEndian: named.sin_port)
         self.reply = reply
-        Thread { [self] in acceptConnections() }.start()
+        let stopping = stopping
+        Thread { [weak self, listener] in
+            Self.acceptConnections(listener, stopping) { self?.took($0) ?? false }
+        }.start()
+    }
+
+    deinit {
+        stopping.stop()
     }
 
     var url: URL { URL(string: "http://127.0.0.1:\(port)")! }
@@ -76,19 +102,33 @@ final class LoopbackServer: @unchecked Sendable {
         return bodies
     }
 
-    /// Runs until the process ends; a test server lives as long as its test.
-    private func acceptConnections() {
-        while true {
+    /// Takes connections until the server is stopped, then closes the socket it listened on; took says whether the
+    /// server still serves one.
+    private static func acceptConnections(_ listener: Int32, _ stopping: Stopping, took: (Int32) -> Bool) {
+        defer { close(listener) }
+        var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        while !stopping.stopped {
+            let ready = poll(&waiting, 1, 50)
+            if ready < 0 && errno != EINTR { return }
+            if ready <= 0 { continue }
             let connection = accept(listener, nil, nil)
             if connection < 0 {
                 if errno == EINTR { continue }
                 return
             }
-            lock.lock()
-            accepted += 1
-            lock.unlock()
-            Thread { [self] in serve(connection) }.start()
+            if !took(connection) {
+                close(connection)
+                return
+            }
         }
+    }
+
+    private func took(_ connection: Int32) -> Bool {
+        lock.lock()
+        accepted += 1
+        lock.unlock()
+        Thread { [self] in serve(connection) }.start()
+        return true
     }
 
     private func serve(_ connection: Int32) {
