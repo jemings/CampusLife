@@ -11,7 +11,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /** The Blob files this device keeps, one file per sha256 (decision 8). */
-class BlobFiles(private val dir: File) {
+open class BlobFiles(private val dir: File) {
     data class Kept(val sha256: String, val size: Long)
 
     fun file(sha256: String): File = File(dir, sha256)
@@ -47,7 +47,7 @@ class BlobFiles(private val dir: File) {
     }
 
     /** Deletes the copy of [sha256], if there is one; a delete that fails throws. */
-    fun drop(sha256: String) {
+    open fun drop(sha256: String) {
         Files.deleteIfExists(file(sha256).toPath())
     }
 
