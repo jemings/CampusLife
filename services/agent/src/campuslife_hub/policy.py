@@ -1,0 +1,152 @@
+"""The cloud_policy of what a provider call sends (D8, #8 decision 8), computed here and nowhere else.
+
+A call names its inputs as entity refs: blob:<sha256>, attachment:<id>, artifact:<id> or capture:<id>. Each is traced
+back to where a policy is kept, at the call, so a policy made stricter stops the next call:
+- an Attachment holds its own, made no looser by a stricter one an open ConflictRecord submitted (#18 decision 11);
+- a Blob takes those of the Attachments that hold it, and when it is an Artifact's content, that Artifact's;
+- an Artifact takes those of its inputs (D8's derived rule); a web_snapshot reads no Blob and takes its Capture's;
+- a Capture takes its Attachments', and a link Capture without one takes D8's resolution: the default of the courses
+  it is about, else GLOBAL_DEFAULT_CLOUD_POLICY (#63).
+The effective policy is the strictest of everything reached. No input, or an input that reaches no policy, is a
+ValueError: the closed side.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+
+from campuslife_contracts import effective_cloud_policy
+
+from . import store
+from .artifacts import WEB_SNAPSHOT
+from .conflict_records import strictest_submitted_cloud_policy
+from .db import Snapshot, Tx
+from .store import Entity, EntityRef
+
+GLOBAL_DEFAULT_CLOUD_POLICY = "local_only"
+"""D8: what a new Attachment gets when neither the client nor a linked course names one."""
+TRACED = frozenset({"blob", Entity.ATTACHMENT.value, Entity.ARTIFACT.value, Entity.CAPTURE.value})
+
+
+def _linked_item(snap: Tx | Snapshot, entity_ref: str) -> dict | None:
+    entity, _, identifier = entity_ref.partition(":")
+    return store.get(snap, EntityRef(Entity(entity), identifier)) if entity == Entity.ITEM else None
+
+
+def _course_of(snap: Tx | Snapshot, item: dict | None) -> dict | None:
+    if item is not None and item.get("kind") == "lecture_session":
+        return store.get(snap, EntityRef(Entity.ITEM, item["fields"]["course_id"]))
+    return item if item is not None and item.get("kind") == "course" else None
+
+
+def _courses(snap: Tx | Snapshot, links: Iterable[str]) -> list[dict]:
+    """The course Items the links reach, directly or through a lecture_session, each once."""
+    found = {}
+    for link in links:
+        course = _course_of(snap, _linked_item(snap, link))
+        if course is not None:
+            found.setdefault(course["id"], course)
+    return list(found.values())
+
+
+def course_default_policy(snap: Tx | Snapshot, links: Iterable[str]) -> str | None:
+    """default_cloud_policy of the courses the links reach, the strictest when they differ (D8)."""
+    defaults = [course["fields"]["default_cloud_policy"] for course in _courses(snap, links) if "default_cloud_policy" in course["fields"]]
+    return effective_cloud_policy(defaults) if defaults else None
+
+
+class _Reached:
+    """What a call's inputs trace back to: the Attachments, and the link Captures that hold none."""
+
+    def __init__(self) -> None:
+        self.attachments: dict[str, dict] = {}
+        self.bare_captures: set[str] = set()
+        self.traced: dict[str, bool] = {}
+
+
+def _rows(runner: Tx | Snapshot, sql: str, value: str) -> list[dict]:
+    return [json.loads(data) for (data,) in runner.execute(sql, (value,))]
+
+
+def _about(runner: Tx | Snapshot, entity_ref: str) -> list[str]:
+    """What entity_ref is about: capture.commit makes a link's Relation from each Attachment, or from the Capture
+    when it has none."""
+    return [
+        target for (target,) in runner.execute(
+            "SELECT json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.from') = ? AND json_extract(data, '$.type') = 'about'",
+            (entity_ref,),
+        )
+    ]
+
+
+def _trace(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
+    """Add what ref traces back to; whether every path from it ends where a policy is kept."""
+    if ref not in reached.traced:
+        reached.traced[ref] = True
+        reached.traced[ref] = _trace_once(runner, ref, reached)
+    return reached.traced[ref]
+
+
+def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
+    kind, _, identifier = ref.partition(":")
+    if kind not in TRACED or not identifier:
+        raise ValueError(f"{ref!r} names nothing a provider call can send: use blob:, attachment:, artifact: or capture:")
+    if kind == "blob":
+        holders = _rows(runner, "SELECT data FROM attachments WHERE blob_sha256 = ?", identifier)
+        made = _rows(runner, "SELECT data FROM artifacts WHERE content_blob = ?", identifier)
+        for attachment in holders:
+            reached.attachments[attachment["id"]] = attachment
+        return bool(holders or made) and all([_trace(runner, f"{Entity.ARTIFACT}:{artifact['id']}", reached) for artifact in made])
+    entity = Entity(kind)
+    data = store.get(runner, EntityRef(entity, identifier))
+    if data is None:
+        return False
+    if entity is Entity.ATTACHMENT:
+        reached.attachments[identifier] = data
+        return True
+    if entity is Entity.ARTIFACT:
+        if data["artifact_type"] == WEB_SNAPSHOT:
+            return _trace(runner, data["subject_ref"], reached)
+        inputs = data.get("input_hashes", [])
+        return bool(inputs) and all([_trace(runner, f"blob:{sha}", reached) for sha in inputs])
+    attachments = _rows(runner, "SELECT data FROM attachments WHERE capture_id = ?", identifier)
+    for attachment in attachments:
+        reached.attachments[attachment["id"]] = attachment
+    if not attachments:
+        reached.bare_captures.add(identifier)
+    return True
+
+
+def _reach(runner: Tx | Snapshot, inputs: Iterable[str]) -> _Reached:
+    inputs = list(inputs)
+    if not inputs:
+        raise ValueError("a provider call has at least one input")
+    reached = _Reached()
+    for ref in inputs:
+        if not _trace(runner, ref, reached):
+            raise ValueError(f"{ref} reaches no cloud_policy the Hub holds")
+    return reached
+
+
+def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
+    """The strictest cloud_policy over everything the inputs trace back to, read now."""
+    reached = _reach(runner, inputs)
+    policies = []
+    for attachment_id, attachment in reached.attachments.items():
+        policies.append(attachment["cloud_policy"])
+        submitted = strictest_submitted_cloud_policy(runner, attachment_id)
+        if submitted is not None:
+            policies.append(submitted)
+    for capture_id in reached.bare_captures:
+        policies.append(course_default_policy(runner, _about(runner, f"{Entity.CAPTURE}:{capture_id}")) or GLOBAL_DEFAULT_CLOUD_POLICY)
+    return effective_cloud_policy(policies)
+
+
+def courses_of(runner: Tx | Snapshot, inputs: Iterable[str]) -> list[dict]:
+    """The course Items the inputs' Attachments and Captures are about, directly or through a lecture_session (D8's
+    per-course confirm_each_send is read from them)."""
+    reached = _reach(runner, inputs)
+    captures = {attachment["capture_id"] for attachment in reached.attachments.values()} | reached.bare_captures
+    sources = sorted({f"{Entity.ATTACHMENT}:{attachment_id}" for attachment_id in reached.attachments} | {f"{Entity.CAPTURE}:{capture_id}" for capture_id in captures})
+    return _courses(runner, [link for source in sources for link in _about(runner, source)])
