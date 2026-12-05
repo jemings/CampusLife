@@ -30,9 +30,9 @@ final class LoopbackServer: @unchecked Sendable {
         // A write to a connection the client closed must fail, not end the test process.
         signal(SIGPIPE, SIG_IGN)
         #if canImport(Glibc)
-        listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
         #else
-        listener = socket(AF_INET, SOCK_STREAM, 0)
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
         #endif
         guard listener >= 0 else { throw Failure(call: "socket", code: errno) }
         var address = sockaddr_in()
@@ -54,6 +54,7 @@ final class LoopbackServer: @unchecked Sendable {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
         }
         guard found == 0 else { throw Failure(call: "getsockname", code: errno) }
+        self.listener = listener
         port = UInt16(bigEndian: named.sin_port)
         self.reply = reply
         Thread { [self] in acceptConnections() }.start()
