@@ -391,7 +391,7 @@ async def test_without_a_route_or_a_key_nothing_is_set_up_to_send_to(tmp_path):
 def spoil_the_key(core):
     """A key file the Hub cannot use: not one it sealed, as a file copied from another user or machine is."""
     keys = KeyStore(core.layout.provider_keys)
-    keys.path(FAKE).write_bytes(b"\xff\xfe not sealed here")
+    keys.path(FAKE).write_bytes(b"\xff\xfe copied-from-elsewhere")
 
 
 async def test_a_key_the_hub_cannot_use_leaves_the_call_not_set_up_rather_than_failing(tmp_path):
@@ -407,7 +407,7 @@ async def test_a_key_the_hub_cannot_use_leaves_the_call_not_set_up_rather_than_f
         entries = await provider_entries(core)
 
     assert isinstance(denied, Denied) and denied.reason == DenyReason.NOT_SET_UP
-    assert "not sealed" not in denied.detail
+    assert "copied-from-elsewhere" not in denied.detail
     assert (fake.calls, entries) == ([], [])
 
 
