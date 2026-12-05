@@ -15,7 +15,7 @@ final class OverlayTests {
     var rev: Int64 = 0
 
     init() throws {
-        store = try StoreFixture(clock: "2026-03-02T01:00:00Z")
+        store = try StoreFixture(clock: "2026-03-02T01:00:00.000Z")
         try store.sync.knowHub(hubID: Self.hub, epoch: Self.epoch)
     }
 
