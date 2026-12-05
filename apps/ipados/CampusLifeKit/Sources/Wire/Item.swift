@@ -42,6 +42,20 @@ public struct ItemData: Sendable, Hashable, Codable {
     public var allDay: Bool?
     public var fields: [String: JSONValue]
 
+    public init(
+        kind: ItemKind, title: String, body: String? = nil, startsAt: DateValue? = nil, dueAt: DateValue? = nil,
+        endsAt: DateValue? = nil, allDay: Bool? = nil, fields: [String: JSONValue]
+    ) {
+        self.kind = kind
+        self.title = title
+        self.body = body
+        self.startsAt = startsAt
+        self.dueAt = dueAt
+        self.endsAt = endsAt
+        self.allDay = allDay
+        self.fields = fields
+    }
+
     enum CodingKeys: String, CodingKey {
         case kind, title, body, fields
         case startsAt = "starts_at"

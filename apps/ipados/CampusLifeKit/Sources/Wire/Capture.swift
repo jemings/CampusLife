@@ -7,6 +7,18 @@ public struct Origin: Sendable, Hashable, Codable {
     public var distributedBy: String?
     public var distributedAt: Instant?
 
+    public init(
+        type: OriginType, uri: String? = nil, app: String? = nil, publisher: String? = nil,
+        distributedBy: String? = nil, distributedAt: Instant? = nil
+    ) {
+        self.type = type
+        self.uri = uri
+        self.app = app
+        self.publisher = publisher
+        self.distributedBy = distributedBy
+        self.distributedAt = distributedAt
+    }
+
     enum CodingKeys: String, CodingKey {
         case type, uri, app, publisher
         case distributedBy = "distributed_by"
@@ -73,6 +85,21 @@ public struct CaptureCommit: Sendable, Hashable, Codable {
     public var attachments: [CommitAttachment]
     public var timeline: Timeline?
 
+    public init(
+        id: String, createdAt: Instant, origin: Origin, categoryHint: String? = nil, userNote: String? = nil,
+        url: String? = nil, links: [CaptureLink], attachments: [CommitAttachment], timeline: Timeline? = nil
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.origin = origin
+        self.categoryHint = categoryHint
+        self.userNote = userNote
+        self.url = url
+        self.links = links
+        self.attachments = attachments
+        self.timeline = timeline
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, origin, url, links, attachments, timeline
         case createdAt = "created_at"
@@ -85,6 +112,11 @@ public struct CaptureCommit: Sendable, Hashable, Codable {
 public struct CaptureLink: Sendable, Hashable, Codable {
     public var type: CaptureLinkType
     public var to: String
+
+    public init(type: CaptureLinkType, to: String) {
+        self.type = type
+        self.to = to
+    }
 }
 
 public enum CaptureLinkType: String, Sendable, Hashable, Codable, CaseIterable {
@@ -104,6 +136,24 @@ public struct CommitAttachment: Sendable, Hashable, Codable {
     public var capturedAtPrecision: CapturedAtPrecision?
     public var capturedMonoNs: Int64?
     public var cloudPolicy: CloudPolicy
+
+    public init(
+        id: String, blobSHA256: String, role: AttachmentRole, seq: Int64? = nil, originalFilename: String? = nil,
+        originalFilenameRaw: String? = nil, declaredMime: String? = nil, capturedAt: Instant? = nil,
+        capturedAtPrecision: CapturedAtPrecision? = nil, capturedMonoNs: Int64? = nil, cloudPolicy: CloudPolicy
+    ) {
+        self.id = id
+        self.blobSHA256 = blobSHA256
+        self.role = role
+        self.seq = seq
+        self.originalFilename = originalFilename
+        self.originalFilenameRaw = originalFilenameRaw
+        self.declaredMime = declaredMime
+        self.capturedAt = capturedAt
+        self.capturedAtPrecision = capturedAtPrecision
+        self.capturedMonoNs = capturedMonoNs
+        self.cloudPolicy = cloudPolicy
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, role, seq

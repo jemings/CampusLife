@@ -18,7 +18,11 @@ targets:
     dependencies:
       - package: CampusLifeKit
     scheme:
-      testTargets: [CampusLifeTests]
+      testTargets:
+        - CampusLifeTests
+        - package: CampusLifeKit/CampusLifeKitTests
+        - package: CampusLifeKit/WireTests
+        - package: CampusLifeKit/HarnessTests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados

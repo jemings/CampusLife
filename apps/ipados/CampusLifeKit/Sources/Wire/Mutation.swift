@@ -84,6 +84,11 @@ public struct CommitCapture: Sendable, Hashable, Codable {
     public var mutationID: String
     public var capture: CaptureCommit
 
+    public init(mutationID: String, capture: CaptureCommit) {
+        self.mutationID = mutationID
+        self.capture = capture
+    }
+
     enum CodingKeys: String, CodingKey {
         case capture
         case mutationID = "mutation_id"
@@ -94,6 +99,12 @@ public struct CreateItem: Sendable, Hashable, Codable {
     public var mutationID: String
     public var id: String
     public var data: ItemData
+
+    public init(mutationID: String, id: String, data: ItemData) {
+        self.mutationID = mutationID
+        self.id = id
+        self.data = data
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, data
@@ -130,6 +141,13 @@ public struct Patch: Sendable, Hashable, Codable {
     public var id: String
     public var set: [String: SetEntry]
 
+    public init(mutationID: String, entity: MutableEntity, id: String, set: [String: SetEntry]) {
+        self.mutationID = mutationID
+        self.entity = entity
+        self.id = id
+        self.set = set
+    }
+
     enum CodingKeys: String, CodingKey {
         case entity, id, set
         case mutationID = "mutation_id"
@@ -141,6 +159,12 @@ public struct Delete: Sendable, Hashable, Codable {
     public var entity: MutableEntity
     public var id: String
 
+    public init(mutationID: String, entity: MutableEntity, id: String) {
+        self.mutationID = mutationID
+        self.entity = entity
+        self.id = id
+    }
+
     enum CodingKeys: String, CodingKey {
         case entity, id
         case mutationID = "mutation_id"
@@ -151,6 +175,12 @@ public struct Restore: Sendable, Hashable, Codable {
     public var mutationID: String
     public var entity: MutableEntity
     public var id: String
+
+    public init(mutationID: String, entity: MutableEntity, id: String) {
+        self.mutationID = mutationID
+        self.entity = entity
+        self.id = id
+    }
 
     enum CodingKeys: String, CodingKey {
         case entity, id
@@ -263,6 +293,21 @@ public struct MutationResult: Sendable, Hashable, Codable {
     public var missingBlobs: [String]?
     public var original: FirstResult?
 
+    public init(
+        mutationID: String, result: MutationOutcome, reason: RejectReason? = nil, appliedFields: [String]? = nil,
+        conflictedFields: [String]? = nil, conflictRecordIDs: [String]? = nil, missingBlobs: [String]? = nil,
+        original: FirstResult? = nil
+    ) {
+        self.mutationID = mutationID
+        self.result = result
+        self.reason = reason
+        self.appliedFields = appliedFields
+        self.conflictedFields = conflictedFields
+        self.conflictRecordIDs = conflictRecordIDs
+        self.missingBlobs = missingBlobs
+        self.original = original
+    }
+
     enum CodingKeys: String, CodingKey {
         case result, reason, original
         case mutationID = "mutation_id"
@@ -282,6 +327,18 @@ public struct FirstResult: Sendable, Hashable, Codable {
     public var appliedFields: [String]?
     public var conflictedFields: [String]?
     public var conflictRecordIDs: [String]?
+
+    public init(
+        mutationID: String, result: MutationOutcome, reason: RejectReason? = nil, appliedFields: [String]? = nil,
+        conflictedFields: [String]? = nil, conflictRecordIDs: [String]? = nil
+    ) {
+        self.mutationID = mutationID
+        self.result = result
+        self.reason = reason
+        self.appliedFields = appliedFields
+        self.conflictedFields = conflictedFields
+        self.conflictRecordIDs = conflictRecordIDs
+    }
 
     enum CodingKeys: String, CodingKey {
         case result, reason
@@ -304,3 +361,13 @@ public enum RejectReason: String, Sendable, Hashable, Codable, CaseIterable {
     case linkTargetMissing = "link_target_missing"
     case unsupportedEntity = "unsupported_entity"
 }
+
+extension SetEntry {
+    public init(seen: Seen, to: JSONValue) {
+        self.seen = seen
+        self.to = to
+    }
+}
+
+/// The x-text columns of each entity: a patch sends the from_hash of their text, not the text (E11).
+public let textColumns: [MutableEntity: Set<String>] = [.item: ["body"]]

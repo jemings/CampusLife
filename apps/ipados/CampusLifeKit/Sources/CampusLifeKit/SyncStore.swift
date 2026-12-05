@@ -1,0 +1,294 @@
+import Foundation
+import Wire
+
+/// The side of the store the sync engine drives: what to upload and send next, and what the Hub answered. It keeps
+/// Android's rules (data/SyncStore.kt) under the same names.
+public final class SyncStore {
+    public struct Upload: Sendable, Hashable {
+        public let sha256: String
+        public let size: Int64
+        public let state: TransferState
+        public let file: URL
+    }
+
+    public struct Outgoing: Sendable, Hashable {
+        public let mutationID: String
+        public let body: String
+    }
+
+    /// What the heartbeat reports of this device (device/status).
+    public struct Backlog: Sendable, Hashable {
+        public var pendingCaptures: Int64
+        public var pendingMutations: Int64
+        public var rejectedMutations: Int64
+        public var cacheBytes: Int64
+        public var blobBytes: Int64
+    }
+
+    public static let maxBatch = 200
+
+    /// How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list.
+    public static let commitRetries: Int64 = 3
+
+    /// How long a settled Mutation is kept after its answer (D24); Android keeps the same.
+    public static let sentRetentionDays: Int64 = 60
+
+    private let db: StoreDatabase
+    private let files: BlobFiles
+    private let now: () -> Instant
+
+    public init(db: StoreDatabase, files: BlobFiles, now: @escaping () -> Instant) {
+        self.db = db
+        self.files = files
+        self.now = now
+    }
+
+    /// The Hub this store syncs with, its base epoch and the feed cursor; nil before the first GET /v1/hub.
+    public func standing() throws -> SyncMeta? {
+        try db.meta()
+    }
+
+    /// Takes the epoch of the first GET /v1/hub as the base epoch; only epochChanged changes it later (D24).
+    public func knowHub(hubID: String, epoch: String) throws {
+        try db.inTransaction {
+            if try db.meta() == nil {
+                try db.putMeta(SyncMeta(hubID: hubID, epoch: epoch, cursor: 0))
+            }
+        }
+    }
+
+    /// The Hub answered 409 epoch_changed, as after a restore (D24): the cache goes, the feed is read from 0 under
+    /// epoch, and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its first
+    /// order. The rejected list stays as it is: whether to send a refused Mutation again is the user's to decide.
+    public func epochChanged(_ epoch: String) throws {
+        try db.inTransaction {
+            guard try db.restart(epoch: epoch) == 1 else {
+                throw StoreError.notNow("the epoch changed before the Hub is known")
+            }
+            try db.clearCache()
+            let unsent = try db.outboxRows(in: unsentStates)
+            for row in try db.outboxRows(in: keptAsSentStates) {
+                try db.requeue(seq: row.seq, to: try TransferState.of(row.state).after(.epochChanged))
+            }
+            for row in unsent {
+                try db.removeOutbox(seq: row.seq)
+                try db.addOutbox(
+                    mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID, body: row.body,
+                    state: try TransferState.of(row.state), result: row.result, answeredAtMs: row.answeredAtMs,
+                    retries: row.retries
+                )
+            }
+        }
+    }
+
+    /// The user confirmed pairing with a Hub other than the one this store synced with: the meta and the cache go,
+    /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent. A
+    /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
+    /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
+    public func changeHub() throws {
+        try db.inTransaction {
+            try db.clearMeta()
+            try db.clearCache()
+            try db.removeExceptCommits(in: keptAsSentStates)
+            for row in try db.outboxRows(in: keptAsSentStates) {
+                try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.hubChanged))
+            }
+            for row in try db.outboxRows(in: [.rejected]) {
+                try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
+            }
+            try db.forgetAnswers()
+        }
+    }
+
+    /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
+    public func stop(_ reason: String) throws {
+        try db.setStopped(reason)
+    }
+
+    /// The user acted on a stop, or the stop no longer holds: the next pass asks the Hub again.
+    public func resume() throws {
+        try db.setStopped(nil)
+    }
+
+    /// Sets a Mutation aside that makes the Hub refuse any batch it is in; the user sees it with the rejected.
+    public func refuse(mutationID: String) throws {
+        try db.inTransaction {
+            guard let row = try db.outbox(mutationID: mutationID) else { return }
+            let from = try TransferState.of(row.state)
+            let to = from.after(.unsendable)
+            if to != from {
+                try db.move(seq: row.seq, to: to)
+            }
+        }
+    }
+
+    /// Forgets settled Mutations answered more than sentRetentionDays ago (D24). An answer the Hub decided starts the
+    /// retention again, a duplicate only when no answer came before. A capture.commit is kept.
+    @discardableResult
+    public func forgetSent() throws -> Int {
+        try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
+    }
+
+    public func backlog() throws -> Backlog {
+        Backlog(
+            pendingCaptures: try db.unacknowledged(),
+            pendingMutations: try db.count(in: unsentStates),
+            rejectedMutations: try db.count(in: [.rejected]),
+            cacheBytes: try db.cacheBytes(),
+            blobBytes: try db.blobBytes()
+        )
+    }
+
+    /// Blobs the Hub does not have yet, oldest first.
+    public func uploads() throws -> [Upload] {
+        try db.unstoredBlobs().map { row in
+            Upload(sha256: row.sha256, size: row.size, state: try TransferState.of(row.state), file: files.file(row.sha256))
+        }
+    }
+
+    public func onUpload(sha256: String, event: BlobEvent) throws {
+        if event == .copyLost {
+            return try lose(sha256)
+        }
+        try db.inTransaction { try moveBlob(sha256, event) }
+    }
+
+    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made.
+    public func nextBatch(max: Int = SyncStore.maxBatch) throws -> [Outgoing] {
+        try db.pending(max: max).map { Outgoing(mutationID: $0.mutationID, body: $0.body) }
+    }
+
+    /// The Mutation the next batch starts with.
+    public func firstPending() throws -> String? {
+        try db.pending(max: 1).first?.mutationID
+    }
+
+    public func onResults(_ results: [MutationResult]) throws {
+        try db.inTransaction {
+            for result in results {
+                try answer(result)
+            }
+        }
+    }
+
+    /// Marks the start of a pull: Mutations applied before it leave the overlay when it finishes.
+    public func beginPull() throws {
+        try db.inTransaction { try moveAll(.acked, .pullBegun) }
+    }
+
+    /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
+    /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
+    /// JSON encoded again from the decoded page, not as the Hub's text.
+    public func applyPage(_ page: ChangesPage) throws {
+        try db.inTransaction {
+            guard try db.setCursor(page.nextSince) == 1 else {
+                throw StoreError.notNow("a changes page arrived before the Hub is known")
+            }
+            for change in page.changes {
+                if change.deleted || change.data == nil {
+                    try db.removeCached(entity: change.entity.rawValue, id: change.id)
+                } else if let data = change.data {
+                    try db.putCached(
+                        CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: try jsonText(data))
+                    )
+                }
+            }
+            if !page.hasMore {
+                try moveAll(.pulling, .pullDone)
+            }
+        }
+    }
+
+    private func answer(_ result: MutationResult) throws {
+        guard let row = try db.outbox(mutationID: result.mutationID) else { return }
+        let decided = result.decided()
+        let event: OutboxEvent?
+        switch decided.result {
+        case .applied:
+            event = .applied
+        case .conflict:
+            event = (decided.appliedFields ?? []).isEmpty ? .conflicted : .partlyApplied
+        case .rejected:
+            event = (decided.conflictRecordIDs ?? []).isEmpty ? .refused : .recorded
+        case .retry:
+            event = missingBlobsEvent(row, missing: result.missingBlobs ?? [])
+        case .duplicate, .notAttempted:
+            event = nil
+        }
+        guard let event else { return }
+        let from = try TransferState.of(row.state)
+        let to = from.after(event)
+        if to == from { return }
+        let missing = result.missingBlobs ?? []
+        switch event {
+        case .blobsMissing:
+            try db.retried(seq: row.seq, to: to, retries: row.retries + 1)
+            for sha256 in missing {
+                try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
+                try moveBlob(sha256, .hubLostBlob)
+            }
+        case .blobsGone:
+            try db.end(seq: row.seq, to: to, result: try jsonText(result))
+            for sha256 in missing {
+                if try files.has(sha256) || db.stillNeed(sha256: sha256) {
+                    try moveBlob(sha256, .hubLostBlob)
+                } else {
+                    try db.removeBlob(sha256: sha256)
+                }
+            }
+        case .retriesSpent:
+            try db.end(seq: row.seq, to: to, result: try jsonText(result))
+        default:
+            if result.result == .duplicate {
+                try db.remembered(seq: row.seq, to: to, result: try jsonText(result), nowMs: now().millisecondsSinceEpoch)
+            } else {
+                try db.decided(seq: row.seq, to: to, result: try jsonText(result), nowMs: now().millisecondsSinceEpoch)
+            }
+        }
+    }
+
+    /// A capture.commit the Hub answers retry missing_blobs uploads them and goes again, unless a copy is gone or this
+    /// is its commitRetries-th retry answer in a row. An upload that fails meanwhile is no answer and keeps the commit
+    /// held, so it does not count.
+    private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) -> OutboxEvent? {
+        if row.entity != EntityName.capture.rawValue || missing.isEmpty { return nil }
+        if !missing.allSatisfy(files.has) { return .blobsGone }
+        if row.retries + 1 >= Self.commitRetries { return .retriesSpent }
+        return .blobsMissing
+    }
+
+    private func moveBlob(_ sha256: String, _ event: BlobEvent) throws {
+        guard let row = try db.blob(sha256: sha256) else { return }
+        let from = try TransferState.of(row.state)
+        let to = from.after(event)
+        if to == from { return }
+        try db.moveBlob(sha256: sha256, to: to)
+        if to == .stored {
+            try db.settleHeldCommits()
+        }
+    }
+
+    /// The uploader found the copy of a Blob the Hub does not have yet gone, or the Hub found the bytes it got
+    /// different. Hashed again here, a copy that still holds its bytes is uploaded again; otherwise the file and its
+    /// row go.
+    private func lose(_ sha256: String) throws {
+        let state = try db.blob(sha256: sha256)?.state
+        if state == nil || state == TransferState.stored.column { return }
+        if try files.verify(sha256) {
+            return try db.inTransaction { try moveBlob(sha256, .sessionLost) }
+        }
+        try files.drop(sha256)
+        try db.inTransaction {
+            if try db.blob(sha256: sha256)?.state == TransferState.stored.column { return }
+            try db.removeBlob(sha256: sha256)
+            try db.settleHeldCommits()
+        }
+    }
+
+    private func moveAll(_ state: TransferState, _ event: OutboxEvent) throws {
+        let to = state.after(event)
+        for row in try db.outboxRows(in: [state]) {
+            try db.move(seq: row.seq, to: to)
+        }
+    }
+}

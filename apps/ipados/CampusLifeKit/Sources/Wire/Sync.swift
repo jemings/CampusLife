@@ -27,6 +27,14 @@ public struct ChangesPage: Sendable, Hashable, Codable {
     public var nextSince: Int64
     public var hasMore: Bool
 
+    public init(hubID: String, epoch: String, changes: [Change], nextSince: Int64, hasMore: Bool) {
+        self.hubID = hubID
+        self.epoch = epoch
+        self.changes = changes
+        self.nextSince = nextSince
+        self.hasMore = hasMore
+    }
+
     enum CodingKeys: String, CodingKey {
         case epoch, changes
         case hubID = "hub_id"
@@ -43,6 +51,14 @@ public struct Change: Sendable, Hashable, Codable {
     public var rev: Int64
     public var deleted: Bool
     public var data: [String: JSONValue]?
+
+    public init(entity: EntityName, id: String, rev: Int64, deleted: Bool, data: [String: JSONValue]? = nil) {
+        self.entity = entity
+        self.id = id
+        self.rev = rev
+        self.deleted = deleted
+        self.data = data
+    }
 
     public func row() throws -> FeedRow? {
         try data.map { try FeedRow.read(entity: entity, data: $0) }

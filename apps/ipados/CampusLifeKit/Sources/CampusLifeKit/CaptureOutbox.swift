@@ -1,0 +1,152 @@
+import Foundation
+import Wire
+
+/// The write seam for Captures: ids, Blob files and the capture.commit are made in here (Android's
+/// data/CaptureOutbox.kt). A sealed Capture's commit waits held until every Blob of it is stored.
+public final class CaptureOutbox {
+    /// One file of a Capture; filename is the name as received.
+    public struct NewFile: Sendable, Hashable {
+        public var role: AttachmentRole
+        public var cloudPolicy: CloudPolicy
+        public var filename: String?
+        public var declaredMime: String?
+        public var seq: Int64?
+        public var capturedAt: Instant?
+        public var capturedAtPrecision: CapturedAtPrecision?
+        public var capturedMonoNs: Int64?
+
+        public init(
+            role: AttachmentRole, cloudPolicy: CloudPolicy, filename: String? = nil, declaredMime: String? = nil,
+            seq: Int64? = nil, capturedAt: Instant? = nil, capturedAtPrecision: CapturedAtPrecision? = nil,
+            capturedMonoNs: Int64? = nil
+        ) {
+            self.role = role
+            self.cloudPolicy = cloudPolicy
+            self.filename = filename
+            self.declaredMime = declaredMime
+            self.seq = seq
+            self.capturedAt = capturedAt
+            self.capturedAtPrecision = capturedAtPrecision
+            self.capturedMonoNs = capturedMonoNs
+        }
+    }
+
+    private static let openSeal = "open"
+    private static let sealedSeal = "sealed"
+
+    private let db: StoreDatabase
+    private let files: BlobFiles
+    private let now: () -> Instant
+
+    public init(db: StoreDatabase, files: BlobFiles, now: @escaping () -> Instant) {
+        self.db = db
+        self.files = files
+        self.now = now
+    }
+
+    /// Writes an open Capture; returns its id.
+    public func open(
+        origin: Origin, links: [CaptureLink] = [], categoryHint: String? = nil, userNote: String? = nil,
+        url: String? = nil
+    ) throws -> String {
+        let itemReference = #/item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/#
+        for link in links where link.to.wholeMatch(of: itemReference) == nil {
+            throw StoreError.refused("a link names an item, not \(link.to)")
+        }
+        let draft = CaptureCommit(
+            id: newID(), createdAt: now(), origin: origin, categoryHint: categoryHint, userNote: userNote, url: url,
+            links: links, attachments: []
+        )
+        let text = try jsonText(try JSONValue(encoding: draft).canonical())
+        try db.addCapture(LocalCapture(id: draft.id, seal: Self.openSeal, draft: text))
+        return draft.id
+    }
+
+    /// Copies source into the Blob store and adds it to the open Capture; returns the Attachment id.
+    public func addFile(captureID: String, source: InputStream, file: NewFile) throws -> String {
+        try requireOpen(captureID)
+        let kept = try files.put(source)
+        return try db.inTransaction {
+            try requireOpen(captureID)
+            return try keep(captureID, kept, file)
+        }
+    }
+
+    /// Seals the Capture; its capture.commit goes out once every Blob is stored. Sealing again does nothing. A Capture
+    /// with no file, url or note is refused, as the Hub would refuse it: discard it instead.
+    public func seal(captureID: String, timeline: Timeline? = nil) throws {
+        try db.inTransaction {
+            guard let capture = try db.capture(id: captureID) else {
+                throw StoreError.refused("no capture \(captureID)")
+            }
+            if capture.seal == Self.sealedSeal { return }
+            var commit = try jsonValue(CaptureCommit.self, from: capture.draft)
+            let attachments = try db.attachments(captureID: captureID).map {
+                try jsonValue(CommitAttachment.self, from: $0.body)
+            }
+            // The Hub refuses an empty note (minLength), as it refuses no note.
+            guard !attachments.isEmpty || commit.url != nil || !(commit.userNote ?? "").isEmpty else {
+                throw StoreError.refused("capture \(captureID) holds no file, url or note")
+            }
+            try db.setSeal(captureID: captureID, seal: Self.sealedSeal)
+            commit.attachments = attachments
+            commit.timeline = timeline
+            try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
+            try db.settleHeldCommits()
+        }
+    }
+
+    /// Drops an open Capture that holds no file, such as a recording that died as it began.
+    public func discard(captureID: String) throws {
+        try db.inTransaction {
+            try requireOpen(captureID)
+            guard try db.attachmentCount(captureID: captureID) == 0 else {
+                throw StoreError.refused("capture \(captureID) holds files")
+            }
+            try db.removeCapture(id: captureID)
+        }
+    }
+
+    /// Whether the Capture is there and still takes files.
+    public func isOpen(captureID: String) throws -> Bool {
+        try db.capture(id: captureID)?.seal == Self.openSeal
+    }
+
+    private func keep(_ captureID: String, _ kept: BlobFiles.Kept, _ file: NewFile) throws -> String {
+        let name = file.filename.flatMap { $0.isEmpty ? nil : $0 }
+        let canonical = name.map(nfc)
+        let attachment = CommitAttachment(
+            id: newID(), blobSHA256: kept.sha256, role: file.role, seq: file.seq, originalFilename: canonical,
+            originalFilenameRaw: sameScalars(name, canonical) ? nil : name, declaredMime: file.declaredMime,
+            capturedAt: file.capturedAt, capturedAtPrecision: file.capturedAtPrecision,
+            capturedMonoNs: file.capturedMonoNs, cloudPolicy: file.cloudPolicy
+        )
+        let position = try db.attachmentCount(captureID: captureID)
+        try db.addAttachment(
+            LocalAttachment(
+                id: attachment.id, captureID: captureID, position: position, sha256: kept.sha256,
+                body: try jsonText(attachment)
+            )
+        )
+        try db.addBlobIfAbsent(sha256: kept.sha256, size: kept.size, state: .waiting)
+        return attachment.id
+    }
+
+    private func requireOpen(_ captureID: String) throws {
+        guard try isOpen(captureID: captureID) else {
+            throw StoreError.refused("capture \(captureID) is not open")
+        }
+    }
+}
+
+/// String == compares canonical equivalence; the raw filename is kept when its code points differ.
+private func sameScalars(_ first: String?, _ second: String?) -> Bool {
+    switch (first, second) {
+    case (nil, nil):
+        true
+    case (let first?, let second?):
+        first.unicodeScalars.elementsEqual(second.unicodeScalars)
+    default:
+        false
+    }
+}

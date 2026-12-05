@@ -16,7 +16,9 @@ public func textHash(_ text: String) -> String {
             canonical.append(scalar)
         }
     }
-    return sha256(Array(String(canonical).utf8)).map { zeroPadded(Int($0), radix: 16, width: 2) }.joined()
+    var digest = SHA256()
+    digest.update(String(canonical).utf8)
+    return digest.hex()
 }
 
 private func zeroPadded(_ value: Int, radix: Int, width: Int) -> String {
@@ -39,24 +41,58 @@ private func rotatedRight(_ word: UInt32, by count: UInt32) -> UInt32 {
     (word >> count) | (word << (32 - count))
 }
 
-/// SHA-256 (FIPS 180-4). Foundation on Linux has no digest, and the contract fixes the algorithm.
-func sha256(_ message: [UInt8]) -> [UInt8] {
-    var state: [UInt32] = [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19]
-    var padded = message
-    padded.append(0x80)
-    while padded.count % 64 != 56 {
-        padded.append(0)
+/// SHA-256 (FIPS 180-4), fed in pieces so a large file is hashed as it is read. Foundation on Linux has no digest,
+/// and the contract fixes the algorithm.
+public struct SHA256: Sendable {
+    private var state: [UInt32] = [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
+    ]
+    private var pending: [UInt8] = []
+    private var length: UInt64 = 0
+
+    public init() {}
+
+    public mutating func update(_ bytes: some Sequence<UInt8>) {
+        for byte in bytes {
+            pending.append(byte)
+            length &+= 1
+            if pending.count == 64 {
+                compress(pending[...])
+                pending.removeAll(keepingCapacity: true)
+            }
+        }
     }
-    let bitLength = UInt64(message.count) * 8
-    for shift in stride(from: 56, through: 0, by: -8) {
-        padded.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
+
+    /// The digest of every byte given so far.
+    public func finalize() -> [UInt8] {
+        var copy = self
+        var tail = copy.pending
+        tail.append(0x80)
+        while tail.count % 64 != 56 {
+            tail.append(0)
+        }
+        let bitLength = length &* 8
+        for shift in stride(from: 56, through: 0, by: -8) {
+            tail.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
+        }
+        for block in stride(from: 0, to: tail.count, by: 64) {
+            copy.compress(tail[block..<(block + 64)])
+        }
+        return copy.state.flatMap { word in [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: word >> UInt32($0)) } }
     }
-    var schedule = [UInt32](repeating: 0, count: 64)
-    for block in stride(from: 0, to: padded.count, by: 64) {
+
+    /// The digest as lowercase hex, as a Blob's sha256 is written.
+    public func hex() -> String {
+        finalize().map { zeroPadded(Int($0), radix: 16, width: 2) }.joined()
+    }
+
+    private mutating func compress(_ block: ArraySlice<UInt8>) {
+        let start = block.startIndex
+        var schedule = [UInt32](repeating: 0, count: 64)
         for index in 0..<16 {
             var word: UInt32 = 0
             for offset in 0..<4 {
-                word = (word << 8) | UInt32(padded[block + index * 4 + offset])
+                word = (word << 8) | UInt32(block[start + index * 4 + offset])
             }
             schedule[index] = word
         }
@@ -90,5 +126,4 @@ func sha256(_ message: [UInt8]) -> [UInt8] {
             state[index] = state[index] &+ rounds[index]
         }
     }
-    return state.flatMap { word in [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: word >> UInt32($0)) } }
 }
