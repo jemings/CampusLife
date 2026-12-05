@@ -6,7 +6,9 @@ The admin app is test_admin's, with a ProviderGateway over the fake provider. Ev
 import hashlib
 import html
 import json
+import os
 import re
+import stat
 import uuid
 from decimal import Decimal
 
@@ -884,7 +886,9 @@ async def test_a_body_gone_between_the_search_and_the_read_asks_to_ask_again(tmp
         _, artifact_id, _ = await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
         await indexed(admin)
         made = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)))
-        admin.core.blobs.path_of(made["content_blob"]).unlink()
+        body = admin.core.blobs.path_of(made["content_blob"])
+        os.chmod(body, stat.S_IRUSR | stat.S_IWUSR)  # blobs are read-only; Windows refuses to unlink one
+        body.unlink()
         answer = await asked(client)
 
     assert answer.status_code == 409 and "다시 물어 주세요" in answer.text
