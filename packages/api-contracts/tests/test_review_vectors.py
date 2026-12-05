@@ -39,6 +39,7 @@ def test_the_locator_text_vectors_cover_every_known_kind_and_the_unknown():
     assert {vector.name for vector in LOCATOR_TEXT} >= {
         "media_time_within_one_second", "media_time_past_99_hours", "doc_path_before_first_heading",
         "sheet_range_of_a_delimited_file", "a_later_version_of_a_known_kind", "unknown_kind_without_a_blob",
+        "doc_path_largest_block_index", "doc_path_precomposed_heading",
     }
 
 
