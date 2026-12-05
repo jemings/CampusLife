@@ -100,7 +100,7 @@ struct HubE2ETests {
             guard let cached = try store.db.cached(entity: change.entity.rawValue, id: change.id), cached.rev == change.rev else {
                 continue
             }
-            #expect(cached.data == text, "\(change.entity.rawValue) \(change.id)")
+            #expect(Array(cached.data.utf8) == text.map { Array($0.utf8) }, "\(change.entity.rawValue) \(change.id)")
             compared.append(change.id)
         }
         #expect(compared.contains(course))

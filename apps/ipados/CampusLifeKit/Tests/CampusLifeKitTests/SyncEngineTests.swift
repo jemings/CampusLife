@@ -594,10 +594,118 @@ struct SyncEngineTests {
 
         #expect(try engine().run(allowLarge: false) == .synced())
 
-        #expect(try store.db.cached(entity: "item", id: Self.rowID) == CachedRow(entity: "item", id: Self.rowID, rev: 7, data: row))
+        let cached = try #require(try store.db.cached(entity: "item", id: Self.rowID))
+        #expect(cached.rev == 7)
+        #expect(Array(cached.data.utf8) == Array(row.utf8))
         #expect(try store.db.cached(entity: "item", id: Self.goneID) == nil)
         #expect(hub.statuses.first?["cache_bytes"] == .integer(Int64(row.utf8.count)))
         #expect(try sync.standing()?.cursor == 8)
+    }
+
+    @Test func theCacheKeepsTheBytesOfDecomposedAndAstralText() throws {
+        let row = #"{"title":"cafe\#u{301} \#u{1D11E}","id":"\#(Self.rowID)","kind":"course"}"#
+        let body = #"{"hub_id":"\#(F.hubID)","epoch":"\#(F.epoch)","changes":[{"entity":"item","id":"\#(Self.rowID)","rev":7,"#
+            + #""deleted":false,"data":\#(row)}],"next_since":7,"has_more":false}"#
+        try sync.knowHub(hubID: F.hubID, epoch: F.epoch)
+        hub.once({ $0.path == "/v1/changes" }) { _ in hub.response(200, body) }
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        let cached = try #require(try store.db.cached(entity: "item", id: Self.rowID))
+        #expect(Array(cached.data.utf8) == Array(row.utf8))
+    }
+
+    @Test func aPullFollowsHasMoreToTheLastPage() throws {
+        let first = UUID().uuidString.lowercased()
+        let second = UUID().uuidString.lowercased()
+        hub.write("item", first, ["id": .string(first)])
+        hub.write("item", second, ["id": .string(second)])
+        hub.once({ $0.path == "/v1/changes" }) { _ in
+            hub.response(
+                200,
+                #"{"hub_id":"\#(F.hubID)","epoch":"\#(F.epoch)","changes":[{"entity":"item","id":"\#(first)","rev":1,"#
+                    + #""deleted":false,"data":{"id":"\#(first)"}}],"next_since":1,"has_more":true}"#
+            )
+        }
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        #expect(hub.asked("GET", "/v1/changes").map { $0.query["since"] } == ["0", "1"])
+        #expect(try store.db.cached(entity: "item", id: first) != nil)
+        #expect(try store.db.cached(entity: "item", id: second) != nil)
+        #expect(try sync.standing()?.cursor == 2)
+    }
+
+    @Test func aPageThatDoesNotMoveTheCursorIsAHubThatFailed() throws {
+        hub.once({ $0.path == "/v1/changes" }) { _ in
+            hub.response(200, #"{"hub_id":"\#(F.hubID)","epoch":"\#(F.epoch)","changes":[],"next_since":0,"has_more":true}"#)
+        }
+
+        #expect(try engine().run(allowLarge: false) == .hubFailed)
+
+        #expect(hub.asked("GET", "/v1/changes").count == 1)
+    }
+
+    @Test func aFinalizeThatFindsChunksMissingSendsOnlyThose() throws {
+        let id = try sealedCapture(F.nist448)
+        hub.once({ $0.method == "PUT" && $0.path.hasSuffix("/chunks/3") }) { _ in hub.response(204, "") }
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        #expect(chunksSent(F.nist448SHA) == Array(0...13) + [3])
+        #expect(hub.asked("POST", "/v1/blobs/uploads").count == 1)
+        #expect(hub.asked("POST", "/v1/blobs/uploads/\(F.nist448SHA)/finalize").count == 2)
+        #expect(try commitState(id) == .settled)
+    }
+
+    @Test func anIncompleteNamingChunksOutsideTheSessionLeavesTheBlobToWait() throws {
+        _ = try sealedCapture(F.abc)
+        hub.once({ $0.path.hasSuffix("/finalize") }) { _ in
+            hub.refusal(409, "incomplete", ["missing_chunks": .array([.integer(7)])])
+        }
+
+        #expect(try engine().run(allowLarge: false) == .synced(deferred: true))
+
+        #expect(try uploads() == [Upload(F.abcSHA, .retryWait)])
+    }
+
+    @Test func aChunkMismatchHashesTheCopyAgainAndSendsIt() throws {
+        let id = try sealedCapture(F.abc)
+        hub.once({ $0.method == "PUT" }) { _ in hub.refusal(409, "chunk_mismatch") }
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        #expect(hub.asked("POST", "/v1/blobs/uploads").count == 2)
+        #expect(try commitState(id) == .settled)
+    }
+
+    @Test func contractTooOldOnABlobUploadStopsTheSyncAndLeavesTheBlobWaiting() throws {
+        _ = try engine().run(allowLarge: false)
+        _ = try sealedCapture(F.abc)
+        hub.once({ $0.path == "/v1/blobs/uploads" }) { _ in hub.refusal(400, "contract_too_old") }
+
+        #expect(try engine().run(allowLarge: false) == .contractTooOld)
+
+        #expect(try uploads() == [Upload(F.abcSHA, .waiting)])
+    }
+
+    @Test func afterSettingOneAsideTheRestGoesInFullBatchesAgain() throws {
+        _ = try create("A")
+        let unreadable = UUID().uuidString.lowercased()
+        let unreadableItem = UUID().uuidString.lowercased()
+        try store.db.addOutbox(
+            mutationID: unreadable, op: "create", entity: "item", entityID: unreadableItem,
+            body: #"{"mutation_id":"\#(unreadable)","op":"create","entity":"item","id":"\#(unreadableItem)","#
+                + #""data":{"kind":"course","title":"B","fields":{"credits":1E+400}}}"#,
+            state: .pending
+        )
+        for title in ["C", "D", "E"] {
+            _ = try create(title)
+        }
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        #expect(hub.asked("POST", "/v1/mutations").map(batchSize) == [5, 2, 1, 1, 3])
     }
 
     @Test func aFinalizeWaitsLongerForALargerBlob() throws {

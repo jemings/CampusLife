@@ -18,7 +18,7 @@ struct ReceivedPageTests {
                 + #"{"data":\#(second),"entity":"note","id":"b","rev":2,"deleted":false}"#
         ))
 
-        #expect(received.rowTexts == [first, second])
+        #expect(received.rowTexts.map { $0.map { Array($0.utf8) } } == [Array(first.utf8), Array(second.utf8)])
         #expect(received.page.changes.map(\.id) == ["a", "b"])
         #expect(received.page.nextSince == 9)
         #expect(received.page.hasMore)
@@ -41,6 +41,12 @@ struct ReceivedPageTests {
         #expect(received.rowTexts == [#"{"changes":[1]}"#])
     }
 
+    @Test func aMemberNameWrittenWithEscapesIsReadAsTheDecoderReadsIt() throws {
+        let received = try ReceivedPage(page(#"{"entity":"item","id":"a","rev":1,"deleted":false,"data":{"x":1}}"#))
+
+        #expect(received.rowTexts == [#"{"x":1}"#])
+    }
+
     @Test func aPageWhoseTextDoesNotMatchItsDecodingIsRefused() {
         let twice = Data(#"{"hub_id":"\#(Self.hub)","epoch":"\#(Self.epoch)","changes":[],"changes":[],"next_since":0,"has_more":false}"#.utf8)
         #expect(throws: (any Error).self) { try ReceivedPage(twice) }
@@ -59,6 +65,7 @@ struct UUIDTests {
         #expect(!isUUID("0d9c8b7a-6f5e-4d3c-7b2a-1f0e9d8c7b6a"))
         #expect(!isUUID("0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a\n"))
         #expect(!isUUID("0d9c8b7a+6f5e-4d3c-8b2a-1f0e9d8c7b6a"))
+        #expect(!isUUID("0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6g"))
         #expect(!isUUID("not-a-uuid"))
     }
 }
