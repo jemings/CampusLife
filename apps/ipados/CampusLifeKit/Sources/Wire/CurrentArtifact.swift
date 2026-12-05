@@ -11,7 +11,7 @@ public func currentArtifact(
 }
 
 private func orderKey(_ artifact: [String: JSONValue]) -> (String, String) {
-    (stringMember(artifact["created_at"]) ?? "", "")
+    (stringMember(artifact["created_at"]) ?? "", stringMember(artifact["id"]) ?? "")
 }
 
 private func stringMember(_ value: JSONValue?) -> String? {
