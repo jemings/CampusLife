@@ -6,6 +6,10 @@ the prompt, written there as its mark [B:n]; a block id is unique within one bod
 Artifact and its id. The model cites aliases, in its text as marks or as a list in structured output, and resolve()
 maps them back, refusing any alias this prompt did not hold: what a model writes is not trusted. The aliases are
 short so the model copies them whole; a 64-character id costs tokens and is miscopied.
+
+marks() reads whatever looks like a mark, a bracket opening on B and a colon, as it is, so a misshapen one ([B:0],
+[B:01], [B: 1], or a list [B:2, B:3]) reaches resolve() and is refused rather than left in the text unchecked. A list
+is not read as its aliases: the prompt names one alias a mark, and output of another shape is refused (decision 6).
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 ALIAS = re.compile("B:[1-9][0-9]{0,5}")
-MARK = re.compile(r"\[(B:[1-9][0-9]{0,5})\]")
+MARK = re.compile(r"\[(\s*B\s*:[^\]]*)\]")
 
 
 class CitationRefused(ValueError):
@@ -58,7 +62,7 @@ def allowed(blocks: Iterable[tuple[str, Mapping]]) -> Allowed:
 
 
 def marks(text: str) -> list[str]:
-    """The aliases text cites with marks, in order, repeats kept."""
+    """What the marks in text cite, in order, repeats kept: an alias, or a misshapen mark's text for resolve() to refuse."""
     return MARK.findall(text)
 
 
