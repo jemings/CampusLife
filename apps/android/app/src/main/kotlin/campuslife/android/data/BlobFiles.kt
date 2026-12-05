@@ -51,7 +51,7 @@ open class BlobFiles(private val dir: File) {
      * Runs [unname], which removes every row that names the copies it returns, then deletes those copies, while no
      * [put] runs (#136). A copy whose delete fails is left, and the others still go.
      */
-    fun forget(unname: () -> Set<String>): Forgotten = run {
+    fun forget(unname: () -> Set<String>): Forgotten = synchronized(lock) {
         val copies = unname()
         val left = mutableMapOf<String, IOException>()
         for (sha256 in copies) {
