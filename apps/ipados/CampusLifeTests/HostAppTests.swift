@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import UIKit
 
+@testable import CampusLife
+
 struct HostAppTests {
     @Test func runsInsideTheAppBundle() {
         #expect(Bundle.main.bundleIdentifier == "campuslife.ipados")
@@ -33,16 +35,15 @@ struct HostAppTests {
         #expect(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
     }
 
-    /// Decision 13: a locked iPad that was unlocked once since it started can still sync in the background.
-    @Test func theStoreOpensFromTheFirstUnlock() throws {
-        let directory = try FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
-        ).appending(path: "CampusLife", directoryHint: .isDirectory)
+    /// The simulator reports no file protection, given or not, so a device checks the class itself (#115). Here giving
+    /// it must not fail the launch.
+    @Test func theStoreIsGivenItsProtectionWithoutFailingTheLaunch() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "protect-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("store".utf8).write(to: directory.appending(path: "store.db"))
 
-        for path in [directory.path, directory.appending(path: "store.db").path] {
-            let protection = try FileManager.default.attributesOfItem(atPath: path)[.protectionKey] as? FileProtectionType
-            #expect(protection == .completeUntilFirstUserAuthentication, "\(path): \(String(describing: protection))")
-        }
+        try Parts.protect(directory)
     }
 
     @Test func theCameraIsAskedForWithAReasonAsTheQRCodeNeedsIt() throws {
