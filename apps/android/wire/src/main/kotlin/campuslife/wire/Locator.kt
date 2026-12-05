@@ -35,7 +35,11 @@ sealed interface Locator {
         override val blob: String,
         @SerialName("heading_path") val headingPath: List<String>,
         @SerialName("block_index") val blockIndex: Long,
-    ) : Locator
+    ) : Locator {
+        init {
+            require(blockIndex >= 0) { "a doc_path block_index counts from 0" }
+        }
+    }
 
     @Serializable
     data class SheetRange(val v: Long, override val blob: String, val sheet: String? = null, val a1: String) : Locator
@@ -152,8 +156,8 @@ class LocatorWords(
     val partOfPage: String,
     val slide: (Long) -> String,
     val shape: (Long) -> String,
-    /** The paragraph under the headings of a doc_path, counted from 1. */
-    val paragraph: (Long) -> String,
+    /** The paragraph under the headings of a doc_path, counted from 1: up to 2^63, past a Long. */
+    val paragraph: (ULong) -> String,
     val line: (Long) -> String,
     val lines: (start: Long, end: Long) -> String,
     val partOfImage: String,
@@ -166,7 +170,7 @@ fun Locator.text(words: LocatorWords): String = when (this) {
     is Locator.PdfPage -> words.page(page) + if (box != null) words.partOfPage else ""
     is Locator.Slide -> words.slide(slide) + (shape?.let(words.shape) ?: "")
     is Locator.DocPath -> {
-        val paragraph = words.paragraph(blockIndex + 1)
+        val paragraph = words.paragraph(blockIndex.toULong() + 1u)
         if (headingPath.isEmpty()) paragraph else "§ ${headingPath.joinToString(" › ")} $paragraph"
     }
     is Locator.SheetRange -> sheet?.let { "$it!$a1" } ?: a1
