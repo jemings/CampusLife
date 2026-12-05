@@ -80,6 +80,12 @@ CREATE TABLE provider_prices (
     PRIMARY KEY (provider, model, unit)
 );
 
+-- Every provider call reads what was spent this month and by its job from the audit log, in the one write
+-- transaction, and the log only grows: these let it find the sends and each send's result without reading the rest.
+CREATE INDEX audit_log_provider_sends_by_time ON audit_log (at) WHERE event = 'provider_send';
+CREATE INDEX audit_log_provider_sends_by_job ON audit_log (json_extract(details_json, '$.job_key')) WHERE event = 'provider_send';
+CREATE INDEX audit_log_provider_results ON audit_log (json_extract(details_json, '$.call_id')) WHERE event = 'provider_result';
+
 -- What the user approved for a job, or for a request outside the job runner under a key of its own (#8 decision 9):
 -- a confirmation of a cloud send or a send past the budget, up to estimate USD for the whole job (NULL: a cost the
 -- Hub could not price, approved as unknown).

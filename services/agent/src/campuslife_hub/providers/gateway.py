@@ -169,15 +169,24 @@ def _month_start(now: datetime) -> str:
     return instant(local.replace(day=1, hour=0, minute=0, second=0, microsecond=0))
 
 
+_SENDS = (
+    "SELECT sent.details_json, (SELECT result.details_json FROM audit_log AS result"
+    f" WHERE result.event = '{AuditEvent.PROVIDER_RESULT.value}'"
+    "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
+    f" FROM audit_log AS sent WHERE sent.event = '{AuditEvent.PROVIDER_SEND.value}' AND "
+)
+"""The sends and each one's result. The events are written into the statement, not bound, so the planner can take the
+partial indexes migration 0014 put on audit_log for them; every call reads this in the one write transaction."""
+
+
 def _spent(tx: Tx, *, since: str | None = None, job_key: str | None = None) -> Decimal:
     """What the sends since that instant, or of that job_key, cost: each its result's cost, else its estimate."""
-    rows = tx.execute(
-        "SELECT sent.details_json, (SELECT result.details_json FROM audit_log AS result WHERE result.event = ?"
-        "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
-        " FROM audit_log AS sent WHERE sent.event = ? AND (? IS NULL OR sent.at >= ?)"
-        " AND (? IS NULL OR json_extract(sent.details_json, '$.job_key') = ?)",
-        (AuditEvent.PROVIDER_RESULT.value, AuditEvent.PROVIDER_SEND.value, since, since, job_key, job_key),
-    )
+    if (since is None) == (job_key is None):
+        raise TypeError("spending is read since an instant or for a job_key")
+    if since is not None:
+        rows = tx.execute(_SENDS + "sent.at >= ?", (since,))
+    else:
+        rows = tx.execute(_SENDS + "json_extract(sent.details_json, '$.job_key') = ?", (job_key,))
     total = Decimal(0)
     for sent, result in rows:
         answered = json.loads(result) if result is not None else {}
