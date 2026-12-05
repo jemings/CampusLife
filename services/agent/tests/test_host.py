@@ -31,6 +31,7 @@ from campuslife_hub.job_runner import JobRegistry, JobRunner
 from campuslife_hub.jobs import JobSpec, JobState, Pipeline, Succeeded
 from campuslife_hub.local_import import import_files
 from campuslife_hub.pipelines import default_registry
+from campuslife_hub.providers.gateway import ProviderGateway
 from campuslife_hub.redaction import Redactor, file_handler
 from campuslife_hub.sync import create_sync_app, refuse_every_bearer
 
@@ -291,6 +292,32 @@ async def test_a_served_hub_indexes_what_changes_for_search(tmp_path):
             return [hit.source for hit in await core.search.find("자료구조")] == [f"item:{note['id']}"]
 
         await until(found)
+
+
+async def test_the_jobs_a_served_hub_runs_reach_providers_through_its_gateway(tmp_path):
+    """#8 decision 8: the gateway is in every handler's context, over the data root's provider keys and the log's redactor."""
+    seen = []
+
+    async def probe(job, context):
+        seen.append(context.gateway)
+        return Succeeded()
+
+    registry = JobRegistry()
+    registry.handle("probe", EXTRACT, probe)
+    redactor = Redactor()
+    async with serving(tmp_path, registry=registry, redactor=redactor) as (core, *_):
+        await core.db.write(lambda tx: registry.enqueue(tx, JobSpec("probe", "item:6f1e8a52-3b7c-4d2e-9a10-5c4b3a291801", ())))
+
+        async def ran():
+            return bool(seen)
+
+        await until(ran)
+        keys = core.layout.provider_keys
+
+    [gateway] = seen
+    assert isinstance(gateway, ProviderGateway)
+    assert set(gateway.providers) == {"openai"}
+    assert (gateway.keys.directory, gateway.redactor) == (keys, redactor)
 
 
 async def test_a_failed_index_round_is_logged_and_the_next_one_runs(tmp_path, caplog):

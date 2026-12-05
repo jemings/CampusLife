@@ -160,6 +160,7 @@ async def test_the_ids_skipped_are_neither_claimed_nor_due(db):
         (Succeeded(OutcomeCode.PARTIAL), JobState.SUCCEEDED, OutcomeCode.PARTIAL, None),
         (Failed("not a PDF", OutcomeCode.CORRUPT), JobState.FAILED, OutcomeCode.CORRUPT, "not a PDF"),
         (Blocked(OutcomeCode.PASSWORD_REQUIRED, "encrypted"), JobState.BLOCKED, OutcomeCode.PASSWORD_REQUIRED, "encrypted"),
+        (Blocked(OutcomeCode.CONFIRMATION_REQUIRED, "ask first"), JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED, "ask first"),
     ],
 )
 async def test_a_finished_job_keeps_its_state_outcome_and_error(db, result, state, code, error):

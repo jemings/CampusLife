@@ -196,3 +196,71 @@ def test_migration_0013_leaves_a_hub_restored_at_null():
     migrate(conn)
 
     assert conn.execute("SELECT hub_id, epoch, change_seq, restored_at FROM hub_state").fetchall() == [("h", "e", 5, None)]
+
+
+JOB_COLUMNS = (
+    "id", "job_key", "job_type", "subject_ref", "inputs", "params", "pipeline_version", "provider", "model", "prompt_version",
+    "state", "outcome_code", "attempts", "next_attempt_at", "error", "created_at", "updated_at",
+)
+OLD_JOBS = [
+    ("j1", "k1", "extract.text", "blob:" + "a" * 64, '["' + "a" * 64 + '"]', "{}", "text-1", None, None, None, "succeeded", None, 1, None, None, "t0", "t1"),
+    ("j2", "k2", "extract.pdf", "blob:" + "b" * 64, '["' + "b" * 64 + '"]', '{"n":2}', "pdf-1", None, None, None, "succeeded", "partial", 1, None, None, "t0", "t1"),
+    ("j3", "k3", "stt", "blob:" + "c" * 64, '["' + "c" * 64 + '"]', "{}", "stt-1", "openai", "m", "1", "blocked", "policy_blocked", 1, None, "local_only", "t0", "t1"),
+    ("j4", "k4", "note", "item:x", "[]", "{}", "note-1", "openai", "m", "2", "blocked", "budget_blocked", 2, None, "over", "t0", "t1"),
+    ("j5", "k5", "extract.text", "blob:" + "d" * 64, '["' + "d" * 64 + '"]', "{}", "text-1", None, None, None, "pending", None, 0, "t0", None, "t0", "t0"),
+    ("j6", "k6", "extract.text", "blob:" + "e" * 64, '["' + "e" * 64 + '"]', "{}", "text-1", None, None, None, "failed", "corrupt", 5, None, "bad", "t0", "t1"),
+    ("j7", "released:j7", "extract.text", "blob:" + "f" * 64, '["' + "f" * 64 + '"]', "{}", "text-1", None, None, None, "cancelled", None, 0, None, None, "t0", "t1"),
+]
+
+
+def jobs_in(conn):
+    return conn.execute(f"SELECT {', '.join(JOB_COLUMNS)} FROM processing_jobs ORDER BY id").fetchall()
+
+
+def test_migration_0014_keeps_every_job_row_as_it_was_and_lets_a_job_wait_for_confirmation():
+    """#8 decision 9: confirmation_required is a new outcome, and SQLite changes a CHECK only by making the table again."""
+    conn = connect()
+    migrate(conn, MIGRATIONS[:13])
+    conn.executemany(f"INSERT INTO processing_jobs ({', '.join(JOB_COLUMNS)}) VALUES ({', '.join('?' * len(JOB_COLUMNS))})", OLD_JOBS)
+
+    migrate(conn)
+
+    assert jobs_in(conn) == OLD_JOBS
+    conn.execute("UPDATE processing_jobs SET outcome_code = 'confirmation_required', error = 'ask first' WHERE id = 'j4'")
+    assert conn.execute("SELECT state, outcome_code FROM processing_jobs WHERE id = 'j4'").fetchone() == ("blocked", "confirmation_required")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE processing_jobs SET outcome_code = 'waiting' WHERE id = 'j4'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE processing_jobs SET state = 'paused' WHERE id = 'j4'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO processing_jobs SELECT * FROM processing_jobs WHERE id = 'j1'")
+
+
+def test_migration_0014_keeps_the_indexes_and_the_trigger_that_releases_a_gone_blobs_jobs():
+    conn = connect()
+    migrate(conn, MIGRATIONS[:13])
+    before = conn.execute("SELECT type, name, tbl_name FROM sqlite_schema WHERE tbl_name IN ('processing_jobs', 'blobs') ORDER BY name").fetchall()
+    conn.executemany(f"INSERT INTO processing_jobs ({', '.join(JOB_COLUMNS)}) VALUES ({', '.join('?' * len(JOB_COLUMNS))})", OLD_JOBS)
+
+    migrate(conn)
+    conn.execute("INSERT INTO blobs (sha256, size, stored_at) VALUES (?, 1, 't0')", ("a" * 64,))
+    conn.execute("DELETE FROM blobs WHERE sha256 = ?", ("a" * 64,))
+
+    after = conn.execute("SELECT type, name, tbl_name FROM sqlite_schema WHERE tbl_name IN ('processing_jobs', 'blobs') ORDER BY name").fetchall()
+    assert after == before
+    assert conn.execute("SELECT job_key FROM processing_jobs WHERE id = 'j1'").fetchone() == ("released:j1",)
+    assert {row[0] for row in conn.execute("PRAGMA index_list(processing_jobs)")} >= {
+        "processing_jobs_due", "processing_jobs_by_subject", "processing_jobs_running",
+    }
+
+
+def test_migration_0014_makes_the_hub_local_provider_tables_with_nothing_allowed():
+    """#8 decisions 9 and 16: settings and approvals are the Hub's own, never synced; a new Hub sends to no provider."""
+    conn = connect()
+    migrate(conn)
+
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    assert {"provider_settings", "provider_allowed", "provider_routes", "provider_prices", "provider_approvals"} <= tables
+    assert [row[1] for row in conn.execute("PRAGMA table_info(provider_approvals)")] == ["job_key", "kind", "estimate", "approved_at"]
+    assert conn.execute("SELECT confirm_each_send, monthly_budget_usd, job_cap_usd FROM provider_settings").fetchall() == [(0, None, None)]
+    assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("provider_allowed", "provider_routes", "provider_prices", "provider_approvals")] == [0, 0, 0, 0]
