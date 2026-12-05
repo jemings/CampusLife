@@ -5,11 +5,13 @@ from importlib.resources import files
 from pathlib import Path
 
 from .contract import Contract, ContractError
+from .current import current_artifact
 from .headers import contract_headers
 from .jsonio import canonical_json
 from .policy import effective_cloud_policy, resolve_cloud_policy
 from .text_hash import text_hash
 from .time_rule import expand_time_rule
+from .timeline import capture_ms, position_at, segment_starts
 from .violations import Rule, RuleViolation, SchemaViolation, Violation
 
 CONTRACT_VERSION = 1
@@ -57,11 +59,15 @@ __all__ = [
     "Violation",
     "bundled_contract",
     "canonical_json",
+    "capture_ms",
     "contract_headers",
     "contract_root",
+    "current_artifact",
     "effective_cloud_policy",
     "expand_time_rule",
+    "position_at",
     "resolve_cloud_policy",
+    "segment_starts",
     "text_hash",
     "validate",
 ]

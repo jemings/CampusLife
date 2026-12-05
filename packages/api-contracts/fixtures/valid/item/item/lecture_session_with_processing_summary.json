@@ -1,0 +1,21 @@
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "kind": "lecture_session",
+  "schema_version": 1,
+  "title": "자료구조 4주차",
+  "fields": {
+    "course_id": "c56a4180-65aa-42ec-a945-5fd21dec0538",
+    "date": {
+      "date": "2026-03-23",
+      "tz": "Asia/Seoul"
+    }
+  },
+  "rev": 42,
+  "processing_summary": {
+    "succeeded": 1,
+    "blocked": 1,
+    "blocked_reasons": {
+      "budget_blocked": 1
+    }
+  }
+}

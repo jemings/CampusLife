@@ -6,6 +6,7 @@ import java.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
+import kotlinx.serialization.json.JsonObject
 
 /** capture/origin: where a Capture came from. */
 @Serializable
@@ -109,6 +110,8 @@ data class Capture(
     @SerialName("user_note") val userNote: String? = null,
     val url: String? = null,
     val timeline: Timeline? = null,
+    /** How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it. */
+    @SerialName("processing_summary") val processingSummary: JsonObject? = null,
 )
 
 /** capture/attachment: an Attachment row of the changes feed. */
@@ -128,4 +131,6 @@ data class Attachment(
     @SerialName("captured_mono_ns") val capturedMonoNs: Long? = null,
     @SerialName("cloud_policy") val cloudPolicy: CloudPolicy,
     @SerialName("backed_up_at") val backedUpAt: Instant? = null,
+    /** How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it. */
+    @SerialName("processing_summary") val processingSummary: JsonObject? = null,
 )

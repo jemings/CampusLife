@@ -17,6 +17,7 @@
     "category_hint": { "description": "The capturing client's guess at what this is, for the Inbox.", "type": "string", "minLength": 1, "x-owner": "client" },
     "user_note": { "type": "string", "minLength": 1, "x-owner": "client" },
     "url": { "description": "No whitespace or control characters.", "type": "string", "pattern": "^https?://[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$", "x-owner": "client" },
-    "timeline": { "$ref": "timeline.json", "x-owner": "client" }
+    "timeline": { "$ref": "timeline.json", "x-owner": "client" },
+    "processing_summary": { "description": "How the Hub's jobs about the row stand (#8 decision 13).", "$ref": "../sync/changes_page.json#/$defs/processing_summary", "x-owner": "hub" }
   }
 }

@@ -1,0 +1,97 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "6257979c694bebd9bfb85f40c9515ed2351e0f480d33d6d4d48c2bf752d1a6d4",
+      "block_type": "heading",
+      "text": "연결 리스트: 삽입과 삭제",
+      "payload": {
+        "level": 1
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "slide",
+          "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+          "slide": 3
+        }
+      ]
+    },
+    {
+      "id": "3d00830a68c35ccac1cb49e3a4f031fa61cccfb264fb9de55c2e8ef65f971272",
+      "block_type": "paragraph",
+      "text": "앞 노드를 알면 삽입은 O(1)입니다: prev.next = new, new.next = old.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 6200,
+          "end_ms": 14800
+        },
+        {
+          "v": 1,
+          "kind": "image_region",
+          "blob": "afd411d98e5dcbe88faacf67b41d89be887d0b01d74e47a6c865b2d8454b6730",
+          "box": [
+            0,
+            0,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6405ad41e86ea01435195ae5d7dc2e3931958f936f767c7e717aa854d0bf04af",
+      "block_type": "paragraph",
+      "text": "칠판의 그림은 다음 시간에 다시 설명한다고 했습니다.",
+      "refs": []
+    },
+    {
+      "id": "c94e09d9812c710960873e5fd4c84dd348d594a2bd2a5a5711dffcf16c07c55a",
+      "block_type": "question",
+      "text": "이중 연결 리스트에서 삭제는 무엇이 달라질까요?",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 14800,
+          "end_ms": 19000
+        }
+      ]
+    },
+    {
+      "id": "962d1780e880e1bf5494e1fac698e0eea3b9110cbccedcc0de18833f10179955",
+      "block_type": "quiz",
+      "text": "단일 연결 리스트에서 앞 노드를 알 때 삽입의 시간 복잡도는?",
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)",
+          "O(n)"
+        ],
+        "answer": 3,
+        "explanation": "앞 노드의 next만 바꿉니다."
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 6200,
+          "end_ms": 14800
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "code": "inputs_excluded",
+      "payload": {
+        "count": 2
+      }
+    }
+  ]
+}

@@ -24,6 +24,7 @@
     "rev": { "description": "change_seq of the row's last write (D3).", "$ref": "../common/int64.json#/$defs/non_negative", "x-owner": "hub" },
     "deleted_at": { "$ref": "../common/instant.json", "x-owner": "hub" },
     "evidence_purged_at": { "description": "When a purge (U2) removed the Artifact this note was forked from (fields.forked_from_artifact): the note stays, its evidence links are gone, and the Hub keeps the Artifact id as it was.", "$ref": "../common/instant.json", "x-owner": "hub" },
+    "processing_summary": { "description": "How the Hub's jobs about the row stand (#8 decision 13).", "$ref": "../sync/changes_page.json#/$defs/processing_summary", "x-owner": "hub" },
     "status": { "description": "Removed from the common columns (U4); refused even in this open shape so it does not come back by accident.", "not": {} }
   },
   "dependentRequired": { "ends_at": ["starts_at"] },

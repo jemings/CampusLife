@@ -178,6 +178,8 @@ public struct Capture: Sendable, Hashable, Codable {
     public var userNote: String?
     public var url: String?
     public var timeline: Timeline?
+    /// How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it.
+    public var processingSummary: [String: JSONValue]?
 
     enum CodingKeys: String, CodingKey {
         case id, origin, url, timeline
@@ -185,6 +187,7 @@ public struct Capture: Sendable, Hashable, Codable {
         case createdAt = "created_at"
         case categoryHint = "category_hint"
         case userNote = "user_note"
+        case processingSummary = "processing_summary"
     }
 }
 
@@ -204,6 +207,8 @@ public struct Attachment: Sendable, Hashable, Codable {
     public var capturedMonoNs: Int64?
     public var cloudPolicy: CloudPolicy
     public var backedUpAt: Instant?
+    /// How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it.
+    public var processingSummary: [String: JSONValue]?
 
     enum CodingKeys: String, CodingKey {
         case id, role, seq
@@ -218,5 +223,6 @@ public struct Attachment: Sendable, Hashable, Codable {
         case capturedMonoNs = "captured_mono_ns"
         case cloudPolicy = "cloud_policy"
         case backedUpAt = "backed_up_at"
+        case processingSummary = "processing_summary"
     }
 }

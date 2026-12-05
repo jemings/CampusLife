@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "6257979c694bebd9bfb85f40c9515ed2351e0f480d33d6d4d48c2bf752d1a6d4",
+      "block_type": "paragraph",
+      "text": "녹음 시각이 없어 세그먼트 기준으로 인용합니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+          "start_ms": 0,
+          "end_ms": 6200
+        }
+      ]
+    }
+  ]
+}

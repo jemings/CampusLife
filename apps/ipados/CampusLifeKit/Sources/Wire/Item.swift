@@ -14,6 +14,8 @@ public struct Item: Sendable, Hashable, Codable {
     public var rev: Int64
     public var deletedAt: Instant?
     public var evidencePurgedAt: Instant?
+    /// How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it.
+    public var processingSummary: [String: JSONValue]?
 
     enum CodingKeys: String, CodingKey {
         case id, kind, title, body, fields, rev
@@ -24,6 +26,7 @@ public struct Item: Sendable, Hashable, Codable {
         case allDay = "all_day"
         case deletedAt = "deleted_at"
         case evidencePurgedAt = "evidence_purged_at"
+        case processingSummary = "processing_summary"
     }
 
     public func typedFields() throws -> ItemFields {
@@ -217,8 +220,11 @@ public enum Priority: String, Sendable, Hashable, Codable, CaseIterable {
 
 public struct NoteFields: Sendable, Hashable, Codable {
     public var forkedFromArtifact: String?
+    /// The evidence the body's `[^key]` marks cite (#8 decision 5), kept as JSON: the app does not read Locators yet.
+    public var refs: [JSONValue]?
 
     enum CodingKeys: String, CodingKey {
+        case refs
         case forkedFromArtifact = "forked_from_artifact"
     }
 }

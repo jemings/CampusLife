@@ -28,6 +28,8 @@ class Rule(enum.StrEnum):
     TZ_EXISTS = "tz_exists"
     BLOCK_ID = "block_id"
     BLOCK_ANCHOR = "block_anchor"
+    UNIQUE_BLOCK_ID = "unique_block_id"
+    CHOICE_INDEX = "choice_index"
 
 
 @dataclass(frozen=True)

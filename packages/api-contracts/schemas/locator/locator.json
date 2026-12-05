@@ -60,7 +60,7 @@
       }
     },
     "input": {
-      "description": "The closed view for input: only the known kinds, and v is 1. It closes only kind and v: the members are closed by the input schema that carries the Locator. Nothing a client sends carries a Locator yet; the first input that does (#17) uses this view.",
+      "description": "The closed view for input: only the known kinds, and v is 1. It closes only kind and v: the members are closed by the input schema that carries the Locator. A Note's refs (#8) are the first input that carries one; mutation.json closes each kind's members there (closed_locator).",
       "$ref": "#/$defs/known",
       "properties": {
         "v": { "$ref": "../common/int64.json", "minimum": 1, "maximum": 1 }

@@ -11,7 +11,9 @@ Hub's, client columns were fixed by the creating client, and an unmarked
 column is not writable. Values must fit the column as input: an open enum
 (x-open, left open for what the Hub sends) takes only its examples, also
 inside $ref, allOf, anyOf, oneOf, properties, additionalProperties,
-prefixItems and items.
+prefixItems and items. Where the target names closed_fields, the views a
+create closes a kind's fields with, a fields.<key>'s to also fits the view's
+member of the same kind; from is what the Hub sent and stays open (#8 PR1).
 """
 
 from __future__ import annotations
@@ -28,12 +30,13 @@ FIELDS_PREFIX = "fields."
 
 @dataclass(frozen=True)
 class Column:
-    """Where a set key lands and what it may hold."""
+    """Where a set key lands and what it may hold: a value fits one of schemas, and a to also that one's closed."""
 
     owner: str | None
     text: bool
     required: bool
     schemas: list[tuple[dict, object]]
+    closed: list[tuple[object, object]]
 
 
 def _lookup(validator, ref: str) -> tuple[dict, object]:
@@ -50,18 +53,28 @@ def _column(validator, target: dict, key: str) -> Column | None:
         if member is None:
             return None
         return Column(member.get("x-owner"), member.get("x-text") is True, key in entity.get("required", []),
-                      [(member, entity_resolver)])
+                      [(member, entity_resolver)], [(True, entity_resolver)])
     name = key.removeprefix(FIELDS_PREFIX)
-    defining = [fields for fields in map(lambda ref: _lookup(validator, ref), target.get("fields", []))
-                if name in fields[0].get("properties", {})]
+    closed = _closed_members(validator, target, name)
+    defining = [(ref, *_lookup(validator, ref)) for ref in target.get("fields", [])]
+    defining = [(ref, fields, resolver) for ref, fields, resolver in defining if name in fields.get("properties", {})]
     if not defining:
         return None
     return Column(
         properties.get("fields", {}).get("x-owner"),
         False,
-        all(name in fields.get("required", []) for fields, _ in defining),
-        [(fields["properties"][name], resolver) for fields, resolver in defining],
+        all(name in fields.get("required", []) for _, fields, _ in defining),
+        [(fields["properties"][name], resolver) for _, fields, resolver in defining],
+        [closed.get(ref, (True, resolver)) for ref, _, resolver in defining],
     )
+
+
+def _closed_members(validator, target: dict, name: str) -> dict[str, tuple[object, object]]:
+    """fields schema ref -> its closed view's member name, for a target with closed_fields."""
+    if "closed_fields" not in target:
+        return {}
+    views, resolver = _lookup(validator, target["closed_fields"])
+    return {view["$ref"]: (view.get("properties", {}).get(name, True), resolver) for view in views.values()}
 
 
 def _fits_as_input(validator, schema: object, resolver, value: object) -> bool:
@@ -100,8 +113,12 @@ def _parts(schema: dict, value: object) -> Iterator[tuple[object, object]]:
             yield from ((schema["items"], part) for part in value[len(prefix):])
 
 
-def _fits(validator, column: Column, value: object) -> bool:
-    return any(_fits_as_input(validator, schema, resolver, value) for schema, resolver in column.schemas)
+def _fits(validator, column: Column, value: object, closed: bool) -> bool:
+    return any(
+        _fits_as_input(validator, schema, resolver, value)
+        and (not closed or _fits_as_input(validator, *view, value))
+        for (schema, resolver), view in zip(column.schemas, column.closed)
+    )
 
 
 class Judged(NamedTuple):
@@ -168,5 +185,5 @@ def set_type(validator, enabled, instance, schema):
             if value is None:
                 if member == "to" and column.required:
                     yield ValidationError(f"{key} is required and cannot be removed", path=where)
-            elif not _fits(validator, column, value):
+            elif not _fits(validator, column, value, closed=member == "to"):
                 yield ValidationError(f"{member} does not fit {key}", path=where)

@@ -3,7 +3,12 @@ package campuslife.wire.harness
 import campuslife.wire.CloudPolicy
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.Occurrence
+import campuslife.wire.Timeline
+import campuslife.wire.captureMs
+import campuslife.wire.currentArtifact
 import campuslife.wire.occurrences
+import campuslife.wire.positionAt
+import campuslife.wire.segmentStarts
 import campuslife.wire.textHash
 import campuslife.wire.wireJson
 import java.nio.file.Files
@@ -20,6 +25,8 @@ import kotlin.system.exitProcess
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** What one run found. Only forward and vector problems fail the run itself; the comparator judges the outputs. */
 class HarnessReport(
@@ -105,6 +112,29 @@ private class TextHashVector(val text: String, val hash: String)
 @Serializable
 private class TimeRuleVector(val rule: LocalTimeRule, val occurrences: List<Occurrence>)
 
+@Serializable
+private class CurrentVector(
+    val artifacts: List<JsonObject>,
+    @SerialName("subject_ref") val subjectRef: String,
+    @SerialName("artifact_type") val artifactType: String,
+    val expected: String?,
+)
+
+@Serializable
+private class SegmentStartsVector(val timeline: Timeline, val segments: Long, val expected: List<Long>?)
+
+@Serializable
+private class PositionVector(val timeline: Timeline, @SerialName("mono_ns") val monoNs: Long, val expected: Long?)
+
+@Serializable
+private class CaptureMsVector(
+    val timeline: Timeline,
+    val segments: Long,
+    val seq: Long,
+    @SerialName("local_ms") val localMs: Long,
+    val expected: Long?,
+)
+
 /** One check per vector file; a check gives null when the Kotlin function agrees with the vector. */
 private fun vectorChecks(root: Path): List<() -> String?> =
     jsonFiles(root.resolve("policy").resolve("resolve")).map { path ->
@@ -117,9 +147,19 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, TextHashVector.serializer()) { textHash(it.text) to it.hash }
     } + jsonFiles(root.resolve("time_rule").resolve("expand")).map { path ->
         agrees(root, path, TimeRuleVector.serializer()) { it.rule.occurrences() to it.occurrences }
+    } + jsonFiles(root.resolve("current").resolve("pick")).map { path ->
+        agrees(root, path, CurrentVector.serializer()) {
+            currentArtifact(it.artifacts, it.subjectRef, it.artifactType)?.getValue("id")?.jsonPrimitive?.content to it.expected
+        }
+    } + jsonFiles(root.resolve("timeline").resolve("segment_starts")).map { path ->
+        agrees(root, path, SegmentStartsVector.serializer()) { it.timeline.segmentStarts(it.segments) to it.expected }
+    } + jsonFiles(root.resolve("timeline").resolve("position")).map { path ->
+        agrees(root, path, PositionVector.serializer()) { it.timeline.positionAt(it.monoNs) to it.expected }
+    } + jsonFiles(root.resolve("timeline").resolve("capture_ms")).map { path ->
+        agrees(root, path, CaptureMsVector.serializer()) { it.timeline.captureMs(it.segments, it.seq, it.localMs) to it.expected }
     }
 
-private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any, Any>): () -> String? = {
+private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {
     val name = root.relativize(path).joinToString("/")
     runCatching { compute(wireJson.decodeFromString(serializer, path.readText())) }.fold(
         onSuccess = { (actual, expected) -> if (actual == expected) null else "$name: gives $actual, the vector expects $expected" },
