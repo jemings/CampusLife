@@ -18,9 +18,6 @@ import campuslife.wire.TermFields
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -47,12 +44,11 @@ class CampusModelTest {
         model = CampusModel(campus, settings, { replans++ }, scope)
     }
 
-    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
-    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.cancel()
+        scope.close()
         db.close()
     }
 

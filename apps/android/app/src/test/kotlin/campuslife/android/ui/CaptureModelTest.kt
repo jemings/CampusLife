@@ -24,9 +24,6 @@ import campuslife.wire.OriginType
 import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -44,8 +41,7 @@ class CaptureModelTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
-    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val scope = ModelScope()
     private lateinit var db: CampusLifeDatabase
     private lateinit var sync: SyncStore
     private lateinit var model: CaptureModel
@@ -70,7 +66,7 @@ class CaptureModelTest {
 
     @After
     fun close() {
-        scope.cancel()
+        scope.close()
         db.close()
     }
 

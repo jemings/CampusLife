@@ -15,9 +15,6 @@ import campuslife.android.record.SegmentRecorder
 import campuslife.wire.CourseFields
 import java.io.File
 import java.time.Clock
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -66,12 +63,11 @@ class RecordModelTest {
         model = RecordModel(recordings, commands, campus, scope)
     }
 
-    /** Stopped before the store closes, so no collector of it runs a query on a closed store into a later test. */
-    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.cancel()
+        scope.close()
         db.close()
     }
 
