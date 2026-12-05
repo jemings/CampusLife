@@ -18,6 +18,7 @@ import campuslife.wire.Item
 import campuslife.wire.ItemFields
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
+import campuslife.wire.Locator
 import campuslife.wire.Mutation
 import campuslife.wire.MutationBatch
 import campuslife.wire.MutationResult
@@ -32,6 +33,7 @@ import campuslife.wire.Priority
 import campuslife.wire.Progress
 import campuslife.wire.Relation
 import campuslife.wire.StoredBlob
+import campuslife.wire.Suggestion
 import campuslife.wire.Tag
 import campuslife.wire.Timeline
 import campuslife.wire.UploadRequest
@@ -51,10 +53,10 @@ class Codec<T>(private val serializer: KSerializer<T>, private val view: (T) -> 
     fun roundTrip(text: String): String = wireJson.encodeToString(serializer, read(text))
 }
 
-/** A shape the app passes along without reading it (#3 decision 3): Artifacts, Suggestions, Locators, ConflictRecords, headers. */
+/** A shape the app passes along without reading it (#3 decision 3): Artifacts, ConflictRecords, headers. */
 private val kept = Codec(JsonObject.serializer())
 
-private val keptGroups = setOf("artifact", "suggestion", "locator", "conflict_record")
+private val keptGroups = setOf("artifact", "conflict_record")
 
 /** The model for a schema_id: a typed one, or [kept] for the shapes decision 3 leaves unread; anything else has none. */
 fun codecFor(schemaId: String): Codec<*> =
@@ -64,7 +66,8 @@ fun codecFor(schemaId: String): Codec<*> =
 
 /**
  * Every typed schema_id and the Kotlin model that reads it (#3 decision 3). The views put JSON the
- * models keep (Item fields, changes rows) through the typed reading the app uses.
+ * models keep (Item fields, a Suggestion's proposal and evidence, Locators, changes rows) through the typed reading the
+ * app uses (#64).
  */
 private val typed: Map<String, Codec<*>> = mapOf(
     "blob/stored" to Codec(StoredBlob.serializer()),
@@ -98,6 +101,7 @@ private val typed: Map<String, Codec<*>> = mapOf(
     "device/platform" to Codec(Platform.serializer()),
     "device/status" to Codec(DeviceStatus.serializer()),
     "item/item" to Codec(Item.serializer(), ::typedItem),
+    "locator/locator" to Codec(JsonObject.serializer()) { Locator.read(it).toJson() },
     "mutation/batch_request" to Codec(MutationBatch.serializer()) { it.copy(mutations = it.mutations.map(::typedMutation)) },
     "mutation/batch_response" to Codec(MutationResults.serializer()),
     "mutation/mutation" to Codec(MutationSerializer, ::typedMutation),
@@ -105,6 +109,7 @@ private val typed: Map<String, Codec<*>> = mapOf(
     "relation/relation" to Codec(Relation.serializer()),
     "sync/changes_page" to Codec(ChangesPage.serializer()) { it.copy(changes = it.changes.map(::typedChange)) },
     "sync/changes_query" to Codec(ChangesQuery.serializer()),
+    "suggestion/suggestion" to Codec(Suggestion.serializer(), ::typedSuggestion),
     "sync/hub" to Codec(HubInfo.serializer()),
     "tag/tag" to Codec(Tag.serializer()),
 ) + itemFieldsCodecs()
@@ -115,6 +120,11 @@ private fun itemFieldsCodecs(): Map<String, Codec<*>> = ItemFields.knownKinds.as
 }
 
 private fun typedItem(item: Item): Item = item.copy(fields = item.typedFields().toJson())
+
+private fun typedSuggestion(suggestion: Suggestion): Suggestion = suggestion.copy(
+    proposed = suggestion.proposal().toJson(),
+    evidence = suggestion.locators().map { it.toJson() },
+)
 
 private fun typedMutation(mutation: Mutation): Mutation = when (mutation) {
     is CreateItem -> mutation.copy(data = mutation.data.copy(fields = mutation.data.typedFields().toJson()))
@@ -127,6 +137,8 @@ private fun typedChange(change: Change): Change = change.copy(
         is FeedRow.OfItem -> wireJson.encodeToJsonElement(Item.serializer(), typedItem(row.item)).jsonObject
         is FeedRow.OfCapture -> wireJson.encodeToJsonElement(Capture.serializer(), row.capture).jsonObject
         is FeedRow.OfAttachment -> wireJson.encodeToJsonElement(Attachment.serializer(), row.attachment).jsonObject
+        is FeedRow.OfRelation -> wireJson.encodeToJsonElement(Relation.serializer(), row.relation).jsonObject
+        is FeedRow.OfSuggestion -> wireJson.encodeToJsonElement(Suggestion.serializer(), typedSuggestion(row.suggestion)).jsonObject
         is FeedRow.Kept -> row.data
     },
 )

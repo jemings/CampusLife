@@ -1,7 +1,11 @@
 package campuslife.wire.harness
 
+import campuslife.wire.CachedEntity
 import campuslife.wire.CloudPolicy
+import campuslife.wire.Inbox
 import campuslife.wire.LocalTimeRule
+import campuslife.wire.Locator
+import campuslife.wire.LocatorWords
 import campuslife.wire.Occurrence
 import campuslife.wire.Timeline
 import campuslife.wire.captureMs
@@ -9,6 +13,7 @@ import campuslife.wire.currentArtifact
 import campuslife.wire.occurrences
 import campuslife.wire.positionAt
 import campuslife.wire.segmentStarts
+import campuslife.wire.text
 import campuslife.wire.textHash
 import campuslife.wire.wireJson
 import java.nio.file.Files
@@ -135,6 +140,26 @@ private class CaptureMsVector(
     val expected: Long?,
 )
 
+@Serializable
+private class LocatorTextVector(val locator: JsonObject, val text: String)
+
+@Serializable
+private class InboxVector(val rows: List<CachedEntity>, val suggestions: List<String>, val captures: List<String>)
+
+/** The words of the Hub's review page, which the locator_text vectors hold (#64 decision 6). */
+val hubWords = LocatorWords(
+    page = { "p.$it" },
+    partOfPage = ", part of the page",
+    slide = { "slide $it" },
+    shape = { ", shape $it" },
+    paragraph = { "¶$it" },
+    line = { "L$it" },
+    lines = { start, end -> "L$start–$end" },
+    partOfImage = "part of the image",
+    wholeFile = "the whole file",
+    unknownKind = { "a place of kind $it this Hub cannot show" },
+)
+
 /** One check per vector file; a check gives null when the Kotlin function agrees with the vector. */
 private fun vectorChecks(root: Path): List<() -> String?> =
     jsonFiles(root.resolve("policy").resolve("resolve")).map { path ->
@@ -157,6 +182,13 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, PositionVector.serializer()) { it.timeline.positionAt(it.monoNs) to it.expected }
     } + jsonFiles(root.resolve("timeline").resolve("capture_ms")).map { path ->
         agrees(root, path, CaptureMsVector.serializer()) { it.timeline.captureMs(it.segments, it.seq, it.localMs) to it.expected }
+    } + jsonFiles(root.resolve("locator_text")).map { path ->
+        agrees(root, path, LocatorTextVector.serializer()) { Locator.read(it.locator).text(hubWords) to it.text }
+    } + jsonFiles(root.resolve("inbox")).map { path ->
+        agrees(root, path, InboxVector.serializer()) { vector ->
+            val inbox = Inbox.of(vector.rows)
+            Pair(inbox.suggestions.map { it.id }, inbox.captures.map { it.id }) to Pair(vector.suggestions, vector.captures)
+        }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {
