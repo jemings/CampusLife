@@ -68,7 +68,7 @@ def capture_ms(timeline: dict, segments: int, seq: int, local_ms: int) -> int | 
     if starts is None or not 0 <= seq < len(starts):
         return None
     place = starts[seq] + local_ms
-    return (place + INT64_MAX + 1) % 2**64 - INT64_MAX - 1
+    return place if place <= INT64_MAX else None
 
 
 OPERATIONS = {
