@@ -224,6 +224,7 @@ public struct NoteFields: Sendable, Hashable, Codable {
     public var refs: [JSONValue]?
 
     enum CodingKeys: String, CodingKey {
+        case refs
         case forkedFromArtifact = "forked_from_artifact"
     }
 }
