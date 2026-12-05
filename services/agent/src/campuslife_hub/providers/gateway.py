@@ -225,6 +225,17 @@ class ProviderGateway:
         provider = None if route is None else self._adapters.get(route.provider)
         return frozenset({LOCAL, CLOUD}) if provider is not None and provider.local else frozenset({CLOUD})
 
+    async def unset(self, capability: Capability) -> str | None:
+        """Why a call of capability cannot go whatever its inputs, as the call's not_set_up says it: no provider is set
+        for it, or this Hub has no adapter for the one set; None when both are there (a key is the call's to judge)."""
+        capability = Capability(capability)
+        route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
+        if route is None:
+            return f"no provider is set for {capability}"
+        if route.provider not in self._adapters:
+            return f"this Hub has no adapter for {route.provider}"
+        return None
+
     async def transcribe(self, inputs: Iterable[str], audio: Audio, *, job_key: str | None = None, route: Route | None = None):
         return await self.call(Capability.TRANSCRIBE, inputs, audio, job_key=job_key, route=route)
 
