@@ -948,14 +948,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - D17의 클라이언트 DDL 줄에 단 D20 대체 표시(U1)는 클라이언트 DDL을 각 앱 이슈가 만든다고 했습니다. 그런데 Room 표를 비교할 기준이 없으면 Android와 iPad의 sync 표가 서로 다르게 자랄 수 있었습니다.
 - D20 E21은 "첫 클라이언트 배포(#3 릴리스)" 뒤 계약을 additive-only로 묶었지만, 그 시점을 가리키는 커밋이 없었습니다.
 
-**검토한 안:** 결정마다 아래 "버린 안"에 적습니다. 근거는 #3 본문의 결정 1–18과 PR별 착륙 기록에 있습니다.
+**검토한 안:** 버린 안이 있는 결정만 그 아래 "버린 안"에 적습니다. 근거는 #3 본문의 결정 1–18과 PR별 착륙 기록에 있습니다.
 
 **결정** (오케스트레이터 결정 2026-11-28 ~ 2026-12-05, 사용자가 결정을 위임). 앞 항목에서 이 결정과 어긋나는 문장에는 `D25로 대체됨`이나 `D25로 보충`을 달았습니다.
 - **알림 보정 (D19 보정, #3 결정 9):**
   - 수업 전 알림의 켜고 끔과 리드 시간(기본 켜짐, 10분, 0–120분)은 장치 로컬 설정이고 계약 필드가 아닙니다. 그래서 iPad와 이중으로 울리지 않습니다.
-  - 스케줄러는 시간표의 수업과 함께 모든 Item의 `fields.reminders[]`도 예약합니다. 지금 8일 안에서 가까운 100개입니다. #10은 kind에 필드를 더하기만 하면 됩니다.
-  - `SCHEDULE_EXACT_ALARM`이 있으면 정확 알람 하나입니다. 없으면 근사 알람 두 개를 겁니다. 10분 창의 `setWindow`(창 안에 울리지만 Doze를 기다림) 하나와 `setAndAllowWhileIdle`(Doze에도 울리지만 Android 12부터 늦을 수 있음) 하나이고, 먼저 울린 쪽이 짝을 취소합니다. 그래서 리드가 10분 이상이면 수업 전에 울립니다.
-  - 다시 계획하는 때: BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, 패키지 교체, 정확 알람 권한 변경, sync pass 뒤(pull), 로컬 편집 뒤, 그리고 하루에 한 번.
+  - 스케줄러는 시간표의 수업과 함께 모든 Item의 `fields.reminders[]`도 예약합니다. 지금 8일 안에서 가까운 100개입니다. #10이 6개 kind에 `reminders`를 더했으므로(D35) 그 Item의 알림도 이 스케줄러가 겁니다.
+  - `SCHEDULE_EXACT_ALARM`이 있으면 정확 알람 하나입니다. 없으면 근사 알람 두 개를 겁니다. 10분 창의 `setWindow`(창 안에 울리지만 Doze를 기다림) 하나와 `setAndAllowWhileIdle`(Doze에도 울리지만 Android 12부터 늦을 수 있음) 하나이고, 먼저 울린 쪽이 짝을 취소합니다. 그래서 Doze가 아닐 때는 리드가 10분 이상이면 수업 전에 울립니다. Doze에서는 늦을 수 있습니다(실기기 확인은 #53).
+  - 다시 계획하는 때: BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, 패키지 교체, 정확 알람 권한 변경, 앱 화면을 열 때, 알림이 울린 직후, 수업 전 알림 설정을 바꿀 때, sync pass 뒤(pull), 로컬 편집 뒤, 그리고 하루에 한 번.
   - 근거: `setWindow`는 창을 지키지만 Doze가 끝나기를 기다리고, Doze에도 울리는 근사 알람은 Android 12부터 한 시간까지 늦을 수 있습니다. 두 알람이 서로의 빈틈을 메웁니다.
 - **at-rest (#3 결정 12, #12에서 위임):**
   - 앱이 따로 암호화하지 않고 OS의 파일 기반 암호화(credential-encrypted 저장소)에 맡깁니다. `isDeviceSecure()`가 false면, 곧 화면 잠금이 없으면 화면에 경고합니다.
@@ -967,7 +967,8 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **참조 DDL과 첫 릴리스 (#3 결정 17):**
   - 클라이언트 sync 저장소의 참조 DDL은 계약 패키지의 `packages/api-contracts/ddl/client.sql`입니다. D17에 단 D20 대체 표시(U1)의 "각 앱 이슈가 만듦"을 뒤집습니다(#20 E20의 "첫 PR"도 #3 PR3으로 바꿈). 근거: Room 표를 비교할 기준 없이는 검증할 수 없습니다.
   - 계약 패키지의 pytest가 이 DDL을 sqlite3로 실행해 보고, 허용한 구문만 쓰는지 봅니다. Android 단위 시험은 Room이 만든 표·열·키·인덱스를 이 파일과 비교합니다. iPad 저장소(#16)도 같은 파일을 따릅니다.
-  - **첫 릴리스** = #3이 닫히는 때입니다. 그 커밋은 이 항목을 더한 PR(#3 9/9)이 `main`에 착륙한 커밋이고, 그 뒤 계약은 additive-only입니다(D20 E21). 이 PR은 문서만 바꾸므로 첫 릴리스의 계약은 그 부모의 계약과 같습니다. 이 항목을 쓴 기준은 `main` e46998444ef138bb97902a2e36aa44eb7c434023이고, 그때 `packages/api-contracts`의 git tree는 37e688de81c436620bd065881c14ebb8bc38b1e9입니다. 첫 릴리스 커밋에서 `git rev-parse <commit>:packages/api-contracts`가 이 값과 같아야 합니다.
+  - **첫 릴리스** = #3이 닫히는 때입니다. 그 커밋은 이 항목을 더한 PR(#3 9/9)이 `main`에 착륙한 커밋이고, 그 뒤 계약은 additive-only입니다(D20 E21). 이 PR은 문서만 바꾸므로 첫 릴리스의 계약은 그 부모의 계약과 같습니다. 이 항목을 쓴 기준은 `main` e46998444ef138bb97902a2e36aa44eb7c434023이고, 그때 `packages/api-contracts`의 git tree는 37e688de81c436620bd065881c14ebb8bc38b1e9입니다. 첫 릴리스 커밋에서 `git rev-parse <commit>:packages/api-contracts`가 이 값과 같아야 합니다. 착륙 직전에 오케스트레이터가 `git rev-parse origin/main:packages/api-contracts`를 다시 확인하고, 다르면 착륙 전에 이 줄을 고칩니다. 착륙 SHA는 이슈 #3의 착륙 기록 댓글에 남습니다.
+  - D17:475의 표시가 인용한 D20 U1(:528)은 언어별 검증을 말하고 DDL을 말하지 않습니다. 클라이언트 DDL을 앱 이슈에 맡긴 것은 #20 본문의 E20(D21의 E20과 다름)입니다. D17:475에는 머리말의 정의대로 `D25로 대체됨`을 달았습니다.
 - **로컬 정리 (D14 보충, #3 결정 8, PR8 결정 Q1·Q3):**
   - 자동 정리는 `committed ∧ backed_up_at ∧ N일`이고, N일은 `backed_up_at`부터 셉니다. N은 장치 설정이며 기본 7, 1–365입니다. 원본 사본은 sha256마다 하나이고, 그 sha를 담은 모든 Attachment가 조건을 채울 때만 지웁니다. 매 sync pass 뒤에 돕니다.
   - 원본을 모두 지운 Capture는 그 `capture.commit`과 함께 지웁니다(MULTI-DEVICE §3.3).
@@ -977,16 +978,17 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이전 Hub가 답한 `capture.commit`은 지우지 않고 `previous_hub`로 둡니다. 다시 보내지 않고(epoch이 바뀌어도), 자동 정리에서 빠지며, "공간 확보"가 "이전 Hub에만 있음" 경고를 거쳐 지웁니다.
   - 버린 안: 막고 초기화를 강요하기와 전부 초기화(미전송을 잃음), 답을 받은 행도 다시 보내기(60일 안의 것만 넘어가는 반쪽 이전), commit을 영구 보관(공간을 되찾을 수 없음), pairing 때 Capture 행을 지움(모든 참조가 조건을 채운다는 검사가 공허하게 참이 되어 원본이 경고 없이 지워짐).
 - **녹음 (D15 O3의 출발점, #3 결정 13):** 구현 수단 (a) `MediaRecorder.setNextOutputFile`을 `SegmentRecorder` seam 뒤에 둡니다. 타임라인과 Capture는 순수 JVM 코드가 소유합니다.
-  - AAC 64 kbit/s이고, 세그먼트는 2,400,000바이트(64 kbit/s로 5분)에서 회전합니다.
+  - AAC 64 kbit/s이고, 세그먼트는 2,400,000바이트(64 kbit/s로 약 5분, 실기기 확인은 #53)에서 회전합니다.
   - FGS 타입은 microphone이고 `START_NOT_STICKY`입니다. 프로세스가 새로 시작되면 남은 녹음을 봉인하고 "복구된 녹음"으로 표시합니다.
   - O3를 확정하는 실기기 측정은 #53이 합니다. 그때까지 세그먼트 해시와 업로드는 봉인 뒤에만 합니다.
+  - 버린 안: adapter가 timeline을 직접 씀(기기 없이 시험할 수 없음), 에뮬레이터 CI(두지 않음).
 - **공유 (#3 결정 14):** 텍스트가 URL 하나뿐이면 `capture.url`, 그 밖의 텍스트는 `text` Attachment(UTF-8 Blob)이고 `user_note`에 넣지 않습니다. 파일은 `content://`만 받고, 읽기 권한이 사는 동안 앱 수명의 작업으로 복사합니다.
 - **빌드 (#3 결정 1):** Gradle wrapper를 커밋하지 않고 `gradle/actions/setup-gradle`(SHA로 고정)에 버전 카탈로그의 Gradle 버전을 고정해 씁니다. 버린 안: wrapper jar 커밋(로컬에서 받아야 함), 러너 기본 Gradle(이미지 갱신 때 바뀜). 받아들인 단점: 로컬과 Android Studio 빌드는 사람이 wrapper를 더해야 합니다(`apps/android/README.md`).
 
 **결과:**
 - 앱은 `apps/android`이고, 사용자에게 보이는 설정·보존 동작·이 휴대폰에 남는 데이터는 `apps/android/README.md`에 적었습니다. 클라이언트 동작의 요약은 MULTI-DEVICE §5, 보안은 PRIVACY-SECURITY "Multi-device Security"에 있습니다.
 - D14의 수동 정리, D19의 Android 알림, D17의 클라이언트 DDL 줄은 이 항목을 따르고, 각 줄에 그 표시를 달았습니다. ARCHITECTURE §9와 MULTI-DEVICE §5도 고쳤습니다.
-- 남은 한계: 원본 파일을 지우다 프로세스가 죽으면 아무 행도 가리키지 않는 파일이 남을 수 있고, 이를 찾는 sweep은 없습니다. 공유 복사가 Capture를 저장한 직후 프로세스가 죽으면 같은 공유가 두 번 담길 수 있습니다. 실기기 확인(녹음 세그먼트, 통화·무음, 복구 시점, 알람)은 #53에 있습니다.
+- 남은 한계: 원본 파일을 지우다 프로세스가 죽으면 아무 행도 가리키지 않는 파일이 남을 수 있고, 이를 찾는 sweep은 없습니다. 공유 복사가 Capture를 저장한 직후 프로세스가 죽으면 같은 공유가 두 번 담길 수 있습니다. 정리가 행을 지운 뒤 파일을 지우기 전에 같은 바이트를 다시 담으면 새 사본이 지워질 수 있습니다(#136). 실기기 확인(녹음 세그먼트, 통화·무음, 복구 시점, 알람)은 #53에 있습니다.
 
 ---
 
