@@ -42,7 +42,7 @@ ksp {
 val referenceDdl = layout.projectDirectory.file("../../../packages/api-contracts/ddl/client.sql")
 val contractFixtures = layout.projectDirectory.dir("../../../packages/api-contracts/fixtures")
 
-// Set by apps/android/e2e/hub_session.py around a Hub it serves (decision 4); the tests under e2e run only then.
+// Set by services/agent/e2e/hub_session.py around a Hub it serves (decision 4); the tests under e2e run only then.
 val e2eHubUrl = providers.environmentVariable("CAMPUSLIFE_E2E_URL")
 val e2eOffer = providers.environmentVariable("CAMPUSLIFE_E2E_OFFER")
 

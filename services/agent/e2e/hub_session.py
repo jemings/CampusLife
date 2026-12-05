@@ -1,6 +1,8 @@
-"""Serve a Hub for the Android sync e2e (#3 decision 4), run one command against it, then stop the Hub.
+"""Serve a Hub for a client's sync e2e, run one command against it, then stop the Hub.
 
-    uv run --project services/agent python apps/android/e2e/hub_session.py -- COMMAND...
+The Android app (#3 decision 4) and the iPad app (#16 decision 9) both run their e2e under it:
+
+    uv run --project services/agent python services/agent/e2e/hub_session.py -- COMMAND...
 
 The Hub gets a fresh data root and a pairing offer before it serves. COMMAND runs with CAMPUSLIFE_E2E_URL, the Hub's
 sync listener on 127.0.0.1, and CAMPUSLIFE_E2E_OFFER, a file holding that offer (device/pairing_offer); the offer

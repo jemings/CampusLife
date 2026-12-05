@@ -50,7 +50,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 /**
- * Decision 4: the Kotlin sync engine against a Hub that apps/android/e2e/hub_session.py serves on 127.0.0.1, so the
+ * Decision 4: the Kotlin sync engine against a Hub that services/agent/e2e/hub_session.py serves on 127.0.0.1, so the
  * Hub judges every request this client makes. Runs only under that script (app/build.gradle.kts).
  */
 @RunWith(AndroidJUnit4::class)
