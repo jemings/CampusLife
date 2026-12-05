@@ -61,6 +61,15 @@ jobs:
           apt-get -q install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" "libsqlite3-dev=$SQLITE_VERSION"
       - run: swift build --build-tests
       - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
+      - name: Measure SHA-256 over 64 MiB (temporary)
+        if: ${{ !cancelled() }}
+        env:
+          CAMPUSLIFE_MEASURE_SHA256: "1"
+        run: |
+          swift test --skip-build --filter SHA256SpeedTests 2>&1 | grep -E "SHA256-MEASURE|passed|failed" || true
+          swift build -c release -Xswiftc -enable-testing --build-tests
+          swift test -c release -Xswiftc -enable-testing --skip-build --filter SHA256SpeedTests 2>&1 \
+            | grep -E "SHA256-MEASURE|passed|failed" || true
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         if: ${{ !cancelled() }}
       - name: Count the tests that ran
@@ -82,6 +91,13 @@ jobs:
         run: |
           uv sync --frozen
           uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"
+      # The suite skips HubE2ETests without the Hub the runner serves, so the count proves the e2e ran.
+      - name: The sync engine against a Hub served on 127.0.0.1 (decision 9)
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --frozen --project ../../../services/agent python ../../../services/agent/e2e/hub_session.py -- \
+            swift test --skip-build --filter HubE2ETests --xunit-output "$RUNNER_TEMP/e2e.xml"
+          uv run --no-project --python 3.12 ../../../tools/ipados_ci.py xunit "$RUNNER_TEMP"/e2e*.xml
 
   changes:
     runs-on: ubuntu-latest

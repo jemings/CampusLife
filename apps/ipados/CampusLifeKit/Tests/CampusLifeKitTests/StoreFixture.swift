@@ -124,3 +124,10 @@ final class StoreFixture {
         try FileManager.default.removeItem(at: files.file(sha256))
     }
 }
+
+extension SyncStore {
+    /// A page built in a test, applied as the text its encoding gives.
+    func applyPage(_ page: ChangesPage) throws {
+        try applyPage(try ReceivedPage(try WireJSON.encode(page)))
+    }
+}

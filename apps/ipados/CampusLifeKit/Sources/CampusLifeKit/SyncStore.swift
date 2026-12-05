@@ -178,19 +178,18 @@ public final class SyncStore {
 
     /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
     /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
-    /// JSON encoded again from the decoded page, not as the Hub's text.
-    public func applyPage(_ page: ChangesPage) throws {
+    /// the text the Hub sent (client.sql).
+    public func applyPage(_ received: ReceivedPage) throws {
+        let page = received.page
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
             }
-            for change in page.changes {
-                if change.deleted || change.data == nil {
+            for (change, text) in zip(page.changes, received.rowTexts) {
+                if let text, !change.deleted {
+                    try db.putCached(CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: text))
+                } else {
                     try db.removeCached(entity: change.entity.rawValue, id: change.id)
-                } else if let data = change.data {
-                    try db.putCached(
-                        CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: try jsonText(data))
-                    )
                 }
             }
             if !page.hasMore {

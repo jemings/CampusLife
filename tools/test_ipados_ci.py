@@ -214,6 +214,8 @@ class AppChangedTest(unittest.TestCase):
         for path in [
             "apps/ipados/project.yml",
             "packages/api-contracts/fixtures/valid/common/instant/utc_millis.json",
+            "services/agent/src/campuslife_hub/sync.py",
+            "services/agent/e2e/hub_session.py",
             ".github/workflows/ipados.yml",
             "tools/ipados_ci.py",
         ]:
@@ -222,7 +224,7 @@ class AppChangedTest(unittest.TestCase):
 
     def test_paths_the_app_job_does_not_depend_on(self):
         self.assertFalse(app_changed([
-            "services/agent/src/campuslife_hub/app.py",
+            "services/agent-notes.md",
             "apps/android/app/build.gradle.kts",
             "apps/ipados-notes.md",
             "tools/repo_guard.py",

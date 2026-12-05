@@ -6,6 +6,12 @@ import Darwin
 import Glibc
 #endif
 
+/// A copy that is there but cannot be read for now, as one without read permission; it is kept for a later try.
+public struct BlobReadFailure: Error, Sendable, Hashable {
+    public let sha256: String
+    public let reason: String
+}
+
 /// The Blob files this device keeps, one file per sha256.
 public struct BlobFiles: Sendable {
     public struct Kept: Sendable, Hashable {
@@ -60,11 +66,15 @@ public struct BlobFiles: Sendable {
         return Kept(sha256: sha256, size: size)
     }
 
-    /// Whether the copy of sha256 is here and still holds those bytes; a read that fails throws instead.
+    /// Whether the copy of sha256 is here and still holds those bytes; a read that fails throws BlobReadFailure.
     public func verify(_ sha256: String) throws -> Bool {
         guard has(sha256), let source = InputStream(url: file(sha256)) else { return false }
         var digest = SHA256()
-        _ = try pump(source, into: &digest) { _ in }
+        do {
+            _ = try pump(source, into: &digest) { _ in }
+        } catch {
+            throw BlobReadFailure(sha256: sha256, reason: "\(error)")
+        }
         return digest.hex() == sha256
     }
 
