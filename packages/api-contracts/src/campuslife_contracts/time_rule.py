@@ -43,8 +43,11 @@ def _utc(day: date, wall: str, zone: ZoneInfo) -> datetime | None:
     """
     local = datetime.combine(day, time.fromisoformat(wall))
     try:
-        readings = [local.replace(tzinfo=zone, fold=fold).astimezone(UTC) for fold in (0, 1)]
-        return next((moment for moment in readings if moment.astimezone(zone).replace(tzinfo=None) == local), readings[0])
+        first = local.replace(tzinfo=zone, fold=0).astimezone(UTC)
+        if first.astimezone(zone).replace(tzinfo=None) == local:
+            return first
+        second = local.replace(tzinfo=zone, fold=1).astimezone(UTC)
+        return second if second.astimezone(zone).replace(tzinfo=None) == local else first
     except OverflowError:
         return None
 
