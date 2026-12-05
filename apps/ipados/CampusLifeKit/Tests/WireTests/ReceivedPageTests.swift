@@ -42,7 +42,7 @@ struct ReceivedPageTests {
     }
 
     @Test func aMemberNameWrittenWithEscapesIsReadAsTheDecoderReadsIt() throws {
-        let received = try ReceivedPage(page(#"{"entity":"item","id":"a","rev":1,"deleted":false,"data":{"x":1}}"#))
+        let received = try ReceivedPage(page(#"{"entity":"item","id":"a","rev":1,"deleted":false,"\u0064ata":{"x":1}}"#))
 
         #expect(received.rowTexts == [#"{"x":1}"#])
     }
