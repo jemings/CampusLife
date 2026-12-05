@@ -185,5 +185,5 @@ def set_type(validator, enabled, instance, schema):
             if value is None:
                 if member == "to" and column.required:
                     yield ValidationError(f"{key} is required and cannot be removed", path=where)
-            elif not _fits(validator, column, value, closed=False):
+            elif not _fits(validator, column, value, closed=member == "to"):
                 yield ValidationError(f"{member} does not fit {key}", path=where)
