@@ -372,7 +372,7 @@ def _choice_index(validator, enabled, instance, schema):
     if not _members_fit(validator, schema, instance, ["choices", "answer"]):
         return
     choices, answer = instance["choices"], instance["answer"]
-    if isinstance(choices, list) and isinstance(answer, int) and answer > len(choices):
+    if isinstance(choices, list) and isinstance(answer, int) and answer >= len(choices):
         yield ValidationError(f"answer {answer} is past the last of {len(choices)} choices", path=["answer"])
 
 
