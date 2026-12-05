@@ -97,6 +97,17 @@ let hubWords = LocatorWords(
     unknownKind: { "a place of kind \($0) this Hub cannot show" }
 )
 
+/// Text compared code point by code point; Swift's String == takes canonically equivalent texts as equal.
+private struct CodePoints: Equatable, CustomStringConvertible {
+    let text: String
+
+    var description: String { text }
+
+    static func == (lhs: CodePoints, rhs: CodePoints) -> Bool {
+        lhs.text.unicodeScalars.elementsEqual(rhs.text.unicodeScalars)
+    }
+}
+
 private func identifier(_ row: [String: JSONValue]) -> String? {
     if case .string(let id)? = row["id"] { return id }
     return nil
@@ -131,7 +142,7 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
         (vector.timeline.captureMs(segments: vector.segments, seq: vector.seq, localMs: vector.localMs), vector.expected)
     }
     all += checks(root, "locator_text", LocatorTextVector.self) { vector in
-        (try Locator.read(vector.locator).text(hubWords), vector.text)
+        (CodePoints(text: try Locator.read(vector.locator).text(hubWords)), CodePoints(text: vector.text))
     }
     all += checks(root, "inbox", InboxVector.self) { (vector) -> (actual: [[String?]], expected: [[String?]]) in
         let inbox = try Inbox(rows: vector.rows)
