@@ -772,11 +772,13 @@ async def test_an_approval_covers_only_the_question_it_was_shown_for(tmp_path):
             shown = form_of(first, "/ask/approve")
             other_words = await client.post("/ask", headers=ORIGIN, data={**shown, "words": f"{TERM} 큰"})
             other_filter = await client.post("/ask", headers=ORIGIN, data={**shown, "from": "2000-01-01"})
+            other_question = await client.post("/ask", headers=ORIGIN, data={**shown, "q": f"{TERM}의 삭제는?"})
             sends = [entry for entry in await logged(admin) if entry.event == AuditEvent.PROVIDER_SEND]
 
         assert approved.status_code == 200, case
         assert other.status_code == 200 and 'action="/ask/approve"' in other.text, case
-        assert 'action="/ask/approve"' in other_words.text and 'action="/ask/approve"' in other_filter.text, case
+        for again in (other_words, other_filter, other_question):
+            assert 'action="/ask/approve"' in again.text, case
         assert len(fake.calls) == 1 and len(sends) == 1, case
         assert form_of(other, "/ask/approve")["approve_usd"] != "" or case == "unknown", case
 
