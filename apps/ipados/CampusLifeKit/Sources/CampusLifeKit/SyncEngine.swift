@@ -298,7 +298,6 @@ public final class SyncEngine: @unchecked Sendable {
                 if received.page.hubID != hub.hubID { throw Stop(outcome: .wrongHub) }
                 try store.applyPage(received)
                 if !received.page.hasMore { return }
-                if received.page.nextSince <= at.cursor { throw Stop(outcome: .hubFailed) }
             }
         }
 
@@ -379,7 +378,7 @@ public final class SyncEngine: @unchecked Sendable {
         let count = chunkCount(of: session.size, by: session.chunkSize)
         var missing: [Int64] = []
         for value in listed {
-            guard case .integer(let index) = value, (0..<count).contains(index) else { return nil }
+            guard case .integer(let index) = value else { return nil }
             missing.append(index)
         }
         return missing
