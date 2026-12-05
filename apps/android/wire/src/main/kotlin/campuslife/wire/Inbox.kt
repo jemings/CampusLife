@@ -19,7 +19,7 @@ data class Inbox(val suggestions: List<Suggestion>, val captures: List<Capture>)
         const val ROWS = 200
 
         fun of(rows: Iterable<CachedEntity>): Inbox {
-            val read = rows.sortedByDescending { it.rev }.map { FeedRow.read(it.entity, it.data) }
+            val read = rows.filter { it.entity in READ }.sortedByDescending { it.rev }.map { FeedRow.read(it.entity, it.data) }
             val related = read.filterIsInstance<FeedRow.OfRelation>()
                 .flatMapTo(HashSet()) { listOf(it.relation.from, it.relation.to) }
             val attachments = read.filterIsInstance<FeedRow.OfAttachment>()
@@ -33,6 +33,8 @@ data class Inbox(val suggestions: List<Suggestion>, val captures: List<Capture>)
                     .filter { capture -> anchors(capture, attachments[capture.id].orEmpty()).none(related::contains) },
             )
         }
+
+        private val READ = setOf(EntityName.SUGGESTION, EntityName.CAPTURE, EntityName.ATTACHMENT, EntityName.RELATION)
 
         private fun anchors(capture: Capture, attachments: List<Attachment>): List<String> =
             listOf("capture:${capture.id}") +
