@@ -177,6 +177,15 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - 결과는 50개까지 보이고, Item 화면이나 원본 내려받기로 이어지며 추출 본문이면 위치(p.2, slide 3 등)를 적습니다. 휴지통의 Item과 purge한 파일은 나오지 않습니다.
 - 바뀐 내용은 약 2초 안에 검색에 반영됩니다. 색인은 `<root>/cache/search.sqlite3`에 있는 cache라 백업하지 않습니다. Hub를 멈추고 이 파일을 지우면 다음 시작 때 처음부터 다시 만듭니다.
 
+### 질문 (D27, D8)
+
+- 로컬 UI의 **Ask**는 질문에 파일의 추출 본문으로 답합니다. **Search for**에 적은 낱말(비우면 질문)로 Search와 같이 찾고 같은 필터로 좁힙니다. Search는 모든 낱말이 든 것만 찾으므로, 질문에 조사가 붙은 낱말("연결리스트의")이 있으면 찾을 낱말을 따로 적습니다.
+- **provider로 보내는 것:** 질문과, 찾은 결과 가운데 추출 본문 블록만입니다. 앞에서부터 8개, 블록마다 4,000자까지입니다. 파일명과 Item의 제목·본문은 보내지 않습니다. 보내는 곳은 generate에 정한 provider 하나이고, Hub 밖 provider의 키는 `provider-key set`으로 둡니다.
+- **정책:** 블록마다 그 원본 파일의 `cloud_policy`(여러 파일이면 가장 엄격한 것)를 봅니다. Hub 밖 provider에는 `cloud_allowed`만, Hub 안 provider에는 `local_only`도 보내고, `blocked`는 어디에도 보내지 않습니다. 뺀 블록 수는 "n개 제외"로 보입니다. 보낼 블록이 하나도 없으면 provider를 부르지 않고 "자료에서 찾지 못함"으로 답합니다. 보내기 직전에 gateway가 정책을 다시 판정하고, audit log에 보낸 것(`provider_send`)과 받은 것(`provider_result`)을 질문의 요청 키 `qa:<uuid>`로 남깁니다.
+- **확인과 예산:** 보내기 전에 확인하도록 했거나 이번 달 예산·한 질문의 상한을 넘으면, 확인 화면이 provider·모델·보낼 크기·추정 금액과 승인할 금액(그 질문의 지금까지 지출 + 이번 추정)을 보입니다. 승인하면 같은 질문을 다시 보냅니다. **승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다.** 질문이나 찾을 낱말·필터를 바꾸면 다시 확인을 받고, 그사이 금액이 바뀌었으면 새 금액으로 다시 묻습니다. **Cancel**은 아무것도 보내거나 승인하지 않고 묻기 화면으로 돌아갑니다. provider를 정하지 않았으면 찾기 전에 그 이유를 보이고, 키가 없거나 정책·허용 목록이 막으면 이유만 보이고 끝납니다. 묻는 사이 자료가 purge되면 다시 물어 달라고 합니다. provider가 답하지 않으면 **Ask again**으로 같은 질문을 다시 보냅니다.
+- **인용:** 답의 위첨자 번호는 보낸 블록이고, 아래에 그 파일과 위치(p.2, slide 3 등)를 적습니다. 보내지 않은 블록을 가리키는 표식과 모델이 쓴 각주 표식(`[^…]`)은 답에서 빼고 몇 개 뺐는지 적습니다.
+- **답은 저장하지 않습니다.** **Note로 저장**을 누르면 질문을 제목, 답을 본문으로 하는 Note가 생기고, 본문의 `[^n]`마다 그 블록의 위치가 Note의 refs에 들어갑니다. 같은 화면에서 두 번 눌러도 Note는 하나입니다. 답은 화면을 닫으면 사라집니다. **근거가 없는 답(확인된 인용이 0개)은 저장하지 않습니다**: "Hub가 확인한 근거가 없습니다"가 보이고 저장 버튼이 없습니다. Hub를 다시 시작하면 이전 답 화면의 저장 버튼은 듣지 않으므로 다시 묻습니다.
+
 ### sync 리스너와 tailscale serve (D5, D22)
 
 `serve`는 sync 리스너를 `127.0.0.1:8730`(`--sync-port`)에만 엽니다. 휴대폰·태블릿은 `tailscale serve`를 거쳐 닿습니다. serve가 이 노트북의 MagicDNS 이름(`<이름>.<tailnet>.ts.net`)의 공인 인증서로 HTTPS를 종단하고, 443을 sync 리스너로 넘깁니다. admin 포트(8731)는 넘기지 않습니다.
@@ -279,3 +288,5 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 렌디션(rendition Artifact와 그 PDF Blob. `serve --libreoffice`가 가리키는 LibreOffice가 Office 파일을, H2Orestart가 HWP·HWPX를 변환. 준비물은 위 "준비물") | 무기한. 원본을 purge하면 함께 지움. LibreOffice·H2Orestart 업그레이드로 변환기 버전이 바뀌어도 재처리할 때만 새로 만들고, 그때도 옛 렌디션은 남음 |
 | 끝난 처리 job(`processing_jobs`) | 무기한. 입력 Blob이 purge·정리로 없어지면, 그때 끝나 있던 job은 행이 이력으로 남고 `job_key`만 `released:<id>`로 풀림(다시 시도할 수 없음). 그래서 같은 바이트가 다시 들어오면 판별·추출을 다시 함. 그때 아직 대기·실행 중이던 job은 key를 지킴 |
 | `work\<job id>\`(추출 child의 작업 디렉터리) | job이 끝날 때 지움. Hub가 멈춰 남은 것은 다음 기동 때 지움 |
+| 질문(**Ask**)의 답 | 저장하지 않음. 화면을 닫으면 사라지고, **Note로 저장**한 것만 Note로 남음. 보낸 것과 받은 것의 기록(`provider_send`·`provider_result`, 요청 키·provider·모델·입력 ref·크기·금액, 본문 없음)은 `audit_log`에 무기한, 질문마다의 승인(`provider_approvals`)도 무기한 |
+| 검색 색인 `cache\search.sqlite3` | cache. 백업하지 않음. purge한 자료는 그때 색인에서도 지움. Hub를 멈추고 지우면 다음 기동 때 다시 만듦 |

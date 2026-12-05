@@ -88,6 +88,8 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 
 강의 녹음·촬영은 학교 및 교수자의 정책과 참여자 동의를 먼저 확인해야 합니다. 강의 자료, 학생 정보, 성적, 행정 문서는 민감할 수 있으므로 기본값은 로컬 보관이며 외부 AI API 전송은 자료별 `cloud_policy`로 제어합니다. 실제 사용자 데이터나 API 키를 Git에 커밋하지 않습니다.
 
+Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문 블록과 질문만 AI provider로 보냅니다. 외부 provider에는 `cloud_allowed` 블록만, Hub 안 provider에는 `local_only` 블록도 보내고 `blocked` 블록은 보내지 않습니다. 보낼 블록이 없으면 provider를 부르지 않습니다. 답은 저장하지 않으며, 사용자가 Note로 저장할 때만 남습니다(Hub가 확인한 근거가 없는 답은 저장하지 않음). 전송 확인의 승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다. 검색 색인은 `<root>/cache/search.sqlite3`의 cache라 백업하지 않고, Hub를 멈추고 지우면 다음 시작 때 다시 만듭니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "검색"과 "질문"입니다.
+
 링크를 공유하면 Hub가 그 페이지를 한 번 가져와 보관합니다(D30). 일회용 로그인·구독 해지 링크는 GET만으로 소비될 수 있으므로 공유하지 않거나 Hub를 `serve --no-web-snapshots`로 실행해 끕니다([Windows Hub](services/agent/README.md)의 "웹 스냅샷").
 
 ### 강의 제공 자료 지원

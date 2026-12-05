@@ -217,3 +217,4 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 - 인덱싱 대상: ContentBlock(extraction 본문의 block), Artifact, Item·Note, 파일명.
 - 인덱스는 순수 캐시(`<root>/cache/search.sqlite3`)이므로 백업하지 않고 재구축합니다. Hub의 변경 피드를 cursor로 따라가고, purge 훅이 지운 자료의 문서를 지웁니다(DECISIONS D27 "색인 파일" 절).
 - 학기·과목·태그·kind·날짜 필터는 색인에 넣지 않고 질의할 때 메인 DB에서 계산합니다. 공유 Blob은 holder 하나가 닿는 모든 과목의 자료입니다(DECISIONS D27 "필터, 질의, 검색 화면" 절).
+- 질문은 검색이 고른 extraction 블록만 근거로 provider에 보냅니다. 블록마다 정책을 거르고, 인용은 그 프롬프트의 블록만 받아들이며, 답은 저장하지 않고 사용자가 고르면 refs를 가진 Note로 만듭니다(DECISIONS D27 "질문" 절).

@@ -122,6 +122,16 @@ class AdminAuth:
         self._codes: dict[str, datetime] = {}
         self._sessions: dict[str, datetime] = {}
         self._hellos: dict[str, datetime] = {}
+        self._forms = redactor.register(secrets.token_urlsafe(SECRET_BYTES))
+
+    def form_mac(self, purpose: str, *parts: str) -> str:
+        """MAC(purpose, *parts) under a secret this process drew, for what a page of the local UI holds and takes back
+        only as drawn (#11's question keys and notes). A restarted Hub draws another, so it takes no such form an
+        earlier one drew: the closed side."""
+        return _mac(self._forms, purpose, *parts)
+
+    def form_mac_matches(self, mac: str, purpose: str, *parts: str) -> bool:
+        return hmac.compare_digest(mac.encode(), self.form_mac(purpose, *parts).encode())
 
     def _new_secret(self, into: dict[str, datetime], lifetime: timedelta) -> str:
         now = self._clock()

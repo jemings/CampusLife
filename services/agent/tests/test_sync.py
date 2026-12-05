@@ -35,7 +35,7 @@ OPERATIONS = [
     ("GET", f"/v1/blobs/{SHA}"), ("POST", "/v1/mutations"), ("GET", "/v1/changes?since=0"), ("GET", "/v1/hub"),
     ("POST", "/v1/devices/me/status"), ("POST", "/v1/devices/me/token"),
 ]
-ADMIN_PATHS = [("GET", "/api/status"), ("POST", "/api/login"), ("GET", "/login"), ("GET", "/"), ("GET", "/jobs"), ("GET", "/search")]
+ADMIN_PATHS = [("GET", "/api/status"), ("POST", "/api/login"), ("GET", "/login"), ("GET", "/"), ("GET", "/jobs"), ("GET", "/search"), ("GET", "/ask"), ("POST", "/ask")]
 STATUS = {"app_version": "0.1.0", "pending_upload_count": 0, "pending_mutation_count": 0, "rejected_mutation_count": 0}
 
 

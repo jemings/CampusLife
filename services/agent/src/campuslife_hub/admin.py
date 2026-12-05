@@ -29,7 +29,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import backup, conflict_records, conflicts_admin, device_admin, ingest, item_admin, jobs, planner_admin, purge, review_admin, search_admin
+from . import backup, conflict_records, conflicts_admin, device_admin, ingest, item_admin, jobs, planner_admin, purge, qa_admin, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -41,6 +41,7 @@ from .job_runner import JobRegistry, JobRunner
 from .jobs import Job, JobState, NoSuchJob, NotRetryable
 from .listing import CaptureSummary, latest_captures, lecture_session, lecture_sessions
 from .local_import import UnimportableFile, import_files
+from .providers.gateway import ProviderGateway
 from .purge import PurgePlan, PurgeRefused
 from .redaction import Redactor
 from .staged_form import FormRefused, stage_form
@@ -67,6 +68,7 @@ table { border-collapse: collapse; width: 100%; background: #fff; }
 th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #eee; vertical-align: top; overflow-wrap: anywhere; }
 code { font-size: .85em; }
 .notice { padding: .5rem .75rem; background: #eef6ee; border: 1px solid #cde5cd; }
+.answer { white-space: pre-wrap; }
 .warning { padding: .5rem .75rem; background: #fff4e5; border: 1px solid #f0c890; }
 input[name=target] { width: 100%; box-sizing: border-box; }
 .drop { display: block; width: 100%; box-sizing: border-box; padding: 3rem 1rem; border: 2px dashed #999; background: #fff; }
@@ -99,6 +101,8 @@ class Admin:
     trash_after: timedelta = DEFAULT_TRASH_AFTER
     """How long an Item stays in the trash at least before maintenance lets it go (serve --trash-days)."""
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    gateway: ProviderGateway | None = None
+    """What a question in the local UI is asked through (#11 decision 8); none, and nothing is asked."""
     tag_names: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held while the local UI finds a Tag by name and makes one when there is none, so two sends of one name make one
     Tag (#10 decision 13)."""
@@ -602,10 +606,10 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict and search routes included; routers
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search and question routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
-    for added in (router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, *routers):
+    for added in (router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router, *routers):
         app.include_router(added)
     app.state.admin = admin
     return AdminGuard(conflicts_admin.counting(app, admin), admin.auth, port)
