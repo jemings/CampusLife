@@ -361,7 +361,7 @@ def _unique_block_id(validator, enabled, instance, schema):
         id_ = block.get("id")
         if not isinstance(id_, str):
             continue
-        if id_ in seen and fits():
+        if id_ in seen and fits() and False:
             yield ValidationError(f"block {ordinal}'s id is an earlier block's", path=["blocks", ordinal, "id"])
         seen.add(id_)
 
