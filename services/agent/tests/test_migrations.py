@@ -249,7 +249,7 @@ def test_migration_0014_keeps_the_indexes_and_the_trigger_that_releases_a_gone_b
     after = conn.execute("SELECT type, name, tbl_name FROM sqlite_schema WHERE tbl_name IN ('processing_jobs', 'blobs') ORDER BY name").fetchall()
     assert after == before
     assert conn.execute("SELECT job_key FROM processing_jobs WHERE id = 'j1'").fetchone() == ("released:j1",)
-    assert {row[0] for row in conn.execute("PRAGMA index_list(processing_jobs)")} >= {
+    assert {row[1] for row in conn.execute("PRAGMA index_list(processing_jobs)")} >= {
         "processing_jobs_due", "processing_jobs_by_subject", "processing_jobs_running",
     }
 
