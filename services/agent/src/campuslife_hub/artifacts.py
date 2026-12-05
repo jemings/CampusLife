@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
-from campuslife_contracts import validate
+from campuslife_contracts import current_artifact, validate
 
 from . import store
 from .blobs import has_blob
-from .clock import instant, now_instant
+from .clock import instant
 from .db import Snapshot, Tx
 from .jobs import Job, JobState
 from .store import Entity, EntityRef
@@ -41,21 +41,35 @@ def made_by(runner: Tx | Snapshot, job_key: str, artifact_type: str) -> dict | N
 
 
 def current(runner: Tx | Snapshot, subject_ref: str, artifact_type: str) -> dict | None:
-    """The Artifact of artifact_type about subject_ref that stands for the subject: of those not purged, the one
-    recorded last. Search indexes it and #8 cites it (#11 decision 5); another reading of the same Blob is not current."""
+    """The Artifact of artifact_type about subject_ref that stands for the subject: of those not purged, the one whose
+    (created_at, id) is greatest, the contract's rule (#8 decision 4). Search indexes it and #8 cites it (#11 decision
+    5); another reading of the same Blob is not current. A purged Artifact's row is gone with its tombstone."""
     return current_of(runner, [subject_ref], artifact_type).get(subject_ref)
 
 
 def current_of(runner: Tx | Snapshot, subject_refs: Iterable[str], artifact_type: str) -> dict[str, dict]:
-    """`current` for many subjects in one pass over the Artifacts, by subject; a subject with none is left out. An
-    Artifact's row is inserted once and only ever rewritten in place (a touch), so its rowid orders the recording."""
+    """`current` for many subjects in one pass over the Artifacts, by subject; a subject with none is left out."""
     rows = runner.execute(
-        "SELECT data FROM artifacts"
-        " WHERE artifact_type = ? AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))"
-        " ORDER BY rowid",
+        "SELECT data FROM artifacts WHERE artifact_type = ? AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))",
         (artifact_type, json.dumps(list(subject_refs))),
     )
-    return {artifact["subject_ref"]: artifact for artifact in (json.loads(data) for (data,) in rows)}
+    by_subject: dict[str, list[dict]] = {}
+    for artifact in (json.loads(data) for (data,) in rows):
+        by_subject.setdefault(artifact["subject_ref"], []).append(artifact)
+    return {subject: current_artifact(made, subject, artifact_type) for subject, made in by_subject.items()}
+
+
+def _created_at(runner: Tx | Snapshot, subject_ref: str, artifact_type: str, now: datetime) -> str:
+    """now, or 1 ms after the latest created_at of the same subject and type when the clock reads earlier (#8 decision
+    4): recording order and the current rule then agree whatever the clock did."""
+    (latest,) = runner.execute(
+        "SELECT max(json_extract(data, '$.created_at')) FROM artifacts WHERE artifact_type = ? AND json_extract(data, '$.subject_ref') = ?",
+        (artifact_type, subject_ref),
+    ).fetchone()
+    if latest is None:
+        return instant(now)
+    after = datetime.strptime(latest, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC) + timedelta(milliseconds=1)
+    return instant(max(now, after))
 
 
 def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: dict | None = None, now: datetime | None = None) -> dict:
@@ -80,7 +94,7 @@ def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: 
         "pipeline_version": pipeline.version,
         "input_hashes": list(dict.fromkeys(job.inputs)),
         "content_blob": content_blob,
-        "created_at": now_instant() if now is None else instant(now),
+        "created_at": _created_at(tx, job.subject_ref, artifact_type, datetime.now(UTC) if now is None else now),
         **({"fetched": fetched} if fetched is not None else {}),
     }
     violations = validate("artifact/artifact", artifact)

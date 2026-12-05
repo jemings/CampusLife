@@ -44,6 +44,10 @@ class OutcomeCode(enum.StrEnum):
     POLICY_BLOCKED = "policy_blocked"
     BUDGET_BLOCKED = "budget_blocked"
     UNSAFE_INPUT = "unsafe_input"
+    CONFIRMATION_REQUIRED = "confirmation_required"
+    """A cloud send waits for the user to confirm it (#8 decision 9): asked before each send, or the price is unknown."""
+    NOT_SET_UP = "not_set_up"
+    """No provider to send to: no route for the capability, no adapter for its provider, or no usable key (#8)."""
 
 
 MAX_ATTEMPTS = 5

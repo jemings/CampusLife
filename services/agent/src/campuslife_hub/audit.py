@@ -1,7 +1,7 @@
 """The Hub's audit log (D3, #19 decision 3): an append-only record of what happened that the Hub answers for.
 
 It is never synced and holds no token or secret. #19 records pairing, revokes, approvals, dormancy and token
-reissues, #18 the resolution of ConflictRecords and trash expiry; #8 adds its events to AuditEvent.
+reissues, #18 the resolution of ConflictRecords and trash expiry, #8 every provider call and its answer.
 """
 
 from __future__ import annotations
@@ -30,6 +30,12 @@ class AuditEvent(enum.StrEnum):
     TRASH_EXPIRED = "trash_expired"
     """An Item left the trash for good; the subject names it, details the Relations and ConflictRecords that went with it
     (D24 decision 9). Putting an Item in the trash is not audited: a restore undoes it."""
+    PROVIDER_SEND = "provider_send"
+    """A provider call about to go out, written before the network (#8 decision 11): the subject is its job_key, details
+    the call_id, provider, model, inputs, bytes, the policy it went under, whether the user confirmed it or approved it
+    past the budget, and its estimate (D8)."""
+    PROVIDER_RESULT = "provider_result"
+    """The answer to a provider_send of the same call_id: what was used and cost, or the kind of failure."""
 
 
 @dataclass(frozen=True)

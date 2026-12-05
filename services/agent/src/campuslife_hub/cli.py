@@ -18,10 +18,13 @@
   devices  list the paired devices
   revoke   revoke a lost device for good
   approve  let a dormant device sync again
+  provider-key  set reads an AI provider's key from stdin (typed without echo at a terminal) and keeps it sealed
+                for this Windows user beside the database, never in a backup; remove forgets it
 
 While a Hub serves the data root it holds the data root's hub.lock, and init, import, reprocess, backup, devices,
 revoke and approve go through its admin API (E11); otherwise they take the lock themselves. restore takes the lock of the
-empty root it fills. open, status and stop need a serving Hub. ls and fsck take no lock and write no data.
+empty root it fills. open, status and stop need a serving Hub. ls and fsck take no lock and write no data. provider-key
+takes no lock: a serving Hub reads the key file at each call.
 tailscale-check reads what the tailscale command reports and, unless given --public-url, the public_url of
 the Hub serving the data root, if one does.
 Every command refuses to run on a Microsoft Store Python (E21).
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import logging
 import os
 import re
@@ -58,6 +62,7 @@ from .listing import list_captures
 from .local_import import UnimportableFile, import_files
 from .lock import AlreadyRunning
 from .migrations import DatabaseTooNew
+from .providers.keys import KeyStore, KeyUnusable, NotAKey
 from .redaction import Redactor, file_handler
 from .tailscale_check import TailscaleUnavailable
 from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
@@ -66,7 +71,7 @@ ROOT_ENV = "CAMPUSLIFE_ROOT"
 EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
     HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
-    AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture,
+    AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture, NotAKey, KeyUnusable,
     OSError, UnicodeError, sqlite3.Error,
 )
 
@@ -166,6 +171,10 @@ def _parser() -> argparse.ArgumentParser:
     revoking.add_argument("device", type=_device_id, metavar="ID", help="the device's id, as `devices` lists it")
     approving = commands.add_parser("approve", help="let a dormant device sync again with the token it holds; never a lost one")
     approving.add_argument("device", type=_device_id, metavar="ID", help="the device's id, as `devices` lists it")
+    keying = commands.add_parser("provider-key", help="keep or forget an AI provider's key")
+    key_actions = keying.add_subparsers(dest="action", required=True)
+    for action, said in (("set", "read the key from stdin and keep it sealed"), ("remove", "forget the key")):
+        key_actions.add_parser(action, help=said).add_argument("provider", metavar="PROVIDER", help="the provider's name, as openai")
     checking = commands.add_parser("tailscale-check", help="check what tailscale serve exposes and print the hub_url")
     checking.add_argument("--sync-port", type=_port, default=DEFAULT_SYNC_PORT, help=f"the sync listener's port (default {DEFAULT_SYNC_PORT})")
     checking.add_argument("--admin-port", type=_port, default=DEFAULT_ADMIN_PORT, help=f"the admin listener's port (default {DEFAULT_ADMIN_PORT})")
@@ -482,6 +491,33 @@ def _tailscale_check(arguments: argparse.Namespace, root: Path) -> None:
     print(f"ok: https on 443 goes to http://127.0.0.1:{arguments.sync_port} only")
 
 
+def _typed_key() -> str:
+    """The key from stdin: typed without echo at a terminal, else read whole, as from a pipe."""
+    if sys.stdin is not None and sys.stdin.isatty():
+        return getpass.getpass("key: ")
+    if sys.stdin is None:
+        raise CommandFailed("provider-key set reads the key from stdin, and there is none")
+    return sys.stdin.read()
+
+
+def _provider_key(root: Path, action: str, provider: str) -> None:
+    layout = _layout(root)
+    if not host.holds_hub(layout):
+        raise CommandFailed(f"{layout.root} holds no Hub; run init first")
+    keys = KeyStore(layout.provider_keys)
+    try:
+        keys.path(provider)
+    except ValueError as error:
+        raise CommandFailed(str(error)) from None
+    if action == "set":
+        keys.store(provider, _typed_key())
+        print(f"stored the key for {provider}")
+    elif keys.remove(provider):
+        print(f"removed the key for {provider}")
+    else:
+        print(f"no key was stored for {provider}")
+
+
 def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
     """The task that serves root with the serve options given; root must hold a Hub."""
     layout = _layout(root)
@@ -556,6 +592,8 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
             asyncio.run(_revoke(root, arguments.device))
         case "approve":
             asyncio.run(_approve(root, arguments.device))
+        case "provider-key":
+            _provider_key(root, arguments.action, arguments.provider)
 
 
 def _leave_in_the_log(root: Path, said: str) -> None:

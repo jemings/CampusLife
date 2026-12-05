@@ -78,7 +78,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Entity | 주요 필드 |
 |---|---|
 | Device | id, platform(android\|ipados\|windows_hub), device_name, app_version, state(active\|dormant\|revoked), created_at, last_seen_at, last_rejected_at, last_status?(마지막 status heartbeat), last_status_at? |
-| audit_log | seq, at, event, subject?, details. pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급·retire(#19), 충돌 해소 `conflict_resolved`와 휴지통 만료 `trash_expired`(#18)를 기록하고, 외부 AI 전송과 삭제가 더해집니다. append-only, Hub 전용, 동기화하지 않음 |
+| audit_log | seq, at, event, subject?, details. pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급·retire(#19), 충돌 해소 `conflict_resolved`와 휴지통 만료 `trash_expired`(#18), provider 호출마다 네트워크 전의 `provider_send`와 응답 뒤의 `provider_result`(#8)를 기록하고, 삭제가 더해집니다. append-only, Hub 전용, 동기화하지 않음 |
 
 - Hub는 토큰과 pairing secret의 SHA-256만 저장합니다(`device_tokens`, `pairing_secrets`). 이 값(예전 표의 `token_hash`)은 Hub DB에만 있고 wire에 나가지 않습니다(D6). 장치마다 current 토큰 하나와, 재발급한 뒤 아직 쓰이지 않은 pending 토큰 하나까지 있습니다. 계약의 Device 모양은 pairing offer(QR), pair 요청·응답, status heartbeat뿐입니다(E20, D23).
 - `windows_hub`는 Hub 자신의 Device 행이고 로컬 import가 씁니다. pair하는 장치는 `android`·`ipados`입니다.
@@ -154,7 +154,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Capture 봉인 | 클라이언트 로컬 | open, sealed |
 | 전송 | 클라이언트 로컬 | pending, uploading, committed, retry_wait, needs_attention |
 | ProcessingJob.state | Hub | pending, running, retry_wait, succeeded, failed, blocked, cancelled |
-| ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input |
+| ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input, confirmation_required, not_set_up |
 | processing_summary | Hub (계산값) | state별 job 수, blocked_reasons{outcome_code: 수} |
 | Suggestion.state | 사용자가 결정, Hub가 기록 | open, accepted, dismissed, superseded |
 | progress(task·assignment·opportunity) | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |

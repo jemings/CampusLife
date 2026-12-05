@@ -1,12 +1,16 @@
+import hashlib
+import json
 import re
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from campuslife_contracts import validate
+from campuslife_contracts import contract_root, validate
 from test_blobs import blob_store, source
 
-from campuslife_hub import artifacts, changes, jobs
+from campuslife_hub import artifacts, changes, jobs, store
 from campuslife_hub.jobs import JobSpec, Pipeline
+from campuslife_hub.store import Entity, EntityRef
 
 __all__ = ["blob_store"]
 
@@ -136,3 +140,81 @@ async def test_a_fetched_member_the_contract_refuses_breaks_the_contract(db, blo
         await db.write(lambda tx: artifacts.record(tx, job, "web_snapshot", content, fetched=fetched, now=NOW))
 
     assert await artifact_rows(db) == []
+
+
+CURRENT_VECTORS = sorted((contract_root() / "fixtures" / "current" / "pick").glob("*.json"))
+"""The contract's golden vectors for the current rule (#8 decision 4), run as they are against the Hub's table."""
+
+
+def test_the_current_vectors_are_there_to_run():
+    assert len(CURRENT_VECTORS) >= 7
+
+
+@pytest.mark.parametrize("order", ["as_listed", "reversed"])
+@pytest.mark.parametrize("path", CURRENT_VECTORS, ids=lambda path: path.stem)
+async def test_the_hub_picks_the_artifact_the_current_vector_expects_whatever_order_the_rows_went_in(db, path, order):
+    """The rule reads (created_at, id), not the order the rows were written. The Hub keeps one Artifact per (job_key,
+    artifact_type), and the job_key decides nothing here, so each row gets its own."""
+    vector = json.loads(path.read_text(encoding="utf-8"))
+    rows = vector["artifacts"] if order == "as_listed" else vector["artifacts"][::-1]
+
+    def write(tx):
+        for artifact in rows:
+            own_job = {**artifact, "job_key": hashlib.sha256(artifact["id"].encode()).hexdigest()}
+            store.write(tx, EntityRef(Entity.ARTIFACT, artifact["id"]), own_job)
+
+    await db.write(write)
+    current = await db.read(lambda snap: artifacts.current(snap, vector["subject_ref"], vector["artifact_type"]))
+
+    assert (current or {}).get("id") == vector["expected"]
+
+
+async def summaries(db, blob_store, tmp_path, *nows, subject=SUBJECT, artifact_type="summary"):
+    """One Artifact of artifact_type about subject per now, each from a job of its own, recorded in that order."""
+    made = []
+    for n, now in enumerate(nows):
+        job = await db.write(lambda tx: jobs.enqueue(tx, JobSpec("summarize", subject, (PDF,), {"run": str(uuid.uuid4())}), SUMMARIZE, now=NOW))
+        content = await stored(blob_store, tmp_path, f"summary {n}".encode())
+        made.append(await db.write(lambda tx: artifacts.record(tx, job, artifact_type, content, now=now)))
+    return made
+
+
+async def test_an_artifact_recorded_after_the_clock_went_back_is_still_created_after_the_one_before(db, blob_store, tmp_path):
+    """#8 decision 4: created_at keeps the recording order, so the rule and the order agree."""
+    first, second = await summaries(db, blob_store, tmp_path, NOW, NOW - timedelta(hours=1))
+
+    assert (first["created_at"], second["created_at"]) == ("2026-03-02T01:10:00.000Z", "2026-03-02T01:10:00.001Z")
+    assert (await db.read(lambda snap: artifacts.current(snap, SUBJECT, "summary")))["id"] == second["id"]
+
+
+async def test_two_artifacts_recorded_in_the_same_millisecond_are_a_millisecond_apart(db, blob_store, tmp_path):
+    made = await summaries(db, blob_store, tmp_path, NOW, NOW, NOW)
+
+    assert [artifact["created_at"] for artifact in made] == ["2026-03-02T01:10:00.000Z", "2026-03-02T01:10:00.001Z", "2026-03-02T01:10:00.002Z"]
+    assert (await db.read(lambda snap: artifacts.current(snap, SUBJECT, "summary")))["id"] == made[-1]["id"]
+
+
+async def test_a_clock_that_moved_on_is_taken_as_it_is(db, blob_store, tmp_path):
+    first, second = await summaries(db, blob_store, tmp_path, NOW, NOW + timedelta(minutes=5))
+
+    assert second["created_at"] == "2026-03-02T01:15:00.000Z"
+
+
+async def test_only_the_same_subject_and_type_hold_created_at_back(db, blob_store, tmp_path):
+    [later] = await summaries(db, blob_store, tmp_path, NOW + timedelta(hours=1))
+    [other_type] = await summaries(db, blob_store, tmp_path, NOW, artifact_type="outline")
+    [other_subject] = await summaries(db, blob_store, tmp_path, NOW, subject="attachment:6ba7b811-9dad-41d1-80b4-00c04fd430c8")
+
+    assert (later["created_at"], other_type["created_at"], other_subject["created_at"]) == (
+        "2026-03-02T02:10:00.000Z", "2026-03-02T01:10:00.000Z", "2026-03-02T01:10:00.000Z",
+    )
+
+
+async def test_a_purged_artifact_holds_nothing_back_and_is_never_current(db, blob_store, tmp_path):
+    """Purged is gone: its row leaves with its tombstone, so neither the rule nor the next created_at sees it."""
+    [gone] = await summaries(db, blob_store, tmp_path, NOW + timedelta(hours=1))
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, gone["id"]), None))
+    [kept] = await summaries(db, blob_store, tmp_path, NOW)
+
+    assert kept["created_at"] == "2026-03-02T01:10:00.000Z"
+    assert (await db.read(lambda snap: artifacts.current(snap, SUBJECT, "summary")))["id"] == kept["id"]

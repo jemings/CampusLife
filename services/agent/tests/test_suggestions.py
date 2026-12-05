@@ -30,14 +30,14 @@ RECORDED_AT = datetime(2026, 3, 2, 1, 10, tzinfo=UTC)
 LATER = RECORDED_AT + timedelta(minutes=5)
 
 
-async def grounds(db, blob_store, tmp_path, pipeline="suggest-1", recorded_at=RECORDED_AT):
+async def grounds(db, blob_store, tmp_path, pipeline="suggest-1", recorded_at=RECORDED_AT, artifact_type="suggestions"):
     """An Artifact to propose from, and the PDF Blob and recording Capture its evidence rests on."""
     pdf = await store_bytes(blob_store, tmp_path, b"%PDF synthetic slides")
     content = await store_bytes(blob_store, tmp_path, pipeline.encode())
     capture = {"id": CAPTURE, "device_id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "manual"}}
     await db.write(lambda tx: store.write(tx, EntityRef(Entity.CAPTURE, CAPTURE), capture))
     job = await db.write(lambda tx: jobs.enqueue(tx, JobSpec("suggest", f"capture:{CAPTURE}", (pdf,), {}), Pipeline(pipeline, "local", "m", "1")))
-    artifact = await db.write(lambda tx: artifacts.record(tx, job, "suggestions", content, now=recorded_at))
+    artifact = await db.write(lambda tx: artifacts.record(tx, job, artifact_type, content, now=recorded_at))
     return artifact["id"], pdf
 
 
@@ -244,13 +244,25 @@ async def test_an_older_artifact_proposing_again_leaves_the_newer_suggestion_ope
 
 
 async def test_an_artifact_recorded_at_the_same_instant_leaves_the_open_suggestion_as_it_is(db, blob_store, tmp_path):
+    """Only an Artifact of another subject or type can share the instant: the Hub records one subject's Artifacts of
+    one type each at least 1 ms after the one before (#8 decision 4)."""
     first_id, _ = await grounds(db, blob_store, tmp_path)
     first = await propose(db, first_id)
-    second_id, _ = await grounds(db, blob_store, tmp_path, pipeline="suggest-2")
+    second_id, _ = await grounds(db, blob_store, tmp_path, pipeline="suggest-2", artifact_type="outline")
 
     assert await propose(db, second_id) is None
 
     assert await state_of(db, first) == "open"
+
+
+async def test_an_artifact_of_the_same_subject_and_type_recorded_while_the_clock_stood_still_is_the_newer(db, blob_store, tmp_path):
+    first_id, _ = await grounds(db, blob_store, tmp_path)
+    first = await propose(db, first_id)
+    second_id, _ = await grounds(db, blob_store, tmp_path, pipeline="suggest-2")
+
+    second = await propose(db, second_id)
+
+    assert [await state_of(db, each) for each in (first, second)] == ["superseded", "open"]
 
 
 async def test_cited_blocks_on_one_page_are_kept_as_one_locator(db, device, blob_store, tmp_path):

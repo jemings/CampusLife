@@ -8,19 +8,16 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from campuslife_contracts import effective_cloud_policy, resolve_cloud_policy
+from campuslife_contracts import resolve_cloud_policy
 
-from . import mutations, store
+from . import mutations
 from .clock import now_instant
 from .core import Core
-from .db import Snapshot
-from .store import Entity, EntityRef
-
-GLOBAL_DEFAULT_CLOUD_POLICY = "local_only"
+from .policy import GLOBAL_DEFAULT_CLOUD_POLICY, course_default_policy
 
 
 class UnimportableFile(ValueError):
@@ -31,27 +28,6 @@ class UnimportableFile(ValueError):
 class ImportResult:
     capture_id: str
     result: dict
-
-
-def _linked_item(snap: Snapshot, entity_ref: str) -> dict | None:
-    entity, _, identifier = entity_ref.partition(":")
-    return store.get(snap, EntityRef(Entity(entity), identifier)) if entity == Entity.ITEM else None
-
-
-def _course_of(snap: Snapshot, item: dict | None) -> dict | None:
-    if item is not None and item.get("kind") == "lecture_session":
-        return store.get(snap, EntityRef(Entity.ITEM, item["fields"]["course_id"]))
-    return item if item is not None and item.get("kind") == "course" else None
-
-
-def course_default_policy(snap: Snapshot, links: Iterable[str]) -> str | None:
-    """default_cloud_policy of the courses the links reach, the strictest when they differ (D8)."""
-    defaults = []
-    for link in links:
-        course = _course_of(snap, _linked_item(snap, link))
-        if course is not None and "default_cloud_policy" in course["fields"]:
-            defaults.append(course["fields"]["default_cloud_policy"])
-    return effective_cloud_policy(defaults) if defaults else None
 
 
 def _refuse_unimportable(path: Path, name: str) -> None:

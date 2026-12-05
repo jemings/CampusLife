@@ -124,7 +124,7 @@ https://developers.openai.com/api/docs/guides/images-vision
 - Transcribe: 녹음 세그먼트를 타임라인으로 이어 붙이고 API 제한에 맞게 분할. 오프셋은 Capture 타임라인 절대 시각으로 변환(D13)
 - Analyze: 슬라이드/사진/PDF 페이지를 Vision 또는 OCR 처리
 - Correlate: 사진의 단조 시계 값과 녹음 타임라인 연결(D15)
-- Synthesize: 입력 ContentBlock에 `[B:<id>]` 태그를 붙여 LLM에 넣고, 출력 인용을 Hub가 검증해 Locator로 치환(D13)
+- Synthesize: 입력 ContentBlock마다 프롬프트 안의 짧은 별칭 `[B:n]`을 붙여 LLM에 넣고, 인용한 별칭을 Hub(`citations`)가 그 블록으로 사상·검증해 Locator로 치환(D13)
 - Suggest: 과제, 마감, 일정, 공지 분류를 Suggestion으로 생성. Item은 만들지 않음(D10)
 - Index: FTS 인덱스 갱신
 
@@ -138,6 +138,7 @@ Windows 파일시스템이 바이트의 원천이고, SQLite에는 메타데이�
     ├── hub.lock                       # 단일 인스턴스 lock (E11)
     ├── admin.token                    # admin 토큰, DPAPI로 보호 (E18)
     ├── admin.port                     # 서빙 중인 Hub의 admin 포트, 서빙하는 동안만 있음
+    ├── provider-keys\<provider>.key  # AI provider 키, DPAPI로 봉인, CLI가 stdin으로 받음 — 백업 안 함 (#8)
     ├── database\campuslife.sqlite3     # WAL, synchronous=FULL, secure_delete=ON(못 켜면 기동 거부). purge_journal·backups 표 포함
     ├── blobs\ab\cd\<sha256>            # 원본·Artifact 본문·필기 payload, 읽기 전용
     ├── staging\                       # 해시를 확인하기 전 파일 (blobs와 같은 볼륨, 기동 때 잔여물 삭제)

@@ -10,8 +10,9 @@ One transaction removes:
 - the fork Notes the user chose to remove with them.
 A fork Note it does not remove stays, marked with evidence_purged_at, and so does one created later
 from an Artifact it removed. Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
-its web snapshot goes; that Capture's page is not fetched again (#63). Each removed row
-leaves its tombstone (E5).
+its web snapshot goes; that Capture's page is not fetched again (#63). What the user approved for a provider send
+of those jobs goes too (#8 decision 9): the same bytes imported again make the same job_key, and a send of them is
+asked about anew. Each removed row leaves its tombstone (E5).
 
 The purge's journal row commits with those deletions. What lives outside the database goes after the
 commit: each registered hook drops what it keeps (an index, #9), and the Blob files are removed. A purge
@@ -231,15 +232,30 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
     return PurgePlan(sha256, target, forks, tuple(filenames))
 
 
+def _subjects(target: PurgeTarget) -> list[str]:
+    return [
+        *(f"attachment:{i}" for i in target.attachments), *(f"artifact:{i}" for i in target.artifacts),
+        *(f"capture:{i}" for i in target.snapshots_of),
+    ]
+
+
+def _forget_approvals(tx: Tx, target: PurgeTarget) -> None:
+    """Remove the provider approvals of every job on what the purge removes, by subject or by an input Blob, before the
+    Blobs go and their finished jobs' job_keys are released."""
+    tx.execute(
+        "DELETE FROM provider_approvals WHERE job_key IN (SELECT job_key FROM processing_jobs"
+        " WHERE subject_ref IN (SELECT value FROM json_each(:subjects))"
+        " OR EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs))))",
+        {"subjects": _listed(_subjects(target)), "blobs": _listed(target.blobs)},
+    )
+
+
 def _cancel_jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
     """Cancel the jobs still to run on what the purge removes: those whose subject goes, those reading a Blob that
     goes, and those on a Capture whose web snapshot goes, a fetch that would bring the page back among them. Not an ingest: it
     reads the Capture as it is when it runs, not its inputs, and a Capture left without Attachments still has its link
     or note to plan from."""
-    subjects = [
-        *(f"attachment:{i}" for i in target.attachments), *(f"artifact:{i}" for i in target.artifacts),
-        *(f"capture:{i}" for i in target.snapshots_of),
-    ]
+    subjects = _subjects(target)
     waiting = [
         job_id
         for (job_id,) in tx.execute(
@@ -261,6 +277,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Notes {sorted(not_reached)}; only its fork Notes can go with it")
     now = now_instant()
+    _forget_approvals(tx, target)
     cancelled = _cancel_jobs_on(tx, target)
     for entity, ids in (
         (Entity.RELATION, target.relations), (Entity.SUGGESTION, target.suggestions), (Entity.ARTIFACT, target.artifacts),

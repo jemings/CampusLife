@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from conftest import SignedAs
+from fake_provider import KEY, PROMPT, imported, set_up
 from sync_client import epoch_of
 from sync_contract import checked
 from fastapi import FastAPI
@@ -31,7 +32,10 @@ from campuslife_hub.job_runner import JobRegistry, JobRunner
 from campuslife_hub.jobs import JobSpec, JobState, Pipeline, Succeeded
 from campuslife_hub.local_import import import_files
 from campuslife_hub.pipelines import default_registry
-from campuslife_hub.redaction import Redactor, file_handler
+from campuslife_hub.providers import Capability, Route
+from campuslife_hub.providers.gateway import Denied, DenyReason, ProviderGateway
+from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.redaction import REDACTED, Redactor, file_handler
 from campuslife_hub.sync import create_sync_app, refuse_every_bearer
 
 TOKEN = secrets.token_urlsafe(32)
@@ -291,6 +295,39 @@ async def test_a_served_hub_indexes_what_changes_for_search(tmp_path):
             return [hit.source for hit in await core.search.find("자료구조")] == [f"item:{note['id']}"]
 
         await until(found)
+
+
+async def test_the_jobs_a_served_hub_runs_reach_providers_through_its_gateway(tmp_path):
+    """#8 decision 8: the gateway is in every handler's context, over the data root's provider keys and the log's redactor."""
+    seen = []
+
+    async def probe(job, context):
+        seen.append(context.gateway)
+        return Succeeded()
+
+    registry = JobRegistry()
+    registry.handle("probe", EXTRACT, probe)
+    redactor = Redactor()
+    async with serving(tmp_path, registry=registry, redactor=redactor) as (core, *_):
+        await core.db.write(lambda tx: registry.enqueue(tx, JobSpec("probe", "item:6f1e8a52-3b7c-4d2e-9a10-5c4b3a291801", ())))
+
+        async def ran():
+            return bool(seen)
+
+        await until(ran)
+        keys = core.layout.provider_keys
+
+        [gateway] = seen
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+        await core.db.write(lambda tx: set_up(tx, route=Route("openai", "gpt-test"), prices={}))
+        unkeyed = await gateway.call(Capability.GENERATE, [handout], PROMPT)
+        KeyStore(keys).store("openai", KEY)
+        keyed = await gateway.call(Capability.GENERATE, [handout], PROMPT)
+
+    assert isinstance(gateway, ProviderGateway)
+    assert isinstance(unkeyed, Denied) and (unkeyed.reason, unkeyed.detail) == (DenyReason.NOT_SET_UP, "no key is stored for openai")
+    assert isinstance(keyed, Denied) and keyed.reason == DenyReason.CONFIRMATION_REQUIRED, "an unknown price asks first: nothing went out"
+    assert redactor.redact(f"sent {KEY}") == f"sent {REDACTED}"
 
 
 async def test_a_failed_index_round_is_logged_and_the_next_one_runs(tmp_path, caplog):
@@ -593,7 +630,17 @@ async def test_stopping_names_the_threads_a_handler_left_blocking(tmp_path, capl
         released.set()
 
 
+async def calls_back_to(count):
+    """Wait until the calls counted are count again. Not on a thread: the loop's executor would count that thread."""
+    for _ in range(1000):
+        if host._DaemonThreads.unfinished_calls() == count:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{host._DaemonThreads.unfinished_calls()} calls are counted, not {count}")
+
+
 async def test_stopping_does_not_count_a_thread_that_returned_and_is_still_ending(tmp_path, caplog):
+    before = host._DaemonThreads.unfinished_calls()
     started, released = threading.Event(), threading.Event()
     result_given, may_end, add_callback = threading.Event(), threading.Event(), threading.Event()
 
@@ -623,6 +670,8 @@ async def test_stopping_does_not_count_a_thread_that_returned_and_is_still_endin
     finally:
         released.set()
         may_end.set()
+        # The handler's thread ends on its own once released; one still ending would be counted by the next test (#142).
+        await calls_back_to(before)
 
 
 def test_a_raising_call_is_not_counted_afterwards():

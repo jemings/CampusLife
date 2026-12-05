@@ -2,7 +2,7 @@
 
 On Windows the file holds the token sealed with DPAPI for the current user. Elsewhere, where the
 Hub runs only under test, it holds the token itself and only its owner may read it (0600); a file
-others may read is refused.
+others may read is refused. Provider keys are sealed the same way (providers.keys, #8 decision 16).
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ if sys.platform == "win32":
         except OSError as error:
             raise AdminTokenUnusable(f"the admin token cannot be unsealed by this Windows user: {error}") from None
 
-    def _refuse_shared(path: Path) -> None:
+    def refuse_shared(path: Path) -> None:
         """DPAPI binds the token to the user; the file's ACL adds nothing to check."""
 
 else:
@@ -74,7 +74,7 @@ else:
     def unseal(sealed: bytes) -> bytes:
         return sealed
 
-    def _refuse_shared(path: Path) -> None:
+    def refuse_shared(path: Path) -> None:
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o077:
             raise AdminTokenUnusable(f"{path} may be read by others (mode {mode:o}); only its owner may read it")
@@ -102,7 +102,7 @@ def create(path: Path) -> str:
 
 def read(path: Path) -> str:
     """The token in the file at path; FileNotFoundError when there is none."""
-    _refuse_shared(path)
+    refuse_shared(path)
     try:
         token = unseal(path.read_bytes()).decode("ascii")
     except UnicodeDecodeError:

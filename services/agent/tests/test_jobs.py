@@ -160,6 +160,7 @@ async def test_the_ids_skipped_are_neither_claimed_nor_due(db):
         (Succeeded(OutcomeCode.PARTIAL), JobState.SUCCEEDED, OutcomeCode.PARTIAL, None),
         (Failed("not a PDF", OutcomeCode.CORRUPT), JobState.FAILED, OutcomeCode.CORRUPT, "not a PDF"),
         (Blocked(OutcomeCode.PASSWORD_REQUIRED, "encrypted"), JobState.BLOCKED, OutcomeCode.PASSWORD_REQUIRED, "encrypted"),
+        (Blocked(OutcomeCode.CONFIRMATION_REQUIRED, "ask first"), JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED, "ask first"),
     ],
 )
 async def test_a_finished_job_keeps_its_state_outcome_and_error(db, result, state, code, error):
@@ -213,6 +214,20 @@ async def in_state(db, state):
         case JobState.CANCELLED:
             await db.write(lambda tx: jobs.cancel(tx, queued.id))
     return await job(db, queued.id)
+
+
+async def test_a_job_with_no_provider_set_up_waits_blocked_and_runs_again_once_retried(db):
+    """#8: not_set_up is a reason of its own, a route, an adapter or a key missing, so the local UI offers to set one
+    up and not decision 10's cloud permission; once there, the Jobs page's Retry runs the job again."""
+    queued = await enqueue(db)
+    await claim(db)
+    await db.write(lambda tx: jobs.finish(tx, queued.id, Blocked(OutcomeCode("not_set_up"), "no key is stored for openai")))
+    blocked = await job(db, queued.id)
+
+    retried = await db.write(lambda tx: jobs.retry(tx, queued.id, now=NOW + timedelta(hours=1)))
+
+    assert (blocked.state, blocked.outcome_code, blocked.error) == (JobState.BLOCKED, "not_set_up", "no key is stored for openai")
+    assert (retried.state, retried.outcome_code) == (JobState.PENDING, None)
 
 
 @pytest.mark.parametrize("state", [JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, JobState.SUCCEEDED, JobState.CANCELLED])

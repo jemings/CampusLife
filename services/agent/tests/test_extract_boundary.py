@@ -26,17 +26,18 @@ CHILD_ALLOWED = frozenset({
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
 and tinytag are the libraries outside the standard one."""
 GATES = {
-    "zipfile": "extract/safe_zip.py",
-    "xml": "extract/safe_xml.py",
-    "olefile": "extract/cfb.py",
-    "pypdfium2": "extract/pdf.py",
-    "subprocess": "extract/office.py",
-    "httpcore": "webfetch/__init__.py",
+    "zipfile": frozenset({"extract/safe_zip.py"}),
+    "xml": frozenset({"extract/safe_xml.py"}),
+    "olefile": frozenset({"extract/cfb.py"}),
+    "pypdfium2": frozenset({"extract/pdf.py"}),
+    "subprocess": frozenset({"extract/office.py"}),
+    "httpcore": frozenset({"webfetch/__init__.py", "providers/openai.py"}),
 }
-"""A module only its gate imports in the extractor package. subprocess is the converter's (#59): in the child, only
-extract/office.py starts a program, soffice. The Hub side outside the package uses
-xml and subprocess for its own ends (autostart, the CLI). httpcore is the address gate's (#63): the Hub opens a
-connection to a page only through it."""
+"""The modules that alone import a module in the extractor package. subprocess is the converter's (#59): in the child,
+only extract/office.py starts a program, soffice. The Hub side outside the package uses
+xml and subprocess for its own ends (autostart, the CLI). httpcore has two gates (#8 decision 16): the address gate
+(#63), through which the Hub opens a connection to a page, and the OpenAI adapter, which speaks to the provider with
+no client library and so no retry it does not make itself."""
 GATED_IN_THE_WHOLE_HUB = frozenset({"zipfile", "olefile", "pypdfium2", "httpcore"})
 """Archives, compound files and PDFs are untrusted input wherever they are opened, and a URL wherever it is fetched."""
 
@@ -91,7 +92,7 @@ def outside_the_rules(outside: dict[str, set[str]]) -> dict[str, set[str]]:
     """Each outside module the child may not import, or imports from a module other than its gate."""
     return {
         module: importers for module, importers in outside.items()
-        if not (module in CHILD_ALLOWED or {module_file(importer) for importer in importers} <= {GATES.get(module)})
+        if not (module in CHILD_ALLOWED or {module_file(importer) for importer in importers} <= GATES.get(module, frozenset()))
     }
 
 
@@ -150,9 +151,82 @@ def importers_of(module: str) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize(("module", "gate"), sorted(GATES.items()))
-def test_only_the_gate_imports_its_module(module, gate):
-    assert importers_of(module) == {gate}
+@pytest.mark.parametrize(("module", "gates"), sorted(GATES.items()))
+def test_only_the_gates_import_their_module(module, gates):
+    assert importers_of(module) == gates
+
+
+def test_httpcore_has_exactly_two_gates():
+    assert GATES["httpcore"] == {"webfetch/__init__.py", "providers/openai.py"}
+    assert importers_of("httpcore") == GATES["httpcore"]
+
+
+def hub_importers_of(name: str) -> set[str]:
+    """The Hub modules that import the Hub module name, absolute or relative, or a name from it."""
+    found = set()
+    for path in PACKAGE.rglob("*.py"):
+        relative = path.relative_to(PACKAGE)
+        package = ["campuslife_hub", *relative.parent.parts]
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                named = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    base = ".".join(package[: len(package) - node.level + 1] + ([base] if base else []))
+                named = {base} | {f"{base}.{alias.name}" for alias in node.names}
+            else:
+                continue
+            if name in named:
+                found.add(relative.as_posix())
+    return found
+
+
+def test_only_the_gateway_reaches_a_provider_adapter():
+    """D8: every provider call goes through ProviderGateway, so no other module can hold an adapter."""
+    assert hub_importers_of("campuslife_hub.providers.openai") == {"providers/gateway.py"}
+
+
+def test_the_check_sees_an_adapter_imported_past_the_gateway(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys.modules[__name__], "PACKAGE", tmp_path)
+    (tmp_path / "providers").mkdir()
+    (tmp_path / "providers" / "gateway.py").write_text("from .openai import OpenAI\n", encoding="utf-8")
+    (tmp_path / "rogue.py").write_text("from .providers import openai\n", encoding="utf-8")
+    (tmp_path / "absolute.py").write_text("import campuslife_hub.providers.openai\n", encoding="utf-8")
+
+    assert hub_importers_of("campuslife_hub.providers.openai") == {"providers/gateway.py", "rogue.py", "absolute.py"}
+
+
+GATEWAY_INSIDES = frozenset({"_adapters", "_key_store"})
+"""What ProviderGateway holds and keeps to itself: with either, a handler could send past the policy, the asking first,
+the budget and the audit log."""
+
+
+def hub_modules_naming(names: frozenset[str]) -> set[str]:
+    """The Hub modules that reach an attribute of one of these names, as obj.name or by the name as a string."""
+    found = set()
+    for path in PACKAGE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Attribute) and node.attr in names) or (isinstance(node, ast.Constant) and node.value in names):
+                found.add(path.relative_to(PACKAGE).as_posix())
+    return found
+
+
+def test_only_the_gateway_reaches_the_adapters_and_the_keys_it_holds():
+    """D8: a handler gets the gateway in its context and nothing in it to send with but call()."""
+    assert hub_modules_naming(GATEWAY_INSIDES) == {"providers/gateway.py"}
+    assert hub_importers_of("campuslife_hub.providers.gateway.adapters") == {"host.py"}
+    assert hub_importers_of("campuslife_hub.providers.keys") == {"providers/gateway.py", "host.py", "cli.py"}
+
+
+def test_the_check_sees_the_gateways_insides_reached_past_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys.modules[__name__], "PACKAGE", tmp_path)
+    (tmp_path / "providers").mkdir()
+    (tmp_path / "providers" / "gateway.py").write_text("class G:\n    def __init__(self):\n        self._adapters = {}\n", encoding="utf-8")
+    (tmp_path / "rogue.py").write_text("def send(context):\n    return context.gateway._adapters\n", encoding="utf-8")
+    (tmp_path / "by_name.py").write_text("def key(gateway):\n    return getattr(gateway, '_key_store')\n", encoding="utf-8")
+
+    assert hub_modules_naming(GATEWAY_INSIDES) == {"providers/gateway.py", "rogue.py", "by_name.py"}
 
 
 @pytest.mark.parametrize("module", sorted(GATES))

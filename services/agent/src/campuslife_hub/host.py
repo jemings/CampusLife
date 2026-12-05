@@ -46,6 +46,8 @@ from .data_root import Layout
 from .devices import DeviceSettings
 from .job_runner import STOP_GRACE, JobContext, JobRegistry, JobRunner
 from .mutations import forget_old_results
+from .providers.gateway import ProviderGateway, adapters
+from .providers.keys import KeyStore
 from .redaction import RedactingFormatter, Redactor, file_handler
 
 log = logging.getLogger(__name__)
@@ -239,7 +241,8 @@ async def serve(
     listening: Callable[[Serving], None] = lambda serving: None,
 ) -> None:
     """Serve until stop is set; raises when a listener ends on its own, after stopping the rest."""
-    runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work), clock=clock, stop_grace=config.stop_grace)
+    gateway = ProviderGateway(core.db, providers=adapters(), keys=KeyStore(core.layout.provider_keys), redactor=redactor, clock=clock)
+    runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock, stop_grace=config.stop_grace)
     record = RunnerRecord()
     stopping = asyncio.Event()
     admin = Admin(

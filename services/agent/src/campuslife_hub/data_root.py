@@ -142,6 +142,11 @@ class Layout:
         return self.root / "admin.token"
 
     @property
+    def provider_keys(self) -> Path:
+        """One sealed file per provider key (#8 decision 16): beside the database, so no backup holds one."""
+        return self.root / "provider-keys"
+
+    @property
     def admin_port(self) -> Path:
         """The port the running Hub's admin listener took; there only while it serves."""
         return self.root / "admin.port"
