@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct CampusLifeApp: App {
     @State private var opened = AppServices.open()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -15,6 +16,14 @@ struct CampusLifeApp: App {
                     "저장소를 열 수 없습니다", systemImage: "externaldrive.badge.exclamationmark",
                     description: Text(failure.description)
                 )
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            guard case .success(let services) = opened else { return }
+            switch phase {
+            case .active: services.schedule.becameActive()
+            case .background: services.schedule.wentToBackground()
+            default: break
             }
         }
     }

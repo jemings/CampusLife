@@ -14,10 +14,12 @@ struct OpenFailure: Error, CustomStringConvertible {
 final class AppServices {
     let pairing: PairingScreen
     let status: SyncStatus
+    let schedule: ForegroundSchedule
 
-    private init(pairing: PairingScreen, status: SyncStatus) {
+    private init(pairing: PairingScreen, status: SyncStatus, schedule: ForegroundSchedule) {
         self.pairing = pairing
         self.status = status
+        self.schedule = schedule
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
@@ -25,11 +27,10 @@ final class AppServices {
             let parts = try Parts(at: try Parts.dataDirectory(), deviceName: UIDevice.current.name)
             let status = SyncStatus(schedule: parts.schedule)
             let link = parts.link
-            parts.schedule.pass = {
-                let outcome = Result { try link.sync(allowLarge: false) }
+            parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
                 Task { @MainActor in status.ended(outcome) }
             }
-            return .success(AppServices(pairing: PairingScreen(model: parts.pairing), status: status))
+            return .success(AppServices(pairing: PairingScreen(model: parts.pairing), status: status, schedule: parts.schedule))
         } catch {
             return .failure(OpenFailure(description: "\(error)"))
         }
@@ -40,7 +41,7 @@ final class AppServices {
 struct Parts {
     static let keychainService = "campuslife.link"
 
-    let schedule = ForegroundSchedule()
+    let schedule = ForegroundSchedule(timer: QueueTimer())
     let link: DeviceLink
     let pairing: PairingModel
 
@@ -89,32 +90,15 @@ extension Instant {
     }
 }
 
-/// Runs a sync pass on a queue of its own when one is asked for, while the app is open. Passes that run by themselves
-/// in the background come with the background uploader (#16 PR6).
-final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
-    var pass: (@Sendable () -> Void)?
-    private let queue = DispatchQueue(label: "campuslife.sync")
-    private let lock = NSLock()
-    private var asked = false
+/// The queue sync passes run on, one at a time.
+struct QueueTimer: PassTimer {
+    let queue = DispatchQueue(label: "campuslife.sync")
 
-    /// A pass that waits already sends this change too, so asking again adds nothing.
-    func requestSync() {
-        lock.lock()
-        defer { lock.unlock() }
-        if asked { return }
-        asked = true
-        queue.async { [self] in
-            lock.lock()
-            asked = false
-            let pass = self.pass
-            lock.unlock()
-            pass?()
-        }
+    func soon(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
     }
 
-    func keepPeriodic() {}
-
-    func requestLarge() {}
-
-    func stopUntilUserActs() {}
+    func after(milliseconds: Int64, _ work: @escaping @Sendable () -> Void) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(milliseconds)), execute: work)
+    }
 }
