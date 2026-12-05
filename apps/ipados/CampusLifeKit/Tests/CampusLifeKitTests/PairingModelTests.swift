@@ -142,6 +142,32 @@ final class PairingModelTests {
         #expect(model.state == State(notice: .secretSent))
     }
 
+    @Test func aRetryAfterTooLongToCountIsStillAPutOffAndDoesNotStopTheApp() throws {
+        rig.first.once({ $0.path == "/v1/pair" }) { [rig] _ in Self.putOff(rig.first, 401, "unauthorized", "9223372036854775807") }
+        time = 1_000
+
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+        #expect(model.state.notice == .tryLater)
+        #expect((model.state.retryInMinutes ?? 0) > 1_000_000_000)
+        time = 86_400_000
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+
+        #expect(model.state.notice == .tryLater)
+        #expect(rig.first.asked("POST", "/v1/pair").count == 1)
+    }
+
+    @Test func aRetryAfterBelowZeroIsAPutOffAlreadyOver() throws {
+        rig.first.once({ $0.path == "/v1/pair" }) { [rig] _ in Self.putOff(rig.first, 401, "unauthorized", "-9223372036854775808") }
+        time = 1_000
+
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+        #expect(model.state == State(notice: .tryLater, retryInMinutes: 1))
+        model.typed(hubURL: "first.example.invalid", code: FakeHub.secret)
+
+        #expect(rig.first.asked("POST", "/v1/pair").count == 2)
+        #expect(model.state == State(linked: R.firstLinked, notice: .paired))
+    }
+
     @Test func aPairingWhoseLinkCannotBeKeptSaysWhichDeviceTheHubKeepsForNothingAndTheCodeIsSpent() throws {
         rig.secrets.writeFailures = MemorySecretStore.always
 
