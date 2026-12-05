@@ -626,12 +626,11 @@ struct SyncEngineTests {
         let done = DispatchGroup()
         let start: @Sendable (String) -> Void = { name in
             done.enter()
-            let thread = Thread {
+            Thread {
+                Thread.current.threadDictionary[FakeHub.threadKey] = name
                 _ = try? shared.run(allowLarge: false)
                 done.leave()
-            }
-            thread.name = name
-            thread.start()
+            }.start()
         }
 
         start("first")

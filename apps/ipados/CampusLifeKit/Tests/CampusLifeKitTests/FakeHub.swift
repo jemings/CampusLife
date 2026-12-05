@@ -11,6 +11,9 @@ final class FakeHub: HubTransport, @unchecked Sendable {
     static let token = "fake-token"
     static let secret = "00000000000000000000000000000000"
     static let deviceID = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+    /// The key in a thread's dictionary that Asked.thread reads. On Linux Thread.current.name gave every thread the
+    /// process's name, not the one set before start, so a test names its threads here.
+    static let threadKey = "campuslife.fakehub.thread"
 
     struct Asked: Sendable {
         let method: String
@@ -142,7 +145,7 @@ final class FakeHub: HubTransport, @unchecked Sendable {
             headers: Dictionary(request.headers.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { _, last in last }),
             body: request.body,
             timeout: request.timeout,
-            thread: Thread.current.name
+            thread: Thread.current.threadDictionary[FakeHub.threadKey] as? String
         )
         lock.lock()
         requests.append(asked)
