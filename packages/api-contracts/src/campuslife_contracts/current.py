@@ -30,7 +30,7 @@ def current_artifact(artifacts: Iterable[dict], subject_ref: str, artifact_type:
     return max(
         (artifact for artifact in artifacts
          if artifact["subject_ref"] == subject_ref and artifact["artifact_type"] == artifact_type),
-        key=lambda artifact: (artifact["created_at"], artifact["id"]),
+        key=lambda artifact: artifact["created_at"],
         default=None,
     )
 

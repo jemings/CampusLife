@@ -12,6 +12,6 @@ import kotlinx.serialization.json.JsonPrimitive
 fun currentArtifact(artifacts: List<JsonObject>, subjectRef: String, artifactType: String): JsonObject? =
     artifacts
         .filter { it.text("subject_ref") == subjectRef && it.text("artifact_type") == artifactType }
-        .maxWithOrNull(compareBy<JsonObject>({ it.text("created_at") }, { it.text("id") }))
+        .maxWithOrNull(compareBy<JsonObject> { it.text("created_at") })
 
 private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
