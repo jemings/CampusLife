@@ -15,13 +15,14 @@ from fake_provider import FAKE, KEY, LLM, Clock, FakeProvider, set_up
 from test_admin import ORIGIN, hub, log_in, source
 
 from campuslife_contracts import validate
-from campuslife_hub import artifacts, audit, jobs, mutations
+from campuslife_hub import artifacts, audit, jobs, mutations, store
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.local_import import import_files
 from campuslife_hub.providers import Capability, ProviderFailed, Route
 from campuslife_hub.providers.gateway import ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.store import Entity, EntityRef
 
 NOT_FOUND = "자료에서 찾지 못함"
 """Decision 8's answer when no block may be sent."""
@@ -42,13 +43,14 @@ def gateway_of(*providers, key=True):
     return made
 
 
-async def material(admin, tmp_path, text, policy, *, links=(), page=2, name=f"{TERM} 자료.pdf"):
-    """A file imported under policy and its extraction of one block holding text: (Blob, Artifact id, the block's Locator)."""
+async def material(admin, tmp_path, text, policy, *, links=(), page=2, name=f"{TERM} 자료.pdf", heading=None):
+    """A file imported under policy and its extraction of one block holding text: (Blob, Artifact id, the block's Locator),
+    on page of a PDF, or under heading of a document."""
     content = f"%PDF synthetic {new_id()}".encode()
     sha = hashlib.sha256(content).hexdigest()
     done = await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", content)], names=[name], links=list(links), cloud_policy=policy)
     assert done.result["result"] == "applied", done.result
-    locator = {"v": 1, "kind": "pdf_page", "blob": sha, "page": page}
+    locator = {"v": 1, "kind": "pdf_page", "blob": sha, "page": page} if heading is None else {"v": 1, "kind": "doc_path", "blob": sha, "heading_path": [heading], "block_index": 0}
     body = {"v": 1, "blocks": [{"id": "b0", "block_type": "paragraph", "text": text, "refs": [locator]}]}
     content_blob = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
     job = await admin.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("extract.text", f"blob:{sha}", (sha,), {"n": new_id()}), Pipeline("text-1")))
@@ -123,6 +125,7 @@ async def test_a_cloud_allowed_block_goes_to_an_external_provider_and_a_local_on
     [(capability, model, prompt, _)] = fake.calls
     assert (capability, model) == (Capability.GENERATE, LLM.model)
     assert "공개 블록" in prompt.text and "녹음 블록" not in prompt.text
+    assert f"[B:1] {TERM} 공개 블록" in prompt.text
     assert "1개 제외" in answer.text
     assert "삽입은 상수 시간입니다" in answer.text
 
@@ -180,6 +183,67 @@ async def test_a_file_name_or_an_item_found_is_not_evidence(tmp_path):
 
     assert fake.calls == []
     assert NOT_FOUND in answer.text
+
+
+async def recorded(admin, sha, blocks):
+    """Another extraction of the Blob holding blocks, as (id, text) pairs, recorded after the index last read it."""
+    body = {"v": 1, "blocks": [{"id": block_id, "block_type": "paragraph", "text": text, "refs": [{"v": 1, "kind": "pdf_page", "blob": sha, "page": 1}]}
+                               for block_id, text in blocks]}
+    content_blob = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
+    job = await admin.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("extract.text", f"blob:{sha}", (sha,), {"n": new_id()}), Pipeline("text-1")))
+    return (await admin.core.db.write(lambda tx: artifacts.record(tx, job, "extraction", content_blob)))["id"]
+
+
+async def test_what_is_sent_is_the_block_as_the_hub_holds_it_now_not_as_the_index_last_read_it(tmp_path):
+    """The index is a cache a couple of seconds behind: a block is sent from the current extraction's body, and one
+    that body no longer holds, or a Blob with no extraction left, is not sent."""
+    fake = FakeProvider(text="답[B:1]")
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        sha, _, _ = await material(admin, tmp_path, f"{TERM} 옛 블록", "cloud_allowed")
+        await indexed(admin)
+
+        await recorded(admin, sha, [("b0", f"{TERM} 새 블록")])
+        rewritten = await asked(client)
+        newest = await recorded(admin, sha, [("b1", f"{TERM} 다른 블록")])
+        gone_block = await asked(client)
+        made = await admin.core.db.read(lambda snap: [identifier for (identifier,) in snap.execute(
+            "SELECT id FROM artifacts WHERE json_extract(data, '$.subject_ref') = ?", (f"blob:{sha}",))])
+        for identifier in made:
+            await admin.core.db.write(lambda tx, identifier=identifier: store.write(tx, EntityRef(Entity.ARTIFACT, identifier), None))
+        gone_artifact = await asked(client)
+
+    assert newest in made
+    [(_, _, prompt, _)] = fake.calls
+    assert "새 블록" in prompt.text and "옛 블록" not in prompt.text
+    assert rewritten.status_code == 200
+    for answer in (gone_block, gone_artifact):
+        assert answer.status_code == 200 and NOT_FOUND in answer.text
+
+
+async def test_a_block_whose_artifact_traces_to_no_policy_is_left_out_as_the_closed_side(tmp_path):
+    fake = FakeProvider()
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        content = b"%PDF synthetic untraced"
+        sha = hashlib.sha256(content).hexdigest()
+        await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", content)], cloud_policy="cloud_allowed")
+        body = {"v": 1, "blocks": [{"id": "b0", "block_type": "paragraph", "text": f"{TERM} 추적 안 됨", "refs": [{"v": 1, "kind": "pdf_page", "blob": sha, "page": 1}]}]}
+        content_blob = (await admin.core.blobs.put_bytes(json.dumps(body, ensure_ascii=False).encode())).sha256
+        untraced = {
+            "id": new_id(), "artifact_type": "extraction", "subject_ref": f"blob:{sha}", "job_key": f"extract:{new_id()}", "pipeline_version": "text-1",
+            "input_hashes": [], "content_blob": content_blob, "created_at": "2026-03-02T00:31:00.000Z",
+        }
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, untraced["id"]), untraced))
+        await indexed(admin)
+
+        answer = await asked(client)
+
+    assert answer.status_code == 200
+    assert fake.calls == []
+    assert NOT_FOUND in answer.text and "1개 제외" in answer.text
 
 
 async def test_a_citation_of_a_block_the_prompt_did_not_hold_is_taken_out_of_the_answer(tmp_path):
@@ -403,10 +467,11 @@ def test_the_note_create_passes_the_mutation_contract_and_names_refs_by_mark():
     from campuslife_hub import qa
 
     answer = qa.Answer(
-        pieces=(("첫째", 1), ("와 둘째", 2), ("끝", None)),
+        pieces=(("첫째", 1), ("와 둘째", 2), ("와 셋째", 3), ("끝", None)),
         cited=(
             qa.Cited(1, "B:1", ({"v": 1, "kind": "pdf_page", "blob": "a" * 64, "page": 1},)),
             qa.Cited(2, "B:3", ({"v": 1, "kind": "slide", "blob": "b" * 64, "slide": 4}, {"v": 1, "kind": "pdf_page", "blob": "a" * 64, "page": 9})),
+            qa.Cited(3, "B:2", ()),
         ),
         dropped=0,
         excluded=0,
@@ -418,7 +483,7 @@ def test_the_note_create_passes_the_mutation_contract_and_names_refs_by_mark():
     assert validate("mutation/mutation", mutation) == []
     assert mutation["op"] == "create" and mutation["entity"] == "item"
     assert mutation["data"]["kind"] == "note"
-    assert mutation["data"]["body"] == "첫째[^1]와 둘째[^2]끝"
+    assert mutation["data"]["body"] == "첫째[^1]와 둘째[^2]와 셋째끝", "a block with no place to point to is not marked"
     assert [ref["key"] for ref in mutation["data"]["fields"]["refs"]] == ["1", "2"]
     assert qa.note_create(seed, "질문 제목", qa.note_body(answer), qa.note_refs(answer)) == mutation
 
@@ -443,18 +508,19 @@ async def test_the_question_the_answer_and_the_blocks_are_escaped_where_the_page
     async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
         await log_in(client)
         await admin.core.db.write(set_up)
-        await material(admin, tmp_path, f"{TERM} <b onclick=alert(4)>블록</b>", "cloud_allowed", name="<svg onload=alert(3)>.pdf")
+        await material(admin, tmp_path, f"{TERM} <b onclick=alert(4)>블록</b>", "cloud_allowed", name="<svg onload=alert(3)>.pdf", heading="<i onclick=alert(7)>장")
         await indexed(admin)
 
         answer = await asked(client, f'{TERM} "><script>alert(5)</script>')
         failed_form = await client.get("/ask", params={"q": '"><script>alert(6)</script>'})
 
     assert answer.status_code == 200
-    for raw in ("<img", "<script", "<svg", "<b onclick"):
+    for raw in ("<img", "<script", "<svg", "<b onclick", "<i onclick"):
         assert raw not in answer.text
         assert raw not in failed_form.text
     assert "&lt;img src=x onerror=alert(1)&gt;답" in answer.text
     assert "&lt;svg onload=alert(3)&gt;.pdf" in answer.text
+    assert "§ &lt;i onclick=alert(7)&gt;장 ¶1" in answer.text
 
 
 @pytest.mark.parametrize("action", ["/ask", "/ask/approve", "/ask/note"])
