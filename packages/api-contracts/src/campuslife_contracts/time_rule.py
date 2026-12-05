@@ -36,11 +36,18 @@ def _instant(moment: datetime) -> str:
 def _utc(day: date, wall: str, zone: ZoneInfo) -> datetime | None:
     """The moment a wall-clock time on a day in a zone names, None outside the years 0001-9999 an instant holds.
 
-    A wall time the clocks skip is read with the offset before the change, so it moves on by the gap; one they repeat
-    is the first (fold 0).
+    It is the moment that reads back as that wall time in the zone: of the two readings (fold 0 and fold 1) the first
+    whose UTC moment converts back to the same wall time. A wall time the clocks repeat reads back both ways, so it is
+    the first (fold 0). One the clocks skip reads back neither way and is read with the offset before the change, so
+    it moves on by the gap.
     """
+    local = datetime.combine(day, time.fromisoformat(wall))
     try:
-        return datetime.combine(day, time.fromisoformat(wall), tzinfo=zone).astimezone(UTC)
+        first = local.replace(tzinfo=zone, fold=0).astimezone(UTC)
+        if first.astimezone(zone).replace(tzinfo=None) == local:
+            return first
+        second = local.replace(tzinfo=zone, fold=1).astimezone(UTC)
+        return second if second.astimezone(zone).replace(tzinfo=None) == local else first
     except OverflowError:
         return None
 

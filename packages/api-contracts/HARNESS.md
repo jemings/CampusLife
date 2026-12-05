@@ -84,7 +84,8 @@ uv run campuslife-contracts compare fixtures/valid <out>
 - `fixtures/time_rule/expand/*.json`: `{"rule": <local_time_rule>, "occurrences": [{"start": <instant>, "end": <instant>}, ...]}`. `rule`은 계약에 맞는 값이고 `occurrences`는 시작 순서입니다.
 - 의미:
   - 회차의 날은 `from_date`부터 `until_date`까지(양 끝 포함) 가운데, 규칙의 `tz`에서 센 ISO 요일이 `weekdays`에 있는 날입니다.
-  - 그날 `tz`의 벽시계 `start`·`end`를 UTC로 바꿉니다. 시계가 건너뛴 시각(gap)은 바뀌기 전 offset으로 읽어 gap 길이만큼 뒤로 밀리고(America/New_York 2026-03-08의 02:30은 03:30 EDT), 두 번 있는 시각(fold)은 첫 번째입니다(2026-11-01의 01:30은 EDT). Java `ZonedDateTime.of`와 Python `zoneinfo`의 fold 0이 이렇게 읽습니다.
+  - 그날 `tz`의 벽시계 `start`·`end`를 UTC로 바꿉니다. 시계가 건너뛴 시각(gap)은 바뀌기 전 offset으로 읽어 gap 길이만큼 뒤로 밀리고(America/New_York 2026-03-08의 02:30은 03:30 EDT), 두 번 있는 시각(fold)은 첫 번째입니다(2026-11-01의 01:30은 EDT). Java `ZonedDateTime.of`가 이렇게 읽습니다.
+  - 벽시계가 가리키는 순간은 "UTC→현지로 되읽었을 때 같은 벽시계가 나오는 순간"입니다. fold 0과 fold 1 가운데 되읽기가 맞는 첫 번째를 고르고, 둘 다 맞으면(fold) fold 0, 둘 다 맞지 않으면(gap) 바뀌기 전 offset입니다. 참조 구현은 판독 라이브러리의 현지→UTC 계산을 믿지 않고 이 되읽기로 확인합니다(America/Nuuk 2023-10-28 23:15는 01:15Z). 이 경우는 CPython이 isdst만 바뀌는 전이를 현지→UTC로 어긋나게 읽을 수 있어서 판독기마다 다르므로 vector가 아니라 Python 단위 시험(`test_time_rule.py`)으로 지킵니다.
   - 시작만 gap에 걸려 끝보다 늦어지면 끝은 그 시작입니다(vector `end_before_the_moved_start`).
   - 시작이나 끝이 `instant`의 연도 0001–9999를 벗어나면 그 회차를 뺍니다(`beyond_instant_years`, `beyond_instant_years_at_the_end`).
   - 시작과 끝이 같은 회차는 하나로 합칩니다. 하루가 통째로 빠진 zone에서 gap 이동으로 두 날의 회차가 겹치는 경우입니다(`a_skipped_day_does_not_double_an_occurrence`, Pacific/Apia 2011-12-30). `occurrences`는 시작 순서이고 중복이 없습니다.
