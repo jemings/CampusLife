@@ -6,8 +6,8 @@ public enum Locator: Sendable, Hashable {
     case slide(blob: String, slide: Int64, shape: Int64?)
     case docPath(blob: String, headingPath: [String], blockIndex: Int64)
     case sheetRange(blob: String, sheet: String?, a1: String)
-    /// A span of a Capture's recording (capture) or of the Blob's own timeline (blob); exactly one of the two.
-    case mediaTime(capture: String?, blob: String?, startMs: Int64, endMs: Int64)
+    /// A span, or with startMs = endMs an instant, of the timeline its anchor names (D15, D33).
+    case mediaTime(anchor: MediaAnchor, startMs: Int64, endMs: Int64)
     case imageRegion(blob: String, box: [JSONValue])
     case webSnapshot(blob: String, url: String, anchor: String?)
     case lineRange(blob: String, startLine: Int64, endLine: Int64)
@@ -32,10 +32,7 @@ public enum Locator: Sendable, Hashable {
         case "sheet_range":
             return try .sheetRange(blob: members.string("blob"), sheet: members.optionalString("sheet"), a1: members.string("a1"))
         case "media_time":
-            return try .mediaTime(
-                capture: members.optionalString("capture"), blob: members.optionalString("blob"),
-                startMs: members.integer("start_ms"), endMs: members.integer("end_ms")
-            )
+            return try .mediaTime(anchor: members.mediaAnchor(), startMs: members.integer("start_ms"), endMs: members.integer("end_ms"))
         case "image_region":
             return try .imageRegion(blob: members.string("blob"), box: members.array("box"))
         case "web_snapshot":
@@ -58,8 +55,10 @@ public enum Locator: Sendable, Hashable {
              .imageRegion(let blob, _), .webSnapshot(let blob, _, _), .lineRange(let blob, _, _), .archiveMember(let blob, _),
              .document(let blob):
             return blob
-        case .mediaTime(_, let blob, _, _):
+        case .mediaTime(.blob(let blob), _, _):
             return blob
+        case .mediaTime(.capture, _, _):
+            return nil
         case .unknown(_, let members):
             if case .string(let blob)? = members["blob"] { return blob }
             return nil
@@ -78,7 +77,7 @@ public enum Locator: Sendable, Hashable {
             return headingPath.isEmpty ? paragraph : "§ \(headingPath.joined(separator: " › ")) \(paragraph)"
         case .sheetRange(_, let sheet, let a1):
             return sheet.map { "\($0)!\(a1)" } ?? a1
-        case .mediaTime(_, _, let startMs, let endMs):
+        case .mediaTime(_, let startMs, let endMs):
             let start = clock(startMs)
             let end = clock(endMs)
             return start == end ? start : "\(start)–\(end)"
@@ -96,6 +95,12 @@ public enum Locator: Sendable, Hashable {
             return words.unknownKind(kind)
         }
     }
+}
+
+/// The timeline a media_time is on: a Capture's recording (capture) or a Blob's own timeline (blob).
+public enum MediaAnchor: Sendable, Hashable {
+    case capture(String)
+    case blob(String)
 }
 
 /// The words a screen puts around a place's numbers and names. The rule that arranges them is the contract's
@@ -186,6 +191,15 @@ private struct Members {
         case nil: return nil
         case .array(let value)?: return value
         default: throw WireFormatError("a Locator whose \(name) is not an array")
+        }
+    }
+
+    /// capture and blob are two members of a media_time, of which exactly one is there.
+    func mediaAnchor() throws -> MediaAnchor {
+        switch try (optionalString("capture"), optionalString("blob")) {
+        case (let capture?, nil): return .capture(capture)
+        case (nil, let blob?): return .blob(blob)
+        default: throw WireFormatError("a media_time has exactly one of capture and blob")
         }
     }
 
