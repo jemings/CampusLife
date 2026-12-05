@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+
+@testable import CampusLifeKit
+
+/// The store runs the copy of the contract's ddl/client.sql it carries (#16 decision 4).
+struct StoreSchemaTests {
+    static let contractDDL = URL(
+        filePath: "../../../../../packages/api-contracts/ddl/client.sql",
+        relativeTo: URL(filePath: #filePath)
+    ).standardizedFileURL
+
+    @Test func theCarriedSchemaIsTheContractFileByteForByte() throws {
+        let carried = try StoreDatabase.clientSchema()
+        let contract = try Data(contentsOf: Self.contractDDL)
+        #expect(Data(carried.utf8) == contract)
+    }
+
+    @Test func aNewStoreHasTheTablesKeysAndIndexesTheContractFileMakes() throws {
+        let reference = try SQLiteConnection(path: ":memory:")
+        try reference.execute(script: String(decoding: try Data(contentsOf: Self.contractDDL), as: UTF8.self))
+        let store = try StoreDatabase(path: ":memory:")
+
+        let expected = try shape(of: reference)
+        #expect(expected.count == 6)
+        #expect(try shape(of: store.connection) == expected)
+    }
+
+    @Test func aStoreHoldsForeignKeysAndItsSchemaVersion() throws {
+        let store = try StoreDatabase(path: ":memory:")
+
+        #expect(try store.connection.rows("PRAGMA foreign_keys").first?.integer("foreign_keys") == 1)
+        #expect(try store.connection.rows("PRAGMA user_version").first?.integer("user_version") == StoreDatabase.schemaVersion)
+    }
+
+    @Test func aStoreOpenedAgainKeepsWhatItHeld() throws {
+        let fixture = try StoreFixture()
+        try fixture.sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
+        let edit = try fixture.create("A")
+
+        try fixture.reopen()
+
+        #expect(try fixture.batch() == [edit])
+        #expect(try fixture.sync.standing() == SyncMeta(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch, cursor: 0))
+    }
+
+    @Test func aStoreOfAnotherSchemaVersionIsRefused() throws {
+        let fixture = try StoreFixture()
+        let path = fixture.root.appending(path: "store.db").path
+        try fixture.db.connection.execute(script: "PRAGMA user_version = 2")
+
+        #expect(throws: SQLiteError.self) { try StoreDatabase(path: path) }
+    }
+
+    @Test func aWriteThatFailsInATransactionLeavesNothing() throws {
+        let store = try StoreDatabase(path: ":memory:")
+
+        #expect(throws: StoreError.self) {
+            try store.inTransaction {
+                try store.putCached(CachedRow(entity: "item", id: "x", rev: 1, data: "{}"))
+                throw StoreError.refused("stop")
+            }
+        }
+        #expect(try store.cached(entity: "item", id: "x") == nil)
+    }
+
+    @Test func textGoesInAndComesOutAsWritten() throws {
+        let connection = try SQLiteConnection(path: ":memory:")
+        try connection.execute(script: "CREATE TABLE t (v)")
+        let values: [SQLValue] = [.null, .integer(Int64.max), .integer(Int64.min), .real(2.5), .text("가\u{0}나 🎓")]
+        for value in values {
+            try connection.run("INSERT INTO t (v) VALUES (?)", [value])
+        }
+
+        #expect(try connection.rows("SELECT v FROM t ORDER BY rowid").map { $0["v"] } == values)
+    }
+
+    private struct Column: Hashable {
+        let name: String?
+        let type: String?
+        let notNull: Int64?
+        let defaultValue: String?
+        let primaryKey: Int64?
+        let hidden: Int64?
+    }
+
+    private struct Index: Hashable {
+        let name: String?
+        let unique: Int64?
+        let origin: String?
+        let partial: Int64?
+        let columns: [[SQLValue]]
+    }
+
+    private struct Table: Hashable {
+        let columns: [Column]
+        let autoincrement: Bool
+        let indexes: Set<Index>
+        let foreignKeys: Set<[SQLValue]>
+    }
+
+    /// What PRAGMA reads of each table, as Android's ReferenceDdlTest compares it.
+    private func shape(of connection: SQLiteConnection) throws -> [String: Table] {
+        let tables = try connection.rows(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+        var shape: [String: Table] = [:]
+        for table in tables {
+            let name = try #require(table.text("name"))
+            let columns = try connection.rows("PRAGMA table_xinfo(`\(name)`)").map { row in
+                Column(
+                    name: row.text("name"), type: row.text("type"), notNull: row.integer("notnull"),
+                    defaultValue: row.text("dflt_value"), primaryKey: row.integer("pk"), hidden: row.integer("hidden")
+                )
+            }
+            let indexes = try connection.rows("PRAGMA index_list(`\(name)`)").map { row in
+                let index = row.text("name") ?? ""
+                let columns = try connection.rows("PRAGMA index_xinfo(`\(index)`)").map { column in
+                    ["seqno", "cid", "name", "desc", "coll", "key"].map { column[$0] }
+                }
+                return Index(
+                    name: index, unique: row.integer("unique"), origin: row.text("origin"),
+                    partial: row.integer("partial"), columns: columns
+                )
+            }
+            let foreignKeys = try connection.rows("PRAGMA foreign_key_list(`\(name)`)").map { row in
+                ["id", "seq", "table", "from", "to", "on_update", "on_delete", "match"].map { row[$0] }
+            }
+            shape[name] = Table(
+                columns: columns,
+                autoincrement: (table.text("sql") ?? "").uppercased().contains("AUTOINCREMENT"),
+                indexes: Set(indexes),
+                foreignKeys: Set(foreignKeys)
+            )
+        }
+        return shape
+    }
+}

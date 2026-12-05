@@ -1,0 +1,64 @@
+import Wire
+
+extension StoreDatabase {
+    /// Queues mutation behind every Mutation made before it.
+    func enqueue(_ mutation: Mutation, state: TransferState) throws {
+        guard case .object(let members) = try JSONValue(encoding: mutation), case .string(let op)? = members["op"] else {
+            throw StoreError.corrupt("a Mutation encodes with no op")
+        }
+        let (entity, id) = target(of: mutation)
+        try addOutbox(
+            mutationID: mutation.mutationID, op: op, entity: entity, entityID: id, body: try jsonText(mutation),
+            state: state
+        )
+    }
+
+    /// Moves every held capture.commit on: to rejected when a Blob of it has no row left, since its copy is lost; to
+    /// pending when its Blobs are all stored.
+    func settleHeldCommits() throws {
+        for row in try heldWithLostBlob() {
+            try move(seq: row.seq, to: TransferState.held.after(.blobLost))
+        }
+        for row in try heldWithEveryBlobStored() {
+            try move(seq: row.seq, to: TransferState.held.after(.blobsStored))
+        }
+    }
+}
+
+extension MutationResult {
+    /// The result that decided a Mutation: for a duplicate, the one the Hub decided when the Mutation first reached it.
+    func decided() -> FirstResult {
+        if result == .duplicate, let original {
+            return original
+        }
+        return FirstResult(
+            mutationID: mutationID, result: result, reason: reason, appliedFields: appliedFields,
+            conflictedFields: conflictedFields, conflictRecordIDs: conflictRecordIDs
+        )
+    }
+}
+
+private func target(of mutation: Mutation) -> (String, String) {
+    switch mutation {
+    case .commitCapture(let commit):
+        (EntityName.capture.rawValue, commit.capture.id)
+    case .createItem(let create):
+        (EntityName.item.rawValue, create.id)
+    case .createRelation(let create):
+        (EntityName.relation.rawValue, create.id)
+    case .createTag(let create):
+        (EntityName.tag.rawValue, create.id)
+    case .patch(let patch):
+        (patch.entity.rawValue, patch.id)
+    case .delete(let delete):
+        (delete.entity.rawValue, delete.id)
+    case .restore(let restore):
+        (restore.entity.rawValue, restore.id)
+    case .acceptSuggestion(let accept):
+        (EntityName.suggestion.rawValue, accept.suggestionID)
+    case .dismissSuggestion(let dismiss):
+        (EntityName.suggestion.rawValue, dismiss.suggestionID)
+    case .resolveConflict(let resolve):
+        (EntityName.conflictRecord.rawValue, resolve.conflictRecordID)
+    }
+}

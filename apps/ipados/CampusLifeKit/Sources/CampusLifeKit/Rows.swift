@@ -1,0 +1,477 @@
+/// Where this device stands against its Hub (D3): the Hub's id, the base epoch and the changes-feed cursor. One row.
+/// stopped says why the sync stopped until the user acts; nil while it runs.
+public struct SyncMeta: Sendable, Hashable {
+    public var hubID: String
+    public var epoch: String
+    public var cursor: Int64
+    public var stopped: String?
+
+    public init(hubID: String, epoch: String, cursor: Int64, stopped: String? = nil) {
+        self.hubID = hubID
+        self.epoch = epoch
+        self.cursor = cursor
+        self.stopped = stopped
+    }
+}
+
+/// entity_cache: the Hub's last state of one changes-feed row; data is the row JSON.
+public struct CachedRow: Sendable, Hashable {
+    public var entity: String
+    public var id: String
+    public var rev: Int64
+    public var data: String
+
+    public init(entity: String, id: String, rev: Int64, data: String) {
+        self.entity = entity
+        self.id = id
+        self.rev = rev
+        self.data = data
+    }
+}
+
+/// mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
+/// Mutation kept as sent starts at answeredAtMs (D24); retries counts the retry answers a capture.commit got in a row.
+public struct OutboxRow: Sendable, Hashable {
+    public var seq: Int64
+    public var mutationID: String
+    public var op: String
+    public var entity: String
+    public var entityID: String
+    public var body: String
+    public var state: String
+    public var result: String?
+    public var answeredAtMs: Int64?
+    public var retries: Int64
+}
+
+/// blob_transfer: one Blob file this device keeps, and how far its upload got.
+public struct BlobRow: Sendable, Hashable {
+    public var sha256: String
+    public var size: Int64
+    public var state: String
+}
+
+/// local_capture: a Capture made on this device; draft is its capture/commit without attachments.
+struct LocalCapture: Hashable {
+    var id: String
+    var seal: String
+    var draft: String
+}
+
+/// local_attachment: an Attachment of a local Capture; body is its capture/commit_attachment JSON.
+struct LocalAttachment: Hashable {
+    var id: String
+    var captureID: String
+    var position: Int64
+    var sha256: String
+    var body: String
+}
+
+public enum StoreError: Error, Equatable, CustomStringConvertible {
+    /// The store holds what this build never writes.
+    case corrupt(String)
+    /// The call does not hold for the store as it is now, as a page before the Hub is known.
+    case notNow(String)
+    /// The call names what is not there or is not allowed, as a patch of an Item not shown.
+    case refused(String)
+
+    public var description: String {
+        switch self {
+        case .corrupt(let text), .notNow(let text), .refused(let text):
+            text
+        }
+    }
+}
+
+extension SQLRow {
+    func required(_ column: String) throws -> String {
+        guard let value = text(column) else { throw StoreError.corrupt("\(column) is not text") }
+        return value
+    }
+
+    func requiredInteger(_ column: String) throws -> Int64 {
+        guard let value = integer(column) else { throw StoreError.corrupt("\(column) is not an integer") }
+        return value
+    }
+}
+
+let unsentStates: [TransferState] = [.held, .pending]
+
+/// Mutations the Hub applied or kept in a ConflictRecord: what a restored Hub may have lost (D24).
+let keptAsSentStates: [TransferState] = [.acked, .pulling, .settled]
+
+/// The rows laid over the cache: not yet answered, or answered and not yet read back by a finished pull.
+let overlaidStates: [TransferState] = [.held, .pending, .acked, .pulling]
+
+private func placeholders(_ count: Int) -> String {
+    Array(repeating: "?", count: count).joined(separator: ", ")
+}
+
+private func columns(_ states: [TransferState]) -> [SQLValue] {
+    states.map { .text($0.column) }
+}
+
+// The queries of Android's DAOs (data/Daos.kt), one function each.
+extension StoreDatabase {
+    // MARK: meta
+
+    func meta() throws -> SyncMeta? {
+        try connection.rows("SELECT * FROM meta WHERE id = 0").first.map { row in
+            SyncMeta(
+                hubID: try row.required("hub_id"),
+                epoch: try row.required("epoch"),
+                cursor: try row.requiredInteger("cursor"),
+                stopped: row.text("stopped")
+            )
+        }
+    }
+
+    func putMeta(_ meta: SyncMeta) throws {
+        try connection.run(
+            "INSERT OR REPLACE INTO meta (id, hub_id, epoch, cursor, stopped) VALUES (0, ?, ?, ?, ?)",
+            [.text(meta.hubID), .text(meta.epoch), .integer(meta.cursor), meta.stopped.map(SQLValue.text) ?? .null]
+        )
+    }
+
+    func clearMeta() throws {
+        try connection.run("DELETE FROM meta")
+    }
+
+    func setCursor(_ cursor: Int64) throws -> Int {
+        try connection.run("UPDATE meta SET cursor = ? WHERE id = 0", [.integer(cursor)])
+    }
+
+    func setStopped(_ stopped: String?) throws {
+        try connection.run("UPDATE meta SET stopped = ? WHERE id = 0", [stopped.map(SQLValue.text) ?? .null])
+    }
+
+    /// Takes epoch as the base epoch and reads the feed from its start again (D24).
+    func restart(epoch: String) throws -> Int {
+        try connection.run("UPDATE meta SET epoch = ?, cursor = 0 WHERE id = 0", [.text(epoch)])
+    }
+
+    // MARK: entity_cache
+
+    func putCached(_ row: CachedRow) throws {
+        try connection.run(
+            "INSERT OR REPLACE INTO entity_cache (entity, id, rev, data) VALUES (?, ?, ?, ?)",
+            [.text(row.entity), .text(row.id), .integer(row.rev), .text(row.data)]
+        )
+    }
+
+    func removeCached(entity: String, id: String) throws {
+        try connection.run("DELETE FROM entity_cache WHERE entity = ? AND id = ?", [.text(entity), .text(id)])
+    }
+
+    func cached(entity: String, id: String) throws -> CachedRow? {
+        try connection.rows("SELECT * FROM entity_cache WHERE entity = ? AND id = ?", [.text(entity), .text(id)])
+            .first.map(cachedRow)
+    }
+
+    func cachedRows(entity: String) throws -> [CachedRow] {
+        try connection.rows("SELECT * FROM entity_cache WHERE entity = ? ORDER BY id", [.text(entity)]).map(cachedRow)
+    }
+
+    func clearCache() throws {
+        try connection.run("DELETE FROM entity_cache")
+    }
+
+    func cacheBytes() throws -> Int64 {
+        try connection.rows("SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes FROM entity_cache")
+            .first?.integer("bytes") ?? 0
+    }
+
+    private func cachedRow(_ row: SQLRow) throws -> CachedRow {
+        CachedRow(
+            entity: try row.required("entity"),
+            id: try row.required("id"),
+            rev: try row.requiredInteger("rev"),
+            data: try row.required("data")
+        )
+    }
+
+    // MARK: mutation_outbox
+
+    @discardableResult
+    func addOutbox(
+        mutationID: String, op: String, entity: String, entityID: String, body: String, state: TransferState,
+        result: String? = nil, answeredAtMs: Int64? = nil, retries: Int64 = 0
+    ) throws -> Int64 {
+        try connection.run(
+            """
+            INSERT INTO mutation_outbox (mutation_id, op, entity, entity_id, body, state, result, answered_at_ms, retries)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                .text(mutationID), .text(op), .text(entity), .text(entityID), .text(body), .text(state.column),
+                result.map(SQLValue.text) ?? .null, answeredAtMs.map(SQLValue.integer) ?? .null, .integer(retries),
+            ]
+        )
+        return connection.lastInsertRowID
+    }
+
+    func outbox(mutationID: String) throws -> OutboxRow? {
+        try connection.rows("SELECT * FROM mutation_outbox WHERE mutation_id = ?", [.text(mutationID)])
+            .first.map(outboxRow)
+    }
+
+    func pending(max: Int) throws -> [OutboxRow] {
+        try connection.rows(
+            "SELECT * FROM mutation_outbox WHERE state = 'pending' ORDER BY seq LIMIT ?", [.integer(Int64(max))]
+        ).map(outboxRow)
+    }
+
+    func move(seq: Int64, to state: TransferState) throws {
+        try connection.run("UPDATE mutation_outbox SET state = ? WHERE seq = ?", [.text(state.column), .integer(seq)])
+    }
+
+    /// Ends the sending on an answer the Hub decided now: the retention starts again.
+    func decided(seq: Int64, to state: TransferState, result: String, nowMs: Int64) throws {
+        try connection.run(
+            "UPDATE mutation_outbox SET state = ?, result = ?, answered_at_ms = ? WHERE seq = ?",
+            [.text(state.column), .text(result), .integer(nowMs), .integer(seq)]
+        )
+    }
+
+    /// Ends the sending on a duplicate, a decision the Hub made before: the retention starts only if no answer came yet.
+    func remembered(seq: Int64, to state: TransferState, result: String, nowMs: Int64) throws {
+        try connection.run(
+            """
+            UPDATE mutation_outbox SET state = ?, result = ?, answered_at_ms = COALESCE(answered_at_ms, ?)
+            WHERE seq = ?
+            """,
+            [.text(state.column), .text(result), .integer(nowMs), .integer(seq)]
+        )
+    }
+
+    func end(seq: Int64, to state: TransferState, result: String) throws {
+        try connection.run(
+            "UPDATE mutation_outbox SET state = ?, result = ? WHERE seq = ?",
+            [.text(state.column), .text(result), .integer(seq)]
+        )
+    }
+
+    func retried(seq: Int64, to state: TransferState, retries: Int64) throws {
+        try connection.run(
+            "UPDATE mutation_outbox SET state = ?, retries = ? WHERE seq = ?",
+            [.text(state.column), .integer(retries), .integer(seq)]
+        )
+    }
+
+    func heldWithEveryBlobStored() throws -> [OutboxRow] {
+        try connection.rows(
+            """
+            SELECT * FROM mutation_outbox WHERE state = 'held' AND NOT EXISTS (
+                SELECT 1 FROM local_attachment a LEFT JOIN blob_transfer b ON b.sha256 = a.sha256
+                WHERE a.capture_id = mutation_outbox.entity_id AND (b.state IS NULL OR b.state <> 'stored')
+            ) ORDER BY seq
+            """
+        ).map(outboxRow)
+    }
+
+    func heldWithLostBlob() throws -> [OutboxRow] {
+        try connection.rows(
+            """
+            SELECT * FROM mutation_outbox WHERE state = 'held' AND EXISTS (
+                SELECT 1 FROM local_attachment a
+                WHERE a.capture_id = mutation_outbox.entity_id
+                    AND NOT EXISTS (SELECT 1 FROM blob_transfer b WHERE b.sha256 = a.sha256)
+            ) ORDER BY seq
+            """
+        ).map(outboxRow)
+    }
+
+    func outboxRows(in states: [TransferState]) throws -> [OutboxRow] {
+        try connection.rows(
+            "SELECT * FROM mutation_outbox WHERE state IN (\(placeholders(states.count))) ORDER BY seq",
+            columns(states)
+        ).map(outboxRow)
+    }
+
+    func count(in states: [TransferState]) throws -> Int64 {
+        try connection.rows(
+            "SELECT COUNT(*) AS n FROM mutation_outbox WHERE state IN (\(placeholders(states.count)))", columns(states)
+        ).first?.integer("n") ?? 0
+    }
+
+    /// Sends a Mutation again as if never answered.
+    func requeue(seq: Int64, to state: TransferState) throws {
+        try connection.run(
+            "UPDATE mutation_outbox SET state = ?, result = NULL, retries = 0 WHERE seq = ?",
+            [.text(state.column), .integer(seq)]
+        )
+    }
+
+    func removeOutbox(seq: Int64) throws {
+        try connection.run("DELETE FROM mutation_outbox WHERE seq = ?", [.integer(seq)])
+    }
+
+    func forgetAnswers() throws {
+        try connection.run("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
+    }
+
+    func removeExceptCommits(in states: [TransferState]) throws {
+        try connection.run(
+            "DELETE FROM mutation_outbox WHERE state IN (\(placeholders(states.count))) AND op <> 'capture.commit'",
+            columns(states)
+        )
+    }
+
+    func forget(answeredBefore beforeMs: Int64) throws -> Int {
+        try connection.run(
+            "DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND answered_at_ms < ?",
+            [.integer(beforeMs)]
+        )
+    }
+
+    func overlay(entity: String, entityID: String) throws -> [OutboxRow] {
+        try connection.rows(
+            """
+            SELECT * FROM mutation_outbox WHERE entity = ? AND entity_id = ?
+                AND state IN (\(placeholders(overlaidStates.count)))
+            ORDER BY seq
+            """,
+            [.text(entity), .text(entityID)] + columns(overlaidStates)
+        ).map(outboxRow)
+    }
+
+    /// The outbox rows laid over an entity's cache rows, in the order they were made.
+    func overlays(entity: String) throws -> [OutboxRow] {
+        try connection.rows(
+            """
+            SELECT * FROM mutation_outbox WHERE entity = ? AND state IN (\(placeholders(overlaidStates.count)))
+            ORDER BY seq
+            """,
+            [.text(entity)] + columns(overlaidStates)
+        ).map(outboxRow)
+    }
+
+    private func outboxRow(_ row: SQLRow) throws -> OutboxRow {
+        OutboxRow(
+            seq: try row.requiredInteger("seq"),
+            mutationID: try row.required("mutation_id"),
+            op: try row.required("op"),
+            entity: try row.required("entity"),
+            entityID: try row.required("entity_id"),
+            body: try row.required("body"),
+            state: try row.required("state"),
+            result: row.text("result"),
+            answeredAtMs: row.integer("answered_at_ms"),
+            retries: try row.requiredInteger("retries")
+        )
+    }
+
+    // MARK: blob_transfer
+
+    func addBlobIfAbsent(sha256: String, size: Int64, state: TransferState) throws {
+        try connection.run(
+            "INSERT OR IGNORE INTO blob_transfer (sha256, size, state) VALUES (?, ?, ?)",
+            [.text(sha256), .integer(size), .text(state.column)]
+        )
+    }
+
+    func blob(sha256: String) throws -> BlobRow? {
+        try connection.rows("SELECT * FROM blob_transfer WHERE sha256 = ?", [.text(sha256)]).first.map(blobRow)
+    }
+
+    func moveBlob(sha256: String, to state: TransferState) throws {
+        try connection.run("UPDATE blob_transfer SET state = ? WHERE sha256 = ?", [.text(state.column), .text(sha256)])
+    }
+
+    func removeBlob(sha256: String) throws {
+        try connection.run("DELETE FROM blob_transfer WHERE sha256 = ?", [.text(sha256)])
+    }
+
+    func unstoredBlobs() throws -> [BlobRow] {
+        try connection.rows("SELECT * FROM blob_transfer WHERE state <> 'stored' ORDER BY rowid").map(blobRow)
+    }
+
+    func blobBytes() throws -> Int64 {
+        try connection.rows("SELECT COALESCE(SUM(size), 0) AS bytes FROM blob_transfer").first?.integer("bytes") ?? 0
+    }
+
+    private func blobRow(_ row: SQLRow) throws -> BlobRow {
+        BlobRow(sha256: try row.required("sha256"), size: try row.requiredInteger("size"), state: try row.required("state"))
+    }
+
+    // MARK: local_capture, local_attachment
+
+    func addCapture(_ capture: LocalCapture) throws {
+        try connection.run(
+            "INSERT INTO local_capture (id, seal, draft) VALUES (?, ?, ?)",
+            [.text(capture.id), .text(capture.seal), .text(capture.draft)]
+        )
+    }
+
+    func capture(id: String) throws -> LocalCapture? {
+        try connection.rows("SELECT * FROM local_capture WHERE id = ?", [.text(id)]).first.map { row in
+            LocalCapture(id: try row.required("id"), seal: try row.required("seal"), draft: try row.required("draft"))
+        }
+    }
+
+    func setSeal(captureID: String, seal: String) throws {
+        try connection.run("UPDATE local_capture SET seal = ? WHERE id = ?", [.text(seal), .text(captureID)])
+    }
+
+    func removeCapture(id: String) throws {
+        try connection.run("DELETE FROM local_capture WHERE id = ?", [.text(id)])
+    }
+
+    func addAttachment(_ attachment: LocalAttachment) throws {
+        try connection.run(
+            "INSERT INTO local_attachment (id, capture_id, position, sha256, body) VALUES (?, ?, ?, ?, ?)",
+            [
+                .text(attachment.id), .text(attachment.captureID), .integer(attachment.position),
+                .text(attachment.sha256), .text(attachment.body),
+            ]
+        )
+    }
+
+    func attachments(captureID: String) throws -> [LocalAttachment] {
+        try connection.rows(
+            "SELECT * FROM local_attachment WHERE capture_id = ? ORDER BY position", [.text(captureID)]
+        ).map { row in
+            LocalAttachment(
+                id: try row.required("id"),
+                captureID: try row.required("capture_id"),
+                position: try row.requiredInteger("position"),
+                sha256: try row.required("sha256"),
+                body: try row.required("body")
+            )
+        }
+    }
+
+    func attachmentCount(captureID: String) throws -> Int64 {
+        try connection.rows(
+            "SELECT COUNT(*) AS n FROM local_attachment WHERE capture_id = ?", [.text(captureID)]
+        ).first?.integer("n") ?? 0
+    }
+
+    /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256.
+    func stillNeed(sha256: String) throws -> Bool {
+        try connection.rows(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM local_attachment a JOIN local_capture c ON c.id = a.capture_id
+                WHERE a.sha256 = ? AND (c.seal = 'open' OR EXISTS (
+                    SELECT 1 FROM mutation_outbox o
+                    WHERE o.entity = 'capture' AND o.entity_id = c.id AND o.state IN ('held', 'pending')
+                ))
+            ) AS needed
+            """,
+            [.text(sha256)]
+        ).first?.integer("needed") == 1
+    }
+
+    /// Captures the Hub has not acknowledged and still may: open, or whose capture.commit is held or pending.
+    func unacknowledged() throws -> Int64 {
+        try connection.rows(
+            """
+            SELECT COUNT(*) AS n FROM local_capture c WHERE c.seal = 'open' OR EXISTS (
+                SELECT 1 FROM mutation_outbox o
+                WHERE o.entity = 'capture' AND o.entity_id = c.id AND o.state IN ('held', 'pending')
+            )
+            """
+        ).first?.integer("n") ?? 0
+    }
+}
