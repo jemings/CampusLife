@@ -171,8 +171,6 @@ enum class Priority {
 @Serializable
 data class NoteFields(
     @SerialName("forked_from_artifact") val forkedFromArtifact: String? = null,
-    /** The evidence the body's `[^key]` marks cite (#8 decision 5), kept as JSON: the app does not read Locators yet. */
-    val refs: JsonArray? = null,
 ) : ItemFields
 
 /** The category of event, announcement, opportunity and organization is an open name (#9 decision 8), so a String. */

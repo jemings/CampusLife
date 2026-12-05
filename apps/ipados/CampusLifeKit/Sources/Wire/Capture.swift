@@ -223,6 +223,5 @@ public struct Attachment: Sendable, Hashable, Codable {
         case capturedMonoNs = "captured_mono_ns"
         case cloudPolicy = "cloud_policy"
         case backedUpAt = "backed_up_at"
-        case processingSummary = "processing_summary"
     }
 }

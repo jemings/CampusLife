@@ -131,6 +131,4 @@ data class Attachment(
     @SerialName("captured_mono_ns") val capturedMonoNs: Long? = null,
     @SerialName("cloud_policy") val cloudPolicy: CloudPolicy,
     @SerialName("backed_up_at") val backedUpAt: Instant? = null,
-    /** How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it. */
-    @SerialName("processing_summary") val processingSummary: JsonObject? = null,
 )
