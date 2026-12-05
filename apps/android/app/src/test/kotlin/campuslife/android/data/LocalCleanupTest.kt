@@ -15,6 +15,7 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.RejectReason
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import kotlin.concurrent.thread
@@ -322,6 +323,7 @@ class LocalCleanupTest {
                 }
             }
             writer.join(WINDOW_MS)
+            assertEquals("the capture did not wait for cleanup", Thread.State.BLOCKED, writer.state)
         }
 
         assertEquals(1, cleanup.auto())
@@ -356,6 +358,108 @@ class LocalCleanupTest {
         assertEquals(setOf(ABC_SHA, OTHER_SHA), db.captures().blobsOf(again).toSet())
         assertTrue("the new capture's copy is gone", files.verify(ABC_SHA))
         assertTrue(files.verify(OTHER_SHA))
+    }
+
+    /** #136: no cleanup runs between a capture putting its copy in place and writing the rows that name it. */
+    @Test
+    fun `cleanup waits while a capture writes the rows naming its copy`() {
+        val old = committed(ABC)
+        backedUp(old, BACKUP)
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        var dropped = -1
+        var failure: Throwable? = null
+        lateinit var cleaner: Thread
+
+        val again = files.put(listOf({ ABC.byteInputStream() })) { _ ->
+            cleaner = thread {
+                try {
+                    dropped = cleanup.auto()
+                } catch (thrown: Throwable) {
+                    failure = thrown
+                }
+            }
+            cleaner.join(WINDOW_MS)
+            assertTrue("cleanup ran while the rows were being written", cleaner.isAlive)
+            sealed(ABC)
+        }
+        cleaner.join(WRITER_MS)
+
+        assertFalse("cleanup did not finish", cleaner.isAlive)
+        failure?.let { throw it }
+        assertEquals(0, dropped)
+        assertNotNull(db.captures().get(old))
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again))
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+    }
+
+    /** #136: no capture puts its copy in place while cleanup forgets the rows of the same bytes. */
+    @Test
+    fun `a capture waits while cleanup forgets the rows of the same bytes`() {
+        committed(ABC)
+        var again: String? = null
+        var failure: Throwable? = null
+        lateinit var writer: Thread
+
+        files.forget {
+            writer = thread {
+                try {
+                    again = sealed(ABC)
+                } catch (thrown: Throwable) {
+                    failure = thrown
+                }
+            }
+            writer.join(WINDOW_MS)
+            assertTrue("a capture wrote its rows while cleanup forgot those of the same bytes", writer.isAlive)
+            setOf(ABC_SHA)
+        }
+        writer.join(WRITER_MS)
+
+        assertFalse("the capture did not finish", writer.isAlive)
+        failure?.let { throw it }
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again!!))
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+    }
+
+    /** #136: a copy found to hold other bytes, dropped as the same bytes are captured again, keeps the new copy. */
+    @Test
+    fun `bytes captured again as a lost copy is dropped keep the new copy`() {
+        sealed(ABC)
+        files.file(ABC_SHA).writeText("not abc")
+        var again: String? = null
+        var failure: Throwable? = null
+        lateinit var writer: Thread
+        files.beforeDrop = {
+            writer = thread {
+                try {
+                    again = sealed(ABC)
+                } catch (thrown: Throwable) {
+                    failure = thrown
+                }
+            }
+            writer.join(WINDOW_MS)
+        }
+
+        sync.onUpload(ABC_SHA, BlobEvent.COPY_LOST)
+        writer.join(WRITER_MS)
+
+        assertFalse("the capture did not finish", writer.isAlive)
+        failure?.let { throw it }
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+        assertNotNull("the new capture's blob row is gone", db.blobs().get(ABC_SHA))
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again!!))
+    }
+
+    @Test
+    fun `a copy that cannot be deleted is left, and the others still go`() {
+        sealed(ABC, NIST_448)
+        files.failing = ABC_SHA
+
+        val forgotten = files.forget { setOf(ABC_SHA, NIST_448_SHA) }
+
+        assertEquals(setOf(ABC_SHA, NIST_448_SHA), forgotten.copies)
+        assertEquals(setOf(ABC_SHA), forgotten.left.keys)
+        assertTrue(files.has(ABC_SHA))
+        assertFalse(files.has(NIST_448_SHA))
     }
 
     /** A sealed capture of one photo per content, its commit applied and pulled. */
@@ -411,12 +515,17 @@ class LocalCleanupTest {
         else -> error("no sha for $content")
     }
 
-    /** The Blob store, running [beforeDrop] once as the next copy is about to be deleted. */
+    /**
+     * The Blob store, running [beforeDrop] once as the next copy is about to be deleted, and failing to delete the copy
+     * of [failing].
+     */
     private class DropSeam(dir: File) : BlobFiles(dir) {
         var beforeDrop: (() -> Unit)? = null
+        var failing: String? = null
 
         override fun drop(sha256: String) {
             beforeDrop?.also { beforeDrop = null }?.invoke()
+            if (sha256 == failing) throw IOException("the copy $sha256 is held")
             super.drop(sha256)
         }
     }
