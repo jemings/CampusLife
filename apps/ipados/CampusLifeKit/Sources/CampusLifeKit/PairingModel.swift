@@ -210,9 +210,7 @@ public final class PairingModel: @unchecked Sendable {
                     return nil
                 }
             } catch let refused as Pairing.Refused {
-                guard let seconds = refused.retryAfterSeconds, refused.status == Self.unauthorized,
-                    refused.error?.code == .unauthorized
-                else {
+                guard let seconds = refused.retryAfterSeconds, refused.status == Self.unauthorized else {
                     return .refused
                 }
                 // The Hub put the attempt off before it judged the secret, which is still good.
