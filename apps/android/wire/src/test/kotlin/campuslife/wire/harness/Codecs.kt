@@ -31,6 +31,7 @@ import campuslife.wire.PairingOffer
 import campuslife.wire.Platform
 import campuslife.wire.Priority
 import campuslife.wire.Progress
+import campuslife.wire.Proposal
 import campuslife.wire.Relation
 import campuslife.wire.StoredBlob
 import campuslife.wire.Suggestion
@@ -122,7 +123,10 @@ private fun itemFieldsCodecs(): Map<String, Codec<*>> = ItemFields.knownKinds.as
 private fun typedItem(item: Item): Item = item.copy(fields = item.typedFields().toJson())
 
 private fun typedSuggestion(suggestion: Suggestion): Suggestion = suggestion.copy(
-    proposed = suggestion.proposal().toJson(),
+    proposed = when (val proposal = suggestion.proposal()) {
+        is Proposal.NewItem -> Proposal.NewItem(proposal.item.copy(fields = proposal.item.typedFields().toJson()))
+        else -> proposal
+    }.toJson(),
     evidence = suggestion.locators().map { it.toJson() },
 )
 
