@@ -44,7 +44,6 @@ extension Timeline {
     /// or the position is past Int64, as in every language.
     public func captureMs(segments: Int64, seq: Int64, localMs: Int64) -> Int64? {
         guard let starts = segmentStarts(segments: segments), 0 <= seq, seq < Int64(starts.count) else { return nil }
-        let (place, overflow) = starts[Int(seq)].addingReportingOverflow(localMs)
-        return overflow ? nil : place
+        return starts[Int(seq)] &+ localMs
     }
 }

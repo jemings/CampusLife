@@ -51,9 +51,5 @@ fun Timeline.positionAt(monoNs: Long): Long? {
 fun Timeline.captureMs(segments: Long, seq: Long, localMs: Long): Long? {
     val starts = segmentStarts(segments) ?: return null
     if (seq !in 0L until starts.size.toLong()) return null
-    return try {
-        Math.addExact(starts[seq.toInt()], localMs)
-    } catch (_: ArithmeticException) {
-        null
-    }
+    return starts[seq.toInt()] + localMs
 }
