@@ -1217,6 +1217,18 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - snippet은 메인 DB 읽기 thread(`db.read`) 밖의 worker thread에서 만듭니다. 그 thread는 하나뿐이고 기기 sync도 씁니다. 200,000자 블록 hit 50개에서 `db.read`가 붙잡힌 최대 시간은 고치기 전 3.79–3.85 s, 고친 뒤 0.000–0.001 s, 요청 전체는 0.25 s입니다(로컬 합성, SQLite 3.45.1, 5회, PR #107 리뷰).
   - 받아들인 한계: 한 글자씩 접으면 문맥을 보는 소문자화를 잃습니다. 그리스어 끝 "Σ"는 질의에서 "ς", 원문 글자에서 "σ"가 되어, 그 자리는 보이지만 표시되지 않습니다. 검색 자체는 글 전체를 접으므로 영향이 없습니다.
 
+### 질문 (#11 PR4, 2026-12-06)
+
+**질문 `qa.ask`와 화면 `GET·POST /ask`(로컬 UI, admin 리스너만):** #11 계약 결정 8을 #8의 gateway·정책·citations 위에 구현합니다. job runner를 거치지 않고, 요청 키 `qa:<uuid>`로 gateway를 부릅니다. 승인과 지출은 이 키로 셉니다.
+- **근거는 검색이 고른 Artifact 블록만입니다.** 검색 결과 가운데 `part = block`인 hit의 출처(Blob)마다 현재 extraction(`artifacts.current_of`)을 읽고, 그 본문에서 block id로 블록을 다시 꺼냅니다. 색인은 cache이므로 보내는 글은 Hub가 가진 본문입니다. 본문에 그 블록이 없으면(색인이 뒤처짐) 뺍니다. Item 제목·본문과 파일명 hit는 정책도 Locator도 없어 근거가 아닙니다.
+- **찾을 낱말은 질문과 따로 받습니다(구현 세부).** 검색은 모든 낱말이 있어야 찾는데(AND), 질문 그대로는 "연결리스트의"처럼 조사가 붙은 낱말이 블록에 없어 아무것도 찾지 못하기 쉽습니다. 그래서 화면에 "Search for" 칸을 두고, 비우면 질문을 그대로 찾습니다. 버린 안: 질문을 OR로 찾기. 조사가 붙은 낱말은 bigram 구(phrase)가 되어 OR로도 찾지 못하고, 검색 화면과 결과가 달라집니다.
+- **정책 거르기:** 블록마다 그 Artifact의 정책(`policy.effective_policy(snap, ["artifact:<id>"])`)을 계산하고, generate에 정한 provider가 받는 정책(`ProviderGateway.takes`)에 없으면 뺍니다. Hub 안 provider는 `local_only`·`cloud_allowed`, 밖이거나 정해지지 않았으면 `cloud_allowed`만 받습니다(닫힌 쪽). 정책을 추적하지 못한 Artifact는 뺍니다. "n개 제외"의 n은 읽은 hit(50개까지) 가운데 정책 때문에 뺀 블록 수입니다. 남은 블록 가운데 앞에서부터 8개, 블록마다 4,000자까지 프롬프트에 넣습니다. gateway는 보내기 직전에 입력 전체의 정책을 다시 판정합니다.
+- **근거가 0이면** provider도 gateway도 부르지 않고 "자료에서 찾지 못함"으로 답합니다. audit log에 `provider_send`가 남지 않습니다.
+- **인용:** 프롬프트는 블록마다 `citations.allowed`의 별칭 `[B:n]`을 붙입니다. 답의 표식마다 `citations.resolve`로 이번 프롬프트의 블록만 받아들입니다. 그 밖의 별칭과 모양이 어긋난 표식(`[B:9]`, `[B:1, B:2]`)은 **답에서 빼고, 뺀 수를 화면에 적습니다.** 답 전체를 거부하지 않습니다. 근거: 계약 할 일 4의 "틀린 block id 제거". 비용을 낸 답에서 확인된 인용은 쓸모가 있고, 뺀 표식은 화면이 밝힙니다. 받아들인 인용은 처음 인용한 순서로 1, 2, ...로 번호를 붙이고 파일과 위치를 보입니다.
+- **확인과 예산:** `confirmation_required`·`budget_blocked`면 확인 화면이 `Estimate.to_json()`의 값과 `approve_usd`(이 키의 지금까지 지출 + 이번 추정)를 보입니다. 승인 POST는 그 금액을 `providers.approvals.approve`로 기록하고 같은 키로 다시 묻습니다. 실패한 send 뒤 다시 물으면 지출에 그 send의 추정이 들어가므로 확인을 한 번 더 받고, 그 승인으로 진행합니다. `not_set_up`·`policy_blocked`는 이유만 보이고 끝납니다. provider가 답하지 않으면(`ProviderFailed`) 같은 키로 다시 묻는 버튼을 보입니다. 승인 칸의 이름은 `approval`입니다(`kind`는 검색 필터).
+- **답은 저장하지 않습니다.** "Note로 저장"은 답 화면이 그린 seed로 이름 붙인 note create 하나를 Mutation applier로 보냅니다. 제목은 질문, 본문은 답이고, 인용 n마다 본문에 `[^n]`, `fields.refs`에 `{key: "n", locators: 그 블록의 refs}`를 둡니다(#8 결정 5). 보내기 전에 `mutation/mutation`으로 검사합니다. 같은 화면에서 두 번 보내면 두 번째는 duplicate입니다.
+- 시험은 `tests/test_qa.py`(가짜 provider)입니다.
+
 ---
 
 ## D28. 통합 Inbox와 Suggestion 검토 (#9, 2026-11-28)
