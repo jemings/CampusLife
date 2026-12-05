@@ -219,7 +219,7 @@ public final class PairingModel: @unchecked Sendable {
                 lock.lock()
                 sentHere.remove(secret)
                 putOff.insert(secret)
-                retryAt = now() + max(0, seconds) * 1000
+                retryAt = now().saturating(plus: max(0, seconds).saturating(times: 1000))
                 // A secret still kept as sent on disk needs a new code after a restart, and nothing is revoked.
                 try? sent.remove(secret)
                 lock.unlock()
