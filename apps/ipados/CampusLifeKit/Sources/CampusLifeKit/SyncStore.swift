@@ -218,7 +218,6 @@ public final class SyncStore {
         guard let event else { return }
         let from = try TransferState.of(row.state)
         let to = from.after(event)
-        if to == from { return }
         let missing = result.missingBlobs ?? []
         switch event {
         case .blobsMissing:
@@ -230,7 +229,7 @@ public final class SyncStore {
         case .blobsGone:
             try db.end(seq: row.seq, to: to, result: try jsonText(result))
             for sha256 in missing {
-                if try files.has(sha256) || db.stillNeed(sha256: sha256) {
+                if files.has(sha256) {
                     try moveBlob(sha256, .hubLostBlob)
                 } else {
                     try db.removeBlob(sha256: sha256)

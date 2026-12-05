@@ -109,10 +109,10 @@ private let transitions: [Move: TransferState] = {
             table[Move(from: state, event: event)] = to
         }
     }
-    add([.waiting, .retryWait], .blob(.sessionOpened), .uploading)
+    add([.waiting], .blob(.sessionOpened), .uploading)
     add([.waiting, .uploading, .retryWait], .blob(.hubHasBlob), .stored)
     add([.uploading], .blob(.sessionLost), .waiting)
-    add([.waiting, .uploading], .blob(.deferred), .retryWait)
+    add([.waiting], .blob(.deferred), .retryWait)
     add([.stored], .blob(.hubLostBlob), .waiting)
 
     add([.pending], .outbox(.applied), .acked)

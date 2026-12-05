@@ -366,7 +366,7 @@ extension StoreDatabase {
 
     func addBlobIfAbsent(sha256: String, size: Int64, state: TransferState) throws {
         try connection.run(
-            "INSERT OR IGNORE INTO blob_transfer (sha256, size, state) VALUES (?, ?, ?)",
+            "INSERT OR REPLACE INTO blob_transfer (sha256, size, state) VALUES (?, ?, ?)",
             [.text(sha256), .integer(size), .text(state.column)]
         )
     }
