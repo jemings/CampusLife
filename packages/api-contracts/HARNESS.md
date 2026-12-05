@@ -132,9 +132,9 @@ Artifact를 다시 만들면 같은 (subject_ref, artifact_type)에 Artifact가 
   - `archive_member`: `member`를 ` › `로 이은 것. `document`: `the whole file`.
   - 모르는 kind: `a place of kind <kind> this Hub cannot show`. `blob`이 있으면 화면이 그 원본을 옆에 보입니다(위 "Locator·Suggestion").
   - `v`와 모르는 멤버는 글에 쓰지 않습니다(`a_later_version_of_a_known_kind`).
-- 영어 단어(`p.`, `part of the page`, `slide`, `shape`, `¶`, `L`, `part of the image`, `the whole file`, 모르는 kind의 문장)는 Hub 화면의 것입니다. 클라이언트는 화면 단어를 인자로 받는 함수(Kotlin `Locator.text(LocatorWords)`, Swift `Locator.text(_:)`)로 구현하고, 하네스는 Hub의 영어 단어를 넘겨 vector와 비교합니다. 기호(`§`, ` › `, `!`, `#`, `–`, `:`)와 숫자 모양은 단어가 아니라 규칙입니다.
+- 영어 단어(`p.`, `part of the page`, `slide`, `shape`, `¶`, `L`, `part of the image`, `the whole file`, 모르는 kind의 문장)는 Hub 화면의 것입니다. 클라이언트는 화면 단어를 인자로 받는 함수(Kotlin `Locator.text(LocatorWords)`, Swift `Locator.text(_:)`)로 구현하고, 하네스는 Hub의 영어 단어를 넘겨 vector와 비교합니다. 규칙이 정하는 것은 단어 밖의 글입니다: `§`, ` › `, `!`, `#`, 시트·URL·경로·제목 같은 Locator의 문자열(코드 포인트 그대로), `media_time`의 `HH:MM:SS`와 그 사이의 `–`. 쪽·슬라이드·도형·문단·줄 번호는 규칙이 단어 함수에 정수로 넘기고, 그 숫자를 어떤 모양으로 쓸지와 `line_range`의 두 번호 사이 글(Hub는 `–`)은 단어 함수가 정합니다. 문단 번호는 `block_index + 1`이라 2^63까지 가므로 int64를 넘지 않게 셉니다(`doc_path_largest_block_index`; Kotlin `ULong`, Swift `UInt64`).
 - Python 참조 구현은 Hub의 `campuslife_hub.review_admin.locator_text`이고, Hub 시험(`tests/test_review_admin.py`)이 모든 vector로 검사합니다. 이 패키지는 vector 모양과 입력을 검사합니다(`campuslife_contracts.review_vectors`).
-- 하네스는 모든 vector에 대해 결과가 `text`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+- 하네스는 모든 vector에 대해 결과가 `text`와 코드 포인트 단위로 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Swift `String ==`처럼 정규 등가로 비교하지 않습니다. Locator의 문자열은 계약 규칙 `nfc`로 NFC만 받으므로 NFD 입력 vector는 둘 수 없고, `doc_path_precomposed_heading`이 NFD로 풀리는 글자(é, 한글)를 담습니다. Hub는 글을 정규화하지 않습니다.
 
 ## inbox vector (#64)
 
