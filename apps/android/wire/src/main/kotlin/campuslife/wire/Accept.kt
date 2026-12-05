@@ -109,7 +109,7 @@ class AcceptForm private constructor(
                 if (value != null && value != proposed) put(cell.key, value)
             }
         }
-        return JsonObject(edits).takeIf { it.isNotEmpty() }
+        return JsonObject(edits)
     }
 
     private fun written(cell: Cell, value: CellValue, allDay: Boolean): JsonElement? = when (value) {
