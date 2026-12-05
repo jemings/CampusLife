@@ -200,6 +200,7 @@ public final class SyncEngine: @unchecked Sendable {
                     return try moved(blob, .deferred)
                 case .refused(let put):
                     if put.status == 404 { return try moved(blob, .sessionLost) }
+                    if put.code == .chunkMismatch { return try copyLost(blob) }
                     return try waits(blob, put)
                 }
                 switch try hub.finalize(sha256: blob.sha256, size: blob.size) {
@@ -207,7 +208,10 @@ public final class SyncEngine: @unchecked Sendable {
                     return try moved(blob, .hubHasBlob)
                 case .refused(let finalized):
                     if finalized.code == .incomplete {
-                        return try moved(blob, .sessionLost)
+                        guard let next = SyncEngine.missingChunks(finalized, of: session) else {
+                            return try waits(blob, finalized)
+                        }
+                        missing = next
                     } else if finalized.code == .hashMismatch {
                         return try copyLost(blob)
                     } else if finalized.status == 404 {
@@ -248,7 +252,7 @@ public final class SyncEngine: @unchecked Sendable {
                 _ = try moved(blob, .deferred)
                 return .hubFull
             }
-            let forThePass = false
+            let forThePass = refused.code.map { SyncEngine.passRefusals.contains($0) } ?? false
             if refused.status == 401 || forThePass {
                 throw SyncEngine.refusal(refused)
             }
@@ -278,6 +282,7 @@ public final class SyncEngine: @unchecked Sendable {
                     if batch.count == 1 {
                         try store.refuse(mutationID: first.mutationID)
                         lastError = "a Mutation the Hub cannot read was set aside: \(code.rawValue)"
+                        most = SyncStore.maxBatch
                     } else {
                         most = batch.count / 2
                     }
@@ -292,7 +297,7 @@ public final class SyncEngine: @unchecked Sendable {
                 let received = try orStop(try hub.changes(epoch: at.epoch, since: at.cursor))
                 if received.page.hubID != hub.hubID { throw Stop(outcome: .wrongHub) }
                 try store.applyPage(received)
-                if !received.page.hasMore || true { return }
+                if !received.page.hasMore { return }
                 if received.page.nextSince <= at.cursor { throw Stop(outcome: .hubFailed) }
             }
         }
