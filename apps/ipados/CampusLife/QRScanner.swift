@@ -5,6 +5,8 @@ import VisionKit
 /// has no camera, so only a device shows it (#115).
 struct QRScanner: UIViewControllerRepresentable {
     let read: @MainActor (String) -> Void
+    /// Why the camera cannot scan, as the user refused it or it would not start; the screen closes the scanner.
+    let unavailable: @MainActor (String) -> Void
 
     static var isAvailable: Bool {
         DataScannerViewController.isSupported && DataScannerViewController.isAvailable
@@ -16,12 +18,19 @@ struct QRScanner: UIViewControllerRepresentable {
             recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false, isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
+        do {
+            try scanner.startScanning()
+        } catch {
+            let coordinator = context.coordinator
+            // Not during this update of the view: the screen changes its state in answer.
+            Task { @MainActor in coordinator.unavailable("카메라를 시작하지 못했습니다(\(error)).") }
+        }
         return scanner
     }
 
     func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
         context.coordinator.read = read
+        context.coordinator.unavailable = unavailable
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
@@ -29,15 +38,29 @@ struct QRScanner: UIViewControllerRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(read: read)
+        Coordinator(read: read, unavailable: unavailable)
     }
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         var read: @MainActor (String) -> Void
+        var unavailable: @MainActor (String) -> Void
 
-        init(read: @escaping @MainActor (String) -> Void) {
+        init(read: @escaping @MainActor (String) -> Void, unavailable: @escaping @MainActor (String) -> Void) {
             self.read = read
+            self.unavailable = unavailable
+        }
+
+        /// Also what a tap on Don't Allow at the first camera prompt ends in.
+        func dataScanner(
+            _ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+        ) {
+            switch error {
+            case .cameraRestricted:
+                unavailable("CampusLife가 카메라를 쓸 수 없습니다. 설정에서 카메라 접근을 허용하세요.")
+            default:
+                unavailable("이 기기에서는 카메라로 QR 코드를 읽을 수 없습니다.")
+            }
         }
 
         func dataScanner(

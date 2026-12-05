@@ -7,6 +7,7 @@ struct PairingView: View {
     @State private var hubURL = ""
     @State private var code = ""
     @State private var scanning = false
+    @State private var scannerTrouble: String?
 
     var body: some View {
         Form {
@@ -26,12 +27,19 @@ struct PairingView: View {
                     Button(scanning ? "스캔 닫기" : "QR 코드 스캔") {
                         if !scanning {
                             screen.rescan()
+                            scannerTrouble = nil
                         }
                         scanning.toggle()
                     }
                     if scanning {
-                        QRScanner { screen.scanned($0) }
-                            .frame(minHeight: 320)
+                        QRScanner(read: { screen.scanned($0) }) { trouble in
+                            scannerTrouble = trouble
+                            scanning = false
+                        }
+                        .frame(minHeight: 320)
+                    }
+                    if let scannerTrouble {
+                        Text("\(scannerTrouble) 아래에 주소와 코드를 입력하세요.")
                     }
                 } else {
                     Text("이 기기에서는 카메라로 QR 코드를 읽을 수 없습니다. 아래에 주소와 코드를 입력하세요.")
