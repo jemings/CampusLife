@@ -19,7 +19,7 @@ private fun Timeline.inClockOrder(): List<TimelineEvent> = events.sortedBy { it.
  */
 fun Timeline.segmentStarts(segments: Long): List<Long>? {
     val starts = mutableListOf(0L)
-    for (event in inClockOrder()) {
+    for (event in events) {
         if (event.type == TimelineEventType.SEGMENT_OPEN && event.mediaPosMs > 0 && event.mediaPosMs != starts.last()) {
             starts += event.mediaPosMs
         }

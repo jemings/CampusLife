@@ -18,7 +18,7 @@ extension Timeline {
     /// media_pos_ms of a segment_open past 0, in clock order, an open at the start the last one gave adding none.
     public func segmentStarts(segments: Int64) -> [Int64]? {
         var starts: [Int64] = [0]
-        for event in inClockOrder
+        for event in events
         where event.type == .segmentOpen && event.mediaPosMs > 0 && event.mediaPosMs != starts.last {
             starts.append(event.mediaPosMs)
         }

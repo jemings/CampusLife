@@ -37,7 +37,7 @@ def segment_starts(timeline: dict, segments: int) -> list[int] | None:
     of a segment_open past 0, in clock order; an open at the start the last one gave adds none.
     """
     starts = [0]
-    for event in _in_clock_order(timeline):
+    for event in timeline["events"]:
         position = event["media_pos_ms"]
         if event["type"] == "segment_open" and position > 0 and position != starts[-1]:
             starts.append(position)
