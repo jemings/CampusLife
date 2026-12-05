@@ -175,7 +175,7 @@
       "slide": { "properties": { "v": true, "kind": true, "blob": true, "slide": true, "shape": true }, "additionalProperties": false },
       "doc_path": { "properties": { "v": true, "kind": true, "blob": true, "heading_path": true, "block_index": true }, "additionalProperties": false },
       "sheet_range": { "properties": { "v": true, "kind": true, "blob": true, "sheet": true, "a1": true }, "additionalProperties": false },
-      "media_time": { "properties": { "v": true, "kind": true, "capture": true, "blob": true, "start_ms": true, "end_ms": true } },
+      "media_time": { "properties": { "v": true, "kind": true, "capture": true, "blob": true, "start_ms": true, "end_ms": true }, "additionalProperties": false },
       "image_region": { "properties": { "v": true, "kind": true, "blob": true, "box": true }, "additionalProperties": false },
       "web_snapshot": { "properties": { "v": true, "kind": true, "blob": true, "url": true, "anchor": true }, "additionalProperties": false },
       "line_range": { "properties": { "v": true, "kind": true, "blob": true, "start_line": true, "end_line": true }, "additionalProperties": false },
