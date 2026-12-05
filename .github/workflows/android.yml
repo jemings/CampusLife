@@ -58,13 +58,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           r=app/build/test-results/testDebugUnitTest
+          mkdir -p /tmp/results/round-0 && cp $r/*.xml /tmp/results/round-0/
           fails=0
           hogs=$(( $(nproc) * ( ${{ matrix.shard }} % 3 ) ))
           echo "shard ${{ matrix.shard }}: $hogs busy loops beside the tests"
           for i in $(seq 1 25); do
             pids=""
             for h in $(seq 1 $hogs); do sh -c 'while :; do :; done' & pids="$pids $!"; done
-            if gradle --warning-mode none --no-build-cache -q :app:testDebugUnitTest --rerun > /tmp/unit-$i.log 2>&1; then
+            extra=""
+            [ $(( ${{ matrix.shard }} % 3 )) = 0 ] && extra=":app:lintAnalyzeDebug --rerun"
+            if gradle --warning-mode none --no-build-cache -q :app:testDebugUnitTest --rerun $extra > /tmp/unit-$i.log 2>&1; then
               echo "round $i green"
               if [ "$i" = 1 ]; then
                 echo "== suites by start time (green round 1)"
@@ -82,8 +85,15 @@ jobs:
               grep -h -o '<testsuite name="[^"]*"[^>]*timestamp="[^"]*"' $r/*.xml | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/' | sort | tail -n 80
             fi
             [ -n "$pids" ] && kill $pids
+            mkdir -p /tmp/results/round-$i && cp $r/*.xml /tmp/results/round-$i/
           done
           echo "rounds red: $fails of 25"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: unit-results-${{ matrix.shard }}
+          path: /tmp/results
+          retention-days: 3
       - name: The Room schema the build exported is the one committed
         if: ${{ !cancelled() }}
         run: |
