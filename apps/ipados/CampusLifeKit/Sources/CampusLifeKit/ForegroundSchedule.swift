@@ -46,7 +46,15 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         timer.soon { [self] in run() }
     }
 
-    public func keepPeriodic() {}
+    public func keepPeriodic() {
+        lock.lock()
+        defer { lock.unlock() }
+        if kept { return }
+        kept = true
+        if active {
+            startRound()
+        }
+    }
 
     /// Large Blobs wait for the background uploader (#16 PR6).
     public func requestLarge() {}
