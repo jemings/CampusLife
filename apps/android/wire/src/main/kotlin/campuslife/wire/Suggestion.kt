@@ -70,7 +70,7 @@ sealed interface Proposal {
     }
 
     companion object {
-        fun read(action: SuggestionAction, proposed: JsonObject): Proposal = Unknown(action, proposed).takeIf { true } ?: when (action) {
+        fun read(action: SuggestionAction, proposed: JsonObject): Proposal = when (action) {
             SuggestionAction.CREATE_ITEM -> NewItem(wireJson.decodeFromJsonElement(ItemData.serializer(), proposed))
             SuggestionAction.PATCH_ITEM -> ItemPatch(
                 proposed.getValue("id").jsonPrimitive.content,
