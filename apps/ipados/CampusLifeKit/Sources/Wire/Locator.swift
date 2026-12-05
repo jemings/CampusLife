@@ -4,7 +4,7 @@
 public enum Locator: Sendable, Hashable {
     case pdfPage(blob: String, page: Int64, box: [JSONValue]?)
     case slide(blob: String, slide: Int64, shape: Int64?)
-    case docPath(blob: String, headingPath: [String], blockIndex: Int64)
+    case docPath(blob: String, headingPath: [String], blockIndex: UInt64)
     case sheetRange(blob: String, sheet: String?, a1: String)
     /// A span, or with startMs = endMs an instant, of the timeline its anchor names (D15, D33).
     case mediaTime(anchor: MediaAnchor, startMs: Int64, endMs: Int64)
@@ -27,7 +27,7 @@ public enum Locator: Sendable, Hashable {
         case "doc_path":
             return try .docPath(
                 blob: members.string("blob"), headingPath: members.strings("heading_path"),
-                blockIndex: members.integer("block_index")
+                blockIndex: members.nonNegativeInteger("block_index")
             )
         case "sheet_range":
             return try .sheetRange(blob: members.string("blob"), sheet: members.optionalString("sheet"), a1: members.string("a1"))
@@ -110,8 +110,8 @@ public struct LocatorWords: Sendable {
     public var partOfPage: String
     public var slide: @Sendable (Int64) -> String
     public var shape: @Sendable (Int64) -> String
-    /// The paragraph under the headings of a doc_path, counted from 1.
-    public var paragraph: @Sendable (Int64) -> String
+    /// The paragraph under the headings of a doc_path, counted from 1: up to 2^63, past an Int64.
+    public var paragraph: @Sendable (UInt64) -> String
     public var line: @Sendable (Int64) -> String
     public var lines: @Sendable (Int64, Int64) -> String
     public var partOfImage: String
@@ -123,7 +123,7 @@ public struct LocatorWords: Sendable {
         partOfPage: String,
         slide: @escaping @Sendable (Int64) -> String,
         shape: @escaping @Sendable (Int64) -> String,
-        paragraph: @escaping @Sendable (Int64) -> String,
+        paragraph: @escaping @Sendable (UInt64) -> String,
         line: @escaping @Sendable (Int64) -> String,
         lines: @escaping @Sendable (Int64, Int64) -> String,
         partOfImage: String,
@@ -179,6 +179,11 @@ private struct Members {
         case .integer(let value)?: return value
         default: throw WireFormatError("a Locator whose \(name) is not an integer")
         }
+    }
+
+    func nonNegativeInteger(_ name: String) throws -> UInt64 {
+        guard let value = try UInt64(exactly: integer(name)) else { throw WireFormatError("a Locator whose \(name) is negative") }
+        return value
     }
 
     func array(_ name: String) throws -> [JSONValue] {
