@@ -1,0 +1,169 @@
+import Foundation
+import Wire
+
+/// What the Hub answered to one call: the operation's value, or the error it refused with.
+public enum Answer<Value> {
+    case ok(Value)
+    case refused(Refusal)
+}
+
+extension Answer: Sendable where Value: Sendable {}
+
+/// An error answer of the paired Hub. error is nil when the body is not a common/error.
+public struct Refusal: Sendable, Hashable {
+    public let status: Int
+    public let error: ErrorBody?
+
+    public init(status: Int, error: ErrorBody?) {
+        self.status = status
+        self.error = error
+    }
+
+    public var code: ErrorCode? { error?.code }
+}
+
+/// A call that brought back no answer of the paired Hub.
+public enum HubTrouble: Error, Sendable, Hashable {
+    /// No connection, or an answer without CampusLife-Hub-Id, such as the 502 tailscale serve sends while the Hub is
+    /// down.
+    case notReached(String)
+    /// The answer came from a Hub other than the one this device paired with (D3).
+    case otherHub(String)
+    /// A success whose body is not what the operation returns.
+    case unreadable(String)
+}
+
+/// The sync operations of openapi/sync.yaml, as the Device paired with Hub hubID at base calls them with token.
+/// Every request carries CampusLife-Contract; GET /v1/changes and POST /v1/mutations also carry the base epoch (D24).
+public final class HubClient: Sendable {
+    public static let contractHeader = "CampusLife-Contract"
+    public static let epochHeader = "CampusLife-Epoch"
+    public static let hubIDHeader = "CampusLife-Hub-Id"
+
+    /// What opening an upload found: the Blob already stored, or the session to send chunks to.
+    public enum Opened: Sendable, Hashable {
+        case stored(StoredBlob)
+        case session(UploadSession)
+    }
+
+    public let hubID: String
+    let base: URL
+    let token: String
+    private let transport: any HubTransport
+
+    public init(base: URL, hubID: String, token: String, transport: any HubTransport) {
+        self.base = base
+        self.hubID = hubID
+        self.token = token
+        self.transport = transport
+    }
+
+    public func hub() throws -> Answer<HubInfo> {
+        try send("GET", "v1/hub") { _, body in try WireJSON.decode(HubInfo.self, from: body) }
+    }
+
+    /// POST /v1/devices/me/token: another token for this Device. The one sent keeps working until the new one is first
+    /// used; asking again gives another and ends the one not used yet (D23).
+    public func reissue() throws -> Answer<PairResponse> {
+        try send("POST", "v1/devices/me/token", body: Data()) { _, body in try WireJSON.decode(PairResponse.self, from: body) }
+    }
+
+    /// Opening the upload of a Blob again is how this device asks which chunks the Hub holds.
+    public func openUpload(sha256: String, size: Int64) throws -> Answer<Opened> {
+        let request = try WireJSON.encode(UploadRequest(sha256: sha256, size: size))
+        return try send("POST", "v1/blobs/uploads", body: request, type: Self.json) { status, body in
+            guard status == 201 else { return .stored(try WireJSON.decode(StoredBlob.self, from: body)) }
+            let session = try WireJSON.decode(UploadSession.self, from: body)
+            guard session.chunkSize > 0 else { throw WireFormatError("chunk_size \(session.chunkSize)") }
+            return .session(session)
+        }
+    }
+
+    public func putChunk(sha256: String, index: Int64, bytes: Data) throws -> Answer<Void> {
+        try send("PUT", "v1/blobs/uploads/\(sha256)/chunks/\(index)", body: bytes, type: Self.octets) { _, _ in }
+    }
+
+    /// The Hub hashes the whole Blob before it answers, so the wait grows with size.
+    public func finalize(sha256: String, size: Int64) throws -> Answer<StoredBlob> {
+        try send("POST", "v1/blobs/uploads/\(sha256)/finalize", body: Data(), timeout: Self.finalizeTimeout(size)) { _, body in
+            try WireJSON.decode(StoredBlob.self, from: body)
+        }
+    }
+
+    /// bodies are Mutation JSON texts as queued, sent unchanged so a resend is the same Mutation (D4).
+    public func mutations(epoch: String, bodies: [String]) throws -> Answer<MutationResults> {
+        let batch = Data(("{\"mutations\":[" + bodies.joined(separator: ",") + "]}").utf8)
+        return try send("POST", "v1/mutations", epoch: epoch, body: batch, type: Self.json) { _, body in
+            try WireJSON.decode(MutationResults.self, from: body)
+        }
+    }
+
+    /// Asks with the Hub's own page limit and follows has_more (decision 10).
+    public func changes(epoch: String, since: Int64) throws -> Answer<ReceivedPage> {
+        try send("GET", "v1/changes", query: [URLQueryItem(name: "since", value: String(since))], epoch: epoch) { _, body in
+            try ReceivedPage(body)
+        }
+    }
+
+    public func status(_ status: DeviceStatus) throws -> Answer<Void> {
+        try send("POST", "v1/devices/me/status", body: try WireJSON.encode(status), type: Self.json) { _, _ in }
+    }
+
+    /// A finalize waits half a minute, and a second more for every 10 MB the Hub hashes.
+    public static func finalizeTimeout(_ size: Int64) -> TimeInterval {
+        30 + TimeInterval(size) / 10_000_000
+    }
+
+    static let json = "application/json"
+    static let octets = "application/octet-stream"
+
+    private func send<T>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], epoch: String? = nil, body: Data? = nil,
+        type: String? = nil, timeout: TimeInterval? = nil, read: (Int, Data) throws -> T
+    ) throws -> Answer<T> {
+        var headers = [Self.contractHeader: String(contractVersion), "Authorization": "Bearer \(token)"]
+        headers[Self.epochHeader] = epoch
+        headers["Content-Type"] = type
+        let what = "\(method) /\(path)"
+        let request = HubRequest(method: method, url: try Self.url(base, path, query), headers: headers, body: body, timeout: timeout)
+        let response = try Self.exchange(request, through: transport, what: what)
+        if let from = response.header(Self.hubIDHeader), from != hubID {
+            throw HubTrouble.otherHub(from)
+        }
+        guard (200..<300).contains(response.status) else {
+            return .refused(Refusal(status: response.status, error: try? WireJSON.decode(ErrorBody.self, from: response.body)))
+        }
+        do {
+            return .ok(try read(response.status, response.body))
+        } catch {
+            throw HubTrouble.unreadable("\(what): \(error)")
+        }
+    }
+
+    static func url(_ base: URL, _ path: String, _ query: [URLQueryItem]) throws -> URL {
+        let at = base.appending(path: path, directoryHint: .notDirectory)
+        guard !query.isEmpty else { return at }
+        guard var parts = URLComponents(url: at, resolvingAgainstBaseURL: false) else {
+            throw HubTrouble.notReached("\(at) is not a URL to ask")
+        }
+        parts.queryItems = query
+        guard let url = parts.url else { throw HubTrouble.notReached("\(at) is not a URL to ask") }
+        return url
+    }
+
+    /// The answer, which must carry CampusLife-Hub-Id: one without it did not come from a Hub.
+    static func exchange(_ request: HubRequest, through transport: any HubTransport, what: String) throws -> HubResponse {
+        let response: HubResponse
+        do {
+            response = try transport.send(request)
+        } catch let trouble as HubTrouble {
+            throw trouble
+        } catch {
+            throw HubTrouble.notReached("\(what): \(error)")
+        }
+        guard response.header(hubIDHeader) != nil else {
+            throw HubTrouble.notReached("\(what): \(response.status) without \(hubIDHeader)")
+        }
+        return response
+    }
+}

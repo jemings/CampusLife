@@ -82,6 +82,13 @@ jobs:
         run: |
           uv sync --frozen
           uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"
+      # The suite skips HubE2ETests without the Hub the runner serves, so the count proves the e2e ran.
+      - name: The sync engine against a Hub served on 127.0.0.1 (decision 9)
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --frozen --project ../../../services/agent python ../../../services/agent/e2e/hub_session.py -- \
+            swift test --skip-build --filter HubE2ETests --xunit-output "$RUNNER_TEMP/e2e.xml"
+          uv run --no-project --python 3.12 ../../../tools/ipados_ci.py xunit "$RUNNER_TEMP"/e2e*.xml
 
   changes:
     runs-on: ubuntu-latest

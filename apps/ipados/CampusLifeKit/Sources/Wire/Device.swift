@@ -24,6 +24,13 @@ public struct PairRequest: Sendable, Hashable, Codable {
     public var deviceName: String
     public var appVersion: String
 
+    public init(secret: String, platform: Platform, deviceName: String, appVersion: String) {
+        self.secret = secret
+        self.platform = platform
+        self.deviceName = deviceName
+        self.appVersion = appVersion
+    }
+
     enum CodingKeys: String, CodingKey {
         case secret, platform
         case deviceName = "device_name"
@@ -53,6 +60,22 @@ public struct DeviceStatus: Sendable, Hashable, Codable {
     public var retryAfter: Instant?
     public var cacheBytes: Int64?
     public var outboxBytes: Int64?
+
+    public init(
+        appVersion: String, pendingUploadCount: Int64, pendingMutationCount: Int64, rejectedMutationCount: Int64,
+        lastSuccessfulSyncAt: Instant? = nil, lastError: String? = nil, retryAfter: Instant? = nil,
+        cacheBytes: Int64? = nil, outboxBytes: Int64? = nil
+    ) {
+        self.appVersion = appVersion
+        self.pendingUploadCount = pendingUploadCount
+        self.pendingMutationCount = pendingMutationCount
+        self.rejectedMutationCount = rejectedMutationCount
+        self.lastSuccessfulSyncAt = lastSuccessfulSyncAt
+        self.lastError = lastError
+        self.retryAfter = retryAfter
+        self.cacheBytes = cacheBytes
+        self.outboxBytes = outboxBytes
+    }
 
     enum CodingKeys: String, CodingKey {
         case appVersion = "app_version"

@@ -10,7 +10,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
   - 그 버전의 Gradle을 설치하고, 이 디렉터리에서 `gradle wrapper --gradle-version <libs.versions.toml의 gradle>`를 실행합니다.
   - 만든 `gradlew`·`gradlew.bat`·`gradle/wrapper/`는 커밋하지 않습니다.
   - Android SDK 위치는 `local.properties`의 `sdk.dir`에 둡니다(Git이 무시함).
-- CI(`.github/workflows/android.yml`)는 이 디렉터리에서 `gradle --continue --warning-mode all --no-build-cache test lint assembleDebug :wire:contractHarness`를 돌립니다. 이어서 Room이 내보낸 schema가 커밋된 것과 같은지, 하네스 출력이 계약 fixture와 같은지 보고, 127.0.0.1에 띄운 Hub에 sync 엔진을 붙여 봅니다(`e2e/hub_session.py`).
+- CI(`.github/workflows/android.yml`)는 이 디렉터리에서 `gradle --continue --warning-mode all --no-build-cache test lint assembleDebug :wire:contractHarness`를 돌립니다. 이어서 Room이 내보낸 schema가 커밋된 것과 같은지, 하네스 출력이 계약 fixture와 같은지 보고, 127.0.0.1에 띄운 Hub에 sync 엔진을 붙여 봅니다(`services/agent/e2e/hub_session.py`).
 - Room 표는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`과 같아야 하고, 단위 시험이 둘을 비교합니다(D25 결정 17).
 
 ## 이 휴대폰에 두는 데이터
