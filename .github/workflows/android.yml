@@ -26,6 +26,10 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: apps/android
@@ -55,9 +59,19 @@ jobs:
         run: |
           r=app/build/test-results/testDebugUnitTest
           fails=0
-          for i in $(seq 1 30); do
+          hogs=$(( $(nproc) * ( ${{ matrix.shard }} % 3 ) ))
+          echo "shard ${{ matrix.shard }}: $hogs busy loops beside the tests"
+          for i in $(seq 1 25); do
+            pids=""
+            for h in $(seq 1 $hogs); do sh -c 'while :; do :; done' & pids="$pids $!"; done
             if gradle --warning-mode none --no-build-cache -q :app:testDebugUnitTest --rerun > /tmp/unit-$i.log 2>&1; then
               echo "round $i green"
+              if [ "$i" = 1 ]; then
+                echo "== suites by start time (green round 1)"
+                grep -h -o '<testsuite name="[^"]*"[^>]*timestamp="[^"]*"' $r/*.xml | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/' | sort
+                echo "== cases of the compose suites in order"
+                for c in MainActivityTest CampusScreenTest SettingsScreenTest CaptureScreenTest PairingScreenTest; do grep -h -o '<testcase name="[^"]*"' $r/*$c.xml; done
+              fi
             else
               fails=$((fails+1)); echo "round $i RED"
               grep -E "FAILED|tests completed" /tmp/unit-$i.log | head -n 20
@@ -67,8 +81,9 @@ jobs:
               echo "== suites by start time"
               grep -h -o '<testsuite name="[^"]*"[^>]*timestamp="[^"]*"' $r/*.xml | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/' | sort | tail -n 80
             fi
+            [ -n "$pids" ] && kill $pids
           done
-          echo "rounds red: $fails of 30"
+          echo "rounds red: $fails of 25"
       - name: The Room schema the build exported is the one committed
         if: ${{ !cancelled() }}
         run: |
