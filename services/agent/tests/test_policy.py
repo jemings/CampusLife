@@ -70,6 +70,17 @@ async def test_no_input_and_an_input_without_a_policy_are_refused(tmp_path):
             await effective(core, ["a" * 64])
 
 
+async def test_one_input_without_a_policy_refuses_the_call_beside_inputs_with_one(tmp_path):
+    """An input that reaches no policy is not left out: what it holds would go out under the others' policy."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        loose = await imported(core, tmp_path, b"handout", "cloud_allowed")
+
+        with pytest.raises(ValueError):
+            await effective(core, [loose, f"blob:{'9' * 64}"])
+        with pytest.raises(ValueError):
+            await effective(core, [f"artifact:{uuid.uuid4()}", loose])
+
+
 async def test_a_stricter_policy_an_open_conflict_record_submitted_wins(tmp_path):
     """#18 decision 11: while a stricter wish waits in an open record, the Hub's own value may be too loose."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
