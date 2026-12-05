@@ -76,8 +76,10 @@ GOOD_LOCATOR = {"locator": {"v": 1, "kind": "pdf_page", "blob": SHA, "page": 2},
         ({**GOOD_LOCATOR, "locator": {"v": 1, "kind": "pdf_page", "blob": SHA}}, "locator is not a Locator: /page required"),
         ({**GOOD_LOCATOR, "text": ""}, "text must be a non-empty string"),
         ({**GOOD_LOCATOR, "text": None}, "text must be a non-empty string"),
+        ({**GOOD_LOCATOR, "note": "x"}, "members must be exactly locator, text"),
+        ([GOOD_LOCATOR], "a vector is a JSON object"),
     ],
-    ids=["passes", "missing-member", "not-a-locator", "empty-text", "no-text"],
+    ids=["passes", "missing-member", "not-a-locator", "empty-text", "no-text", "extra-member", "not-an-object"],
 )
 def test_a_malformed_locator_text_vector_has_a_problem(tmp_path, value, problem):
     vector = vector_at(tmp_path, "locator_text", value, discover_locator_text_vectors)
@@ -106,6 +108,8 @@ GOOD_INBOX = {"rows": [capture_row(), suggestion_row()], "suggestions": [SUGGEST
         (GOOD_INBOX, None),
         ({key: value for key, value in GOOD_INBOX.items() if key != "captures"},
          "members must be exactly captures, rows, suggestions"),
+        ({**GOOD_INBOX, "note": "x"}, "members must be exactly captures, rows, suggestions"),
+        ([GOOD_INBOX], "a vector is a JSON object"),
         ({**GOOD_INBOX, "rows": {}}, "rows must be a list"),
         ({**GOOD_INBOX, "rows": [{**capture_row(), "deleted": False}]}, "rows 0: members must be exactly data, entity, id, rev"),
         ({**GOOD_INBOX, "rows": [{**capture_row(), "entity": "device"}]}, "rows 0: entity device is not one an Inbox reads beside"),
@@ -120,13 +124,29 @@ GOOD_INBOX = {"rows": [capture_row(), suggestion_row()], "suggestions": [SUGGEST
         ({**GOOD_INBOX, "captures": [CAPTURE, CAPTURE]}, "captures repeats " + CAPTURE),
         ({**GOOD_INBOX, "captures": "all"}, "captures must be a list"),
     ],
-    ids=["passes", "missing-member", "rows-not-a-list", "extra-row-member", "unknown-entity", "negative-rev", "boolean-rev",
+    ids=["passes", "missing-member", "extra-member", "not-an-object", "rows-not-a-list", "extra-row-member", "unknown-entity", "negative-rev", "boolean-rev",
          "id-not-the-data-id", "invalid-data", "repeated-row", "repeated-rev", "not-a-suggestion", "repeated-id",
          "ids-not-a-list"],
 )
 def test_a_malformed_inbox_vector_has_a_problem(tmp_path, value, problem):
     vector = vector_at(tmp_path, "inbox", value, discover_inbox_vectors)
     assert inbox_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
+
+
+@pytest.mark.parametrize(
+    ("directory", "discover", "problems"),
+    [("locator_text", discover_locator_text_vectors, locator_text_vector_problems),
+     ("inbox", discover_inbox_vectors, inbox_vector_problems)],
+    ids=["locator_text", "inbox"],
+)
+def test_a_vector_that_is_not_strict_json_has_a_problem(tmp_path, directory, discover, problems):
+    """A repeated member is one each language may read differently (HARNESS "JSON 형식")."""
+    path = tmp_path / "fixtures" / directory / "case.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"text": "p.2", "text": "p.3"}', encoding="utf-8")
+    (vector,) = discover(tmp_path)
+
+    assert problems(vector, bundled_contract()) == ["not strict JSON: duplicate member 'text'"]
 
 
 def test_review_vectors_sit_directly_under_their_directories(tmp_path):
