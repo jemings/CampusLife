@@ -235,11 +235,12 @@ public final class SyncEngine: @unchecked Sendable {
             }
         }
 
-        /// The store hashes the copy again before it drops anything; a read of it that fails waits for later.
+        /// The store hashes the copy again before it drops anything; a read or a delete of it that fails waits for
+        /// later, and the pass goes on.
         private func copyLost(_ blob: SyncStore.Upload) throws -> Step {
             do {
                 return try moved(blob, .copyLost)
-            } catch is BlobReadFailure {
+            } catch is BlobFileFailure {
                 return try moved(blob, .deferred)
             }
         }
@@ -364,13 +365,18 @@ public final class SyncEngine: @unchecked Sendable {
     private static let batchRefusals: Set<ErrorCode> = [.invalidRequest, .notCanonical]
 
     private static func chunks(of size: Int64, by chunkSize: Int64) -> [Int64] {
-        Array(0..<((size + chunkSize - 1) / chunkSize))
+        Array(0..<chunkCount(of: size, by: chunkSize))
+    }
+
+    /// Rounds up without adding chunkSize to size, which a Hub's chunk_size near Int64.max would overflow.
+    private static func chunkCount(of size: Int64, by chunkSize: Int64) -> Int64 {
+        size / chunkSize + (size % chunkSize == 0 ? 0 : 1)
     }
 
     /// The missing_chunks of an incomplete, or nil when they are not chunks of the session.
     private static func missingChunks(_ refused: Refusal, of session: UploadSession) -> [Int64]? {
         guard case .array(let listed)? = refused.error?.details?["missing_chunks"] else { return nil }
-        let count = (session.size + session.chunkSize - 1) / session.chunkSize
+        let count = chunkCount(of: session.size, by: session.chunkSize)
         var missing: [Int64] = []
         for value in listed {
             guard case .integer(let index) = value, (0..<count).contains(index) else { return nil }

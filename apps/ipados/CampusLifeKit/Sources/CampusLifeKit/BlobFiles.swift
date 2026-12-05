@@ -6,8 +6,8 @@ import Darwin
 import Glibc
 #endif
 
-/// A copy that is there but cannot be read for now, as one without read permission; it is kept for a later try.
-public struct BlobReadFailure: Error, Sendable, Hashable {
+/// A copy that is there but cannot be read or deleted for now, as one without permission; it is kept for a later try.
+public struct BlobFileFailure: Error, Sendable, Hashable {
     public let sha256: String
     public let reason: String
 }
@@ -66,22 +66,26 @@ public struct BlobFiles: Sendable {
         return Kept(sha256: sha256, size: size)
     }
 
-    /// Whether the copy of sha256 is here and still holds those bytes; a read that fails throws BlobReadFailure.
+    /// Whether the copy of sha256 is here and still holds those bytes; a read that fails throws BlobFileFailure.
     public func verify(_ sha256: String) throws -> Bool {
         guard has(sha256), let source = InputStream(url: file(sha256)) else { return false }
         var digest = SHA256()
         do {
             _ = try pump(source, into: &digest) { _ in }
         } catch {
-            throw BlobReadFailure(sha256: sha256, reason: "\(error)")
+            throw BlobFileFailure(sha256: sha256, reason: "\(error)")
         }
         return digest.hex() == sha256
     }
 
-    /// Deletes the copy of sha256, if there is one; a delete that fails throws.
+    /// Deletes the copy of sha256, if there is one; a delete that fails throws BlobFileFailure.
     public func drop(_ sha256: String) throws {
         guard FileManager.default.fileExists(atPath: file(sha256).path) else { return }
-        try FileManager.default.removeItem(at: file(sha256))
+        do {
+            try FileManager.default.removeItem(at: file(sha256))
+        } catch {
+            throw BlobFileFailure(sha256: sha256, reason: "\(error)")
+        }
     }
 
     private func pump(_ source: InputStream, into digest: inout SHA256, _ write: (Data) throws -> Void) throws -> Int64 {
