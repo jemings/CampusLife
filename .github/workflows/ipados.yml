@@ -45,6 +45,13 @@ jobs:
         run: |
           swift --version 2>&1 | tee "$RUNNER_TEMP/swift-version"
           grep -qF "Swift version ${TOOLCHAIN_SWIFT_VERSION} " "$RUNNER_TEMP/swift-version"
+      # The image carries libsqlite3-0 but no headers; the headers match the library the pinned image holds.
+      - name: Install the SQLite headers for the store (decision 4)
+        run: |
+          version=$(dpkg-query -W -f='${Version}' libsqlite3-0)
+          echo "libsqlite3-0 $version"
+          apt-get -q update
+          apt-get -q install -y --no-install-recommends "libsqlite3-dev=$version"
       - run: swift build --build-tests
       - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
