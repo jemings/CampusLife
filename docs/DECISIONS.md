@@ -1228,7 +1228,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/item/fields/{event,announcement,opportunity,organization}.json`, Suggestion `created_item_id`, mutation `edits` 설명에 있습니다(#9 PR1).
 - 코드는 `services/agent/src/campuslife_hub/`의 `suggestions.py`(`fingerprint`, `accepted_write`, `propose`, `accept`), `inbox.py`, `review_admin.py`(로컬 UI)에 있습니다.
 - 운영 방법은 `services/agent/README.md`의 "Inbox와 Suggestion 검토"에 있습니다.
-- 범위 밖: AI 분류·producer(#8), Android 검토 화면(#64), iPad(#16), 행사 끝 시각·reminders·Item 목록(#10), 검색 색인(#11), 실제 브라우저로 사용자 Hub의 `/inbox` 확인(#14).
+- 범위 밖: AI 분류·producer(#8), Android 검토 화면(#64), iPad(#16), 행사 끝 시각·reminders·Item 목록(#10) *(D35: Item 목록 화면은 만들지 않고, 날짜가 있는 것은 Planner, 전부는 검색(#11)이 대신합니다)*, 검색 색인(#11), 실제 브라우저로 사용자 Hub의 `/inbox` 확인(#14).
 
 ---
 
@@ -1659,7 +1659,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **Item 폼(PR3, #126)**
   - 반복은 폼이 규칙을 받아 회차마다 Item을 만드는 것입니다. 회차는 `starts_at`/`ends_at`에 쓰고, task도 마찬가지입니다. until은 필수이고 시리즈 연결은 없습니다. `local_time_rule`은 course 시간표에만 저장합니다.
   - 반복 회차는 200개까지입니다. 상한은 `batch_request` maxItems이고, 회차 수는 전개하기 전에 셉니다.
-  - 폼의 id(Item, Mutation, evidence Relation, dismiss)는 폼의 seed에서 파생한 UUIDv4입니다. 그래서 다시 보내면 duplicate입니다. 결과가 잊힌 뒤(RESULT_RETENTION)에도 같은 Item id의 create로 판정됩니다.
+  - 폼의 Item id와 Mutation id(create, evidence, dismiss)는 폼의 seed에서 파생한 UUIDv4입니다. evidence Relation의 id는 양끝으로 정해지는 `item:<id>|evidence|<to>`입니다. 그래서 다시 보내면 duplicate입니다. 결과가 잊힌 뒤(RESULT_RETENTION)에도 같은 Item id의 create로 판정됩니다.
   - 휴지통에 있는 Item은 편집할 수 없습니다(409). 먼저 복원합니다.
   - 편집 폼에서 비운 칸은 바꾸지 않고, 지우기 상자로만 지웁니다. 생성 폼에서 비운 칸은 "넣지 않음"입니다. 생성에는 전의 값이 없으므로 보이는 값이 만들어질 값입니다. codec은 `null`을 만들지 않습니다.
   - 종일과 시각을 바꿀 때 날짜를 변환하지 않습니다. 날짜를 다시 칩니다.
@@ -1669,9 +1669,12 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - sync 경로의 깊은 중첩은 400 `invalid_request` 아니면 rejected이고, 500이 되지 않습니다(시험으로 고정).
 - **`/planner`(PR4)**
   - 주(월–일), 달, 목록을 그립니다. 목록은 366일까지이고, 주지 않으면 오늘부터 28일입니다. 모든 범위는 닫혀 있습니다.
-  - 모든 화면 끝에, 지금부터 14번째 날 끝까지의 마감(DUE)과 알림을 보입니다. progress가 completed·cancelled인 Item은 뺍니다. 알림은 `agenda.reminders`가 찾고, 날짜 항목(entry)이 아닙니다.
+  - Week·Month·List 화면 끝에, 지금부터 14번째 날 끝까지의 마감(DUE)과 알림을 보입니다. progress가 completed·cancelled인 Item은 뺍니다. 알림은 `agenda.reminders`가 찾고, 날짜 항목(entry)이 아닙니다.
   - Windows의 알림은 이 구역뿐입니다(#10 결정 6). CSP가 스크립트를 막아 브라우저 알림이 불가능하고, Hub toast는 새 스케줄러가 됩니다. 폰과 iPad는 마지막 sync의 알림으로 울린다는 한계를 화면에 적습니다(D19 결과).
   - 휴지통 필터(`/planner?trash=1`)는 휴지통의 Item을 최근에 지운 것부터 200개 보이고, 하나씩 복원합니다.
+  - 시각 일정의 끝이 Asia/Seoul의 00:00과 정확히 같고 시작보다 뒤이면, 그 날은 일정의 날에 넣지 않습니다(오케스트레이터 결정 2026-12-05). 22:00–24:00 일정은 그날에만 놓입니다. `agenda.Entry.days`에서 정하므로 Planner와 검색 날짜 거름(D27)이 같은 규칙을 씁니다. 버린 안: Planner에서만 거르기(화면과 검색이 다른 규칙을 씀).
+  - Item 목록 화면은 두지 않습니다. 날짜가 없는 Item(예: due_at 없는 task)은 Planner에 나오지 않고, 검색(#11)으로 찾습니다.
+  - Planner는 화면마다 살아 있는 Item을 읽습니다. 합성 Item 20,000개 기준 로컬에서 한 화면에 0.4초를 쟀습니다(PR4 리뷰, 운영 수치가 아님). 색인은 두지 않았고, 느리다고 측정되면 다시 봅니다. #9에서 넘어온 "목록 화면을 만들 때 색인 검토"는 이것으로 닫습니다.
 - 버린 안
   - 마감 기준 상대 알림 offset: 깨는 변경이고 #3 결정 9와 D19를 다시 짜야 합니다.
   - `fields.ends_at`(event만): "일정 로직 날짜는 공통 열"(D10)과 어긋납니다.
