@@ -10,6 +10,12 @@ public struct PairingOffer: Sendable, Hashable, Codable {
     public var hubID: String
     public var secret: String
 
+    public init(hubURL: String, hubID: String, secret: String) {
+        self.hubURL = hubURL
+        self.hubID = hubID
+        self.secret = secret
+    }
+
     enum CodingKeys: String, CodingKey {
         case secret
         case hubURL = "hub_url"

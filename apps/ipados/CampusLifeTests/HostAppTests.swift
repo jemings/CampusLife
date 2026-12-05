@@ -22,4 +22,9 @@ struct HostAppTests {
         let manifest = try #require(info["UIApplicationSceneManifest"] as? [String: Any])
         #expect(manifest["UIApplicationSupportsMultipleScenes"] as? Bool == true)
     }
+
+    @Test func theCameraIsAskedForWithAReasonAsTheQRCodeNeedsIt() throws {
+        let reason = try #require(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)
+        #expect(!reason.isEmpty)
+    }
 }

@@ -112,3 +112,16 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
         }
     }
 }
+
+/// For POST /v1/pair, as Android's HubHttp.pairingClient: each request goes on a session of its own, so no connection
+/// is reused and nothing sends it again after a connection fails. The Hub takes a second pair with the same secret as
+/// a reused secret and revokes the Device it paired (D23).
+public final class PairingTransport: HubTransport {
+    private let shared = URLSessionTransport()
+
+    public init() {}
+
+    public func send(_ request: HubRequest) throws -> HubResponse {
+        try shared.send(request)
+    }
+}
