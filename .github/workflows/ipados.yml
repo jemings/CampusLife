@@ -61,15 +61,6 @@ jobs:
           apt-get -q install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" "libsqlite3-dev=$SQLITE_VERSION"
       - run: swift build --build-tests
       - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
-      - name: Measure SHA-256 over 64 MiB (temporary)
-        if: ${{ !cancelled() }}
-        env:
-          CAMPUSLIFE_MEASURE_SHA256: "1"
-        run: |
-          swift test --skip-build --filter SHA256SpeedTests 2>&1 | grep -E "SHA256-MEASURE|passed|failed" || true
-          swift build -c release -Xswiftc -enable-testing --build-tests
-          swift test -c release -Xswiftc -enable-testing --skip-build --filter SHA256SpeedTests 2>&1 \
-            | grep -E "SHA256-MEASURE|passed|failed" || true
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         if: ${{ !cancelled() }}
       - name: Count the tests that ran
