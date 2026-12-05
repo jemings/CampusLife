@@ -78,12 +78,12 @@ def form_of(page, action):
     return {html.unescape(name): html.unescape(value) for name, value in re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', found.group(1))}
 
 
-async def asked(client, question=f"{TERM}의 삽입은?", **filters):
-    """The answer to question as the ask page's form sends it."""
+async def asked(client, question=f"{TERM}의 삽입은?", *, words=TERM, **filters):
+    """The answer to question as the ask page's form sends it, its blocks searched for by words."""
     form = await client.get("/ask")
     assert form.status_code == 200
     key = KEY_FIELD.search(form.text).group(1)
-    return await client.post("/ask", headers=ORIGIN, data={"key": key, "q": question, **filters})
+    return await client.post("/ask", headers=ORIGIN, data={"key": key, "q": question, **({"words": words} if words else {}), **filters})
 
 
 async def sent_to(client, page, action, **more):
@@ -154,7 +154,7 @@ async def test_without_a_block_it_may_send_it_calls_no_provider_and_logs_no_send
         await indexed(admin)
 
         excluded = await asked(client)
-        nothing = await asked(client, "없는낱말")
+        nothing = await asked(client, words="없는낱말")
         entries = await logged(admin)
 
     assert (fake.calls, entries) == ([], [])
@@ -288,7 +288,7 @@ async def test_a_send_asked_about_first_shows_what_to_approve_and_after_approval
         [sent] = [entry for entry in await logged(admin) if entry.event == AuditEvent.PROVIDER_SEND]
 
     assert asking.status_code == 200 and calls_before == []
-    assert fields["kind"] == "confirmation"
+    assert fields["approval"] == "confirmation"
     assert Decimal(fields["approve_usd"]) == Decimal(sent.details["estimate_usd"]) > 0
     assert f"{fields['approve_usd']} USD" in asking.text
     assert answered.status_code == 200 and "확인 뒤의 답" in answered.text
@@ -330,7 +330,7 @@ async def test_a_send_past_the_budget_is_approved_as_a_budget_and_then_answered(
         asking = await asked(client)
         answered = await sent_to(client, asking, "/ask/approve")
 
-    assert form_of(asking, "/ask/approve")["kind"] == "budget"
+    assert form_of(asking, "/ask/approve")["approval"] == "budget"
     assert "budget" in asking.text
     assert "예산 뒤의 답" in answered.text and len(fake.calls) == 1
 
@@ -366,7 +366,7 @@ async def test_an_approval_of_a_kind_or_an_amount_the_page_did_not_draw_is_refus
         await indexed(admin)
         asking = await asked(client)
 
-        answers = [await sent_to(client, asking, "/ask/approve", **wrong) for wrong in ({"kind": "everything"}, {"approve_usd": "-1"}, {"approve_usd": "NaN"}, {"key": "qa:x"})]
+        answers = [await sent_to(client, asking, "/ask/approve", **wrong) for wrong in ({"approval": "everything"}, {"approve_usd": "-1"}, {"approve_usd": "NaN"}, {"key": "qa:x"})]
         approvals = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM provider_approvals").fetchone()[0])
 
     assert [answer.status_code for answer in answers] == [400] * 4
@@ -468,7 +468,7 @@ async def test_a_post_from_another_origin_or_without_one_is_refused_and_asks_or_
         await indexed(admin)
         fields = {
             "/ask": {"key": f"qa:{uuid.uuid4()}", "q": TERM},
-            "/ask/approve": {"key": f"qa:{uuid.uuid4()}", "kind": "confirmation", "approve_usd": "1", "q": TERM},
+            "/ask/approve": {"key": f"qa:{uuid.uuid4()}", "approval": "confirmation", "approve_usd": "1", "q": TERM},
             "/ask/note": {"seed": new_id(), "title": "질문", "body": "답", "refs": "[]"},
         }[action]
 
