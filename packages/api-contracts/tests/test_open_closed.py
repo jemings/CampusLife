@@ -31,7 +31,8 @@ OPEN = {
     "device/pair_response", "device/pair_failure_headers", "device/pairing_offer",
     "blob/upload_session", "blob/stored", "blob/download_request_headers", "blob/download_response_headers",
     "blob/range_not_satisfiable_headers",
-    "locator/locator", "artifact/artifact", "artifact/body", "artifact/extraction", "artifact/identify", "suggestion/suggestion",
+    "locator/locator", "artifact/artifact", "artifact/body", "artifact/extraction", "artifact/identify", "artifact/transcript",
+    "artifact/lecture_note", "suggestion/suggestion",
     "conflict_record/conflict_record",
     *(schema_id for schema_id in CONTRACT.schema_ids if schema_id.startswith("item/fields/")),
 }
@@ -91,9 +92,11 @@ def test_commit_closes_exactly_the_members_of_the_open_shape(closed, open_):
 
 
 def test_commit_input_is_the_feed_shape_minus_what_the_hub_fills():
-    assert names(schema("capture/commit")) == names(schema("capture/capture")) - {"device_id"} | {"links", "attachments"}
+    assert names(schema("capture/commit")) == names(schema("capture/capture")) - {"device_id", "processing_summary"} | {
+        "links", "attachments"
+    }
     assert names(schema("capture/commit_attachment")) == names(schema("capture/attachment")) - {
-        "capture_id", "detected_mime", "backed_up_at"
+        "capture_id", "detected_mime", "backed_up_at", "processing_summary"
     }
 
 
@@ -265,6 +268,14 @@ def test_every_object_inside_a_mutation_is_closed(name, at):
     ]
 
 
+def test_the_mutation_samples_reach_a_note_refs_locators():
+    shapes = {
+        tuple(part for part in at if isinstance(part, str))
+        for _, sample in MUTATION_SAMPLES for at in object_paths(sample)
+    }
+    assert {("data", "fields", "refs"), ("data", "fields", "refs", "locators")} <= shapes
+
+
 SUGGESTION = schema("suggestion/suggestion")["$defs"]
 
 
@@ -362,6 +373,14 @@ def test_the_open_samples_reach_the_nested_feed_shapes():
         ("artifact/extraction", ("blocks", "payload")),
         ("artifact/body", ("blocks", "payload", "tracks")),
         ("artifact/extraction", ("blocks", "payload", "tracks")),
+        ("artifact/lecture_note", ("blocks", "payload")),
+        ("artifact/lecture_note", ("warnings", "payload")),
+        ("artifact/transcript", ("blocks", "refs")),
+        ("item/item", ("fields", "refs")),
+        ("item/item", ("fields", "refs", "locators")),
+        ("capture/attachment", ("processing_summary",)),
+        ("capture/attachment", ("processing_summary", "blocked_reasons")),
+        ("sync/changes_page", ("changes", "data", "processing_summary", "blocked_reasons")),
     } <= shapes
 
 
@@ -392,10 +411,10 @@ def test_an_open_union_names_its_known_branches_as_examples(schema_id, name):
 
 KNOWN_BLOCK_TYPES = [
     "heading", "paragraph", "page", "table", "table_row", "table_header", "notes", "footnote", "equation",
-    "code", "cue", "archive_listing", "media_info",
+    "code", "cue", "archive_listing", "media_info", "question", "quiz",
 ]
 """#6 fixes the document extractors' vocabulary, #7 adds footnote and equation, #13 code, cue, archive_listing and
-media_info (D20: the examples are the known values)."""
+media_info, #8 question and quiz (D20: the examples are the known values)."""
 KNOWN_WARNING_CODES = [
     "no_text_layer", "limit_reached", "replaced_characters", "objects_skipped",
     "syntax_error", "outputs_skipped", "member_unreadable", "malformed_cues",
@@ -411,8 +430,53 @@ def test_the_known_block_types_and_warning_codes_are_the_ones_listed_here():
 def test_the_block_types_with_a_payload_shape_are_known_ones():
     body = schema("artifact/body")["$defs"]
     shaped = {branch["if"]["$ref"].rsplit("/", 1)[1] for branch in body["payload_of_type"]["allOf"]}
-    assert shaped == set(body["block_type_is"]) == {"heading", "table_row", "media_info", "archive_listing"}
+    assert shaped == set(body["block_type_is"]) == {"heading", "table_row", "media_info", "archive_listing", "quiz"}
     assert shaped <= set(KNOWN_BLOCK_TYPES)
+
+
+def test_the_known_note_warning_codes_and_blocked_reasons_are_the_ones_listed_here():
+    """#8 decisions 7 and 9."""
+    note_warning = schema("artifact/lecture_note")["$defs"]["warning"]["properties"]["code"]
+    blocked = schema("sync/changes_page")["$defs"]["processing_summary"]["properties"]["blocked_reasons"]["propertyNames"]
+    assert note_warning["examples"] == ["inputs_excluded"]
+    assert blocked["examples"] == ["needs_conversion", "policy_blocked", "budget_blocked", "confirmation_required"]
+
+
+def test_the_summary_counts_the_job_states():
+    """D1: a job is in one of these states; the summary names each, and the reasons of the blocked ones."""
+    summary = schema("sync/changes_page")["$defs"]["processing_summary"]
+    assert list(summary["properties"]) == [
+        "pending", "running", "retry_wait", "succeeded", "failed", "blocked", "cancelled", "blocked_reasons"
+    ]
+
+
+@pytest.mark.parametrize("schema_id", ["capture/capture", "capture/attachment", "item/item"])
+def test_the_feed_rows_carry_the_hubs_processing_summary(schema_id):
+    member = schema(schema_id)["properties"]["processing_summary"]
+    assert member["$ref"] == "../sync/changes_page.json#/$defs/processing_summary" and member["x-owner"] == "hub"
+
+
+LOCATOR_KINDS = schema("locator/locator")["$defs"]["known"]["properties"]["kind"]["enum"]
+
+
+@pytest.mark.parametrize("kind", LOCATOR_KINDS)
+def test_a_note_ref_locator_closes_exactly_the_members_of_its_kind(kind):
+    """#8 decision 5: the input view closes kind and v, and the Mutation closes each kind's members."""
+    assert names(MUTATION["closed_locators"][kind]) == names(schema("locator/locator")["$defs"][kind])
+    assert MUTATION["closed_locators"][kind]["additionalProperties"] is False
+
+
+def test_the_closed_locator_dispatches_every_known_kind_to_its_own_view():
+    branches = MUTATION["closed_locator"]["allOf"]
+    assert {last_segment(b["if"]["$ref"]): last_segment(b["then"]["$ref"]) for b in branches} == {k: k for k in LOCATOR_KINDS}
+    assert set(MUTATION["locator_kind_is"]) == set(MUTATION["closed_locators"]) == set(LOCATOR_KINDS)
+
+
+def test_a_note_ref_names_the_input_view_of_a_locator():
+    ref = schema("item/fields/note")["$defs"]["ref"]
+    assert ref["properties"]["locators"]["items"] == {"$ref": "../../locator/locator.json#/$defs/input"}
+    assert MUTATION["closed_fields"]["note"]["properties"]["refs"] == {"items": {"$ref": "#/$defs/closed_note_ref"}}
+    assert names(MUTATION["closed_note_ref"]) == names(ref)
 
 
 KNOWN_RELATION_TYPES = ["about", "supersedes", "rendition_of", "evidence", "tagged", "conflicts_with"]

@@ -1,0 +1,18 @@
+{
+  "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "artifact_type": "lecture_note",
+  "subject_ref": "item:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "job_key": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+  "provider": "fake",
+  "model": "fake-llm",
+  "prompt_version": "1",
+  "pipeline_version": "note-1",
+  "input_hashes": [
+    "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+    "dc036958c70a72cf420903c9385c10518e663877808d523e93c44ca598a6da63",
+    "afd411d98e5dcbe88faacf67b41d89be887d0b01d74e47a6c865b2d8454b6730",
+    "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34"
+  ],
+  "content_blob": "f41afe5933c42951822b3503b1e52d2645e0339fedb28d948177d6b7c93340af",
+  "created_at": "2026-03-02T02:10:00.000Z"
+}

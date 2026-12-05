@@ -75,16 +75,16 @@ OWNERS = {
         "id": "client", "capture_id": "hub", "blob_sha256": "hub", "role": "client", "seq": "client",
         "original_filename": "client", "original_filename_raw": "client", "declared_mime": "client",
         "detected_mime": "hub", "captured_at": "client", "captured_at_precision": "client",
-        "captured_mono_ns": "client", "cloud_policy": "user", "backed_up_at": "hub",
+        "captured_mono_ns": "client", "cloud_policy": "user", "backed_up_at": "hub", "processing_summary": "hub",
     },
     "capture/capture": {
         "id": "client", "device_id": "hub", "created_at": "client", "origin": "client", "category_hint": "client",
-        "user_note": "client", "url": "client", "timeline": "client",
+        "user_note": "client", "url": "client", "timeline": "client", "processing_summary": "hub",
     },
     "item/item": {
         "id": "client", "kind": "client", "schema_version": "hub", "title": "user", "body": "user",
         "starts_at": "user", "due_at": "user", "ends_at": "user", "all_day": "user", "fields": "user", "rev": "hub",
-        "deleted_at": "hub", "evidence_purged_at": "hub",
+        "deleted_at": "hub", "evidence_purged_at": "hub", "processing_summary": "hub",
     },
     "relation/relation": {"id": "client", "from": "client", "type": "client", "to": "client", "locators": "hub"},
     "tag/tag": {"id": "client", "name": "user", "color": "user"},
@@ -146,6 +146,7 @@ OPEN_ENUMS = {
     "artifact/body#/$defs/block/properties/block_type",
     "artifact/body#/$defs/media_info_track/properties/type",
     "artifact/extraction#/$defs/warning/properties/code",
+    "artifact/lecture_note#/$defs/warning/properties/code",
     "capture/attachment#/properties/role",
     "capture/origin#/properties/type",
     "common/error#/properties/code",
@@ -153,6 +154,7 @@ OPEN_ENUMS = {
     "relation/relation#/properties/type",
     "suggestion/suggestion#/properties/action",
     "sync/changes_page#/$defs/change/properties/entity",
+    "sync/changes_page#/$defs/processing_summary/properties/blocked_reasons/propertyNames",
 }
 
 
@@ -194,7 +196,10 @@ def test_the_strings_a_device_reports_are_one_line_text():
     assert status["last_error"]["$ref"] == "pair_request.json#/$defs/one_line"
 
 
-ARTIFACT_BODY_SCHEMAS = {"extraction": "artifact/extraction", "identify": "artifact/identify"}
+ARTIFACT_BODY_SCHEMAS = {
+    "extraction": "artifact/extraction", "identify": "artifact/identify", "transcript": "artifact/transcript",
+    "lecture_note": "artifact/lecture_note",
+}
 """The artifact types whose content Blob is JSON in the artifact/body envelope. A rendition's content Blob is the
 rendered PDF itself (D12: annotations and pins hold that Blob), and a web_snapshot's the bytes the Hub fetched (D13: the
 snapshot Blob anchors a web_snapshot Locator), so neither has a body schema."""

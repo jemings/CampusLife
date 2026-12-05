@@ -1,0 +1,11 @@
+{
+  "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "capture_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "blob_sha256": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+  "role": "audio_segment",
+  "seq": 0,
+  "declared_mime": "audio/mp4",
+  "detected_mime": "audio/mp4",
+  "cloud_policy": "cloud_allowed",
+  "processing_summary": 4
+}

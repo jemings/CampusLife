@@ -1,0 +1,51 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "create",
+  "entity": "item",
+  "id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+  "data": {
+    "kind": "note",
+    "title": "연결 리스트 정리",
+    "body": "삽입은 O(1)입니다[^1]. 칠판 그림을 옮겨 둡니다[^판서].",
+    "fields": {
+      "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "refs": [
+        {
+          "key": "1",
+          "locators": [
+            {
+              "v": 1,
+              "kind": "media_time",
+              "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+              "start_ms": 6200,
+              "end_ms": 14800
+            }
+          ]
+        },
+        {
+          "key": "판서",
+          "locators": [
+            {
+              "v": 1,
+              "kind": "image_region",
+              "blob": "afd411d98e5dcbe88faacf67b41d89be887d0b01d74e47a6c865b2d8454b6730",
+              "box": [
+                0.1,
+                0.2,
+                0.5,
+                0.4
+              ]
+            },
+            {
+              "v": 1,
+              "kind": "slide",
+              "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+              "slide": 3,
+              "shape_name": "Title 1"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

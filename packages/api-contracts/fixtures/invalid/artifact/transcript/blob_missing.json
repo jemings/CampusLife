@@ -1,0 +1,54 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "e62fd8f96358bf89ca133c4d1491462a52c8ee169443d6a2c721b6f88031df9c",
+      "block_type": "paragraph",
+      "text": "오늘은 연결 리스트의 삽입과 삭제를 봅니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+          "start_ms": 0,
+          "end_ms": 6200
+        }
+      ]
+    },
+    {
+      "id": "5f08bc33ed8bc53c258c931a6c88d2f6f484cb562a5cccd6e480d6ab4daac825",
+      "block_type": "paragraph",
+      "text": "삽입은 앞 노드의 next를 새 노드로 바꾸면 됩니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+          "start_ms": 6200,
+          "end_ms": 14800
+        }
+      ]
+    },
+    {
+      "id": "18006b8c2776a516deded704deeb5643d8442da32890381cc4bc93e6668f7a0d",
+      "block_type": "paragraph",
+      "text": "질문 있나요? 없으면 다음으로 넘어갑니다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+          "start_ms": 14800,
+          "end_ms": 15600
+        },
+        {
+          "v": 1,
+          "kind": "media_time",
+          "blob": "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1",
+          "start_ms": 15600,
+          "end_ms": 19000
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "id": "c94e09d9812c710960873e5fd4c84dd348d594a2bd2a5a5711dffcf16c07c55a",
+      "block_type": "question",
+      "text": "이중 연결 리스트에서 삭제는 무엇이 달라질까요?",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 14800,
+          "end_ms": 19000
+        }
+      ]
+    },
+    {
+      "id": "962d1780e880e1bf5494e1fac698e0eea3b9110cbccedcc0de18833f10179955",
+      "block_type": "quiz",
+      "text": "단일 연결 리스트에서 앞 노드를 알 때 삽입의 시간 복잡도는?",
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)",
+          "O(n)"
+        ],
+        "answer": 0,
+        "explanation": "앞 노드의 next만 바꿉니다."
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "start_ms": 6200,
+          "end_ms": 14800
+        }
+      ]
+    }
+  ]
+}
