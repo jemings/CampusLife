@@ -216,6 +216,15 @@ class ProviderGateway:
         self._redactor = redactor
         self._clock = clock
 
+    async def takes(self, capability: Capability) -> frozenset[str]:
+        """The policies the provider set for capability takes now: local_only and cloud_allowed inside the Hub, only
+        cloud_allowed otherwise, as when no provider is set or this Hub has no adapter for it (the closed side). What a
+        caller that picks its inputs filters them by before a call (#11 decision 8); the call judges them again."""
+        capability = Capability(capability)
+        route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
+        provider = None if route is None else self._adapters.get(route.provider)
+        return frozenset({LOCAL, CLOUD}) if provider is not None and provider.local else frozenset({CLOUD})
+
     async def transcribe(self, inputs: Iterable[str], audio: Audio, *, job_key: str | None = None, route: Route | None = None):
         return await self.call(Capability.TRANSCRIBE, inputs, audio, job_key=job_key, route=route)
 
