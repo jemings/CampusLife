@@ -48,6 +48,7 @@ struct Parts {
     init(at directory: URL, deviceName: String) throws {
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
+        try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
         let store = SyncStore(db: db, files: files, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -76,6 +77,16 @@ struct Parts {
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
         return directory
+    }
+
+    /// Decision 13: the store opens from the first unlock after a start, so a locked iPad syncs in the background. Files
+    /// made later in the directory take its protection.
+    static func protect(_ directory: URL) throws {
+        let protection = [FileAttributeKey.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        try FileManager.default.setAttributes(protection, ofItemAtPath: directory.path)
+        for file in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            try FileManager.default.setAttributes(protection, ofItemAtPath: directory.appending(path: file).path)
+        }
     }
 }
 
