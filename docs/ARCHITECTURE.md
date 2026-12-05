@@ -201,6 +201,8 @@ LMS/메일의 비공식 자동 로그인이나 무단 크롤링을 전제하지 
 | iPadOS / iPad Pro | 자료 열람, PDF 주석, Apple Pencil 필기, AI 노트 검토, Share Extension | SQLite(GRDB 등) + App Group outbox |
 | Windows | Hub: API, Blob, SQLite, AI jobs, 검색, 로컬 UI | NTFS + SQLite |
 
-클라이언트별 UI와 플랫폼 API는 네이티브로 구현하되 Domain ID, API contract, sync semantics, Locator schema, 로컬 sync 테이블 DDL은 `packages/api-contracts` 하나를 공유합니다. 원천은 JSON Schema이고, 세 언어 구현은 golden fixture로 검증합니다. 코드 생성은 선택입니다(D17).
+클라이언트별 UI와 플랫폼 API는 네이티브로 구현하되 Domain ID, API contract, sync semantics, Locator schema는 `packages/api-contracts` 하나를 공유합니다. 원천은 JSON Schema이고, 세 언어 구현은 golden fixture로 검증합니다. 코드 생성은 선택입니다(D17).
+
+로컬 sync 저장소의 표는 같은 패키지의 참조 DDL `ddl/client.sql`을 따릅니다(D25). 계약 패키지의 시험이 이 DDL을 sqlite3로 실행해 보고, Android 단위 시험이 Room이 만든 표·열·키·인덱스를 이 파일과 비교합니다. iPad 저장소(#16)도 같은 파일을 따릅니다.
 
 동기화 프로토콜, 장치 등록, 충돌 정책, Annotation 데이터 흐름은 [MULTI-DEVICE-ARCHITECTURE.md](MULTI-DEVICE-ARCHITECTURE.md)를 따릅니다.
