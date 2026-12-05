@@ -23,6 +23,16 @@ struct HostAppTests {
         #expect(manifest["UIApplicationSupportsMultipleScenes"] as? Bool == true)
     }
 
+    /// The app opened its store as it launched, before this test ran.
+    @Test func theStoreIsLeftOutOfBackupsSoARestoredIPadPairsAgain() throws {
+        let directory = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        ).appending(path: "CampusLife", directoryHint: .isDirectory)
+
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "store.db").path))
+        #expect(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+
     @Test func theCameraIsAskedForWithAReasonAsTheQRCodeNeedsIt() throws {
         let reason = try #require(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)
         #expect(!reason.isEmpty)
