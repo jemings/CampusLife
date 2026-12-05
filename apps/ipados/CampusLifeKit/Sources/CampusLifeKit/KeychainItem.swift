@@ -14,15 +14,35 @@ public struct KeychainItem: SecretStore {
     }
 
     public func read() throws -> Data? {
-        nil
+        var query = self.query
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = found as? Data else {
+            throw SecretStoreFailure(operation: "read", status: status)
+        }
+        return data
     }
 
     public func write(_ data: Data) throws {
-
+        let values: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(values) { _, given in given } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw SecretStoreFailure(operation: "write", status: status) }
     }
 
     public func remove() throws {
-
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw SecretStoreFailure(operation: "remove", status: status)
+        }
     }
 
     private var query: [String: Any] {

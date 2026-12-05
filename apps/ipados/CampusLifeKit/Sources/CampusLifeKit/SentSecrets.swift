@@ -14,12 +14,26 @@ public final class SentSecrets: @unchecked Sendable {
 
     /// Keeps secret as sent before it goes; false when it went before. Throws when it cannot be kept.
     public func add(_ secret: String) throws -> Bool {
-        true
+        lock.lock()
+        defer { lock.unlock() }
+        var digests = try self.digests()
+        let digest = Self.digest(of: secret)
+        if digests.contains(digest) { return false }
+        digests.insert(digest)
+        try save(digests)
+        kept = digests
+        return true
     }
 
     /// The Hub put secret off without judging it, so it may go again.
     public func remove(_ secret: String) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        var digests = try self.digests()
+        if digests.remove(Self.digest(of: secret)) != nil {
+            try save(digests)
+            kept = digests
+        }
     }
 
     private func digests() throws -> Set<String> {

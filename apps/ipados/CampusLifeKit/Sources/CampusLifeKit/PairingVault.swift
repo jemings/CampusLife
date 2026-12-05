@@ -57,12 +57,17 @@ public final class PairingVault: @unchecked Sendable {
 
     /// Nil when there is no link, and when the item cannot be read or is not a record this class wrote.
     public func read() -> Record? {
-        nil
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = try? store.read() else { return nil }
+        return try? JSONDecoder().decode(Stored.self, from: data).record()
     }
 
     /// Replaces the item whole. A store that fails throws, and the record there was stays.
     public func write(_ record: Record) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        try store.write(try Self.encoded(record))
     }
 
     /// The record of a new pairing, replacing whatever record there was. A store that fails is given a new item once
@@ -70,18 +75,36 @@ public final class PairingVault: @unchecked Sendable {
     /// that can reach it. The record there was is gone once the item is removed; if the new item fails too, this
     /// throws and there is no record left.
     public func replace(_ record: Record) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        let data = try Self.encoded(record)
+        do {
+            try store.write(data)
+        } catch is SecretStoreFailure {
+            try store.remove()
+            try store.write(data)
+        }
     }
 
     /// POST /v1/devices/me/token, sent with used, answered token. The request went through, so used is the token now,
     /// and token the one to use; one given before and never used no longer works.
     public func reissued(used: String, token: String) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        guard var record = read(), used == record.token || used == record.pendingToken else { return }
+        record.token = used
+        record.pendingToken = token
+        try write(record)
     }
 
     /// A request with token went through: if it was the pending token, it is the token and the one before goes.
     public func worked(_ token: String) throws {
-
+        lock.lock()
+        defer { lock.unlock() }
+        guard var record = read(), token == record.pendingToken else { return }
+        record.token = token
+        record.pendingToken = nil
+        try write(record)
     }
 
     private static func encoded(_ record: Record) throws -> Data {
