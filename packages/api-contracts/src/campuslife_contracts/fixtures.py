@@ -4,8 +4,9 @@ fixtures/<kind>/<schema_id>/<case>.json, and for invalid cases a
 <case>.expect.json next to it listing the exact violations. fixtures/policy
 holds the cloud_policy vectors, fixtures/text_hash the from_hash vectors,
 fixtures/time_rule the local_time_rule expansion vectors, fixtures/current the
-current Artifact vectors and fixtures/timeline the recording timeline vectors
-instead (see policy.py, text_hash.py, time_rule.py, current.py and timeline.py).
+current Artifact vectors, fixtures/timeline the recording timeline vectors and
+fixtures/locator_text and fixtures/inbox the review vectors instead (see policy.py,
+text_hash.py, time_rule.py, current.py, timeline.py and review_vectors.py).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .contract import Contract
 from .current import CURRENT_DIR, current_layout_problems
 from .jsonio import NotStrictJson, loads_strict, read_strict
 from .policy import POLICY_DIR, policy_layout_problems
+from .review_vectors import REVIEW_DIRS, review_layout_problems
 from .text_hash import TEXT_HASH_DIR, text_hash_layout_problems
 from .time_rule import TIME_RULE_DIR, time_rule_layout_problems
 from .timeline import TIMELINE_DIR, timeline_layout_problems
@@ -71,9 +73,9 @@ def layout_problems(root: Path, contract: Contract) -> list[str]:
     fixtures_dir = Path(root) / "fixtures"
     problems = (
         policy_layout_problems(root) | text_hash_layout_problems(root) | time_rule_layout_problems(root)
-        | current_layout_problems(root) | timeline_layout_problems(root)
+        | current_layout_problems(root) | timeline_layout_problems(root) | review_layout_problems(root)
     )
-    top_level = {*FixtureKind, POLICY_DIR, TEXT_HASH_DIR, TIME_RULE_DIR, CURRENT_DIR, TIMELINE_DIR}
+    top_level = {*FixtureKind, POLICY_DIR, TEXT_HASH_DIR, TIME_RULE_DIR, CURRENT_DIR, TIMELINE_DIR, *REVIEW_DIRS}
     for entry in fixtures_dir.iterdir():
         if entry.name not in top_level:
             problems[entry] = f"not one of {', '.join(sorted(top_level))}"
