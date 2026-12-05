@@ -52,7 +52,11 @@ jobs:
           SQLITE_VERSION: 3.45.1-1ubuntu2.9
           UBUNTU_SNAPSHOT: 20261110T000000Z
         run: |
-          test "$(dpkg-query -W -f='${Version}' libsqlite3-0)" = "$SQLITE_VERSION"
+          image=$(dpkg-query -W -f='${Version}' libsqlite3-0)
+          if [ "$image" != "$SQLITE_VERSION" ]; then
+            echo "::error::the image holds libsqlite3-0 $image; the job expects $SQLITE_VERSION"
+            exit 1
+          fi
           apt-get -q update --snapshot "$UBUNTU_SNAPSHOT"
           apt-get -q install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" "libsqlite3-dev=$SQLITE_VERSION"
       - run: swift build --build-tests
