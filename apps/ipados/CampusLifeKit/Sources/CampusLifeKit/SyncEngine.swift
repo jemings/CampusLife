@@ -58,7 +58,28 @@ public final class SyncEngine: @unchecked Sendable {
     public func run(allowLarge: Bool) throws -> SyncOutcome {
         passing.lock()
         defer { passing.unlock() }
-        return .notPaired
+        if let stopped = try store.standing()?.stopped {
+            if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
+                return kept
+            }
+            try store.resume()
+        }
+        let outcome: SyncOutcome
+        do {
+            outcome = try Pass(engine: self, allowLarge: allowLarge).run()
+        } catch let stop as Stop {
+            outcome = stop.outcome
+        } catch let trouble as HubTrouble {
+            switch trouble {
+            case .notReached: outcome = .hubNotReached
+            case .otherHub: outcome = .wrongHub
+            case .unreadable: outcome = .hubFailed
+            }
+        }
+        if let reason = Self.stops[outcome] {
+            try store.stop(reason)
+        }
+        return outcome
     }
 
     private struct Stop: Error {

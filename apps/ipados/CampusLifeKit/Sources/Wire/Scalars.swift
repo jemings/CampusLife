@@ -211,7 +211,6 @@ public enum DateValue: Sendable, Hashable, Codable {
 
 /// common/uuid: a lowercase UUIDv4 and nothing around it.
 public func isUUID(_ text: String) -> Bool {
-    if !text.isEmpty { return false }
     let bytes = Array(text.utf8)
     guard bytes.count == 36 else { return false }
     let hex = Array("0123456789abcdef".utf8)

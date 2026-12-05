@@ -9,10 +9,7 @@ public struct ReceivedPage: Sendable, Hashable {
 
     public init(_ body: Data) throws {
         let page = try WireJSON.decode(ChangesPage.self, from: body)
-        let texts = try page.changes.map { change in
-            try change.data.map { String(decoding: try WireJSON.encode($0), as: UTF8.self) }
-        }
-        _ = RawJSON.changeData
+        let texts = try RawJSON.changeData(in: Array(body))
         guard texts.count == page.changes.count else {
             throw WireFormatError("the page holds \(page.changes.count) changes but \(texts.count) were found in its text")
         }

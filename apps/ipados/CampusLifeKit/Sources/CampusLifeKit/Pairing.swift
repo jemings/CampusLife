@@ -27,10 +27,6 @@ public struct Pairing: Sendable {
     /// Pairs with the Hub at hubURL, the hub_url of a pairing offer or the address the user typed. expectedHubID is
     /// the offer's hub_id when the QR code gave one; the answer must come from that Hub.
     public func pair(hubURL: URL, request: PairRequest, expectedHubID: String? = nil) throws -> Paired {
-        throw HubTrouble.notReached("pairing is not written yet")
-    }
-
-    private func written(hubURL: URL, request: PairRequest, expectedHubID: String?) throws -> Paired {
         let call = HubRequest(
             method: "POST",
             url: try HubClient.url(hubURL, "v1/pair", []),
