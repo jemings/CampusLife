@@ -68,10 +68,22 @@ def test_a_moment_outside_the_events_has_no_position():
     assert position_at(ANDROID, BOOT + 600_000 * MS) is None
 
 
+def test_the_first_and_the_last_event_have_a_position():
+    assert position_at(ANDROID, BOOT) == 0
+    assert position_at(ANDROID, BOOT + 500_050 * MS) == 440_000
+
+
 def test_the_events_are_taken_in_clock_order():
     listed = timeline(event("start", 0, 0), event("stop", 100_000, 90_000), event("pause", 50_000, 50_000),
                       event("resume", 60_000, 50_000))
     assert position_at(listed, BOOT + 55_000 * MS) == 50_000
+
+
+def test_the_segment_opens_are_taken_in_clock_order():
+    listed = timeline(event("start", 0, 0), event("segment_open", 600_000, 600_000),
+                      event("segment_open", 300_000, 300_000), event("stop", 900_000, 900_000))
+    assert segment_starts(listed, 3) == [0, 300_000, 600_000]
+    assert capture_ms(listed, 3, 1, 1_000) == 301_000
 
 
 def test_an_open_at_the_last_start_adds_no_segment():
@@ -94,6 +106,13 @@ def test_a_segment_offset_without_its_segment_start_has_no_place():
     assert capture_ms(ANDROID, 2, 2, 0) is None
 
 
+def test_a_place_past_int64_has_none():
+    """Every language answers null rather than a bignum, a wrapped negative or a trap."""
+    assert capture_ms(ANDROID, 2, 0, 2**63 - 1) == 2**63 - 1
+    assert capture_ms(ANDROID, 2, 1, 2**63 - 1 - 300_000) == 2**63 - 1
+    assert capture_ms(ANDROID, 2, 1, 2**63 - 300_000) is None
+
+
 VECTORS = discover_timeline_vectors(contract_root())
 
 
@@ -111,6 +130,8 @@ def test_the_vectors_are_the_probes_cases_and_more():
         ("position", "after_the_last_event"), ("position", "mono_above_2_pow_53"),
         ("capture_ms", "second_segment"), ("capture_ms", "seq_past_the_segments"),
         ("segment_starts", "an_open_repeated_at_the_same_place"), ("position", "events_listed_out_of_order"),
+        ("position", "at_the_first_event"), ("position", "at_the_last_event"), ("position", "part_of_a_millisecond"),
+        ("segment_starts", "events_listed_out_of_order"), ("capture_ms", "past_int64"),
     }
 
 

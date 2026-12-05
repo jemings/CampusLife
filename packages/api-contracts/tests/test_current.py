@@ -65,7 +65,7 @@ def test_current_vector(vector):
 def test_the_vectors_cover_what_each_language_must_agree_on():
     assert {vector.name for vector in VECTORS} >= {
         "created_last", "same_instant_larger_id", "later_instant_beats_larger_id", "other_subjects_and_types",
-        "none_of_the_type", "across_a_year",
+        "none_of_the_type", "across_a_year", "same_instant_id_past_the_top_bit",
     }
 
 

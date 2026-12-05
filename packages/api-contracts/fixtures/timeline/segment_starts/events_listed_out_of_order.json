@@ -1,0 +1,54 @@
+{
+  "timeline": {
+    "boot_id": "b-android-1",
+    "anchors": [
+      {
+        "wall_ms": 1772411400000,
+        "mono_ns": 1000000000000
+      }
+    ],
+    "events": [
+      {
+        "type": "start",
+        "mono_ns": 1000000000000,
+        "media_pos_ms": 0
+      },
+      {
+        "type": "segment_open",
+        "mono_ns": 1000000000000,
+        "media_pos_ms": 0
+      },
+      {
+        "type": "segment_close",
+        "mono_ns": 1600000000000,
+        "media_pos_ms": 600000
+      },
+      {
+        "type": "segment_open",
+        "mono_ns": 1600000000000,
+        "media_pos_ms": 600000
+      },
+      {
+        "type": "segment_close",
+        "mono_ns": 1300000000000,
+        "media_pos_ms": 300000
+      },
+      {
+        "type": "segment_open",
+        "mono_ns": 1300000000000,
+        "media_pos_ms": 300000
+      },
+      {
+        "type": "stop",
+        "mono_ns": 1900000000000,
+        "media_pos_ms": 900000
+      }
+    ]
+  },
+  "segments": 3,
+  "expected": [
+    0,
+    300000,
+    600000
+  ]
+}
