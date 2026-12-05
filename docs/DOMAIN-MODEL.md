@@ -154,7 +154,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Capture 봉인 | 클라이언트 로컬 | open, sealed |
 | 전송 | 클라이언트 로컬 | pending, uploading, committed, retry_wait, needs_attention |
 | ProcessingJob.state | Hub | pending, running, retry_wait, succeeded, failed, blocked, cancelled |
-| ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input, confirmation_required |
+| ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input, confirmation_required, not_set_up |
 | processing_summary | Hub (계산값) | state별 job 수, blocked_reasons{outcome_code: 수} |
 | Suggestion.state | 사용자가 결정, Hub가 기록 | open, accepted, dismissed, superseded |
 | progress(task·assignment·opportunity) | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |
