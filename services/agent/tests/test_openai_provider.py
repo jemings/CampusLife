@@ -147,10 +147,13 @@ async def test_a_server_error_is_not_tried_again_by_the_adapter():
     assert len(backend.connections) == 1
 
 
-async def test_a_connection_that_fails_names_no_key():
-    with pytest.raises(ProviderFailed) as failed:
-        await OpenAI(network_backend=RecordingBackend()).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+async def test_a_connection_that_fails_is_tried_once_and_names_no_key():
+    backend = RecordingBackend()
 
+    with pytest.raises(ProviderFailed) as failed:
+        await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+
+    assert len(backend.connections) == 1
     assert KEY not in str(failed.value) and failed.value.__cause__ is None
 
 

@@ -51,10 +51,12 @@ asyncio.run(main(sys.argv[1], sys.argv[2]))
 
 
 async def hub_with_a_queued_job(root, tmp_path):
+    """A Hub whose one job due is a summary of a cloud_allowed handout: the import's own ingest job has run."""
     async with open_core(root, create=True, sync_roots=[]) as core:
         KeyStore(core.layout.provider_keys).store(FAKE, KEY)
         await core.db.write(set_up)
         handout = (await imported(core, tmp_path, b"handout", "cloud_allowed")).removeprefix("blob:")
+        assert await JobRunner(JobContext(core.db, core.blobs, JobRegistry())).run_due() == 1
         await core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("summarize", f"blob:{handout}", (handout,)), SUMMARY))
 
 
@@ -71,7 +73,7 @@ async def run_again(root):
     async with open_core(root, create=False, sync_roots=[]) as core:
         gateway = ProviderGateway(core.db, providers={FAKE: fake}, keys=KeyStore(core.layout.provider_keys), clock=Clock())
         assert await JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway)).run_due() == 1
-        [job] = await core.db.read(lambda snap: jobs.latest(snap, 5))
+        [job] = [each for each in await core.db.read(lambda snap: jobs.latest(snap, 10)) if each.job_type == "summarize"]
         events = [entry.event for entry in await core.db.read(audit.entries) if entry.event in (AuditEvent.PROVIDER_SEND, AuditEvent.PROVIDER_RESULT)]
         made = await core.db.read(lambda snap: snap.execute("SELECT count(*) FROM artifacts").fetchone()[0])
     return fake, job, events, made
