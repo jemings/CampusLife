@@ -124,7 +124,11 @@
         "required": ["schema"],
         "properties": {
           "schema": { "type": "string" },
-          "fields": { "type": "array", "items": { "type": "string" } }
+          "fields": { "type": "array", "items": { "type": "string" } },
+          "closed_fields": {
+            "description": "For input a client writes: a map of closed views, each a $ref to one of fields, spelled the same, narrowing its members. A fields.<key>'s to also fits the view's member of the fields schema it fits; from, the Hub's value, does not.",
+            "type": "string"
+          }
         },
         "additionalProperties": false
       }

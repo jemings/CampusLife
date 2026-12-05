@@ -48,7 +48,7 @@
     },
     {
       "description": "A type derived from Blobs names them: a purge finds what it removes by input_hashes and content_blob (D2).",
-      "if": { "properties": { "artifact_type": { "enum": ["extraction", "rendition", "identify"] } }, "required": ["artifact_type"] },
+      "if": { "properties": { "artifact_type": { "enum": ["extraction", "rendition", "identify", "transcript", "lecture_note"] } }, "required": ["artifact_type"] },
       "then": { "properties": { "input_hashes": { "minItems": 1 } } }
     }
   ],

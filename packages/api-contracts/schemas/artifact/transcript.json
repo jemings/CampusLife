@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/artifact/transcript.json",
   "title": "Transcript body",
-  "description": "The body of a transcript Artifact (#8 decision 2): what speech recognition heard in one audio_segment Blob, as paragraph blocks in the order spoken. The Artifact's subject_ref is blob:<segment>: each segment of a recording has its own transcript, and a place on the whole recording, anchored by its Capture, is computed from the Capture's timeline when it is needed (fixtures/timeline) and not stored. Every ref is a media_time on that blob and on no capture (rule block_anchor), at least one per block. A block's id is the lowercase hex sha256 of canonical_json([job_key, ordinal]), job_key the Artifact's and ordinal the block's index in blocks; the contract checks only that no two blocks share one (rule unique_block_id), and the Hub's tests check the derivation. Open, as artifact/body.",
+  "description": "The body of a transcript Artifact (#8 decision 2): what speech recognition heard in one audio_segment Blob, as blocks in the order spoken, each with its text. The Hub writes paragraph blocks; block_type stays open, as artifact/body's. The Artifact's subject_ref is blob:<segment>: each segment of a recording has its own transcript, and a place on the whole recording, anchored by its Capture, is computed from the Capture's timeline when it is needed (fixtures/timeline) and not stored. Every ref is a media_time on that blob and on no capture (rule block_anchor), at least one per block. A block's id is the lowercase hex sha256 of canonical_json([job_key, ordinal]), job_key the Artifact's and ordinal the block's index in blocks; the contract checks only that no two blocks share one (rule unique_block_id), and the Hub's tests check the derivation. Open, as artifact/body.",
   "$ref": "body.json",
   "type": "object",
   "required": ["v", "blob", "blocks"],
@@ -11,6 +11,7 @@
     "blocks": {
       "items": {
         "$ref": "body.json#/$defs/block",
+        "required": ["text"],
         "properties": {
           "refs": {
             "description": "The span of the segment the block was heard in: at least one, each a media_time.",
