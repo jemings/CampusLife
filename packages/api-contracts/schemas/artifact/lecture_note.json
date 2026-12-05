@@ -13,7 +13,7 @@
       "type": "object",
       "required": ["code"],
       "allOf": [
-        { "if": { "$ref": "#/$defs/code_is/inputs_excluded" }, "then": { "required": ["payload"], "properties": { "payload": { "$ref": "#/$defs/inputs_excluded_payload" } } } }
+        { "if": { "$ref": "#/$defs/code_is/inputs_excluded" }, "then": { "properties": { "payload": { "$ref": "#/$defs/inputs_excluded_payload" } } } }
       ],
       "properties": {
         "code": {
