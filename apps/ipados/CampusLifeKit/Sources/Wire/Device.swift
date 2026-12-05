@@ -5,7 +5,7 @@ public enum Platform: String, Sendable, Hashable, Codable, CaseIterable {
 }
 
 /// device/pairing_offer: what the Hub's QR code holds.
-public struct PairingOffer: Sendable, Hashable, Codable {
+public struct PairingOffer: Sendable, Hashable, Codable, CustomStringConvertible {
     public var hubURL: String
     public var hubID: String
     public var secret: String
@@ -16,6 +16,8 @@ public struct PairingOffer: Sendable, Hashable, Codable {
         self.secret = secret
     }
 
+    public var description: String { "PairingOffer(hubURL: \(hubURL), hubID: \(hubID))" }
+
     enum CodingKeys: String, CodingKey {
         case secret
         case hubURL = "hub_url"
@@ -24,7 +26,7 @@ public struct PairingOffer: Sendable, Hashable, Codable {
 }
 
 /// device/pair_request: body of POST /v1/pair.
-public struct PairRequest: Sendable, Hashable, Codable {
+public struct PairRequest: Sendable, Hashable, Codable, CustomStringConvertible {
     public var secret: String
     public var platform: Platform
     public var deviceName: String
@@ -37,6 +39,10 @@ public struct PairRequest: Sendable, Hashable, Codable {
         self.appVersion = appVersion
     }
 
+    public var description: String {
+        "PairRequest(platform: \(platform), deviceName: \(deviceName), appVersion: \(appVersion))"
+    }
+
     enum CodingKeys: String, CodingKey {
         case secret, platform
         case deviceName = "device_name"
@@ -45,9 +51,11 @@ public struct PairRequest: Sendable, Hashable, Codable {
 }
 
 /// device/pair_response: the answer to a pair and to a token reissue.
-public struct PairResponse: Sendable, Hashable, Codable {
+public struct PairResponse: Sendable, Hashable, Codable, CustomStringConvertible {
     public var deviceID: String
     public var token: String
+
+    public var description: String { "PairResponse(deviceID: \(deviceID))" }
 
     enum CodingKeys: String, CodingKey {
         case token

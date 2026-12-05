@@ -21,6 +21,15 @@ public struct HubRequest: Sendable {
     }
 }
 
+extension HubRequest: CustomStringConvertible {
+    /// The Authorization header carries the token, so only its name is shown.
+    public var description: String {
+        let shown = headers.sorted { $0.key < $1.key }
+            .map { name, value in name.lowercased() == "authorization" ? name : "\(name): \(value)" }
+        return "HubRequest(\(method) \(url), headers: [\(shown.joined(separator: ", "))], body: \(body?.count ?? 0) bytes)"
+    }
+}
+
 /// What came back to one request. Header names are kept lowercased, as HTTP compares them.
 public struct HubResponse: Sendable {
     public var status: Int
