@@ -41,6 +41,6 @@ struct SHA256Tests {
 
         #expect(first == "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb")
         #expect(digest.hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        #expect(SHA256().hex() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7855852e")
+        #expect(SHA256().hex() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     }
 }
