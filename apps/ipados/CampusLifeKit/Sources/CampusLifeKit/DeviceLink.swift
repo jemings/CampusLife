@@ -177,9 +177,6 @@ public final class DeviceLink: @unchecked Sendable {
             link = latest
             outcome = try engineFor(link).run(allowLarge: allowLarge)
         }
-        if case .synced = outcome {
-            try vault.worked(link.token)
-        }
         passed()
         return outcome
     }
