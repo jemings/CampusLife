@@ -20,6 +20,17 @@ class InboxTest {
     }
 
     @Test
+    fun `rows of an entity the Inbox does not read are not decoded`() {
+        val rows = listOf(
+            capture(1, rev = 1),
+            CachedEntity(EntityName.ITEM, uuid(0x98), 2, buildJsonObject { put("id", uuid(0x98)) }),
+            CachedEntity(EntityName.ARTIFACT, uuid(0x97), 3, buildJsonObject { put("id", uuid(0x97)) }),
+        )
+
+        assertEquals(listOf(uuid(1)), Inbox.of(rows).captures.map { it.id })
+    }
+
+    @Test
     fun `the inbox of ten thousand captures and thirty thousand relations, timed`() {
         val rows = syntheticCache(captures = 10_000, relations = 30_000, suggestions = 1_000)
         repeat(3) { Inbox.of(rows) }
