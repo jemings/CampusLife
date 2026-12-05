@@ -36,6 +36,7 @@ from pathlib import Path
 APP_JOB_INPUTS = (
     "apps/ipados/",
     "packages/api-contracts/",
+    "services/agent/",
     ".github/workflows/ipados.yml",
     "tools/ipados_ci.py",
 )
