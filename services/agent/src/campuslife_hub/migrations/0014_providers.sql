@@ -1,7 +1,9 @@
 -- The provider layer (#8 decisions 9 and 16).
 --
 -- A job that waits for the user to confirm a cloud send ends blocked with confirmation_required; budget_blocked stays
--- for a budget the send would pass, so the local UI can tell the two apart. SQLite changes a CHECK only by making the
+-- for a budget the send would pass, so the local UI can tell the two apart. One that has no provider to send to (no
+-- route, adapter or usable key) ends not_set_up, apart from policy_blocked, which decision 10 offers to retry with a
+-- cloud permission that would not help it. SQLite changes a CHECK only by making the
 -- table again (lang_altertable "Making Other Kinds Of Table Schema Changes"): every row is copied as it was, and the
 -- indexes and the trigger 0010 put on blobs, whose body names this table, are made again as they were.
 DROP TRIGGER blob_gone_releases_its_jobs;
@@ -19,7 +21,7 @@ CREATE TABLE processing_jobs_rebuilt (
     state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'retry_wait', 'succeeded', 'failed', 'blocked', 'cancelled')),
     outcome_code TEXT CHECK (outcome_code IN (
         'unsupported', 'password_required', 'corrupt', 'needs_conversion', 'partial', 'policy_blocked', 'budget_blocked', 'unsafe_input',
-        'confirmation_required'
+        'confirmation_required', 'not_set_up'
     )),
     attempts INTEGER NOT NULL CHECK (attempts >= 0),
     next_attempt_at TEXT CHECK ((next_attempt_at IS NOT NULL) = (state IN ('pending', 'retry_wait'))),

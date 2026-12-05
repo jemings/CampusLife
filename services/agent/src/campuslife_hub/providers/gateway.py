@@ -50,18 +50,19 @@ class DenyReason(enum.StrEnum):
     POLICY_BLOCKED = "policy_blocked"
     """An input's policy does not let it go to this provider, or the provider is not on the allow-list."""
     NOT_SET_UP = "not_set_up"
-    """No route for the capability, no adapter for its provider, or no key stored for it."""
+    """No route for the capability, no adapter for its provider, or no usable key stored for it."""
     CONFIRMATION_REQUIRED = "confirmation_required"
     BUDGET_BLOCKED = "budget_blocked"
 
 
 OUTCOMES: Mapping[DenyReason, OutcomeCode] = {
     DenyReason.POLICY_BLOCKED: OutcomeCode.POLICY_BLOCKED,
-    DenyReason.NOT_SET_UP: OutcomeCode.POLICY_BLOCKED,
+    DenyReason.NOT_SET_UP: OutcomeCode.NOT_SET_UP,
     DenyReason.CONFIRMATION_REQUIRED: OutcomeCode.CONFIRMATION_REQUIRED,
     DenyReason.BUDGET_BLOCKED: OutcomeCode.BUDGET_BLOCKED,
 }
-"""What a job blocked by a denial records: a provider not set up waits on a setting, as a policy block does."""
+"""What a job blocked by a denial records, each reason its own, so the local UI offers what clears it: a setting or a
+key for not_set_up, not decision 10's cloud permission, which only a policy block asks for."""
 
 
 def _usd(value: Decimal | None) -> str | None:
