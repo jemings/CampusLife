@@ -34,12 +34,11 @@ open class BlobFiles(private val dir: File) {
     fun <T> put(sources: List<() -> InputStream>, record: (List<Kept>) -> T): T {
         val parts = mutableListOf<Part>()
         try {
-            for (source in sources) {
-                val part = source().use(::copyIn)
-                parts += part
-                Files.move(part.file.toPath(), file(part.kept.sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
-            }
+            for (source in sources) parts += source().use(::copyIn)
             return synchronized(lock) {
+                for (part in parts) {
+                    Files.move(part.file.toPath(), file(part.kept.sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
                 if (parts.isNotEmpty()) syncDirectory()
                 record(parts.map { it.kept })
             }
