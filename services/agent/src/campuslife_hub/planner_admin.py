@@ -5,8 +5,8 @@ reminders, and the trash.
   DISPLAY_ZONE when left out), each day with the agenda's entries on it (D11).
 - GET /planner?view=list&from=…&to=…: the days of a range of at most LIST_LIMIT days that hold something; from today for
   LIST_DAYS days when left out.
-- Every view ends with the deadlines and the reminders from now to the end of the UPCOMING_DAYS-th day; this is the Hub's
-  only reminder (#10 decision 6).
+- The week, the month and the list end with the deadlines and the reminders from now to the end of the
+  UPCOMING_DAYS-th day; this is the Hub's only reminder (#10 decision 6).
 - GET /planner?trash=1: the Items in the trash, each with its restore form.
 
 The agenda expands course timetables over the days asked for, so every range here is closed (#10 PR2).
@@ -205,7 +205,7 @@ async def planner(request: Request) -> Response:
     moment = admin.clock()
     today, now = moment.astimezone(DISPLAY_ZONE).date(), instant(moment)
     query = request.query_params
-    if query.get("trash"):
+    if query.get("trash") == "1":
         body = await admin.core.db.read(lambda snap: _trash(snap, admin.trash_after))
         return page("Planner", _views("trash", today) + body)
     view = query.get("view", "week")
