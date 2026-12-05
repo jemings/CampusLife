@@ -304,7 +304,14 @@ class ReviewTest {
             millis
         }
 
+        val reads = (1..5).map {
+            val started = System.nanoTime()
+            db.outbox().reviewLayers()
+            (System.nanoTime() - started) / 1_000_000
+        }
+
         println("Inbox from cache rows (10000 captures, 10000 attachments, 30000 relations, 1000 suggestions, 10000 items): ${times.joinToString(" ")} ms")
+        println("of which reading the rows from SQLite: ${reads.joinToString(" ")} ms")
     }
 
     private fun engine(): SyncEngine {
