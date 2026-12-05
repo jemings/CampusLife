@@ -708,6 +708,35 @@ struct SyncEngineTests {
         #expect(hub.asked("POST", "/v1/mutations").map(batchSize) == [5, 2, 1, 1, 3])
     }
 
+    @Test(.enabled(if: getuid() != 0, "root deletes whatever the mode"))
+    func aCopyThatCannotBeDroppedWaitsAndTheOutboxStillGoes() throws {
+        _ = try sealedCapture(F.abc)
+        let course = try create("A")
+        let copy = store.files.file(F.abcSHA)
+        let folder = copy.deletingLastPathComponent().path
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        hub.once({ $0.path.hasSuffix("/finalize") }) { _ in
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            try Data("abd".utf8).write(to: copy)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            return hub.refusal(409, "hash_mismatch")
+        }
+
+        #expect(try engine().run(allowLarge: false) == .synced(deferred: true))
+
+        #expect(try uploads() == [Upload(F.abcSHA, .retryWait)])
+        #expect(hub.row("item", course) != nil)
+    }
+
+    @Test func aSessionWhoseChunkIsLargerThanAnyBlobDoesNotStopTheApp() throws {
+        _ = try sealedCapture(F.abc)
+        hub.once({ $0.path == "/v1/blobs/uploads" }) { _ in
+            hub.response(201, #"{"sha256":"\#(F.abcSHA)","size":3,"chunk_size":9223372036854775807,"received":[]}"#)
+        }
+
+        _ = try engine().run(allowLarge: false)
+    }
+
     @Test func aFinalizeWaitsLongerForALargerBlob() throws {
         _ = try sealedCapture(F.nist448)
 
