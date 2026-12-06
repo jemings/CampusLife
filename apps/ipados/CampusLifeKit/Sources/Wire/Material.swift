@@ -16,7 +16,7 @@ public enum Material: Sendable, Hashable {
 
     /// The detected types a Hub converter renders to PDF (D31): the harness holds this set to the contract's
     /// fixtures/rendered_media_types, as the Python reference and the Android client are held, and the Hub's tests hold
-    /// its converters to the Python one.
+    /// every render converter its default registry is given to the Python one.
     public static let renderedMediaTypes: Set<String> = [
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",

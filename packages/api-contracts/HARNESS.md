@@ -163,7 +163,7 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - 렌디션이 없는 이유(job이 blocked·failed인지, 변환기가 없는지)는 이 규칙이 말하지 않습니다. #8의 `processing_summary`가 맡습니다.
 - Python 참조 함수: `campuslife_contracts.material(attachment, artifacts) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
 - 하네스는 모든 vector에 대해 결과의 `material`과 `blob`이 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
-- `fixtures/rendered_media_types/converters.json`: `{"types": [<detected_mime>, ...]}`, 위 4번의 형식 목록입니다. 정렬돼 있고 겹치지 않습니다. 세 언어는 각자 상수로 목록을 들고(Python `RENDERED_MEDIA_TYPES`, Kotlin `Material.RENDERED_MEDIA_TYPES`, Swift `Material.renderedMediaTypes`), 하네스가 그 상수와 이 파일이 같은 집합인지 봅니다. 그래서 한 언어에만 형식을 더하거나 빼면 그 언어의 시험이 실패합니다. Hub 시험(`test_extractors.py`)은 `ALL`과 `default_registry`가 더할 수 있는 변환기 가운데 `kind == "render"`인 것의 입력 형식이 Python 상수와 같은지 봅니다.
+- `fixtures/rendered_media_types/converters.json`: `{"types": [<detected_mime>, ...]}`, 위 4번의 형식 목록입니다. 정렬돼 있고 겹치지 않습니다. 세 언어는 각자 상수로 목록을 들고(Python `RENDERED_MEDIA_TYPES`, Kotlin `Material.RENDERED_MEDIA_TYPES`, Swift `Material.renderedMediaTypes`), 하네스가 그 상수와 이 파일이 같은 집합인지 봅니다. 그래서 한 언어에만 형식을 더하거나 빼면 그 언어의 시험이 실패합니다. Hub 시험(`test_extractors.py`)은 soffice와 H2Orestart를 찾은 probe로 `default_registry`를 부르고, 그것이 `build_registry`에 넘긴 추출기 가운데 `kind == "render"`인 것의 입력 형식이 Python 상수와 같은지 봅니다. 그래서 레지스트리에 변환기를 더하면 그 형식도 목록에 있어야 합니다.
 
 ## Artifact 본문
 
