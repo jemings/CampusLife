@@ -68,6 +68,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
         pressedNow.update { it + (id to at) }
         scope.launch {
             val queued = decide()
+            if (!queued) pressedNow.update { it - id }
             onQueued(queued)
         }
     }
