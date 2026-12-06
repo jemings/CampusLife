@@ -174,7 +174,7 @@ fun PdfView(
             value = withContext(Dispatchers.IO) { opening(file, opener, held) }
             awaitCancellation()
         } finally {
-            held.get()?.close()
+            held.get()
         }
     }
     when (val now = opened) {
