@@ -96,7 +96,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     }
 
     /** The Inbox, again each time the cache or the Outbox changes; it is computed, and its Items read, on [Dispatchers.IO]. */
-    fun observe(): Flow<Shown> = db.outbox().observeReviewLayers().map(::shownOf)
+    fun observe(): Flow<Shown> = db.outbox().observeReviewLayers().map(::shownOf).flowOn(Dispatchers.IO)
 
     /**
      * Accepts an open Suggestion, or one whose last decision was refused, with the edits [changes] make (decision 2);
@@ -156,7 +156,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val attachments = db.cache().holding(ATTACHMENT, captureId)
             .map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
             .filter { it.captureId == captureId }
-        return !db.outbox().reaches("capture:$captureId")
+        return Inbox.anchors(captureId, attachments).none(db.outbox()::reaches)
     }
 
     private class Layers(

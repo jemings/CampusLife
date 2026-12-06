@@ -150,7 +150,7 @@ interface OutboxDao {
                 AND (substr(id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(id, -length(:anchor) - 1) = '|' || :anchor)
             UNION ALL
             SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
-                AND state IN ('held', 'pending', 'pulling')
+                AND state IN ('held', 'pending', 'acked', 'pulling')
                 AND (substr(entity_id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(entity_id, -length(:anchor) - 1) = '|' || :anchor)
         )
         """,
@@ -171,7 +171,7 @@ private const val REVIEW_LAYERS = """
                 OR (entity = 'artifact' AND instr(data, '"web_snapshot"') > 0)
         UNION ALL
         SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
-            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'pulling'))
+            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))
         """
 
 /** A cached row (state null) or an outbox row of what the Inbox shows. */
