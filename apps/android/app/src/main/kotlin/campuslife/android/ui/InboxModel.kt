@@ -36,7 +36,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     /** The Inbox, null until it is first read; followed only while a screen or the tab's badge shows it. */
     val shown: StateFlow<Review.Shown?> = review.observe()
-        .onEach { }
+        .onEach { now -> pressedNow.update { pressed -> pressed.filter { (id, at) -> now.seqOf(id) <= at } } }
         .stateIn<Review.Shown?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
     /** How many of the Inbox wait on the user: the tab's badge (decision 11). */
