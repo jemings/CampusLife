@@ -1,7 +1,8 @@
 """The search index (DOMAIN-MODEL §11, D27): a cache beside the Hub database, built again from it whenever in doubt.
 
 `<root>/cache/search.sqlite3` keeps a document for each text the Hub can show: an Item's title and body, an
-Attachment's file name, and each block of the current extraction of a Blob with its Locators. A document holds the
+Attachment's file name, each block of the current extraction or transcript of a Blob with its Locators, and each block
+of a lecture session's current note, which the session Item holds beside its own texts. A document holds the
 text as stored and the folded text a LIKE scan reads; a contentless FTS5 table indexes the analyzed text.
 
 The index follows the database's changes feed past a cursor (`catch_up`) and writes the cursor in the transaction
@@ -48,7 +49,10 @@ from .scope import Filter
 
 SCHEMA = 1
 ANALYZER = HANGUL_BIGRAM
-INDEXED_ARTIFACT_TYPES = ("extraction",)
+INDEXED_ARTIFACT_TYPES = ("extraction", "transcript", "lecture_note")
+"""Their blocks are documents of the Artifact's subject: a Blob's reading, a segment's transcript (#8), and a lecture
+session's note (#8), whose subject is the session Item."""
+ITEM_ARTIFACT_TYPE = "lecture_note"
 INDEX_VERSION = f"{SCHEMA}:{ANALYZER.id}:{','.join(INDEXED_ARTIFACT_TYPES)}"
 BATCH = 256
 """Feed rows a batch reads; a batch holds the lock, so a purge hook waits for at most one."""
@@ -124,7 +128,7 @@ class Page:
 
 @dataclass(frozen=True)
 class _Source:
-    """What a source holds at one snapshot: its own texts, or the extraction Artifact whose blocks are its documents."""
+    """What a source holds at one snapshot: its own texts, and the Artifact whose blocks are documents of it too."""
 
     name: str
     documents: tuple[Document, ...] = ()
@@ -133,10 +137,11 @@ class _Source:
     @property
     def version(self) -> str:
         """Equal for equal documents: an Artifact never changes, so its id stands for its blocks."""
-        if self.artifact is not None:
+        if self.artifact is not None and not self.documents:
             return self.artifact["id"]
         listed = [[document.part, document.text] for document in self.documents]
-        return hashlib.sha256(canonical_json(listed)).hexdigest()
+        held = listed if self.artifact is None else [listed, self.artifact["id"]]
+        return hashlib.sha256(canonical_json(held)).hexdigest()
 
 
 def _item(snap: Snapshot, name: str, item_id: str) -> _Source:
@@ -144,7 +149,8 @@ def _item(snap: Snapshot, name: str, item_id: str) -> _Source:
     if data is None or "deleted_at" in data:
         return _Source(name)
     texts = [("title", data["title"]), *([("body", data["body"])] if data.get("body") else [])]
-    return _Source(name, tuple(Document(name, part, text) for part, text in texts))
+    note = artifacts.current(snap, name, ITEM_ARTIFACT_TYPE)
+    return _Source(name, tuple(Document(name, part, text) for part, text in texts), note)
 
 
 def _attachment(snap: Snapshot, name: str, attachment_id: str) -> _Source:
@@ -159,7 +165,7 @@ _READERS = {Entity.ITEM.value: _item, Entity.ATTACHMENT.value: _attachment}
 
 def _subjects(snap: Snapshot, names: list[str]) -> dict[str, _Source]:
     found: dict[str, dict] = {}
-    for artifact_type in reversed(INDEXED_ARTIFACT_TYPES):
+    for artifact_type in reversed([each for each in INDEXED_ARTIFACT_TYPES if each != ITEM_ARTIFACT_TYPE]):
         found |= artifacts.current_of(snap, names, artifact_type)
     return {name: _Source(name, artifact=found.get(name)) for name in names}
 
@@ -197,11 +203,11 @@ def _expected_meta(snap: Snapshot) -> dict[str, str]:
 
 
 def _documents_of(source: _Source, blobs: BlobStore) -> tuple[Document, ...]:
-    """The documents of source, reading its extraction body when it has one; the Hub checked the body when it recorded it."""
+    """The documents of source, reading its Artifact's body when it has one; the Hub checked the body when it recorded it."""
     if source.artifact is None:
         return source.documents
     body = json.loads(blobs.path_of(source.artifact["content_blob"]).read_bytes())
-    return tuple(
+    return source.documents + tuple(
         Document(source.name, "block", block["text"], block["id"], canonical_json(block["refs"]).decode("utf-8"))
         for block in body["blocks"]
         if block.get("text")
