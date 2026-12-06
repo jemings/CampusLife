@@ -22,14 +22,15 @@ import kotlinx.coroutines.sync.withLock
  * The file a screen opens for a Blob (#76 decision 5): the original kept here, else the copy fetched before, else one
  * fetched from the Hub [hub] names now. A fetched copy is handed out only once its bytes hashed to the sha256 and are
  * on the disk under that name, so a viewer never reads bytes the Hub did not send for it. Over a [metered] network, a
- * Blob with more than [largeBytes] still to come is fetched only when the open says so (#76 decision 4, D7).
+ * Blob with more than [largeBytes] still to come is fetched only when the open says so (#76 decision 4, D7). [metered]
+ * has no default, so a graph that forgets it does not build.
  */
 class MaterialFiles(
     private val originals: BlobFiles,
     private val copies: HubCopies,
     private val hub: () -> HubClient?,
+    private val metered: () -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val metered: () -> Boolean = { false },
     private val largeBytes: Long = LARGE_BLOB_BYTES,
 ) {
     /** Where opening a Blob stands; the flow ends with [Ready], [Unavailable] or [Large]. */
@@ -45,7 +46,10 @@ class MaterialFiles(
 
         data class Unavailable(val reason: Reason) : Opened
 
-        /** Over a metered network, [bytes] of the Blob were still to come, past the large size: nothing was fetched. */
+        /**
+         * Over a metered network, [bytes] of the Blob were still to come, past the large size. The size comes with the
+         * Hub's answer, so the request went and the answer was closed after its headers: none of its body was kept.
+         */
         data class Large(val bytes: Long) : Opened
     }
 
@@ -194,10 +198,12 @@ class MaterialFiles(
     }
 
     /**
-     * Bytes from the start of the Blob are its start whatever was asked; others must continue the part. A large rest
-     * over a metered network is left unread unless [large].
+     * Bytes from the start of the Blob are its start whatever was asked; others must continue the part. A fetch a clear
+     * or prune took while the request was on its way ends here, before any question. A large rest over a metered
+     * network is left unread unless [large].
      */
     private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Step {
+        fetch.check()
         if (bytes.start != from && bytes.start != 0L) return Step.Elsewhere
         val toCome = bytes.size - bytes.start
         if (!large && toCome > largeBytes && metered()) return Step.Large(toCome)
