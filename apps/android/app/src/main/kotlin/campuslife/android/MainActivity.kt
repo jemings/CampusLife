@@ -28,6 +28,7 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.DeviceNotSecure
+import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.InboxTabLabel
 import campuslife.android.ui.PairingScreen
@@ -75,7 +76,15 @@ class MainActivity : ComponentActivity() {
                             CAMPUS_TAB -> CampusScreen(graph.campus)
                             RECORD_TAB -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
                             CAPTURE_TAB -> CaptureScreen(graph.capture, graph.materialsModel, onPair = { tab = LINK_TAB }, onSettings = { tab = SETTINGS_TAB })
-                            INBOX_TAB -> InboxScreen(graph.inbox)
+                            INBOX_TAB -> InboxScreen(
+                                graph.inbox,
+                                sources = EvidenceSources(
+                                    graph.citations,
+                                    graph.excerpts::of,
+                                    onPair = { tab = LINK_TAB },
+                                    onSettings = { tab = SETTINGS_TAB },
+                                ),
+                            )
                             else -> SettingsScreen(graph.settingsModel)
                         }
                     }

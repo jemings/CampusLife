@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,10 +35,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
+import campuslife.android.data.Excerpt
+import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
 import campuslife.wire.Capture
 import campuslife.wire.Cell
@@ -51,6 +56,7 @@ import campuslife.wire.Snapshot
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
@@ -63,14 +69,34 @@ fun cardKey(suggestionId: String): String = "suggestion:$suggestionId"
 
 fun captureKey(captureId: String): String = "capture:$captureId"
 
-/** The Inbox (#64): the open Suggestions and the unclassified Captures, and the decisions taken on them. */
+/**
+ * What an Inbox card's evidence reaches (#76 PR3): the excerpt of a web snapshot's text ([excerpt], Excerpts.of), and a
+ * cited PDF page, opened in [citations], the Inbox's own materials model. [onPair] and [onSettings] go to the tabs a
+ * reason asks the user to visit; [viewer] shows the page.
+ */
+class EvidenceSources(
+    val citations: MaterialsModel,
+    val excerpt: (Excerpts.Ask) -> Flow<Excerpt>,
+    val onPair: () -> Unit,
+    val onSettings: () -> Unit,
+    val viewer: MaterialViewer = PlatformViewer,
+)
+
+/**
+ * The Inbox (#64): the open Suggestions and the unclassified Captures, and the decisions taken on them. With [sources],
+ * evidence shows its excerpt and opens its page, and a cited page's save asks where as "Hub의 자료" does.
+ */
 @Composable
-fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier) {
+fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier, sources: EvidenceSources? = null) {
     val shown by model.shown.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
+    if (sources != null) {
+        val session by sources.citations.session.collectAsStateWithLifecycle()
+        MaterialExport(sources.citations, session)
+    }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, model, modifier, pressed.keys)
+        else -> InboxList(now, model, modifier, pressed.keys, sources)
     }
 }
 
@@ -86,10 +112,17 @@ fun InboxTabLabel(awaiting: Int) {
  * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
  * Below them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
  * Captures [pressed] take no other press. The editor stays until the Outbox takes its accept; one it does not take
- * is told in the editor, with the edits kept.
+ * is told in the editor, with the edits kept. A page opened from [sources] shows in place of the list, which keeps
+ * where it was for Back.
  */
 @Composable
-fun InboxList(shown: Review.Shown, actions: InboxActions, modifier: Modifier = Modifier, pressed: Set<String> = emptySet()) {
+fun InboxList(
+    shown: Review.Shown,
+    actions: InboxActions,
+    modifier: Modifier = Modifier,
+    pressed: Set<String> = emptySet(),
+    sources: EvidenceSources? = null,
+) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var accepting by remember { mutableStateOf<String?>(null) }
     var notSent by remember { mutableStateOf<String?>(null) }
@@ -104,6 +137,11 @@ fun InboxList(shown: Review.Shown, actions: InboxActions, modifier: Modifier = M
         notSent = null
     }
     BackHandler(enabled = edited != null) { close() }
+    val open = sources?.let { it.citations.session.collectAsStateWithLifecycle().value }
+    if (sources != null && open != null) {
+        MaterialOpen(open, sources.citations, sources.onPair, sources.onSettings, modifier, sources.viewer)
+        return
+    }
     if (edited != null) {
         val id = edited.suggestion.id
         AcceptEditor(
@@ -136,7 +174,7 @@ fun InboxList(shown: Review.Shown, actions: InboxActions, modifier: Modifier = M
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
             items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
-                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed) { editing = card.suggestion.id }
+                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed, sources) { editing = card.suggestion.id }
             }
             more(shown.cards.size, "more:suggestions")
         }
@@ -149,7 +187,9 @@ fun InboxList(shown: Review.Shown, actions: InboxActions, modifier: Modifier = M
         }
         if (shown.decided.isNotEmpty()) {
             item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
-            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card -> SuggestionCard(card, words, actions, pressed = false) {} }
+            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card ->
+                SuggestionCard(card, words, actions, pressed = false, sources) {}
+            }
         }
     }
 }
@@ -165,7 +205,14 @@ private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.
 private fun Review.Decision.takesDecision(): Boolean = this == Review.Decision.Open || this is Review.Decision.Refused
 
 @Composable
-private fun SuggestionCard(card: Review.Card, words: LocatorWords, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
+private fun SuggestionCard(
+    card: Review.Card,
+    words: LocatorWords,
+    actions: InboxActions,
+    pressed: Boolean,
+    sources: EvidenceSources?,
+    onEdit: () -> Unit,
+) {
     val suggestion = card.suggestion
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -174,7 +221,7 @@ private fun SuggestionCard(card: Review.Card, words: LocatorWords, actions: Inbo
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
-            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, words)
+            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, words, sources)
             DecisionOf(card, actions, pressed, onEdit)
         }
     }
@@ -201,15 +248,50 @@ internal fun Headline(card: Review.Card) {
     }
 }
 
-/** Where the evidence is, and for a web page what its snapshot says of the fetch; the page itself is not opened (decision 1). */
+/**
+ * Where the evidence is; for a web page what its snapshot says of the fetch (#64 decision 1), and with [sources] the
+ * excerpt of its text (#76 PR3 decision 2); for a PDF page, with [sources], a button that opens it there.
+ */
 @Composable
-private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: LocatorWords) {
+private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: LocatorWords, sources: EvidenceSources?) {
     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-    val snapshot = (locator as? Locator.WebSnapshot)?.let { snapshots[it.blob] } ?: return
-    Text(
-        stringResource(R.string.inbox_snapshot, snapshot.finalUrl, snapshot.mediaType, SHOWN_AT.format(snapshot.fetchedAt)),
-        style = MaterialTheme.typography.bodySmall,
-    )
+    val ask = Excerpts.ask(locator, snapshots)
+    ask?.let { snapshots[it.snapshot] }?.let { snapshot ->
+        Text(
+            stringResource(R.string.inbox_snapshot, snapshot.finalUrl, snapshot.mediaType, SHOWN_AT.format(snapshot.fetchedAt)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (sources == null) return
+    if (ask != null) ExcerptOf(ask, sources.excerpt)
+    CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources) }
+}
+
+/** The excerpt [ask] names, as [excerpt] brings it; nothing when there is none to show. */
+@Composable
+private fun ExcerptOf(ask: Excerpts.Ask, excerpt: (Excerpts.Ask) -> Flow<Excerpt>) {
+    val now by produceState<Excerpt>(Excerpt.Coming, ask) { excerpt(ask).collect { value = it } }
+    when (val shown = now) {
+        Excerpt.None -> Unit
+        Excerpt.Coming -> Text(stringResource(R.string.inbox_excerpt_coming), style = MaterialTheme.typography.bodySmall)
+        is Excerpt.Shown -> Text(if (shown.cut) stringResource(R.string.inbox_excerpt_cut, shown.text) else shown.text)
+        is Excerpt.Unavailable -> Text(
+            stringResource(R.string.inbox_excerpt_unavailable, stringResource(reasonText(shown.reason))),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Excerpt.Large -> Text(stringResource(R.string.inbox_excerpt_large), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Opens the cited page [cited] in [sources]' model, named after its file. */
+@Composable
+private fun OpenPage(cited: CitedPage, sources: EvidenceSources) {
+    val entries by sources.citations.entries.collectAsStateWithLifecycle()
+    val named = stringResource(R.string.inbox_open_page_named, cited.page + 1)
+    OutlinedButton(
+        onClick = { sources.citations.cite(cited, nameOf(entries, cited.blob)) },
+        modifier = Modifier.semantics { contentDescription = named },
+    ) { Text(stringResource(R.string.inbox_open_page)) }
 }
 
 @Composable

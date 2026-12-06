@@ -223,6 +223,12 @@
     <string name="inbox_edit_not_sent">고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요.</string>
     <string name="inbox_relation">관계 추가: %1$s → %2$s (%3$s)</string>
     <string name="inbox_snapshot">가져온 주소 %1$s · %2$s · %3$s</string>
+    <string name="inbox_excerpt_coming">발췌를 받는 중…</string>
+    <string name="inbox_excerpt_cut">%1$s…</string>
+    <string name="inbox_excerpt_unavailable">발췌를 받지 못했습니다. %1$s</string>
+    <string name="inbox_excerpt_large">발췌는 데이터 요금제 네트워크에서 큰 파일을 받지 않습니다.</string>
+    <string name="inbox_open_page">이 쪽 열기</string>
+    <string name="inbox_open_page_named">근거 %1$d쪽 열기</string>
     <string name="inbox_make">항목으로 만들기</string>
     <string name="inbox_make_title">항목 제목</string>
     <string name="inbox_pick_date">날짜</string>
