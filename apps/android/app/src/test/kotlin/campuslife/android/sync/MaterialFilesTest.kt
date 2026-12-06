@@ -377,11 +377,32 @@ class MaterialFilesTest {
         val copies = copies()
         hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { copies.clear() } }
 
-        materials(copies).opened()
-
+        assertEquals(Opened.Unavailable(Reason.CLEARED), materials(copies).opened().last())
         assertFalse(copy().exists())
         assertFalse(part().exists())
         assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `an open the copies were cleared under starts over once, from the pairing, the original and the copy`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            halfway(request) {
+                copies.clear()
+                paired = false
+            }
+        }
+        assertEquals(Opened.Unavailable(Reason.NOT_PAIRED), materials(copies).opened().last())
+
+        paired = true
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            halfway(request) {
+                copies.clear()
+                originals.put(listOf { slides.inputStream() }) {}
+            }
+        }
+        assertEquals(Opened.Ready(originals.file(sha)), materials(copies).opened().last())
+        assertEquals(2, downloads().size)
     }
 
     @Test
@@ -396,12 +417,76 @@ class MaterialFilesTest {
             }
         }
 
-        runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
 
+        assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
         assertFalse(copy().exists())
         assertEquals(1, downloads().size)
         assertTrue(next.requests.isEmpty())
     }
+
+    @Test
+    fun `a copy's bytes reach the disk before its name does, and its name before it opens`() {
+        val events = mutableListOf<String>()
+        val copies = object : HubCopies(copiesDir, clock, HubCopies.MOST_BYTES, { room }) {
+            override fun force(file: File) {
+                events += "bytes of ${file.name}, the copy named: ${copy().exists()}"
+                super.force(file)
+            }
+
+            override fun forceDirectory() {
+                events += "names, the copy named: ${copy().exists()}"
+                super.forceDirectory()
+            }
+        }
+
+        assertEquals(Opened.Ready(copy()), materials(copies).opened().last())
+        assertEquals(listOf("bytes of $sha.part, the copy named: false", "names, the copy named: true"), events)
+    }
+
+    @Test
+    fun `a fetch leaves the margin free on the volume`() {
+        room = HubCopies.ROOM_MARGIN + slides.size - 1
+        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials().opened().last())
+        assertFalse(part().exists())
+
+        room = HubCopies.ROOM_MARGIN + slides.size
+        assertEquals(Opened.Ready(copy()), materials().opened().last())
+    }
+
+    @Test
+    fun `without room, the copies opened longest ago go first, and the fetch goes on once there is`() {
+        val (older, newer) = listOf("오래된 자료".repeat(10), "최근 자료".repeat(10)).map { it.toByteArray() }
+        for (bytes in listOf(older, newer)) hub.stored[FakeHub.digestOf(bytes)] = bytes
+        var capacity = Long.MAX_VALUE
+        val materials = materials(HubCopies(copiesDir, clock) { capacity - used() })
+        for (bytes in listOf(older, newer)) {
+            materials.opened(FakeHub.digestOf(bytes))
+            clock.now = clock.now.plus(Duration.ofMinutes(1))
+        }
+
+        capacity = used() + HubCopies.ROOM_MARGIN + slides.size - 1
+
+        assertEquals(Opened.Ready(copy()), materials.opened().last())
+        assertFalse(copy(FakeHub.digestOf(older)).exists())
+        assertTrue(copy(FakeHub.digestOf(newer)).exists())
+    }
+
+    @Test
+    fun `when dropping every other copy would still leave too little room, none is dropped`() {
+        val older = "오래된 자료".repeat(10).toByteArray()
+        hub.stored[FakeHub.digestOf(older)] = older
+        var capacity = Long.MAX_VALUE
+        val materials = materials(HubCopies(copiesDir, clock) { capacity - used() })
+        materials.opened(FakeHub.digestOf(older))
+
+        capacity = HubCopies.ROOM_MARGIN + slides.size - 1
+
+        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials.opened().last())
+        assertTrue(copy(FakeHub.digestOf(older)).exists())
+    }
+
+    private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
 
     private fun held(request: okhttp3.Request, bytes: ByteArray, gate: CountDownLatch) =
         hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
