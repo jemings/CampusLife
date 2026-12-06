@@ -55,7 +55,7 @@ sealed interface Material {
          * Throws an IllegalArgumentException when the current rendition is not an Artifact.
          */
         fun of(attachment: Attachment, artifacts: List<JsonObject>): Material {
-            val detected = attachment.detectedMime
+            val detected = attachment.detectedMime ?: attachment.declaredMime
             if (detected == PDF) return Original(attachment.blobSha256)
             currentArtifact(artifacts, "blob:${attachment.blobSha256}", ArtifactType.RENDITION.value)
                 ?.let { return Rendition(Artifact.read(it)) }
