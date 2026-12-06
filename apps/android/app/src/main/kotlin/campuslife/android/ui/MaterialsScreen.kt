@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialShelf
@@ -38,11 +42,19 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.wire.Material
 import java.io.File
 
-/** The PDF viewer seam: shows [File], and calls the second argument when the file is gone before it could be read. */
-typealias MaterialViewer = @Composable (File, () -> Unit, Modifier) -> Unit
+/**
+ * What the viewer is given: the copy [file], the [page] to show first, and where it reports the page it moves to
+ * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the original ([onSave]).
+ */
+class Viewing(val file: File, val page: Int, val onPage: (Int) -> Unit, val onLost: () -> Unit, val onSave: () -> Unit)
+
+/** The PDF viewer seam. */
+typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
 
 /** The platform viewer (#76 decision 6 fallback): [PdfView] over android.graphics.pdf.PdfRenderer. */
-val PlatformViewer: MaterialViewer = { file, onLost, modifier -> PdfView(file, modifier, onLost = onLost) }
+val PlatformViewer: MaterialViewer = { viewing, modifier ->
+    PdfView(viewing.file, modifier, viewing.page, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave)
+}
 
 /**
  * Starts a save of an original: the system's "save as" for [SaveAs.Request.name] of [SaveAs.Request.mime] (#76
@@ -68,12 +80,35 @@ internal fun saveRequestOf(entry: MaterialShelf.Entry, unnamed: String): SaveAs.
 private const val OCTETS = "application/octet-stream"
 
 /**
- * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list. [onPair] and
- * [onSettings] go to the tabs a reason asks the user to visit.
+ * The system's "save as" for an export (#76 decision 6), asked once the original is here: when [session] is choosing.
+ * It sits where the screen always composes it, so the answer comes back to it after the process was killed meanwhile,
+ * and [MaterialActions.chosen] then writes the original from the shelf.
+ */
+@Composable
+fun MaterialExport(actions: MaterialActions, session: Session?) {
+    var exporting by rememberSaveable { mutableStateOf<String?>(null) }
+    val unnamed = stringResource(R.string.materials_unnamed)
+    val saveAs = rememberLauncherForActivityResult(SaveAs()) { to ->
+        val attachment = exporting ?: return@rememberLauncherForActivityResult
+        exporting = null
+        actions.chosen(attachment, to)
+    }
+    val choosing = session?.takeIf { it.step == Step.Choosing }
+    LaunchedEffect(choosing) {
+        if (choosing != null && exporting == null) {
+            exporting = choosing.entry.attachment.id
+            saveAs.launch(saveRequestOf(choosing.entry, unnamed))
+        }
+    }
+}
+
+/**
+ * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list; Back closes it.
+ * [onPair] and [onSettings] go to the tabs a reason asks the user to visit.
  */
 @Composable
 fun MaterialsSection(
-    model: MaterialsModel,
+    actions: MaterialActions,
     session: Session?,
     entries: List<MaterialShelf.Entry>,
     onPair: () -> Unit,
@@ -81,30 +116,15 @@ fun MaterialsSection(
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
 ) {
-    var saving by rememberSaveable { mutableStateOf<String?>(null) }
-    val unnamed = stringResource(R.string.materials_unnamed)
-    val saveAs = rememberLauncherForActivityResult(SaveAs()) { to ->
-        val entry = entries.firstOrNull { it.attachment.id == saving }
-        saving = null
-        if (to != null && entry != null) model.save(entry, to)
-    }
     if (session != null) {
-        BackHandler(onBack = model::close)
-        MaterialSessionView(session, model, onPair, onSettings, modifier, viewer)
+        BackHandler(onBack = actions::close)
+        MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
         return
     }
-    MaterialList(
-        entries,
-        onView = model::view,
-        onSave = { entry ->
-            saving = entry.attachment.id
-            saveAs.launch(saveRequestOf(entry, unnamed))
-        },
-        modifier = modifier,
-    )
+    MaterialList(entries, onView = actions::view, onSave = actions::export, modifier = modifier)
 }
 
-/** Each file the Hub has, newest first, with what can be done with it. */
+/** Each file the Hub has, newest first, with what can be done with it: any original can be saved. */
 @Composable
 fun MaterialList(
     entries: List<MaterialShelf.Entry>,
@@ -118,28 +138,34 @@ fun MaterialList(
     }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(entries, key = { it.attachment.id }) { entry ->
+            val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed), style = MaterialTheme.typography.bodyLarge)
-                when (entry.material) {
-                    is Material.Opens -> Button(onClick = { onView(entry) }) { Text(stringResource(R.string.materials_open)) }
-                    Material.NoRendition -> Saveable(R.string.materials_no_rendition) { onSave(entry) }
-                    Material.Unsupported -> Saveable(R.string.materials_unsupported) { onSave(entry) }
-                    Material.Identifying -> Text(stringResource(R.string.materials_identifying))
+                Text(name, style = MaterialTheme.typography.bodyLarge)
+                val said = when (entry.material) {
+                    is Material.Opens -> null
+                    Material.NoRendition -> R.string.materials_no_rendition
+                    Material.Unsupported -> R.string.materials_unsupported
+                    Material.Identifying -> R.string.materials_identifying
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (said != null) Text(stringResource(said), Modifier.weight(1f))
+                    if (entry.material is Material.Opens) {
+                        val open = stringResource(R.string.materials_open_named, name)
+                        Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = open }) {
+                            Text(stringResource(R.string.materials_open))
+                        }
+                    }
+                    val save = stringResource(R.string.materials_save_named, name)
+                    OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }) {
+                        Text(stringResource(R.string.materials_save))
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun Saveable(said: Int, onSave: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(said), Modifier.weight(1f))
-        OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
-    }
-}
-
-/** One open: how far the Blob came, the viewer, or why nothing opened and what the user can do about it. */
+/** One open: how far the Blob came, the viewer, an export's write, or why nothing opened and what to do about it. */
 @Composable
 fun MaterialSessionView(
     session: Session,
@@ -154,7 +180,7 @@ fun MaterialSessionView(
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            if (session.step !is Step.Fetching && session.step !is Step.Large) {
+            if (session.step !is Step.Fetching && session.step !is Step.Large && session.step != Step.Saving) {
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }
         }
@@ -170,7 +196,12 @@ fun MaterialSessionView(
                 }
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_cancel)) }
             }
-            is Step.Showing -> viewer(step.file, actions::lost, Modifier.weight(1f).fillMaxWidth())
+            is Step.Showing -> key(step.attempt) {
+                viewer(
+                    Viewing(step.file, session.page, actions::turned, actions::lost) { actions.export(session.entry) },
+                    Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
             is Step.Unavailable -> Unavailable(step.reason, actions, onPair, onSettings)
             is Step.Large -> {
                 Text(stringResource(R.string.materials_large, size(context, step.bytes)))
@@ -178,6 +209,14 @@ fun MaterialSessionView(
                     Button(onClick = actions::fetchLarge) { Text(stringResource(R.string.materials_large_fetch)) }
                     OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_cancel)) }
                 }
+            }
+            Step.Choosing -> {
+                Text(stringResource(R.string.materials_choosing))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Step.Saving -> {
+                Text(stringResource(R.string.materials_saving))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Step.Saved -> Text(stringResource(R.string.materials_saved))
             Step.NotSaved -> {
@@ -205,8 +244,14 @@ private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> 
         Reason.NO_ROOM -> R.string.materials_to_settings to onSettings
         Reason.CLEARED -> R.string.materials_reopen to actions::retry
     }
-    Button(onClick = act) { Text(stringResource(label)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = act) { Text(stringResource(label)) }
+        if (reason in FIXED_ELSEWHERE) OutlinedButton(onClick = actions::retry) { Text(stringResource(R.string.materials_retry)) }
+    }
 }
+
+/** Reasons the user fixes on another tab: back here, the open can be tried again. */
+private val FIXED_ELSEWHERE = setOf(Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB, Reason.NO_ROOM)
 
 /** What the screen says of [reason]. */
 internal fun reasonText(reason: Reason): Int = when (reason) {
