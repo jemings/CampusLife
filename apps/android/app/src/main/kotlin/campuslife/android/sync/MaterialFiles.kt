@@ -203,6 +203,7 @@ class MaterialFiles(
      * network is left unread unless [large].
      */
     private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Step {
+        fetch.check()
         if (bytes.start != from && bytes.start != 0L) return Step.Elsewhere
         val toCome = bytes.size - bytes.start
         if (!large && toCome > largeBytes && metered()) return Step.Large(toCome)
