@@ -212,11 +212,11 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     private fun decisionOf(suggestion: Suggestion, state: String?, result: String?, item: (String) -> MadeItem?): Decision = when {
         state in SENDING -> Decision.Sending
+        state == TransferState.REJECTED.column ->
+            Decision.Refused(result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason })
         suggestion.state == SuggestionState.ACCEPTED -> Decision.Accepted(suggestion.createdItemId?.let(item))
         suggestion.state == SuggestionState.DISMISSED -> Decision.Dismissed
         suggestion.state == SuggestionState.SUPERSEDED -> Decision.Superseded
-        state == TransferState.REJECTED.column ->
-            Decision.Refused(result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason })
         result != null && lostState(wireJson.decodeFromString(MutationResult.serializer(), result).decided()) -> Decision.Sending
         else -> Decision.Open
     }
