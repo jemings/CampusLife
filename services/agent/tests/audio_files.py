@@ -11,11 +11,11 @@ LOUD = (b"\xe0\x2e" * 8 + b"\x20\xd1" * 8)
 """Sixteen samples of a square wave at +-12000."""
 
 
-def pcm(spans: list[tuple[int, bool]]) -> bytes:
-    """The samples of spans, each (milliseconds, loud)."""
+def pcm(spans: list[tuple[int, bool]], *, rate: int = RATE) -> bytes:
+    """The samples of spans, each (milliseconds, loud), at rate."""
     out = bytearray()
     for ms, loud in spans:
-        samples = ms * RATE // 1000
+        samples = ms * rate // 1000
         if loud:
             out += (LOUD * (samples // 16 + 1))[: samples * 2]
         else:
@@ -25,7 +25,7 @@ def pcm(spans: list[tuple[int, bool]]) -> bytes:
 
 def wav(spans: list[tuple[int, bool]], *, rate: int = RATE, channels: int = 1, width: int = 2) -> bytes:
     """A WAV file of spans; rate, channels and width other than the decoder's make one the splitter refuses."""
-    samples = pcm(spans)
+    samples = pcm(spans, rate=rate)
     if channels == 2:
         samples = b"".join(samples[i:i + 2] * 2 for i in range(0, len(samples), 2))
     if width == 1:
