@@ -7,6 +7,7 @@ import campuslife.wire.Capture
 import campuslife.wire.EntityName
 import campuslife.wire.Material
 import campuslife.wire.wireJson
+import java.time.DateTimeException
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,12 +47,19 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
     } catch (unreadable: IllegalArgumentException) {
         Log.w(TAG, "the current rendition of attachment ${attachment.id} cannot be read", unreadable)
         Material.of(attachment, emptyList())
+    } catch (unreadable: DateTimeException) {
+        Log.w(TAG, "the current rendition of attachment ${attachment.id} holds a time that cannot be read", unreadable)
+        Material.of(attachment, emptyList())
     }
 
+    /** Null, and the row left out, when it does not decode: a malformed time is a DateTimeException, not a serialization one. */
     private fun <T> read(row: CachedRow, serializer: KSerializer<T>): T? = try {
         wireJson.decodeFromString(serializer, row.data)
     } catch (unreadable: IllegalArgumentException) {
         Log.w(TAG, "a cached ${row.entity} ${row.id} cannot be read", unreadable)
+        null
+    } catch (unreadable: DateTimeException) {
+        Log.w(TAG, "a cached ${row.entity} ${row.id} holds a time that cannot be read", unreadable)
         null
     }
 

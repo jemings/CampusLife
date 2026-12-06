@@ -57,9 +57,9 @@ class MaterialShelfTest {
 
     @Test
     fun `the cached file Attachments show newest Capture first, each with what it opens`() {
-        capture(CAPTURE_1, "2026-03-01T01:00:00Z")
-        capture(CAPTURE_2, "2026-03-02T01:00:00Z")
-        capture(CAPTURE_3, "2026-03-03T01:00:00Z")
+        capture(CAPTURE_1, "2026-03-01T01:00:00.000Z")
+        capture(CAPTURE_2, "2026-03-02T01:00:00.000Z")
+        capture(CAPTURE_3, "2026-03-03T01:00:00.000Z")
         attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = Material.PDF, name = "1주차.pdf")
         attachment(ATTACHMENT_2, CAPTURE_2, SHA_2, detected = DOCX, name = "과제 안내.docx")
         rendition(ARTIFACT, SHA_2, PDF_2)
@@ -74,13 +74,13 @@ class MaterialShelfTest {
         assertEquals(Material.Identifying, listed[1].material)
         assertEquals(PDF_2, (listed[2].material as Material.Rendition).blob)
         assertEquals(Material.Original(SHA_1), listed[3].material)
-        assertEquals(Instant.parse("2026-03-02T01:00:00Z"), listed[2].createdAt)
+        assertEquals(Instant.parse("2026-03-02T01:00:00.000Z"), listed[2].createdAt)
         assertEquals("과제 안내.docx", listed[2].attachment.originalFilename)
     }
 
     @Test
     fun `an Attachment whose Capture is not cached shows after the rest`() {
-        capture(CAPTURE_1, "2026-03-01T01:00:00Z")
+        capture(CAPTURE_1, "2026-03-01T01:00:00.000Z")
         attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = Material.PDF)
         attachment(ATTACHMENT_2, CAPTURE_2, SHA_2, detected = Material.PDF)
 
@@ -92,7 +92,7 @@ class MaterialShelfTest {
 
     @Test
     fun `a row this build cannot read is left out, and the rest still show`() {
-        capture(CAPTURE_1, "2026-03-01T01:00:00Z")
+        capture(CAPTURE_1, "2026-03-01T01:00:00.000Z")
         attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = Material.PDF)
         put("attachment", ATTACHMENT_2, """{"id": "$ATTACHMENT_2", "blob_sha256": "$SHA_2"}""")
         attachment(ATTACHMENT_3, CAPTURE_1, SHA_3, detected = DOCX)
@@ -105,8 +105,20 @@ class MaterialShelfTest {
     }
 
     @Test
-    fun `a rendition that comes later shows on the shelf`() {
+    fun `a time not in the contract's form leaves its Capture out and its rendition counted as none`() {
         capture(CAPTURE_1, "2026-03-01T01:00:00Z")
+        attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = DOCX)
+        rendition(ARTIFACT, SHA_1, PDF_2, at = "2026-03-02T02:00:00Z")
+
+        val listed = listed().single()
+
+        assertEquals(null, listed.createdAt)
+        assertEquals(Material.NoRendition, listed.material)
+    }
+
+    @Test
+    fun `a rendition that comes later shows on the shelf`() {
+        capture(CAPTURE_1, "2026-03-01T01:00:00.000Z")
         attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = DOCX)
         assertEquals(Material.NoRendition, listed().single().material)
 
