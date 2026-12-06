@@ -190,10 +190,10 @@ class MaterialFilesTest {
     }
 
     @Test
-    fun `too little room for the rest of the Blob is damaged before a byte is written`() {
+    fun `too little room for the rest of the Blob is no room, before a byte is written`() {
         room = slides.size - 1L
 
-        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials().opened().last())
+        assertEquals(Opened.Unavailable(Reason.NO_ROOM), materials().opened().last())
         assertFalse(part().exists())
         assertFalse(copy().exists())
     }
@@ -317,7 +317,7 @@ class MaterialFilesTest {
         val copies = copies()
         for (name in listOf("../secret", sha.uppercase(), sha + "0", "")) {
             assertThrows(IllegalArgumentException::class.java) { copies.copy(name) }
-            assertThrows(IllegalArgumentException::class.java) { copies.partLength(name) }
+            assertThrows(IllegalArgumentException::class.java) { copies.fetching(name) {} }
             assertThrows(IllegalArgumentException::class.java) { client().blob(name, 0) {} }
         }
         assertTrue(hub.requests.isEmpty())
@@ -466,7 +466,7 @@ class MaterialFilesTest {
     @Test
     fun `a fetch leaves the margin free on the volume`() {
         room = HubCopies.ROOM_MARGIN + slides.size - 1
-        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials().opened().last())
+        assertEquals(Opened.Unavailable(Reason.NO_ROOM), materials().opened().last())
         assertFalse(part().exists())
 
         room = HubCopies.ROOM_MARGIN + slides.size
@@ -501,7 +501,7 @@ class MaterialFilesTest {
 
         capacity = HubCopies.ROOM_MARGIN + slides.size - 1
 
-        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials.opened().last())
+        assertEquals(Opened.Unavailable(Reason.NO_ROOM), materials.opened().last())
         assertTrue(copy(FakeHub.digestOf(older)).exists())
     }
 
@@ -631,6 +631,23 @@ class MaterialFilesTest {
         opening.await()
 
         assertEquals(Opened.Ready(copy()), opened)
+    }
+
+    @Test
+    fun `a Blob's lock goes once no open holds or waits for it`() = runBlocking {
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> held(request, slides, gate) }
+        val materials = materials()
+        val first = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+        while (downloads().isEmpty()) delay(10)
+        assertEquals(1, materials.locksHeld())
+
+        gate.countDown()
+        first.await()
+        val other = "다른 강의 자료".toByteArray().also { hub.stored[FakeHub.digestOf(it)] = it }
+        materials.opened(FakeHub.digestOf(other))
+
+        assertEquals(0, materials.locksHeld())
     }
 
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
