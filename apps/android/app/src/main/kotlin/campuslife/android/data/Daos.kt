@@ -161,8 +161,9 @@ interface OutboxDao {
 /**
  * What the Inbox is computed from (#64): the cached rows it reads and the web_snapshot Artifacts its cards show, then
  * every Mutation of a Suggestion this device keeps and the unfinished creates of Relations. Not sorted: a reader orders
- * what it needs by seq. The Hub writes JSON as canonical_json, so a web_snapshot Artifact holds "web_snapshot" as is;
- * a row that holds it otherwise is read and passed over.
+ * what it needs by seq. A cached row is the JSON kotlinx wrote from the changes feed (SyncStore.applyPage), which
+ * escapes no letter nor _, so a web_snapshot Artifact holds "web_snapshot" as is; another row that holds it is read and
+ * passed over by its artifact_type.
  */
 private const val REVIEW_LAYERS = """
         SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
@@ -200,6 +201,9 @@ interface CacheDao {
 
     @Query("SELECT * FROM entity_cache WHERE entity = :entity ORDER BY id")
     fun rowsOf(entity: String): List<CachedRow>
+
+    @Query("SELECT * FROM entity_cache WHERE entity = :entity AND id IN (:ids)")
+    fun rowsIn(entity: String, ids: List<String>): List<CachedRow>
 
     /** The cached rows of [entity] whose JSON holds [text] somewhere: a narrowing a caller checks on the decoded rows. */
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")

@@ -19,6 +19,7 @@ import campuslife.wire.Mutation
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
+import campuslife.wire.Proposal
 import campuslife.wire.RejectReason
 import campuslife.wire.Relation
 import campuslife.wire.RelationData
@@ -30,7 +31,9 @@ import campuslife.wire.snapshotsOf
 import campuslife.wire.wireJson
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -77,16 +80,23 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val snapshots: Map<String, Snapshot>,
     )
 
-    /** The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written first. */
+    /**
+     * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
+     * first. A value: it reads no database, and any thread may read it.
+     */
     class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val cardOf: (String) -> Card?) {
+        private val lock = Any()
+
         /**
-         * The card of any cached Suggestion, a decided one too. An accepted one's made Item is read from the database
-         * then, by its id, so this is called where the database may be read.
+         * The card of any cached Suggestion, a decided one too. The Item an accept made is known for a Suggestion this
+         * device decided, and the Item a patch changes for an open one; another card's [Card.form] is judged within
+         * the patch's set, and its [Decision.Accepted.item] is null.
          */
-        fun card(suggestionId: String): Card? = cardOf(suggestionId)
+        fun card(suggestionId: String): Card? = synchronized(lock) { cardOf(suggestionId) }
     }
 
-    fun observe(): Flow<Shown> = db.outbox().observeReviewLayers().map(::shownOf)
+    /** The Inbox, again each time the cache or the Outbox changes; it is computed, and its Items read, on [Dispatchers.IO]. */
+    fun observe(): Flow<Shown> = db.outbox().observeReviewLayers().map(::shownOf).flowOn(Dispatchers.IO)
 
     /**
      * Accepts an open Suggestion, or one whose last decision was refused, with the edits [changes] make (decision 2);
@@ -94,7 +104,10 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      * changes the form judges [Edits.Invalid].
      */
     fun accept(suggestionId: String, changes: Map<Cell, CellValue> = emptyMap()): Boolean = decide(suggestionId) { suggestion ->
-        val form = requireNotNull(AcceptForm.of(suggestion, zone)) { "suggestion ${suggestion.id} is only dismissed" }
+        val item = (suggestion.proposal() as? Proposal.ItemPatch)?.let { db.cache().get(ITEM, it.id) }
+        val form = requireNotNull(AcceptForm.of(suggestion, zone, item?.let { wireJson.parseToJsonElement(it.data).jsonObject })) {
+            "suggestion ${suggestion.id} is only dismissed"
+        }
         val edits = form.edits(changes)
         require(edits is Edits.Ok) { "the form judged $edits; it is shown before an accept" }
         AcceptSuggestion(UUID.randomUUID().toString(), suggestion.id, edits.edits)
@@ -177,12 +190,22 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         )
     }
 
+    /**
+     * Reads, by id, the Items the shown cards need besides [layers]: the one each open patch changes, and the one each
+     * accept of this device made.
+     */
     private fun shownOf(layers: List<ReviewLayer>): Shown {
         val read = read(layers)
         val decoded = HashMap<String, Suggestion?>()
         read.inbox.suggestions.associateByTo(decoded) { it.id }
         fun suggestion(id: String): Suggestion? =
             decoded.getOrPut(id) { read.suggestions[id]?.let { wireJson.decodeFromJsonElement(Suggestion.serializer(), it.data) } }
+
+        val patched = read.inbox.suggestions.mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
+        val made = read.last.keys.mapNotNull { id -> suggestion(id)?.takeIf { it.state == SuggestionState.ACCEPTED }?.createdItemId }
+        val items = (patched + made).distinct().chunked(IDS_PER_QUERY)
+            .flatMap { ids -> db.cache().rowsIn(ITEM, ids) }
+            .associate { it.id to wireJson.parseToJsonElement(it.data).jsonObject }
 
         fun sending(id: String): Boolean = read.last[id]?.state in SENDING
 
@@ -191,11 +214,12 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
         fun card(suggestion: Suggestion): Card {
             val last = read.last[suggestion.id]
+            val patch = suggestion.proposal() as? Proposal.ItemPatch
             return Card(
                 suggestion = suggestion,
-                decision = decisionOf(suggestion, last?.state, last?.result, ::madeItem),
+                decision = decisionOf(suggestion, last?.state, last?.result) { id -> items[id]?.let(::madeItem) },
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
-                form = AcceptForm.of(suggestion, zone),
+                form = AcceptForm.of(suggestion, zone, patch?.let { items[it.id] }),
                 snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
                     .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
                     .toMap(),
@@ -229,10 +253,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
-    private fun madeItem(itemId: String): MadeItem? {
-        val row = wireJson.parseToJsonElement(db.cache().get(ITEM, itemId)?.data ?: return null).jsonObject
-        return MadeItem(row.getValue("title").jsonPrimitive.content, ItemKind(row.getValue("kind").jsonPrimitive.content))
-    }
+    private fun madeItem(row: JsonObject): MadeItem =
+        MadeItem(row.getValue("title").jsonPrimitive.content, ItemKind(row.getValue("kind").jsonPrimitive.content))
 
     private companion object {
         const val SUGGESTION = "suggestion"
@@ -240,6 +262,9 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         const val ITEM = "item"
         const val CAPTURE = "capture"
         const val ATTACHMENT = "attachment"
+
+        /** Under SQLite's least limit of bound variables, 999. */
+        const val IDS_PER_QUERY = 500
 
         /** The kinds an unclassified Capture is made into (decision 5). */
         val MADE_KINDS = setOf(
