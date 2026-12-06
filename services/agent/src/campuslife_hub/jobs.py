@@ -22,7 +22,7 @@ from campuslife_contracts import canonical_json
 from . import store
 from .clock import instant
 from .db import Snapshot, Tx
-from .store import EntityRef
+from .store import Entity, EntityRef
 
 
 class JobState(enum.StrEnum):
@@ -227,6 +227,25 @@ def of_subject(runner: Tx | Snapshot, subject_ref: str) -> list[Job]:
     return [_job(row) for row in rows]
 
 
+def summary(runner: Tx | Snapshot, subject_refs: Iterable[str]) -> dict | None:
+    """processing_summary (E20, #8 decision 13): the jobs about subject_refs that still stand, released ones left out,
+    counted by state, and the blocked ones by outcome_code; None when there are none."""
+    rows = runner.execute(
+        "SELECT state, outcome_code, count(*) FROM processing_jobs WHERE subject_ref IN (SELECT value FROM json_each(?))"
+        " AND NOT job_key GLOB ? GROUP BY state, outcome_code",
+        (json.dumps(list(dict.fromkeys(subject_refs))), RELEASED + "*"),
+    ).fetchall()
+    counted: dict[str, int] = {}
+    reasons: dict[str, int] = {}
+    for state, code, count in rows:
+        counted[state] = counted.get(state, 0) + count
+        if state == JobState.BLOCKED.value:
+            reasons[code] = reasons.get(code, 0) + count
+    if not counted:
+        return None
+    return {**counted, "blocked_reasons": reasons} if reasons else counted
+
+
 def latest(runner: Tx | Snapshot, limit: int) -> list[Job]:
     """The limit jobs enqueued last, the last first."""
     return [_job(row) for row in runner.execute(f"SELECT {COLUMNS} FROM processing_jobs ORDER BY rowid DESC LIMIT ?", (limit,))]
@@ -257,7 +276,16 @@ def enqueue(tx: Tx, spec: JobSpec, pipeline: Pipeline, *, now: datetime | None =
 
 
 def _touch_subject(tx: Tx, subject_ref: str) -> None:
-    """A job's state shows on its subject (processing_summary, E20), so the feed sends the subject out again."""
+    """A job's state shows on its subject (processing_summary, E20), so the feed sends the subject out again; a Blob is
+    no feed row, so a job on one sends again every Attachment holding it and their Captures (#8 decision 13)."""
+    kind, _, sha256 = subject_ref.partition(":")
+    if kind == "blob":
+        held = tx.execute("SELECT id, capture_id FROM attachments WHERE blob_sha256 = ? ORDER BY id", (sha256,)).fetchall()
+        for attachment_id, _ in held:
+            store.touch(tx, EntityRef(Entity.ATTACHMENT, attachment_id))
+        for capture_id in dict.fromkeys(capture_id for _, capture_id in held):
+            store.touch(tx, EntityRef(Entity.CAPTURE, capture_id))
+        return
     ref = EntityRef.parse(subject_ref)
     if ref is not None:
         store.touch(tx, ref)
