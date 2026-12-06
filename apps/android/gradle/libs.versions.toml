@@ -31,6 +31,8 @@ work = "2.12.0"
 okhttp = "5.4.0"
 camerax = "1.6.2"
 zxing = "3.5.4"
+# #76 decision 6: the PDF viewer, Apache-2.0.
+pdfViewer = "1.0.0-beta01"
 
 junit = "4.13.2"
 robolectric = "4.18.1"
@@ -54,6 +56,7 @@ camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cam
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camera-compose = { module = "androidx.camera:camera-compose", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+pdf-viewer-fragment = { module = "androidx.pdf:pdf-viewer-fragment", version.ref = "pdfViewer" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
