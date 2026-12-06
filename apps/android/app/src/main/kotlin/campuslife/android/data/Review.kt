@@ -290,7 +290,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     /** The Blob a Locator that may rest on a web page names: a web_snapshot's, or a doc_path's (citations.py). */
     private fun onPage(locator: Locator): String? = when (locator) {
         is Locator.WebSnapshot -> locator.blob
-        is Locator.DocPath -> locator.blob
+        is Locator.DocPath -> null
         else -> null
     }
 
