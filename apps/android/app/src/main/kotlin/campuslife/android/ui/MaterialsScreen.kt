@@ -191,7 +191,7 @@ fun MaterialSessionView(
 /** What the user can do about [reason]: a fetch their own clearing stopped is not an error. */
 @Composable
 private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> Unit, onSettings: () -> Unit) {
-    if (false) {
+    if (reason == Reason.CLEARED) {
         Text(stringResource(R.string.materials_reason_cleared))
         Button(onClick = actions::retry) { Text(stringResource(R.string.materials_reopen)) }
         return
