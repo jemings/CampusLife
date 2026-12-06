@@ -21,6 +21,7 @@ import campuslife.wire.MutationSerializer
 import campuslife.wire.RejectReason
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
+import campuslife.wire.Snapshot
 import campuslife.wire.wireJson
 import java.io.File
 import java.time.Instant
@@ -406,6 +407,31 @@ class ReviewTest {
     }
 
     @Test
+    fun `an accept with a change the form judges invalid is refused and queues nothing`() {
+        val id = hubHas(suggestion("""{"kind":"event","title":"동아리 박람회","fields":{}}"""))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            review.accept(id, mapOf(Cell.URL to CellValue.Text("example.com")))
+        }
+        assertEquals(emptyList<OutboxRow>(), sent())
+    }
+
+    @Test
+    fun `a card carries what the current snapshot its web_snapshot Locator rests on was fetched as`() {
+        val page = "https://club.example.invalid/notice"
+        hub.write("artifact", OLD_SNAPSHOT, snapshot(OLD_SNAPSHOT, "https://club.example.invalid/old", "2026-03-01T00:00:00.000Z"))
+        hub.write("artifact", NEW_SNAPSHOT, snapshot(NEW_SNAPSHOT, page, "2026-03-02T00:00:00.000Z"))
+        val id = hubHas(suggestion(create("동아리 공지", "note"), evidence = """[{"v":1,"kind":"web_snapshot","blob":"$SHA","url":"$page"}]"""))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(
+            mapOf(SHA to Snapshot(page, "text/html", Instant.parse("2026-03-02T00:00:00Z"))),
+            shown().card(id)!!.snapshots,
+        )
+    }
+
+    @Test
     fun `the Inbox of a large cache is computed from its rows, and the time is printed`() {
         val (captures, suggestions) = 10_000 to 1_000
         db.inTransaction {
@@ -448,6 +474,11 @@ class ReviewTest {
         println("Inbox from cache rows (10000 captures, 10000 attachments, 30000 relations, 1000 suggestions, 10000 items): ${times.joinToString(" ")} ms")
         println("of which reading the rows from SQLite: ${reads.joinToString(" ")} ms")
     }
+
+    private fun snapshot(id: String, finalUrl: String, createdAt: String): JsonObject = wireJson.parseToJsonElement(
+        """{"id":"$id","artifact_type":"web_snapshot","subject_ref":"capture:$ITEM","job_key":"$SHA","pipeline_version":"1",
+            "input_hashes":[],"content_blob":"$SHA","created_at":"$createdAt","fetched":{"final_url":"$finalUrl","media_type":"text/html"}}""",
+    ).jsonObject
 
     private fun engine(): SyncEngine {
         val client = HubClient(URL, FakeHub.HUB_ID, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build())
@@ -524,6 +555,8 @@ class ReviewTest {
         val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
         const val MUTATIONS = "/v1/mutations"
         const val CHANGES = "/v1/changes"
+        const val OLD_SNAPSHOT = "1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081"
+        const val NEW_SNAPSHOT = "2c3d4e5f-6071-4829-8b3c-4d5e6f708192"
         const val OTHER_EPOCH = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
         const val ITEM = "16fd2706-8baf-433b-82eb-8c7fada847da"

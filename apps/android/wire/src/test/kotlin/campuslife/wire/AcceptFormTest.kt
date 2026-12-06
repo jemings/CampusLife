@@ -20,15 +20,15 @@ class AcceptFormTest {
     fun `an accept with nothing changed has no edits, and neither has one given back what was proposed`() {
         val form = formOf(create(EVENT))
 
-        assertNull(form.edits(emptyMap()))
-        assertNull(form.edits(form.cells.associateWith(form::proposed)))
+        assertNull(form.okEdits(emptyMap()))
+        assertNull(form.okEdits(form.cells.associateWith(form::proposed)))
     }
 
     @Test
     fun `only the cells changed go in the edits, and an emptied cell is left out rather than cleared`() {
         val form = formOf(create(EVENT))
 
-        val edits = form.edits(
+        val edits = form.okEdits(
             mapOf(
                 Cell.TITLE to CellValue.Text("동아리 박람회 2부"),
                 Cell.BODY to CellValue.Empty,
@@ -42,7 +42,7 @@ class AcceptFormTest {
 
     @Test
     fun `changed text goes out NFC`() {
-        val edits = formOf(create(EVENT)).edits(mapOf(Cell.PLACE_TEXT to CellValue.Text("Café 2층")))
+        val edits = formOf(create(EVENT)).okEdits(mapOf(Cell.PLACE_TEXT to CellValue.Text("Café 2층")))
 
         assertEquals(JsonObject(mapOf("fields.place_text" to JsonPrimitive("Café 2층"))), edits)
     }
@@ -51,10 +51,10 @@ class AcceptFormTest {
     fun `a create offers the columns and the text and choice fields its kind defines, never course_id, organization_id or reminders`() {
         val columns = listOf(Cell.TITLE, Cell.BODY, Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT, Cell.ALL_DAY)
 
-        assertEquals(columns + listOf(Cell.PLACE_TEXT, Cell.URL), formOf(create(EVENT)).cells)
+        assertEquals(columns + listOf(Cell.CATEGORY, Cell.PLACE_TEXT, Cell.URL), formOf(create(EVENT)).cells)
         assertEquals(columns + listOf(Cell.DUE_TEXT, Cell.SUBMISSION, Cell.PROGRESS, Cell.PRIORITY), formOf(create(ASSIGNMENT)).cells)
         assertEquals(
-            columns + listOf(Cell.URL, Cell.DUE_TEXT, Cell.ELIGIBILITY_TEXT, Cell.DOCUMENTS_TEXT, Cell.PROGRESS, Cell.PRIORITY),
+            columns + listOf(Cell.CATEGORY, Cell.URL, Cell.DUE_TEXT, Cell.ELIGIBILITY_TEXT, Cell.DOCUMENTS_TEXT, Cell.PROGRESS, Cell.PRIORITY),
             formOf(create(OPPORTUNITY)).cells,
         )
         assertEquals(columns + listOf(Cell.SCOPE_TEXT, Cell.PRIORITY), formOf(create(EXAM)).cells)
@@ -63,7 +63,7 @@ class AcceptFormTest {
 
     @Test
     fun `a choice field goes out as its contract name`() {
-        val edits = formOf(create(ASSIGNMENT)).edits(
+        val edits = formOf(create(ASSIGNMENT)).okEdits(
             mapOf(Cell.PROGRESS to CellValue.OfProgress(Progress.IN_PROGRESS), Cell.PRIORITY to CellValue.OfPriority(Priority.HIGH)),
         )
 
@@ -88,9 +88,9 @@ class AcceptFormTest {
         assertEquals(CellValue.When(LocalDate.parse("2026-03-23"), LocalTime.parse("23:59")), form.proposed(Cell.DUE_AT))
         assertEquals(
             JsonObject(mapOf("due_at" to JsonPrimitive("2026-03-30T14:59:00.000Z"))),
-            form.edits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-30"), LocalTime.parse("23:59")))),
+            form.okEdits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-30"), LocalTime.parse("23:59")))),
         )
-        assertThrows(IllegalArgumentException::class.java) { form.edits(mapOf(Cell.TITLE to CellValue.Text("과제 2"))) }
+        assertThrows(IllegalArgumentException::class.java) { form.okEdits(mapOf(Cell.TITLE to CellValue.Text("과제 2"))) }
     }
 
     @Test
@@ -103,7 +103,7 @@ class AcceptFormTest {
         )
 
         assertEquals(emptyList<Cell>(), form.cells)
-        assertNull(form.edits(emptyMap()))
+        assertNull(form.okEdits(emptyMap()))
     }
 
     @Test
@@ -126,7 +126,7 @@ class AcceptFormTest {
         assertEquals(CellValue.When(LocalDate.parse("2026-03-16"), LocalTime.parse("23:59")), form.proposed(Cell.DUE_AT))
         assertEquals(
             JsonObject(mapOf("due_at" to JsonPrimitive("2026-03-17T00:30:00.000Z"))),
-            form.edits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-17"), LocalTime.parse("09:30")))),
+            form.okEdits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-17"), LocalTime.parse("09:30")))),
         )
     }
 
@@ -134,7 +134,7 @@ class AcceptFormTest {
     fun `turning all-day on sends every date as a local date, the ones not changed too`() {
         val form = formOf(create(ASSIGNMENT))
 
-        val edits = form.edits(
+        val edits = form.okEdits(
             mapOf(
                 Cell.ALL_DAY to CellValue.Flag(true),
                 Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-18"), LocalTime.parse("23:59")),
@@ -165,7 +165,7 @@ class AcceptFormTest {
 
         assertEquals(CellValue.Flag(true), form.proposed(Cell.ALL_DAY))
         assertEquals(CellValue.When(LocalDate.parse("2026-05-15"), LocalTime.MIDNIGHT), form.proposed(Cell.STARTS_AT))
-        assertNull(form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(true))))
+        assertNull(form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(true))))
         assertEquals(
             buildJsonObject {
                 putJsonObject("starts_at") {
@@ -173,7 +173,7 @@ class AcceptFormTest {
                     put("tz", "Asia/Seoul")
                 }
             },
-            form.edits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-05-16"), LocalTime.parse("10:00")))),
+            form.okEdits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-05-16"), LocalTime.parse("10:00")))),
         )
     }
 
@@ -186,7 +186,7 @@ class AcceptFormTest {
                 put("all_day", false)
                 put("starts_at", "2026-05-14T15:00:00.000Z")
             },
-            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
         )
     }
 
@@ -207,7 +207,7 @@ class AcceptFormTest {
                     put("tz", "Asia/Seoul")
                 }
             },
-            form.edits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-30"), LocalTime.MIDNIGHT))),
+            form.okEdits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-30"), LocalTime.MIDNIGHT))),
         )
     }
 
@@ -222,7 +222,7 @@ class AcceptFormTest {
                     put("tz", "America/New_York")
                 }
             },
-            form.edits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-05-16"), LocalTime.MIDNIGHT))),
+            form.okEdits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-05-16"), LocalTime.MIDNIGHT))),
         )
     }
 
@@ -241,7 +241,7 @@ class AcceptFormTest {
                 put("all_day", false)
                 put("due_at", "2026-03-09T14:59:00.000Z")
             },
-            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
         )
     }
 
@@ -260,7 +260,7 @@ class AcceptFormTest {
                 put("starts_at", "2026-05-15T04:00:00.000Z")
                 put("ends_at", "2026-05-16T04:00:00.000Z")
             },
-            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
         )
     }
 
@@ -279,29 +279,103 @@ class AcceptFormTest {
                 put("starts_at", "2026-05-14T15:00:00.000Z")
                 put("ends_at", "2026-05-15T15:00:00.000Z")
             },
-            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
         )
     }
 
     /** item.json: body is x-text, kept with LF line ends (E7). */
     @Test
     fun `a body goes out with LF line ends`() {
-        val edits = formOf(create(EVENT)).edits(mapOf(Cell.BODY to CellValue.Text("첫 줄\r\n둘째 줄\r셋째 줄")))
+        val edits = formOf(create(EVENT)).okEdits(mapOf(Cell.BODY to CellValue.Text("첫 줄\r\n둘째 줄\r셋째 줄")))
 
         assertEquals(JsonObject(mapOf("body" to JsonPrimitive("첫 줄\n둘째 줄\n셋째 줄"))), edits)
+    }
+
+    /** capture/capture.json#/properties/url, which item/fields/<kind>.json url refers to: http(s), no whitespace. */
+    @Test
+    fun `a url the contract refuses is invalid, and one with spaces around it goes out trimmed`() {
+        val form = formOf(create(EVENT))
+
+        assertEquals(Edits.Invalid(Cell.URL, EditRule.URL), form.edits(mapOf(Cell.URL to CellValue.Text("example.com"))))
+        assertEquals(Edits.Invalid(Cell.URL, EditRule.URL), form.edits(mapOf(Cell.URL to CellValue.Text("https://club.example.invalid/a b"))))
+        assertEquals(
+            Edits.Ok(JsonObject(mapOf("fields.url" to JsonPrimitive("https://club.example.invalid/fair")))),
+            form.edits(mapOf(Cell.URL to CellValue.Text(" https://club.example.invalid/fair "))),
+        )
+    }
+
+    /** item/item.json dependentRequired: ends_at needs starts_at. */
+    @Test
+    fun `an end without a start is invalid`() {
+        val edits = formOf(create(NOTE)).edits(mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-10"), LocalTime.parse("18:00"))))
+
+        assertEquals(Edits.Invalid(Cell.ENDS_AT, EditRule.ENDS_NEED_START), edits)
+    }
+
+    /** item/item.json x-range-order: ends_at is not before starts_at; two local dates compare by their dates. */
+    @Test
+    fun `an end before its start is invalid, whichever of the two moved`() {
+        val event = formOf(create(EVENT_WITH_END))
+
+        assertEquals(
+            Edits.Invalid(Cell.STARTS_AT, EditRule.RANGE_ORDER),
+            event.edits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-03-16"), LocalTime.parse("10:00")))),
+        )
+        assertEquals(
+            Edits.Invalid(Cell.ENDS_AT, EditRule.RANGE_ORDER),
+            event.edits(mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("09:00")))),
+        )
+        assertEquals(
+            Edits.Ok(JsonObject(mapOf("ends_at" to JsonPrimitive("2026-03-09T01:00:00.000Z")))),
+            event.edits(mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("10:00")))),
+        )
+        val allDay = formOf(
+            create(
+                """{"kind":"event","title":"학회","starts_at":{"date":"2026-05-15","tz":"America/New_York"},
+                    "ends_at":{"date":"2026-05-16","tz":"Asia/Seoul"},"all_day":true,"fields":{}}""",
+            ),
+        )
+        assertEquals(
+            Edits.Ok(buildJsonObject { putJsonObject("ends_at") { put("date", "2026-05-15"); put("tz", "Asia/Seoul") } }),
+            allDay.edits(mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-05-15"), LocalTime.MIDNIGHT))),
+        )
+        assertEquals(
+            Edits.Invalid(Cell.ENDS_AT, EditRule.RANGE_ORDER),
+            allDay.edits(mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-05-14"), LocalTime.MIDNIGHT))),
+        )
+    }
+
+    /** common/open_name.json, which item/fields/<kind>.json category refers to (#64 decision 10). */
+    @Test
+    fun `a category is a slug, and one outside the examples is kept as it is`() {
+        val form = formOf(create("""{"kind":"event","title":"로봇 동아리 모임","fields":{"category":"robotics_club"}}"""))
+
+        assertEquals(CellValue.Text("robotics_club"), form.proposed(Cell.CATEGORY))
+        assertEquals(Edits.Ok(null), form.edits(mapOf(Cell.CATEGORY to CellValue.Text("robotics_club"))))
+        assertEquals(Edits.Invalid(Cell.CATEGORY, EditRule.OPEN_NAME), form.edits(mapOf(Cell.CATEGORY to CellValue.Text("세미나"))))
+        assertEquals(Edits.Invalid(Cell.CATEGORY, EditRule.OPEN_NAME), form.edits(mapOf(Cell.CATEGORY to CellValue.Text("Seminar"))))
+        assertEquals(
+            Edits.Ok(JsonObject(mapOf("fields.category" to JsonPrimitive("seminar")))),
+            form.edits(mapOf(Cell.CATEGORY to CellValue.Text("seminar"))),
+        )
     }
 
     @Test
     fun `a value of the wrong type for its cell is refused`() {
         val form = formOf(create(EVENT))
 
-        assertThrows(IllegalArgumentException::class.java) { form.edits(mapOf(Cell.TITLE to CellValue.Flag(true))) }
+        assertThrows(IllegalArgumentException::class.java) { form.okEdits(mapOf(Cell.TITLE to CellValue.Flag(true))) }
         assertThrows(IllegalArgumentException::class.java) {
-            form.edits(mapOf(Cell.STARTS_AT to CellValue.Text("2026-03-09")))
+            form.okEdits(mapOf(Cell.STARTS_AT to CellValue.Text("2026-03-09")))
         }
     }
 
     private fun formOf(suggestion: Suggestion): AcceptForm = AcceptForm.of(suggestion, seoul)!!
+
+    private fun AcceptForm.okEdits(changes: Map<Cell, CellValue>): JsonObject? = when (val edits = edits(changes)) {
+        is Edits.Ok -> edits.edits
+        is Edits.Invalid -> throw AssertionError("expected edits, got $edits")
+    }
 
     private fun create(item: String, evidence: String = "[]") = suggestion("create_item", item, evidence)
 
@@ -324,6 +398,8 @@ class AcceptFormTest {
         const val ASSIGNMENT =
             """{"kind":"assignment","title":"과제 2","starts_at":"2026-03-09T00:00:00.000Z","due_at":"2026-03-16T14:59:00.000Z",
                 "fields":{"course_id":"6ba7b810-9dad-41d1-80b4-00c04fd430c8","due_text":"3월 16일 23:59까지"}}"""
+        const val EVENT_WITH_END =
+            """{"kind":"event","title":"동아리 박람회","starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T03:00:00.000Z","fields":{}}"""
         const val OPPORTUNITY = """{"kind":"opportunity","title":"교환학생 모집","fields":{"category":"exchange"}}"""
         const val EXAM = """{"kind":"exam","title":"중간고사","fields":{"course_id":"6ba7b810-9dad-41d1-80b4-00c04fd430c8"}}"""
         const val NOTE = """{"kind":"note","title":"메모","fields":{}}"""
