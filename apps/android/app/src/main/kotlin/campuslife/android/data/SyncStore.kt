@@ -155,7 +155,7 @@ class SyncStore(
      */
     fun applyPage(page: ChangesPage) {
         db.inTransaction { cache(page) }
-        if (!page.hasMore) copies.prune(opened())
+        if (!page.hasMore) copies.prune(::opened)
     }
 
     /**
