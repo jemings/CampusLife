@@ -44,7 +44,6 @@ open class HubCopies(
 
         fun take() {
             taken = true
-            size = null
         }
     }
 
