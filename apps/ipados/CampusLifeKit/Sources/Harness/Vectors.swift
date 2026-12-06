@@ -89,6 +89,10 @@ private struct MaterialVector: Decodable {
     let expected: [String: JSONValue]
 }
 
+private struct RenderedTypesVector: Decodable {
+    let types: [String]
+}
+
 /// A Material as the material vectors write it: its name, and the Blob it opens when it opens one.
 private func vectorMembers(_ material: Material) -> [String: JSONValue] {
     switch material {
@@ -169,6 +173,9 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "material", MaterialVector.self) { vector in
         (vectorMembers(try Material.of(vector.attachment, artifacts: vector.artifacts)), vector.expected)
+    }
+    all += checks(root, "rendered_media_types", RenderedTypesVector.self) { vector in
+        (Material.renderedMediaTypes, Set(vector.types))
     }
     return all
 }
