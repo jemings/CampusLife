@@ -208,7 +208,7 @@ class AppGraph(
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            { MaterialShelf.Named(null, null) },
+            shelf::named,
         )
     }
 
