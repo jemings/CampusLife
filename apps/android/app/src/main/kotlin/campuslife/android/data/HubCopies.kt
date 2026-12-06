@@ -39,8 +39,13 @@ open class HubCopies(
         /** A [clear], or a [prune] that dropped the part, came: the fetch writes and keeps nothing more. */
         var taken = false
 
-        /** The Blob's size, once [Fetch.makeRoom] found room for it, until the part is kept. */
+        /** The Blob's size, once [Fetch.makeRoom] found room for it, until the part is kept or the fetch taken. */
         var size: Long? = null
+
+        fun take() {
+            taken = true
+            size = null
+        }
     }
 
     private val lock = Any()
@@ -50,7 +55,8 @@ open class HubCopies(
 
     /**
      * One fetch of a Blob into its part, from [fetching] to its end; its caller lets no other fetch of the same Blob run
-     * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it writes and keeps nothing.
+     * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it holds no room, opens no part,
+     * and keeps nothing, and a writer that checks [taken] as it goes writes nothing more.
      */
     inner class Fetch internal constructor(val sha256: String) {
         val taken: Boolean get() = synchronized(lock) { state().taken }
@@ -62,10 +68,12 @@ open class HubCopies(
          * Whether the bytes from [from] up to the Blob's [size] fit on the volume with [ROOM_MARGIN] left over, past
          * what the other fetches still have to write. When they do not, files no fetch is writing go, those opened or
          * written longest ago first, until they do; when even all of them would not do, none goes. A copy a viewer
-         * still holds open frees no space when it goes, so files may go and the answer still be no.
+         * still holds open frees no space when it goes, so files may go and the answer still be no. A taken fetch
+         * gets no.
          */
         fun makeRoom(from: Long, size: Long): Boolean = synchronized(lock) {
             state().size = null
+            if (state().taken) return false
             val needed = size - from + ROOM_MARGIN
             if (free() >= needed) {
                 state().size = size
@@ -166,14 +174,14 @@ open class HubCopies(
                 val sha256 = file.name.removeSuffix(PART)
                 if (isSha256(sha256) && sha256 in kept) continue
                 file.delete()
-                if (file.name.endsWith(PART)) writing[sha256]?.taken = true
+                if (file.name.endsWith(PART)) writing[sha256]?.take()
             }
         }
     }
 
     /** Drops every copy and part, as the user's "clear downloaded material" and a move to another Hub do. */
     fun clear(): Unit = synchronized(lock) {
-        for (state in writing.values) state.taken = true
+        for (state in writing.values) state.take()
         for (file in files()) file.delete()
     }
 

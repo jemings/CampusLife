@@ -169,10 +169,10 @@ class MaterialFiles(
     private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
         if (fetch.taken) return Step.TAKEN
         if (bytes.start != from && bytes.start != 0L) return Step.ELSEWHERE
-        if (!fetch.makeRoom(bytes.start, bytes.size)) return Step.NO_ROOM
+        if (!fetch.makeRoom(bytes.start, bytes.size)) return if (fetch.taken) Step.TAKEN else Step.NO_ROOM
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
-            fetch.writePart(bytes.start) { out -> pump(bytes, out, job, progress) }?.let { Step.WHOLE } ?: Step.TAKEN
+            if (fetch.writePart(bytes.start) { out -> pump(bytes, out, fetch, job, progress) } == true) Step.WHOLE else Step.TAKEN
         } catch (lost: ConnectionLost) {
             throw lost
         } catch (unwritten: IOException) {
@@ -180,12 +180,16 @@ class MaterialFiles(
         }
     }
 
-    /** A read of the answer that fails, or ends before the Blob does, is the connection lost; the part keeps what came. */
-    private fun pump(bytes: BlobBytes, out: OutputStream, job: Job, progress: (Opened.Progress) -> Unit) {
+    /**
+     * Writes the rest of the Blob; false when the fetch was taken on the way, so no more is read or written. A read of
+     * the answer that fails, or ends before the Blob does, is the connection lost; the part keeps what came.
+     */
+    private fun pump(bytes: BlobBytes, out: OutputStream, fetch: HubCopies.Fetch, job: Job, progress: (Opened.Progress) -> Unit): Boolean {
         val buffer = ByteArray(BUFFER_BYTES)
         var at = bytes.start
         while (at < bytes.size) {
             if (!job.isActive) throw CancellationException("the fetch of a Blob was cancelled")
+            if (fetch.taken) return false
             val read = try {
                 bytes.body.read(buffer, 0, minOf(buffer.size.toLong(), bytes.size - at).toInt())
             } catch (failed: IOException) {
@@ -196,6 +200,7 @@ class MaterialFiles(
             at += read
             progress(Opened.Progress(at, bytes.size))
         }
+        return true
     }
 
     private class ConnectionLost(message: String?, cause: Throwable?) : IOException(message, cause)
