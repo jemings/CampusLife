@@ -200,10 +200,7 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, onEdit: () -> U
                 OutlinedButton(onClick = { again = true }) { Text(stringResource(R.string.inbox_decide_again)) }
             }
         }
-        Review.Decision.Sending -> {
-            Text(stringResource(R.string.inbox_sending))
-            Decisions(card, actions, onEdit)
-        }
+        Review.Decision.Sending -> Text(stringResource(R.string.inbox_sending))
         is Review.Decision.Accepted -> Text(
             decision.item?.let { stringResource(R.string.inbox_accepted_item, it.title, kindName(it.kind)) }
                 ?: stringResource(R.string.inbox_accepted),
