@@ -53,6 +53,15 @@ class ModelStoreTest {
         closed.countDown()
         runBlocking { scope.coroutineContext.job.join() }
 
-        runTest {}
+        assertNothingLeaked()
+    }
+
+    /** Fails with what a coroutine threw past its scope since the last runTest, which kotlinx-coroutines-test keeps for the next one. */
+    private fun assertNothingLeaked() {
+        try {
+            runTest {}
+        } catch (leaked: IllegalStateException) {
+            throw AssertionError("a coroutine failed after the test was done: ${leaked.suppressed.toList()}", leaked.suppressed.firstOrNull() ?: leaked)
+        }
     }
 }
