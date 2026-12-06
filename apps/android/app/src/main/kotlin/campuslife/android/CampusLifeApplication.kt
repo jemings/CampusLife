@@ -23,6 +23,7 @@ import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.DocumentWriter
 import campuslife.android.data.HubCopies
 import campuslife.android.data.LocalCleanup
 import campuslife.android.data.MaterialShelf
@@ -58,7 +59,6 @@ import campuslife.android.ui.PairingModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
 import java.io.File
-import java.io.IOException
 import java.time.Clock
 import java.time.ZoneId
 import javax.crypto.SecretKey
@@ -66,6 +66,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
 
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -102,6 +103,8 @@ class AppGraph(
     private val context: Context,
     /** Deletes the vault's key when the Keystore fails to seal a new pairing with it, so a new one is made (#3 PR8 decision Q2). */
     private val forgetVaultKey: () -> Unit = { KeystoreKey.forget(VAULT_KEY) },
+    /** Makes the client every request to the Hub goes through; tests put a fake Hub in it. */
+    private val http: () -> OkHttpClient = HubHttp::client,
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
@@ -109,7 +112,7 @@ class AppGraph(
     /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
     internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
-    private val http by lazy { HubHttp.client() }
+    private val client by lazy { http() }
 
     /** The Blobs fetched from the Hub to be opened, apart from the originals in [BLOBS] (#76 decision 5). */
     private val copies by lazy { HubCopies(File(context.filesDir, HUB_COPIES), clock) }
@@ -126,7 +129,7 @@ class AppGraph(
             store,
             schedule,
             Pairing(),
-            { HubClient(it.url, it.hubId, it.token, http) },
+            { HubClient(it.url, it.hubId, it.token, client) },
             { SyncEngine(store, it, clock, BuildConfig.VERSION_NAME) },
             BuildConfig.VERSION_NAME,
             passed = {
@@ -180,18 +183,17 @@ class AppGraph(
      * over a metered network waits for the user's yes, whatever the upload setting says (#76 decision 4).
      */
     val materials: MaterialFiles by lazy {
-        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, http) } }, metered = ::metered)
+        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, client) } }, metered = ::metered)
     }
 
-    /** "Hub의 자료" in the capture tab; a save writes the original where the user chose, through the system's picker. */
+    /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
     val materialsModel: MaterialsModel by lazy {
+        val documents = DocumentWriter(context.contentResolver)
         MaterialsModel(
             MaterialShelf(db).observe(),
             materials::open,
-            { from, to ->
-                val out = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("no stream for $to")
-                out.use { sink -> from.inputStream().use { it.copyTo(sink) } }
-            },
+            documents::write,
+            documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }
