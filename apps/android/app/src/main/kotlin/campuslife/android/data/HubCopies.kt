@@ -65,7 +65,6 @@ open class HubCopies(
         val part = partFile(sha256)
         dir.mkdirs()
         return FileOutputStream(part, true).use { out ->
-            out.channel.truncate(from)
             write(out)
         }
     }
