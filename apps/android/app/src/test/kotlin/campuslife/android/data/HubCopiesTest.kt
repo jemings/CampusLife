@@ -128,6 +128,27 @@ class HubCopiesTest {
     }
 
     @Test
+    fun `a cached row whose time is in another form keeps the copies it names, and the pull does not throw`() {
+        val attachmentOtherTime = row(
+            EntityName.ATTACHMENT,
+            ATTACHMENT,
+            """{"id": "$ATTACHMENT", "capture_id": "$CAPTURE", "blob_sha256": "$ORIGINAL", "role": "file", "cloud_policy": "local_only",
+               "captured_at": "2026-03-02T01:00:00Z"}""",
+        )
+        val renditionOtherTime = row(
+            EntityName.ARTIFACT,
+            ARTIFACT,
+            """{"id": "$ARTIFACT", "artifact_type": "rendition", "subject_ref": "blob:$ORIGINAL", "job_key": "${"33".repeat(32)}",
+               "pipeline_version": "libreoffice-1_24.2", "input_hashes": ["$ORIGINAL"], "content_blob": "$RENDITION",
+               "created_at": "2026-03-02T01:00:00Z"}""",
+        )
+
+        sync.applyPage(page(attachmentOtherTime, renditionOtherTime))
+
+        assertEquals(setOf(ORIGINAL, RENDITION, "$ORIGINAL.part"), held())
+    }
+
+    @Test
     fun `a whole pull with no copies here reads no rows to prune by`() {
         val asked = mutableListOf<String>()
         val watched = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries()

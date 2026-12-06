@@ -1,0 +1,298 @@
+package campuslife.android.ui
+
+import android.net.Uri
+import android.util.Log
+import campuslife.android.data.MaterialShelf
+import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.wire.Material
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+/** What pressing on "Hub의 자료" asks for. */
+interface MaterialActions {
+    /** Opens what [entry] opens, in the viewer. */
+    fun view(entry: MaterialShelf.Entry)
+
+    /** Fetches [entry]'s original, then asks where to save it. */
+    fun export(entry: MaterialShelf.Entry)
+
+    /**
+     * The answer to "save as" for the export of [attachment]: the document the system made, [to], or null when the
+     * user cancelled. It may come to a model the process made again, with no open behind it.
+     */
+    fun chosen(attachment: String, to: Uri?)
+
+    /** The user's yes to a large Blob over a metered network. */
+    fun fetchLarge()
+
+    /** Does again what the session did, from the start. */
+    fun retry()
+
+    fun close()
+
+    /** The viewer found the file it was given gone. */
+    fun lost()
+
+    /** The viewer shows page [page], from 0. */
+    fun turned(page: Int)
+}
+
+/**
+ * "Hub의 자료" in the capture tab (#76 PR2): the [shelf], and the one open the user started, as a [Session]. [open] is
+ * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
+ * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
+ * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
+ * [scope], off the main thread in the app.
+ */
+class MaterialsModel(
+    private val shelf: Flow<List<MaterialShelf.Entry>>,
+    private val open: (sha256: String, large: Boolean) -> Flow<Opened>,
+    private val save: (from: File, to: Uri) -> Unit,
+    private val discard: (Uri) -> Unit,
+    private val scope: CoroutineScope,
+) : MaterialActions {
+    /** What an open is for. */
+    enum class Purpose { View, Export }
+
+    /** Where an open stands, as the screen shows it. */
+    sealed interface Step {
+        /** The Blob is coming; [progress] is null until its size is known. */
+        data class Fetching(val progress: Opened.Progress?) : Step
+
+        /** The copy in the viewer; [attempt] differs for each time it is shown, so the same file shown again draws again. */
+        data class Showing(val file: File, val attempt: Int) : Step
+
+        data class Unavailable(val reason: Reason) : Step
+
+        /** Over a metered network, [bytes] were still to come: nothing more comes until the user says yes. */
+        data class Large(val bytes: Long) : Step
+
+        /** The original is here: the screen asks where to save it. */
+        data object Choosing : Step
+
+        data object Saving : Step
+
+        data object Saved : Step
+
+        data object NotSaved : Step
+    }
+
+    /** One open; [page] is the page the viewer shows, kept while the same open fetches its copy again. */
+    data class Session(val entry: MaterialShelf.Entry, val purpose: Purpose, val step: Step, val page: Int = 0)
+
+    /** The shelf, followed only while a screen shows it. */
+    val entries: StateFlow<List<MaterialShelf.Entry>> = shelf.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
+
+    private val current = MutableStateFlow<Session?>(null)
+
+    /** The open the user started, null while the list shows. */
+    val session: StateFlow<Session?> = current.asStateFlow()
+
+    /** Guards [running] and the session it sets, so a step that comes as the user closes is not shown after. */
+    private val lock = Any()
+
+    private var running: Job? = null
+
+    private val attempts = AtomicInteger()
+
+    /** Whether the open already fetched again a copy the viewer found gone: a second loss is told, not fetched again. */
+    @Volatile
+    private var refetched = false
+
+    /** The Blob the user said yes to fetching over a metered network, kept through a retry or a refetch of that open. */
+    @Volatile
+    private var largeYes: String? = null
+
+    override fun view(entry: MaterialShelf.Entry) {
+        if (entry.material !is Material.Opens) return
+        largeYes = null
+        begin(Session(entry, Purpose.View, Step.Fetching(null)))
+    }
+
+    override fun export(entry: MaterialShelf.Entry) {
+        largeYes = null
+        begin(Session(entry, Purpose.Export, Step.Fetching(null)))
+    }
+
+    override fun chosen(attachment: String, to: Uri?) {
+        val now = current.value
+        val ours = now != null && now.purpose == Purpose.Export && now.entry.attachment.id == attachment
+        when {
+            to == null -> if (ours) close()
+            ours -> write(now!!, to)
+            else -> scope.launch {
+                val entry = shelf.first().firstOrNull { it.attachment.id == attachment }
+                if (entry == null) discard(to) else write(Session(entry, Purpose.Export, Step.Fetching(null)), to)
+            }
+        }
+    }
+
+    override fun fetchLarge() {
+        val now = current.value ?: return
+        if (now.step !is Step.Large) return
+        largeYes = blobOf(now)
+        fetch(now)
+    }
+
+    override fun retry() {
+        val now = current.value ?: return
+        begin(now)
+    }
+
+    override fun close() = synchronized(lock) {
+        running?.cancel()
+        running = null
+        current.value = null
+    }
+
+    override fun lost() {
+        val now = current.value ?: return
+        if (now.step !is Step.Showing) return
+        if (refetched) {
+            current.value = now.copy(step = Step.Unavailable(Reason.CLEARED))
+        } else {
+            refetched = true
+            fetch(now)
+        }
+    }
+
+    override fun turned(page: Int) = current.update { it?.copy(page = page) }
+
+    private fun begin(session: Session) {
+        refetched = false
+        fetch(session)
+    }
+
+    private fun blobOf(session: Session): String = when (session.purpose) {
+        Purpose.View -> (session.entry.material as Material.Opens).blob
+        Purpose.Export -> session.entry.attachment.blobSha256
+    }
+
+    /** Opens the Blob [session] is for: what opens for viewing, the original for an export, which then asks where. */
+    private fun fetch(session: Session) {
+        val blob = blobOf(session)
+        start(session) { job ->
+            open(blob, largeYes == blob).collect { opened ->
+                show(
+                    job,
+                    when (opened) {
+                        is Opened.Progress -> Step.Fetching(opened)
+                        is Opened.Unavailable -> Step.Unavailable(opened.reason)
+                        is Opened.Large -> Step.Large(opened.bytes)
+                        is Opened.Ready -> when (session.purpose) {
+                            Purpose.View -> Step.Showing(opened.file, attempts.incrementAndGet())
+                            Purpose.Export -> Step.Choosing
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Writes [session]'s original to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
+     * the copy. A copy gone before it was read is fetched again once, then told as cleared; a large Blob over a
+     * metered network asks again. A document written whole is kept whatever comes after. Whatever ends the write
+     * short of that, a failure, a question, a cancel or a close, deletes the document, so no empty or partial file
+     * stays, and the open, if it still shows, says it was not saved.
+     */
+    private fun write(session: Session, to: Uri) {
+        val blob = session.entry.attachment.blobSha256
+        start(session) { job ->
+            var saved = false
+            try {
+                var again = true
+                var fetchedAgain = false
+                while (again) {
+                    again = false
+                    open(blob, largeYes == blob).collect { opened ->
+                        when (opened) {
+                            is Opened.Progress -> show(job, Step.Fetching(opened))
+                            is Opened.Unavailable -> show(job, Step.Unavailable(opened.reason))
+                            is Opened.Large -> show(job, Step.Large(opened.bytes))
+                            is Opened.Ready -> {
+                                show(job, Step.Saving)
+                                val step = written(opened.file, to, fetchedAgain)
+                                saved = step == Step.Saved
+                                currentCoroutineContext().ensureActive()
+                                if (step == null) {
+                                    fetchedAgain = true
+                                    again = true
+                                } else {
+                                    show(job, step)
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (!saved) {
+                    discard(to)
+                    interrupted(job)
+                }
+            }
+        }
+    }
+
+    /** Saved, or why not; null when the copy went before it was read and may be fetched again. */
+    private fun written(file: File, to: Uri, fetchedAgain: Boolean): Step? = try {
+        save(file, to)
+        Step.Saved
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failed: Exception) {
+        when {
+            file.exists() -> {
+                Log.w(TAG, "a material was not saved", failed)
+                Step.NotSaved
+            }
+            fetchedAgain -> Step.Unavailable(Reason.CLEARED)
+            else -> null
+        }
+    }
+
+    /**
+     * Runs [body] as the session's one job, in place of the one before. The job starts only once it is [running], so a
+     * close from inside it, as a write that calls back, stops it and not the one before.
+     */
+    private fun start(session: Session, body: suspend (Job) -> Unit) {
+        val job = synchronized(lock) {
+            running?.cancel()
+            current.value = session.copy(step = Step.Fetching(null))
+            scope.launch(start = CoroutineStart.LAZY) { body(coroutineContext.job) }.also { running = it }
+        }
+        job.start()
+    }
+
+    /** Says the write of [job] was not saved when it was stopped while its open still shows: not by a close or a new open. */
+    private fun interrupted(job: Job) = synchronized(lock) {
+        if (running === job && job.isCancelled) current.update { it?.copy(step = Step.NotSaved) }
+    }
+
+    /** Shows [step] while [job] is the session's: a step that comes after a close or a new open is dropped. */
+    private fun show(job: Job, step: Step) = synchronized(lock) {
+        if (job.isActive) current.update { it?.copy(step = step) }
+    }
+
+    private companion object {
+        const val TAG = "MaterialsModel"
+        const val STOP_AFTER_MS = 5_000L
+    }
+}

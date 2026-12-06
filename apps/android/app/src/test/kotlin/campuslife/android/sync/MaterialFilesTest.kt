@@ -62,7 +62,7 @@ class MaterialFilesTest {
 
     private fun client(of: FakeHub = hub) = HubClient(URL, of.hubId, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(of).build())
 
-    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, { if (paired) client() else null })
+    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, { if (paired) client() else null }, metered = { false })
 
     private fun MaterialFiles.opened(sha256: String = sha): List<Opened> = runBlocking { open(sha256).toList() }
 
@@ -443,7 +443,7 @@ class MaterialFilesTest {
             }
         }
 
-        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }, metered = { false }).open(sha).toList() }
 
         assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
         assertFalse(copy().exists())
@@ -571,7 +571,7 @@ class MaterialFilesTest {
             hub.blobBytes(request, 206, slides.copyOfRange(10, slides.size), "bytes 10-${slides.size - 1}/${slides.size}")
         }
 
-        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }, metered = { false }).open(sha).toList() }
 
         assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
         assertEquals(1, downloads().size)
@@ -802,6 +802,56 @@ class MaterialFilesTest {
         }
 
         assertEquals(Opened.Unavailable(Reason.NO_ROOM), materials(copies).opened().last())
+    }
+
+    private fun metered(largeBytes: Long, metered: Boolean = true) =
+        MaterialFiles(originals, copies(), { client() }, metered = { metered }, largeBytes = largeBytes)
+
+    @Test
+    fun `a Blob past the large size on a metered network asks first, and nothing is written`() {
+        val opened = metered(largeBytes = slides.size - 1L).opened()
+
+        assertEquals(Opened.Large(slides.size.toLong()), opened.last())
+        assertFalse(part().exists())
+        assertFalse(copy().exists())
+    }
+
+    @Test
+    fun `the user's yes fetches a large Blob on a metered network`() {
+        val opened = runBlocking { metered(largeBytes = slides.size - 1L).open(sha, large = true).toList() }
+
+        assertEquals(Opened.Ready(copy()), opened.last())
+    }
+
+    @Test
+    fun `a large Blob on an unmetered network comes without asking`() {
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size - 1L, metered = false).opened().last())
+    }
+
+    @Test
+    fun `only the bytes still to come count toward the large size`() {
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size - 10L).opened().last())
+        assertEquals("bytes=10-", downloads().single().headers["Range"])
+    }
+
+    @Test
+    fun `a Blob at the large size comes without asking`() {
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size.toLong()).opened().last())
+    }
+
+    @Test
+    fun `clearing while the request of a large Blob is on its way over a metered network ends as cleared`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            copies.clear()
+            hub.blobBytes(request, 200, slides, null)
+        }
+        val materials = MaterialFiles(originals, copies, { client() }, metered = { true }, largeBytes = slides.size - 1L)
+
+        assertEquals(Opened.Unavailable(Reason.CLEARED), materials.opened().last())
     }
 
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }

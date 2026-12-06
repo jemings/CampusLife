@@ -32,9 +32,20 @@ class SettingsRig(dir: File, secure: Boolean = true) : AutoCloseable {
     val db: CampusLifeDatabase = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
     val files = BlobFiles(File(dir, "blobs").apply { mkdirs() })
     private val captures = CaptureOutbox(db, files, clock)
-    private val sync = SyncStore(db, files, clock, HubCopies(File(dir, "hub-copies"), clock)).apply { knowHub(HUB_ID, EPOCH) }
+    private val copiesDir = File(dir, "hub-copies")
+    private val copies = HubCopies(copiesDir, clock)
+    private val sync = SyncStore(db, files, clock, copies).apply { knowHub(HUB_ID, EPOCH) }
     val settings = LocalSettings(context.getSharedPreferences("settings-rig", Context.MODE_PRIVATE))
-    val model = SettingsModel(settings, LocalCleanup(db, files, clock) { settings.retentionDays }, { secure }, CoroutineScope(Dispatchers.Unconfined))
+    val model = SettingsModel(
+        settings,
+        LocalCleanup(db, files, clock) { settings.retentionDays },
+        copies::clear,
+        { secure },
+        CoroutineScope(Dispatchers.Unconfined),
+    )
+
+    /** A copy of [sha256] fetched from the Hub to be opened. */
+    fun copy(sha256: String): File = File(copiesDir.apply { mkdirs() }, sha256).apply { writeText("%PDF-1.7") }
 
     /** A capture of [content] the Hub applied, its pull done; returns the sha256 of its copy. */
     fun committed(content: String): String {

@@ -31,8 +31,11 @@ open class HubCopies(
     /** The bytes the folder's volume can still take. */
     private val room: () -> Long = { dir.mkdirs(); dir.usableSpace },
 ) {
-    /** How keeping a part ended. */
-    enum class Kept { KEPT, DIFFERENT, GONE }
+    /**
+     * What every operation of a taken [Fetch] throws: a [clear], or a [prune] that dropped its part, came, and the
+     * fetch writes and keeps nothing more. Its caller ends the open on that one judgement, as [Fetch] makes it.
+     */
+    class Taken internal constructor() : RuntimeException("a clear or a prune took the fetch")
 
     /** What the folder knows of a [Fetch] while it runs. */
     private class Writing {
@@ -55,11 +58,12 @@ open class HubCopies(
 
     /**
      * One fetch of a Blob into its part, from [fetching] to its end; its caller lets no other fetch of the same Blob run
-     * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it holds no room, opens no part,
-     * and keeps nothing, and a writer that checks [taken] as it goes writes nothing more.
+     * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it holds no room, and [check],
+     * [makeRoom], [writePart] and [keep] throw [Taken], so a writer that calls [check] as it goes writes nothing more.
      */
     inner class Fetch internal constructor(val sha256: String) {
-        val taken: Boolean get() = synchronized(lock) { state().taken }
+        /** Throws [Taken] once the fetch is taken. */
+        fun check(): Unit = synchronized(lock) { if (state().taken) throw Taken() }
 
         /** How many first bytes of the Blob the part holds. */
         fun partLength(): Long = partFile(sha256).length()
@@ -68,12 +72,11 @@ open class HubCopies(
          * Whether the bytes from [from] up to the Blob's [size] fit on the volume with [ROOM_MARGIN] left over, past
          * what the other fetches still have to write. When they do not, files no fetch is writing go, those opened or
          * written longest ago first, until they do; when even all of them would not do, none goes. A copy a viewer
-         * still holds open frees no space when it goes, so files may go and the answer still be no. A taken fetch
-         * gets no.
+         * still holds open frees no space when it goes, so files may go and the answer still be no.
          */
         fun makeRoom(from: Long, size: Long): Boolean = synchronized(lock) {
             state().size = null
-            if (state().taken) return false
+            if (state().taken) throw Taken()
             val needed = size - from + ROOM_MARGIN
             if (free() >= needed) {
                 state().size = size
@@ -90,11 +93,11 @@ open class HubCopies(
 
         /**
          * Writes into the part from byte [from]: what is past [from] goes first, so the part holds the Blob's first
-         * bytes only. [write] gets the stream to write to. Null, and nothing written, once the fetch is taken.
+         * bytes only. [write] gets the stream to write to.
          */
-        fun <T> writePart(from: Long, write: (FileOutputStream) -> T): T? {
+        fun <T> writePart(from: Long, write: (FileOutputStream) -> T): T {
             val out = synchronized(lock) {
-                if (state().taken) return null
+                if (state().taken) throw Taken()
                 dir.mkdirs()
                 FileOutputStream(partFile(sha256), true)
             }
@@ -109,37 +112,41 @@ open class HubCopies(
         }
 
         /**
-         * Names the part as the copy when its bytes hash to [sha256], and drops it otherwise; a taken fetch or a part
-         * gone meanwhile is [Kept.GONE]. The hash and the sync of the part run outside the folder's lock, so opening
-         * another Blob's copy never waits for them. Files past [mostBytes] then go, never this copy. Throws an
-         * IOException when the part cannot be read, synced or named.
+         * Names the part as the copy when its bytes hash to [sha256], and returns the copy; drops the part and returns
+         * null when they hash to something else. Only a [clear] or a [prune] removes a part a fetch is writing, so a
+         * part gone meanwhile is the fetch taken. The hash and the sync of the part run outside the folder's lock, so
+         * opening another Blob's copy never waits for them. Files past [mostBytes] then go, never this copy, though
+         * another fetch's room may take it before its reader opens it. Throws an IOException when the part cannot be
+         * read, synced or named.
          */
-        fun keep(): Kept {
+        fun keep(): File? {
+            check()
             val part = partFile(sha256)
-            if (taken || !part.isFile) return Kept.GONE
+            if (!part.isFile) throw Taken()
             val digest = try {
                 digestOf(part)
             } catch (missing: FileNotFoundException) {
                 if (part.isFile) throw missing
-                return Kept.GONE
+                throw Taken()
             }
             if (digest != sha256) {
                 part.delete()
-                return Kept.DIFFERENT
+                return null
             }
             try {
                 force(part)
             } catch (missing: NoSuchFileException) {
-                return Kept.GONE
+                throw Taken()
             }
             return synchronized(lock) {
                 state().size = null
-                if (state().taken || !part.isFile) return Kept.GONE
-                Files.move(part.toPath(), copyFile(sha256).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                if (state().taken || !part.isFile) throw Taken()
+                val copy = copyFile(sha256)
+                Files.move(part.toPath(), copy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 forceDirectory()
-                copyFile(sha256).setLastModified(clock.millis())
+                copy.setLastModified(clock.millis())
                 trim(sha256)
-                Kept.KEPT
+                copy
             }
         }
 

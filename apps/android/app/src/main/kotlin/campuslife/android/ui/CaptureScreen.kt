@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
@@ -26,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,50 +38,87 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.MaterialShelf
 import campuslife.android.record.Recordings
+import campuslife.wire.Material
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-/** Photos taken in the app (D15) and files picked in the system file picker (decision 14). */
+/** The camera seam: a viewfinder in the [Modifier] whose second argument closes it. */
+typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
+
+/**
+ * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
+ * 2). The camera, when the user asked for it here or in the recording tab, shows over all of it, an open material too,
+ * and Back closes it; otherwise an open material takes the screen. The permission is asked once per wish, also across a
+ * recreation while the system's dialog is up, and a refusal is said over whatever shows. [onPair] and [onSettings] go to the tabs an open asks for. [camera]
+ * stands in for CameraX in tests.
+ */
 @Composable
-fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
+fun CaptureScreen(
+    model: CaptureModel,
+    materials: MaterialsModel,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewer: MaterialViewer = PlatformViewer,
+    camera: CameraView? = null,
+) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
     val lastKept by model.lastKept.collectAsState()
     val recent by model.recent.collectAsState()
-    var camera by rememberSaveable { mutableStateOf(false) }
+    val shelf by materials.entries.collectAsStateWithLifecycle()
+    val session by materials.session.collectAsStateWithLifecycle()
+    val wanted by model.camera.collectAsState()
+    var allowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by rememberSaveable { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        camera = granted
+        asking = false
+        allowed = granted
         refused = !granted
+        if (!granted) model.closeCamera()
+    }
+    LaunchedEffect(wanted, allowed, asking) {
+        if (wanted && !allowed && !asking) {
+            asking = true
+            ask.launch(Manifest.permission.CAMERA)
+        }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
-    if (camera) {
+    MaterialExport(materials, session)
+    if (wanted && allowed) {
+        BackHandler(onBack = model::closeCamera)
         Column(modifier.fillMaxSize()) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
-            PhotoCamera(model, Modifier.weight(1f).fillMaxWidth()) { camera = false }
+            val shown = Modifier.weight(1f).fillMaxWidth()
+            if (camera != null) camera(shown, model::closeCamera) else PhotoCamera(model, shown, model::closeCamera)
+        }
+        return
+    }
+    val opening = session
+    if (opening != null) {
+        Column(modifier.fillMaxSize()) {
+            if (refused) Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            MaterialsSection(materials, opening, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
         }
         return
     }
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
-        Button(
-            onClick = {
-                if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    camera = true
-                } else {
-                    ask.launch(Manifest.permission.CAMERA)
-                }
-            },
-        ) { Text(stringResource(R.string.capture_photo)) }
+        Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
         if (refused) Text(stringResource(R.string.capture_camera_needed))
         OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
         when (lastKept) {
@@ -88,7 +127,9 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
             null -> Unit
         }
         Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
-        CaptureList(recent, Modifier.weight(1f).fillMaxWidth())
+        CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth())
+        Text(stringResource(R.string.materials_title), style = MaterialTheme.typography.titleSmall)
+        MaterialsSection(materials, null, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
     }
 }
 
@@ -148,19 +189,34 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
     }
 }
 
-/** The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). */
+/**
+ * The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
+ * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2).
+ */
 @Composable
-fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifier) {
+fun CaptureList(
+    entries: List<CaptureOutbox.Listed>,
+    materials: List<MaterialShelf.Entry> = emptyList(),
+    onView: (MaterialShelf.Entry) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     if (entries.isEmpty()) {
         Text(stringResource(R.string.capture_none), modifier)
         return
     }
+    val opens = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(stringResource(stateOf(entry.transfer)))
+                Text(stringResource(stateOf(entry.transfer)), Modifier.weight(1f))
+                for (material in opens[entry.id].orEmpty()) {
+                    val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
+                    OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }) {
+                        Text(stringResource(R.string.materials_open_capture))
+                    }
+                }
             }
         }
     }

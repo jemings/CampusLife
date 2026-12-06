@@ -3,6 +3,7 @@
 package campuslife.wire
 
 import java.math.BigDecimal
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -34,7 +35,11 @@ private val uuidRegex = Regex(UUID_PATTERN)
 
 fun isUuid(text: String): Boolean = uuidRegex.matches(text)
 
-/** A java.time value written as exactly one pattern, which is also the only form it reads. */
+/**
+ * A java.time value written as exactly one pattern, which is also the only form it reads. Text in another form is a
+ * [SerializationException], as any other value that does not read, so every reader that skips rows it cannot read
+ * skips it too.
+ */
 abstract class PatternSerializer<T : TemporalAccessor>(
     name: String,
     private val format: DateTimeFormatter,
@@ -44,7 +49,14 @@ abstract class PatternSerializer<T : TemporalAccessor>(
 
     override fun serialize(encoder: Encoder, value: T) = encoder.encodeString(format.format(value))
 
-    override fun deserialize(decoder: Decoder): T = parse(decoder.decodeString(), format)
+    override fun deserialize(decoder: Decoder): T {
+        val text = decoder.decodeString()
+        return try {
+            parse(text, format)
+        } catch (unread: DateTimeException) {
+            throw SerializationException("${descriptor.serialName} is not in its one form: $text", unread)
+        }
+    }
 }
 
 private fun strict(pattern: String): DateTimeFormatter =

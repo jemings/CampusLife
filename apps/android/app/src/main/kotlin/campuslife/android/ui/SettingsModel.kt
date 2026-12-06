@@ -11,12 +11,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * What the settings screen shows: local copies (decision 8), large uploads (D7), and whether the phone has a screen lock
- * (decision 12). The work runs in [scope], off the main thread in the app.
+ * What the settings screen shows: local copies (decision 8), large uploads (D7), whether the phone has a screen lock
+ * (decision 12), and "clear downloaded material", which [clearCopies] does (#76 decision 5). The work runs in [scope],
+ * off the main thread in the app.
  */
 class SettingsModel(
     private val settings: LocalSettings,
     private val cleanup: LocalCleanup,
+    private val clearCopies: () -> Unit,
     private val deviceSecure: () -> Boolean,
     private val scope: CoroutineScope,
 ) {
@@ -31,6 +33,8 @@ class SettingsModel(
         val freed: Int? = null,
         /** Copies committed but in no Hub backup yet, which are never dropped by themselves. */
         val waitingForBackup: Int = 0,
+        /** The copies fetched from the Hub to be opened were cleared. */
+        val copiesCleared: Boolean = false,
     )
 
     private val current = MutableStateFlow(State())
@@ -82,6 +86,14 @@ class SettingsModel(
 
     fun cancelFree() {
         current.update { it.copy(freeing = null) }
+    }
+
+    /** Drops every copy fetched from the Hub to be opened; the originals kept here stay. */
+    fun clearDownloaded() {
+        work {
+            clearCopies()
+            current.update { it.copy(copiesCleared = true) }
+        }
     }
 
     /** Runs [step] in [scope]; a store that cannot be read now leaves the screen as it was, not the app dead. */
