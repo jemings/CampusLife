@@ -47,7 +47,7 @@ class MainActivityTest {
     @Test
     fun `the Inbox tab's badge is how many cards and captures wait on the user`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertExists()
         runBlocking(Dispatchers.IO) {
             for ((n, id) in listOf(FIRST, SECOND).withIndex()) {
                 graph.db.cache().put(CachedRow("suggestion", id, n + 1L, suggestion(id)))

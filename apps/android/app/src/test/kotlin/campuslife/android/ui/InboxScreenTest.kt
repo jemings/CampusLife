@@ -159,7 +159,7 @@ class InboxScreenTest {
     @Test
     fun `a category outside the examples is kept and shown as it is, and one typed in is checked`() {
         cached(suggestion("""{"kind":"event","title":"해커톤","fields":{"category":"hackathon"}}"""), rev = 1)
-        cached(suggestion("""{"kind":"event","title":"세미나","fields":{"category":"seminar"}}"""), rev = 2)
+        cached(suggestion("""{"kind":"event","title":"학과 초청 강연","fields":{"category":"seminar"}}"""), rev = 2)
         val model = model()
         compose.setContent { InboxScreen(model) }
         waitFor("해커톤")
