@@ -28,6 +28,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
 import campuslife.android.data.Excerpts
@@ -35,7 +36,6 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.AcceptForm
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
@@ -44,15 +44,14 @@ import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.Material
-import campuslife.wire.Snapshot
-import campuslife.wire.Suggestion
 import campuslife.wire.wireJson
 import java.io.File
-import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -122,15 +121,13 @@ class InboxEvidenceTest {
         viewer = viewer,
     )
 
-    private val snapshots = mapOf(SNAPSHOT to Snapshot("https://example.invalid/notice?p=1", "text/html", Instant.parse("2026-03-02T01:00:00Z")))
-
     private fun snapshotLine() = text(R.string.inbox_snapshot, "https://example.invalid/notice?p=1", "text/html", "2026-03-02 10:00")
 
     @Test
     fun `a web snapshot's excerpt shows under its card, below what the snapshot says of the fetch`() {
         excerpt = flowOf(Excerpt.Coming, Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(card(web)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
@@ -141,7 +138,7 @@ class InboxEvidenceTest {
     fun `an excerpt cut at the cap says so`() {
         excerpt = flowOf(Excerpt.Shown("신청은 3월", cut = true))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(card(web)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
         compose.onNodeWithText("신청은 3월…").assertIsDisplayed()
     }
@@ -153,7 +150,7 @@ class InboxEvidenceTest {
             """[{"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":["제출 서류"],"block_index":1},
                 {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":["제출 서류"],"block_index":1}]""",
         )
-        compose.setContent { InboxList(shownOf(card(cited)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
 
         compose.onNodeWithText("제출 서류는 성적증명서입니다.").assertIsDisplayed()
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
@@ -164,7 +161,7 @@ class InboxEvidenceTest {
     fun `an excerpt that cannot come keeps the fetch line and says why in one line`() {
         excerpt = flowOf(Excerpt.Unavailable(Reason.OFFLINE))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(card(web)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.materials_reason_offline))).assertIsDisplayed()
@@ -174,7 +171,7 @@ class InboxEvidenceTest {
     fun `a large excerpt is not fetched and says so`() {
         excerpt = flowOf(Excerpt.Large)
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(card(web)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.inbox_excerpt_large)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_large_fetch)).assertDoesNotExist()
@@ -187,7 +184,7 @@ class InboxEvidenceTest {
                 {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":[],"block_index":0},
                 {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""",
         )
-        compose.setContent { InboxList(shownOf(card(cited)), NoActions, sources = sources()) }
+        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
 
         compose.onAllNodesWithText(text(R.string.inbox_open_page)).assertCountEquals(1)
         compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).assertIsDisplayed()
@@ -195,14 +192,14 @@ class InboxEvidenceTest {
 
     @Test
     fun `a pdf_page opens its Blob at its page in the Inbox, and Back returns to the card where it was`() {
-        val cards = (1..30).map { card(suggestion("[]", "제안 $it")) } +
-            card(suggestion("""[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""", "근거 있는 제안"))
+        val cited = suggestion("""[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""", "근거 있는 제안")
+        val shown = shownOf(*((1..30).map { suggestion("[]", "제안 $it") } + cited).toTypedArray())
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            InboxList(shownOf(*cards.toTypedArray()), NoActions, sources = sources())
+            InboxList(shown, NoActions, sources = sources())
         }
-        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(cards.last().suggestion.id))
+        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(idOf(cited)))
 
         compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performClick()
 
@@ -242,18 +239,21 @@ class InboxEvidenceTest {
     }
 
     private var made = 0
+    private var rev = 0L
 
-    private fun suggestion(evidence: String, title: String = "공지"): Suggestion = wireJson.decodeFromString(
-        Suggestion.serializer(),
+    /** A suggestion as the Hub sends one, citing [evidence]. */
+    private fun suggestion(evidence: String, title: String = "공지"): String =
         """{"id":"${"%08x-0000-4000-8000-%012x".format(++made, made)}","source_artifact_id":"$ARTIFACT","action":"create_item",
-            "proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,"fingerprint":"$SNAPSHOT","state":"open"}""",
-    )
+            "proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,"fingerprint":"$SNAPSHOT","state":"open"}"""
 
-    private fun card(suggestion: Suggestion) =
-        Review.Card(suggestion, Review.Decision.Open, false, AcceptForm.of(suggestion, ZoneId.of("Asia/Seoul")), snapshots)
+    private fun idOf(row: String): String = Regex("\"id\":\"([^\"]+)\"").find(row)!!.groupValues[1]
 
-    private fun shownOf(vararg cards: Review.Card) =
-        Review.Shown(cards.toList(), emptyList(), emptyList()) { id -> cards.firstOrNull { it.suggestion.id == id } }
+    /** [suggestions] as the Inbox shows them: cached with the web_snapshot Artifact of [SNAPSHOT], and read by Review. */
+    private fun shownOf(vararg suggestions: String): Review.Shown {
+        store.db.cache().put(CachedRow("artifact", SNAPSHOT_ARTIFACT, ++rev, SNAPSHOT_ROW))
+        for (row in suggestions) store.db.cache().put(CachedRow("suggestion", idOf(row), ++rev, row))
+        return runBlocking { Review(store.db, ZoneId.of("Asia/Seoul")).observe().first() }
+    }
 
     private object NoActions : InboxActions {
         override fun accept(suggestionId: String, changes: Map<Cell, CellValue>, onQueued: (Boolean) -> Unit) = Unit
@@ -278,6 +278,12 @@ class InboxEvidenceTest {
         val OTHER = "12".repeat(32)
         val RENDITION = "31".repeat(32)
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
+        const val SNAPSHOT_ARTIFACT = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+        /** The web_snapshot Artifact whose content is [SNAPSHOT], as the Hub sends it. */
+        const val SNAPSHOT_ROW = """{"id":"$SNAPSHOT_ARTIFACT","artifact_type":"web_snapshot","subject_ref":"capture:0f8fad5b-d9cb-469f-a165-70867728950e",
+            "job_key":"$SNAPSHOT","pipeline_version":"1","input_hashes":[],"content_blob":"$SNAPSHOT","created_at":"2026-03-02T01:00:00.000Z",
+            "fetched":{"final_url":"https://example.invalid/notice?p=1","media_type":"text/html"}}"""
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
 
         /** A lecture file whose current rendition is [RENDITION]. */

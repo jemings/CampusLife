@@ -17,6 +17,7 @@ import campuslife.wire.EditRule
 import campuslife.wire.Edits
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Locator
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
@@ -434,6 +435,27 @@ class ReviewTest {
         assertEquals(
             mapOf(SHA to Snapshot(page, "text/html", Instant.parse("2026-03-02T00:00:00Z"))),
             shown().card(id)!!.snapshots,
+        )
+    }
+
+    @Test
+    fun `a card carries the snapshot a doc_path Locator on a web page rests on, so its excerpt is asked`() {
+        val page = "https://club.example.invalid/notice"
+        hub.write("artifact", NEW_SNAPSHOT, snapshot(NEW_SNAPSHOT, page, "2026-03-02T00:00:00.000Z"))
+        val id = hubHas(
+            suggestion(
+                create("동아리 공지", "note"),
+                evidence = """[{"v":1,"kind":"doc_path","blob":"$SHA","heading_path":["모집 안내"],"block_index":0}]""",
+            ),
+        )
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        val card = shown().card(id)!!
+
+        assertEquals(mapOf(SHA to Snapshot(page, "text/html", Instant.parse("2026-03-02T00:00:00Z"))), card.snapshots)
+        assertEquals(
+            Excerpts.Ask(SHA, Locator.DocPath(1, SHA, listOf("모집 안내"), 0)),
+            Excerpts.ask(card.suggestion.locators().single(), card.snapshots),
         )
     }
 

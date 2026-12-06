@@ -9,12 +9,14 @@ import campuslife.android.sync.FakeHub
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.LARGE_BLOB_BYTES
 import campuslife.android.sync.MaterialFiles
+import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.ModelStore
 import campuslife.wire.Locator
 import campuslife.wire.Snapshot
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -197,6 +199,103 @@ class ExcerptsTest {
         assertNull(Excerpts.ask(Locator.Document(1, SNAPSHOT), snapshots))
     }
 
+    @Test
+    fun `a cited block past the bytes read shows the head`() {
+        val filler = "가".repeat(200_000)
+        extracted(
+            body(
+                block("머리 문단", listOf(), 0),
+                block(filler, listOf("본문"), 0),
+                block(filler, listOf("본문"), 1),
+                block("인용한 문단", listOf("끝"), 0),
+            ),
+        )
+
+        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("끝"), 0))) as Excerpt.Shown
+
+        assertTrue(excerpt.text.startsWith("머리 문단\n"))
+        assertTrue(excerpt.cut)
+    }
+
+    @Test
+    fun `a cut never splits a surrogate pair`() {
+        val long = "가".repeat(Excerpts.CHARS - 1) + "😀" + "나".repeat(10)
+        extracted(body(block(long, listOf(), 0)))
+
+        val excerpt = excerpt(head) as Excerpt.Shown
+
+        assertEquals("가".repeat(Excerpts.CHARS - 1), excerpt.text)
+        assertTrue(excerpt.cut)
+    }
+
+    @Test
+    fun `a cut never splits a grapheme`() {
+        val family = "👨\u200D👩\u200D👧"
+        val long = "가".repeat(Excerpts.CHARS - 3) + family + "나".repeat(10)
+        extracted(body(block(long, listOf(), 0)))
+
+        val excerpt = excerpt(head) as Excerpt.Shown
+
+        assertEquals("가".repeat(Excerpts.CHARS - 3), excerpt.text)
+        assertTrue(excerpt.cut)
+    }
+
+    @Test
+    fun `a body whose bytes are not UTF-8 shows nothing`() {
+        val good = body(block("본문", listOf(), 0))
+        val at = good.indexOfFirst { it == 0xEB.toByte() } // the first byte of 본 (EB B3 B8); every byte before it is ASCII
+        val bad = good.copyOf().also { it[at] = 0xFF.toByte() }
+        extracted(bad)
+
+        assertEquals(Excerpt.None, excerpt(head))
+    }
+
+    @Test
+    fun `an excerpt is read once for its extraction, and again only for a newer one`() {
+        extracted(body(block("본문", listOf(), 0)))
+        val materials = materials()
+        var opened = 0
+        val of = Excerpts(store.db) { blob, large ->
+            opened++
+            materials.open(blob, large)
+        }
+
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+        assertEquals(1, opened)
+
+        extracted(body(block("고친 본문", listOf(), 0)), at = "2026-03-03T01:00:01.000Z", id = NEWER_ID)
+
+        assertEquals(Excerpt.Shown("고친 본문", cut = false), excerpt(head, of))
+        assertEquals(2, opened)
+    }
+
+    @Test
+    fun `a copy gone before it was read is fetched again once`() {
+        extracted(body(block("본문", listOf(), 0)))
+        val materials = materials()
+        var opened = 0
+        val of = Excerpts(store.db) { blob, large ->
+            if (opened++ == 0) flowOf(Opened.Ready(File(folder.root, "gone"))) else materials.open(blob, large)
+        }
+
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+        assertEquals(2, opened)
+    }
+
+    @Test
+    fun `a copy gone again after it was fetched again says it was cleared`() {
+        extracted(body(block("본문", listOf(), 0)))
+        var opened = 0
+        val of = Excerpts(store.db) { _, _ ->
+            opened++
+            flowOf(Opened.Ready(File(folder.root, "gone")))
+        }
+
+        assertEquals(Excerpt.Unavailable(Reason.CLEARED), excerpt(head, of))
+        assertEquals(2, opened)
+    }
+
     private fun docPath(headings: List<String>, index: Long) = Locator.DocPath(1, SNAPSHOT, headings, index)
 
     private companion object {
@@ -208,6 +307,7 @@ class ExcerptsTest {
         const val SNAPSHOT_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
         const val EXTRACTION_ID = "8d9f7780-8536-41ef-855c-f18ad2fa1bf8"
         const val OLDER_ID = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
+        const val NEWER_ID = "2f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c"
 
         fun artifact(id: String, type: String, subject: String, content: String, at: String, fetched: Boolean = false): String {
             val fetch = if (fetched) ""","fetched":{"final_url":"https://example.invalid/notice","media_type":"text/html"}""" else ""
