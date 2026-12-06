@@ -469,7 +469,7 @@ class MaterialsScreenTest {
             { from, to -> saved += from to to },
             {},
             store.scope(),
-        )
+        ) { MaterialShelf.Named(null, null) }
     }
 
     @androidx.compose.runtime.Composable
@@ -537,7 +537,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope())
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope()) { MaterialShelf.Named(null, null) }
         return model to saved
     }
 

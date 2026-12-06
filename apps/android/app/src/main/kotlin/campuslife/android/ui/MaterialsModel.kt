@@ -84,7 +84,7 @@ class MaterialsModel(
     private val save: (from: File, to: Uri) -> Unit,
     private val discard: (Uri) -> Unit,
     private val scope: CoroutineScope,
-    private val named: (sha256: String) -> MaterialShelf.Named = { MaterialShelf.Named(null, null) },
+    private val named: (sha256: String) -> MaterialShelf.Named,
 ) : MaterialActions {
     /** What an open is for. */
     enum class Purpose { View, Export }
@@ -209,10 +209,14 @@ class MaterialsModel(
         }
     }
 
-    /** The subject whose key is [key]: a cited Blob, or the shelf file of that Attachment id while the shelf has it. */
+    /**
+     * The subject whose key is [key]: a cited Blob, named and typed as the cache knows it, or the shelf file of that
+     * Attachment id while the shelf has it.
+     */
     private suspend fun subjectOf(key: String): Subject? =
         if (key.startsWith(CITED)) {
-            Subject.Cited(key.removePrefix(CITED), null)
+            val blob = key.removePrefix(CITED)
+            named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
         } else {
             shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
         }

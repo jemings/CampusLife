@@ -126,7 +126,7 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, {}, store.scope())
+            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, {}, store.scope(), MaterialShelf(db)::named)
             captures.capture(Origin(OriginType.IMPORT), emptyList(), url = "https://example.invalid/x")
             db.cache().put(
                 CachedRow(
@@ -300,7 +300,7 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(flowOf(listOf(MATERIAL)), { _, _ -> opened }, { _, _ -> }, {}, store.scope())
+            val materials = MaterialsModel(flowOf(listOf(MATERIAL)), { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) })
             val content: @Composable () -> Unit = {
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val screen: @Composable () -> Unit = {
