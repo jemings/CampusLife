@@ -1,16 +1,10 @@
 package campuslife.android.data
 
 import android.util.JsonReader
-import android.util.Log
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Artifact
-import campuslife.wire.ArtifactType
-import campuslife.wire.EntityName
 import campuslife.wire.Locator
 import campuslife.wire.Snapshot
-import campuslife.wire.currentArtifact
-import campuslife.wire.wireJson
 import java.io.FileNotFoundException
 import java.io.FilterInputStream
 import java.io.IOException
@@ -23,8 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 
 /** What an Inbox card shows of a web snapshot's text. */
 sealed interface Excerpt {
@@ -57,45 +49,56 @@ interface ExcerptSource {
 }
 
 /**
- * A web snapshot's text as an Inbox card cites it (#76 PR3 decisions 1 and 2). The text is the current extraction
- * Artifact of the snapshot Blob (subject blob:<snapshot>, [currentArtifact]); its body comes only through [open], which
- * is MaterialFiles.open and checks the sha256, and a large Blob only with the user's yes. A doc_path shows the block
- * whose ref is that doc_path, else the head, said to be one; a web_snapshot shows the head, its anchor not being a place
- * the extracted text keeps. At most [READ_BYTES] of the body are read and at most [CHARS] characters shown. What an
- * ask showed is kept for its extraction, so it is read once, not each time its card is drawn.
+ * A web snapshot's text as an Inbox card cites it (#76 PR3 decisions 1 and 2). The text is the body of the current
+ * extraction Artifact of the snapshot Blob, as Review puts it on the card ([Extraction]); the body comes only through
+ * [open], which is MaterialFiles.open and checks the sha256, and a large Blob only with the user's yes. A doc_path shows
+ * the block whose ref is that doc_path, else the head, said to be one; a web_snapshot shows the head, its anchor not
+ * being a place the extracted text keeps. At most [READ_BYTES] of the body are read and at most [CHARS] characters
+ * shown. What an ask showed is kept, so it is read once, not each time its card is drawn, until the copies are cleared:
+ * [clears] counts the clears, the user's and a move to another Hub alike (HubCopies.clears).
  */
-class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: String, large: Boolean) -> Flow<Opened>) : ExcerptSource {
-    /** The excerpt of the snapshot Blob [snapshot]: the block [at] names, or the head when [at] is null or names none. */
-    data class Ask(val snapshot: String, val at: Locator.DocPath?)
+class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened>, private val clears: () -> Long) : ExcerptSource {
+    /** The extraction Artifact [id] whose content Blob [body] is a snapshot's text. */
+    data class Extraction(val id: String, val body: String)
 
-    /** What an ask showed, read from the extraction Artifact [extraction]. */
-    private class Read(val extraction: String, val excerpt: Excerpt)
+    /**
+     * The excerpt of the snapshot Blob [snapshot] from its extraction [extraction]: the block [at] names, or the head
+     * when [at] is null or names none. It is the key of what is kept, so a newer extraction is asked anew.
+     */
+    data class Ask(val snapshot: String, val extraction: Extraction, val at: Locator.DocPath?)
+
+    /** What an ask showed, read before the [clears]th clear. */
+    private class Read(val excerpt: Excerpt, val clears: Long)
 
     /** The asks read lately, the least lately used dropped first; guarded by itself. */
     private val known = object : LinkedHashMap<Ask, Read>(KEPT, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Ask, Read>?): Boolean = size > KEPT
     }
 
-    override fun kept(ask: Ask): Excerpt? = synchronized(known) { known[ask]?.excerpt }
+    override fun kept(ask: Ask): Excerpt? = synchronized(known) {
+        val read = known[ask] ?: return null
+        if (read.clears == clears()) {
+            read.excerpt
+        } else {
+            known.remove(ask)
+            null
+        }
+    }
 
     /**
-     * Reads the body once for each extraction: an ask read from the current one shows what it showed. A copy gone
-     * before it was read is fetched again once, as MaterialFiles' Ready says, then told as cleared.
+     * Reads the body once: an ask kept shows what it showed. A copy gone before it was read is fetched again once, as
+     * MaterialFiles' Ready says, then told as cleared. Only what the body says is kept, not why it did not come.
      */
     override fun of(ask: Ask, large: Boolean): Flow<Excerpt> = flow {
-        val extraction = extractionOf(ask.snapshot)
-        if (extraction == null) {
-            emit(Excerpt.None)
+        kept(ask)?.let {
+            emit(it)
             return@flow
         }
-        synchronized(known) { known[ask] }?.takeIf { it.extraction == extraction.id }?.let {
-            emit(it.excerpt)
-            return@flow
-        }
+        val clearsBefore = clears()
         var fetchedAgain = false
         while (true) {
             var gone = false
-            open(extraction.contentBlob, large).collect { opened ->
+            open(ask.extraction.body, large).collect { opened ->
                 when (opened) {
                     is Opened.Progress -> emit(Excerpt.Coming)
                     is Opened.Unavailable -> emit(Excerpt.Unavailable(opened.reason))
@@ -108,7 +111,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
                         }
                         when {
                             excerpt != null -> {
-                                synchronized(known) { known[ask] = Read(extraction.id, excerpt) }
+                                synchronized(known) { known[ask] = Read(excerpt, clearsBefore) }
                                 emit(excerpt)
                             }
                             fetchedAgain -> emit(Excerpt.Unavailable(Reason.CLEARED))
@@ -122,27 +125,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
         }
     }.flowOn(Dispatchers.IO)
 
-    /** The snapshot's current extraction; null when there is none, or it is not an Artifact. */
-    private fun extractionOf(snapshot: String): Artifact? {
-        val artifacts = db.cache().holding(EntityName.ARTIFACT.value, snapshot).mapNotNull(::parsed)
-        val current = currentArtifact(artifacts, "blob:$snapshot", ArtifactType.EXTRACTION.value) ?: return null
-        return try {
-            Artifact.read(current)
-        } catch (unreadable: IllegalArgumentException) {
-            Log.w(TAG, "the extraction of $snapshot cannot be read", unreadable)
-            null
-        }
-    }
-
-    private fun parsed(row: CachedRow): JsonObject? = try {
-        wireJson.parseToJsonElement(row.data).jsonObject
-    } catch (unreadable: IllegalArgumentException) {
-        null
-    }
-
     companion object {
-        private const val TAG = "Excerpts"
-
         /** The characters an excerpt shows at most. */
         const val CHARS = 500
 
@@ -155,14 +138,23 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
         /** The asks whose excerpts are kept. */
         private const val KEPT = 256
 
+        /** The Blob a Locator that may rest on a web page names: a web_snapshot's, or a doc_path's (citations.py). */
+        fun pageOf(locator: Locator): String? = when (locator) {
+            is Locator.WebSnapshot -> locator.blob
+            is Locator.DocPath -> locator.blob
+            else -> null
+        }
+
         /**
          * The excerpt [locator] has (#76 PR3 decision 2): a web_snapshot's head, or a doc_path's block when its Blob is a
-         * web snapshot among [snapshots]; no other kind or document has one.
+         * web snapshot among [snapshots]; no other kind or document has one, nor a snapshot without an extraction among
+         * [extractions], by the Blob it is of.
          */
-        fun ask(locator: Locator, snapshots: Map<String, Snapshot>): Ask? = when (locator) {
-            is Locator.WebSnapshot -> Ask(locator.blob, null)
-            is Locator.DocPath -> if (locator.blob in snapshots) Ask(locator.blob, locator) else null
-            else -> null
+        fun ask(locator: Locator, snapshots: Map<String, Snapshot>, extractions: Map<String, Extraction>): Ask? {
+            val blob = pageOf(locator) ?: return null
+            if (locator is Locator.DocPath && blob !in snapshots) return null
+            val extraction = extractions[blob] ?: return null
+            return Ask(blob, extraction, locator as? Locator.DocPath)
         }
 
         /**

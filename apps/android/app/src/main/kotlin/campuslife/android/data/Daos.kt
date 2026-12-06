@@ -160,15 +160,16 @@ interface OutboxDao {
 
 /**
  * What the Inbox is computed from (#64): the cached rows it reads and the web_snapshot Artifacts its cards show, then
- * every Mutation of a Suggestion this device keeps and the unfinished creates of Relations. Not sorted: a reader orders
- * what it needs by seq. A cached row is the JSON kotlinx wrote from the changes feed (SyncStore.applyPage), which
- * escapes no letter nor _, so a web_snapshot Artifact holds "web_snapshot" as is; another row that holds it is read and
- * passed over by its artifact_type.
+ * every Mutation of a Suggestion this device keeps and the unfinished creates of Relations; the extraction Artifacts too,
+ * whose current one by Blob is a snapshot's excerpt text (#76 PR3). Not sorted: a reader orders what it needs by seq.
+ * A cached row is the JSON kotlinx wrote from the changes feed (SyncStore.applyPage), which escapes no letter nor _, so
+ * a web_snapshot Artifact holds "web_snapshot" as is, and an extraction "extraction"; another row that holds either is
+ * read and passed over by its artifact_type.
  */
 private const val REVIEW_LAYERS = """
         SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
             WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation')
-                OR (entity = 'artifact' AND instr(data, '"web_snapshot"') > 0)
+                OR (entity = 'artifact' AND (instr(data, '"web_snapshot"') > 0 OR instr(data, '"extraction"') > 0))
         UNION ALL
         SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))

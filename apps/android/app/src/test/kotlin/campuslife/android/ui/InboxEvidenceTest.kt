@@ -100,7 +100,11 @@ class InboxEvidenceTest {
             { from, to -> saved += from to to },
             {},
             store.scope(),
-        ) { sha256 -> if (sha256 == RENDITION) MaterialShelf.Named("과제.doc", Material.PDF) else MaterialShelf.Named(null, null) }
+            MaterialShelf(store.db)::named,
+        )
+        // The file cited pages are named after: a document and its rendition, as the Hub sends them.
+        store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))
+        store.db.cache().put(CachedRow("artifact", LECTURE_RENDITION, ++rev, LECTURE_RENDITION_ROW))
     }
 
     @After
@@ -115,7 +119,7 @@ class InboxEvidenceTest {
         }
     }
 
-    private fun sources(onPair: () -> Unit = {}) = EvidenceSources(
+    private fun sources(onPair: () -> Unit = {}, onSettings: () -> Unit = {}) = EvidenceSources(
         citations,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
@@ -127,7 +131,7 @@ class InboxEvidenceTest {
             }
         },
         onPair = onPair,
-        onSettings = {},
+        onSettings = onSettings,
         viewer = viewer,
     )
 
@@ -141,7 +145,7 @@ class InboxEvidenceTest {
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
-        assertEquals(listOf(Excerpts.Ask(SNAPSHOT, null)), excerptsAsked)
+        assertEquals(listOf(Excerpts.Ask(SNAPSHOT, EXTRACTION, null)), excerptsAsked)
     }
 
     @Test
@@ -165,7 +169,7 @@ class InboxEvidenceTest {
         compose.onNodeWithText("제출 서류는 성적증명서입니다.").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_excerpt_missed)).assertDoesNotExist()
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
-        assertEquals(listOf(Excerpts.Ask(SNAPSHOT, Locator.DocPath(1, SNAPSHOT, listOf("제출 서류"), 1))), excerptsAsked)
+        assertEquals(listOf(Excerpts.Ask(SNAPSHOT, EXTRACTION, Locator.DocPath(1, SNAPSHOT, listOf("제출 서류"), 1))), excerptsAsked)
     }
 
     @Test
@@ -206,6 +210,30 @@ class InboxEvidenceTest {
         compose.onNodeWithText(text(R.string.materials_to_pairing)).performClick()
 
         assertEquals(1, toPairing)
+    }
+
+    @Test
+    fun `an excerpt that waits on room offers the way to the settings tab`() {
+        var toSettings = 0
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NO_ROOM)))
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources(onSettings = { toSettings++ })) }
+
+        compose.onNodeWithText(text(R.string.materials_to_settings)).performClick()
+
+        assertEquals(1, toSettings)
+        compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a snapshot whose extraction is gone shows no excerpt, not even one read before`() {
+        kept = Excerpt.Shown("옛 발췌", cut = false)
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web, extracted = false), NoActions, sources = sources()) }
+
+        compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
+        compose.onNodeWithText("옛 발췌").assertDoesNotExist()
+        assertEquals(emptyList<Excerpts.Ask>(), excerptsAsked)
     }
 
     @Test
@@ -327,9 +355,10 @@ class InboxEvidenceTest {
 
     private fun idOf(row: String): String = Regex("\"id\":\"([^\"]+)\"").find(row)!!.groupValues[1]
 
-    /** [suggestions] as the Inbox shows them: cached with the web_snapshot Artifact of [SNAPSHOT], and read by Review. */
-    private fun shownOf(vararg suggestions: String): Review.Shown {
+    /** [suggestions] as the Inbox shows them: cached with the web_snapshot Artifact of [SNAPSHOT] and, if [extracted], its extraction, and read by Review. */
+    private fun shownOf(vararg suggestions: String, extracted: Boolean = true): Review.Shown {
         store.db.cache().put(CachedRow("artifact", SNAPSHOT_ARTIFACT, ++rev, SNAPSHOT_ROW))
+        if (extracted) store.db.cache().put(CachedRow("artifact", EXTRACTION.id, ++rev, EXTRACTION_ROW))
         for (row in suggestions) store.db.cache().put(CachedRow("suggestion", idOf(row), ++rev, row))
         return runBlocking { Review(store.db, ZoneId.of("Asia/Seoul")).observe().first() }
     }
@@ -359,10 +388,25 @@ class InboxEvidenceTest {
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
         const val SNAPSHOT_ARTIFACT = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
+        /** The extraction of [SNAPSHOT], whose body the card's excerpt is read from. */
+        val EXTRACTION = Excerpts.Extraction("8d9f7780-8536-41ef-855c-f18ad2fa1bf8", "ab".repeat(32))
+        val EXTRACTION_ROW = """{"id":"${EXTRACTION.id}","artifact_type":"extraction","subject_ref":"blob:$SNAPSHOT",
+            "job_key":"${"34".repeat(32)}","pipeline_version":"1","input_hashes":["$SNAPSHOT"],"content_blob":"${EXTRACTION.body}",
+            "created_at":"2026-03-02T01:00:01.000Z"}"""
+
         /** The web_snapshot Artifact whose content is [SNAPSHOT], as the Hub sends it. */
         const val SNAPSHOT_ROW = """{"id":"$SNAPSHOT_ARTIFACT","artifact_type":"web_snapshot","subject_ref":"capture:0f8fad5b-d9cb-469f-a165-70867728950e",
             "job_key":"$SNAPSHOT","pipeline_version":"1","input_hashes":[],"content_blob":"$SNAPSHOT","created_at":"2026-03-02T01:00:00.000Z",
             "fetched":{"final_url":"https://example.invalid/notice?p=1","media_type":"text/html"}}"""
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
+        const val LECTURE = "00000000-0000-4000-8000-000000000022"
+        const val LECTURE_RENDITION = "00000000-0000-4000-8000-000000000031"
+
+        /** A lecture file, [OTHER], whose rendition is [RENDITION]. */
+        val LECTURE_ROW = """{"id":"$LECTURE","capture_id":"00000000-0000-4000-8000-000000000011","blob_sha256":"$OTHER","role":"file",
+            "cloud_policy":"local_only","original_filename":"과제.doc","detected_mime":"application/msword"}"""
+        val LECTURE_RENDITION_ROW = """{"id":"$LECTURE_RENDITION","artifact_type":"rendition","subject_ref":"blob:$OTHER",
+            "job_key":"${"33".repeat(32)}","pipeline_version":"libreoffice-1_24.2","input_hashes":["$OTHER"],"content_blob":"$RENDITION",
+            "created_at":"2026-03-02T01:00:00.000Z"}"""
     }
 }

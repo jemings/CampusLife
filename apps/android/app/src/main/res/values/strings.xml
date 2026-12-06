@@ -235,7 +235,7 @@
     <string name="inbox_excerpt_reason_damaged">받은 본문을 확인하거나 저장하지 못했습니다.</string>
     <string name="inbox_excerpt_reason_no_room">휴대폰에 남은 공간이 모자랍니다.</string>
     <string name="inbox_excerpt_reason_cleared">받는 중에 사본이 정리되었습니다.</string>
-    <string name="inbox_excerpt_large">발췌할 본문 %1$s를 데이터 요금제 네트워크로 받을까요?</string>
+    <string name="inbox_excerpt_large">발췌할 본문의 남은 %1$s를 데이터 요금제 네트워크로 받을까요?</string>
     <string name="inbox_open_page">이 쪽 열기</string>
     <string name="inbox_open_page_named">근거 %1$d쪽 열기</string>
     <string name="inbox_make">항목으로 만들기</string>

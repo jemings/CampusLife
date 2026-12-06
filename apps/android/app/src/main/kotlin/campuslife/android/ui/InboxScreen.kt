@@ -58,7 +58,6 @@ import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Proposal
-import campuslife.wire.Snapshot
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -232,7 +231,7 @@ private fun SuggestionCard(
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
-            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, words, sources)
+            for (locator in suggestion.locators()) Evidence(locator, card, words, sources)
             DecisionOf(card, actions, pressed, onEdit)
         }
     }
@@ -264,29 +263,31 @@ internal fun Headline(card: Review.Card) {
  * excerpt of its text (#76 PR3 decision 2); for a PDF page, with [sources], a button that opens it there.
  */
 @Composable
-private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: LocatorWords, sources: EvidenceSources?) {
+private fun Evidence(locator: Locator, card: Review.Card, words: LocatorWords, sources: EvidenceSources?) {
     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-    val ask = Excerpts.ask(locator, snapshots)
-    ask?.let { snapshots[it.snapshot] }?.let { snapshot ->
+    Excerpts.pageOf(locator)?.let { card.snapshots[it] }?.let { snapshot ->
         Text(
             stringResource(R.string.inbox_snapshot, snapshot.finalUrl, snapshot.mediaType, SHOWN_AT.format(snapshot.fetchedAt)),
             style = MaterialTheme.typography.bodySmall,
         )
     }
     if (sources == null) return
-    if (ask != null) ExcerptOf(ask, sources.excerpts)
+    Excerpts.ask(locator, card.snapshots, card.extractions)?.let { ask -> ExcerptOf(ask, sources) }
     CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources) }
 }
 
 /**
- * The excerpt [ask] names, as [excerpts] brings it; nothing when there is none to show. One read before shows at once.
- * One that did not come says why in a line, with "다시 시도" when trying again may bring it; a large body asks first.
+ * The excerpt [ask] names, as [sources] brings it; nothing when there is none to show. One read before shows at once.
+ * One that did not come says why in a line, with what leads on: "다시 시도", which shows the excerpt coming until the
+ * answer, or the tab that mends the reason. A large body asks first.
  */
 @Composable
-private fun ExcerptOf(ask: Excerpts.Ask, excerpts: ExcerptSource) {
+private fun ExcerptOf(ask: Excerpts.Ask, sources: EvidenceSources) {
+    val excerpts = sources.excerpts
     var attempt by remember(ask) { mutableIntStateOf(0) }
     var large by remember(ask) { mutableStateOf(false) }
     val now by produceState(excerpts.kept(ask) ?: Excerpt.Coming, ask, attempt, large) {
+        if (attempt > 0 || large) value = Excerpt.Coming
         excerpts.of(ask, large).collect { value = it }
     }
     when (val shown = now) {
@@ -301,8 +302,13 @@ private fun ExcerptOf(ask: Excerpts.Ask, excerpts: ExcerptSource) {
                 stringResource(R.string.inbox_excerpt_unavailable, stringResource(excerptReason(shown.reason))),
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (shown.reason != Reason.NOT_ON_HUB) {
-                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.materials_retry)) }
+            when (shown.reason) {
+                Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB ->
+                    TextButton(onClick = sources.onPair) { Text(stringResource(R.string.materials_to_pairing)) }
+                Reason.NO_ROOM -> TextButton(onClick = sources.onSettings) { Text(stringResource(R.string.materials_to_settings)) }
+                Reason.OFFLINE, Reason.DAMAGED, Reason.CLEARED ->
+                    TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.materials_retry)) }
+                Reason.NOT_ON_HUB -> Unit
             }
         }
         is Excerpt.Large -> {

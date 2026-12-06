@@ -193,8 +193,11 @@ class AppGraph(
     /** The PDF pages Inbox evidence cites (#76 PR3), opened in the Inbox tab: a model of its own, as the tab's state is. */
     val citations: MaterialsModel by lazy { materialsModel() }
 
-    /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
-    val excerpts: Excerpts by lazy { Excerpts(db, materials::open) }
+    /**
+     * The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]; what they keep is
+     * forgotten when the copies are cleared, by the user or by a move to another Hub.
+     */
+    val excerpts: Excerpts by lazy { Excerpts(materials::open) { copies.clears } }
 
     private fun materialsModel(): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)

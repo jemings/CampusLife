@@ -246,11 +246,10 @@ class AppGraphTest {
             """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
         val sha = digest(body.toByteArray())
         File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
-        offMain {
-            graph.db.cache().put(artifactRow("00000000-0000-4000-8000-000000000041", "extraction", "blob:$snapshot", sha))
-        }
 
-        val excerpt = runBlocking { withTimeout(10_000) { graph.excerpts.of(Excerpts.Ask(snapshot, null)).last() } }
+        val ask = Excerpts.Ask(snapshot, Excerpts.Extraction("00000000-0000-4000-8000-000000000041", sha), null)
+
+        val excerpt = runBlocking { withTimeout(10_000) { graph.excerpts.of(ask).last() } }
 
         assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), excerpt)
     }
@@ -264,10 +263,7 @@ class AppGraphTest {
             """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
         val sha = digest(body.toByteArray())
         File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
-        offMain {
-            graph.db.cache().put(artifactRow("00000000-0000-4000-8000-000000000041", "extraction", "blob:$snapshot", sha))
-        }
-        val head = Excerpts.Ask(snapshot, null)
+        val head = Excerpts.Ask(snapshot, Excerpts.Extraction("00000000-0000-4000-8000-000000000041", sha), null)
         val read = { runBlocking { withTimeout(10_000) { graph.excerpts.of(head).last() } } }
 
         assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), read())
@@ -298,14 +294,6 @@ class AppGraphTest {
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    private fun artifactRow(id: String, type: String, subject: String, content: String) = CachedRow(
-        "artifact",
-        id,
-        1,
-        """{"id": "$id", "artifact_type": "$type", "subject_ref": "$subject", "job_key": "$type:$id", "pipeline_version": "1",
-           "input_hashes": [], "content_blob": "$content", "created_at": "2026-03-02T01:00:01.000Z"}""",
-    )
 
     private fun fileRow(id: String, sha: String) = CachedRow(
         "attachment",

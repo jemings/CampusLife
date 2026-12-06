@@ -1,8 +1,5 @@
 package campuslife.android.data
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.SyncStoreTest.MovingClock
 import campuslife.android.sync.FakeHub
@@ -11,7 +8,6 @@ import campuslife.android.sync.LARGE_BLOB_BYTES
 import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.android.ui.ModelStore
 import campuslife.wire.Locator
 import campuslife.wire.Snapshot
 import java.io.File
@@ -22,7 +18,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,28 +28,21 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 /**
- * A web snapshot's text as an Inbox card cites it (#76 PR3 decision 2): the current extraction Artifact of the snapshot
- * Blob, its body fetched through MaterialFiles, the cited block or the head, within the cap.
+ * A web snapshot's text as an Inbox card cites it (#76 PR3 decision 2): the body of the extraction the card names,
+ * fetched through MaterialFiles, the cited block or the head, within the cap, and kept until a newer extraction or a clear.
  */
 @RunWith(AndroidJUnit4::class)
 class ExcerptsTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var store: ModelStore
     private val hub = FakeHub()
     private var metered = false
-    private var rev = 0L
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         hub.stored[SNAPSHOT] = PAGE
     }
-
-    @After
-    fun close() = store.close()
 
     private fun materials(largeBytes: Long = LARGE_BLOB_BYTES) = MaterialFiles(
         BlobFiles(File(folder.root, "blobs")),
@@ -64,32 +52,30 @@ class ExcerptsTest {
         largeBytes = largeBytes,
     )
 
-    private fun excerpts(materials: MaterialFiles = materials()) = Excerpts(store.db, materials::open)
+    /** How many times the copies were cleared, as HubCopies.clears counts. */
+    private var clears = 0L
 
-    private fun cached(json: String) {
-        val id = Regex("\"id\":\"([^\"]+)\"").find(json)!!.groupValues[1]
-        store.db.cache().put(CachedRow("artifact", id, ++rev, json))
-    }
+    private fun excerpts(materials: MaterialFiles = materials()) = Excerpts(materials::open) { clears }
 
-    /** The web_snapshot Artifact of [SNAPSHOT], and an extraction of it whose body is [body], recorded at [at]. */
-    private fun extracted(body: ByteArray, at: String = "2026-03-02T01:00:01.000Z", id: String = EXTRACTION_ID): String {
+    /** The current extraction of [SNAPSHOT], as Review puts it on a card. */
+    private lateinit var current: Excerpts.Extraction
+
+    /** An extraction [id] of [SNAPSHOT] whose body is [body], on the Hub: from now on the current one. */
+    private fun extracted(body: ByteArray, id: String = EXTRACTION_ID): String {
         val sha = FakeHub.digestOf(body)
         hub.stored[sha] = body
-        cached(artifact(SNAPSHOT_ID, "web_snapshot", "capture:$CAPTURE", SNAPSHOT, "2026-03-02T01:00:00.000Z", fetched = true))
-        cached(artifact(id, "extraction", "blob:$SNAPSHOT", sha, at))
+        current = Excerpts.Extraction(id, sha)
         return sha
     }
 
     private fun excerpt(ask: Excerpts.Ask, of: Excerpts = excerpts()): Excerpt = runBlocking { of.of(ask).last() }
 
-    private val head = Excerpts.Ask(SNAPSHOT, null)
+    private val head: Excerpts.Ask get() = Excerpts.Ask(SNAPSHOT, current, null)
+
+    private fun at(path: Locator.DocPath) = Excerpts.Ask(SNAPSHOT, current, path)
 
     @Test
-    fun `a web snapshot's excerpt is the head of its current extraction, fetched from the Hub`() {
-        val older = body(block("예전 공지 본문", listOf(), 0))
-        val olderSha = FakeHub.digestOf(older)
-        hub.stored[olderSha] = older
-        cached(artifact(OLDER_ID, "extraction", "blob:$SNAPSHOT", olderSha, "2026-03-01T01:00:01.000Z"))
+    fun `a web snapshot's excerpt is the head of its extraction, whose body is fetched from the Hub`() {
         val body = extracted(body(block("2026 장학금 공지", listOf(), 0, "heading"), block("신청은 3월 16일까지입니다.", listOf("2026 장학금 공지"), 0)))
 
         val excerpt = excerpt(head)
@@ -97,7 +83,6 @@ class ExcerptsTest {
         assertEquals(Excerpt.Shown("2026 장학금 공지\n신청은 3월 16일까지입니다.", cut = false), excerpt)
         assertEquals(1, hub.asked("GET", "/v1/blobs/$body").size)
         assertTrue(hub.asked("GET", "/v1/blobs/$SNAPSHOT").isEmpty())
-        assertTrue(hub.asked("GET", "/v1/blobs/$olderSha").isEmpty())
     }
 
     @Test
@@ -110,7 +95,7 @@ class ExcerptsTest {
             ),
         )
 
-        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("2026 장학금 공지", "제출 서류"), 1)))
+        val excerpt = excerpt(at(docPath(listOf("2026 장학금 공지", "제출 서류"), 1)))
 
         assertEquals(Excerpt.Shown("제출 서류는 성적증명서입니다.", cut = false), excerpt)
     }
@@ -119,7 +104,7 @@ class ExcerptsTest {
     fun `a doc_path no block of the extraction names shows the head`() {
         extracted(body(block("머리 문단", listOf(), 0), block("둘째 문단", listOf(), 1)))
 
-        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("없는 제목"), 7)))
+        val excerpt = excerpt(at(docPath(listOf("없는 제목"), 7)))
 
         assertEquals(Excerpt.Shown("머리 문단\n둘째 문단", cut = false, missed = true), excerpt)
     }
@@ -140,7 +125,7 @@ class ExcerptsTest {
         val long = "제출 서류 안내 ".repeat(Excerpts.CHARS)
         extracted(body(block("머리", listOf(), 0), block(long, listOf("서류"), 0)))
 
-        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("서류"), 0))) as Excerpt.Shown
+        val excerpt = excerpt(at(docPath(listOf("서류"), 0))) as Excerpt.Shown
 
         assertEquals(long.take(Excerpts.CHARS), excerpt.text)
         assertTrue(excerpt.cut)
@@ -170,14 +155,6 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `a snapshot not extracted yet shows nothing, and nothing is fetched`() {
-        cached(artifact(SNAPSHOT_ID, "web_snapshot", "capture:$CAPTURE", SNAPSHOT, "2026-03-02T01:00:00.000Z", fetched = true))
-
-        assertEquals(Excerpt.None, excerpt(head))
-        assertTrue(hub.requests.isEmpty())
-    }
-
-    @Test
     fun `a large body over a metered network is not fetched until the user says yes`() {
         extracted(body(block("본문", listOf(), 0)))
         metered = true
@@ -191,15 +168,20 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `web_snapshot and doc_path on a snapshot have an excerpt, no other kind or document does`() {
+    fun `web_snapshot and doc_path on an extracted snapshot have an excerpt, no other kind, document or snapshot does`() {
         val snapshots = mapOf(SNAPSHOT to Snapshot("https://example.invalid/notice", "text/html", Instant.parse("2026-03-02T01:00:00Z")))
+        val extraction = Excerpts.Extraction(EXTRACTION_ID, "ab".repeat(32))
+        val extractions = mapOf(SNAPSHOT to extraction, OTHER to Excerpts.Extraction(OLDER_ID, "cd".repeat(32)))
+        val web = Locator.WebSnapshot(1, SNAPSHOT, "https://example.invalid/notice", "s2")
         val onPage = docPath(listOf("제목"), 2)
 
-        assertEquals(Excerpts.Ask(SNAPSHOT, null), Excerpts.ask(Locator.WebSnapshot(1, SNAPSHOT, "https://example.invalid/notice", "s2"), snapshots))
-        assertEquals(Excerpts.Ask(SNAPSHOT, onPage), Excerpts.ask(onPage, snapshots))
-        assertNull(Excerpts.ask(Locator.DocPath(1, OTHER, listOf("제목"), 2), snapshots))
-        assertNull(Excerpts.ask(Locator.PdfPage(1, SNAPSHOT, 1), snapshots))
-        assertNull(Excerpts.ask(Locator.Document(1, SNAPSHOT), snapshots))
+        assertEquals(Excerpts.Ask(SNAPSHOT, extraction, null), Excerpts.ask(web, snapshots, extractions))
+        assertEquals(Excerpts.Ask(SNAPSHOT, extraction, onPage), Excerpts.ask(onPage, snapshots, extractions))
+        assertNull(Excerpts.ask(Locator.DocPath(1, OTHER, listOf("제목"), 2), snapshots, extractions))
+        assertNull(Excerpts.ask(Locator.PdfPage(1, SNAPSHOT, 1), snapshots, extractions))
+        assertNull(Excerpts.ask(Locator.Document(1, SNAPSHOT), snapshots, extractions))
+        assertNull(Excerpts.ask(web, snapshots, emptyMap()))
+        assertNull(Excerpts.ask(onPage, snapshots, emptyMap()))
     }
 
     @Test
@@ -214,7 +196,7 @@ class ExcerptsTest {
             ),
         )
 
-        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("끝"), 0))) as Excerpt.Shown
+        val excerpt = excerpt(at(docPath(listOf("끝"), 0))) as Excerpt.Shown
 
         assertTrue(excerpt.text.startsWith("머리 문단\n"))
         assertTrue(excerpt.cut)
@@ -259,17 +241,17 @@ class ExcerptsTest {
         extracted(body(block("본문", listOf(), 0)))
         val materials = materials()
         var opened = 0
-        val of = Excerpts(store.db) { blob, large ->
+        val of = Excerpts({ blob, large ->
             opened++
             materials.open(blob, large)
-        }
+        }) { clears }
 
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(Excerpt.Shown("본문", cut = false), of.kept(head))
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(1, opened)
 
-        extracted(body(block("고친 본문", listOf(), 0)), at = "2026-03-03T01:00:01.000Z", id = NEWER_ID)
+        extracted(body(block("고친 본문", listOf(), 0)), id = NEWER_ID)
 
         assertEquals(Excerpt.Shown("고친 본문", cut = false), excerpt(head, of))
         assertEquals(2, opened)
@@ -280,9 +262,9 @@ class ExcerptsTest {
         extracted(body(block("본문", listOf(), 0)))
         val materials = materials()
         var opened = 0
-        val of = Excerpts(store.db) { blob, large ->
+        val of = Excerpts({ blob, large ->
             if (opened++ == 0) flowOf(Opened.Ready(File(folder.root, "gone"))) else materials.open(blob, large)
-        }
+        }) { clears }
 
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(2, opened)
@@ -292,10 +274,10 @@ class ExcerptsTest {
     fun `a copy gone again after it was fetched again says it was cleared`() {
         extracted(body(block("본문", listOf(), 0)))
         var opened = 0
-        val of = Excerpts(store.db) { _, _ ->
+        val of = Excerpts({ _, _ ->
             opened++
             flowOf(Opened.Ready(File(folder.root, "gone")))
-        }
+        }) { clears }
 
         assertEquals(Excerpt.Unavailable(Reason.CLEARED), excerpt(head, of))
         assertEquals(2, opened)
@@ -313,7 +295,7 @@ class ExcerptsTest {
             ),
         )
 
-        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("끝"), 0))) as Excerpt.Shown
+        val excerpt = excerpt(at(docPath(listOf("끝"), 0))) as Excerpt.Shown
 
         assertTrue(excerpt.text.startsWith("머리 문단\n"))
         assertTrue(excerpt.cut)
@@ -326,9 +308,23 @@ class ExcerptsTest {
         val of = excerpts()
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
 
-        extracted(body(block("고친 본문", listOf(), 0)), at = "2026-03-03T01:00:01.000Z", id = NEWER_ID)
+        val before = head
+        extracted(body(block("고친 본문", listOf(), 0)), id = NEWER_ID)
 
         assertNull(of.kept(head))
+        assertEquals(Excerpt.Shown("본문", cut = false), of.kept(before))
+    }
+
+    @Test
+    fun `a clear of the copies forgets what was read`() {
+        extracted(body(block("본문", listOf(), 0)))
+        val of = excerpts()
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+
+        clears++
+
+        assertNull(of.kept(head))
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
     }
 
     @Test
@@ -357,17 +353,9 @@ class ExcerptsTest {
         val PAGE = "<html><body><h1>2026 장학금 공지</h1><p>신청은 3월 16일까지입니다.</p></body></html>".toByteArray()
         val SNAPSHOT = FakeHub.digestOf(PAGE)
         const val OTHER = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
-        const val CAPTURE = "0f8fad5b-d9cb-469f-a165-70867728950e"
-        const val SNAPSHOT_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
         const val EXTRACTION_ID = "8d9f7780-8536-41ef-855c-f18ad2fa1bf8"
         const val OLDER_ID = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
         const val NEWER_ID = "2f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c"
-
-        fun artifact(id: String, type: String, subject: String, content: String, at: String, fetched: Boolean = false): String {
-            val fetch = if (fetched) ""","fetched":{"final_url":"https://example.invalid/notice","media_type":"text/html"}""" else ""
-            return """{"artifact_type":"$type","content_blob":"$content","created_at":"$at","id":"$id","input_hashes":[],""" +
-                """"job_key":"$type:$id","pipeline_version":"1","subject_ref":"$subject"$fetch}"""
-        }
 
         var blocks = 0
 
