@@ -7,10 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTouchHeightIsAtLeast
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,11 +32,20 @@ import campuslife.wire.OriginType
 import java.io.File
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** What "Hub의 자료" shows (#76 PR2): each Material, each step of an open, what each reason asks the user to do. */
+/** The node's touch area is at least [least] tall, the 48dp a button needs (#64), whatever its drawn size. */
+private fun SemanticsNodeInteraction.assertTouchHeightIsAtLeast(least: Dp): SemanticsNodeInteraction {
+    val node = fetchSemanticsNode()
+    val height = with(node.layoutInfo.density) { node.touchBoundsInRoot.height.toDp() }
+    assertTrue("a touch area $height tall, under $least", height >= least)
+    return this
+}
+
 @RunWith(AndroidJUnit4::class)
 class MaterialsScreenTest {
     @get:Rule
