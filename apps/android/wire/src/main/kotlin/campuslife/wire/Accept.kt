@@ -105,7 +105,7 @@ class AcceptForm private constructor(
     private val zone: ZoneId,
 ) {
     private val allDay: Boolean =
-        (proposals[Cell.ALL_DAY] as? JsonPrimitive)?.booleanOrNull ?: DATES.any { proposals[it] is JsonObject }
+        (proposals[Cell.ALL_DAY] as? JsonPrimitive)?.booleanOrNull ?: false
 
     /** The zone a create's local dates turn into instants in: that of the first of them, so its days stay in order. */
     private val dayZone: ZoneId =
@@ -163,7 +163,7 @@ class AcceptForm private constructor(
             .takeIf { it.isNotBlank() }?.let(::JsonPrimitive)
         is CellValue.When -> encode(
             if (allDay) {
-                val tz = (proposals[cell]?.let(::dateOf) as? DateValue.On)?.day?.tz ?: zone.id
+                val tz = zone.id
                 DateValue.On(LocalDay(value.date, tz))
             } else {
                 DateValue.At(ZonedDateTime.of(value.date, value.time, zone).toInstant())
@@ -183,9 +183,7 @@ class AcceptForm private constructor(
     private fun moved(cell: Cell, date: DateValue, allDay: Boolean): JsonElement = encode(
         when {
             date is DateValue.At && allDay -> DateValue.On(LocalDay(date.instant.atZone(zone).toLocalDate(), zone.id))
-            date is DateValue.On && !allDay -> befores[cell]?.let(::dateOf) as? DateValue.At
-                ?: DateValue.At(date.day.date.plusDays(if (cell == Cell.ENDS_AT) 1 else 0).atStartOfDay(dayZone).toInstant())
-            else -> date
+                        else -> date
         },
     )
 
