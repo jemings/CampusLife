@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
@@ -56,16 +57,22 @@ class MainActivityTest {
     @Test
     fun `leaving the capture tab closes the camera, and coming back does not open it`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).performClick()
+        tab(R.string.tab_capture)
         compose.runOnIdle { graph.capture.openCamera() }
 
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_settings)).performClick()
+        tab(R.string.tab_settings)
         compose.waitForIdle()
 
         assertFalse(graph.capture.camera.value)
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).performClick()
+        tab(R.string.tab_capture)
         compose.waitForIdle()
         assertFalse(graph.capture.camera.value)
+    }
+
+    /** Presses the tab named [name], scrolled into view first: the tab row scrolls, and a narrow screen hides some. */
+    private fun tab(name: Int) {
+        compose.onNodeWithText(compose.activity.getString(name)).performScrollTo().performClick()
+        compose.onNodeWithText(compose.activity.getString(name)).assertIsSelected()
     }
 
     @Test
