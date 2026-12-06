@@ -173,7 +173,6 @@ open class HubCopies(
 
     /** Drops every copy and part, as the user's "clear downloaded material" and a move to another Hub do. */
     fun clear(): Unit = synchronized(lock) {
-        for (state in writing.values) state.taken = true
         for (file in files()) file.delete()
     }
 
