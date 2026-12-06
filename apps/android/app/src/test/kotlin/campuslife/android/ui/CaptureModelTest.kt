@@ -42,14 +42,14 @@ class CaptureModelTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    private val scope = ModelScope()
-    private lateinit var db: CampusLifeDatabase
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
     private lateinit var sync: SyncStore
     private lateinit var model: CaptureModel
 
     @Before
     fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         val files = BlobFiles(folder.newFolder("blobs"))
         val captures = CaptureOutbox(db, files, Clock.systemUTC())
         sync = SyncStore(db, files, Clock.systemUTC(), HubCopies(folder.newFolder(), Clock.systemUTC()))
@@ -61,14 +61,13 @@ class CaptureModelTest {
             captures.observeRecent(),
             recordings.state,
             context.contentResolver,
-            scope,
+            store.scope(),
         )
     }
 
     @After
     fun close() {
-        scope.close()
-        db.close()
+        store.close()
     }
 
     @Test

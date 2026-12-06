@@ -32,24 +32,22 @@ class CampusScreenTest {
     val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var db: CampusLifeDatabase
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
     private lateinit var campus: Campus
     private lateinit var model: CampusModel
 
     @Before
     fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         campus = Campus(UserData(db))
         val settings = AlarmSettings(context.getSharedPreferences("campus-screen-test", Context.MODE_PRIVATE))
-        model = CampusModel(campus, settings, {}, scope)
+        model = CampusModel(campus, settings, {}, store.scope())
     }
-
-    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.close()
-        db.close()
+        store.close()
     }
 
     @Test
