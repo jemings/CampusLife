@@ -67,6 +67,10 @@ open class HubCopies(
         fun makeRoom(from: Long, size: Long): Boolean = synchronized(lock) {
             state().size = null
             val needed = size - from + ROOM_MARGIN
+            if (free() >= needed) {
+                state().size = size
+                return true
+            }
             val spare = spare(files(), sha256)
             if (free() + spare.sumOf { it.length() } < needed) return false
             for (file in spare) {
