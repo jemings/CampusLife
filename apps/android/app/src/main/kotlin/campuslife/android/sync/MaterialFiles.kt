@@ -55,10 +55,16 @@ class MaterialFiles(
         /** The answer came from a Hub other than the one paired, as after it was restored elsewhere. */
         OTHER_HUB,
 
-        /** The bytes never hashed to the sha256, or this device failed to write or name them; opening again may do. */
+        /**
+         * The bytes never hashed to the sha256, or this device failed to write or name them with room left on the
+         * volume; opening again may do.
+         */
         DAMAGED,
 
-        /** The volume lacks room for the rest of the Blob and [HubCopies.ROOM_MARGIN]; freeing space is what helps. */
+        /**
+         * The volume lacks room for the rest of the Blob and [HubCopies.ROOM_MARGIN], or filled up while the Blob was
+         * written; freeing space is what helps.
+         */
         NO_ROOM,
 
         /** The copies were cleared, or the Blob's part pruned, while it came; opening again fetches it anew. */
@@ -128,8 +134,11 @@ class MaterialFiles(
             },
         )
     } catch (unkept: IOException) {
-        Opened.Unavailable(Reason.DAMAGED)
+        Opened.Unavailable(failed())
     }
+
+    /** Why writing, syncing or naming failed, as far as the user can act on it. */
+    private fun failed(): Reason = if (copies.shortOfRoom()) Reason.NO_ROOM else Reason.DAMAGED
 
     private enum class Step { WHOLE, ELSEWHERE, NO_ROOM, NOT_WRITTEN, TAKEN }
 
@@ -153,7 +162,7 @@ class MaterialFiles(
             when (step) {
                 Step.TAKEN -> return null
                 Step.NO_ROOM -> return Opened.Unavailable(Reason.NO_ROOM)
-                Step.NOT_WRITTEN -> return Opened.Unavailable(Reason.DAMAGED)
+                Step.NOT_WRITTEN -> return Opened.Unavailable(failed())
                 Step.ELSEWHERE -> fetch.dropPart()
                 Step.WHOLE -> when (fetch.keep()) {
                     HubCopies.Kept.KEPT -> return copies.copy(fetch.sha256)?.let(Opened::Ready)

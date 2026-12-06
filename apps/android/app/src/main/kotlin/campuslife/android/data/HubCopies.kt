@@ -185,6 +185,12 @@ open class HubCopies(
         for (file in files()) file.delete()
     }
 
+    /**
+     * Whether the volume has less than [ROOM_MARGIN] left. After a write, sync or name failed, this tells a full volume
+     * (ENOSPC) from other failures alike on the JDK and on ART, whose IOExceptions word and wrap the errno differently.
+     */
+    fun shortOfRoom(): Boolean = room() < ROOM_MARGIN
+
     /** Puts [file]'s bytes on the disk; a file gone meanwhile throws NoSuchFileException. */
     protected open fun force(file: File) {
         FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
