@@ -200,8 +200,8 @@ private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> 
     Text(stringResource(reasonText(reason)))
     val (label, act) = when (reason) {
         Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB -> R.string.materials_to_pairing to onPair
-        Reason.DAMAGED -> R.string.materials_retry to actions::retry
-        Reason.OFFLINE, Reason.NOT_ON_HUB -> R.string.materials_back to actions::close
+        Reason.OFFLINE, Reason.DAMAGED -> R.string.materials_retry to actions::retry
+        Reason.NOT_ON_HUB -> R.string.materials_back to actions::close
         Reason.NO_ROOM -> R.string.materials_to_settings to onSettings
         Reason.CLEARED -> R.string.materials_reopen to actions::retry
     }
