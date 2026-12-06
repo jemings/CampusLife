@@ -268,6 +268,24 @@ class MaterialFilesTest {
     }
 
     @Test
+    fun `a Blob comes from the Hub while another is still on its way`() = runBlocking {
+        val other = "다른 강의 자료".repeat(4000).toByteArray()
+        val otherSha = FakeHub.digestOf(other)
+        hub.stored[otherSha] = other
+        val materials = materials()
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
+        val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
+        while (downloads(otherSha).isEmpty()) delay(10)
+        try {
+            assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
+        } finally {
+            gate.countDown()
+            slow.await()
+        }
+    }
+
+    @Test
     fun `two opens of one Blob fetch it once`() = runBlocking {
         val gate = CountDownLatch(1)
         hub.once({ it.path == "/v1/blobs/$sha" }) { request -> held(request, slides, gate) }
