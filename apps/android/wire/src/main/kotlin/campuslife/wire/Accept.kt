@@ -5,7 +5,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.regex.Pattern
 import kotlin.reflect.KClass
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -82,14 +81,20 @@ enum class EditRule {
     RANGE_ORDER,
 }
 
-/** The pattern of capture/capture.json#/properties/url, as the contract writes it. */
-const val URL_PATTERN = "^https?://[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$"
+/**
+ * What the contract's \s matches, as a character class body: ECMA-262's WhiteSpace (U+0009, U+000B, U+000C, the Zs
+ * spaces, U+FEFF) and LineTerminator (U+000A, U+000D, U+2028, U+2029). Written out, so the JDK and ART, whose \s
+ * differ from it and from each other, read one set.
+ */
+const val ECMA_SPACE = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
+
+/** The pattern of capture/capture.json#/properties/url, its \s written as [ECMA_SPACE]. */
+const val URL_PATTERN = "^https?://[^" + ECMA_SPACE + "\\u0000-\\u001f\\u007f-\\u009f]+$"
 
 /** The pattern of common/open_name.json, as the contract writes it. */
 const val OPEN_NAME_PATTERN = "^[a-z][a-z_]*$"
 
-/** \s as the contract (ECMA-262) and the Hub (Python) read it: any Unicode space, the ideographic one too. */
-private val urlRegex = Pattern.compile(URL_PATTERN, Pattern.UNICODE_CHARACTER_CLASS).toRegex()
+private val urlRegex = Regex(URL_PATTERN)
 private val openNameRegex = Regex(OPEN_NAME_PATTERN)
 
 /**
