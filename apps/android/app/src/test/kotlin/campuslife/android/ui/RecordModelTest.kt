@@ -33,13 +33,14 @@ class RecordModelTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val sent = mutableListOf<String>()
-    private lateinit var db: CampusLifeDatabase
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
     private lateinit var campus: Campus
     private lateinit var model: RecordModel
 
     @Before
     fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         campus = Campus(UserData(db))
         val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
@@ -60,15 +61,12 @@ class RecordModelTest {
                 sent += "stop"
             }
         }
-        model = RecordModel(recordings, commands, campus, scope)
+        model = RecordModel(recordings, commands, campus, store.scope())
     }
-
-    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.close()
-        db.close()
+        store.close()
     }
 
     @Test

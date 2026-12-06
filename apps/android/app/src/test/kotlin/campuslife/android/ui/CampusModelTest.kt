@@ -30,7 +30,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CampusModelTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var db: CampusLifeDatabase
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
     private lateinit var campus: Campus
     private lateinit var settings: AlarmSettings
     private lateinit var model: CampusModel
@@ -38,18 +39,15 @@ class CampusModelTest {
 
     @Before
     fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         campus = Campus(UserData(db))
         settings = AlarmSettings(context.getSharedPreferences("campus-model-test", Context.MODE_PRIVATE))
-        model = CampusModel(campus, settings, { replans++ }, scope)
+        model = CampusModel(campus, settings, { replans++ }, store.scope())
     }
-
-    private val scope = ModelScope()
 
     @After
     fun close() {
-        scope.close()
-        db.close()
+        store.close()
     }
 
     @Test

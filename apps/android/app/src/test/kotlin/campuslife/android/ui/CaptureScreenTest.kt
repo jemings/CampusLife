@@ -76,9 +76,8 @@ class CaptureScreenTest {
 
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
-        val db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        val scope = ModelScope()
-        try {
+        ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()).use { store ->
+            val db = store.db
             val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
             val campus = Campus(UserData(db))
             val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
@@ -88,7 +87,7 @@ class CaptureScreenTest {
                 captures.observeRecent(),
                 recordings.state,
                 context.contentResolver,
-                scope,
+                store.scope(),
             )
             captures.capture(Origin(OriginType.IMPORT), emptyList(), url = "https://example.invalid/x")
 
@@ -98,9 +97,6 @@ class CaptureScreenTest {
                 compose.onAllNodesWithText(context.getString(R.string.capture_kind_import)).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText(context.getString(R.string.capture_transfer_uploading)).assertIsDisplayed()
-        } finally {
-            scope.close()
-            db.close()
         }
     }
 
