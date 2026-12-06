@@ -221,7 +221,7 @@ private fun Waiting(modifier: Modifier) {
 private fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(said)
-        if (false && onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
+        if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
     }
 }
 
