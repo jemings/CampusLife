@@ -216,7 +216,7 @@ class MaterialsModel(
     private suspend fun subjectOf(key: String): Subject? =
         if (key.startsWith(CITED)) {
             val blob = key.removePrefix(CITED)
-            named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
+            Subject.Cited(blob, null)
         } else {
             shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
         }
