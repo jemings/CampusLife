@@ -154,7 +154,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
         }
 
         private fun shown(text: String): Excerpt.Shown {
-            return Excerpt.Shown(text, cut = false)
+            if (text.length <= CHARS) return Excerpt.Shown(text, cut = false)
             val end = if (text[CHARS - 1].isHighSurrogate()) CHARS - 1 else CHARS
             return Excerpt.Shown(text.substring(0, end), cut = true)
         }
