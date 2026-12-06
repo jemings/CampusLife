@@ -124,7 +124,6 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
             seen -> writing = null
             !resumed -> {
                 resumed = true
-                actions.chosen(pending.substringBefore('\n'), Uri.parse(pending.substringAfter('\n')))
             }
         }
     }
