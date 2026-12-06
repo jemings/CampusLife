@@ -84,11 +84,11 @@ internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) ->
                 onChange = { changes = changes + (cell to it) },
                 onUndo = { changes = changes - cell },
             )
-            val refused = (judged as? Edits.Invalid)?.takeIf { it.cell == cell && it.cell != Cell.CATEGORY }
+            val refused = (judged as? Edits.Invalid)?.takeIf { it.cell == cell }
             if (refused != null) Text(stringResource(InboxNames.rule(refused.rule)), color = MaterialTheme.colorScheme.error)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAccept(changes) }, enabled = judged is Edits.Ok || (judged as? Edits.Invalid)?.cell == Cell.CATEGORY) { Text(stringResource(R.string.inbox_accept)) }
+            Button(onClick = { onAccept(changes) }, enabled = judged is Edits.Ok) { Text(stringResource(R.string.inbox_accept)) }
             OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.inbox_cancel)) }
         }
     }
