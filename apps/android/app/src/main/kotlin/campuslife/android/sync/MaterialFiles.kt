@@ -21,15 +21,18 @@ import kotlinx.coroutines.sync.withLock
 /**
  * The file a screen opens for a Blob (#76 decision 5): the original kept here, else the copy fetched before, else one
  * fetched from the Hub [hub] names now. A fetched copy is handed out only once its bytes hashed to the sha256 and are
- * on the disk under that name, so a viewer never reads bytes the Hub did not send for it.
+ * on the disk under that name, so a viewer never reads bytes the Hub did not send for it. Over a [metered] network, a
+ * Blob with more than [largeBytes] still to come is fetched only when the open says so (#76 decision 4, D7).
  */
 class MaterialFiles(
     private val originals: BlobFiles,
     private val copies: HubCopies,
     private val hub: () -> HubClient?,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val metered: () -> Boolean = { false },
+    private val largeBytes: Long = LARGE_BLOB_BYTES,
 ) {
-    /** Where opening a Blob stands; the flow ends with [Ready] or [Unavailable]. */
+    /** Where opening a Blob stands; the flow ends with [Ready], [Unavailable] or [Large]. */
     sealed interface Opened {
         /**
          * The Blob is [file]. A fetched copy may still go before it is read, to the most bytes, another fetch's room,
@@ -41,6 +44,9 @@ class MaterialFiles(
         data class Progress(val bytes: Long, val of: Long) : Opened
 
         data class Unavailable(val reason: Reason) : Opened
+
+        /** Over a metered network, [bytes] of the Blob were still to come, past the large size: nothing was fetched. */
+        data class Large(val bytes: Long) : Opened
     }
 
     enum class Reason {
@@ -98,15 +104,16 @@ class MaterialFiles(
 
     /**
      * Opens [sha256]; a name that is not a sha256 is [Reason.DAMAGED]. A fetch cut short leaves its part for the next
-     * open to finish; a collector that stops waiting stops the fetch the same way.
+     * open to finish; a collector that stops waiting stops the fetch the same way. [large] is the user's yes to a
+     * large Blob over a metered network.
      */
-    fun open(sha256: String): Flow<Opened> = channelFlow {
+    fun open(sha256: String, large: Boolean = false): Flow<Opened> = channelFlow {
         if (!isSha256(sha256)) {
             send(Opened.Unavailable(Reason.DAMAGED))
             return@channelFlow
         }
         val job = coroutineContext.job
-        send(here(sha256) ?: locked(sha256) { opened(sha256, job) { trySend(it) } })
+        send(here(sha256) ?: locked(sha256) { opened(sha256, large, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
     /** The user's "clear downloaded material": the originals kept here stay. */
@@ -119,17 +126,17 @@ class MaterialFiles(
      * Fetches with the Hub [hub] names now, unless an open of the same Blob did meanwhile. A fetch a clear or a prune
      * took ([HubCopies.Taken]) is not fetched again: what is here opens, else why nothing does.
      */
-    private fun opened(sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened {
+    private fun opened(sha256: String, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened {
         here(sha256)?.let { return it }
         val client = hub() ?: return Opened.Unavailable(Reason.NOT_PAIRED)
-        return fetched(client, sha256, job, progress)
+        return fetched(client, sha256, large, job, progress)
             ?: here(sha256)
             ?: Opened.Unavailable(if (hub() == null) Reason.NOT_PAIRED else Reason.CLEARED)
     }
 
     /** Null when a clear or prune took the fetch on the way. */
-    private fun fetched(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
-        copies.fetching(sha256) { fetch(client, it, job, progress) }
+    private fun fetched(client: HubClient, sha256: String, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
+        copies.fetching(sha256) { fetch(client, it, large, job, progress) }
     } catch (taken: HubCopies.Taken) {
         null
     } catch (trouble: HubTrouble) {
@@ -154,17 +161,19 @@ class MaterialFiles(
         data object NoRoom : Step
 
         data object NotWritten : Step
+
+        data class Large(val bytes: Long) : Step
     }
 
     /**
      * Resumes the part from where it ends (D22). A part found not to start the Blob, by a 206 that starts elsewhere or
      * by its hash once whole, is dropped, and the Blob comes again from the start, once.
      */
-    private fun fetch(client: HubClient, fetch: HubCopies.Fetch, job: Job, progress: (Opened.Progress) -> Unit): Opened {
+    private fun fetch(client: HubClient, fetch: HubCopies.Fetch, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened {
         repeat(ATTEMPTS) {
             fetch.check()
             val from = fetch.partLength()
-            val step = when (val answer = client.blob(fetch.sha256, from) { write(fetch, from, it, job, progress) }) {
+            val step = when (val answer = client.blob(fetch.sha256, from) { write(fetch, from, it, large, job, progress) }) {
                 is Answer.Ok -> answer.value
                 is Answer.Refused -> when (answer.status) {
                     RANGE_NOT_SATISFIABLE -> Step.Whole
@@ -174,6 +183,7 @@ class MaterialFiles(
                 }
             }
             when (step) {
+                is Step.Large -> return Opened.Large(step.bytes)
                 Step.NoRoom -> return Opened.Unavailable(Reason.NO_ROOM)
                 Step.NotWritten -> return Opened.Unavailable(failed())
                 Step.Elsewhere -> fetch.dropPart()
@@ -183,9 +193,14 @@ class MaterialFiles(
         return Opened.Unavailable(Reason.DAMAGED)
     }
 
-    /** Bytes from the start of the Blob are its start whatever was asked; others must continue the part. */
-    private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
+    /**
+     * Bytes from the start of the Blob are its start whatever was asked; others must continue the part. A large rest
+     * over a metered network is left unread unless [large].
+     */
+    private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Step {
         if (bytes.start != from && bytes.start != 0L) return Step.Elsewhere
+        val toCome = bytes.size - bytes.start
+        if (!large && toCome > largeBytes && metered()) return Step.Large(toCome)
         if (!fetch.makeRoom(bytes.start, bytes.size)) return Step.NoRoom
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
