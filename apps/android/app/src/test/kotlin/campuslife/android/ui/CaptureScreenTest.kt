@@ -1,17 +1,31 @@
 package campuslife.android.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -174,8 +188,106 @@ class CaptureScreenTest {
     }
 
     /** The capture tab over [opened], with a viewer and a camera that only say what they show. */
-    private fun withScreen(opened: Flow<Opened>, test: (CaptureModel, MaterialsModel) -> Unit) {
-        shadowOf(context as Application).grantPermissions(Manifest.permission.CAMERA)
+    @Test
+    fun `a camera refused while a material is open says the camera is needed`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), granted = false, registry = Answering(granted = false)) { capture, materials ->
+            materials.view(MATERIAL)
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+
+            compose.runOnIdle { capture.openCamera() }
+
+            compose.onNodeWithText(context.getString(R.string.capture_camera_needed)).assertIsDisplayed()
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+            assertFalse(capture.camera.value)
+        }
+    }
+
+    @Test
+    fun `a camera permission asked once is not asked again when the screen is made again, and a yes then opens the camera`() {
+        val asking = Answering(granted = null)
+        val restoration = StateRestorationTester(compose)
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), granted = false, registry = asking, restoration = restoration) { capture, _ ->
+            compose.runOnIdle { capture.openCamera() }
+            compose.waitForIdle()
+            assertEquals(1, asking.asked)
+
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            assertEquals(1, asking.asked)
+
+            compose.runOnIdle { asking.answer(granted = true) }
+
+            compose.onNodeWithText("fake camera").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `Back on the camera closes it and shows the material at its page`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf")))) { capture, materials ->
+            materials.view(MATERIAL)
+            compose.onNodeWithText("next page").performClick()
+            compose.runOnIdle { capture.openCamera() }
+            compose.onNodeWithText("fake camera").assertIsDisplayed()
+
+            compose.runOnIdle { back!!.onBackPressed() }
+
+            compose.onNodeWithText("viewer at 1").assertIsDisplayed()
+            assertFalse(capture.camera.value)
+        }
+    }
+
+    @Test
+    fun `Back on the camera over the list closes it and shows the list`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf")))) { capture, _ ->
+            compose.runOnIdle { capture.openCamera() }
+            compose.onNodeWithText("fake camera").assertIsDisplayed()
+
+            compose.runOnIdle { back!!.onBackPressed() }
+
+            compose.onNodeWithText(context.getString(R.string.capture_photo)).assertIsDisplayed()
+            assertFalse(capture.camera.value)
+        }
+    }
+
+    private var back: OnBackPressedDispatcher? = null
+
+    /** The system's permission dialog: answers [granted] at once, or, when null, waits for [answer]. */
+    private class Answering(private val granted: Boolean?) : ActivityResultRegistry() {
+        var asked = 0
+        private var code = -1
+
+        override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+            asked++
+            code = requestCode
+            if (granted != null) answer(granted)
+        }
+
+        fun answer(granted: Boolean) {
+            dispatchResult(
+                code,
+                Activity.RESULT_OK,
+                Intent()
+                    .putExtra(ActivityResultContracts.RequestMultiplePermissions.EXTRA_PERMISSIONS, arrayOf(Manifest.permission.CAMERA))
+                    .putExtra(
+                        ActivityResultContracts.RequestMultiplePermissions.EXTRA_PERMISSION_GRANT_RESULTS,
+                        intArrayOf(if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED),
+                    ),
+            )
+        }
+    }
+
+    private fun withScreen(
+        opened: Flow<Opened>,
+        granted: Boolean = true,
+        registry: ActivityResultRegistry? = null,
+        restoration: StateRestorationTester? = null,
+        test: (CaptureModel, MaterialsModel) -> Unit,
+    ) {
+        if (granted) {
+            shadowOf(context as Application).grantPermissions(Manifest.permission.CAMERA)
+        } else {
+            shadowOf(context as Application).denyPermissions(Manifest.permission.CAMERA)
+        }
         ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()).use { store ->
             val db = store.db
             val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
@@ -189,21 +301,33 @@ class CaptureScreenTest {
                 store.scope(),
             )
             val materials = MaterialsModel(flowOf(listOf(MATERIAL)), { _, _ -> opened }, { _, _ -> }, {}, store.scope())
-            compose.setContent {
-                CaptureScreen(
-                    capture,
-                    materials,
-                    onPair = {},
-                    onSettings = {},
-                    viewer = { viewing, modifier ->
-                        Column(modifier) {
-                            Text("viewer at ${viewing.page}")
-                            Button(onClick = { viewing.onPage(viewing.page + 1) }) { Text("next page") }
-                        }
-                    },
-                    camera = { modifier, close -> Button(onClick = close, modifier = modifier) { Text("fake camera") } },
-                )
+            val content: @Composable () -> Unit = {
+                back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                val screen: @Composable () -> Unit = {
+                    CaptureScreen(
+                        capture,
+                        materials,
+                        onPair = {},
+                        onSettings = {},
+                        viewer = { viewing, modifier ->
+                            Column(modifier) {
+                                Text("viewer at ${viewing.page}")
+                                Button(onClick = { viewing.onPage(viewing.page + 1) }) { Text("next page") }
+                            }
+                        },
+                        camera = { modifier, close -> Button(onClick = close, modifier = modifier) { Text("fake camera") } },
+                    )
+                }
+                if (registry == null) {
+                    screen()
+                } else {
+                    val owner = object : ActivityResultRegistryOwner {
+                        override val activityResultRegistry: ActivityResultRegistry = registry
+                    }
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) { screen() }
+                }
             }
+            if (restoration == null) compose.setContent(content) else restoration.setContent(content)
             test(capture, materials)
         }
     }

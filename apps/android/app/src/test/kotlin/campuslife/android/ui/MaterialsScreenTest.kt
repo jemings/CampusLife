@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -49,6 +51,7 @@ import campuslife.wire.OriginType
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
@@ -349,6 +352,123 @@ class MaterialsScreenTest {
         compose.runOnIdle { back!!.onBackPressed() }
 
         assertEquals(listOf("close"), calls)
+    }
+
+    @Test
+    fun `Back while the original is being written does not close the save`() {
+        var back: OnBackPressedDispatcher? = null
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            MaterialsSection(actions, session(Step.Saving, unsupported, Purpose.Export), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+        }
+
+        compose.runOnIdle { back!!.onBackPressed() }
+
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `the same copy shown again is opened again`() {
+        var shown by mutableStateOf(session(Step.Showing(File("/copies/sha.pdf"), 1)))
+        var opened = 0
+        compose.setContent {
+            MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = { viewing, modifier ->
+                LaunchedEffect(viewing.file) { opened++ }
+                Text("viewer", modifier)
+            })
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle { shown = session(Step.Showing(File("/copies/sha.pdf"), 2)) }
+        compose.waitForIdle()
+
+        assertEquals(2, opened)
+    }
+
+    @Test
+    fun `a write the process lost is written again when the screen comes back`() {
+        val before = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))), held())
+        val registry = Answering(TARGET)
+        val restoration = StateRestorationTester(compose)
+        var current = before
+        restoration.setContent { exportHost(current.model, registry) }
+        compose.runOnIdle { before.model.export(unsupported) }
+        compose.waitForIdle()
+        assertTrue("${before.model.session.value?.step}", before.model.session.value?.step is Step.Fetching)
+
+        val after = Exporting(flowOf(Opened.Ready(folder.newFile("다시.txt"))))
+        current = after
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(5_000) { after.saved.isNotEmpty() }
+        assertEquals(TARGET, after.saved.single().second)
+        assertEquals(1, registry.asked.size)
+    }
+
+    @Test
+    fun `a write that goes on through a turn of the device is not started again`() {
+        val exporting = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))), held())
+        val registry = Answering(TARGET)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { exportHost(exporting.model, registry) }
+        compose.runOnIdle { exporting.model.export(unsupported) }
+        compose.waitForIdle()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertEquals(2, exporting.opens)
+        assertTrue(exporting.saved.isEmpty())
+    }
+
+    @Test
+    fun `a write that ended is not done again when the screen comes back`() {
+        val before = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val registry = Answering(TARGET)
+        val restoration = StateRestorationTester(compose)
+        var current = before
+        restoration.setContent { exportHost(current.model, registry) }
+        compose.runOnIdle { before.model.export(unsupported) }
+        compose.waitUntil(5_000) { before.model.session.value?.step == Step.Saved }
+
+        val after = Exporting(flowOf(Opened.Ready(folder.newFile("다시.txt"))))
+        current = after
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertEquals(0, after.opens)
+        assertTrue(after.saved.isEmpty())
+    }
+
+    /** A write that has asked for the original and waits for it: the process may die here. */
+    private fun held(): Flow<Opened> = flow {
+        emit(Opened.Progress(1, 10))
+        awaitCancellation()
+    }
+
+    /** A model of its own, as a process has: its first open answers [first], each later one [later]. */
+    private inner class Exporting(private val first: Flow<Opened>, private val later: Flow<Opened> = first) {
+        val saved = mutableListOf<Pair<File, Uri>>()
+        var opens = 0
+        private val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
+        val model = MaterialsModel(
+            MutableStateFlow(listOf(unsupported)),
+            { _, _ -> if (opens++ == 0) first else later },
+            { from, to -> saved += from to to },
+            {},
+            store.scope(),
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun exportHost(model: MaterialsModel, registry: ActivityResultRegistry) {
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+            val session by model.session.collectAsState()
+            MaterialExport(model, session)
+        }
     }
 
     @Test

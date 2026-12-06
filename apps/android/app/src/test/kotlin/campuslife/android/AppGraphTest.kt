@@ -3,6 +3,7 @@ package campuslife.android
 import android.app.AlarmManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -15,6 +16,7 @@ import campuslife.android.alarm.ClassAlarms
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.DeletingProvider
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
 import campuslife.android.sync.FakeHub
@@ -35,7 +37,9 @@ import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -62,6 +66,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowNetworkCapabilities
 
@@ -203,6 +208,40 @@ class AppGraphTest {
         waitFor { !copy.exists() }
     }
 
+    @Test
+    fun `an export writes the original through the app's document writer`() {
+        val bytes = "3주차 과제".toByteArray()
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        offMain { graph.db.cache().put(fileRow(EXPORTED, sha)) }
+        val target = Uri.parse("content://campuslife.test.graph/documents/written")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(target, written)
+
+        graph.materialsModel.chosen(EXPORTED, target)
+
+        waitFor { written.toByteArray().contentEquals(bytes) }
+    }
+
+    @Test
+    fun `an export that cannot fetch its original deletes the document through the app's document writer`() {
+        DeletingProvider.asked.clear()
+        Robolectric.setupContentProvider(DeletingProvider::class.java, "campuslife.test.graph")
+        offMain { graph.db.cache().put(fileRow(EXPORTED, "cd".repeat(32))) }
+
+        graph.materialsModel.chosen(EXPORTED, Uri.parse("content://campuslife.test.graph/documents/empty"))
+
+        waitFor { "android:deleteDocument" in DeletingProvider.asked }
+    }
+
+    private fun fileRow(id: String, sha: String) = CachedRow(
+        "attachment",
+        id,
+        1,
+        """{"id": "$id", "capture_id": "00000000-0000-4000-8000-000000000011", "blob_sha256": "$sha", "role": "file",
+           "cloud_policy": "local_only", "detected_mime": "text/plain", "original_filename": "과제.txt"}""",
+    )
+
     /** A body that says it is [size] long and holds nothing: what comes after the headers is never read. */
     private class Unread(private val size: Long) : ResponseBody() {
         override fun contentType(): MediaType? = null
@@ -236,6 +275,7 @@ class AppGraphTest {
 
     private companion object {
         val LARGE = "ab".repeat(32)
+        const val EXPORTED = "00000000-0000-4000-8000-000000000051"
         const val HUB_ID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val DEVICE_ID = "7d444840-9dc0-4c8a-9a1b-2a3b4c5d6e7f"
         const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"

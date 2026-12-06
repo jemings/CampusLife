@@ -314,7 +314,7 @@ class MaterialsModelTest {
     }
 
     @Test
-    fun `closing while the write runs drops the document`() {
+    fun `closing while the write runs either keeps the document or says it was not saved`() {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         saving = { model.close() }
@@ -322,7 +322,75 @@ class MaterialsModelTest {
 
         model.chosen(unsupported.attachment.id, TARGET)
 
-        assertNull(model.session.value)
+        assertTrue(
+            "a document was deleted with nothing said: discarded=$discarded, step=${model.session.value?.step}",
+            discarded.isEmpty() || model.session.value?.step == Step.NotSaved,
+        )
+    }
+
+    @Test
+    fun `a document written whole is kept even when the open is closed as the write ends`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        saving = { model.close() }
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(listOf(file to TARGET), saved)
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
+    fun `closing while the original still comes for the write drops the empty document`() {
+        answer(Opened.Ready(file))
+        answers += flow<Opened> {
+            emit(Opened.Progress(1, 10))
+            awaitCancellation()
+        }
+        model.export(unsupported)
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        model.close()
+
+        assertTrue(saved.isEmpty())
+        assertEquals(listOf(TARGET), discarded)
+    }
+
+    @Test
+    fun `an export's write never takes a yes the user did not give`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(DOCX_SHA to false, asked.last())
+    }
+
+    @Test
+    fun `an export's write keeps the yes the user gave for that Blob`() {
+        answer(Opened.Large(80_000_000))
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.export(unsupported)
+        model.fetchLarge()
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(DOCX_SHA to true, asked.last())
+        assertEquals(Step.Saved, step())
+    }
+
+    @Test
+    fun `a write that meets a large Blob drops the document and asks`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Large(80_000_000))
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(Step.Large(80_000_000), step())
         assertEquals(listOf(TARGET), discarded)
     }
 
@@ -383,7 +451,7 @@ class MaterialsModelTest {
         after.chosen(unsupported.attachment.id, TARGET)
 
         runBlocking { withTimeout(10_000) { after.session.first { it?.step == Step.Saved } } }
-        assertEquals(listOf(DOCX_SHA to true), asked)
+        assertEquals(listOf(DOCX_SHA to false), asked)
         assertEquals(listOf(file to TARGET), saved)
         assertEquals(unsupported, after.session.value?.entry)
     }

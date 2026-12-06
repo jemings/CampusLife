@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
@@ -28,10 +30,14 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -232,6 +238,113 @@ class PdfViewTest {
         compose.setContent { PdfView(file, page = 3, onLost = {}, open = opening(slides(10))) }
 
         eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 4, 10)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `a page bitmap is scaled down to both bounds, and never up`() {
+        assertEquals(320 to 180, bitmapSize(PageSize(720, 405), 320))
+
+        val (w, h) = bitmapSize(PageSize(595, 842), 4_320)!!
+        assertTrue("$w x $h", w.toLong() * h <= MAX_PAGE_PIXELS)
+        assertTrue("$w x $h", maxOf(w, h) <= MAX_PAGE_SIDE)
+        assertTrue("$w x $h scaled down further than the pixel bound needs", w.toLong() * h > MAX_PAGE_PIXELS * 99 / 100)
+
+        val (tw, th) = bitmapSize(PageSize(100, 100_000), 320)!!
+        assertTrue("$tw x $th", maxOf(tw, th) <= MAX_PAGE_SIDE)
+
+        assertNull(bitmapSize(PageSize(0, 400), 320))
+        assertNull(bitmapSize(PageSize(400, 0), 320))
+    }
+
+    @Test
+    fun `pages draw one at a time, and the document closes off the main thread, never during a draw`() {
+        val inside = AtomicInteger()
+        val overlapped = AtomicBoolean(false)
+        val drawing = AtomicBoolean(false)
+        val closedWhileDrawing = AtomicBoolean(false)
+        val closedOn = AtomicReference<Thread?>(null)
+        val document = object : PdfDocument {
+            override val pageCount = 6
+
+            override fun pageSize(index: Int) = PageSize(720, 405)
+
+            override fun render(index: Int, bitmap: Bitmap) {
+                if (inside.incrementAndGet() > 1) overlapped.set(true)
+                drawing.set(true)
+                Thread.sleep(50)
+                drawing.set(false)
+                inside.decrementAndGet()
+            }
+
+            override fun close() {
+                if (drawing.get()) closedWhileDrawing.set(true)
+                closedOn.set(Thread.currentThread())
+            }
+        }
+        var shown by mutableStateOf(true)
+        val file = pdf()
+        compose.setContent { if (shown) PdfView(file, onLost = {}, open = { document }) }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+        val main = Thread.currentThread()
+
+        compose.runOnIdle { shown = false }
+
+        eventually { closedOn.get() != null }
+        assertFalse("two pages drew at once", overlapped.get())
+        assertFalse("the document closed during a draw", closedWhileDrawing.get())
+        assertNotEquals(main, closedOn.get())
+    }
+
+    @Test
+    fun `one finger scrolls the pages, and a double tap zooms`() {
+        val file = pdf()
+        compose.setContent { PdfView(file, onLost = {}, open = opening(slides(10))) }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput { swipeUp() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isEmpty() }
+
+        val before = zoom()
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput { doubleClick() }
+        compose.waitForIdle()
+        assertNotEquals(before, zoom())
+    }
+
+    @Test
+    fun `the page slider tells TalkBack the page, not a percentage`() {
+        val file = pdf()
+        compose.setContent { PdfView(file, page = 12, onLost = {}, open = opening(slides(300))) }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 13, 300)).fetchSemanticsNodes().isNotEmpty() }
+
+        val config = compose.onNodeWithTag(PDF_SLIDER_TAG).fetchSemanticsNode().config
+
+        assertEquals(text(R.string.pdf_position, 13, 300), config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun `a new file in the same viewer shows its own opening, not the old document`() {
+        val first = slides(3)
+        val second = slides(3)
+        val a = folder.newFile("a.pdf")
+        val b = folder.newFile("b.pdf")
+        var file by mutableStateOf(a)
+        compose.setContent {
+            PdfView(file, onLost = {}, open = {
+                if (it == b) {
+                    gate.await(10, TimeUnit.SECONDS)
+                    second
+                } else {
+                    first
+                }
+            })
+        }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.runOnIdle { file = b }
+
+        eventually { first.closes.get() == 1 }
+        compose.onNodeWithText(text(R.string.pdf_opening)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.pdf_position, 1, 3)).assertDoesNotExist()
     }
 
     /**
