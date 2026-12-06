@@ -93,7 +93,7 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
         exporting = null
         actions.chosen(attachment, to)
     }
-    val choosing = session?.takeIf { it.purpose == MaterialsModel.Purpose.Export && it.step is Step.Fetching }
+    val choosing = session?.takeIf { it.step == Step.Choosing }
     LaunchedEffect(choosing) {
         if (choosing != null && exporting == null) {
             exporting = choosing.entry.attachment.id
