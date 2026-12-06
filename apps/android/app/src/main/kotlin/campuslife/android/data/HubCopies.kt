@@ -174,6 +174,7 @@ open class HubCopies(
                 val sha256 = file.name.removeSuffix(PART)
                 if (isSha256(sha256) && sha256 in kept) continue
                 file.delete()
+                if (file.name.endsWith(PART)) writing[sha256]?.take()
             }
         }
     }
