@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.unit.dp
 import campuslife.wire.SuggestionState
 import java.util.concurrent.ConcurrentLinkedQueue
