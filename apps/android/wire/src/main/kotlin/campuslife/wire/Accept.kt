@@ -79,6 +79,9 @@ enum class EditRule {
 
     /** item/item.json x-range-order: ends_at is not before starts_at; two local dates compare by their dates. */
     RANGE_ORDER,
+
+    /** item/item.json dates_follow_all_day: every date of an all-day Item is a local date, and of another an instant. */
+    DATES_FOLLOW_ALL_DAY,
 }
 
 /**
@@ -102,11 +105,16 @@ private val openNameRegex = Regex(OPEN_NAME_PATTERN)
  * suggestion.accept that the cells changed make (#64 decision 2). A create_item offers the columns and the text and
  * choice fields its kind defines; a patch_item only the keys its set proposes, as the Hub takes no other; an
  * add_relation nothing. Times show in [zone]. While the Item is all-day every date goes out as a local date.
+ *
+ * [outside] holds the dates of the row the accept writes that no cell holds: none for a create, whose cells hold every
+ * date; for a patch, those of the cached Item outside its set, or null when the Item is not cached, and then a patch is
+ * judged within its set alone.
  */
 class AcceptForm private constructor(
     val cells: List<Cell>,
     private val proposals: Map<Cell, JsonElement>,
     private val befores: Map<Cell, JsonElement>,
+    private val outside: Map<Cell, JsonElement>?,
     private val zone: ZoneId,
 ) {
     private val allDay: Boolean =
@@ -158,6 +166,8 @@ class AcceptForm private constructor(
                 row[cell] = value
             }
         }
+        unfollowed(allDay)?.let { return it }
+        outside?.let(row::putAll)
         disordered(row, changes)?.let { return it }
         return Edits.Ok(JsonObject(edits).takeIf { it.isNotEmpty() })
     }
@@ -181,18 +191,29 @@ class AcceptForm private constructor(
 
     /**
      * A proposed date in the form [allDay] takes. Turned on, an instant is its local date in the display zone.
-     * Turned off, a patch's date goes back to the instant its set had before when it had one; any other local date
+     * Turned off, a patch's date whose set had an instant before keeps the proposed day at that instant's time of
+     * day, both read in the proposal's zone, so a day not moved goes back to that instant. Any other local date
      * becomes the instant its day starts in [dayZone], and an end the instant that day ends, so a one-day span keeps
      * its length.
      */
     private fun moved(cell: Cell, date: DateValue, allDay: Boolean): JsonElement = encode(
         when {
             date is DateValue.At && allDay -> DateValue.On(LocalDay(date.instant.atZone(zone).toLocalDate(), zone.id))
-            date is DateValue.On && !allDay -> befores[cell]?.let(::dateOf) as? DateValue.At
-                ?: DateValue.At(date.day.date.plusDays(if (cell == Cell.ENDS_AT) 1 else 0).atStartOfDay(dayZone).toInstant())
+            date is DateValue.On && !allDay -> when (val before = befores[cell]?.let(::dateOf)) {
+                is DateValue.At -> {
+                    val tz = ZoneId.of(date.day.tz)
+                    DateValue.At(ZonedDateTime.of(date.day.date, before.instant.atZone(tz).toLocalTime(), tz).toInstant())
+                }
+                else -> DateValue.At(date.day.date.plusDays(if (cell == Cell.ENDS_AT) 1 else 0).atStartOfDay(dayZone).toInstant())
+            }
             else -> date
         },
     )
+
+    /** item/item.json dates_follow_all_day on the dates no cell holds, once a cell turned all-day on or off. */
+    private fun unfollowed(allDay: Boolean): Edits.Invalid? =
+        Edits.Invalid(Cell.ALL_DAY, EditRule.DATES_FOLLOW_ALL_DAY)
+            .takeIf { Cell.ALL_DAY in cells && outside.orEmpty().values.any { (it is JsonObject) != allDay } }
 
     private fun broken(cell: Cell, value: JsonElement): EditRule? = when (cell) {
         Cell.URL -> EditRule.URL.takeUnless { urlRegex.matches(value.jsonPrimitive.content) }
@@ -200,19 +221,23 @@ class AcceptForm private constructor(
         else -> null
     }
 
-    /** item/item.json dependentRequired and x-range-order on the dates of [row]; of a pair, a changed end is blamed. */
+    /**
+     * item/item.json dependentRequired and x-range-order on the dates of [row]. Of the pair, the end is blamed when it
+     * is a cell that changed or the start did not; else the start. A pair neither of whose dates is a cell is the
+     * Item's own and not judged here, nor a start a patch of an uncached Item leaves unknown.
+     */
     private fun disordered(row: Map<Cell, JsonElement>, changes: Map<Cell, CellValue>): Edits.Invalid? {
+        if (Cell.STARTS_AT !in cells && Cell.ENDS_AT !in cells) return null
         val end = row[Cell.ENDS_AT]?.let(::dateOf) ?: return null
-        if (Cell.STARTS_AT !in cells) return null
-        val start = row[Cell.STARTS_AT]?.let(::dateOf) ?: return Edits.Invalid(Cell.ENDS_AT, EditRule.ENDS_NEED_START)
+        val blamed = if (Cell.ENDS_AT in cells && (Cell.ENDS_AT in changes || Cell.STARTS_AT !in changes)) Cell.ENDS_AT else Cell.STARTS_AT
+        val start = row[Cell.STARTS_AT]?.let(::dateOf)
+            ?: return Edits.Invalid(blamed, EditRule.ENDS_NEED_START).takeIf { Cell.STARTS_AT in cells || outside != null }
         val ordered = when {
             start is DateValue.At && end is DateValue.At -> !end.instant.isBefore(start.instant)
             start is DateValue.On && end is DateValue.On -> !end.day.date.isBefore(start.day.date)
             else -> true
         }
-        if (ordered) return null
-        val blamed = if (Cell.ENDS_AT in changes || Cell.STARTS_AT !in changes) Cell.ENDS_AT else Cell.STARTS_AT
-        return Edits.Invalid(blamed, EditRule.RANGE_ORDER)
+        return if (ordered) null else Edits.Invalid(blamed, EditRule.RANGE_ORDER)
     }
 
     private fun normal(cell: Cell, proposed: JsonElement): JsonElement = when (cell.takes) {
@@ -230,8 +255,11 @@ class AcceptForm private constructor(
     private fun encode(date: DateValue): JsonElement = wireJson.encodeToJsonElement(DateValueSerializer, date)
 
     companion object {
-        /** The form of [suggestion], or null when it cannot be accepted and is only dismissed. */
-        fun of(suggestion: Suggestion, zone: ZoneId): AcceptForm? {
+        /**
+         * The form of [suggestion], or null when it cannot be accepted and is only dismissed. [item] is the cached row
+         * of the Item a patch_item changes, or null when it is not cached; other actions take none.
+         */
+        fun of(suggestion: Suggestion, zone: ZoneId, item: JsonObject? = null): AcceptForm? {
             if (!suggestion.acceptable()) return null
             val proposed = suggestion.proposed
             return when (val proposal = suggestion.proposal()) {
@@ -241,15 +269,17 @@ class AcceptForm private constructor(
                     val fields = proposed["fields"] as? JsonObject
                     AcceptForm(cells, present(cells) { cell ->
                         cell.field.let { field -> if (field == null) proposed[cell.key] else fields?.get(field) }
-                    }, emptyMap(), zone)
+                    }, emptyMap(), emptyMap(), zone)
                 }
                 is Proposal.ItemPatch -> {
                     val set = proposed.getValue("set").jsonObject
                     val cells = Cell.entries.filter { it.key in set }
                     val entry = { cell: Cell, side: String -> set.getValue(cell.key).jsonObject[side] }
-                    AcceptForm(cells, present(cells) { entry(it, "to") }, present(cells) { entry(it, "from") }, zone)
+                    require(item == null || item["id"] == proposed["id"]) { "the Item given is not the one the patch changes" }
+                    val outside = item?.let { row -> present(DATES.filter { it !in cells }) { row[it.key] } }
+                    AcceptForm(cells, present(cells) { entry(it, "to") }, present(cells) { entry(it, "from") }, outside, zone)
                 }
-                is Proposal.NewRelation -> AcceptForm(emptyList(), emptyMap(), emptyMap(), zone)
+                is Proposal.NewRelation -> AcceptForm(emptyList(), emptyMap(), emptyMap(), emptyMap(), zone)
                 is Proposal.Unknown -> null
             }
         }
