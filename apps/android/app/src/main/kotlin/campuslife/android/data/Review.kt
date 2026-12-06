@@ -207,6 +207,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             TransferState.PENDING.column,
             TransferState.ACKED.column,
             TransferState.PULLING.column,
+            TransferState.SETTLED.column,
         )
     }
 }
