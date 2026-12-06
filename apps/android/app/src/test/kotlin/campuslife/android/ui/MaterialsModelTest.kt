@@ -20,12 +20,16 @@ import campuslife.wire.wireJson
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -216,24 +220,24 @@ class MaterialsModelTest {
 
     @Test
     fun `closing stops the fetch and leaves no session`() {
-        var stopped = false
+        val stopped = CompletableDeferred<Unit>()
         answers += flow<Opened> {
             emit(Opened.Progress(1, 10))
             awaitCancellation()
-        }.onCompletion { stopped = true }
+        }.onCompletion { stopped.complete(Unit) }
         model.view(original)
 
         model.close()
 
         assertNull(model.session.value)
-        assertTrue(stopped)
+        runBlocking { withTimeout(10_000) { stopped.await() } }
     }
 
     @Test
     fun `the shelf the model shows is the store's`() {
         shelf.value = listOf(original, rendered)
 
-        assertEquals(listOf(original, rendered), model.entries.value)
+        assertEquals(listOf(original, rendered), runBlocking { withTimeout(10_000) { model.entries.first { it.isNotEmpty() } } })
     }
 
     private companion object {
