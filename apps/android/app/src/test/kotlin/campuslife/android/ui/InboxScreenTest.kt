@@ -16,8 +16,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -39,11 +41,13 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Review
 import campuslife.android.data.TransferState
+import campuslife.android.data.inTransaction
 import campuslife.wire.AcceptForm
 import campuslife.wire.Capture
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.ItemKind
+import campuslife.wire.Inbox
 import campuslife.wire.RejectReason
 import campuslife.wire.Snapshot
 import campuslife.wire.Suggestion
@@ -567,28 +571,32 @@ class InboxScreenTest {
         }
     }
 
-    /** On a screen tall enough to show it all: touch bounds are clipped to what is in sight. */
+    /**
+     * Compose widens each clickable's touch bounds to 48dp, so what can go wrong is two of them widened over each other.
+     * On a screen tall enough to show it all, as touch bounds are clipped to what is in sight.
+     */
     @Test
     @Config(qualifiers = "w411dp-h3000dp")
-    fun `every button and chip of a card, a capture and the editor is a 48dp touch target`() {
+    fun `the touch areas of a card's, a capture's and the editor's buttons and chips keep apart`() {
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","starts_at":"2026-03-09T01:00:00.000Z","fields":{"category":"seminar"}}"""))
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
         val model = model()
         compose.setContent { InboxScreen(model) }
         waitFor("칠판 사진")
-        assertTouchTargets()
+        assertTouchAreasApart()
 
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
-        assertTouchTargets()
+        assertTouchAreasApart()
     }
 
-    private fun assertTouchTargets() {
+    private fun assertTouchAreasApart() {
         val clickable = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
         assertTrue(clickable.size > 3)
-        for (node in clickable) {
-            val height = with(node.layoutInfo.density) { node.touchBoundsInRoot.height.toDp() }
-            assertTrue("${node.config} is touched over $height", height >= 48.dp - 0.5.dp)
+        for ((at, one) in clickable.withIndex()) {
+            for (other in clickable.drop(at + 1)) {
+                assertFalse("${one.config} and ${other.config} share a touch area", one.touchBoundsInRoot.overlaps(other.touchBoundsInRoot))
+            }
         }
     }
 
@@ -618,6 +626,239 @@ class InboxScreenTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             if (held) kept += block else Dispatchers.IO.dispatch(context, block)
         }
+    }
+
+    @Test
+    fun `a slug typed in that begins with an example keeps its field until it is typed out`() {
+        cached(suggestion("""{"kind":"event","title":"학과 초청 강연","fields":{"category":"seminar"}}"""))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_edit))
+        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+        compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.category_own_label)).performTextReplacement("festival")
+        compose.onNodeWithText(text(R.string.category_own_label)).performTextReplacement("festival_night")
+        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+        compose.waitUntil(5_000) { sent().size == 1 }
+        assertEquals(
+            JsonObject(mapOf("fields.category" to JsonPrimitive("festival_night"))),
+            wireJson.parseToJsonElement(sent().single().body).jsonObject["edits"],
+        )
+    }
+
+    @Test
+    fun `a press the Hub refuses before the Inbox shows it on its way leaves the card to be decided again`() {
+        val id = cached(suggestion(create("과제 2")))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_accept))
+
+        // the Flow's next read already sees the refusal, as when a pass answers while a long read of the Inbox runs
+        compose.runOnIdle {
+            db.inTransaction {
+                model.accept(id)
+                db.outbox().move(db.outbox().lastOf("suggestion", id)!!.seq, TransferState.REJECTED.column)
+            }
+        }
+
+        waitFor(text(R.string.inbox_decide_again))
+        compose.onNodeWithText(text(R.string.inbox_decide_again)).performClick()
+        compose.onNodeWithText(text(R.string.inbox_accept)).assertIsEnabled()
+        compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
+    }
+
+    @Test
+    fun `a card refused after it showed on its way takes a decision again`() {
+        cached(suggestion(create("과제 2")))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_accept))
+        compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
+        waitFor(text(R.string.inbox_sending))
+
+        db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
+
+        waitFor(text(R.string.inbox_decide_again))
+        compose.onNodeWithText(text(R.string.inbox_decide_again)).performClick()
+        compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
+    }
+
+    @Test
+    fun `a press the Outbox does not take leaves the card's other decisions open`() {
+        val gate = Gate()
+        val held = CoroutineScope(SupervisorJob() + gate)
+        try {
+            cachedItem("동아리 박람회")
+            cached(
+                suggestion(
+                    """{"entity":"item","id":"$ITEM","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T02:00:00.000Z"}}}""",
+                    action = "patch_item",
+                ),
+            )
+            val model = InboxModel(Review(db, SEOUL), held)
+            compose.setContent { InboxScreen(model) }
+            waitFor(text(R.string.inbox_accept))
+
+            gate.hold()
+            // the Item is pulled with an end the proposed start now passes; the screen still shows the card it had
+            cached(
+                """{"id":"$ITEM","kind":"event","schema_version":1,"title":"동아리 박람회",
+                    "starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T01:30:00.000Z","fields":{},"rev":2}""",
+                entity = "item",
+            )
+            compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
+            gate.release()
+
+            waitFor(text(R.string.rule_range_order))
+            compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
+            assertTrue(sent().isEmpty())
+        } finally {
+            held.cancel()
+        }
+    }
+
+    @Test
+    fun `the notice of an edited accept not sent shows within the screen`() {
+        val gate = Gate()
+        val held = CoroutineScope(SupervisorJob() + gate)
+        try {
+            val id = cached(suggestion(create("과제 2")))
+            val model = InboxModel(Review(db, SEOUL), held)
+            compose.setContent { InboxScreen(model) }
+            waitFor(text(R.string.inbox_edit))
+            compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+            compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
+
+            gate.hold()
+            assertEquals(true, runBlocking(Dispatchers.IO) { Review(db, SEOUL).dismiss(id) })
+            compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+            gate.release()
+
+            waitFor(text(R.string.inbox_edit_not_sent))
+            val top = compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).fetchSemanticsNode().positionInRoot.y
+            assertTrue("the notice starts at y=$top px, above the list's top", top >= 0f)
+            compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertIsDisplayed()
+            compose.onNodeWithText("과제 2 (수정)").assertIsDisplayed()
+        } finally {
+            held.cancel()
+        }
+    }
+
+    @Test
+    fun `the cards that wait on the user show first, above what this device decided before`() {
+        val review = Review(db, SEOUL)
+        val before = (1..8).map { suggestion(create("지난 과제 $it")) }
+        for (each in before) {
+            cached(each)
+            assertTrue(review.dismiss(each.id))
+        }
+        for (row in sent()) db.outbox().move(row.seq, TransferState.SETTLED.column)
+        for (each in before) cached(each.copy(state = SuggestionState.DISMISSED))
+        cached(suggestion(create("새 과제")))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_decided))
+
+        compose.onNodeWithText("새 과제").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a card on its way shows once, among the open ones`() {
+        cached(suggestion(create("과제 2")))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_dismiss))
+        compose.onNodeWithText(text(R.string.inbox_dismiss)).performClick()
+        waitFor(text(R.string.inbox_sending))
+
+        compose.onNodeWithText(text(R.string.inbox_decided)).assertDoesNotExist()
+        compose.onAllNodesWithText("과제 2").assertCountEquals(1)
+    }
+
+    @Test
+    fun `the cards this device decided show the last decided first`() {
+        val first = suggestion(create("과제 1"))
+        val second = suggestion(create("과제 2"))
+        cached(first)
+        cached(second)
+        val review = Review(db, SEOUL)
+        assertTrue(review.dismiss(first.id))
+        assertTrue(review.dismiss(second.id))
+        for (row in sent()) db.outbox().move(row.seq, TransferState.SETTLED.column)
+        cached(second.copy(state = SuggestionState.DISMISSED))
+        cached(first.copy(state = SuggestionState.DISMISSED))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_decided))
+
+        val y = { title: String -> compose.onNodeWithText(title).fetchSemanticsNode().positionInRoot.y }
+        assertTrue(y("과제 2") < y("과제 1"))
+    }
+
+    @Test
+    fun `of the cards this device decided at most Inbox ROWS are kept, the last decided first`() {
+        val review = Review(db, SEOUL)
+        val all = (1..201).map { suggestion(create("과제 %03d".format(it), "note")) }
+        for (each in all) {
+            cached(each)
+            assertTrue(review.dismiss(each.id))
+        }
+        for (row in sent()) db.outbox().move(row.seq, TransferState.SETTLED.column)
+        for (each in all) cached(each.copy(state = SuggestionState.DISMISSED))
+
+        val shown = runBlocking { review.observe().first() }
+
+        assertEquals(Inbox.ROWS, shown.decided.size)
+        assertEquals("과제 201", shown.decided.first().suggestion.proposed.getValue("title").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a card whose decision here was refused, and which was decided elsewhere, is not one this device decided`() {
+        val refused = suggestion(create("과제 2"))
+        cached(refused)
+        assertTrue(Review(db, SEOUL).dismiss(refused.id))
+        db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
+        cached(refused.copy(state = SuggestionState.DISMISSED))
+        cached(suggestion(create("과제 3")))
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor("과제 3")
+
+        compose.onNodeWithText(text(R.string.inbox_decided)).assertDoesNotExist()
+        compose.onNodeWithText("과제 2").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a time and all-day the user set survive the activity being made again`() {
+        cached(suggestion("""{"kind":"assignment","title":"과제 2","due_at":"2026-03-16T14:59:59.000Z","fields":{"course_id":"$ITEM"}}"""))
+        val model = model()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_edit))
+        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+        compose.onNodeWithText(text(R.string.inbox_pick_time)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.inbox_ok)).performClick()
+        compose.onNodeWithText(text(R.string.cell_all_day)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.cell_all_day)).performScrollTo().performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+        compose.waitUntil(5_000) { sent().size == 1 }
+        assertFalse(sent().single().body, "edits" in wireJson.parseToJsonElement(sent().single().body).jsonObject)
+    }
+
+    @Test
+    fun `system back with the editor closed is left to the activity`() {
+        cached(suggestion(create("과제 2")))
+        val model = model()
+        var back: OnBackPressedDispatcher? = null
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            InboxScreen(model)
+        }
+        waitFor(text(R.string.inbox_edit))
+        compose.runOnIdle { assertFalse(back!!.hasEnabledCallbacks()) }
     }
 
     private fun model(): InboxModel = InboxModel(Review(db, SEOUL), scope)
