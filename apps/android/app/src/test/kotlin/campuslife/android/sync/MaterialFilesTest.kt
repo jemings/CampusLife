@@ -10,6 +10,7 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -623,14 +624,18 @@ class MaterialFilesTest {
         val materials = materials(copies)
         materials.opened()
         val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
-        syncing.await()
-        val opening = async(Dispatchers.IO) { materials.open(sha).toList().last() }
-        val opened = withTimeoutOrNull(2_000) { opening.await() }
-        gate.countDown()
-        slow.await()
-        opening.await()
+        try {
+            assertTrue(syncing.await(10, TimeUnit.SECONDS))
+            val opening = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+            val opened = withTimeoutOrNull(2_000) { opening.await() }
+            gate.countDown()
+            opening.await()
 
-        assertEquals(Opened.Ready(copy()), opened)
+            assertEquals(Opened.Ready(copy()), opened)
+        } finally {
+            gate.countDown()
+            slow.await()
+        }
     }
 
     @Test
