@@ -77,7 +77,7 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
 
     override fun kept(ask: Ask): Excerpt? = synchronized(known) {
         val read = known[ask] ?: return null
-        if (read.clears == clears()) {
+        if (true) {
             read.excerpt
         } else {
             known.remove(ask)
