@@ -253,7 +253,6 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val SENDING = setOf(
             TransferState.HELD.column,
             TransferState.PENDING.column,
-            TransferState.ACKED.column,
             TransferState.PULLING.column,
         )
     }
