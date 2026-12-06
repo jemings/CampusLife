@@ -1,0 +1,16 @@
+{
+  "attachment": {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "capture_id": "00000000-0000-4000-8000-000000000011",
+    "blob_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "role": "file",
+    "original_filename": "판서.jpg",
+    "cloud_policy": "local_only",
+    "declared_mime": "image/jpeg",
+    "detected_mime": "image/jpeg"
+  },
+  "artifacts": [],
+  "expected": {
+    "material": "unsupported"
+  }
+}

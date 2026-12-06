@@ -2,8 +2,9 @@ from dataclasses import replace
 
 import pytest
 
+from campuslife_contracts.material import RENDERED_MEDIA_TYPES
 from campuslife_hub.extract import sniff
-from campuslife_hub.extract.extractors import ALL, TEXT, Extractor
+from campuslife_hub.extract.extractors import ALL, TEXT, Extractor, libreoffice, libreoffice_hwp
 from campuslife_hub.extract.fakes import PagedLimits, fake
 from campuslife_hub.extract.limits import DEFAULT_LIMITS, IDENTIFY_LIMITS, RENDITION_LIMITS, Limits
 from campuslife_hub.pipelines import build_registry, default_registry
@@ -110,3 +111,9 @@ def test_an_extractors_own_limits_type_keeps_its_bounds_through_json():
 def test_limits_from_json_take_only_a_limits_type_of_the_extractor_package(type_name):
     with pytest.raises(ValueError):
         Limits.from_json({**DEFAULT_LIMITS.to_json(), "type": type_name})
+
+
+def test_the_contract_names_every_type_a_converter_renders():
+    """A client says a file waits for its rendition only of these types (contract fixtures/material, #76)."""
+    converters = (libreoffice(("soffice",), "7.6.4.1"), libreoffice_hwp(("soffice",), "7.6.4.1", "0.8.1"))
+    assert {media for converter in converters for media in converter.accepts} == RENDERED_MEDIA_TYPES
