@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
      * closes it, so coming back never turns it on unasked.
      */
     internal fun photoFromRecording() {
+        (application as CampusLifeApplication).graph.capture.openCamera()
         tab = CAPTURE_TAB
     }
 
