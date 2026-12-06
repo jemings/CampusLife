@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
@@ -59,8 +60,9 @@ typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
 
 /**
  * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
- * 2). The camera, when the user asked for it here or in the recording tab, shows over all of it, an open material too;
- * otherwise an open material takes the screen. [onPair] and [onSettings] go to the tabs an open asks for. [camera]
+ * 2). The camera, when the user asked for it here or in the recording tab, shows over all of it, an open material too,
+ * and Back closes it; otherwise an open material takes the screen. The permission is asked once per wish, also across a
+ * recreation while the system's dialog is up, and a refusal is said over whatever shows. [onPair] and [onSettings] go to the tabs an open asks for. [camera]
  * stands in for CameraX in tests.
  */
 @Composable
@@ -82,17 +84,23 @@ fun CaptureScreen(
     val wanted by model.camera.collectAsState()
     var allowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by rememberSaveable { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        asking = false
         allowed = granted
         refused = !granted
         if (!granted) model.closeCamera()
     }
-    LaunchedEffect(wanted, allowed) {
-        if (wanted && !allowed) ask.launch(Manifest.permission.CAMERA)
+    LaunchedEffect(wanted, allowed, asking) {
+        if (wanted && !allowed && !asking) {
+            asking = true
+            ask.launch(Manifest.permission.CAMERA)
+        }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
     MaterialExport(materials, session)
     if (wanted && allowed) {
+        BackHandler(onBack = model::closeCamera)
         Column(modifier.fillMaxSize()) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
             val shown = Modifier.weight(1f).fillMaxWidth()
@@ -102,7 +110,10 @@ fun CaptureScreen(
     }
     val opening = session
     if (opening != null) {
-        MaterialsSection(materials, opening, shelf, onPair, onSettings, modifier, viewer)
+        Column(modifier.fillMaxSize()) {
+            if (refused) Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            MaterialsSection(materials, opening, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
+        }
         return
     }
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

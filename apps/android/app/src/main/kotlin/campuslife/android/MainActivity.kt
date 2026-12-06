@@ -15,6 +15,7 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,13 +67,13 @@ class MainActivity : ComponentActivity() {
                             Tab(selected = tab == SETTINGS_TAB, onClick = { tab = SETTINGS_TAB }, text = { Text(stringResource(R.string.tab_settings)) })
                             Tab(selected = tab == INBOX_TAB, onClick = { tab = INBOX_TAB }, text = { InboxTabLabel(awaiting) })
                         }
+                        LaunchedEffect(tab) {
+                            if (tab != CAPTURE_TAB) graph.capture.closeCamera()
+                        }
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
-                            RECORD_TAB -> RecordScreen(graph.record) {
-                                graph.capture.openCamera()
-                                tab = CAPTURE_TAB
-                            }
+                            RECORD_TAB -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
                             CAPTURE_TAB -> CaptureScreen(graph.capture, graph.materialsModel, onPair = { tab = LINK_TAB }, onSettings = { tab = SETTINGS_TAB })
                             INBOX_TAB -> InboxScreen(graph.inbox)
                             else -> SettingsScreen(graph.settingsModel)
@@ -103,6 +104,15 @@ class MainActivity : ComponentActivity() {
         intent?.takeIf { it.action == AlarmScheduler.ACTION_RECORD }?.getStringExtra(AlarmScheduler.EXTRA_COURSE_ID)?.let {
             (application as CampusLifeApplication).graph.record.choose(it)
         }
+    }
+
+    /**
+     * The recording tab's "사진 찍기": the camera, on the capture tab, over whatever that tab shows. Leaving the tab
+     * closes it, so coming back never turns it on unasked.
+     */
+    internal fun photoFromRecording() {
+        (application as CampusLifeApplication).graph.capture.openCamera()
+        tab = CAPTURE_TAB
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
