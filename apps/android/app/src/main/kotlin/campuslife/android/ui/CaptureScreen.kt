@@ -92,7 +92,7 @@ fun CaptureScreen(
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
     MaterialExport(materials, session)
-    if (wanted && allowed && session == null) {
+    if (wanted && allowed) {
         Column(modifier.fillMaxSize()) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
             val shown = Modifier.weight(1f).fillMaxWidth()
