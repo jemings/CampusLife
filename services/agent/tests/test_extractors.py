@@ -114,6 +114,10 @@ def test_limits_from_json_take_only_a_limits_type_of_the_extractor_package(type_
 
 
 def test_the_contract_names_every_type_a_converter_renders():
-    """A client says a file waits for its rendition only of these types (contract fixtures/material, #76)."""
-    converters = (libreoffice(("soffice",), "7.6.4.1"), libreoffice_hwp(("soffice",), "7.6.4.1", "0.8.1"))
-    assert {media for converter in converters for media in converter.accepts} == RENDERED_MEDIA_TYPES
+    """A client says a file waits for its rendition only of these types (contract fixtures/rendered_media_types, #76).
+
+    The converters are what default_registry can add to ALL, and ALL itself, should a render extractor join it.
+    """
+    candidates = (*ALL, libreoffice(("soffice",), "7.6.4.1"), libreoffice_hwp(("soffice",), "7.6.4.1", "0.8.1"))
+    rendered = {media for converter in candidates if converter.kind == "render" for media in converter.accepts}
+    assert rendered == RENDERED_MEDIA_TYPES
