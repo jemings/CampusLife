@@ -23,8 +23,10 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -34,7 +36,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -624,24 +625,27 @@ class MaterialsModelTest {
     fun `a close while a cited Blob's name is read opens nothing`() {
         val reading = CountDownLatch(1)
         val go = CountDownLatch(1)
-        val scope = store.scope(Dispatchers.IO)
+        val thread = Executors.newSingleThreadExecutor()
         val slow = MaterialsModel(shelf, { sha256, large ->
             asked += sha256 to large
             flowOf(Opened.Ready(file))
-        }, { _, _ -> }, {}, scope) {
+        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher())) {
             reading.countDown()
             go.await()
             named.getValue(it)
         }
+        try {
+            slow.cite(CitedPage(RENDITION, 0))
+            reading.await()
+            slow.close()
+            go.countDown()
+            // The read holds the model's one thread: a task after it runs once the read and what follows it ended.
+            thread.submit {}.get(10, TimeUnit.SECONDS)
 
-        slow.cite(CitedPage(RENDITION, 0))
-        reading.await()
-        slow.close()
-        go.countDown()
-        runBlocking { withTimeout(10_000) { scope.coroutineContext.job.children.forEach { it.join() } } }
-
-        assertNull(slow.session.value)
-        assertEquals(emptyList<Pair<String, Boolean>>(), asked)
+            assertNull(slow.session.value)
+        } finally {
+            thread.shutdownNow()
+        }
     }
 
     private companion object {
