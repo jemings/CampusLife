@@ -148,7 +148,7 @@ class LectureHub:
 
     async def session(self, course_id: str | None = None, title="3주차") -> str:
         course_id = course_id or await self.course()
-        return await self._created({"kind": "lecture_session", "title": title, "fields": {"course_id": course_id, "date": "2026-03-02"}})
+        return await self._created({"kind": "lecture_session", "title": title, "fields": {"course_id": course_id, "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}}})
 
     async def _put(self, data: bytes) -> str:
         return (await self.core.blobs.put_bytes(data)).sha256

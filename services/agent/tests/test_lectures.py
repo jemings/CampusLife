@@ -159,11 +159,12 @@ async def test_without_ffmpeg_a_segment_waits_for_conversion_and_nothing_is_sent
         await hub.recording(await hub.session())
         await hub.settle()
         transcribing = await hub.jobs(TRANSCRIBE)
+        notes = await hub.jobs(NOTE)
 
     assert [(job.state, job.outcome_code) for job in transcribing] == [(JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION)] * 2
     assert all("ffmpeg" in job.error for job in transcribing)
     assert hub.sent(Capability.TRANSCRIBE) == []
-    assert await hub.jobs(NOTE) == []
+    assert notes == []
 
 
 async def test_the_prompt_names_each_block_by_a_short_alias_and_never_by_its_id(tmp_path):
@@ -207,7 +208,7 @@ async def test_a_citation_of_a_block_or_alias_the_prompt_did_not_hold_is_refused
     assert [each["refs"] for each in body["blocks"]] == [[media_time(45_990, 100_000, capture=capture), media_time(100_000, 140_000, capture=capture)], []]
     assert body["warnings"] == [{"code": "citations_refused", "payload": {"count": 6}}]
     assert proposed["evidence"] == []
-    assert proposed["proposed"] == {"kind": "exam", "title": "중간고사", "fields": {"course_id": course}, "starts_at": "2026-04-20", "all_day": True}
+    assert proposed["proposed"] == {"kind": "exam", "title": "중간고사", "fields": {"course_id": course}, "starts_at": {"date": "2026-04-20", "tz": "Asia/Seoul"}, "all_day": True}
     assert validate("artifact/lecture_note", body) == []
 
 
@@ -239,15 +240,18 @@ async def test_an_answer_that_is_not_the_notes_shape_fails_the_job_and_records_n
         await hub.recording(await hub.session(), segments=(SEGMENT_1,))
         await hub.settle()
         [writing] = await hub.jobs(NOTE)
+        recorded = await hub.artifacts(LECTURE_NOTE)
+        proposed = await hub.suggestions()
 
     assert writing.state is JobState.FAILED and len(hub.sent(Capability.GENERATE)) == 1
-    assert await hub.artifacts(LECTURE_NOTE) == [] and await hub.suggestions() == []
+    assert recorded == [] and proposed == []
 
 
 async def test_inputs_the_note_provider_may_not_take_are_left_out_of_its_prompt_and_counted_in_the_note(tmp_path):
     """Decision 7: a local_only photo in a cloud-noted session leaves the note to the rest and says one was left out;
     its own job is policy_blocked, which decision 10's permission retries."""
-    async with lecture_hub(tmp_path) as hub:
+    reply = {"blocks": [block("paragraph", "연결리스트의 삽입", "B:1", "B:2")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(reply)) as hub:
         session = await hub.session()
         await hub.recording(session, segments=(SEGMENT_1,))
         await hub.photos(session, camera_photo(), policy="local_only")
