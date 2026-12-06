@@ -295,6 +295,46 @@ class AcceptFormTest {
     }
 
     @Test
+    fun `a url holding a zero width no-break space is invalid, as ECMA-262 reads it as a space`() {
+        assertEquals(
+            Edits.Invalid(Cell.URL, EditRule.URL),
+            formOf(create(EVENT)).edits(mapOf(Cell.URL to CellValue.Text("https://club.example.invalid/a\uFEFFb"))),
+        )
+    }
+
+    @Test
+    fun `turning all-day off in a patch that moved the day keeps the day it proposed, at the time it had`() {
+        val form = formOf(
+            suggestion(
+                "patch_item",
+                """{"entity":"item","id":"$ITEM","set":{"all_day":{"from":null,"to":true},
+                    "due_at":{"from":"2026-03-16T14:59:00.000Z","to":{"date":"2026-03-23","tz":"Asia/Seoul"}}}}""",
+            ),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                put("all_day", false)
+                put("due_at", "2026-03-23T14:59:00.000Z")
+            },
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+        )
+    }
+
+    /** item/item.json x-range-order: of two dates changed together, the end is the one blamed. */
+    @Test
+    fun `an end and a start changed into the wrong order blame the end`() {
+        val edits = formOf(create(EVENT_WITH_END)).edits(
+            mapOf(
+                Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-03-16"), LocalTime.parse("10:00")),
+                Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-16"), LocalTime.parse("09:00")),
+            ),
+        )
+
+        assertEquals(Edits.Invalid(Cell.ENDS_AT, EditRule.RANGE_ORDER), edits)
+    }
+
+    @Test
     fun `the rules edits judges are those the contract writes`() {
         val url = read("capture/capture.json").getValue("properties").jsonObject.getValue("url").jsonObject
         assertEquals(url.getValue("pattern").jsonPrimitive.content, URL_PATTERN)

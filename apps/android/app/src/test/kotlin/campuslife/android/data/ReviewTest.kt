@@ -13,6 +13,8 @@ import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.CreateItem
 import campuslife.wire.CreateRelation
+import campuslife.wire.EditRule
+import campuslife.wire.Edits
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.MutationOutcome
@@ -25,8 +27,11 @@ import campuslife.wire.Snapshot
 import campuslife.wire.wireJson
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +49,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -432,6 +438,113 @@ class ReviewTest {
     }
 
     @Test
+    fun `an accept of a patch that would leave its Item ending before it starts is not queued`() {
+        val item = "5d1e7a2c-3b4f-4a6d-8e9f-0a1b2c3d4e5f"
+        hub.write(
+            "item",
+            item,
+            wireJson.parseToJsonElement(
+                """{"id":"$item","kind":"event","schema_version":1,"title":"동아리 박람회",
+                    "starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T03:00:00.000Z","fields":{},"rev":1}""",
+            ).jsonObject,
+        )
+        val id = hubHas(
+            suggestion(
+                """{"entity":"item","id":"$item","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T01:30:00.000Z"}}}""",
+                action = "patch_item",
+            ),
+        )
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(
+            Edits.Invalid(Cell.STARTS_AT, EditRule.RANGE_ORDER),
+            shown().card(id)!!.form!!.edits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("13:00")))),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            review.accept(id, mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("13:00"))))
+        }
+        assertEquals(emptyList<OutboxRow>(), sent())
+    }
+
+    @Test
+    fun `a capture classified only through its blob, or as a relation's from, is not made into an Item`() {
+        val viaBlob = uuid(901, 1)
+        val viaFrom = uuid(902, 1)
+        val sha = "%064x".format(901)
+        val other = "item:${uuid(903, 3)}"
+        cache("capture", viaBlob, capture(viaBlob))
+        cache("capture", viaFrom, capture(viaFrom, minute = 1))
+        cache("attachment", uuid(901, 2), """{"id":"${uuid(901, 2)}","capture_id":"$viaBlob","blob_sha256":"$sha","role":"photo","cloud_policy":"local_only"}""")
+        cache("relation", "$other|evidence|blob:$sha", """{"id":"$other|evidence|blob:$sha","from":"$other","type":"evidence","to":"blob:$sha"}""")
+        cache("relation", "capture:$viaFrom|about|$other", """{"id":"capture:$viaFrom|about|$other","from":"capture:$viaFrom","type":"about","to":"$other"}""")
+
+        assertEquals(emptyList<String>(), shown().captures.map { it.id })
+        assertNull(review.makeItem(viaBlob, "메모", ItemKind.NOTE))
+        assertNull(review.makeItem(viaFrom, "메모", ItemKind.NOTE))
+    }
+
+    @Test
+    fun `a capture made into an Item stays out of the Inbox once the Hub applied it, before the pull begins`() {
+        val capture = hubHas(capture())
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT)
+        store.onResults(sent().map { MutationResult(it.mutationId, MutationOutcome.APPLIED) })
+
+        assertEquals(setOf(TransferState.ACKED.column), outboxRows().map { it.state }.toSet())
+        assertEquals(emptyList<String>(), shown().captures.map { it.id })
+        assertNull(review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT))
+    }
+
+    @Test
+    fun `a patch accept that lost every key stays locked until the pull`() {
+        val id = hubHas(
+            suggestion(
+                """{"entity":"item","id":"$ITEM","set":{"due_at":{"from":"2026-03-10T14:59:00.000Z","to":"2026-03-23T14:59:00.000Z"}}}""",
+                action = "patch_item",
+            ),
+        )
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertTrue(review.accept(id))
+        store.onResults(
+            listOf(
+                MutationResult(
+                    sent().single().mutationId,
+                    MutationOutcome.CONFLICT,
+                    appliedFields = emptyList(),
+                    conflictedFields = listOf("due_at"),
+                    conflictRecordIds = listOf(UUID.randomUUID().toString()),
+                ),
+            ),
+        )
+
+        assertEquals(TransferState.SETTLED.column, outboxRows().single { it.entityId == id }.state)
+        assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
+        assertFalse(review.dismiss(id))
+    }
+
+    @Test
+    fun `the Inbox is read off the main thread, and a card read from it touches no database`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        val strict = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()
+        try {
+            val strictReview = Review(strict, SEOUL)
+            runBlocking(Dispatchers.IO) {
+                val client = HubClient(URL, FakeHub.HUB_ID, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build())
+                val engine = SyncEngine(SyncStore(strict, BlobFiles(folder.newFolder("strict")), clock), client, clock, "0.1.0")
+                assertEquals(SyncOutcome.Synced(), engine.run(false))
+                assertTrue(strictReview.accept(id))
+                assertEquals(SyncOutcome.Synced(), engine.run(false))
+            }
+
+            val shown = runBlocking { strictReview.observe().first() }
+
+            assertEquals(Review.Decision.Accepted(Review.MadeItem("과제 2", ItemKind.ASSIGNMENT)), shown.card(id)!!.decision)
+        } finally {
+            strict.close()
+        }
+    }
+
+    @Test
     fun `the Inbox of a large cache is computed from its rows, and the time is printed`() {
         val (captures, suggestions) = 10_000 to 1_000
         db.inTransaction {
@@ -442,6 +555,19 @@ class ReviewTest {
                 cache("capture", capture, capture(capture, minute = n))
                 cache("attachment", attachment, """{"id":"$attachment","capture_id":"$capture","blob_sha256":"$sha","role":"photo","cloud_policy":"local_only"}""")
                 cache("item", uuid(n, 3), """{"id":"${uuid(n, 3)}","kind":"note","schema_version":1,"title":"메모 $n","fields":{},"rev":$n}""")
+                val artifact = uuid(n, 5)
+                cache(
+                    "artifact",
+                    artifact,
+                    if (n % 5 == 0) {
+                        """{"id":"$artifact","artifact_type":"web_snapshot","subject_ref":"capture:$capture","job_key":"$sha",
+                            "pipeline_version":"1","input_hashes":[],"content_blob":"$sha","created_at":"2026-03-02T00:00:00.000Z",
+                            "fetched":{"final_url":"https://club.example.invalid/$n","media_type":"text/html"}}"""
+                    } else {
+                        """{"id":"$artifact","artifact_type":"extraction","subject_ref":"blob:$sha","job_key":"$sha",
+                            "pipeline_version":"1","input_hashes":["$sha"],"content_blob":"$sha","created_at":"2026-03-02T00:00:00.000Z"}"""
+                    },
+                )
                 if (n % 2 == 0) {
                     repeat(6) { k ->
                         val to = if (k % 2 == 0) "capture:$capture" else "blob:$sha"
@@ -452,7 +578,8 @@ class ReviewTest {
             }
             repeat(suggestions) { n ->
                 val id = uuid(n, 4)
-                cache("suggestion", id, suggestion(create("과제 $n", "note"), id = id, state = if (n % 4 == 0) "dismissed" else "open"))
+                val evidence = if (n % 2 == 0) """[{"v":1,"kind":"web_snapshot","blob":"${"%064x".format(5 * n)}","url":"https://club.example.invalid/${5 * n}"}]""" else "[]"
+                cache("suggestion", id, suggestion(create("과제 $n", "note"), id = id, state = if (n % 4 == 0) "dismissed" else "open", evidence = evidence))
             }
         }
 
@@ -462,6 +589,7 @@ class ReviewTest {
             val millis = (System.nanoTime() - started) / 1_000_000
             assertEquals(captures / 2, shown.captures.size)
             assertEquals(suggestions * 3 / 4, shown.cards.size)
+            assertEquals(suggestions / 4, shown.cards.count { it.snapshots.isNotEmpty() })
             millis
         }
 
@@ -477,9 +605,19 @@ class ReviewTest {
             (System.nanoTime() - started) / 1_000_000
         }
 
-        println("Inbox from cache rows (10000 captures, 10000 attachments, 30000 relations, 1000 suggestions, 10000 items): ${times.joinToString(" ")} ms")
+        val makes = (1..5).map {
+            val started = System.nanoTime()
+            assertNotNull(review.makeItem(uuid(2 * it + 1, 1), "메모", ItemKind.NOTE))
+            (System.nanoTime() - started) / 1_000_000
+        }
+
+        println(
+            "Inbox from cache rows (10000 captures, 10000 attachments, 30000 relations, 1000 suggestions, 10000 items, " +
+                "10000 artifacts of which 2000 web_snapshot): ${times.joinToString(" ")} ms",
+        )
         println("of which reading the rows from SQLite: ${reads.joinToString(" ")} ms")
         println("makeItem's check of a classified Capture: ${checks.joinToString(" ")} ms")
+        println("makeItem of an unclassified Capture, every anchor missed, its two writes included: ${makes.joinToString(" ")} ms")
     }
 
     private fun snapshot(id: String, finalUrl: String, createdAt: String): JsonObject = wireJson.parseToJsonElement(
