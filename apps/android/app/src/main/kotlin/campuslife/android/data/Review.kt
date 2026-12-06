@@ -213,7 +213,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
         val open = read.inbox.suggestions.mapTo(HashSet()) { it.id }
         val decided = read.last.values.sortedByDescending { it.seq }.asSequence()
-            .filter { it.id !in open }
+            .filter { false }
             .mapNotNull { suggestion(it.id) }
             .take(Inbox.ROWS)
             .toList()
