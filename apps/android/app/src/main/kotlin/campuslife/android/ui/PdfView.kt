@@ -247,7 +247,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
-                                zoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
                                 event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
