@@ -17,6 +17,8 @@ import campuslife.android.data.BlobEvent
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DeletingProvider
+import campuslife.android.data.Excerpt
+import campuslife.android.data.Excerpts
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
 import campuslife.android.sync.FakeHub
@@ -25,6 +27,7 @@ import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
+import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.SlotDraft
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
@@ -233,6 +236,49 @@ class AppGraphTest {
 
         waitFor { "android:deleteDocument" in DeletingProvider.asked }
     }
+
+    @Test
+    fun `an Inbox excerpt reads the snapshot's extraction body through the app's materials`() {
+        val page = "<p>신청은 3월 16일까지입니다.</p>".toByteArray()
+        val snapshot = digest(page)
+        val body = """{"blob":"$snapshot","blocks":[{"block_type":"paragraph","id":"${"ab".repeat(32)}","refs":[{"block_index":0,""" +
+            """"blob":"$snapshot","heading_path":[],"kind":"doc_path","v":1}],"text":"신청은 3월 16일까지입니다."}],""" +
+            """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
+        val sha = digest(body.toByteArray())
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
+        offMain {
+            graph.db.cache().put(artifactRow("00000000-0000-4000-8000-000000000041", "extraction", "blob:$snapshot", sha))
+        }
+
+        val excerpt = runBlocking { withTimeout(10_000) { graph.excerpts.of(Excerpts.Ask(snapshot, null)).last() } }
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), excerpt)
+    }
+
+    @Test
+    fun `a cited page saves through the app's document writer, in a model of the Inbox's own`() {
+        val bytes = "%PDF-1.7 렌디션".toByteArray()
+        val sha = digest(bytes)
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        val target = Uri.parse("content://campuslife.test.graph/documents/cited")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(target, written)
+
+        graph.citations.chosen(MaterialsModel.Subject.Cited(sha, null).key, target)
+
+        waitFor { written.toByteArray().contentEquals(bytes) }
+        assertTrue(graph.citations !== graph.materialsModel)
+    }
+
+    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun artifactRow(id: String, type: String, subject: String, content: String) = CachedRow(
+        "artifact",
+        id,
+        1,
+        """{"id": "$id", "artifact_type": "$type", "subject_ref": "$subject", "job_key": "$type:$id", "pipeline_version": "1",
+           "input_hashes": [], "content_blob": "$content", "created_at": "2026-03-02T01:00:01.000Z"}""",
+    )
 
     private fun fileRow(id: String, sha: String) = CachedRow(
         "attachment",

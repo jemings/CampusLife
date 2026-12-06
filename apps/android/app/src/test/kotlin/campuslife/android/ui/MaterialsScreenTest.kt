@@ -42,6 +42,7 @@ import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
@@ -91,12 +92,12 @@ class MaterialsScreenTest {
             calls += "view ${entry.attachment.id}"
         }
 
-        override fun export(entry: MaterialShelf.Entry) {
-            calls += "export ${entry.attachment.id}"
+        override fun export(subject: Subject) {
+            calls += "export ${subject.key}"
         }
 
-        override fun chosen(attachment: String, to: Uri?) {
-            calls += "chosen $attachment $to"
+        override fun chosen(subject: String, to: Uri?) {
+            calls += "chosen $subject $to"
         }
 
         override fun fetchLarge() {
@@ -126,7 +127,7 @@ class MaterialsScreenTest {
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
 
     private fun session(step: Step, entry: MaterialShelf.Entry = original, purpose: Purpose = Purpose.View, page: Int = 0) =
-        Session(entry, purpose, step, page)
+        Session(Subject.Shelved(entry), purpose, step, page)
 
     private fun show(session: Session) = compose.setContent {
         MaterialSessionView(session, actions, onPair = { calls += "pair" }, onSettings = { calls += "settings" }, viewer = fakeViewer)

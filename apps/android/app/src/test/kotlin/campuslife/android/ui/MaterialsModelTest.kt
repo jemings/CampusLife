@@ -11,10 +11,12 @@ import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
+import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.wireJson
 import java.io.File
@@ -100,7 +102,7 @@ class MaterialsModelTest {
         model.view(original)
 
         assertEquals(listOf(ORIGINAL to false), asked)
-        assertEquals(MaterialsModel.Session(original, Purpose.View, Step.Showing(file, 1)), model.session.value)
+        assertEquals(MaterialsModel.Session(Subject.Shelved(original), Purpose.View, Step.Showing(file, 1)), model.session.value)
     }
 
     @Test
@@ -247,7 +249,7 @@ class MaterialsModelTest {
         model.export(rendered)
 
         assertEquals(listOf(DOCX_SHA to false), asked)
-        assertEquals(MaterialsModel.Session(rendered, Purpose.Export, Step.Choosing), model.session.value)
+        assertEquals(MaterialsModel.Session(Subject.Shelved(rendered), Purpose.Export, Step.Choosing), model.session.value)
         assertTrue(saved.isEmpty())
     }
 
@@ -453,7 +455,7 @@ class MaterialsModelTest {
         runBlocking { withTimeout(10_000) { after.session.first { it?.step == Step.Saved } } }
         assertEquals(listOf(DOCX_SHA to false), asked)
         assertEquals(listOf(file to TARGET), saved)
-        assertEquals(unsupported, after.session.value?.entry)
+        assertEquals(Subject.Shelved(unsupported), after.session.value?.subject)
     }
 
     @Test
@@ -510,6 +512,91 @@ class MaterialsModelTest {
         shelf.value = listOf(original, rendered)
 
         assertEquals(listOf(original, rendered), runBlocking { withTimeout(10_000) { model.entries.first { it.isNotEmpty() } } })
+    }
+
+    @Test
+    fun `a cited page opens the cited Blob itself, a rendition too, at that page`() {
+        answer(Opened.Progress(0, 10), Opened.Ready(file))
+
+        model.cite(CitedPage(RENDITION, 6), "과제.doc")
+
+        assertEquals(listOf(RENDITION to false), asked)
+        assertEquals(MaterialsModel.Session(Subject.Cited(RENDITION, "과제.doc"), Purpose.View, Step.Showing(file, 1), page = 6), model.session.value)
+    }
+
+    @Test
+    fun `a cited page that comes large asks, and the yes fetches that Blob`() {
+        answer(Opened.Large(80_000_000))
+        answer(Opened.Ready(file))
+
+        model.cite(CitedPage(RENDITION, 2), null)
+        assertEquals(Step.Large(80_000_000), step())
+        model.fetchLarge()
+
+        assertEquals(listOf(RENDITION to false, RENDITION to true), asked)
+        assertEquals(Step.Showing(file, 1), step())
+        assertEquals(2, model.session.value?.page)
+    }
+
+    @Test
+    fun `a cited page gone from its copy is fetched again once, at the page the viewer was at`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.cite(CitedPage(ORIGINAL, 3), "1주차.pdf")
+        model.turned(5)
+
+        model.lost()
+
+        assertEquals(listOf(ORIGINAL to false, ORIGINAL to false), asked)
+        assertEquals(Step.Showing(file, 2), step())
+        assertEquals(5, model.session.value?.page)
+    }
+
+    @Test
+    fun `saving from a cited page saves the cited Blob itself`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        val cited = Subject.Cited(RENDITION, "과제.doc")
+        model.cite(CitedPage(RENDITION, 0), "과제.doc")
+
+        model.export(cited)
+        assertEquals(Step.Choosing, step())
+        model.chosen(cited.key, TARGET)
+
+        runBlocking { withTimeout(10_000) { model.session.first { it?.step == Step.Saved } } }
+        assertEquals(listOf(RENDITION to false, RENDITION to false, RENDITION to false), asked)
+        assertEquals(listOf(file to TARGET), saved)
+    }
+
+    @Test
+    fun `a cited save the process lost while the picker was open is written when the answer comes back`() {
+        answer(Opened.Ready(file))
+        val after = model()
+
+        after.chosen(Subject.Cited(RENDITION, "과제.doc").key, TARGET)
+
+        runBlocking { withTimeout(10_000) { after.session.first { it?.step == Step.Saved } } }
+        assertEquals(listOf(RENDITION to false), asked)
+        assertEquals(listOf(file to TARGET), saved)
+    }
+
+    @Test
+    fun `a pdf_page opens its own Blob at its page, from 0, and no other kind opens`() {
+        assertEquals(CitedPage(RENDITION, 6), CitedPage.of(Locator.PdfPage(1, RENDITION, 7)))
+        assertEquals(CitedPage(ORIGINAL, 0), CitedPage.of(Locator.PdfPage(1, ORIGINAL, 1)))
+        assertNull(CitedPage.of(Locator.Slide(1, RENDITION, 7)))
+        assertNull(CitedPage.of(Locator.DocPath(1, RENDITION, listOf("제목"), 7)))
+        assertNull(CitedPage.of(Locator.Document(1, RENDITION)))
+    }
+
+    @Test
+    fun `a cited Blob is named after the file it is the original or the current rendition of`() {
+        val entries = listOf(original, rendered, unsupported)
+
+        assertEquals("1주차.pdf", nameOf(entries, ORIGINAL))
+        assertEquals("과제.doc", nameOf(entries, RENDITION))
+        assertNull(nameOf(entries, "99".repeat(32)))
     }
 
     private companion object {

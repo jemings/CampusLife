@@ -1,0 +1,233 @@
+package campuslife.android.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.data.SyncStoreTest.MovingClock
+import campuslife.android.sync.FakeHub
+import campuslife.android.sync.HubClient
+import campuslife.android.sync.LARGE_BLOB_BYTES
+import campuslife.android.sync.MaterialFiles
+import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.ModelStore
+import campuslife.wire.Locator
+import campuslife.wire.Snapshot
+import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/**
+ * A web snapshot's text as an Inbox card cites it (#76 PR3 decision 2): the current extraction Artifact of the snapshot
+ * Blob, its body fetched through MaterialFiles, the cited block or the head, within the cap.
+ */
+@RunWith(AndroidJUnit4::class)
+class ExcerptsTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var store: ModelStore
+    private val hub = FakeHub()
+    private var metered = false
+    private var rev = 0L
+
+    @Before
+    fun open() {
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build())
+        hub.stored[SNAPSHOT] = PAGE
+    }
+
+    @After
+    fun close() = store.close()
+
+    private fun materials(largeBytes: Long = LARGE_BLOB_BYTES) = MaterialFiles(
+        BlobFiles(File(folder.root, "blobs")),
+        HubCopies(File(folder.root, "hub-copies"), MovingClock(Instant.parse("2026-03-02T01:00:00.000Z"))) { Long.MAX_VALUE },
+        { HubClient(URL, hub.hubId, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build()) },
+        metered = { metered },
+        largeBytes = largeBytes,
+    )
+
+    private fun excerpts(materials: MaterialFiles = materials()) = Excerpts(store.db, materials::open)
+
+    private fun cached(json: String) {
+        val id = Regex("\"id\":\"([^\"]+)\"").find(json)!!.groupValues[1]
+        store.db.cache().put(CachedRow("artifact", id, ++rev, json))
+    }
+
+    /** The web_snapshot Artifact of [SNAPSHOT], and an extraction of it whose body is [body], recorded at [at]. */
+    private fun extracted(body: ByteArray, at: String = "2026-03-02T01:00:01.000Z", id: String = EXTRACTION_ID): String {
+        val sha = FakeHub.digestOf(body)
+        hub.stored[sha] = body
+        cached(artifact(SNAPSHOT_ID, "web_snapshot", "capture:$CAPTURE", SNAPSHOT, "2026-03-02T01:00:00.000Z", fetched = true))
+        cached(artifact(id, "extraction", "blob:$SNAPSHOT", sha, at))
+        return sha
+    }
+
+    private fun excerpt(ask: Excerpts.Ask, of: Excerpts = excerpts()): Excerpt = runBlocking { of.of(ask).last() }
+
+    private val head = Excerpts.Ask(SNAPSHOT, null)
+
+    @Test
+    fun `a web snapshot's excerpt is the head of its current extraction, fetched from the Hub`() {
+        val older = body(block("예전 공지 본문", listOf(), 0))
+        val olderSha = FakeHub.digestOf(older)
+        hub.stored[olderSha] = older
+        cached(artifact(OLDER_ID, "extraction", "blob:$SNAPSHOT", olderSha, "2026-03-01T01:00:01.000Z"))
+        val body = extracted(body(block("2026 장학금 공지", listOf(), 0, "heading"), block("신청은 3월 16일까지입니다.", listOf("2026 장학금 공지"), 0)))
+
+        val excerpt = excerpt(head)
+
+        assertEquals(Excerpt.Shown("2026 장학금 공지\n신청은 3월 16일까지입니다.", cut = false), excerpt)
+        assertEquals(1, hub.asked("GET", "/v1/blobs/$body").size)
+        assertTrue(hub.asked("GET", "/v1/blobs/$SNAPSHOT").isEmpty())
+        assertTrue(hub.asked("GET", "/v1/blobs/$olderSha").isEmpty())
+    }
+
+    @Test
+    fun `a doc_path on a snapshot shows the block it names`() {
+        extracted(
+            body(
+                block("2026 장학금 공지", listOf(), 0, "heading"),
+                block("첫 문단", listOf("2026 장학금 공지"), 0),
+                block("제출 서류는 성적증명서입니다.", listOf("2026 장학금 공지", "제출 서류"), 1),
+            ),
+        )
+
+        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("2026 장학금 공지", "제출 서류"), 1)))
+
+        assertEquals(Excerpt.Shown("제출 서류는 성적증명서입니다.", cut = false), excerpt)
+    }
+
+    @Test
+    fun `a doc_path no block of the extraction names shows the head`() {
+        extracted(body(block("머리 문단", listOf(), 0), block("둘째 문단", listOf(), 1)))
+
+        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("없는 제목"), 7)))
+
+        assertEquals(Excerpt.Shown("머리 문단\n둘째 문단", cut = false), excerpt)
+    }
+
+    @Test
+    fun `a long text shows only up to the cap, and says it was cut`() {
+        val long = "가나다라마바사아자차".repeat(Excerpts.CHARS)
+        extracted(body(block(long, listOf(), 0), block("뒤 문단", listOf(), 1)))
+
+        val excerpt = excerpt(head) as Excerpt.Shown
+
+        assertEquals(long.take(Excerpts.CHARS), excerpt.text)
+        assertTrue(excerpt.cut)
+    }
+
+    @Test
+    fun `a cited block longer than the cap shows only up to the cap`() {
+        val long = "제출 서류 안내 ".repeat(Excerpts.CHARS)
+        extracted(body(block("머리", listOf(), 0), block(long, listOf("서류"), 0)))
+
+        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("서류"), 0))) as Excerpt.Shown
+
+        assertEquals(long.take(Excerpts.CHARS), excerpt.text)
+        assertTrue(excerpt.cut)
+    }
+
+    @Test
+    fun `offline says why, and nothing is shown`() {
+        extracted(body(block("본문", listOf(), 0)))
+        hub.once({ true }, FakeHub.cut)
+
+        assertEquals(Excerpt.Unavailable(Reason.OFFLINE), excerpt(head))
+    }
+
+    @Test
+    fun `bytes that do not hash to the body's sha256 are damaged and never shown`() {
+        val sha = extracted(body(block("본문", listOf(), 0)))
+        hub.stored[sha] = body(block("바뀐 본문", listOf(), 0))
+
+        assertEquals(Excerpt.Unavailable(Reason.DAMAGED), excerpt(head))
+    }
+
+    @Test
+    fun `a body that is not an extraction's text shows nothing`() {
+        extracted("<html><body>본문</body></html>".toByteArray())
+
+        assertEquals(Excerpt.None, excerpt(head))
+    }
+
+    @Test
+    fun `a snapshot not extracted yet shows nothing, and nothing is fetched`() {
+        cached(artifact(SNAPSHOT_ID, "web_snapshot", "capture:$CAPTURE", SNAPSHOT, "2026-03-02T01:00:00.000Z", fetched = true))
+
+        assertEquals(Excerpt.None, excerpt(head))
+        assertTrue(hub.requests.isEmpty())
+    }
+
+    @Test
+    fun `a large body over a metered network is not fetched, and nothing asks`() {
+        extracted(body(block("본문", listOf(), 0)))
+        metered = true
+
+        val seen = runBlocking { excerpts(materials(largeBytes = 10)).of(head).toList() }
+
+        assertEquals(Excerpt.Large, seen.last())
+    }
+
+    @Test
+    fun `web_snapshot and doc_path on a snapshot have an excerpt, no other kind or document does`() {
+        val snapshots = mapOf(SNAPSHOT to Snapshot("https://example.invalid/notice", "text/html", Instant.parse("2026-03-02T01:00:00Z")))
+        val onPage = docPath(listOf("제목"), 2)
+
+        assertEquals(Excerpts.Ask(SNAPSHOT, null), Excerpts.ask(Locator.WebSnapshot(1, SNAPSHOT, "https://example.invalid/notice", "s2"), snapshots))
+        assertEquals(Excerpts.Ask(SNAPSHOT, onPage), Excerpts.ask(onPage, snapshots))
+        assertNull(Excerpts.ask(Locator.DocPath(1, OTHER, listOf("제목"), 2), snapshots))
+        assertNull(Excerpts.ask(Locator.PdfPage(1, SNAPSHOT, 1), snapshots))
+        assertNull(Excerpts.ask(Locator.Document(1, SNAPSHOT), snapshots))
+    }
+
+    private fun docPath(headings: List<String>, index: Long) = Locator.DocPath(1, SNAPSHOT, headings, index)
+
+    private companion object {
+        val URL = "https://hub.example.invalid/".toHttpUrl()
+        val PAGE = "<html><body><h1>2026 장학금 공지</h1><p>신청은 3월 16일까지입니다.</p></body></html>".toByteArray()
+        val SNAPSHOT = FakeHub.digestOf(PAGE)
+        const val OTHER = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        const val CAPTURE = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        const val SNAPSHOT_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        const val EXTRACTION_ID = "8d9f7780-8536-41ef-855c-f18ad2fa1bf8"
+        const val OLDER_ID = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
+
+        fun artifact(id: String, type: String, subject: String, content: String, at: String, fetched: Boolean = false): String {
+            val fetch = if (fetched) ""","fetched":{"final_url":"https://example.invalid/notice","media_type":"text/html"}""" else ""
+            return """{"artifact_type":"$type","content_blob":"$content","created_at":"$at","id":"$id","input_hashes":[],""" +
+                """"job_key":"$type:$id","pipeline_version":"1","subject_ref":"$subject"$fetch}"""
+        }
+
+        var blocks = 0
+
+        /** A block as the html extractor writes one: its keys in canonical order, a doc_path ref on the snapshot. */
+        fun block(text: String, headings: List<String>, index: Long, type: String = "paragraph"): String {
+            val path = headings.joinToString(",") { "\"$it\"" }
+            val payload = if (type == "heading") ""","payload":{"level":1}""" else ""
+            val id = "%064x".format(++blocks)
+            return """{"block_type":"$type","id":"$id"$payload,"refs":[{"block_index":$index,"blob":"$SNAPSHOT",""" +
+                """"heading_path":[$path],"kind":"doc_path","v":1}],"text":"$text"}"""
+        }
+
+        fun body(vararg blocks: String): ByteArray =
+            """{"blob":"$SNAPSHOT","blocks":[${blocks.joinToString(",")}],"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
+                .toByteArray()
+    }
+}
