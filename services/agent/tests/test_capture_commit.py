@@ -81,7 +81,7 @@ async def test_a_commit_writes_the_capture_its_attachments_and_a_relation_per_at
 
     rows = {(row["entity"], row["id"]): row["data"] for row in await feed(db)}
     expected_capture = {key: value for key, value in capture.items() if key not in ("links", "attachments")}
-    assert rows[("capture", capture["id"])] == {**expected_capture, "device_id": device}
+    assert rows[("capture", capture["id"])] == {**expected_capture, "device_id": device, "processing_summary": {"pending": 1}}
     for attachment in capture["attachments"]:
         assert rows[("attachment", attachment["id"])] == {**attachment, "capture_id": capture["id"]}
     relations = sorted(data["id"] for (entity, _), data in rows.items() if entity == "relation")
