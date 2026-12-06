@@ -467,9 +467,10 @@ class ReviewTest {
     }
 
     @Test
-    fun `a capture classified only through its blob, or as a relation's from, is not made into an Item`() {
+    fun `a capture classified only through its blob, or as the from of a cached or queued relation, is not made into an Item`() {
         val viaBlob = uuid(901, 1)
         val viaFrom = uuid(902, 1)
+        val viaQueuedFrom = uuid(904, 1)
         val sha = "%064x".format(901)
         val other = "item:${uuid(903, 3)}"
         cache("capture", viaBlob, capture(viaBlob))
@@ -477,10 +478,14 @@ class ReviewTest {
         cache("attachment", uuid(901, 2), """{"id":"${uuid(901, 2)}","capture_id":"$viaBlob","blob_sha256":"$sha","role":"photo","cloud_policy":"local_only"}""")
         cache("relation", "$other|evidence|blob:$sha", """{"id":"$other|evidence|blob:$sha","from":"$other","type":"evidence","to":"blob:$sha"}""")
         cache("relation", "capture:$viaFrom|about|$other", """{"id":"capture:$viaFrom|about|$other","from":"capture:$viaFrom","type":"about","to":"$other"}""")
+        cache("capture", viaQueuedFrom, capture(viaQueuedFrom, minute = 2))
+        val queued = RelationData("capture:$viaQueuedFrom", RelationType.ABOUT, other)
+        db.enqueue(CreateRelation(UUID.randomUUID().toString(), "${queued.from}|about|${queued.to}", queued), TransferState.PENDING)
 
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
         assertNull(review.makeItem(viaBlob, "메모", ItemKind.NOTE))
         assertNull(review.makeItem(viaFrom, "메모", ItemKind.NOTE))
+        assertNull(review.makeItem(viaQueuedFrom, "메모", ItemKind.NOTE))
     }
 
     @Test
