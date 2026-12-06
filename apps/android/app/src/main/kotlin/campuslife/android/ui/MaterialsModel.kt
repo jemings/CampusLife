@@ -5,6 +5,7 @@ import android.util.Log
 import campuslife.android.data.MaterialShelf
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -30,14 +31,18 @@ interface MaterialActions {
     /** Opens what [entry] opens, in the viewer. */
     fun view(entry: MaterialShelf.Entry)
 
+    /** Fetches what [subject] saves, then asks where to save it: a shelf file's original, a cited Blob itself. */
+    fun export(subject: MaterialsModel.Subject)
+
     /** Fetches [entry]'s original, then asks where to save it. */
-    fun export(entry: MaterialShelf.Entry)
+    fun export(entry: MaterialShelf.Entry) = export(MaterialsModel.Subject.Shelved(entry))
 
     /**
-     * The answer to "save as" for the export of [attachment]: the document the system made, [to], or null when the
-     * user cancelled. It may come to a model the process made again, with no open behind it.
+     * The answer to "save as" for the export of the subject whose [MaterialsModel.Subject.key] is [subject]: the
+     * document the system made, [to], or null when the user cancelled. It may come to a model the process made again,
+     * with no open behind it.
      */
-    fun chosen(attachment: String, to: Uri?)
+    fun chosen(subject: String, to: Uri?)
 
     /** The user's yes to a large Blob over a metered network. */
     fun fetchLarge()
@@ -55,7 +60,23 @@ interface MaterialActions {
 }
 
 /**
- * "Hub의 자료" in the capture tab (#76 PR2): the [shelf], and the one open the user started, as a [Session]. [open] is
+ * A PDF page a citation opens (#76 PR3 decision 3): the cited Blob itself, an original or a rendition, at [page] from 0.
+ */
+data class CitedPage(val blob: String, val page: Int) {
+    companion object {
+        /** A pdf_page's own Blob at its page; null for every other kind, which has no rule matching a rendition's pages. */
+        fun of(locator: Locator): CitedPage? =
+            (locator as? Locator.PdfPage)?.let { CitedPage(it.blob, (it.page - 1).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
+    }
+}
+
+/** The name of the file the PDF Blob [blob] is the original or the current rendition of, among [entries]. */
+fun nameOf(entries: List<MaterialShelf.Entry>, blob: String): String? =
+    entries.firstOrNull { it.attachment.blobSha256 == blob || (it.material as? Material.Opens)?.blob == blob }?.attachment?.originalFilename
+
+/**
+ * "Hub의 자료" in the capture tab (#76 PR2), and the pages Inbox evidence cites (#76 PR3): the [shelf], and the one open
+ * the user started, as a [Session]. [open] is
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
@@ -94,8 +115,28 @@ class MaterialsModel(
         data object NotSaved : Step
     }
 
+    /** What an open is of. */
+    sealed interface Subject {
+        /** The subject in saved state, as [MaterialActions.chosen] is given it back. */
+        val key: String
+
+        /** The file's name, null when there is none to show. */
+        val name: String?
+
+        /** A file on the shelf: views what its Material opens, saves its original. */
+        data class Shelved(val entry: MaterialShelf.Entry) : Subject {
+            override val key: String get() = entry.attachment.id
+            override val name: String? get() = entry.attachment.originalFilename
+        }
+
+        /** A PDF Blob a citation names, an original or a rendition: views and saves that Blob itself. */
+        data class Cited(val blob: String, override val name: String?) : Subject {
+            override val key: String get() = CITED + blob
+        }
+    }
+
     /** One open; [page] is the page the viewer shows, kept while the same open fetches its copy again. */
-    data class Session(val entry: MaterialShelf.Entry, val purpose: Purpose, val step: Step, val page: Int = 0)
+    data class Session(val subject: Subject, val purpose: Purpose, val step: Step, val page: Int = 0)
 
     /** The shelf, followed only while a screen shows it. */
     val entries: StateFlow<List<MaterialShelf.Entry>> = shelf.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
@@ -123,26 +164,40 @@ class MaterialsModel(
     override fun view(entry: MaterialShelf.Entry) {
         if (entry.material !is Material.Opens) return
         largeYes = null
-        begin(Session(entry, Purpose.View, Step.Fetching(null)))
+        begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
     }
 
-    override fun export(entry: MaterialShelf.Entry) {
+    /** Opens the Blob [cited] names at its page, titled [name]: an Inbox citation (#76 PR3 decision 3). */
+    fun cite(cited: CitedPage, name: String?) {
         largeYes = null
-        begin(Session(entry, Purpose.Export, Step.Fetching(null)))
+        begin(Session(Subject.Cited(cited.blob, name), Purpose.View, Step.Fetching(null), cited.page))
     }
 
-    override fun chosen(attachment: String, to: Uri?) {
+    override fun export(subject: Subject) {
+        largeYes = null
+        begin(Session(subject, Purpose.Export, Step.Fetching(null)))
+    }
+
+    override fun chosen(subject: String, to: Uri?) {
         val now = current.value
-        val ours = now != null && now.purpose == Purpose.Export && now.entry.attachment.id == attachment
+        val ours = now != null && now.purpose == Purpose.Export && now.subject.key == subject
         when {
             to == null -> if (ours) close()
             ours -> write(now!!, to)
             else -> scope.launch {
-                val entry = shelf.first().firstOrNull { it.attachment.id == attachment }
-                if (entry == null) discard(to) else write(Session(entry, Purpose.Export, Step.Fetching(null)), to)
+                val found = subjectOf(subject)
+                if (found == null) discard(to) else write(Session(found, Purpose.Export, Step.Fetching(null)), to)
             }
         }
     }
+
+    /** The subject whose key is [key]: a cited Blob, or the shelf file of that Attachment id while the shelf has it. */
+    private suspend fun subjectOf(key: String): Subject? =
+        if (key.startsWith(CITED)) {
+            Subject.Cited(key.removePrefix(CITED), null)
+        } else {
+            shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
+        }
 
     override fun fetchLarge() {
         val now = current.value ?: return
@@ -180,12 +235,15 @@ class MaterialsModel(
         fetch(session)
     }
 
-    private fun blobOf(session: Session): String = when (session.purpose) {
-        Purpose.View -> (session.entry.material as Material.Opens).blob
-        Purpose.Export -> session.entry.attachment.blobSha256
+    private fun blobOf(session: Session): String = when (val subject = session.subject) {
+        is Subject.Cited -> subject.blob
+        is Subject.Shelved -> when (session.purpose) {
+            Purpose.View -> (subject.entry.material as Material.Opens).blob
+            Purpose.Export -> subject.entry.attachment.blobSha256
+        }
     }
 
-    /** Opens the Blob [session] is for: what opens for viewing, the original for an export, which then asks where. */
+    /** Opens the Blob [session] is for: what opens for viewing, what saves for an export, which then asks where. */
     private fun fetch(session: Session) {
         val blob = blobOf(session)
         start(session) { job ->
@@ -207,14 +265,14 @@ class MaterialsModel(
     }
 
     /**
-     * Writes [session]'s original to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
+     * Writes what [session] saves to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
      * the copy. A copy gone before it was read is fetched again once, then told as cleared; a large Blob over a
      * metered network asks again. A document written whole is kept whatever comes after. Whatever ends the write
      * short of that, a failure, a question, a cancel or a close, deletes the document, so no empty or partial file
      * stays, and the open, if it still shows, says it was not saved.
      */
     private fun write(session: Session, to: Uri) {
-        val blob = session.entry.attachment.blobSha256
+        val blob = blobOf(session)
         start(session) { job ->
             var saved = false
             try {
@@ -294,5 +352,8 @@ class MaterialsModel(
     private companion object {
         const val TAG = "MaterialsModel"
         const val STOP_AFTER_MS = 5_000L
+
+        /** The key of a [Subject.Cited] begins with this; an Attachment id, a UUID, never does. */
+        const val CITED = "blob:"
     }
 }

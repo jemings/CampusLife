@@ -41,6 +41,7 @@ import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Material
 import java.io.File
 
@@ -73,20 +74,32 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? = intent?.data
 }
 
-/** What a save of [entry] is called and typed as, when the Hub gave no name or type. */
-internal fun saveRequestOf(entry: MaterialShelf.Entry, unnamed: String): SaveAs.Request = SaveAs.Request(
-    entry.attachment.originalFilename ?: unnamed,
-    entry.attachment.detectedMime ?: entry.attachment.declaredMime ?: OCTETS,
-)
+/**
+ * What a save of [subject] is called and typed as, when the Hub gave no name or type: a shelf file as its original, a
+ * cited Blob as the PDF it is, named after its file.
+ */
+internal fun saveRequestOf(subject: Subject, unnamed: String): SaveAs.Request = when (subject) {
+    is Subject.Shelved -> SaveAs.Request(
+        subject.entry.attachment.originalFilename ?: unnamed,
+        subject.entry.attachment.detectedMime ?: subject.entry.attachment.declaredMime ?: OCTETS,
+    )
+    is Subject.Cited -> SaveAs.Request(asPdf(subject.name ?: unnamed), Material.PDF)
+}
+
+/** [name] with the extension .pdf in place of its own. */
+private fun asPdf(name: String): String =
+    if (name.endsWith(PDF_EXTENSION, ignoreCase = true)) name else name.substringBeforeLast('.') + PDF_EXTENSION
+
+private const val PDF_EXTENSION = ".pdf"
 
 private const val OCTETS = "application/octet-stream"
 
 /**
  * The system's "save as" for an export (#76 decision 6), asked once the original is here: when [session] is choosing.
  * It sits where the screen always composes it, so the answer comes back to it after the process was killed meanwhile,
- * and [MaterialActions.chosen] then writes the original from the shelf. The document chosen stays in saved state until
- * its write ends, so a write the process lost with it is written again ("wt") when the screen comes back, rather than
- * leaving a truncated file under its real name.
+ * and [MaterialActions.chosen] then writes it: a shelf file's original found on the shelf, a cited Blob by its sha256.
+ * The document chosen stays in saved state until its write ends, so a write the process lost with it is written again
+ * ("wt") when the screen comes back, rather than leaving a truncated file under its real name.
  */
 @Composable
 fun MaterialExport(actions: MaterialActions, session: Session?) {
@@ -96,24 +109,24 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
     var resumed by remember { mutableStateOf(false) }
     val unnamed = stringResource(R.string.materials_unnamed)
     val saveAs = rememberLauncherForActivityResult(SaveAs()) { to ->
-        val attachment = exporting ?: return@rememberLauncherForActivityResult
+        val subject = exporting ?: return@rememberLauncherForActivityResult
         exporting = null
         if (to != null) {
-            writing = pendingWrite(attachment, to)
+            writing = pendingWrite(subject, to)
             seen = false
             resumed = true
         }
-        actions.chosen(attachment, to)
+        actions.chosen(subject, to)
     }
     val choosing = session?.takeIf { it.step == Step.Choosing }
     LaunchedEffect(choosing) {
         if (choosing != null && exporting == null) {
-            exporting = choosing.entry.attachment.id
-            saveAs.launch(saveRequestOf(choosing.entry, unnamed))
+            exporting = choosing.subject.key
+            saveAs.launch(saveRequestOf(choosing.subject, unnamed))
         }
     }
     val pending = writing
-    val ours = session?.takeIf { pending != null && it.purpose == Purpose.Export && it.entry.attachment.id == pending.substringBefore('\n') }
+    val ours = session?.takeIf { pending != null && it.purpose == Purpose.Export && it.subject.key == pending.substringBefore('\n') }
     LaunchedEffect(pending, ours?.step) {
         if (pending == null) return@LaunchedEffect
         when {
@@ -130,12 +143,11 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
     }
 }
 
-/** The document [to] chosen for [attachment], as saved state holds it until its write ends. */
-private fun pendingWrite(attachment: String, to: Uri): String = "$attachment\n$to"
+/** The document [to] chosen for the subject whose key is [subject], as saved state holds it until its write ends. */
+private fun pendingWrite(subject: String, to: Uri): String = "$subject\n$to"
 
 /**
- * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list; Back closes it,
- * except while an original is being written, which a close would leave unsaid.
+ * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list ([MaterialOpen]).
  * [onPair] and [onSettings] go to the tabs a reason asks the user to visit.
  */
 @Composable
@@ -149,11 +161,27 @@ fun MaterialsSection(
     viewer: MaterialViewer = PlatformViewer,
 ) {
     if (session != null) {
-        BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
-        MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
+        MaterialOpen(session, actions, onPair, onSettings, modifier, viewer)
         return
     }
-    MaterialList(entries, onView = actions::view, onSave = actions::export, modifier = modifier)
+    MaterialList(entries, onView = actions::view, onSave = { actions.export(it) }, modifier = modifier)
+}
+
+/**
+ * An open, in place of what it covers: Back closes it, except while an original is being written, which a close would
+ * leave unsaid.
+ */
+@Composable
+fun MaterialOpen(
+    session: Session,
+    actions: MaterialActions,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewer: MaterialViewer = PlatformViewer,
+) {
+    BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
+    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
 }
 
 /** Each file the Hub has, newest first, with what can be done with it: any original can be saved. */
@@ -208,7 +236,7 @@ fun MaterialSessionView(
     viewer: MaterialViewer = PlatformViewer,
 ) {
     val context = LocalContext.current
-    val name = session.entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
+    val name = session.subject.name ?: stringResource(R.string.materials_unnamed)
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -230,7 +258,7 @@ fun MaterialSessionView(
             }
             is Step.Showing -> key(step.attempt) {
                 viewer(
-                    Viewing(step.file, session.page, actions::turned, actions::lost) { actions.export(session.entry) },
+                    Viewing(step.file, session.page, actions::turned, actions::lost) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )
             }
