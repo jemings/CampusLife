@@ -117,7 +117,8 @@ class AcceptForm private constructor(
     private val outside: Map<Cell, JsonElement>?,
     private val zone: ZoneId,
 ) {
-    private val allDay: Boolean =
+    /** Whether the proposal is all-day: its dates, as [proposed] gives them, are days without a time of day. */
+    val allDay: Boolean =
         (proposals[Cell.ALL_DAY] as? JsonPrimitive)?.booleanOrNull ?: DATES.any { proposals[it] is JsonObject }
 
     /** The zone a create's local dates turn into instants in: that of the first of them, so its days stay in order. */
