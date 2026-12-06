@@ -260,8 +260,8 @@ class MaterialFilesTest {
         val gate = CountDownLatch(1)
         hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
         val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
-        while (downloads(otherSha).isEmpty()) delay(10)
         try {
+            withTimeout(10_000) { while (downloads(otherSha).isEmpty()) delay(10) }
             assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
         } finally {
             gate.countDown()
@@ -278,8 +278,8 @@ class MaterialFilesTest {
         val gate = CountDownLatch(1)
         hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
         val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
-        while (downloads(otherSha).isEmpty()) delay(10)
         try {
+            withTimeout(10_000) { while (downloads(otherSha).isEmpty()) delay(10) }
             assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
         } finally {
             gate.countDown()
@@ -292,15 +292,19 @@ class MaterialFilesTest {
         val gate = CountDownLatch(1)
         hub.once({ it.path == "/v1/blobs/$sha" }) { request -> held(request, slides, gate) }
         val materials = materials()
-        val first = async(Dispatchers.IO) { materials.open(sha).toList().last() }
-        while (downloads().isEmpty()) delay(10)
-        val second = async(Dispatchers.IO) { materials.open(sha).toList().last() }
-        delay(200)
-        gate.countDown()
+        try {
+            val first = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+            withTimeout(10_000) { while (downloads().isEmpty()) delay(10) }
+            val second = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+            delay(200)
+            gate.countDown()
 
-        assertEquals(Opened.Ready(copy()), first.await())
-        assertEquals(Opened.Ready(copy()), second.await())
-        assertEquals(1, downloads().size)
+            assertEquals(Opened.Ready(copy()), first.await())
+            assertEquals(Opened.Ready(copy()), second.await())
+            assertEquals(1, downloads().size)
+        } finally {
+            gate.countDown()
+        }
     }
 
     @Test
@@ -381,10 +385,12 @@ class MaterialFilesTest {
         }
         val materials = materials()
         val collecting = launch(Dispatchers.IO) { materials.open(sha).collect {} }
-        while (part().length() < half) delay(10)
-
-        collecting.cancel()
-        gate.countDown()
+        try {
+            withTimeout(10_000) { while (part().length() < half) delay(10) }
+            collecting.cancel()
+        } finally {
+            gate.countDown()
+        }
         collecting.join()
 
         assertFalse(copy().exists())
@@ -528,8 +534,8 @@ class MaterialFilesTest {
                 .build()
         }
         val slow = async(Dispatchers.IO) { materials.open(otherSha).toList().last() }
-        while (part(otherSha).length() < other.size / 2) delay(10)
         try {
+            withTimeout(10_000) { while (part(otherSha).length() < other.size / 2) delay(10) }
             assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
         } finally {
             gate.countDown()
@@ -594,8 +600,8 @@ class MaterialFilesTest {
         val gate = CountDownLatch(1)
         hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
         val slow = async(Dispatchers.IO) { materials.open(otherSha).toList().last() }
-        while (!part(otherSha).exists()) delay(10)
         try {
+            withTimeout(10_000) { while (!part(otherSha).exists()) delay(10) }
             withTimeout(2_000) { materials.open(sha).toList().last() }
         } finally {
             gate.countDown()
@@ -644,10 +650,12 @@ class MaterialFilesTest {
         hub.once({ it.path == "/v1/blobs/$sha" }) { request -> held(request, slides, gate) }
         val materials = materials()
         val first = async(Dispatchers.IO) { materials.open(sha).toList().last() }
-        while (downloads().isEmpty()) delay(10)
-        assertEquals(1, materials.locksHeld())
-
-        gate.countDown()
+        try {
+            withTimeout(10_000) { while (downloads().isEmpty()) delay(10) }
+            assertEquals(1, materials.locksHeld())
+        } finally {
+            gate.countDown()
+        }
         first.await()
         val other = "다른 강의 자료".toByteArray().also { hub.stored[FakeHub.digestOf(it)] = it }
         materials.opened(FakeHub.digestOf(other))
