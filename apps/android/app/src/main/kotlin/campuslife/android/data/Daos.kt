@@ -170,7 +170,7 @@ private const val REVIEW_LAYERS = """
                 OR (entity = 'artifact' AND instr(data, '"web_snapshot"') > 0)
         UNION ALL
         SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
-            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending'))
+            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))
         """
 
 /** A cached row (state null) or an outbox row of what the Inbox shows. */
