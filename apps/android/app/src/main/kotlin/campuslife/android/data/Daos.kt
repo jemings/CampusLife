@@ -205,6 +205,9 @@ interface CacheDao {
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND id IN (:ids)")
     fun rowsIn(entity: String, ids: List<String>): List<CachedRow>
 
+    @Query("SELECT * FROM entity_cache WHERE entity IN (:entities)")
+    fun rowsOfAny(entities: List<String>): List<CachedRow>
+
     /** The cached rows of [entity] whose JSON holds [text] somewhere: a narrowing a caller checks on the decoded rows. */
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")
     fun holding(entity: String, text: String): List<CachedRow>

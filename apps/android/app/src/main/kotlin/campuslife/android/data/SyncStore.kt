@@ -155,24 +155,26 @@ class SyncStore(
      */
     fun applyPage(page: ChangesPage) {
         db.inTransaction { cache(page) }
-        if (!page.hasMore) copies.prune(::opens)
+        if (!page.hasMore) copies.prune(opened())
     }
 
     /**
-     * Whether a cached Attachment holds [sha256], or a cached Artifact has it as its body: what a screen may open. A row
-     * this build cannot read still holds [sha256] as text, so its copy stays.
+     * The Blobs a screen may open: each cached Attachment's, and each cached Artifact's body. A row this build cannot
+     * read names every sha256 its text holds, so their copies stay.
      */
-    private fun opens(sha256: String): Boolean {
-        val attachments = db.cache().holding(EntityName.ATTACHMENT.value, sha256)
-        val artifacts = db.cache().holding(EntityName.ARTIFACT.value, sha256)
-        return attachments.any { it.names(sha256, Attachment.serializer(), Attachment::blobSha256) } ||
-            artifacts.any { it.names(sha256, Artifact.serializer(), Artifact::contentBlob) }
-    }
+    private fun opened(): Set<String> =
+        db.cache().rowsOfAny(listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value)).flatMapTo(HashSet()) { row ->
+            if (row.entity == EntityName.ATTACHMENT.value) {
+                row.names(Attachment.serializer(), Attachment::blobSha256)
+            } else {
+                row.names(Artifact.serializer(), Artifact::contentBlob)
+            }
+        }
 
-    private fun <T> CachedRow.names(sha256: String, serializer: KSerializer<T>, member: (T) -> String): Boolean = try {
-        member(wireJson.decodeFromString(serializer, data)) == sha256
+    private fun <T> CachedRow.names(serializer: KSerializer<T>, member: (T) -> String): List<String> = try {
+        listOf(member(wireJson.decodeFromString(serializer, data)))
     } catch (unreadable: IllegalArgumentException) {
-        true
+        SHA256_TEXT.findAll(data).map { it.value }.toList()
     }
 
     private fun cache(page: ChangesPage) {
@@ -285,6 +287,7 @@ class SyncStore(
     companion object {
         const val MAX_BATCH = 200
         private const val TAG = "SyncStore"
+        private val SHA256_TEXT = Regex("[0-9a-f]{64}")
 
         /** How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list. */
         const val COMMIT_RETRIES = 3
