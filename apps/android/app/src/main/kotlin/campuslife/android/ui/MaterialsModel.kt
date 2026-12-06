@@ -207,9 +207,11 @@ class MaterialsModel(
     }
 
     /**
-     * Writes [session]'s original to [to]: opens it again, the user having said where after any question, and writes
-     * the copy. A copy gone before it was read is fetched again once, then told as cleared. Whatever ends the write
-     * short of saved, a failure, a cancel or a close, deletes the document, so no empty or partial file stays.
+     * Writes [session]'s original to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
+     * the copy. A copy gone before it was read is fetched again once, then told as cleared; a large Blob over a
+     * metered network asks again. A document written whole is kept whatever comes after. Whatever ends the write
+     * short of that, a failure, a question, a cancel or a close, deletes the document, so no empty or partial file
+     * stays, and the open, if it still shows, says it was not saved.
      */
     private fun write(session: Session, to: Uri) {
         val blob = session.entry.attachment.blobSha256
@@ -220,7 +222,7 @@ class MaterialsModel(
                 var fetchedAgain = false
                 while (again) {
                     again = false
-                    open(blob, true).collect { opened ->
+                    open(blob, largeYes == blob).collect { opened ->
                         when (opened) {
                             is Opened.Progress -> show(job, Step.Fetching(opened))
                             is Opened.Unavailable -> show(job, Step.Unavailable(opened.reason))
@@ -228,12 +230,12 @@ class MaterialsModel(
                             is Opened.Ready -> {
                                 show(job, Step.Saving)
                                 val step = written(opened.file, to, fetchedAgain)
+                                saved = step == Step.Saved
                                 currentCoroutineContext().ensureActive()
                                 if (step == null) {
                                     fetchedAgain = true
                                     again = true
                                 } else {
-                                    saved = step == Step.Saved
                                     show(job, step)
                                 }
                             }
@@ -241,7 +243,10 @@ class MaterialsModel(
                     }
                 }
             } finally {
-                if (!saved) discard(to)
+                if (!saved) {
+                    discard(to)
+                    interrupted(job)
+                }
             }
         }
     }
@@ -274,6 +279,11 @@ class MaterialsModel(
             scope.launch(start = CoroutineStart.LAZY) { body(coroutineContext.job) }.also { running = it }
         }
         job.start()
+    }
+
+    /** Says the write of [job] was not saved when it was stopped while its open still shows: not by a close or a new open. */
+    private fun interrupted(job: Job) = synchronized(lock) {
+        if (running === job && job.isCancelled) current.update { it?.copy(step = Step.NotSaved) }
     }
 
     /** Shows [step] while [job] is the session's: a step that comes after a close or a new open is dropped. */
