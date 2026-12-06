@@ -86,6 +86,7 @@ open class HubCopies(
             part.delete()
             return Kept.DIFFERENT
         }
+        force(part)
         Files.move(part.toPath(), copyFile(sha256).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         forceDirectory()
         copyFile(sha256).setLastModified(clock.millis())
