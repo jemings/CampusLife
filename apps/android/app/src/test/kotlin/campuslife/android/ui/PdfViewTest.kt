@@ -62,10 +62,6 @@ class PdfViewTest {
     private class Document(private val pages: List<PageSize>, private val failing: Set<Int> = emptySet()) : PdfDocument {
         val drawn = CopyOnWriteArrayList<Pair<Int, Pair<Int, Int>>>()
         val closes = AtomicInteger()
-        private val closed = CountDownLatch(1)
-
-        /** Waits on the clock, not the compose clock: the close runs on the document's own thread. */
-        fun awaitClose(): Boolean = closed.await(10, TimeUnit.SECONDS)
 
         override val pageCount: Int get() = pages.size
 
@@ -78,7 +74,6 @@ class PdfViewTest {
 
         override fun close() {
             closes.incrementAndGet()
-            closed.countDown()
         }
     }
 
@@ -107,9 +102,8 @@ class PdfViewTest {
 
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { shown = false }
-        compose.waitForIdle()
 
-        assertTrue(document.awaitClose())
+        awaitClose(document)
         assertEquals(1, document.closes.get())
         assertEquals(1, opens.get())
     }
@@ -123,10 +117,9 @@ class PdfViewTest {
         compose.waitUntil(5_000) { opens.get() == 1 }
 
         compose.runOnIdle { shown = false }
-        compose.waitForIdle()
         gate.countDown()
 
-        assertTrue(document.awaitClose())
+        awaitClose(document)
         assertEquals(1, document.closes.get())
     }
 
@@ -237,6 +230,19 @@ class PdfViewTest {
         compose.setContent { PdfView(file, page = 3, onLost = {}, open = opening(slides(10))) }
 
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_position, 4, 10)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Waits up to 10 s by the wall clock for [document] to close, letting the composition run between looks: the
+     * close runs on the document's own thread, which a wait the compose clock drives may outpace under load.
+     */
+    private fun awaitClose(document: Document) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (document.closes.get() == 0 && System.nanoTime() < until) {
+            compose.waitForIdle()
+            Thread.sleep(10)
+        }
+        assertEquals(1, document.closes.get())
     }
 
     private fun zoom(): String? = compose.onNodeWithTag(PDF_PAGES_TAG).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
