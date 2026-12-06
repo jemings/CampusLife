@@ -4,6 +4,10 @@ fixtures/material/<case>.json:
     {"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...],
      "expected": {"material": <material>, "blob": <sha256>}}
 blob is there exactly for the materials that open a Blob: original and rendition.
+
+fixtures/rendered_media_types/converters.json:
+    {"types": [<detected_mime>, ...]}
+the types a Hub converter renders to PDF, sorted, each once: the one list every language's constant is held to.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from .jsonio import NotStrictJson, canonical_json, read_strict
 from .violations import describe
 
 MATERIAL_DIR = "material"
+RENDERED_DIR = "rendered_media_types"
 MEMBERS = {"attachment", "artifacts", "expected"}
 
 PDF = "application/pdf"
@@ -32,8 +37,9 @@ RENDERED_MEDIA_TYPES = frozenset({
     "application/x-hwp",
     "application/hwp+zip",
 })
-"""The detected types a Hub converter renders to PDF (FILE-INGESTION §5, D31); the Hub's tests hold its converters to
-this set. A client tells a file of these types that waits for its rendition from one no rendition is coming for."""
+"""The detected types a Hub converter renders to PDF (FILE-INGESTION §5, D31), as fixtures/rendered_media_types lists
+them; the Hub's tests hold its converters to this set. A client tells a file of these types that waits for its rendition
+from one no rendition is coming for."""
 
 OPENING = {"original", "rendition"}
 WAITING = {"no_rendition", "unsupported", "identifying"}
@@ -71,14 +77,19 @@ def discover_material_vectors(root: Path) -> list[MaterialVector]:
     return [MaterialVector(path.stem, path) for path in sorted((Path(root) / "fixtures" / MATERIAL_DIR).glob("*.json"))]
 
 
+def discover_rendered_vectors(root: Path) -> list[MaterialVector]:
+    return [MaterialVector(path.stem, path) for path in sorted((Path(root) / "fixtures" / RENDERED_DIR).glob("*.json"))]
+
+
 def material_layout_problems(root: Path) -> dict[Path, str]:
-    base = Path(root) / "fixtures" / MATERIAL_DIR
     problems: dict[Path, str] = {}
-    for path in base.iterdir() if base.is_dir() else ():
-        if path.is_dir():
-            problems[path] = f"vectors sit directly under {MATERIAL_DIR}"
-        elif path.suffix != ".json":
-            problems[path] = "not a .json file"
+    for directory in (MATERIAL_DIR, RENDERED_DIR):
+        base = Path(root) / "fixtures" / directory
+        for path in base.iterdir() if base.is_dir() else ():
+            if path.is_dir():
+                problems[path] = f"vectors sit directly under {directory}"
+            elif path.suffix != ".json":
+                problems[path] = "not a .json file"
     return problems
 
 
@@ -130,4 +141,23 @@ def material_vector_problems(vector: MaterialVector, contract: Contract) -> list
     if actual != data["expected"]:
         shown = canonical_json(actual).decode()
         return [f"gives {shown}, the vector expects {canonical_json(data['expected']).decode()}"]
+    return []
+
+
+def rendered_vector_problems(vector: MaterialVector) -> list[str]:
+    """Empty when RENDERED_MEDIA_TYPES holds exactly the types the file lists."""
+    try:
+        data = read_strict(vector.path)
+    except NotStrictJson as error:
+        return [f"not strict JSON: {error}"]
+    if not isinstance(data, dict):
+        return ["a vector is a JSON object"]
+    if set(data) != {"types"}:
+        return ["members must be exactly types"]
+    types = data["types"]
+    if not isinstance(types, list) or not all(isinstance(value, str) for value in types) or types != sorted(set(types)):
+        return ["types must be strings, sorted and each once"]
+    if set(types) != RENDERED_MEDIA_TYPES:
+        shown = canonical_json(sorted(RENDERED_MEDIA_TYPES)).decode()
+        return [f"gives {shown}, the vector expects {canonical_json(types).decode()}"]
     return []

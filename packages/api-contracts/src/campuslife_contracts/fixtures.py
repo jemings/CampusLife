@@ -21,7 +21,7 @@ from .compare import differences
 from .contract import Contract
 from .current import CURRENT_DIR, current_layout_problems
 from .jsonio import NotStrictJson, loads_strict, read_strict
-from .material import MATERIAL_DIR, material_layout_problems
+from .material import MATERIAL_DIR, RENDERED_DIR, material_layout_problems
 from .policy import POLICY_DIR, policy_layout_problems
 from .review_vectors import REVIEW_DIRS, review_layout_problems
 from .text_hash import TEXT_HASH_DIR, text_hash_layout_problems
@@ -80,6 +80,7 @@ def layout_problems(root: Path, contract: Contract) -> list[str]:
     )
     top_level = {
         *FixtureKind, POLICY_DIR, TEXT_HASH_DIR, TIME_RULE_DIR, CURRENT_DIR, TIMELINE_DIR, *REVIEW_DIRS, MATERIAL_DIR,
+        RENDERED_DIR,
     }
     for entry in fixtures_dir.iterdir():
         if entry.name not in top_level:
