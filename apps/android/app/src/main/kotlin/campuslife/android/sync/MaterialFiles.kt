@@ -2,9 +2,11 @@ package campuslife.android.sync
 
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.HubCopies
+import campuslife.android.data.isSha256
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +21,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The file a screen opens for a Blob (#76 decision 5): the original kept here, else the copy fetched before, else one
- * fetched from the Hub [hub] names now. Only bytes that hashed to the sha256 are handed out, so a viewer never reads
- * bytes the Hub did not send for it.
+ * fetched from the Hub [hub] names now. A fetched copy is handed out only once its bytes hashed to the sha256 and are
+ * on the disk under that name, so a viewer never reads bytes the Hub did not send for it.
  */
 class MaterialFiles(
     private val originals: BlobFiles,
@@ -53,42 +55,59 @@ class MaterialFiles(
 
         OTHER_HUB,
 
-        /** The bytes never hashed to the sha256, or this device had no room or failed to write them. */
+        /** The bytes never hashed to the sha256, or this device had no room or failed to write or name them. */
         DAMAGED,
+
+        /** The copies were cleared, or the Blob's part pruned, while it came; opening again fetches it anew. */
+        CLEARED,
     }
 
-    /** One fetch at a time, so two opens of one Blob never write one part. */
-    private val fetching = Mutex()
+    /** A lock per Blob: two opens of one Blob never write one part, and a fetch never holds up an open of another. */
+    private val fetching = ConcurrentHashMap<String, Mutex>()
 
     /**
-     * Opens [sha256]. A fetch cut short leaves its part for the next open to finish; a collector that stops waiting
-     * stops the fetch the same way.
+     * Opens [sha256]; a name that is not a sha256 is [Reason.DAMAGED]. A fetch cut short leaves its part for the next
+     * open to finish; a collector that stops waiting stops the fetch the same way.
      */
     fun open(sha256: String): Flow<Opened> = channelFlow {
+        if (!isSha256(sha256)) {
+            send(Opened.Unavailable(Reason.DAMAGED))
+            return@channelFlow
+        }
         val job = coroutineContext.job
-        send(fetching.withLock { opened(sha256, job) { trySend(it) } })
+        send(here(sha256) ?: fetching.getOrPut(sha256) { Mutex() }.withLock { opened(sha256, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
     /** The user's "clear downloaded material": the originals kept here stay. */
     fun clear() = copies.clear()
 
+    private fun here(sha256: String): Opened.Ready? =
+        if (originals.has(sha256)) Opened.Ready(originals.file(sha256)) else copies.copy(sha256)?.let(Opened::Ready)
+
+    /**
+     * Fetches with the Hub [hub] names now, unless an open of the same Blob did meanwhile. When the part goes on the
+     * way, the open starts over once, without fetching: what is here opens, else why nothing does.
+     */
     private fun opened(sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened {
-        if (originals.has(sha256)) return Opened.Ready(originals.file(sha256))
-        copies.copy(sha256)?.let { return Opened.Ready(it) }
+        here(sha256)?.let { return it }
         val client = hub() ?: return Opened.Unavailable(Reason.NOT_PAIRED)
-        return try {
-            fetch(client, sha256, job, progress)
-        } catch (trouble: HubTrouble) {
-            Opened.Unavailable(
-                when (trouble) {
-                    is HubTrouble.NotReached -> Reason.OFFLINE
-                    is HubTrouble.OtherHub -> Reason.OTHER_HUB
-                    is HubTrouble.Unreadable -> Reason.DAMAGED
-                },
-            )
-        } catch (unkept: IOException) {
-            Opened.Unavailable(Reason.DAMAGED)
-        }
+        return fetched(client, sha256, job, progress)
+            ?: here(sha256)
+            ?: Opened.Unavailable(if (hub() == null) Reason.NOT_PAIRED else Reason.CLEARED)
+    }
+
+    /** Null when a clear or prune took the part on the way. */
+    private fun fetched(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
+        fetch(client, sha256, job, progress)
+    } catch (trouble: HubTrouble) {
+        Opened.Unavailable(
+            when (trouble) {
+                is HubTrouble.NotReached, is HubTrouble.Unreadable -> Reason.OFFLINE
+                is HubTrouble.OtherHub -> Reason.OTHER_HUB
+            },
+        )
+    } catch (unkept: IOException) {
+        Opened.Unavailable(Reason.DAMAGED)
     }
 
     private enum class Step { WHOLE, ELSEWHERE, NO_ROOM, NOT_WRITTEN }
@@ -97,7 +116,7 @@ class MaterialFiles(
      * Resumes the part from where it ends (D22). A part found not to start the Blob, by a 206 that starts elsewhere or
      * by its hash once whole, is dropped, and the Blob comes again from the start, once.
      */
-    private fun fetch(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened {
+    private fun fetch(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened? {
         repeat(ATTEMPTS) {
             val from = copies.partLength(sha256)
             val step = when (val answer = client.blob(sha256, from) { write(sha256, from, it, job, progress) }) {
@@ -112,7 +131,11 @@ class MaterialFiles(
             when (step) {
                 Step.NO_ROOM, Step.NOT_WRITTEN -> return Opened.Unavailable(Reason.DAMAGED)
                 Step.ELSEWHERE -> copies.dropPart(sha256)
-                Step.WHOLE -> if (copies.keep(sha256) == HubCopies.Kept.KEPT) copies.copy(sha256)?.let { return Opened.Ready(it) }
+                Step.WHOLE -> when (copies.keep(sha256)) {
+                    HubCopies.Kept.KEPT -> return copies.copy(sha256)?.let(Opened::Ready)
+                    HubCopies.Kept.GONE -> return null
+                    HubCopies.Kept.DIFFERENT -> Unit
+                }
             }
         }
         return Opened.Unavailable(Reason.DAMAGED)
@@ -121,7 +144,7 @@ class MaterialFiles(
     /** Bytes from the start of the Blob are its start whatever was asked; others must continue the part. */
     private fun write(sha256: String, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
         if (bytes.start != from && bytes.start != 0L) return Step.ELSEWHERE
-        if (!copies.fits(bytes.size - bytes.start)) return Step.NO_ROOM
+        if (!copies.makeRoom(sha256, bytes.size - bytes.start)) return Step.NO_ROOM
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
             copies.writePart(sha256, bytes.start) { out -> pump(bytes, out, job, progress) }
