@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -33,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -43,8 +46,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.Excerpt
+import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
+import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.wire.Capture
 import campuslife.wire.Cell
 import campuslife.wire.Edits
@@ -57,7 +62,6 @@ import campuslife.wire.Snapshot
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
@@ -71,13 +75,13 @@ fun cardKey(suggestionId: String): String = "suggestion:$suggestionId"
 fun captureKey(captureId: String): String = "capture:$captureId"
 
 /**
- * What an Inbox card's evidence reaches (#76 PR3): the excerpt of a web snapshot's text ([excerpt], Excerpts.of), and a
- * cited PDF page, opened in [citations], the Inbox's own materials model. [onPair] and [onSettings] go to the tabs a
- * reason asks the user to visit; [viewer] shows the page.
+ * What an Inbox card's evidence reaches (#76 PR3): the excerpt of a web snapshot's text, from [excerpts], and a cited
+ * PDF page, opened in [citations], the Inbox's own materials model. [onPair] and [onSettings] go to the tabs a reason
+ * asks the user to visit; [viewer] shows the page.
  */
 class EvidenceSources(
     val citations: MaterialsModel,
-    val excerpt: (Excerpts.Ask) -> Flow<Excerpt>,
+    val excerpts: ExcerptSource,
     val onPair: () -> Unit,
     val onSettings: () -> Unit,
     val viewer: MaterialViewer = PlatformViewer,
@@ -270,24 +274,57 @@ private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: 
         )
     }
     if (sources == null) return
-    if (ask != null) ExcerptOf(ask, sources.excerpt)
+    if (ask != null) ExcerptOf(ask, sources.excerpts)
     CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources) }
 }
 
-/** The excerpt [ask] names, as [excerpt] brings it; nothing when there is none to show. */
+/**
+ * The excerpt [ask] names, as [excerpts] brings it; nothing when there is none to show. One read before shows at once.
+ * One that did not come says why in a line, with "다시 시도" when trying again may bring it; a large body asks first.
+ */
 @Composable
-private fun ExcerptOf(ask: Excerpts.Ask, excerpt: (Excerpts.Ask) -> Flow<Excerpt>) {
-    val now by produceState<Excerpt>(Excerpt.Coming, ask) { excerpt(ask).collect { value = it } }
+private fun ExcerptOf(ask: Excerpts.Ask, excerpts: ExcerptSource) {
+    var attempt by remember(ask) { mutableIntStateOf(0) }
+    var large by remember(ask) { mutableStateOf(false) }
+    val now by produceState(excerpts.kept(ask) ?: Excerpt.Coming, ask, attempt, large) {
+        excerpts.of(ask, large).collect { value = it }
+    }
     when (val shown = now) {
         Excerpt.None -> Unit
         Excerpt.Coming -> Text(stringResource(R.string.inbox_excerpt_coming), style = MaterialTheme.typography.bodySmall)
-        is Excerpt.Shown -> Text(if (shown.cut) stringResource(R.string.inbox_excerpt_cut, shown.text) else shown.text)
-        is Excerpt.Unavailable -> Text(
-            stringResource(R.string.inbox_excerpt_unavailable, stringResource(reasonText(shown.reason))),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Excerpt.Large -> Text(stringResource(R.string.inbox_excerpt_large), style = MaterialTheme.typography.bodySmall)
+        is Excerpt.Shown -> {
+            if (shown.missed) Text(stringResource(R.string.inbox_excerpt_missed), style = MaterialTheme.typography.bodySmall)
+            Text(if (shown.cut) stringResource(R.string.inbox_excerpt_cut, shown.text) else shown.text)
+        }
+        is Excerpt.Unavailable -> {
+            Text(
+                stringResource(R.string.inbox_excerpt_unavailable, stringResource(excerptReason(shown.reason))),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (shown.reason != Reason.NOT_ON_HUB) {
+                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.materials_retry)) }
+            }
+        }
+        is Excerpt.Large -> {
+            Text(
+                stringResource(R.string.inbox_excerpt_large, Formatter.formatShortFileSize(LocalContext.current, shown.bytes)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = { large = true }) { Text(stringResource(R.string.materials_large_fetch)) }
+        }
     }
+}
+
+/** Why an excerpt did not come, in a few words that ask for nothing the card does not offer. */
+private fun excerptReason(reason: Reason): Int = when (reason) {
+    Reason.NOT_PAIRED -> R.string.inbox_excerpt_reason_not_paired
+    Reason.OFFLINE -> R.string.inbox_excerpt_reason_offline
+    Reason.NOT_ON_HUB -> R.string.inbox_excerpt_reason_not_on_hub
+    Reason.UNAUTHORIZED -> R.string.inbox_excerpt_reason_unauthorized
+    Reason.OTHER_HUB -> R.string.inbox_excerpt_reason_other_hub
+    Reason.DAMAGED -> R.string.inbox_excerpt_reason_damaged
+    Reason.NO_ROOM -> R.string.inbox_excerpt_reason_no_room
+    Reason.CLEARED -> R.string.inbox_excerpt_reason_cleared
 }
 
 /** Opens the cited page [cited] in [sources]' model, named after its file. */

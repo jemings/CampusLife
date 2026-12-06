@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                                 graph.inbox,
                                 sources = EvidenceSources(
                                     graph.citations,
-                                    graph.excerpts::of,
+                                    graph.excerpts,
                                     onPair = { tab = LINK_TAB },
                                     onSettings = { tab = SETTINGS_TAB },
                                 ),

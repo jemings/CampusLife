@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.format.Formatter
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -31,6 +32,7 @@ import campuslife.android.R
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
+import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
@@ -49,6 +51,7 @@ import java.io.File
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -79,7 +82,11 @@ class InboxEvidenceTest {
     private val asked = mutableListOf<Pair<String, Boolean>>()
     private val saved = mutableListOf<Pair<File, Uri>>()
     private val excerptsAsked = mutableListOf<Excerpts.Ask>()
-    private var excerpt: Flow<Excerpt> = flowOf(Excerpt.None)
+    private val largeAsked = mutableListOf<Boolean>()
+
+    /** The answers to the excerpts asked, in turn; the last answers every ask after it. */
+    private var answers: List<Flow<Excerpt>> = listOf(flowOf(Excerpt.None))
+    private var kept: Excerpt? = null
     private lateinit var citations: MaterialsModel
 
     @Before
@@ -112,9 +119,14 @@ class InboxEvidenceTest {
 
     private fun sources() = EvidenceSources(
         citations,
-        excerpt = { ask ->
-            excerptsAsked += ask
-            excerpt
+        object : ExcerptSource {
+            override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
+
+            override fun of(ask: Excerpts.Ask, large: Boolean): Flow<Excerpt> {
+                excerptsAsked += ask
+                largeAsked += large
+                return answers[minOf(excerptsAsked.lastIndex, answers.lastIndex)]
+            }
         },
         onPair = {},
         onSettings = {},
@@ -125,7 +137,7 @@ class InboxEvidenceTest {
 
     @Test
     fun `a web snapshot's excerpt shows under its card, below what the snapshot says of the fetch`() {
-        excerpt = flowOf(Excerpt.Coming, Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false))
+        answers = listOf(flowOf(Excerpt.Coming, Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
@@ -136,7 +148,7 @@ class InboxEvidenceTest {
 
     @Test
     fun `an excerpt cut at the cap says so`() {
-        excerpt = flowOf(Excerpt.Shown("신청은 3월", cut = true))
+        answers = listOf(flowOf(Excerpt.Shown("신청은 3월", cut = true)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
@@ -145,7 +157,7 @@ class InboxEvidenceTest {
 
     @Test
     fun `a doc_path on a snapshot asks for its block, and one on another document asks for no excerpt`() {
-        excerpt = flowOf(Excerpt.Shown("제출 서류는 성적증명서입니다.", cut = false))
+        answers = listOf(flowOf(Excerpt.Shown("제출 서류는 성적증명서입니다.", cut = false)))
         val cited = suggestion(
             """[{"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":["제출 서류"],"block_index":1},
                 {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":["제출 서류"],"block_index":1}]""",
@@ -153,28 +165,70 @@ class InboxEvidenceTest {
         compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
 
         compose.onNodeWithText("제출 서류는 성적증명서입니다.").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_missed)).assertDoesNotExist()
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         assertEquals(listOf(Excerpts.Ask(SNAPSHOT, Locator.DocPath(1, SNAPSHOT, listOf("제출 서류"), 1))), excerptsAsked)
     }
 
     @Test
-    fun `an excerpt that cannot come keeps the fetch line and says why in one line`() {
-        excerpt = flowOf(Excerpt.Unavailable(Reason.OFFLINE))
+    fun `an excerpt that cannot come keeps the fetch line, says why in a line, and 다시 시도 asks again`() {
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.materials_reason_offline))).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))).assertIsDisplayed()
+
+        compose.onNodeWithText(text(R.string.materials_retry)).performClick()
+
+        compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
+        assertEquals(listOf(false, false), largeAsked)
     }
 
     @Test
-    fun `a large excerpt is not fetched and says so`() {
-        excerpt = flowOf(Excerpt.Large)
+    fun `a body the Hub no longer holds says so, and offers nothing it cannot do`() {
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_ON_HUB)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
 
-        compose.onNodeWithText(text(R.string.inbox_excerpt_large)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_large_fetch)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_not_on_hub))).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a large excerpt asks first, and is fetched only on yes`() {
+        answers = listOf(flowOf(Excerpt.Large(80_000_000)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+
+        compose.onNodeWithText(text(R.string.inbox_excerpt_large, Formatter.formatShortFileSize(context, 80_000_000))).assertIsDisplayed()
+        assertEquals(listOf(false), largeAsked)
+
+        compose.onNodeWithText(text(R.string.materials_large_fetch)).performClick()
+
+        compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
+        assertEquals(listOf(false, true), largeAsked)
+    }
+
+    @Test
+    fun `a doc_path whose block was not found says the head shows in its place`() {
+        answers = listOf(flowOf(Excerpt.Shown("머리 문단", cut = false, missed = true)))
+        val cited = suggestion("""[{"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":["없는 제목"],"block_index":4}]""")
+        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
+
+        compose.onNodeWithText(text(R.string.inbox_excerpt_missed)).assertIsDisplayed()
+        compose.onNodeWithText("머리 문단").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an excerpt read before shows at once when its card is drawn again, in the place it takes`() {
+        kept = Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)
+        answers = listOf(emptyFlow())
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+
+        compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
     }
 
     @Test
@@ -193,7 +247,9 @@ class InboxEvidenceTest {
     @Test
     fun `a pdf_page opens its Blob at its page in the Inbox, and Back returns to the card where it was`() {
         val cited = suggestion("""[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""", "근거 있는 제안")
-        val shown = shownOf(*((1..30).map { suggestion("[]", "제안 $it") } + cited).toTypedArray())
+        // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
+        val shown = shownOf(*(listOf(cited) + (1..30).map { suggestion("[]", "제안 $it") }).toTypedArray())
+        assertEquals(idOf(cited), shown.cards.last().suggestion.id)
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher

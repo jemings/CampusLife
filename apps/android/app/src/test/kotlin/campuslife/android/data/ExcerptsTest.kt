@@ -121,7 +121,7 @@ class ExcerptsTest {
 
         val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("없는 제목"), 7)))
 
-        assertEquals(Excerpt.Shown("머리 문단\n둘째 문단", cut = false), excerpt)
+        assertEquals(Excerpt.Shown("머리 문단\n둘째 문단", cut = false, missed = true), excerpt)
     }
 
     @Test
@@ -178,13 +178,16 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `a large body over a metered network is not fetched, and nothing asks`() {
+    fun `a large body over a metered network is not fetched until the user says yes`() {
         extracted(body(block("본문", listOf(), 0)))
         metered = true
+        val of = excerpts(materials(largeBytes = 10))
 
-        val seen = runBlocking { excerpts(materials(largeBytes = 10)).of(head).toList() }
+        val seen = runBlocking { of.of(head).toList() }
 
-        assertEquals(Excerpt.Large, seen.last())
+        assertTrue(seen.last() is Excerpt.Large)
+        assertEquals(null, of.kept(head))
+        assertEquals(Excerpt.Shown("본문", cut = false), runBlocking { of.of(head, large = true).last() })
     }
 
     @Test
@@ -215,6 +218,7 @@ class ExcerptsTest {
 
         assertTrue(excerpt.text.startsWith("머리 문단\n"))
         assertTrue(excerpt.cut)
+        assertTrue(excerpt.missed)
     }
 
     @Test
@@ -261,6 +265,7 @@ class ExcerptsTest {
         }
 
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+        assertEquals(Excerpt.Shown("본문", cut = false), of.kept(head))
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(1, opened)
 
