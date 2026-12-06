@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import campuslife.wire.Snapshot
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
 const val INBOX_LIST = "inbox_list"
@@ -66,10 +68,9 @@ fun captureKey(captureId: String): String = "capture:$captureId"
 fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier) {
     val shown by model.shown.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
-    val notSent by model.notSent.collectAsStateWithLifecycle()
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, model, modifier, pressed, notSent)
+        else -> InboxList(now, model, modifier, pressed.keys)
     }
 }
 
@@ -83,29 +84,43 @@ fun InboxTabLabel(awaiting: Int) {
 
 /**
  * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
- * Above them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
- * Captures [pressed] take no other press; [notSent] is the Suggestion whose edited accept was not queued.
+ * Below them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
+ * Captures [pressed] take no other press. The editor stays until the Outbox takes its accept; one it does not take
+ * is told in the editor, with the edits kept.
  */
 @Composable
-fun InboxList(
-    shown: Review.Shown,
-    actions: InboxActions,
-    modifier: Modifier = Modifier,
-    pressed: Set<String> = emptySet(),
-    notSent: String? = null,
-) {
+fun InboxList(shown: Review.Shown, actions: InboxActions, modifier: Modifier = Modifier, pressed: Set<String> = emptySet()) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var accepting by remember { mutableStateOf<String?>(null) }
+    var notSent by remember { mutableStateOf<String?>(null) }
+    val ui = rememberCoroutineScope()
     val list = rememberLazyListState()
-    val edited = editing?.let(shown::card)?.takeIf { it.form != null && it.decision.takesDecision() && it.suggestion.id !in pressed }
-    BackHandler(enabled = edited != null) { editing = null }
+    val edited = editing?.let(shown::card)?.takeIf { card ->
+        val id = card.suggestion.id
+        card.form != null && (card.decision.takesDecision() || id == accepting || id == notSent)
+    }
+    fun close() {
+        editing = null
+        notSent = null
+    }
+    BackHandler(enabled = edited != null) { close() }
     if (edited != null) {
+        val id = edited.suggestion.id
         AcceptEditor(
             edited,
+            busy = id == accepting || id in pressed,
+            notSent = id == notSent,
             onAccept = { changes ->
-                actions.accept(edited.suggestion.id, changes)
-                editing = null
+                notSent = null
+                accepting = id
+                actions.accept(id, changes) { queued ->
+                    ui.launch {
+                        accepting = null
+                        if (queued) close() else notSent = id
+                    }
+                }
             },
-            onCancel = { editing = null },
+            onCancel = { close() },
             modifier = modifier,
         )
         return
@@ -117,14 +132,7 @@ fun InboxList(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (notSent != null) {
-            item(key = "not-sent") { Text(stringResource(R.string.inbox_edit_not_sent), color = MaterialTheme.colorScheme.error) }
-        }
         if (shown.cards.isEmpty() && shown.captures.isEmpty()) item(key = "empty") { Text(stringResource(R.string.inbox_empty)) }
-        if (shown.decided.isNotEmpty()) {
-            item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
-            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card -> SuggestionCard(card, words, actions, pressed = false) {} }
-        }
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
             items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
@@ -138,6 +146,10 @@ fun InboxList(
                 CaptureCard(capture, actions, pressed = capture.id in pressed)
             }
             more(shown.captures.size, "more:captures")
+        }
+        if (shown.decided.isNotEmpty()) {
+            item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
+            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card -> SuggestionCard(card, words, actions, pressed = false) {} }
         }
     }
 }

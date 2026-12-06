@@ -923,8 +923,9 @@ class InboxScreenTest {
     private class Pressed : InboxActions {
         val calls = mutableListOf<String>()
 
-        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>) {
+        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>, onQueued: (Boolean) -> Unit) {
             calls += "accept $suggestionId ${changes.mapKeys { it.key.key }}"
+            onQueued(true)
         }
 
         override fun dismiss(suggestionId: String) {

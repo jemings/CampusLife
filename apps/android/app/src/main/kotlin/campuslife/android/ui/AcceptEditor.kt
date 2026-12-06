@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -27,6 +29,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +67,14 @@ import java.time.format.DateTimeFormatter
  * Item is all-day only the day is picked.
  */
 @Composable
-internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AcceptEditor(
+    card: Review.Card,
+    busy: Boolean,
+    notSent: Boolean,
+    onAccept: (Map<Cell, CellValue>) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val form = requireNotNull(card.form) { "a card without a form is only dismissed" }
     var changes by rememberSaveable(card.suggestion.id, stateSaver = ChangesSaver) { mutableStateOf(emptyMap<Cell, CellValue>()) }
     val judged = remember(form, changes) { form.edits(changes) }
@@ -83,6 +93,7 @@ internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) ->
                 value = changes[cell] ?: form.held(cell, allDay),
                 allDay = allDay,
                 kind = kind,
+                cardId = card.suggestion.id,
                 changed = cell in changes,
                 onChange = { changes = changes + (cell to it) },
                 onUndo = { changes = changes - cell },
@@ -91,8 +102,17 @@ internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) ->
             if (refused != null) Text(stringResource(InboxNames.rule(refused.rule)), color = MaterialTheme.colorScheme.error)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAccept(changes) }, enabled = judged is Edits.Ok) { Text(stringResource(R.string.inbox_accept)) }
+            Button(onClick = { onAccept(changes) }, enabled = judged is Edits.Ok && !busy) { Text(stringResource(R.string.inbox_accept)) }
             OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.inbox_cancel)) }
+        }
+        if (notSent) {
+            val notice = remember { BringIntoViewRequester() }
+            Text(
+                stringResource(R.string.inbox_edit_not_sent),
+                Modifier.bringIntoViewRequester(notice),
+                color = MaterialTheme.colorScheme.error,
+            )
+            LaunchedEffect(Unit) { notice.bringIntoView() }
         }
     }
 }
@@ -104,6 +124,7 @@ private fun CellInput(
     value: CellValue,
     allDay: Boolean,
     kind: ItemKind?,
+    cardId: String,
     changed: Boolean,
     onChange: (CellValue) -> Unit,
     onUndo: () -> Unit,
@@ -124,7 +145,7 @@ private fun CellInput(
                 Switch(checked = on, onCheckedChange = null)
             }
         }
-        Cell.CATEGORY -> CategoryInput(label, (form.proposed(cell) as? CellValue.Text)?.text, value, kind, onChange)
+        Cell.CATEGORY -> CategoryInput(label, (form.proposed(cell) as? CellValue.Text)?.text, value, kind, cardId, onChange)
         Cell.PROGRESS -> Choices(label, Progress.entries, (value as? CellValue.OfProgress)?.progress, InboxNames::progress) {
             onChange(CellValue.OfProgress(it))
         }
@@ -158,29 +179,36 @@ private fun <T> Choices(label: String, entries: List<T>, chosen: T?, name: (T) -
 
 /**
  * The examples of the Item's kind by name, the proposed category among them when it is none of them, and a slug the
- * user types, which the form judges as an open name (#64 decision 10). All of it reads the cell's [value]: a slug
- * none of the choices is typed in, and while what is typed is blank the proposal it keeps shows chosen.
+ * user types, which the form judges as an open name (#64 decision 10). The value shown and sent is the cell's
+ * [value]; whether the user is typing a slug is the input's own mode, kept over recreation, so a slug that passes
+ * through an example's name while typed keeps its field. While what is typed is blank the proposal goes out.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryInput(label: String, proposed: String?, value: CellValue, kind: ItemKind?, onChange: (CellValue) -> Unit) {
+private fun CategoryInput(label: String, proposed: String?, value: CellValue, kind: ItemKind?, cardId: String, onChange: (CellValue) -> Unit) {
     val current = (value as? CellValue.Text)?.text
     val examples = Categories.choices(kind)
     val choices = if (proposed != null && proposed !in examples) examples + proposed else examples
-    val own = current != null && current !in choices
+    var own by rememberSaveable(cardId) { mutableStateOf(current != null && current !in choices) }
     val sent = current?.takeIf { it.isNotBlank() } ?: proposed
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (slug in choices) {
             FilterChip(
-                selected = sent == slug,
-                onClick = { onChange(CellValue.Text(slug)) },
+                selected = !own && sent == slug,
+                onClick = {
+                    own = false
+                    onChange(CellValue.Text(slug))
+                },
                 label = { Text(Categories.name(slug)?.let { stringResource(it) } ?: slug) },
             )
         }
         FilterChip(
             selected = own,
-            onClick = { if (!own) onChange(CellValue.Text("")) },
+            onClick = {
+                if (!own) onChange(CellValue.Text(""))
+                own = true
+            },
             label = { Text(stringResource(R.string.category_own)) },
         )
     }
