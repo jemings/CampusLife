@@ -108,11 +108,12 @@ class MainActivityTest {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         val ids = (1..31).map { "%08x-0000-4000-8000-%012x".format(it, it) }
         runBlocking(Dispatchers.IO) {
+            // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
             for ((n, id) in ids.withIndex()) {
-                val cited = id == ids.last()
+                val cited = n == 0
                 val row = suggestion(
                     id,
-                    title = if (cited) "근거 있는 제안" else "제안 ${n + 1}",
+                    title = if (cited) "근거 있는 제안" else "제안 $n",
                     evidence = if (cited) """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""" else "[]",
                 )
                 graph.db.cache().put(CachedRow("suggestion", id, n + 1L, row))
@@ -120,7 +121,8 @@ class MainActivityTest {
         }
         tab(R.string.tab_inbox)
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(ids.last()))
+        compose.onNodeWithText("근거 있는 제안").assertDoesNotExist()
+        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(ids.first()))
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isEmpty() }
 
