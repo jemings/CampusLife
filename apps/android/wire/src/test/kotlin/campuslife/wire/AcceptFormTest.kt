@@ -294,6 +294,18 @@ class AcceptFormTest {
         assertEquals(JsonObject(mapOf("body" to JsonPrimitive("첫 줄\n둘째 줄\n셋째 줄"))), edits)
     }
 
+    /** ECMA-262 WhiteSpace (Zs, U+0009, U+000B, U+000C, U+FEFF) and LineTerminator, which the contract's \s reads. */
+    @Test
+    fun `ECMA_SPACE is the set ECMA-262 reads as a space`() {
+        val ecma = setOf(0x9, 0xA, 0xB, 0xC, 0xD, 0x2028, 0x2029, 0xFEFF)
+        val set = Regex("[$ECMA_SPACE]")
+
+        for (c in 0..0xFFFF) {
+            val space = c in ecma || Character.getType(c) == Character.SPACE_SEPARATOR.toInt()
+            assertEquals("U+%04X".format(c), space, set.matches(c.toChar().toString()))
+        }
+    }
+
     @Test
     fun `a url holding a zero width no-break space is invalid, as ECMA-262 reads it as a space`() {
         assertEquals(
@@ -321,6 +333,55 @@ class AcceptFormTest {
         )
     }
 
+    /** item/item.json x-range-order on the patched row: the date outside set is the cached Item's. */
+    @Test
+    fun `a patch is judged on its Item's row, and within its set when the Item is not cached`() {
+        val starts = suggestion(
+            "patch_item",
+            """{"entity":"item","id":"$ITEM","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T01:30:00.000Z"}}}""",
+        )
+        val past = mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("13:00")))
+
+        assertEquals(Edits.Invalid(Cell.STARTS_AT, EditRule.RANGE_ORDER), formOf(starts, FAIR).edits(past))
+        assertEquals(Edits.Ok(JsonObject(mapOf("starts_at" to JsonPrimitive("2026-03-09T04:00:00.000Z")))), formOf(starts).edits(past))
+
+        val ends = suggestion(
+            "patch_item",
+            """{"entity":"item","id":"$ITEM","set":{"ends_at":{"from":"2026-03-09T03:00:00.000Z","to":"2026-03-09T04:00:00.000Z"}}}""",
+        )
+        val noon = mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("12:00")))
+        val before = mapOf(Cell.ENDS_AT to CellValue.When(LocalDate.parse("2026-03-09"), LocalTime.parse("09:00")))
+        assertEquals(Edits.Ok(JsonObject(mapOf("ends_at" to JsonPrimitive("2026-03-09T03:00:00.000Z")))), formOf(ends, FAIR).edits(noon))
+        assertEquals(Edits.Invalid(Cell.ENDS_AT, EditRule.RANGE_ORDER), formOf(ends, FAIR).edits(before))
+        assertEquals(Edits.Ok(JsonObject(mapOf("ends_at" to JsonPrimitive("2026-03-09T00:00:00.000Z")))), formOf(ends).edits(before))
+    }
+
+    /** item/item.json dependentRequired on the patched row. */
+    @Test
+    fun `a patch giving an end to an Item with no start is invalid`() {
+        val ends = suggestion(
+            "patch_item",
+            """{"entity":"item","id":"$ITEM","set":{"ends_at":{"from":null,"to":"2026-03-09T04:00:00.000Z"}}}""",
+        )
+
+        assertEquals(Edits.Invalid(Cell.ENDS_AT, EditRule.ENDS_NEED_START), formOf(ends, MEMO).edits(emptyMap()))
+    }
+
+    /** item/item.json dates_follow_all_day on the patched row: a date outside set keeps its shape. */
+    @Test
+    fun `a patch turning all-day on while its Item has a date outside set is invalid`() {
+        val form = formOf(
+            suggestion(
+                "patch_item",
+                """{"entity":"item","id":"$ITEM","set":{"all_day":{"from":null,"to":true},
+                    "ends_at":{"from":"2026-03-09T03:00:00.000Z","to":{"date":"2026-03-09","tz":"Asia/Seoul"}}}}""",
+            ),
+            FAIR,
+        )
+
+        assertEquals(Edits.Invalid(Cell.ALL_DAY, EditRule.DATES_FOLLOW_ALL_DAY), form.edits(emptyMap()))
+    }
+
     /** item/item.json x-range-order: of two dates changed together, the end is the one blamed. */
     @Test
     fun `an end and a start changed into the wrong order blame the end`() {
@@ -337,7 +398,7 @@ class AcceptFormTest {
     @Test
     fun `the rules edits judges are those the contract writes`() {
         val url = read("capture/capture.json").getValue("properties").jsonObject.getValue("url").jsonObject
-        assertEquals(url.getValue("pattern").jsonPrimitive.content, URL_PATTERN)
+        assertEquals(url.getValue("pattern").jsonPrimitive.content.replace("\\s", ECMA_SPACE), URL_PATTERN)
         assertEquals(read("common/open_name.json").getValue("pattern").jsonPrimitive.content, OPEN_NAME_PATTERN)
         val fields = schemas.resolve("item/fields").listFiles()!!.map { read("item/fields/${it.name}").getValue("properties").jsonObject }
         assertEquals(
@@ -437,7 +498,8 @@ class AcceptFormTest {
 
     private fun read(path: String): JsonObject = wireJson.parseToJsonElement(schemas.resolve(path).canonicalFile.readText()).jsonObject
 
-    private fun formOf(suggestion: Suggestion): AcceptForm = AcceptForm.of(suggestion, seoul)!!
+    private fun formOf(suggestion: Suggestion, item: String? = null): AcceptForm =
+        AcceptForm.of(suggestion, seoul, item?.let { wireJson.parseToJsonElement(it).jsonObject })!!
 
     private fun AcceptForm.okEdits(changes: Map<Cell, CellValue>): JsonObject? = when (val edits = edits(changes)) {
         is Edits.Ok -> edits.edits
@@ -465,6 +527,11 @@ class AcceptFormTest {
         const val ASSIGNMENT =
             """{"kind":"assignment","title":"과제 2","starts_at":"2026-03-09T00:00:00.000Z","due_at":"2026-03-16T14:59:00.000Z",
                 "fields":{"course_id":"6ba7b810-9dad-41d1-80b4-00c04fd430c8","due_text":"3월 16일 23:59까지"}}"""
+        /** The cached Item a patch of [ITEM] changes: an event from 10:00 to 12:00 Seoul time. */
+        const val FAIR =
+            """{"id":"$ITEM","kind":"event","schema_version":1,"title":"동아리 박람회","starts_at":"2026-03-09T01:00:00.000Z",
+                "ends_at":"2026-03-09T03:00:00.000Z","fields":{},"rev":1}"""
+        const val MEMO = """{"id":"$ITEM","kind":"note","schema_version":1,"title":"메모","fields":{},"rev":1}"""
         const val EVENT_WITH_END =
             """{"kind":"event","title":"동아리 박람회","starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T03:00:00.000Z","fields":{}}"""
         const val OPPORTUNITY = """{"kind":"opportunity","title":"교환학생 모집","fields":{"category":"exchange"}}"""
