@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from campuslife_contracts import current_artifact, validate
 
@@ -21,6 +22,9 @@ from .clock import instant
 from .db import Snapshot, Tx
 from .jobs import Job, JobState
 from .store import Entity, EntityRef
+
+if TYPE_CHECKING:
+    from .providers import Route
 
 WEB_SNAPSHOT = "web_snapshot"
 """The page the Hub fetched for a link Capture (#63): its subject is the Capture, it reads no Blob, and the file
@@ -72,9 +76,13 @@ def _created_at(runner: Tx | Snapshot, subject_ref: str, artifact_type: str, now
     return instant(max(now, after))
 
 
-def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: dict | None = None, now: datetime | None = None) -> dict:
+def record(
+    tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: dict | None = None, route: Route | None = None,
+    now: datetime | None = None,
+) -> dict:
     """The job's Artifact of artifact_type: the one recorded before, or a new one holding content_blob, with fetched
-    for a web_snapshot (its final_url and media_type).
+    for a web_snapshot (its final_url and media_type). route, when given, is the provider and model that made it, in
+    place of the pipeline's: a job whose model is the one set when it runs records the one the gateway sent to.
 
     A cancelled job records nothing: a purge cancels the jobs on what it removes, and one still running then must
     not bring back what the purge took."""
@@ -84,7 +92,11 @@ def record(tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: 
     if tx.execute("SELECT 1 FROM processing_jobs WHERE id = ? AND state = ?", (job.id, JobState.CANCELLED.value)).fetchone():
         raise InvalidArtifact(f"job {job.id} was cancelled; what it made is not recorded")
     pipeline = job.pipeline
-    models = {"provider": pipeline.provider, "model": pipeline.model, "prompt_version": pipeline.prompt_version}
+    models = {
+        "provider": pipeline.provider if route is None else route.provider,
+        "model": pipeline.model if route is None else route.model,
+        "prompt_version": pipeline.prompt_version,
+    }
     artifact = {
         "id": str(uuid.uuid4()),
         "artifact_type": artifact_type,
