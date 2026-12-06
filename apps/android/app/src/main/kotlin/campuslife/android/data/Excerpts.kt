@@ -59,7 +59,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
             emit(Excerpt.None)
             return@flow
         }
-        open(body, false).collect { opened ->
+        open(ask.snapshot, false).collect { opened ->
             emit(
                 when (opened) {
                     is Opened.Progress -> Excerpt.Coming
