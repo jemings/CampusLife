@@ -108,7 +108,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
          */
         fun ask(locator: Locator, snapshots: Map<String, Snapshot>): Ask? = when (locator) {
             is Locator.WebSnapshot -> Ask(locator.blob, null)
-            is Locator.DocPath -> if (locator.blob in snapshots) Ask(locator.blob, locator) else null
+            is Locator.DocPath -> Ask(locator.blob, locator)
             else -> null
         }
 
