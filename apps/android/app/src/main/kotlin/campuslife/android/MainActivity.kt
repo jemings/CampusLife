@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
                             RECORD_TAB -> RecordScreen(graph.record) { tab = CAPTURE_TAB }
-                            CAPTURE_TAB -> CaptureScreen(graph.capture)
+                            CAPTURE_TAB -> CaptureScreen(graph.capture, graph.materialsModel, onPair = { tab = LINK_TAB }, onSettings = { tab = SETTINGS_TAB })
                             INBOX_TAB -> InboxScreen(graph.inbox)
                             else -> SettingsScreen(graph.settingsModel)
                         }

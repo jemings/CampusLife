@@ -25,6 +25,7 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.HubCopies
 import campuslife.android.data.LocalCleanup
+import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
@@ -52,10 +53,12 @@ import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PairingModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
 import java.io.File
+import java.io.IOException
 import java.time.Clock
 import java.time.ZoneId
 import javax.crypto.SecretKey
@@ -172,9 +175,25 @@ class AppGraph(
     /** Decision 8: originals the Hub holds and backed up go after the retention the user set. */
     val cleanup: LocalCleanup by lazy { LocalCleanup(db, files, clock) { settings.retentionDays } }
 
-    /** The files screens open for a Blob: the original here, else a copy fetched from the paired Hub (#76). */
+    /**
+     * The files screens open for a Blob: the original here, else a copy fetched from the paired Hub (#76). A large Blob
+     * over a metered network waits for the user's yes, whatever the upload setting says (#76 decision 4).
+     */
     val materials: MaterialFiles by lazy {
-        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, http) } })
+        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, http) } }, metered = ::metered)
+    }
+
+    /** "Hub의 자료" in the capture tab; a save writes the original where the user chose, through the system's picker. */
+    val materialsModel: MaterialsModel by lazy {
+        MaterialsModel(
+            MaterialShelf(db).observe(),
+            materials::open,
+            { from, to ->
+                val out = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("no stream for $to")
+                out.use { sink -> from.inputStream().use { it.copyTo(sink) } }
+            },
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
     }
 
     /** Decision 14: what other apps share and the system file picker gives. */
@@ -205,6 +224,7 @@ class AppGraph(
         SettingsModel(
             settings,
             cleanup,
+            materials::clear,
             { context.getSystemService(KeyguardManager::class.java).isDeviceSecure },
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
@@ -221,10 +241,13 @@ class AppGraph(
     }
 
     /** D7: over a metered network only if the user said so. */
-    private fun largeAllowed(): Boolean {
+    private fun largeAllowed(): Boolean = !metered() || settings.largeBlobsOnMetered
+
+    /** Whether the network now may cost the user by the byte; no network counts as one that may. */
+    private fun metered(): Boolean {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true || settings.largeBlobsOnMetered
+        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
     }
 
     /** After each pass, which may have brought backups: a cleanup that fails waits for the next pass, not the sync. */
