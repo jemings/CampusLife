@@ -16,7 +16,7 @@ from fake_provider import FakeProvider
 from lecture_harness import LLM, PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, STT, WHOLE_IMAGE, answering, block, lecture_hub, set_up_all, suggestion
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_hub import artifacts, changes, ingest, jobs, qa, suggestions
+from campuslife_hub import artifacts, changes, ingest, jobs, mutations, qa, suggestions
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, SEE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability, Route
@@ -266,6 +266,32 @@ async def test_inputs_the_note_provider_may_not_take_are_left_out_of_its_prompt_
     assert note["input_hashes"] == [transcript["content_blob"]]
     assert sent["inputs"] == [f"blob:{transcript['content_blob']}"] and sent["policy"] == "cloud_allowed"
     assert hub.sent(Capability.SEE) == []
+
+
+async def test_a_photo_its_policy_blocked_is_described_and_noted_once_the_policy_allows_it_and_its_job_is_retried(tmp_path):
+    """Decision 10: loosening a photo's policy and retrying its policy_blocked job describes it, and the session gets
+    a new note that holds it; the recording is not transcribed again."""
+    reply = {"blocks": [block("paragraph", "칠판과 강의", "B:1")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(reply)) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        taken = await hub.photos(session, camera_photo(), policy="local_only")
+        await hub.settle()
+        [blocked] = await hub.jobs(SEE)
+        loosened = {"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": taken["attachments"][0]["id"],
+                    "set": {"cloud_policy": {"from": "local_only", "to": "cloud_allowed"}}}
+        [patched] = await mutations.apply(hub.core.db, [loosened], hub.core.hub_device)
+        await hub.core.db.write(lambda tx: jobs.retry(tx, blocked.id, now=hub.clock()))
+        await hub.settle()
+        [seen] = await hub.jobs(SEE)
+        notes = await hub.jobs(NOTE)
+        bodies = [await hub.body(each) for each in await hub.artifacts(LECTURE_NOTE)]
+
+    assert (blocked.outcome_code, patched["result"]) == (OutcomeCode.POLICY_BLOCKED, "applied")
+    assert seen.id == blocked.id and seen.state is JobState.SUCCEEDED
+    assert [job.state for job in notes] == [JobState.SUCCEEDED] * 2
+    assert bodies[0]["warnings"] == [{"code": "inputs_excluded", "payload": {"count": 1}}] and "warnings" not in bodies[1]
+    assert len(hub.sent(Capability.TRANSCRIBE)) == 2 and len(hub.sent(Capability.SEE)) == 1
 
 
 async def test_planning_a_session_again_plans_nothing_new_until_its_inputs_change(tmp_path):
