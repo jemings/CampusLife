@@ -51,6 +51,10 @@ type Handler = Callable[[Job, JobContext], Awaitable[Finished]]
 type Planner = Callable[[CaptureView, JobContext], Awaitable[Iterable[JobSpec]]]
 type CatchUp = Callable[[JobContext], Awaitable[int]]
 """Queues what a planner's jobs lack for the files the Hub holds, and says how many jobs it queued."""
+type EndHook = Callable[[Tx, Job, JobContext], None]
+"""Runs in the transaction that ends a job of its type (succeeded, failed or blocked), and sees the job ended."""
+
+ENDED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED})
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class JobRegistry:
         self._capture_statuses: dict[str, FileStatusOf] = {}
         self._catch_ups: dict[str, CatchUp] = {}
         self._tools: dict[str, ToolStatus] = {}
+        self._end_hooks: dict[str, list[EndHook]] = {}
         self.handle(INGEST, INGEST_PIPELINE, run_ingest)
 
     def handle(self, job_type: str, pipeline: Pipeline, handler: Handler, *, timeout: timedelta = HANDLER_TIMEOUT) -> None:
@@ -138,6 +143,15 @@ class JobRegistry:
     def catch_ups(self) -> tuple[tuple[str, CatchUp], ...]:
         """The planners that catch up when the runner starts, in the order they were registered."""
         return tuple(self._catch_ups.items())
+
+    def on_end(self, job_type: str, hook: EndHook) -> None:
+        """Run hook when a job of job_type ends, in the transaction that ends it: what plans on a job's end (a lecture
+        session's note, #8 decision 3) commits with that end or, raising, is undone alone."""
+        self._end_hooks.setdefault(job_type, []).append(hook)
+
+    def end_hooks(self, job_type: str) -> tuple[EndHook, ...]:
+        """In the order they were given."""
+        return tuple(self._end_hooks.get(job_type, ()))
 
     def tool(self, name: str, status: ToolStatus) -> None:
         """Record what the composition root found of a converter's program: the converter is registered only when
@@ -256,10 +270,27 @@ class JobRunner:
         db, now = self.context.db, self._clock()
         log.warning("job %s (%s) attempt %d raised %s", job.id, job.job_type, job.attempts, type(error).__name__)
         if job.attempts >= MAX_ATTEMPTS:
-            await db.write(lambda tx: jobs.finish(tx, job.id, Failed(_error_text(error)), now=now))
+            await db.write(lambda tx: self._finish(tx, job.id, Failed(_error_text(error)), now))
         else:
             delay = self._retry_delays[min(job.attempts, len(self._retry_delays)) - 1]
             await db.write(lambda tx: jobs.defer(tx, job.id, _error_text(error), at=now + delay, now=now))
+
+    def _finish(self, tx: Tx, job_id: str, result: Finished, now: datetime) -> Job:
+        """jobs.finish, then, when that ended a running job, its type's end hooks, each undone alone if it raises."""
+        running = jobs.get(tx, job_id).state is JobState.RUNNING
+        ended = jobs.finish(tx, job_id, result, now=now)
+        if not running or ended.state not in ENDED:
+            return ended
+        for hook in self.context.registry.end_hooks(ended.job_type):
+            tx.execute("SAVEPOINT job_ended")
+            try:
+                hook(tx, ended, self.context)
+            except Exception:
+                tx.execute("ROLLBACK TO job_ended")
+                log.exception("an end hook of job %s (%s) raised; what it did is undone", ended.id, ended.job_type)
+            finally:
+                tx.execute("RELEASE job_ended")
+        return ended
 
     async def _settle(self, job: Job, task: asyncio.Task, running: _Running) -> None:
         """Wait for the handler, its time or a cancel, and record what is left to record."""
@@ -280,7 +311,7 @@ class JobRunner:
             result = _result_of(task)
             if result is _NOT_STARTED:
                 return
-            await self.context.db.write(lambda tx: jobs.finish(tx, job.id, result, now=self._clock()))
+            await self.context.db.write(lambda tx: self._finish(tx, job.id, result, self._clock()))
         except Exception as error:
             await self._try_again_later(job, error)
 
