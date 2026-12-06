@@ -159,12 +159,15 @@ interface OutboxDao {
 }
 
 /**
- * What the Inbox is computed from (#64): the cached rows it reads, then every Mutation of a Suggestion this device
- * keeps and the unfinished creates of Relations. Not sorted: a reader orders what it needs by seq.
+ * What the Inbox is computed from (#64): the cached rows it reads and the web_snapshot Artifacts its cards show, then
+ * every Mutation of a Suggestion this device keeps and the unfinished creates of Relations. Not sorted: a reader orders
+ * what it needs by seq. The Hub writes JSON as canonical_json, so a web_snapshot Artifact holds "web_snapshot" as is;
+ * a row that holds it otherwise is read and passed over.
  */
 private const val REVIEW_LAYERS = """
         SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
             WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation')
+                OR (entity = 'artifact' AND instr(data, '"web_snapshot"') > 0)
         UNION ALL
         SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))

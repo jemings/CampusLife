@@ -14,6 +14,7 @@ import campuslife.wire.EntityName
 import campuslife.wire.Inbox
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Locator
 import campuslife.wire.Mutation
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
@@ -22,8 +23,10 @@ import campuslife.wire.RejectReason
 import campuslife.wire.Relation
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
+import campuslife.wire.Snapshot
 import campuslife.wire.Suggestion
 import campuslife.wire.SuggestionState
+import campuslife.wire.snapshotsOf
 import campuslife.wire.wireJson
 import java.time.ZoneId
 import java.util.UUID
@@ -63,9 +66,16 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     /**
      * One Suggestion as shown. [form] is null for one that is only dismissed. [pairAccepted] when one it conflicts with is
-     * accepted, by the Hub or by a decision of this device on its way (decision 4).
+     * accepted, by the Hub or by a decision of this device on its way (decision 4). [snapshots] holds, by sha256, what
+     * each Blob its web_snapshot Locators rest on was fetched as, of those whose Artifact is cached (decision 1).
      */
-    data class Card(val suggestion: Suggestion, val decision: Decision, val pairAccepted: Boolean, val form: AcceptForm?)
+    data class Card(
+        val suggestion: Suggestion,
+        val decision: Decision,
+        val pairAccepted: Boolean,
+        val form: AcceptForm?,
+        val snapshots: Map<String, Snapshot>,
+    )
 
     /** The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written first. */
     class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val cardOf: (String) -> Card?) {
@@ -136,12 +146,18 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         return Inbox.anchors(captureId, attachments).none(db.outbox()::reaches)
     }
 
-    private class Layers(val inbox: Inbox, val suggestions: Map<String, CachedEntity>, val last: Map<String, ReviewLayer>)
+    private class Layers(
+        val inbox: Inbox,
+        val suggestions: Map<String, CachedEntity>,
+        val snapshots: Map<String, Snapshot>,
+        val last: Map<String, ReviewLayer>,
+    )
 
     private fun read(layers: List<ReviewLayer>): Layers {
         val cached = layers.filter { it.state == null }
-        val rows = cached
+        val (artifacts, rows) = cached
             .map { CachedEntity(EntityName(it.entity), it.id, it.rev, wireJson.parseToJsonElement(it.json).jsonObject) }
+            .partition { it.entity == EntityName.ARTIFACT }
         val made = layers.filter { it.state != null && it.entity == RELATION }
             .mapNotNull { wireJson.decodeFromString(MutationSerializer, it.json) as? CreateRelation }
             .map { create ->
@@ -156,6 +172,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         return Layers(
             inbox = Inbox.of(rows + made),
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
+            snapshots = snapshotsOf(artifacts.map { it.data }),
             last = last,
         )
     }
@@ -179,6 +196,9 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 decision = decisionOf(suggestion, last?.state, last?.result, ::madeItem),
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
                 form = AcceptForm.of(suggestion, zone),
+                snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
+                    .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
+                    .toMap(),
             )
         }
 
