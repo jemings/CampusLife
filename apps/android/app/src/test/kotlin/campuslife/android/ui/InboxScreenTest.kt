@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
@@ -61,6 +62,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /** The Inbox tab (#64 PR3): what a card shows of its Suggestion and its decision, and what pressing on it queues. */
 @RunWith(AndroidJUnit4::class)
@@ -467,9 +469,9 @@ class InboxScreenTest {
 
             put("capture", wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")))
             waitFor("칠판 사진")
-            compose.onNodeWithText(text(R.string.inbox_make_title)).performTextReplacement("판서")
-            compose.onNodeWithText(text(R.string.kind_note)).performClick()
-            compose.onNodeWithText(text(R.string.inbox_make)).performClick()
+            compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("판서")
+            compose.onNodeWithText(text(R.string.kind_note)).performScrollTo().performClick()
+            compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
             compose.waitUntil(5_000) { ops().size == 4 }
 
             assertEquals(
@@ -494,7 +496,7 @@ class InboxScreenTest {
         }
         waitFor("제안 060")
         compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(cardIdTitled("제안 030")))
-        compose.onAllNodesWithText(text(R.string.inbox_edit))[0].performClick()
+        compose.onAllNodesWithText(text(R.string.inbox_edit))[0].performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText(text(R.string.cell_title)).assertExists()
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -526,7 +528,9 @@ class InboxScreenTest {
         }
     }
 
+    /** On a screen tall enough to show it all: touch bounds are clipped to what is in sight. */
     @Test
+    @Config(qualifiers = "w411dp-h3000dp")
     fun `every button and chip of a card, a capture and the editor is a 48dp touch target`() {
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","starts_at":"2026-03-09T01:00:00.000Z","fields":{"category":"seminar"}}"""))
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
