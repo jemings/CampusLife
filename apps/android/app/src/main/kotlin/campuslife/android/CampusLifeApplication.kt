@@ -184,7 +184,7 @@ class AppGraph(
 
     /** The Inbox tab (#64); a decision queued starts the passes again, as a write of user data does. */
     val inbox: InboxModel by lazy {
-        InboxModel(Review(db, ZoneId.of(Campus.DISPLAY_ZONE)) { link.wrote() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        InboxModel(Review(db, ZoneId.systemDefault()) { link.wrote() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     val capture: CaptureModel by lazy {
