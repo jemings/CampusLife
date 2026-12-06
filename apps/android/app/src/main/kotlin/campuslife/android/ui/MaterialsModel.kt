@@ -230,8 +230,8 @@ class MaterialsModel(
                             is Opened.Ready -> {
                                 show(job, Step.Saving)
                                 val step = written(opened.file, to, fetchedAgain)
-                                currentCoroutineContext().ensureActive()
                                 saved = step == Step.Saved
+                                currentCoroutineContext().ensureActive()
                                 if (step == null) {
                                     fetchedAgain = true
                                     again = true
