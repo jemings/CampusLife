@@ -38,23 +38,38 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.MaterialShelf
 import campuslife.android.record.Recordings
+import campuslife.wire.Material
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-/** Photos taken in the app (D15) and files picked in the system file picker (decision 14). */
+/**
+ * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
+ * 2): while one of those opens, it takes the screen. [onPair] and [onSettings] go to the tabs an open asks for.
+ */
 @Composable
-fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
+fun CaptureScreen(
+    model: CaptureModel,
+    materials: MaterialsModel,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewer: MaterialViewer = PlatformViewer,
+) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
     val lastKept by model.lastKept.collectAsState()
     val recent by model.recent.collectAsState()
+    val shelf by materials.entries.collectAsStateWithLifecycle()
+    val session by materials.session.collectAsStateWithLifecycle()
     var camera by rememberSaveable { mutableStateOf(false) }
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -67,6 +82,11 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
             PhotoCamera(model, Modifier.weight(1f).fillMaxWidth()) { camera = false }
         }
+        return
+    }
+    val opening = session
+    if (opening != null) {
+        MaterialsSection(materials, opening, shelf, onPair, onSettings, modifier, viewer)
         return
     }
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -88,7 +108,9 @@ fun CaptureScreen(model: CaptureModel, modifier: Modifier = Modifier) {
             null -> Unit
         }
         Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
-        CaptureList(recent, Modifier.weight(1f).fillMaxWidth())
+        CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth())
+        Text(stringResource(R.string.materials_title), style = MaterialTheme.typography.titleSmall)
+        MaterialsSection(materials, null, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
     }
 }
 
@@ -148,19 +170,31 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
     }
 }
 
-/** The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). */
+/**
+ * The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
+ * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2).
+ */
 @Composable
-fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifier) {
+fun CaptureList(
+    entries: List<CaptureOutbox.Listed>,
+    materials: List<MaterialShelf.Entry> = emptyList(),
+    onView: (MaterialShelf.Entry) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     if (entries.isEmpty()) {
         Text(stringResource(R.string.capture_none), modifier)
         return
     }
+    val opens = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(stringResource(stateOf(entry.transfer)))
+                Text(stringResource(stateOf(entry.transfer)), Modifier.weight(1f))
+                for (material in opens[entry.id].orEmpty()) {
+                    OutlinedButton(onClick = { onView(material) }) { Text(stringResource(R.string.materials_open_capture)) }
+                }
             }
         }
     }

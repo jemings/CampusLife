@@ -14,9 +14,11 @@ import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.CaptureOutbox.CaptureTransfer
+import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
@@ -26,6 +28,7 @@ import campuslife.wire.OriginType
 import java.io.File
 import java.time.Clock
 import java.time.Instant
+import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -89,14 +92,27 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
+            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, store.scope())
             captures.capture(Origin(OriginType.IMPORT), emptyList(), url = "https://example.invalid/x")
+            db.cache().put(
+                CachedRow(
+                    "attachment",
+                    "00000000-0000-4000-8000-000000000021",
+                    1,
+                    """{"id": "00000000-0000-4000-8000-000000000021", "capture_id": "00000000-0000-4000-8000-000000000011",
+                       "blob_sha256": "${"11".repeat(32)}", "role": "file", "cloud_policy": "local_only",
+                       "detected_mime": "application/pdf", "original_filename": "1주차 강의.pdf"}""",
+                ),
+            )
 
-            compose.setContent { CaptureScreen(model) }
+            compose.setContent { CaptureScreen(model, materials, onPair = {}, onSettings = {}) }
 
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText(context.getString(R.string.capture_kind_import)).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText(context.getString(R.string.capture_transfer_uploading)).assertIsDisplayed()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("1주차 강의.pdf").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(context.getString(R.string.materials_title)).assertIsDisplayed()
         }
     }
 
