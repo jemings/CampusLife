@@ -66,7 +66,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val form = requireNotNull(card.form) { "a card without a form is only dismissed" }
-    var changes by rememberSaveable(card.suggestion.id, stateSaver = ChangesSaver) { mutableStateOf(emptyMap<Cell, CellValue>()) }
+    var changes by remember(card.suggestion.id) { mutableStateOf(emptyMap<Cell, CellValue>()) }
     val judged = remember(form, changes) { form.edits(changes) }
     val allDay = (changes[Cell.ALL_DAY] as? CellValue.Flag)?.on ?: form.allDay
     val kind = (card.suggestion.proposal() as? Proposal.NewItem)?.item?.kind
