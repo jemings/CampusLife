@@ -189,7 +189,7 @@ private fun CategoryInput(label: String, proposed: String?, value: CellValue, ki
     val current = (value as? CellValue.Text)?.text
     val examples = Categories.choices(kind)
     val choices = if (proposed != null && proposed !in examples) examples + proposed else examples
-    var own = current != null && current !in choices
+    var own by rememberSaveable(cardId) { mutableStateOf(current != null && current !in choices) }
     val sent = current?.takeIf { it.isNotBlank() } ?: proposed
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
