@@ -111,3 +111,20 @@ async def test_a_row_no_job_is_about_carries_no_summary(db, device):
     body = await page(db)
 
     assert "processing_summary" not in sent(body, "item")[item_id]
+
+
+async def test_a_job_released_with_its_blob_is_not_counted_when_the_same_bytes_come_again(db, device, blob_store, tmp_path):
+    """A purge releases the finished jobs of a Blob it removes (migration 0010): history that no longer runs, so the
+    Attachment that holds the same bytes again shows none of it."""
+    first = await committed(db, device, blob_store, tmp_path, b"handout")
+    sha = first["attachments"][0]["blob_sha256"]
+    read = await queued(db, f"blob:{sha}", [sha])
+    await ended(db, read, Succeeded())
+    await db.write(lambda tx: tx.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,)))
+
+    again = await committed(db, device, blob_store, tmp_path, b"handout")
+    body = await page(db)
+
+    assert jobs.is_released(await db.read(lambda snap: jobs.get(snap, read.id)))
+    assert "processing_summary" not in sent(body, "attachment")[again["attachments"][0]["id"]]
+    assert sent(body, "capture")[again["id"]]["processing_summary"] == {"pending": 1}
