@@ -4,9 +4,11 @@ import pytest
 
 from campuslife_contracts.material import RENDERED_MEDIA_TYPES
 from campuslife_hub.extract import sniff
-from campuslife_hub.extract.extractors import ALL, TEXT, Extractor, libreoffice, libreoffice_hwp
+from campuslife_hub.extract.extractors import ALL, TEXT, Extractor
 from campuslife_hub.extract.fakes import PagedLimits, fake
 from campuslife_hub.extract.limits import DEFAULT_LIMITS, IDENTIFY_LIMITS, RENDITION_LIMITS, Limits
+from campuslife_hub import pipelines
+from campuslife_hub.office_tool import OfficeTool, Probed
 from campuslife_hub.pipelines import build_registry, default_registry
 
 
@@ -113,11 +115,22 @@ def test_limits_from_json_take_only_a_limits_type_of_the_extractor_package(type_
         Limits.from_json({**DEFAULT_LIMITS.to_json(), "type": type_name})
 
 
-def test_the_contract_names_every_type_a_converter_renders():
+def test_the_contract_names_every_type_a_converter_renders(monkeypatch):
     """A client says a file waits for its rendition only of these types (contract fixtures/rendered_media_types, #76).
 
-    The converters are what default_registry can add to ALL, and ALL itself, should a render extractor join it.
+    The converters are the render extractors default_registry hands build_registry when the probe found soffice and
+    H2Orestart, so one added to the registry, or to ALL, is held to the list as well.
     """
-    candidates = (*ALL, libreoffice(("soffice",), "7.6.4.1"), libreoffice_hwp(("soffice",), "7.6.4.1", "0.8.1"))
-    rendered = {media for converter in candidates if converter.kind == "render" for media in converter.accepts}
+    handed = []
+
+    def recording(extractor_list, *args, **kwargs):
+        handed.extend(extractor_list)
+        return build_registry(extractor_list, *args, **kwargs)
+
+    monkeypatch.setattr(pipelines, "build_registry", recording)
+    found = Probed(OfficeTool(("/opt/soffice",), "7.6.4.1", "0.8.1"), "LibreOffice 7.6.4.1 at /opt/soffice", "H2Orestart 0.8.1")
+    default_registry(web_snapshots=False, office=found)
+
+    rendered = {media for converter in handed if converter.kind == "render" for media in converter.accepts}
+    assert {converter.id for converter in handed if converter.kind == "render"} >= {"libreoffice", "libreoffice_hwp"}
     assert rendered == RENDERED_MEDIA_TYPES
