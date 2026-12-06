@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -148,6 +148,21 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - 화면은 부분마다 앞 200개(Hub `INBOX_ROWS`)를 그립니다. vector는 자르지 않은 목록을 담습니다.
 - Python 참조 구현은 Hub의 `campuslife_hub.inbox.compute`입니다. Hub 시험(`tests/test_inbox.py`)은 rows를 rev 순서로 저장해 Hub가 매기는 rev의 순서를 vector와 같게 하고 비교합니다.
 - Kotlin은 `Inbox.of(rows)`(`CachedEntity`), Swift는 `Inbox(rows:)`(`CachedEntity`)입니다. 하네스는 모든 vector에 대해 두 목록의 id가 vector와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+## material vector (#76)
+
+클라이언트는 Office·HWP 원본을 직접 렌더링하지 않고, PDF 원본이나 Hub가 만든 렌디션 PDF를 엽니다(FILE-INGESTION §5). Attachment 하나에 무엇을 여는지가 기기마다 다르면 같은 자료가 iPad와 Android에서 다르게 열리므로 vector를 둡니다(#76 결정 1).
+
+- `fixtures/material/*.json`: `{"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...], "expected": {"material": <이름>, "blob": <sha256>}}`. `artifacts`는 계약에 맞는 행이고 id가 겹치지 않습니다. `blob`은 Blob을 여는 `original`·`rendition`에만 있습니다.
+- 규칙(위에서부터 처음 맞는 것):
+  1. `detected_mime`이 `application/pdf`면 `original`이고, `blob`은 Attachment의 `blob_sha256`입니다. 렌디션이 있어도 원본입니다(`a_pdf_opens_itself_beside_a_rendition`).
+  2. 그 Blob의 렌디션, 곧 subject_ref `blob:<blob_sha256>`·artifact_type `rendition`의 current Artifact(위 "current vector")가 있으면 `rendition`이고, `blob`은 그 `content_blob`입니다. 형식은 보지 않습니다. 더 새 Hub가 더 많은 형식을 렌디션할 수 있기 때문입니다(`a_rendition_of_a_type_this_build_does_not_render`, `a_rendition_opens_before_the_type_is_known`). 렌디션 사이의 순서는 current vector가 맡고 여기서 다시 다루지 않습니다.
+  3. `detected_mime`이 없으면 `identifying`입니다. `declared_mime`은 보낸 쪽의 말이라 보지 않습니다(`a_declared_pdf_is_identifying`).
+  4. `detected_mime`이 Hub 변환기가 렌디션하는 형식이면 `no_rendition`입니다: DOCX, PPTX, XLSX(`application/vnd.openxmlformats-officedocument.{wordprocessingml.document, presentationml.presentation, spreadsheetml.sheet}`), DOC(`application/msword`), PPT(`application/vnd.ms-powerpoint`), XLS(`application/vnd.ms-excel`), HWP(`application/x-hwp`), HWPX(`application/hwp+zip`). 형식마다 vector가 하나씩 있습니다(`no_rendition_of_<형식>_yet`). Hub 시험(`test_extractors.py`)이 두 변환기의 입력 형식이 이 목록과 같은지 봅니다.
+  5. 그 밖은 `unsupported`입니다(`an_image_is_unsupported`, `unknown_bytes_are_unsupported`, `an_archive_is_unsupported`).
+- 렌디션이 없는 이유(job이 blocked·failed인지, 변환기가 없는지)는 이 규칙이 말하지 않습니다. #8의 `processing_summary`가 맡습니다.
+- Python 참조 함수: `campuslife_contracts.material(attachment, artifacts) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
+- 하네스는 모든 vector에 대해 결과의 `material`과 `blob`이 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
 ## Artifact 본문
 
