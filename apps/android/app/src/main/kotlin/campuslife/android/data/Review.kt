@@ -111,7 +111,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             val last = db.outbox().lastOf(SUGGESTION, suggestionId)
             val decision = decisionOf(suggestion, last?.state, last?.result) { null }
             if (decision != Decision.Open && decision !is Decision.Refused) return@inTransaction false
-            if (last?.state == TransferState.REJECTED.column) db.outbox().requeue(last.seq, TransferState.PENDING.column) else db.enqueue(mutation(suggestion), TransferState.PENDING)
+            db.enqueue(mutation(suggestion), TransferState.PENDING)
             true
         }
         if (queued) wrote()
