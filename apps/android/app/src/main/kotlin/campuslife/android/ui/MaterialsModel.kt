@@ -66,7 +66,7 @@ data class CitedPage(val blob: String, val page: Int) {
     companion object {
         /** A pdf_page's own Blob at its page; null for every other kind, which has no rule matching a rendition's pages. */
         fun of(locator: Locator): CitedPage? =
-            (locator as? Locator.PdfPage)?.let { CitedPage(it.blob, 0) }
+            (locator as? Locator.PdfPage)?.let { CitedPage(it.blob, (it.page - 1).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
     }
 }
 
