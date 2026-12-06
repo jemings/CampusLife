@@ -1,21 +1,38 @@
 package campuslife.android.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
-import androidx.compose.foundation.layout.Box
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.MaterialShelf
 import campuslife.android.sync.MaterialFiles.Opened
@@ -31,13 +48,18 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
-/** What "Hub의 자료" shows (#76 PR2): each Material, each step of an open, what each reason asks the user to do. */
 /** The node's touch area is at least [least] tall, the 48dp a button needs (#64), whatever its drawn size. */
 private fun SemanticsNodeInteraction.assertTouchHeightIsAtLeast(least: Dp): SemanticsNodeInteraction {
     val node = fetchSemanticsNode()
@@ -46,21 +68,30 @@ private fun SemanticsNodeInteraction.assertTouchHeightIsAtLeast(least: Dp): Sema
     return this
 }
 
+/** What "Hub의 자료" shows (#76 PR2): each Material, each step of an open, what each reason asks the user to do. */
 @RunWith(AndroidJUnit4::class)
 class MaterialsScreenTest {
     @get:Rule
     val compose = createComposeRule()
 
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val calls = mutableListOf<String>()
+    private val stores = mutableListOf<ModelStore>()
 
     private val actions = object : MaterialActions {
         override fun view(entry: MaterialShelf.Entry) {
             calls += "view ${entry.attachment.id}"
         }
 
-        override fun save(entry: MaterialShelf.Entry, to: Uri) {
-            calls += "save ${entry.attachment.id} $to"
+        override fun export(entry: MaterialShelf.Entry) {
+            calls += "export ${entry.attachment.id}"
+        }
+
+        override fun chosen(attachment: String, to: Uri?) {
+            calls += "chosen $attachment $to"
         }
 
         override fun fetchLarge() {
@@ -78,23 +109,39 @@ class MaterialsScreenTest {
         override fun lost() {
             calls += "lost"
         }
+
+        override fun turned(page: Int) {
+            calls += "turned $page"
+        }
     }
+
+    @After
+    fun closeStores() = stores.forEach { it.close() }
 
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
 
-    private fun session(step: Step, entry: MaterialShelf.Entry = original, purpose: Purpose = Purpose.View) = Session(entry, purpose, step)
+    private fun session(step: Step, entry: MaterialShelf.Entry = original, purpose: Purpose = Purpose.View, page: Int = 0) =
+        Session(entry, purpose, step, page)
 
     private fun show(session: Session) = compose.setContent {
         MaterialSessionView(session, actions, onPair = { calls += "pair" }, onSettings = { calls += "settings" }, viewer = fakeViewer)
     }
 
-    private val fakeViewer: MaterialViewer = { file, onLost, modifier ->
-        Box(modifier) { Button(onClick = onLost) { Text("viewer ${file.name}") } }
+    private val fakeViewer: MaterialViewer = { viewing, modifier ->
+        Column(modifier) {
+            Button(onClick = viewing.onLost) { Text("viewer ${viewing.file.name} at ${viewing.page}") }
+            Button(onClick = { viewing.onPage(viewing.page + 1) }) { Text("next page") }
+            Button(onClick = viewing.onSave) { Text("save from the viewer") }
+        }
+    }
+
+    private fun list(vararg entries: MaterialShelf.Entry) = compose.setContent {
+        MaterialList(entries.toList(), actions::view, { calls += "export ${it.attachment.id}" })
     }
 
     @Test
     fun `each Material shows what can be done with it`() {
-        compose.setContent { MaterialList(listOf(original, noRendition, unsupported, identifying), actions::view, { calls += "saveAs ${it.attachment.id}" }) }
+        list(original, noRendition, unsupported, identifying)
 
         compose.onNodeWithText("1주차.pdf").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_no_rendition)).assertIsDisplayed()
@@ -108,27 +155,57 @@ class MaterialsScreenTest {
 
     @Test
     fun `an original with no rendition, or of a type nothing opens, can be saved`() {
-        compose.setContent { MaterialList(listOf(noRendition), actions::view, { calls += "saveAs ${it.attachment.id}" }) }
+        list(noRendition, unsupported)
 
         compose.onNodeWithText(text(R.string.materials_open)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.materials_save)).assertTouchHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "과제.doc")).assertTouchHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "메모.txt")).assertTouchHeightIsAtLeast(48.dp).performClick()
 
-        assertEquals(listOf("saveAs ${noRendition.attachment.id}"), calls)
+        assertEquals(listOf("export ${noRendition.attachment.id}", "export ${unsupported.attachment.id}"), calls)
     }
 
     @Test
     fun `an original of a type nothing opens can be saved`() {
-        compose.setContent { MaterialList(listOf(unsupported), actions::view, { calls += "saveAs ${it.attachment.id}" }) }
+        list(unsupported)
 
         compose.onNodeWithText(text(R.string.materials_open)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.materials_save)).assertTouchHeightIsAtLeast(48.dp).performClick()
 
-        assertEquals(listOf("saveAs ${unsupported.attachment.id}"), calls)
+        assertEquals(listOf("export ${unsupported.attachment.id}"), calls)
+    }
+
+    @Test
+    fun `an original the Hub has not identified can be saved`() {
+        list(identifying)
+
+        compose.onNodeWithText(text(R.string.materials_identifying)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_save)).assertTouchHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(listOf("export ${identifying.attachment.id}"), calls)
+    }
+
+    @Test
+    fun `a material that opens can also be saved, as its original`() {
+        list(original)
+
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "1주차.pdf")).assertTouchHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(listOf("export ${original.attachment.id}"), calls)
+    }
+
+    @Test
+    fun `each button names its file`() {
+        list(original, unsupported)
+
+        compose.onNodeWithContentDescription(text(R.string.materials_open_named, "1주차.pdf")).performClick()
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "메모.txt")).performClick()
+
+        assertEquals(listOf("view ${original.attachment.id}", "export ${unsupported.attachment.id}"), calls)
     }
 
     @Test
     fun `no materials yet says so`() {
-        compose.setContent { MaterialList(emptyList(), actions::view, {}) }
+        list()
 
         compose.onNodeWithText(text(R.string.materials_none)).assertIsDisplayed()
     }
@@ -146,12 +223,14 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `the copy shows in the viewer, and a copy the viewer finds gone is reported, not shown as an error`() {
-        show(session(Step.Showing(File("/copies/sha.pdf"))))
+    fun `the copy shows in the viewer at its page, and what the viewer reports goes to the model`() {
+        show(session(Step.Showing(File("/copies/sha.pdf"), 1), page = 4))
 
-        compose.onNodeWithText("viewer sha.pdf").performClick()
+        compose.onNodeWithText("viewer sha.pdf at 4").performClick()
+        compose.onNodeWithText("next page").performClick()
+        compose.onNodeWithText("save from the viewer").performClick()
 
-        assertEquals(listOf("lost"), calls)
+        assertEquals(listOf("lost", "turned 5", "export ${original.attachment.id}"), calls)
         compose.onNodeWithText(text(R.string.materials_trouble)).assertDoesNotExist()
     }
 
@@ -178,7 +257,22 @@ class MaterialsScreenTest {
     fun `no room asks to free space in settings`() = reason(Reason.NO_ROOM, R.string.materials_reason_no_room, R.string.materials_to_settings, "settings")
 
     @Test
-    fun `a fetch the user's clearing stopped is not an error, and opens again`() {
+    fun `a reason fixed on another tab can be tried again on return`() {
+        var shown by mutableStateOf(session(Step.Unavailable(Reason.NOT_PAIRED)))
+        compose.setContent { MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = fakeViewer) }
+
+        for (reason in listOf(Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB, Reason.NO_ROOM)) {
+            calls.clear()
+            compose.runOnIdle { shown = session(Step.Unavailable(reason)) }
+
+            compose.onNodeWithText(text(R.string.materials_retry)).assertTouchHeightIsAtLeast(48.dp).performClick()
+
+            assertEquals("$reason", listOf("retry"), calls)
+        }
+    }
+
+    @Test
+    fun `a fetch whose copy was dropped is not an error, and opens again`() {
         show(session(Step.Unavailable(Reason.CLEARED)))
 
         compose.onNodeWithText(text(R.string.materials_reason_cleared)).assertIsDisplayed()
@@ -201,8 +295,15 @@ class MaterialsScreenTest {
     }
 
     @Test
+    fun `a write in progress says so`() {
+        show(session(Step.Saving, unsupported, Purpose.Export))
+
+        compose.onNodeWithText(text(R.string.materials_saving)).assertIsDisplayed()
+    }
+
+    @Test
     fun `a save says it saved`() {
-        show(session(Step.Saved, unsupported, Purpose.Save(Uri.parse("content://campuslife.test/saved"))))
+        show(session(Step.Saved, unsupported, Purpose.Export))
 
         compose.onNodeWithText(text(R.string.materials_saved)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_close)).performClick()
@@ -212,7 +313,7 @@ class MaterialsScreenTest {
 
     @Test
     fun `a save that failed asks to try again`() {
-        show(session(Step.NotSaved, unsupported, Purpose.Save(Uri.parse("content://campuslife.test/saved"))))
+        show(session(Step.NotSaved, unsupported, Purpose.Export))
 
         compose.onNodeWithText(text(R.string.materials_not_saved)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_retry)).performClick()
@@ -221,7 +322,7 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `a recent Capture whose file the Hub has opens from the recent list`() {
+    fun `a recent Capture whose file the Hub has opens from the recent list, named`() {
         val at = Instant.parse("2026-03-02T01:00:00Z")
         val entries = listOf(
             CaptureOutbox.Listed(original.attachment.captureId, Origin(OriginType.IMPORT), at, CaptureOutbox.CaptureTransfer.COMMITTED),
@@ -230,11 +331,93 @@ class MaterialsScreenTest {
 
         compose.setContent { CaptureList(entries, listOf(original, unsupported), actions::view) }
 
-        compose.onNodeWithText(text(R.string.materials_open_capture)).assertTouchHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText(text(R.string.materials_open_capture)).assertTouchHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription(text(R.string.materials_open_named, "1주차.pdf")).performClick()
         assertEquals(listOf("view ${original.attachment.id}"), calls)
     }
 
-    /** [reason] shows [said] under the trouble heading, and its one button [does] the thing named [call]. */
+    @Test
+    fun `Back while a material is open closes it`() {
+        var back: OnBackPressedDispatcher? = null
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            MaterialsSection(actions, session(Step.Unavailable(Reason.OFFLINE)), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+        }
+
+        compose.runOnIdle { back!!.onBackPressed() }
+
+        assertEquals(listOf("close"), calls)
+    }
+
+    @Test
+    fun `an export asks where only once the original is here, and writes where the user chose`() {
+        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val registry = Answering(TARGET)
+        exporting(model, registry)
+
+        compose.runOnIdle { model.export(unsupported) }
+
+        compose.waitUntil(5_000) { saved.isNotEmpty() }
+        assertEquals(listOf(SaveAs.Request("메모.txt", "text/plain")), registry.asked)
+        assertEquals(TARGET, saved.single().second)
+        compose.waitUntil(5_000) { model.session.value?.step == Step.Saved }
+    }
+
+    @Test
+    fun `an export that cannot fetch the original never asks where`() {
+        val (model, saved) = exportModel(flowOf(Opened.Unavailable(Reason.OFFLINE)))
+        val registry = Answering(TARGET)
+        exporting(model, registry)
+
+        compose.runOnIdle { model.export(unsupported) }
+
+        compose.waitForIdle()
+        assertTrue(registry.asked.isEmpty())
+        assertTrue(saved.isEmpty())
+        assertEquals(Step.Unavailable(Reason.OFFLINE), model.session.value?.step)
+    }
+
+    @Test
+    fun `an export the user cancels in the picker ends the open`() {
+        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val registry = Answering(null)
+        exporting(model, registry)
+
+        compose.runOnIdle { model.export(unsupported) }
+
+        compose.waitUntil(5_000) { registry.asked.isNotEmpty() }
+        compose.waitUntil(5_000) { model.session.value == null }
+        assertTrue(saved.isEmpty())
+    }
+
+    private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
+        val saved = mutableListOf<Pair<File, Uri>>()
+        val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope())
+        return model to saved
+    }
+
+    private fun exporting(model: MaterialsModel, registry: ActivityResultRegistry) = compose.setContent {
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+            val session by model.session.collectAsState()
+            MaterialExport(model, session)
+        }
+    }
+
+    /** The system's "save as", answered at once with [where], or cancelled when it is null. */
+    private class Answering(private val where: Uri?) : ActivityResultRegistry() {
+        val asked = mutableListOf<Any?>()
+
+        override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+            asked += input
+            dispatchResult(requestCode, if (where == null) Activity.RESULT_CANCELED else Activity.RESULT_OK, where?.let { Intent().setData(it) })
+        }
+    }
+
+    /** [reason] shows [said] under the trouble heading, and its button [does] the thing named [call]. */
     private fun reason(reason: Reason, said: Int, does: Int, call: String) {
         show(session(Step.Unavailable(reason)))
 
@@ -247,6 +430,7 @@ class MaterialsScreenTest {
 
     private companion object {
         const val CAPTURE = "00000000-0000-4000-8000-000000000011"
+        val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
 
         fun entry(id: String, sha: String, detected: String?, name: String?, material: Material) = MaterialShelf.Entry(
             Attachment(

@@ -22,6 +22,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -30,8 +31,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -40,7 +43,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
-/** What "Hub의 자료" does with an open (#76 PR2): the step it shows, the reopen of a copy gone, a save, a large Blob. */
+/**
+ * What "Hub의 자료" does with an open (#76 PR2): the step it shows, the reopen of a copy gone, an export that asks
+ * where only once the bytes are here, a large Blob.
+ */
 @RunWith(AndroidJUnit4::class)
 class MaterialsModelTest {
     @get:Rule
@@ -53,33 +59,39 @@ class MaterialsModelTest {
     private val asked = mutableListOf<Pair<String, Boolean>>()
     private val answers = ArrayDeque<Flow<Opened>>()
     private val saved = mutableListOf<Pair<File, Uri>>()
+    private val discarded = mutableListOf<Uri>()
     private var saving: (File) -> Unit = {}
     private lateinit var file: File
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build())
         file = folder.newFile(PDF).apply { writeText("%PDF-1.7") }
-        model = MaterialsModel(
-            shelf,
-            open = { sha256, large ->
-                asked += sha256 to large
-                answers.removeFirstOrNull() ?: flowOf(Opened.Unavailable(Reason.OFFLINE))
-            },
-            save = { from, to ->
-                saving(from)
-                saved += from to to
-            },
-            scope = store.scope(),
-        )
+        model = model()
     }
 
     @After
     fun close() = store.close()
 
+    private fun model() = MaterialsModel(
+        shelf,
+        open = { sha256, large ->
+            asked += sha256 to large
+            answers.removeFirstOrNull() ?: flowOf(Opened.Unavailable(Reason.OFFLINE))
+        },
+        save = { from, to ->
+            saving(from)
+            saved += from to to
+        },
+        discard = { discarded += it },
+        scope = store.scope(),
+    )
+
     private fun answer(vararg opened: Opened) {
         answers += flowOf(*opened)
     }
+
+    private fun step() = model.session.value?.step
 
     @Test
     fun `viewing a PDF original fetches the Attachment's Blob and shows its copy`() {
@@ -88,7 +100,7 @@ class MaterialsModelTest {
         model.view(original)
 
         assertEquals(listOf(ORIGINAL to false), asked)
-        assertEquals(MaterialsModel.Session(original, Purpose.View, Step.Showing(file)), model.session.value)
+        assertEquals(MaterialsModel.Session(original, Purpose.View, Step.Showing(file, 1)), model.session.value)
     }
 
     @Test
@@ -98,7 +110,7 @@ class MaterialsModelTest {
         model.view(rendered)
 
         assertEquals(listOf(RENDITION to false), asked)
-        assertEquals(Step.Showing(file), model.session.value?.step)
+        assertEquals(Step.Showing(file, 1), step())
     }
 
     @Test
@@ -110,7 +122,7 @@ class MaterialsModelTest {
 
         model.view(original)
 
-        assertEquals(Step.Fetching(Opened.Progress(4, 10)), model.session.value?.step)
+        assertEquals(Step.Fetching(Opened.Progress(4, 10)), step())
     }
 
     @Test
@@ -120,7 +132,7 @@ class MaterialsModelTest {
 
             model.view(original)
 
-            assertEquals(Step.Unavailable(reason), model.session.value?.step)
+            assertEquals(Step.Unavailable(reason), step())
         }
     }
 
@@ -133,12 +145,12 @@ class MaterialsModelTest {
         model.lost()
 
         assertEquals(listOf(ORIGINAL to false, ORIGINAL to false), asked)
-        assertEquals(Step.Showing(file), model.session.value?.step)
+        assertEquals(Step.Showing(file, 2), step())
 
         model.lost()
 
         assertEquals(2, asked.size)
-        assertEquals(Step.Unavailable(Reason.CLEARED), model.session.value?.step)
+        assertEquals(Step.Unavailable(Reason.CLEARED), step())
     }
 
     @Test
@@ -155,21 +167,36 @@ class MaterialsModelTest {
         model.lost()
 
         assertEquals(4, asked.size)
-        assertEquals(Step.Showing(file), model.session.value?.step)
+        assertEquals(Step.Showing(file, 4), step())
     }
 
     @Test
-    fun `a save whose copy goes twice is told as gone, not as a failed save`() {
-        val gone = File(folder.root, "gone")
-        answer(Opened.Ready(gone))
-        answer(Opened.Ready(gone))
-        saving = { from -> if (!from.exists()) throw FileNotFoundException(from.path) }
+    fun `the same copy opened again is a new step, so the viewer draws it again`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+        val first = step()
 
-        model.save(unsupported, TARGET)
+        model.lost()
 
-        assertEquals(2, asked.size)
-        assertEquals(Step.Unavailable(Reason.CLEARED), model.session.value?.step)
-        assertTrue(saved.isEmpty())
+        assertNotEquals(first, step())
+    }
+
+    @Test
+    fun `the page the viewer shows stays through a reopen, and a new open starts at the first`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+
+        model.turned(7)
+        model.lost()
+
+        assertEquals(7, model.session.value?.page)
+
+        model.view(rendered)
+
+        assertEquals(0, model.session.value?.page)
     }
 
     @Test
@@ -178,63 +205,209 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         model.view(original)
 
-        assertEquals(Step.Large(80_000_000), model.session.value?.step)
+        assertEquals(Step.Large(80_000_000), step())
 
         model.fetchLarge()
 
         assertEquals(listOf(ORIGINAL to false, ORIGINAL to true), asked)
-        assertEquals(Step.Showing(file), model.session.value?.step)
+        assertEquals(Step.Showing(file, 1), step())
     }
 
     @Test
-    fun `saving fetches the original, whatever opens for viewing, and writes it where the user chose`() {
+    fun `after the user's yes, trying again and fetching again do not ask again`() {
+        answer(Opened.Large(80_000_000))
+        answer(Opened.Unavailable(Reason.OFFLINE))
         answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+        model.fetchLarge()
 
-        model.save(rendered, TARGET)
+        model.retry()
+        model.lost()
+
+        assertEquals(listOf(ORIGINAL to false, ORIGINAL to true, ORIGINAL to true, ORIGINAL to true), asked)
+    }
+
+    @Test
+    fun `a new open asks again for a large Blob`() {
+        answer(Opened.Large(80_000_000))
+        answer(Opened.Ready(file))
+        model.view(original)
+        model.fetchLarge()
+
+        model.view(original)
+
+        assertEquals(ORIGINAL to false, asked.last())
+    }
+
+    @Test
+    fun `an export fetches the original before it asks where, whatever opens for viewing`() {
+        answer(Opened.Progress(1, 10), Opened.Ready(file))
+
+        model.export(rendered)
 
         assertEquals(listOf(DOCX_SHA to false), asked)
-        assertEquals(listOf(file to TARGET), saved)
-        assertEquals(MaterialsModel.Session(rendered, Purpose.Save(TARGET), Step.Saved), model.session.value)
+        assertEquals(MaterialsModel.Session(rendered, Purpose.Export, Step.Choosing), model.session.value)
+        assertTrue(saved.isEmpty())
     }
 
     @Test
-    fun `a save that fails is told, and trying again saves`() {
+    fun `an export that cannot fetch the original says why and never asks where`() {
+        answer(Opened.Unavailable(Reason.OFFLINE))
+
+        model.export(unsupported)
+
+        assertEquals(Step.Unavailable(Reason.OFFLINE), step())
+        assertTrue(saved.isEmpty())
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
+    fun `an export writes the copy where the user chose`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(listOf(file to TARGET), saved)
+        assertEquals(Step.Saved, step())
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
+    fun `an export the user cancels in the picker ends with nothing written`() {
+        answer(Opened.Ready(file))
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, null)
+
+        assertNull(model.session.value)
+        assertTrue(saved.isEmpty())
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
+    fun `a write that fails drops the document it began and says it was not saved`() {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         saving = { throw IOException("the provider refused") }
-        model.save(unsupported, TARGET)
+        model.export(unsupported)
 
-        assertEquals(Step.NotSaved, model.session.value?.step)
+        model.chosen(unsupported.attachment.id, TARGET)
 
-        saving = {}
+        assertEquals(Step.NotSaved, step())
+        assertEquals(listOf(TARGET), discarded)
+    }
+
+    @Test
+    fun `a provider that throws a runtime exception is a failed save, not a crash`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        saving = { throw SecurityException("no grant") }
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertEquals(Step.NotSaved, step())
+        assertEquals(listOf(TARGET), discarded)
+    }
+
+    @Test
+    fun `closing while the write runs drops the document`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        saving = { model.close() }
+        model.export(unsupported)
+
+        model.chosen(unsupported.attachment.id, TARGET)
+
+        assertNull(model.session.value)
+        assertEquals(listOf(TARGET), discarded)
+    }
+
+    @Test
+    fun `trying again after a failed save exports from the start`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        saving = { throw IOException("the provider refused") }
+        model.export(unsupported)
+        model.chosen(unsupported.attachment.id, TARGET)
+
         model.retry()
 
-        assertEquals(Step.Saved, model.session.value?.step)
-        assertEquals(listOf(file to TARGET), saved)
+        assertEquals(Step.Choosing, step())
     }
 
     @Test
     fun `a save whose copy went before it was read fetches it again once`() {
         val gone = File(folder.root, "gone")
+        answer(Opened.Ready(file))
         answer(Opened.Ready(gone))
         answer(Opened.Ready(file))
         saving = { from -> if (!from.exists()) throw FileNotFoundException(from.path) }
+        model.export(unsupported)
 
-        model.save(unsupported, TARGET)
+        model.chosen(unsupported.attachment.id, TARGET)
 
-        assertEquals(2, asked.size)
+        assertEquals(3, asked.size)
         assertEquals(listOf(file to TARGET), saved)
-        assertEquals(Step.Saved, model.session.value?.step)
+        assertEquals(Step.Saved, step())
+        assertTrue(discarded.isEmpty())
     }
 
     @Test
-    fun `a save that cannot fetch the original says why`() {
-        answer(Opened.Unavailable(Reason.NOT_ON_HUB))
+    fun `a save whose copy goes twice is told as gone, not as a failed save`() {
+        val gone = File(folder.root, "gone")
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(gone))
+        answer(Opened.Ready(gone))
+        saving = { from -> if (!from.exists()) throw FileNotFoundException(from.path) }
+        model.export(unsupported)
 
-        model.save(unsupported, TARGET)
+        model.chosen(unsupported.attachment.id, TARGET)
 
-        assertEquals(Step.Unavailable(Reason.NOT_ON_HUB), model.session.value?.step)
+        assertEquals(3, asked.size)
+        assertEquals(Step.Unavailable(Reason.CLEARED), step())
         assertTrue(saved.isEmpty())
+        assertEquals(listOf(TARGET), discarded)
+    }
+
+    @Test
+    fun `an export the process lost while the picker was open is written when the answer comes back`() {
+        shelf.value = listOf(original, unsupported)
+        answer(Opened.Ready(file))
+        val after = model()
+
+        after.chosen(unsupported.attachment.id, TARGET)
+
+        runBlocking { withTimeout(10_000) { after.session.first { it?.step == Step.Saved } } }
+        assertEquals(listOf(DOCX_SHA to true), asked)
+        assertEquals(listOf(file to TARGET), saved)
+        assertEquals(unsupported, after.session.value?.entry)
+    }
+
+    @Test
+    fun `an export whose material is gone when the answer comes back drops the document`() {
+        shelf.value = listOf(original)
+        val after = model()
+
+        after.chosen(unsupported.attachment.id, TARGET)
+
+        runBlocking { withTimeout(10_000) { while (discarded.isEmpty()) delay(10) } }
+        assertEquals(listOf(TARGET), discarded)
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `an original the Hub has not identified can be exported`() {
+        answer(Opened.Ready(file))
+
+        model.export(identifying)
+
+        assertEquals(listOf(IDENTIFYING_SHA to false), asked)
+        assertEquals(Step.Choosing, step())
     }
 
     @Test
@@ -246,7 +419,7 @@ class MaterialsModelTest {
         model.retry()
 
         assertEquals(listOf(RENDITION to false, RENDITION to false), asked)
-        assertEquals(Step.Showing(file), model.session.value?.step)
+        assertEquals(Step.Showing(file, 1), step())
     }
 
     @Test
@@ -275,6 +448,7 @@ class MaterialsModelTest {
         const val PDF = "copy.pdf"
         val ORIGINAL = "11".repeat(32)
         val DOCX_SHA = "12".repeat(32)
+        val IDENTIFYING_SHA = "14".repeat(32)
         val RENDITION = "31".repeat(32)
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
 
@@ -303,7 +477,7 @@ class MaterialsModelTest {
                         """{"id": "00000000-0000-4000-8000-000000000031", "artifact_type": "rendition", "subject_ref": "blob:$DOCX_SHA",
                            "job_key": "${"33".repeat(32)}", "pipeline_version": "libreoffice-1_24.2", "input_hashes": ["$DOCX_SHA"],
                            "content_blob": "$RENDITION", "created_at": "2026-03-02T01:00:00.000Z"}""",
-                    ) as kotlinx.serialization.json.JsonObject,
+                    ) as JsonObject,
                 ),
             ),
         )
@@ -312,6 +486,12 @@ class MaterialsModelTest {
             attachment("00000000-0000-4000-8000-000000000023", DOCX_SHA, "text/plain", "메모.txt"),
             null,
             Material.Unsupported,
+        )
+
+        val identifying = MaterialShelf.Entry(
+            attachment("00000000-0000-4000-8000-000000000024", IDENTIFYING_SHA, null, "스캔.bin"),
+            null,
+            Material.Identifying,
         )
     }
 }

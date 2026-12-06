@@ -1,6 +1,8 @@
 package campuslife.android
 
 import android.app.AlarmManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -15,6 +17,9 @@ import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
+import campuslife.android.sync.FakeHub
+import campuslife.android.sync.LARGE_BLOB_BYTES
+import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
@@ -41,10 +46,16 @@ import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,6 +63,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /** The app's own wiring: what each write and each pass leads to, over the graph the app makes. */
 @RunWith(AndroidJUnit4::class)
@@ -163,6 +175,43 @@ class AppGraphTest {
         return CourseDraft(title = "자료구조", slots = listOf(SlotDraft((1..7).toSet(), "12:00", "13:00", today.toString(), today.plusDays(7).toString())))
     }
 
+    @Test
+    fun `a large material over a metered network waits for the user's yes, as the app wires it`() {
+        val hub = FakeHub(hubId = HUB_ID)
+        hub.once({ it.path == "/v1/blobs/$LARGE" }) { request ->
+            hub.blobBytes(request, 200, ByteArray(0), null).newBuilder().body(Unread(LARGE_BLOB_BYTES + 1)).build()
+        }
+        graph = AppGraph(app, http = { OkHttpClient.Builder().addInterceptor(hub).build() }) { key }
+        linked("https://hub.example.invalid/")
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        connectivity.activeNetwork?.let { network ->
+            val metered = ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+            shadowOf(connectivity).setNetworkCapabilities(network, metered)
+        }
+
+        val opened = runBlocking { withTimeout(10_000) { graph.materials.open(LARGE).last() } }
+
+        assertEquals(MaterialFiles.Opened.Large(LARGE_BLOB_BYTES + 1), opened)
+    }
+
+    @Test
+    fun `clearing downloaded material in settings empties the app's copies`() {
+        val copy = File(File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }, LARGE).apply { writeText("사본") }
+
+        graph.settingsModel.clearDownloaded()
+
+        waitFor { !copy.exists() }
+    }
+
+    /** A body that says it is [size] long and holds nothing: what comes after the headers is never read. */
+    private class Unread(private val size: Long) : ResponseBody() {
+        override fun contentType(): MediaType? = null
+
+        override fun contentLength(): Long = size
+
+        override fun source(): BufferedSource = Buffer()
+    }
+
     private fun linked(url: String) = PairingVault(File(app.noBackupFilesDir, AppGraph.VAULT), GcmSealer { key })
         .write(PairingVault.Record(url.toHttpUrl(), HUB_ID, DEVICE_ID, "fake-token"))
 
@@ -186,6 +235,7 @@ class AppGraphTest {
     }
 
     private companion object {
+        val LARGE = "ab".repeat(32)
         const val HUB_ID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val DEVICE_ID = "7d444840-9dc0-4c8a-9a1b-2a3b4c5d6e7f"
         const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"

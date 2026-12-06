@@ -62,7 +62,7 @@ class MaterialFilesTest {
 
     private fun client(of: FakeHub = hub) = HubClient(URL, of.hubId, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(of).build())
 
-    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, { if (paired) client() else null })
+    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, { if (paired) client() else null }, metered = { false })
 
     private fun MaterialFiles.opened(sha256: String = sha): List<Opened> = runBlocking { open(sha256).toList() }
 
@@ -443,7 +443,7 @@ class MaterialFilesTest {
             }
         }
 
-        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }, metered = { false }).open(sha).toList() }
 
         assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
         assertFalse(copy().exists())
@@ -571,7 +571,7 @@ class MaterialFilesTest {
             hub.blobBytes(request, 206, slides.copyOfRange(10, slides.size), "bytes 10-${slides.size - 1}/${slides.size}")
         }
 
-        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }, metered = { false }).open(sha).toList() }
 
         assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
         assertEquals(1, downloads().size)
