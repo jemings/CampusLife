@@ -71,6 +71,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      * One Suggestion as shown. [form] is null for one that is only dismissed. [pairAccepted] when one it conflicts with is
      * accepted, by the Hub or by a decision of this device on its way (decision 4). [snapshots] holds, by sha256, what
      * each Blob its web_snapshot Locators rest on was fetched as, of those whose Artifact is cached (decision 1).
+     * [patchedTitle] is the title of the Item a patch_item changes, as cached; null for another action, or when that
+     * Item is not cached.
      */
     data class Card(
         val suggestion: Suggestion,
@@ -78,19 +80,35 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val pairAccepted: Boolean,
         val form: AcceptForm?,
         val snapshots: Map<String, Snapshot>,
+        val patchedTitle: String? = null,
     )
 
     /**
      * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
-     * first. A value: it reads no database, and any thread may read it.
+     * first, and the cards of the Suggestions this device [decided] that are no longer open, the last decided first, as
+     * many as the Outbox keeps of its decisions and at most [Inbox.ROWS] (decision 3). A decision the Hub refused is
+     * not one this device decided: its card stays open while it takes a decision again. A value: it reads no database,
+     * and any thread may read it.
      */
-    class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val cardOf: (String) -> Card?) {
+    class Shown internal constructor(
+        val cards: List<Card>,
+        val captures: List<Capture>,
+        val decided: List<Card>,
+        private val seqs: Map<String, Long> = emptyMap(),
+        private val cardOf: (String) -> Card?,
+    ) {
         private val lock = Any()
 
         /**
-         * The card of any cached Suggestion, a decided one too. The Item an accept made is known for a Suggestion this
-         * device decided, and the Item a patch changes for an open one; another card's [Card.form] is judged within
-         * the patch's set, and its [Decision.Accepted.item] is null.
+         * The seq of the last Mutation the Outbox holds of a decision on the Suggestion or the Capture [id]: an accept or
+         * a dismiss, or the evidence Relation of an Item made of the Capture. 0 when it holds none.
+         */
+        fun seqOf(id: String): Long = seqs[id] ?: 0L
+
+        /**
+         * The card of any cached Suggestion, a decided one too. The Item an accept made, and the Item a patch changes,
+         * are known for the cards shown and the Suggestions this device decided; another card's [Card.form] is judged
+         * within the patch's set, its [Card.patchedTitle] and [Decision.Accepted.item] are null.
          */
         fun card(suggestionId: String): Card? = synchronized(lock) { cardOf(suggestionId) }
     }
@@ -127,7 +145,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val made = db.inTransaction {
             if (!unclassified(captureId)) return@inTransaction null
             val item = db.queueCreate(ItemData(kind = kind, title = title, fields = JsonObject(emptyMap())))
-            val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
+            val relation = RelationData("item:$item", RelationType.EVIDENCE, "$CAPTURE_REF$captureId")
             val id = "${relation.from}|${relation.type.value}|${relation.to}"
             db.enqueue(CreateRelation(UUID.randomUUID().toString(), id, relation), TransferState.PENDING)
             item
@@ -164,6 +182,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val suggestions: Map<String, CachedEntity>,
         val snapshots: Map<String, Snapshot>,
         val last: Map<String, ReviewLayer>,
+        val captureSeqs: Map<String, Long>,
     )
 
     private fun read(layers: List<ReviewLayer>): Layers {
@@ -171,12 +190,17 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val (artifacts, rows) = cached
             .map { CachedEntity(EntityName(it.entity), it.id, it.rev, wireJson.parseToJsonElement(it.json).jsonObject) }
             .partition { it.entity == EntityName.ARTIFACT }
-        val made = layers.filter { it.state != null && it.entity == RELATION }
-            .mapNotNull { wireJson.decodeFromString(MutationSerializer, it.json) as? CreateRelation }
-            .map { create ->
-                val relation = Relation(create.id, create.data.from, create.data.type, create.data.to)
-                CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
-            }
+        val queued = layers.filter { it.state != null && it.entity == RELATION }
+            .mapNotNull { layer -> (wireJson.decodeFromString(MutationSerializer, layer.json) as? CreateRelation)?.let { layer.seq to it } }
+        val made = queued.map { (_, create) ->
+            val relation = Relation(create.id, create.data.from, create.data.type, create.data.to)
+            CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
+        }
+        val captureSeqs = HashMap<String, Long>()
+        for ((seq, create) in queued) {
+            if (!create.data.to.startsWith(CAPTURE_REF)) continue
+            captureSeqs.merge(create.data.to.removePrefix(CAPTURE_REF), seq) { a, b -> maxOf(a, b) }
+        }
         val last = HashMap<String, ReviewLayer>()
         for (layer in layers) {
             if (layer.state == null || layer.entity != SUGGESTION) continue
@@ -187,12 +211,13 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
             snapshots = snapshotsOf(artifacts.map { it.data }),
             last = last,
+            captureSeqs = captureSeqs,
         )
     }
 
     /**
-     * Reads, by id, the Items the shown cards need besides [layers]: the one each open patch changes, and the one each
-     * accept of this device made.
+     * Reads, by id, the Items the shown cards need besides [layers]: the one each patch shown, open or decided here,
+     * changes, and the one each accept of this device made.
      */
     private fun shownOf(layers: List<ReviewLayer>): Shown {
         val read = read(layers)
@@ -201,7 +226,13 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         fun suggestion(id: String): Suggestion? =
             decoded.getOrPut(id) { read.suggestions[id]?.let { wireJson.decodeFromJsonElement(Suggestion.serializer(), it.data) } }
 
-        val patched = read.inbox.suggestions.mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
+        val open = read.inbox.suggestions.mapTo(HashSet()) { it.id }
+        val decided = read.last.values.sortedByDescending { it.seq }.asSequence()
+            .filter { it.id !in open && it.state != TransferState.REJECTED.column }
+            .mapNotNull { suggestion(it.id) }
+            .take(Inbox.ROWS)
+            .toList()
+        val patched = (read.inbox.suggestions + decided).mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
         val made = read.last.keys.mapNotNull { id -> suggestion(id)?.takeIf { it.state == SuggestionState.ACCEPTED }?.createdItemId }
         val items = (patched + made).distinct().chunked(IDS_PER_QUERY)
             .flatMap { ids -> db.cache().rowsIn(ITEM, ids) }
@@ -223,13 +254,17 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
                     .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
                     .toMap(),
+                patchedTitle = patch?.let { items[it.id] }?.get("title")?.jsonPrimitive?.content,
             )
         }
 
         val cards = HashMap<String, Card?>()
+        fun shown(suggestion: Suggestion): Card = card(suggestion).also { cards[suggestion.id] = it }
         return Shown(
-            cards = read.inbox.suggestions.map { suggestion -> card(suggestion).also { cards[suggestion.id] = it } },
+            cards = read.inbox.suggestions.map(::shown),
             captures = read.inbox.captures,
+            decided = decided.map(::shown),
+            seqs = read.last.mapValues { it.value.seq } + read.captureSeqs,
             cardOf = { id -> cards.getOrPut(id) { suggestion(id)?.let(::card) } },
         )
     }
@@ -256,18 +291,19 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     private fun madeItem(row: JsonObject): MadeItem =
         MadeItem(row.getValue("title").jsonPrimitive.content, ItemKind(row.getValue("kind").jsonPrimitive.content))
 
-    private companion object {
-        const val SUGGESTION = "suggestion"
-        const val RELATION = "relation"
-        const val ITEM = "item"
-        const val CAPTURE = "capture"
-        const val ATTACHMENT = "attachment"
+    companion object {
+        private const val SUGGESTION = "suggestion"
+        private const val RELATION = "relation"
+        private const val ITEM = "item"
+        private const val CAPTURE = "capture"
+        private const val CAPTURE_REF = "capture:"
+        private const val ATTACHMENT = "attachment"
 
         /** Under SQLite's least limit of bound variables, 999. */
-        const val IDS_PER_QUERY = 500
+        private const val IDS_PER_QUERY = 500
 
-        /** The kinds an unclassified Capture is made into (decision 5). */
-        val MADE_KINDS = setOf(
+        /** The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them. */
+        val MADE_KINDS: Set<ItemKind> = setOf(
             ItemKind.ANNOUNCEMENT,
             ItemKind.COURSE,
             ItemKind.EVENT,
@@ -276,7 +312,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             ItemKind.ORGANIZATION,
         )
 
-        val SENDING = setOf(
+        private val SENDING = setOf(
             TransferState.HELD.column,
             TransferState.PENDING.column,
             TransferState.ACKED.column,

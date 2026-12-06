@@ -117,7 +117,8 @@ class AcceptForm private constructor(
     private val outside: Map<Cell, JsonElement>?,
     private val zone: ZoneId,
 ) {
-    private val allDay: Boolean =
+    /** Whether the proposal is all-day: its dates, as [proposed] gives them, are days without a time of day. */
+    val allDay: Boolean =
         (proposals[Cell.ALL_DAY] as? JsonPrimitive)?.booleanOrNull ?: DATES.any { proposals[it] is JsonObject }
 
     /** The zone a create's local dates turn into instants in: that of the first of them, so its days stay in order. */
@@ -128,17 +129,32 @@ class AcceptForm private constructor(
     fun proposed(cell: Cell): CellValue {
         require(cell in cells) { "${cell.key} is not a cell of this Suggestion" }
         if (cell == Cell.ALL_DAY) return CellValue.Flag(allDay)
-        val proposed = proposals[cell] ?: return CellValue.Empty
-        return when (cell.takes) {
-            CellValue.When::class -> when (val date = dateOf(proposed)) {
-                is DateValue.At -> date.instant.atZone(zone).let { CellValue.When(it.toLocalDate(), it.toLocalTime()) }
-                is DateValue.On -> CellValue.When(date.day.date, LocalTime.MIDNIGHT)
-            }
-            CellValue.OfProgress::class -> CellValue.OfProgress(wireJson.decodeFromJsonElement(Progress.serializer(), proposed))
-            CellValue.OfPriority::class -> CellValue.OfPriority(wireJson.decodeFromJsonElement(Priority.serializer(), proposed))
-            else -> CellValue.Text(proposed.jsonPrimitive.content)
-        }
+        return proposals[cell]?.let { valueOf(cell, it) } ?: CellValue.Empty
     }
+
+    /**
+     * What [cell] goes out as when the user leaves it, while the Item is all-day or not as [allDay] says: the proposal,
+     * a date of it in the form all-day takes, as [edits] sends it. A screen shows this, so what it shows is what goes out.
+     */
+    fun held(cell: Cell, allDay: Boolean): CellValue {
+        require(cell in cells) { "${cell.key} is not a cell of this Suggestion" }
+        if (cell == Cell.ALL_DAY) return CellValue.Flag(allDay)
+        return kept(cell, allDay)?.let { valueOf(cell, it) } ?: CellValue.Empty
+    }
+
+    private fun valueOf(cell: Cell, json: JsonElement): CellValue = when (cell.takes) {
+        CellValue.When::class -> when (val date = dateOf(json)) {
+            is DateValue.At -> date.instant.atZone(zone).let { CellValue.When(it.toLocalDate(), it.toLocalTime()) }
+            is DateValue.On -> CellValue.When(date.day.date, LocalTime.MIDNIGHT)
+        }
+        CellValue.OfProgress::class -> CellValue.OfProgress(wireJson.decodeFromJsonElement(Progress.serializer(), json))
+        CellValue.OfPriority::class -> CellValue.OfPriority(wireJson.decodeFromJsonElement(Priority.serializer(), json))
+        else -> CellValue.Text(json.jsonPrimitive.content)
+    }
+
+    /** The proposal of [cell] as it goes out unchanged while all-day is [allDay]; null when nothing is proposed. */
+    private fun kept(cell: Cell, allDay: Boolean): JsonElement? =
+        proposals[cell]?.let { normal(cell, it) }?.let { if (cell.takes == CellValue.When::class) moved(cell, dateOf(it), allDay) else it }
 
     /**
      * The edits that [changes] make, judged by the contract's rules on the row the accept would write: each cell
@@ -157,8 +173,7 @@ class AcceptForm private constructor(
             if (allDay != this@AcceptForm.allDay) put(Cell.ALL_DAY.key, JsonPrimitive(allDay))
             for (cell in cells.filter { it != Cell.ALL_DAY }) {
                 val proposed = proposals[cell]?.let { normal(cell, it) }
-                val kept = proposed?.let { if (cell.takes == CellValue.When::class) moved(cell, dateOf(it), allDay) else it }
-                val value = changes[cell]?.let { written(cell, it, allDay) } ?: kept ?: continue
+                val value = changes[cell]?.let { written(cell, it, allDay) } ?: kept(cell, allDay) ?: continue
                 if (value != proposed) {
                     broken(cell, value)?.let { return Edits.Invalid(cell, it) }
                     put(cell.key, value)

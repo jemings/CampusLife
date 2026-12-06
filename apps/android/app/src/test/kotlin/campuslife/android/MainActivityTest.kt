@@ -2,11 +2,18 @@ package campuslife.android
 
 import android.app.AlarmManager
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.data.CachedRow
+import campuslife.android.ui.INBOX_BADGE
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,5 +42,37 @@ class MainActivityTest {
         assertEquals(MainActivity.RECORD_TAB, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
         assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
         assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(null))
+    }
+
+    @Test
+    fun `the Inbox tab's badge is how many cards and captures wait on the user`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertExists()
+        runBlocking(Dispatchers.IO) {
+            for ((n, id) in listOf(FIRST, SECOND).withIndex()) {
+                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, suggestion(id)))
+            }
+            graph.db.cache().put(CachedRow("capture", CAPTURE, 3, CAPTURE_ROW))
+        }
+
+        compose.waitUntil(10_000) { badge() == "3" }
+        graph.inbox.dismiss(FIRST)
+        compose.waitUntil(10_000) { badge() == "2" }
+    }
+
+    private fun badge(): String? = compose.onAllNodesWithTag(INBOX_BADGE, useUnmergedTree = true).fetchSemanticsNodes()
+        .singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+
+    private fun suggestion(id: String) =
+        """{"id":"$id","source_artifact_id":"7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d","action":"create_item",""" +
+            """"proposed":{"kind":"note","title":"메모","fields":{}},"evidence":[],""" +
+            """"fingerprint":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","state":"open"}"""
+
+    private companion object {
+        const val FIRST = "00000001-0000-4000-8000-000000000001"
+        const val SECOND = "00000002-0000-4000-8000-000000000002"
+        const val CAPTURE = "00000003-0000-4000-8000-000000000003"
+        const val CAPTURE_ROW = """{"id":"$CAPTURE","device_id":"5d1e7a2c-0b3f-4c6d-8e9a-1b2c3d4e5f60",""" +
+            """"created_at":"2026-03-02T00:00:00.000Z","origin":{"type":"manual"},"user_note":"칠판 사진"}"""
     }
 }

@@ -20,6 +20,8 @@ import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.SlotDraft
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Cell
+import campuslife.wire.CellValue
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemData
@@ -32,9 +34,15 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.util.TimeZone
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -64,6 +72,24 @@ class AppGraphTest {
         graph.campus.saveCourse(null, everyDay())
 
         waitFor { classAlarms() > 0 }
+    }
+
+    @Test
+    fun `the Inbox reads its times in Seoul whatever zone the device is set to`() {
+        val zone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val suggestion = """{"id":"00000000-0000-4000-8000-000000000001","source_artifact_id":"00000000-0000-4000-8000-0000000000a1",
+                "action":"create_item","proposed":{"kind":"assignment","title":"과제 2","due_at":"2026-03-16T14:59:00.000Z","fields":{}},
+                "evidence":[],"fingerprint":"${"0".repeat(64)}","state":"open"}"""
+            offMain { graph.db.cache().put(CachedRow("suggestion", "00000000-0000-4000-8000-000000000001", 1, suggestion)) }
+
+            val shown = runBlocking { withTimeout(10_000) { graph.inbox.shown.filterNotNull().first { it.cards.isNotEmpty() } } }
+
+            assertEquals(CellValue.When(LocalDate.of(2026, 3, 16), LocalTime.of(23, 59)), shown.cards.single().form!!.proposed(Cell.DUE_AT))
+        } finally {
+            TimeZone.setDefault(zone)
+        }
     }
 
     @Test

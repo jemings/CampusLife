@@ -43,6 +43,7 @@ ksp {
 
 val referenceDdl = layout.projectDirectory.file("../../../packages/api-contracts/ddl/client.sql")
 val contractFixtures = layout.projectDirectory.dir("../../../packages/api-contracts/fixtures")
+val contractSchemas = layout.projectDirectory.dir("../../../packages/api-contracts/schemas")
 
 // Set by services/agent/e2e/hub_session.py around a Hub it serves (decision 4); the tests under e2e run only then.
 val e2eHubUrl = providers.environmentVariable("CAMPUSLIFE_E2E_URL")
@@ -58,6 +59,10 @@ tasks.withType<Test>().configureEach {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("campuslife.contract.ddl", referenceDdl.asFile.canonicalPath)
     systemProperty("campuslife.contract.fixtures", contractFixtures.asFile.canonicalPath)
+    inputs.dir(contractSchemas)
+        .withPropertyName("contractSchemas")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("campuslife.contract.schemas", contractSchemas.asFile.canonicalPath)
     inputs.dir(roomSchemas)
         .withPropertyName("roomSchemas")
         .withPathSensitivity(PathSensitivity.RELATIVE)

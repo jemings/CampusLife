@@ -24,6 +24,7 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.LocalCleanup
+import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.android.link.DeviceLink
@@ -48,11 +49,13 @@ import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
+import campuslife.android.ui.InboxModel
 import campuslife.android.ui.PairingModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
 import java.io.File
 import java.time.Clock
+import java.time.ZoneId
 import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -178,6 +181,11 @@ class AppGraph(
 
     /** D15: photos, into the recording going on or a camera Capture of their own. */
     val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context)) }
+
+    /** The Inbox tab (#64); a decision queued starts the passes again, as a write of user data does. */
+    val inbox: InboxModel by lazy {
+        InboxModel(Review(db, ZoneId.of(Campus.DISPLAY_ZONE)) { link.wrote() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
 
     val capture: CaptureModel by lazy {
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
