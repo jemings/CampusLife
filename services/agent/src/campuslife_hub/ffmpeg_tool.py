@@ -28,7 +28,10 @@ NAME = "ffmpeg"
 PROBE_TIMEOUT_S = 30.0
 DECODE_TIMEOUT_S = 300.0
 """Not measured (측정하지 않음): a segment is about five minutes, which ffmpeg decodes in seconds."""
-MEM_BYTES = 512 << 20
+MEM_BYTES = 1024 << 20
+"""As LibreOffice gets (extract.office.LIMITS). On POSIX this bounds address space, which every thread of a
+threaded ffmpeg reserves its stack and malloc arena in: ffmpeg 8 under 512 MiB could not start its filter graph's
+threads (CI, 2026-12-07)."""
 STDOUT_MAX_BYTES = 64 << 10
 STDERR_CHARS = 200
 LONGEST_DECODED_S = 3600
@@ -53,10 +56,11 @@ class Decoder(Protocol):
 
 
 def decode_command(tool: tuple[str, ...], source: Path, out: Path) -> list[str]:
+    """One decoder, filter and encoder thread each, so what a decode takes does not grow with the Hub's cores."""
     return [
-        *tool, "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-i", str(source),
-        "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-map_metadata", "-1", "-bitexact",
+        *tool, "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
+        "-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-threads", "1", "-i", str(source),
+        "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-threads", "1", "-map_metadata", "-1", "-bitexact",
         "-fs", str(DECODED_MAX_BYTES), "-f", "wav", "-y", str(out),
     ]
 
