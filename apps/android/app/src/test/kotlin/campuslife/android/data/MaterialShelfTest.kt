@@ -128,6 +128,33 @@ class MaterialShelfTest {
         assertEquals(PDF_2, (later.single().material as Material.Rendition).blob)
     }
 
+    @Test
+    fun `a cited Blob is named after the file it is, or any rendition of it was made from`() {
+        attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = Material.PDF, name = "1주차.pdf")
+        attachment(ATTACHMENT_2, CAPTURE_1, SHA_2, detected = DOCX, name = "과제.docx")
+        rendition(ARTIFACT, of = SHA_2, pdf = PDF_1, at = "2026-03-02T01:00:00.000Z")
+        rendition(ARTIFACT_2, of = SHA_2, pdf = PDF_2, at = "2026-03-02T02:00:00.000Z")
+
+        assertEquals(MaterialShelf.Named("1주차.pdf", Material.PDF), shelf.named(SHA_1))
+        assertEquals(MaterialShelf.Named("과제.docx", Material.PDF), shelf.named(PDF_2))
+        assertEquals(MaterialShelf.Named("과제.docx", Material.PDF), shelf.named(PDF_1))
+        assertEquals(MaterialShelf.Named("과제.docx", DOCX), shelf.named(SHA_2))
+    }
+
+    @Test
+    fun `a cited Blob the cache does not know as a file has the type its Artifact gives, or none`() {
+        put(
+            "artifact",
+            ARTIFACT,
+            """{"id": "$ARTIFACT", "artifact_type": "web_snapshot", "subject_ref": "capture:$CAPTURE_1", "job_key": "${"33".repeat(32)}",
+               "pipeline_version": "1", "input_hashes": [], "content_blob": "$SHA_3", "created_at": "2026-03-02T01:00:00.000Z",
+               "fetched": {"final_url": "https://example.invalid/notice", "media_type": "text/html"}}""",
+        )
+
+        assertEquals(MaterialShelf.Named(null, "text/html"), shelf.named(SHA_3))
+        assertEquals(MaterialShelf.Named(null, null), shelf.named(SHA_4))
+    }
+
     private companion object {
         const val DEVICE = "00000000-0000-4000-8000-000000000001"
         const val CAPTURE_1 = "00000000-0000-4000-8000-000000000011"
@@ -139,12 +166,14 @@ class MaterialShelfTest {
         const val ATTACHMENT_4 = "00000000-0000-4000-8000-000000000024"
         const val ATTACHMENT_5 = "00000000-0000-4000-8000-000000000025"
         const val ARTIFACT = "00000000-0000-4000-8000-000000000031"
+        const val ARTIFACT_2 = "00000000-0000-4000-8000-000000000032"
         const val DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         val SHA_1 = "11".repeat(32)
         val SHA_2 = "12".repeat(32)
         val SHA_3 = "13".repeat(32)
         val SHA_4 = "14".repeat(32)
         val SHA_5 = "15".repeat(32)
+        val PDF_1 = "30".repeat(32)
         val PDF_2 = "31".repeat(32)
     }
 }

@@ -75,15 +75,20 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
 }
 
 /**
- * What a save of [subject] is called and typed as, when the Hub gave no name or type: a shelf file as its original, a
- * cited Blob as the PDF it is, named after its file.
+ * What a save of [subject] is called and typed as, when the Hub gave no name or type: a shelf file as its original; a
+ * cited Blob as the type the cache knows it as, a PDF named after its file with .pdf, and one of no known type as bytes
+ * under its name as it is.
  */
 internal fun saveRequestOf(subject: Subject, unnamed: String): SaveAs.Request = when (subject) {
     is Subject.Shelved -> SaveAs.Request(
         subject.entry.attachment.originalFilename ?: unnamed,
         subject.entry.attachment.detectedMime ?: subject.entry.attachment.declaredMime ?: OCTETS,
     )
-    is Subject.Cited -> SaveAs.Request(asPdf(subject.name ?: unnamed), Material.PDF)
+    is Subject.Cited -> when (val type = subject.mediaType) {
+        Material.PDF -> SaveAs.Request(asPdf(subject.name ?: unnamed), Material.PDF)
+        null -> SaveAs.Request(subject.name ?: unnamed, OCTETS)
+        else -> SaveAs.Request(subject.name ?: unnamed, type)
+    }
 }
 
 /** [name] with the extension .pdf in place of its own. */

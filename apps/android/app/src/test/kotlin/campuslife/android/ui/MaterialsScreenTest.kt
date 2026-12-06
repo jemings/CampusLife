@@ -146,6 +146,17 @@ class MaterialsScreenTest {
     }
 
     @Test
+    fun `a cited Blob saves as the type the cache knows it as, and as bytes under its own name when it knows none`() {
+        val unnamed = "이름 없는 파일"
+        val blob = "31".repeat(32)
+
+        assertEquals(SaveAs.Request("과제.pdf", Material.PDF), saveRequestOf(Subject.Cited(blob, "과제.doc", Material.PDF), unnamed))
+        assertEquals(SaveAs.Request("공지.html", "text/html"), saveRequestOf(Subject.Cited(blob, "공지.html", "text/html"), unnamed))
+        assertEquals(SaveAs.Request("과제.doc", "application/octet-stream"), saveRequestOf(Subject.Cited(blob, "과제.doc"), unnamed))
+        assertEquals(SaveAs.Request(unnamed, "application/octet-stream"), saveRequestOf(Subject.Cited(blob, null), unnamed))
+    }
+
+    @Test
     fun `each Material shows what can be done with it`() {
         list(original, noRendition, unsupported, identifying)
 

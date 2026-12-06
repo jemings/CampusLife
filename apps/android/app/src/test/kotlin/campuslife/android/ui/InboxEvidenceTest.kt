@@ -38,15 +38,11 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Attachment
-import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
-import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.Material
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
@@ -94,7 +90,7 @@ class InboxEvidenceTest {
         store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         file = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
         citations = MaterialsModel(
-            MutableStateFlow(listOf(LECTURE)),
+            MutableStateFlow(emptyList()),
             { sha256, large ->
                 asked += sha256 to large
                 flowOf(Opened.Ready(file))
@@ -102,7 +98,7 @@ class InboxEvidenceTest {
             { from, to -> saved += from to to },
             {},
             store.scope(),
-        )
+        ) { sha256 -> if (sha256 == RENDITION) MaterialShelf.Named("과제.doc", Material.PDF) else MaterialShelf.Named(null, null) }
     }
 
     @After
@@ -283,7 +279,7 @@ class InboxEvidenceTest {
                 InboxScreen(inbox, sources = sources())
             }
         }
-        compose.runOnIdle { citations.cite(CitedPage(RENDITION, 0), "과제.doc") }
+        compose.runOnIdle { citations.cite(CitedPage(RENDITION, 0)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("save from the viewer").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("save from the viewer").performClick()
@@ -341,28 +337,5 @@ class InboxEvidenceTest {
             "job_key":"$SNAPSHOT","pipeline_version":"1","input_hashes":[],"content_blob":"$SNAPSHOT","created_at":"2026-03-02T01:00:00.000Z",
             "fetched":{"final_url":"https://example.invalid/notice?p=1","media_type":"text/html"}}"""
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
-
-        /** A lecture file whose current rendition is [RENDITION]. */
-        val LECTURE = MaterialShelf.Entry(
-            Attachment(
-                id = "00000000-0000-4000-8000-000000000022",
-                captureId = "00000000-0000-4000-8000-000000000011",
-                blobSha256 = OTHER,
-                role = AttachmentRole.FILE,
-                originalFilename = "과제.doc",
-                detectedMime = "application/msword",
-                cloudPolicy = CloudPolicy.LOCAL_ONLY,
-            ),
-            null,
-            Material.Rendition(
-                campuslife.wire.Artifact.read(
-                    wireJson.parseToJsonElement(
-                        """{"id": "00000000-0000-4000-8000-000000000031", "artifact_type": "rendition", "subject_ref": "blob:$OTHER",
-                           "job_key": "${"33".repeat(32)}", "pipeline_version": "libreoffice-1_24.2", "input_hashes": ["$OTHER"],
-                           "content_blob": "$RENDITION", "created_at": "2026-03-02T01:00:00.000Z"}""",
-                    ) as kotlinx.serialization.json.JsonObject,
-                ),
-            ),
-        )
     }
 }

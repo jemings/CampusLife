@@ -198,12 +198,14 @@ class AppGraph(
 
     private fun materialsModel(): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
+        val shelf = MaterialShelf(db)
         return MaterialsModel(
-            MaterialShelf(db).observe(),
+            shelf.observe(),
             materials::open,
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            shelf::named,
         )
     }
 

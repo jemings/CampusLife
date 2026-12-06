@@ -70,17 +70,13 @@ data class CitedPage(val blob: String, val page: Int) {
     }
 }
 
-/** The name of the file the PDF Blob [blob] is the original or the current rendition of, among [entries]. */
-fun nameOf(entries: List<MaterialShelf.Entry>, blob: String): String? =
-    entries.firstOrNull { it.attachment.blobSha256 == blob || (it.material as? Material.Opens)?.blob == blob }?.attachment?.originalFilename
-
 /**
  * "Hub의 자료" in the capture tab (#76 PR2), and the pages Inbox evidence cites (#76 PR3): the [shelf], and the one open
  * the user started, as a [Session]. [open] is
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
- * [scope], off the main thread in the app.
+ * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named.
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -88,6 +84,7 @@ class MaterialsModel(
     private val save: (from: File, to: Uri) -> Unit,
     private val discard: (Uri) -> Unit,
     private val scope: CoroutineScope,
+    private val named: (sha256: String) -> MaterialShelf.Named = { MaterialShelf.Named(null, null) },
 ) : MaterialActions {
     /** What an open is for. */
     enum class Purpose { View, Export }
@@ -129,8 +126,11 @@ class MaterialsModel(
             override val name: String? get() = entry.attachment.originalFilename
         }
 
-        /** A PDF Blob a citation names, an original or a rendition: views and saves that Blob itself. */
-        data class Cited(val blob: String, override val name: String?) : Subject {
+        /**
+         * A PDF Blob a citation names, an original or a rendition: views and saves that Blob itself, as [mediaType],
+         * the type the cache knows it as; null when it knows none.
+         */
+        data class Cited(val blob: String, override val name: String?, val mediaType: String? = null) : Subject {
             override val key: String get() = CITED + blob
         }
     }
@@ -151,6 +151,9 @@ class MaterialsModel(
 
     private var running: Job? = null
 
+    /** The lookup of a cited Blob's name and type before its open begins; a close or another open stops it. */
+    private var naming: Job? = null
+
     private val attempts = AtomicInteger()
 
     /** Whether the open already fetched again a copy the viewer found gone: a second loss is told, not fetched again. */
@@ -167,10 +170,25 @@ class MaterialsModel(
         begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
     }
 
-    /** Opens the Blob [cited] names at its page, titled [name]: an Inbox citation (#76 PR3 decision 3). */
-    fun cite(cited: CitedPage, name: String?) {
-        largeYes = null
-        begin(Session(Subject.Cited(cited.blob, name), Purpose.View, Step.Fetching(null), cited.page))
+    /**
+     * Opens the Blob [cited] names at its page: an Inbox citation (#76 PR3 decision 3), named and typed as the cache
+     * knows it once that is read, so a tap before the shelf comes still has its file's name.
+     */
+    fun cite(cited: CitedPage) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val file = named(cited.blob)
+            synchronized(lock) {
+                if (naming !== coroutineContext.job) return@launch
+                naming = null
+                largeYes = null
+                begin(Session(Subject.Cited(cited.blob, file.name, file.mediaType), Purpose.View, Step.Fetching(null), cited.page))
+            }
+        }
+        synchronized(lock) {
+            naming?.cancel()
+            naming = job
+        }
+        job.start()
     }
 
     override fun export(subject: Subject) {
@@ -212,6 +230,8 @@ class MaterialsModel(
     }
 
     override fun close() = synchronized(lock) {
+        naming?.cancel()
+        naming = null
         running?.cancel()
         running = null
         current.value = null
@@ -231,6 +251,10 @@ class MaterialsModel(
     override fun turned(page: Int) = current.update { it?.copy(page = page) }
 
     private fun begin(session: Session) {
+        synchronized(lock) {
+            naming?.cancel()
+            naming = null
+        }
         refetched = false
         fetch(session)
     }

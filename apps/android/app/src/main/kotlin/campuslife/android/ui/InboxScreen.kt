@@ -327,13 +327,12 @@ private fun excerptReason(reason: Reason): Int = when (reason) {
     Reason.CLEARED -> R.string.inbox_excerpt_reason_cleared
 }
 
-/** Opens the cited page [cited] in [sources]' model, named after its file. */
+/** Opens the cited page [cited] in [sources]' model, which names it after its file. */
 @Composable
 private fun OpenPage(cited: CitedPage, sources: EvidenceSources) {
-    val entries by sources.citations.entries.collectAsStateWithLifecycle()
     val named = stringResource(R.string.inbox_open_page_named, cited.page + 1)
     OutlinedButton(
-        onClick = { sources.citations.cite(cited, nameOf(entries, cited.blob)) },
+        onClick = { sources.citations.cite(cited) },
         modifier = Modifier.semantics { contentDescription = named },
     ) { Text(stringResource(R.string.inbox_open_page)) }
 }

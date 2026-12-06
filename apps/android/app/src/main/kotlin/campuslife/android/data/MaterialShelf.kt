@@ -1,6 +1,8 @@
 package campuslife.android.data
 
 import android.util.Log
+import campuslife.wire.Artifact
+import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Capture
@@ -24,8 +26,45 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
     /** A file Attachment, when its Capture was made ([createdAt], null when that Capture is not cached), and what it opens. */
     data class Entry(val attachment: Attachment, val createdAt: Instant?, val material: Material)
 
+    /** What the cache knows of a Blob: the [name] of the file it is or was made from, and its [mediaType]; null if none. */
+    data class Named(val name: String?, val mediaType: String?)
+
     /** The shelf, again each time the cache changes; it is computed on [Dispatchers.IO]. */
     fun observe(): Flow<List<Entry>> = db.cache().observeMaterialRows().map(::shelfOf).flowOn(Dispatchers.IO)
+
+    /**
+     * What the cache knows of the Blob [sha256] a citation names (#76 PR3): a file's own Blob as that Attachment names
+     * and types it; an Artifact's content as its type says (a rendition is a PDF, a web snapshot is what was fetched),
+     * named after the Attachment whose Blob it was made from, whether or not it is that one's current Artifact. It
+     * reads the database, so it runs off the main thread.
+     */
+    fun named(sha256: String): Named {
+        attachmentOf(sha256)?.let { return Named(it.originalFilename, it.detectedMime ?: it.declaredMime) }
+        val artifact = db.cache().holding(EntityName.ARTIFACT.value, sha256)
+            .mapNotNull { row -> parse(row)?.let(::artifactOf) }
+            .firstOrNull { it.contentBlob == sha256 } ?: return Named(null, null)
+        val type = when (artifact.artifactType) {
+            ArtifactType.RENDITION -> Material.PDF
+            ArtifactType.WEB_SNAPSHOT -> artifact.fetched?.mediaType
+            else -> null
+        }
+        val from = artifact.subjectRef.takeIf { it.startsWith(BLOB) }?.removePrefix(BLOB)
+        return Named(from?.let(::attachmentOf)?.originalFilename, type)
+    }
+
+    /** A cached Attachment of the Blob [sha256], one with a name first. */
+    private fun attachmentOf(sha256: String): Attachment? {
+        val of = db.cache().holding(EntityName.ATTACHMENT.value, sha256)
+            .mapNotNull { read(it, Attachment.serializer()) }
+            .filter { it.blobSha256 == sha256 }
+        return of.firstOrNull { it.originalFilename != null } ?: of.firstOrNull()
+    }
+
+    private fun artifactOf(json: JsonObject): Artifact? = try {
+        Artifact.read(json)
+    } catch (unreadable: IllegalArgumentException) {
+        null
+    }
 
     private fun shelfOf(rows: List<CachedRow>): List<Entry> {
         val made = rows.filter { it.entity == EntityName.CAPTURE.value }
@@ -65,5 +104,8 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
 
     private companion object {
         const val TAG = "MaterialShelf"
+
+        /** A subject_ref that names a Blob begins with this. */
+        const val BLOB = "blob:"
     }
 }
