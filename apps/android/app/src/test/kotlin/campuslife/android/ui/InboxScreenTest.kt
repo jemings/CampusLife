@@ -90,7 +90,7 @@ class InboxScreenTest {
     @Test
     fun `a refused card shows the Hub's reason, and deciding again offers the decisions once more`() {
         val refused = suggestion(create("과제 2"))
-        compose.setContent { InboxList(shownOf(listOf(card(refused, Review.Decision.Refused(RejectReason.SCHEMA)))), emptyList(), pressed) }
+        compose.setContent { InboxList(shownOf(listOf(card(refused, Review.Decision.Refused(RejectReason.SCHEMA)))), pressed) }
 
         compose.onNodeWithText(text(R.string.inbox_refused, text(R.string.reason_schema))).assertExists()
         compose.onNodeWithText(text(R.string.inbox_accept)).assertDoesNotExist()
@@ -104,7 +104,7 @@ class InboxScreenTest {
     fun `a suggestion of an action or a Locator kind this build does not know shows as one it cannot show, and is only dismissed`() {
         val action = suggestion("""{"ids":["$ITEM"]}""", action = "merge_items")
         val locator = suggestion(create("메모", "note"), evidence = """[{"v":1,"kind":"hologram_frame","blob":"$SHA","frame":3}]""")
-        compose.setContent { InboxList(shownOf(listOf(card(action), card(locator))), emptyList(), pressed) }
+        compose.setContent { InboxList(shownOf(listOf(card(action), card(locator))), pressed) }
 
         compose.onNodeWithText(text(R.string.inbox_unknown_kind, "merge_items")).assertExists()
         compose.onNodeWithText(text(R.string.inbox_unknown_kind, "hologram_frame")).assertExists()
@@ -213,7 +213,7 @@ class InboxScreenTest {
         val accepted = suggestion(create("과제 2"))
         val pair = suggestion(create("과제 2 (다른 마감)"), conflictsWith = accepted.id)
         val made = card(accepted, Review.Decision.Accepted(Review.MadeItem("과제 2", ItemKind.ASSIGNMENT)))
-        compose.setContent { InboxList(shownOf(listOf(card(pair, pairAccepted = true)), others = listOf(made)), listOf(accepted.id), pressed) }
+        compose.setContent { InboxList(shownOf(listOf(card(pair, pairAccepted = true)), decided = listOf(made)), pressed) }
 
         compose.onNodeWithText(text(R.string.inbox_accepted_item, "과제 2", text(R.string.kind_assignment))).assertExists()
         compose.onNodeWithText(text(R.string.inbox_pair_accepted)).assertExists()
@@ -226,7 +226,7 @@ class InboxScreenTest {
             evidence = """[{"v":1,"kind":"web_snapshot","blob":"$SHA","url":"https://example.invalid/notice"}]""",
         )
         val snapshot = Snapshot("https://example.invalid/notice?p=1", "text/html", Instant.parse("2026-03-02T01:00:00Z"))
-        compose.setContent { InboxList(shownOf(listOf(card(web, snapshots = mapOf(SHA to snapshot)))), emptyList(), pressed) }
+        compose.setContent { InboxList(shownOf(listOf(card(web, snapshots = mapOf(SHA to snapshot)))), pressed) }
 
         compose.onNodeWithText("https://example.invalid/notice").assertExists()
         compose.onNodeWithText(text(R.string.inbox_snapshot, "https://example.invalid/notice?p=1", "text/html", "2026-03-02 10:00")).assertExists()
@@ -236,7 +236,7 @@ class InboxScreenTest {
     fun `of each part only the first 200 are drawn, and how many more there are shows`() {
         val cards = (1..201).map { card(suggestion(create("제안 %03d".format(it), "note"))) }
         val captures = (1..201).map { capture("수집 %03d".format(it)) }
-        compose.setContent { InboxList(shownOf(cards, captures), emptyList(), pressed) }
+        compose.setContent { InboxList(shownOf(cards, captures), pressed) }
 
         compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(cards[199].suggestion.id))
         compose.onNodeWithText("제안 200").assertExists()
@@ -362,7 +362,6 @@ class InboxScreenTest {
 
         waitFor(text(R.string.inbox_decided))
         compose.onNodeWithText("과제 2").assertExists()
-        compose.onNodeWithText(text(R.string.inbox_dismissed)).assertExists()
     }
 
     @Test
@@ -370,6 +369,7 @@ class InboxScreenTest {
         val decided = suggestion(create("과제 2"))
         cached(decided)
         assertEquals(true, Review(db, SEOUL).dismiss(decided.id))
+        db.outbox().move(sent().single().seq, TransferState.SETTLED.column)
         cached(decided.copy(state = SuggestionState.DISMISSED))
 
         val again = model()
@@ -415,6 +415,45 @@ class InboxScreenTest {
         compose.onNodeWithText(headline).assertExists()
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(headline).assertExists()
+    }
+
+    @Test
+    fun `a patch card whose Item is not cached says it does not know the Item`() {
+        cached(
+            suggestion(
+                """{"entity":"item","id":"$ITEM","set":{"title":{"from":"동아리 박람회","to":"가을 축제"}}}""",
+                action = "patch_item",
+            ),
+        )
+        val model = model()
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_dismiss))
+
+        compose.onNodeWithText(text(R.string.inbox_patch, text(R.string.inbox_unknown_item), text(R.string.cell_title))).assertExists()
+    }
+
+    @Test
+    fun `an edited accept the Outbox no longer takes is told, not dropped`() {
+        val gate = Gate()
+        val held = CoroutineScope(SupervisorJob() + gate)
+        try {
+            val id = cached(suggestion(create("과제 2")))
+            val model = InboxModel(Review(db, SEOUL), held)
+            compose.setContent { InboxScreen(model) }
+            waitFor(text(R.string.inbox_edit))
+            compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+            compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
+
+            gate.hold()
+            assertEquals(true, runBlocking(Dispatchers.IO) { Review(db, SEOUL).dismiss(id) })
+            compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+            gate.release()
+
+            waitFor(text(R.string.inbox_edit_not_sent))
+            assertEquals(listOf("suggestion.dismiss" to id), sent().map { it.op to it.entityId })
+        } finally {
+            held.cancel()
+        }
     }
 
     @Test
@@ -602,8 +641,8 @@ class InboxScreenTest {
         db.cache().put(CachedRow(entity, id, rev, json))
     }
 
-    private fun shownOf(cards: List<Review.Card>, captures: List<Capture> = emptyList(), others: List<Review.Card> = emptyList()) =
-        Review.Shown(cards, captures) { id -> (cards + others).firstOrNull { it.suggestion.id == id } }
+    private fun shownOf(cards: List<Review.Card>, captures: List<Capture> = emptyList(), decided: List<Review.Card> = emptyList()) =
+        Review.Shown(cards, captures, decided) { id -> (cards + decided).firstOrNull { it.suggestion.id == id } }
 
     private fun card(
         suggestion: Suggestion,

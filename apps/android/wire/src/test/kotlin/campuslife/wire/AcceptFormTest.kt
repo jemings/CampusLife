@@ -286,6 +286,25 @@ class AcceptFormTest {
         )
     }
 
+    @Test
+    fun `what a cell holds unchanged is what goes out of it, all-day on or off`() {
+        val form = formOf(
+            create(
+                """{"kind":"event","title":"개교기념일","starts_at":{"date":"2026-05-15","tz":"Asia/Seoul"},
+                    "ends_at":{"date":"2026-05-15","tz":"Asia/Seoul"},"all_day":true,"fields":{}}""",
+            ),
+        )
+
+        assertEquals(CellValue.When(LocalDate.of(2026, 5, 15), LocalTime.MIDNIGHT), form.held(Cell.ENDS_AT, allDay = true))
+        assertEquals(CellValue.When(LocalDate.of(2026, 5, 16), LocalTime.MIDNIGHT), form.held(Cell.ENDS_AT, allDay = false))
+        assertEquals(CellValue.Flag(false), form.held(Cell.ALL_DAY, allDay = false))
+        assertEquals(form.proposed(Cell.TITLE), form.held(Cell.TITLE, allDay = false))
+        assertEquals(
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+            form.okEdits(mapOf(Cell.ALL_DAY to CellValue.Flag(false), Cell.ENDS_AT to form.held(Cell.ENDS_AT, allDay = false))),
+        )
+    }
+
     /** item.json: body is x-text, kept with LF line ends (E7). */
     @Test
     fun `a body goes out with LF line ends`() {
