@@ -2,6 +2,7 @@ package campuslife.android.data
 
 import campuslife.wire.AcceptForm
 import campuslife.wire.AcceptSuggestion
+import campuslife.wire.Attachment
 import campuslife.wire.CachedEntity
 import campuslife.wire.Capture
 import campuslife.wire.Cell
@@ -68,7 +69,10 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     /** The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written first. */
     class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val cardOf: (String) -> Card?) {
-        /** The card of any cached Suggestion, a decided one too. */
+        /**
+         * The card of any cached Suggestion, a decided one too. An accepted one's made Item is read from the database
+         * then, by its id, so this is called where the database may be read.
+         */
         fun card(suggestionId: String): Card? = cardOf(suggestionId)
     }
 
@@ -98,7 +102,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         require(kind in MADE_KINDS) { "a Capture is not made a ${kind.value}" }
         require(title.isNotBlank()) { "an Item has a title" }
         val made = db.inTransaction {
-            if (inboxOf(db.outbox().reviewLayers()).captures.none { it.id == captureId }) return@inTransaction null
+            if (!unclassified(captureId)) return@inTransaction null
             val item = db.queueCreate(ItemData(kind = kind, title = title, fields = JsonObject(emptyMap())))
             val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
             val id = "${relation.from}|${relation.type.value}|${relation.to}"
@@ -123,13 +127,20 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         return queued
     }
 
-    private class Layers(val inbox: Inbox, val suggestions: Map<String, CachedEntity>, val items: Map<String, String>, val last: Map<String, ReviewLayer>)
+    /** Whether [captureId] is cached and unclassified, as the Inbox decides it, read from that Capture's anchors alone. */
+    private fun unclassified(captureId: String): Boolean {
+        if (db.cache().get(CAPTURE, captureId) == null) return false
+        val attachments = db.cache().holding(ATTACHMENT, captureId)
+            .map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
+            .filter { it.captureId == captureId }
+        return Inbox.anchors(captureId, attachments).none(db.outbox()::reaches)
+    }
 
-    private fun inboxOf(layers: List<ReviewLayer>): Inbox = read(layers).inbox
+    private class Layers(val inbox: Inbox, val suggestions: Map<String, CachedEntity>, val last: Map<String, ReviewLayer>)
 
     private fun read(layers: List<ReviewLayer>): Layers {
         val cached = layers.filter { it.state == null }
-        val rows = cached.filter { it.entity != ITEM }
+        val rows = cached
             .map { CachedEntity(EntityName(it.entity), it.id, it.rev, wireJson.parseToJsonElement(it.json).jsonObject) }
         val made = layers.filter { it.state != null && it.entity == RELATION }
             .mapNotNull { wireJson.decodeFromString(MutationSerializer, it.json) as? CreateRelation }
@@ -137,11 +148,15 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 val relation = Relation(create.id, create.data.from, create.data.type, create.data.to)
                 CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
             }
+        val last = HashMap<String, ReviewLayer>()
+        for (layer in layers) {
+            if (layer.state == null || layer.entity != SUGGESTION) continue
+            if ((last[layer.id]?.seq ?: Long.MIN_VALUE) < layer.seq) last[layer.id] = layer
+        }
         return Layers(
             inbox = Inbox.of(rows + made),
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
-            items = cached.filter { it.entity == ITEM }.associate { it.id to it.json },
-            last = layers.filter { it.state != null && it.entity == SUGGESTION }.associateBy { it.id },
+            last = last,
         )
     }
 
@@ -161,7 +176,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             val last = read.last[suggestion.id]
             return Card(
                 suggestion = suggestion,
-                decision = decisionOf(suggestion, last?.state, last?.result) { id -> read.items[id]?.let(::madeItem) },
+                decision = decisionOf(suggestion, last?.state, last?.result, ::madeItem),
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
                 form = AcceptForm.of(suggestion, zone),
             )
@@ -192,8 +207,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
-    private fun madeItem(json: String): MadeItem {
-        val row = wireJson.parseToJsonElement(json).jsonObject
+    private fun madeItem(itemId: String): MadeItem? {
+        val row = wireJson.parseToJsonElement(db.cache().get(ITEM, itemId)?.data ?: return null).jsonObject
         return MadeItem(row.getValue("title").jsonPrimitive.content, ItemKind(row.getValue("kind").jsonPrimitive.content))
     }
 
@@ -201,6 +216,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         const val SUGGESTION = "suggestion"
         const val RELATION = "relation"
         const val ITEM = "item"
+        const val CAPTURE = "capture"
+        const val ATTACHMENT = "attachment"
         const val STATE = "state"
 
         /** The kinds an unclassified Capture is made into (decision 5). */

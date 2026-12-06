@@ -471,8 +471,15 @@ class ReviewTest {
             (System.nanoTime() - started) / 1_000_000
         }
 
+        val checks = (1..5).map {
+            val started = System.nanoTime()
+            assertNull(review.makeItem(uuid(2 * it, 1), "메모", ItemKind.NOTE))
+            (System.nanoTime() - started) / 1_000_000
+        }
+
         println("Inbox from cache rows (10000 captures, 10000 attachments, 30000 relations, 1000 suggestions, 10000 items): ${times.joinToString(" ")} ms")
         println("of which reading the rows from SQLite: ${reads.joinToString(" ")} ms")
+        println("makeItem's check of a classified Capture: ${checks.joinToString(" ")} ms")
     }
 
     private fun snapshot(id: String, finalUrl: String, createdAt: String): JsonObject = wireJson.parseToJsonElement(

@@ -138,19 +138,36 @@ interface OutboxDao {
 
     @Query(REVIEW_LAYERS)
     fun reviewLayers(): List<ReviewLayer>
+
+    /**
+     * Whether a cached Relation, or one this device's unfinished create makes, has [anchor] at either end. A Relation's
+     * id is from|type|to, and neither end holds | (relation/relation.json id), so its ends are read from the id.
+     */
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM entity_cache WHERE entity = 'relation'
+                AND (substr(id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(id, -length(:anchor) - 1) = '|' || :anchor)
+            UNION ALL
+            SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
+                AND state IN ('held', 'pending', 'acked', 'pulling')
+                AND (substr(entity_id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(entity_id, -length(:anchor) - 1) = '|' || :anchor)
+        )
+        """,
+    )
+    fun reaches(anchor: String): Boolean
 }
 
 /**
- * What the Inbox is computed from (#64): the cached rows it reads and the Items an accept made, then every Mutation of a
- * Suggestion this device keeps and the unfinished creates of Relations, in the order they were made.
+ * What the Inbox is computed from (#64): the cached rows it reads, then every Mutation of a Suggestion this device
+ * keeps and the unfinished creates of Relations. Not sorted: a reader orders what it needs by seq.
  */
 private const val REVIEW_LAYERS = """
         SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
-            WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation', 'item')
+            WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation')
         UNION ALL
         SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))
-        ORDER BY seq
         """
 
 /** A cached row (state null) or an outbox row of what the Inbox shows. */
@@ -180,6 +197,10 @@ interface CacheDao {
 
     @Query("SELECT * FROM entity_cache WHERE entity = :entity ORDER BY id")
     fun rowsOf(entity: String): List<CachedRow>
+
+    /** The cached rows of [entity] whose JSON holds [text] somewhere: a narrowing a caller checks on the decoded rows. */
+    @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")
+    fun holding(entity: String, text: String): List<CachedRow>
 
     @Query("DELETE FROM entity_cache")
     fun clear()
