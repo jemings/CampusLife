@@ -6,7 +6,6 @@ import campuslife.android.data.isSha256
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -53,17 +52,39 @@ class MaterialFiles(
         /** The Hub refused the token; the sync's reissue mends that, not this. */
         UNAUTHORIZED,
 
+        /** The answer came from a Hub other than the one paired, as after it was restored elsewhere. */
         OTHER_HUB,
 
-        /** The bytes never hashed to the sha256, or this device had no room or failed to write or name them. */
+        /** The bytes never hashed to the sha256, or this device failed to write or name them; opening again may do. */
         DAMAGED,
+
+        /** The volume lacks room for the rest of the Blob and [HubCopies.ROOM_MARGIN]; freeing space is what helps. */
+        NO_ROOM,
 
         /** The copies were cleared, or the Blob's part pruned, while it came; opening again fetches it anew. */
         CLEARED,
     }
 
-    /** A lock per Blob: two opens of one Blob never write one part, and a fetch never holds up an open of another. */
-    private val fetching = ConcurrentHashMap<String, Mutex>()
+    /** A held lock, and how many opens hold or wait for it. */
+    private class BlobLock(val mutex: Mutex = Mutex(), var holders: Int = 0)
+
+    /**
+     * A lock per Blob, there while an open holds or waits for it: two opens of one Blob never write one part, and a
+     * fetch holds up an open of another Blob only for the moment the folder names or deletes a file.
+     */
+    private val locks = HashMap<String, BlobLock>()
+
+    /** How many Blobs have a lock now. */
+    internal fun locksHeld(): Int = synchronized(locks) { locks.size }
+
+    private suspend fun <T> locked(sha256: String, block: () -> T): T {
+        val lock = synchronized(locks) { locks.getOrPut(sha256) { BlobLock() }.also { it.holders++ } }
+        try {
+            return lock.mutex.withLock { block() }
+        } finally {
+            synchronized(locks) { if (--lock.holders == 0) locks.remove(sha256) }
+        }
+    }
 
     /**
      * Opens [sha256]; a name that is not a sha256 is [Reason.DAMAGED]. A fetch cut short leaves its part for the next
@@ -75,7 +96,7 @@ class MaterialFiles(
             return@channelFlow
         }
         val job = coroutineContext.job
-        send(here(sha256) ?: fetching.getOrPut(sha256) { Mutex() }.withLock { opened(sha256, job) { trySend(it) } })
+        send(here(sha256) ?: locked(sha256) { opened(sha256, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
     /** The user's "clear downloaded material": the originals kept here stay. */
@@ -96,9 +117,9 @@ class MaterialFiles(
             ?: Opened.Unavailable(if (hub() == null) Reason.NOT_PAIRED else Reason.CLEARED)
     }
 
-    /** Null when a clear or prune took the part on the way. */
+    /** Null when a clear or prune took the fetch on the way. */
     private fun fetched(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
-        fetch(client, sha256, job, progress)
+        copies.fetching(sha256) { fetch(client, it, job, progress) }
     } catch (trouble: HubTrouble) {
         Opened.Unavailable(
             when (trouble) {
@@ -110,16 +131,17 @@ class MaterialFiles(
         Opened.Unavailable(Reason.DAMAGED)
     }
 
-    private enum class Step { WHOLE, ELSEWHERE, NO_ROOM, NOT_WRITTEN }
+    private enum class Step { WHOLE, ELSEWHERE, NO_ROOM, NOT_WRITTEN, TAKEN }
 
     /**
      * Resumes the part from where it ends (D22). A part found not to start the Blob, by a 206 that starts elsewhere or
      * by its hash once whole, is dropped, and the Blob comes again from the start, once.
      */
-    private fun fetch(client: HubClient, sha256: String, job: Job, progress: (Opened.Progress) -> Unit): Opened? {
+    private fun fetch(client: HubClient, fetch: HubCopies.Fetch, job: Job, progress: (Opened.Progress) -> Unit): Opened? {
         repeat(ATTEMPTS) {
-            val from = copies.partLength(sha256)
-            val step = when (val answer = client.blob(sha256, from) { write(sha256, from, it, job, progress) }) {
+            if (fetch.taken) return null
+            val from = fetch.partLength()
+            val step = when (val answer = client.blob(fetch.sha256, from) { write(fetch, from, it, job, progress) }) {
                 is Answer.Ok -> answer.value
                 is Answer.Refused -> when (answer.status) {
                     RANGE_NOT_SATISFIABLE -> Step.WHOLE
@@ -129,10 +151,12 @@ class MaterialFiles(
                 }
             }
             when (step) {
-                Step.NO_ROOM, Step.NOT_WRITTEN -> return Opened.Unavailable(Reason.DAMAGED)
-                Step.ELSEWHERE -> copies.dropPart(sha256)
-                Step.WHOLE -> when (copies.keep(sha256)) {
-                    HubCopies.Kept.KEPT -> return copies.copy(sha256)?.let(Opened::Ready)
+                Step.TAKEN -> return null
+                Step.NO_ROOM -> return Opened.Unavailable(Reason.NO_ROOM)
+                Step.NOT_WRITTEN -> return Opened.Unavailable(Reason.DAMAGED)
+                Step.ELSEWHERE -> fetch.dropPart()
+                Step.WHOLE -> when (fetch.keep()) {
+                    HubCopies.Kept.KEPT -> return copies.copy(fetch.sha256)?.let(Opened::Ready)
                     HubCopies.Kept.GONE -> return null
                     HubCopies.Kept.DIFFERENT -> Unit
                 }
@@ -142,13 +166,13 @@ class MaterialFiles(
     }
 
     /** Bytes from the start of the Blob are its start whatever was asked; others must continue the part. */
-    private fun write(sha256: String, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
+    private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
+        if (fetch.taken) return Step.TAKEN
         if (bytes.start != from && bytes.start != 0L) return Step.ELSEWHERE
-        if (!copies.makeRoom(sha256, bytes.size - bytes.start)) return Step.NO_ROOM
+        if (!fetch.makeRoom(bytes.start, bytes.size)) return Step.NO_ROOM
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
-            copies.writePart(sha256, bytes.start) { out -> pump(bytes, out, job, progress) }
-            Step.WHOLE
+            fetch.writePart(bytes.start) { out -> pump(bytes, out, job, progress) }?.let { Step.WHOLE } ?: Step.TAKEN
         } catch (lost: ConnectionLost) {
             throw lost
         } catch (unwritten: IOException) {
