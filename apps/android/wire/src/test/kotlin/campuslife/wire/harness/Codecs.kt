@@ -1,5 +1,6 @@
 package campuslife.wire.harness
 
+import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.Capture
 import campuslife.wire.CaptureCommit
@@ -54,7 +55,7 @@ class Codec<T>(private val serializer: KSerializer<T>, private val view: (T) -> 
     fun roundTrip(text: String): String = wireJson.encodeToString(serializer, read(text))
 }
 
-/** A shape the app passes along without reading it (#3 decision 3): Artifacts, ConflictRecords, headers. */
+/** A shape the app passes along without reading it (#3 decision 3): Artifact bodies, ConflictRecords, headers. */
 private val kept = Codec(JsonObject.serializer())
 
 private val keptGroups = setOf("artifact", "conflict_record")
@@ -71,6 +72,7 @@ fun codecFor(schemaId: String): Codec<*> =
  * app uses (#64).
  */
 private val typed: Map<String, Codec<*>> = mapOf(
+    "artifact/artifact" to Codec(Artifact.serializer()),
     "blob/stored" to Codec(StoredBlob.serializer()),
     "blob/upload_request" to Codec(UploadRequest.serializer()),
     "blob/upload_session" to Codec(UploadSession.serializer()),
@@ -143,6 +145,7 @@ private fun typedChange(change: Change): Change = change.copy(
         is FeedRow.OfAttachment -> wireJson.encodeToJsonElement(Attachment.serializer(), row.attachment).jsonObject
         is FeedRow.OfRelation -> wireJson.encodeToJsonElement(Relation.serializer(), row.relation).jsonObject
         is FeedRow.OfSuggestion -> wireJson.encodeToJsonElement(Suggestion.serializer(), typedSuggestion(row.suggestion)).jsonObject
+        is FeedRow.OfArtifact -> wireJson.encodeToJsonElement(Artifact.serializer(), row.artifact).jsonObject
         is FeedRow.Kept -> row.data
     },
 )

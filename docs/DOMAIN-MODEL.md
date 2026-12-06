@@ -202,6 +202,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 - payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표)
 - overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다.
 - Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다.
+- 클라이언트가 Attachment에서 여는 자료: `detected_mime`이 PDF면 원본, 아니면 그 Blob의 렌디션이고, 렌디션 고르기는 current 규칙(#8 결정 4)을 따릅니다. 렌디션이 없으면 판별 전(`detected_mime` 없음), 렌디션 대기(Hub 변환기가 렌디션하는 형식), 지원하지 않는 형식으로 나뉩니다(#76 결정 1, 계약 `fixtures/material`과 형식 목록 `fixtures/rendered_media_types`, HARNESS "material vector").
 
 ## 10. 동기화와 충돌
 

@@ -83,6 +83,27 @@ private struct InboxVector: Decodable {
     let captures: [String]
 }
 
+private struct MaterialVector: Decodable {
+    let attachment: Attachment
+    let artifacts: [[String: JSONValue]]
+    let expected: [String: JSONValue]
+}
+
+private struct RenderedTypesVector: Decodable {
+    let types: [String]
+}
+
+/// A Material as the material vectors write it: its name, and the Blob it opens when it opens one.
+private func vectorMembers(_ material: Material) -> [String: JSONValue] {
+    switch material {
+    case .original(let blob): ["material": .string("original"), "blob": .string(blob)]
+    case .rendition(_, let blob): ["material": .string("rendition"), "blob": .string(blob)]
+    case .noRendition: ["material": .string("no_rendition")]
+    case .unsupported: ["material": .string("unsupported")]
+    case .identifying: ["material": .string("identifying")]
+    }
+}
+
 /// The words of the Hub's review page, which the locator_text vectors hold (#64 decision 6).
 let hubWords = LocatorWords(
     page: { "p.\($0)" },
@@ -149,6 +170,12 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
         let actual = [inbox.suggestions.map(identifier), inbox.captures.map { Optional($0.id) }]
         let expected = [vector.suggestions.map { Optional($0) }, vector.captures.map { Optional($0) }]
         return (actual, expected)
+    }
+    all += checks(root, "material", MaterialVector.self) { vector in
+        (vectorMembers(try Material.of(vector.attachment, artifacts: vector.artifacts)), vector.expected)
+    }
+    all += checks(root, "rendered_media_types", RenderedTypesVector.self) { vector in
+        (Material.renderedMediaTypes, Set(vector.types))
     }
     return all
 }

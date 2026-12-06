@@ -54,7 +54,7 @@ class LocalCleanupTest {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         files = DropSeam(folder.newFolder("blobs"))
         captures = CaptureOutbox(db, files, clock)
-        sync = SyncStore(db, files, clock)
+        sync = SyncStore(db, files, clock, HubCopies(folder.newFolder(), clock))
         sync.knowHub(HUB_ID, EPOCH)
         cleanup = LocalCleanup(db, files, clock) { retentionDays }
     }

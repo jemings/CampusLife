@@ -23,6 +23,7 @@ import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.HubCopies
 import campuslife.android.data.LocalCleanup
 import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
@@ -40,6 +41,7 @@ import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.settings.LocalSettings
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubHttp
+import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.Pairing
 import campuslife.android.sync.SyncEngine
 import campuslife.android.sync.SyncRunner
@@ -105,7 +107,10 @@ class AppGraph(
     internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
     private val http by lazy { HubHttp.client() }
-    internal val store by lazy { SyncStore(db, files, clock) }
+
+    /** The Blobs fetched from the Hub to be opened, apart from the originals in [BLOBS] (#76 decision 5). */
+    private val copies by lazy { HubCopies(File(context.filesDir, HUB_COPIES), clock) }
+    internal val store by lazy { SyncStore(db, files, clock, copies) }
     private val scheduler by lazy { SyncScheduler(WorkManager.getInstance(context)) }
 
     /** WorkManager is set up when a schedule first changes, not when the app opens. */
@@ -166,6 +171,11 @@ class AppGraph(
 
     /** Decision 8: originals the Hub holds and backed up go after the retention the user set. */
     val cleanup: LocalCleanup by lazy { LocalCleanup(db, files, clock) { settings.retentionDays } }
+
+    /** The files screens open for a Blob: the original here, else a copy fetched from the paired Hub (#76). */
+    val materials: MaterialFiles by lazy {
+        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, http) } })
+    }
 
     /** Decision 14: what other apps share and the system file picker gives. */
     val shares: Shares by lazy { Shares(captures) }
@@ -229,6 +239,7 @@ class AppGraph(
     companion object {
         const val DATABASE = "campuslife.db"
         const val BLOBS = "blobs"
+        const val HUB_COPIES = "hub-copies"
         const val VAULT = "hub-link"
         const val VAULT_KEY = "campuslife.hub-link"
         const val SENT_SECRETS = "pairing-secrets"

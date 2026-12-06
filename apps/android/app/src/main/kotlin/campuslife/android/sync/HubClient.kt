@@ -1,5 +1,6 @@
 package campuslife.android.sync
 
+import campuslife.android.data.isSha256
 import campuslife.wire.CONTRACT_VERSION
 import campuslife.wire.ChangesPage
 import campuslife.wire.DeviceStatus
@@ -13,12 +14,14 @@ import campuslife.wire.UploadRequest
 import campuslife.wire.UploadSession
 import campuslife.wire.wireJson
 import java.io.IOException
+import java.io.InputStream
 import java.time.Duration
 import kotlinx.serialization.KSerializer
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** What the Hub answered to one call: the operation's value, or the error it refused with. */
@@ -30,6 +33,9 @@ sealed interface Answer<out T> {
         val code: ErrorCode? get() = error?.code
     }
 }
+
+/** What GET /v1/blobs/{sha} sends: [body], the Blob's bytes from [start] on, of a Blob of [size] bytes in all. */
+class BlobBytes(val start: Long, val size: Long, val body: InputStream)
 
 /** A call that brought back no answer of the paired Hub. */
 sealed class HubTrouble(message: String, cause: Throwable? = null) : IOException(message, cause) {
@@ -104,12 +110,53 @@ class HubClient(
         return send(Request.Builder().url(url).header(EPOCH, epoch).get()) { _, text -> read(ChangesPage.serializer(), text) }
     }
 
+    /**
+     * GET /v1/blobs/{sha256} from byte [from] on (D7, D22): [take] reads the bytes as they come, while the answer is
+     * open, and its value is the answer's. Without If-None-Match, since a Blob never changes under its sha256. A
+     * refusal is read as a common/error; 416 means [from] is at or past the end. An IOException [take] lets out is a
+     * connection lost on the way, so [take] keeps its own write failures in what it returns. [sha256] is 64 lowercase hex
+     * characters, never a path.
+     */
+    fun <T> blob(sha256: String, from: Long, take: (BlobBytes) -> T): Answer<T> {
+        require(isSha256(sha256)) { "not a sha256: $sha256" }
+        val builder = at("v1/blobs/$sha256").get()
+        if (from > 0) builder.header("Range", "bytes=$from-")
+        return exchange(builder, null) { response, what ->
+            if (!response.isSuccessful) return@exchange Answer.Refused(response.code, errorOf(response.body.string()))
+            val bytes = when (response.code) {
+                OK -> BlobBytes(0, response.body.contentLength(), response.body.byteStream())
+                PARTIAL -> contentRange(response.header("Content-Range"))
+                    ?.let { (start, size) -> BlobBytes(start, size, response.body.byteStream()) }
+                    ?: throw HubTrouble.Unreadable("$what: 206 without a Content-Range", IllegalArgumentException(response.header("Content-Range")))
+                else -> throw HubTrouble.Unreadable("$what: ${response.code}", IllegalArgumentException("not 200 or 206"))
+            }
+            if (bytes.size < bytes.start) throw HubTrouble.Unreadable("$what: no length", IllegalArgumentException("size ${bytes.size}"))
+            Answer.Ok(take(bytes))
+        }
+    }
+
     fun status(status: DeviceStatus): Answer<Unit> =
         send(at("v1/devices/me/status").post(json(DeviceStatus.serializer(), status))) { _, _ -> }
 
     private fun at(path: String): Request.Builder = Request.Builder().url(base.newBuilder().addPathSegments(path).build())
 
-    private fun <T> send(builder: Request.Builder, readTimeout: Duration? = null, read: (Int, String) -> T): Answer<T> {
+    /** [read] turns a success's status and body into the operation's value; a refusal is read as a common/error. */
+    private fun <T> send(builder: Request.Builder, readTimeout: Duration? = null, read: (Int, String) -> T): Answer<T> =
+        exchange(builder, readTimeout) { response, what ->
+            val text = response.body.string()
+            if (!response.isSuccessful) return@exchange Answer.Refused(response.code, errorOf(text))
+            try {
+                Answer.Ok(read(response.code, text))
+            } catch (unreadable: IllegalArgumentException) {
+                throw HubTrouble.Unreadable("$what: ${unreadable.message}", unreadable)
+            }
+        }
+
+    /**
+     * Sends [builder] with the contract version and the token, and gives [handle] an answer of the paired Hub while it
+     * is open. An answer without CampusLife-Hub-Id, and an IOException on the way, are [HubTrouble.NotReached].
+     */
+    private fun <T> exchange(builder: Request.Builder, readTimeout: Duration?, handle: (Response, String) -> Answer<T>): Answer<T> {
         val request = builder
             .header(CONTRACT, CONTRACT_VERSION.toString())
             .header("Authorization", "Bearer $token")
@@ -120,13 +167,7 @@ class HubClient(
             client.newCall(request).execute().use { response ->
                 val from = response.header(HUB_ID) ?: throw HubTrouble.NotReached("$what: ${response.code} without $HUB_ID")
                 if (from != hubId) throw HubTrouble.OtherHub(from)
-                val text = response.body.string()
-                if (!response.isSuccessful) return Answer.Refused(response.code, errorOf(text))
-                return try {
-                    Answer.Ok(read(response.code, text))
-                } catch (unreadable: IllegalArgumentException) {
-                    throw HubTrouble.Unreadable("$what: ${unreadable.message}", unreadable)
-                }
+                return handle(response, what)
             }
         } catch (trouble: HubTrouble) {
             throw trouble
@@ -143,12 +184,21 @@ class HubClient(
         /** The most rows a changes page holds (sync/changes_query). */
         const val PAGE_ROWS = 500
 
+        private const val OK = 200
         private const val CREATED = 201
+        private const val PARTIAL = 206
+        private val CONTENT_RANGE = Regex("bytes ([0-9]{1,19})-[0-9]{1,19}/([0-9]{1,19})")
         private val JSON = "application/json".toMediaType()
         private val OCTETS = "application/octet-stream".toMediaType()
 
         /** A finalize waits half a minute, and a second more for every 10 MB the Hub hashes. */
         fun finalizeTimeout(size: Long): Duration = Duration.ofSeconds(30).plusMillis(size / 10_000)
+
+        /** The first byte and the Blob's size of a 206's Content-Range (blob/download_response_headers); null otherwise. */
+        internal fun contentRange(header: String?): Pair<Long, Long>? {
+            val (start, size) = header?.let(CONTENT_RANGE::matchEntire)?.destructured ?: return null
+            return (start.toLongOrNull() ?: return null) to (size.toLongOrNull() ?: return null)
+        }
 
         /** SerializationException, which a body that is not a common/error throws, is an IllegalArgumentException. */
         internal fun errorOf(text: String): ErrorBody? = try {

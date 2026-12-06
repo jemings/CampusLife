@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.CaptureOutbox.NewFile
@@ -86,7 +87,7 @@ class HubE2eTest {
         val files = BlobFiles(folder.newFolder("blobs"))
         captures = CaptureOutbox(db, files, clock)
         items = UserData(db)
-        store = SyncStore(db, files, clock)
+        store = SyncStore(db, files, clock, HubCopies(folder.newFolder(), clock))
     }
 
     @After

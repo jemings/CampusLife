@@ -1,6 +1,8 @@
 package campuslife.android.data
 
 import android.util.Log
+import campuslife.wire.Artifact
+import campuslife.wire.Attachment
 import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
@@ -10,12 +12,17 @@ import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Duration
+import kotlinx.serialization.KSerializer
 
-/** The side of the Room store the sync engine drives: what to upload and send next, and what the Hub answered. */
+/**
+ * The side of the Room store the sync engine drives: what to upload and send next, and what the Hub answered. The
+ * [copies] fetched from the Hub follow the feed it pulls.
+ */
 class SyncStore(
     private val db: CampusLifeDatabase,
     private val files: BlobFiles,
     private val clock: Clock,
+    private val copies: HubCopies,
 ) {
     data class Upload(val sha256: String, val size: Long, val state: TransferState, val file: File)
 
@@ -63,9 +70,14 @@ class SyncStore(
      * A capture.commit the previous Hub answered stays apart as previous_hub as long as its originals do, so the user
      * can still free them (#3 PR8 decision Q1); it goes to no Hub again. What the previous Hub's answers started, a
      * retention or retry answers in a row, means nothing to the new one. The next pass takes the new Hub's epoch as the
-     * base epoch.
+     * base epoch. The copies fetched from the previous Hub go too.
      */
-    fun changeHub(): Unit = db.inTransaction {
+    fun changeHub() {
+        db.inTransaction(::forgetHub)
+        copies.clear()
+    }
+
+    private fun forgetHub() {
         db.syncMeta().clear()
         db.cache().clear()
         db.outbox().removeInExceptCommits(KEPT_AS_SENT)
@@ -138,8 +150,34 @@ class SyncStore(
     /**
      * Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull.
      * Rows of every entity are kept, so a later version reads the ones this version does not without a since=0.
+     * Once the cache holds the whole feed again, the copies of Blobs no row opens go: that is how a purge reaches them.
+     * Before that, as after an epoch change, the cache does not tell.
      */
-    fun applyPage(page: ChangesPage): Unit = db.inTransaction {
+    fun applyPage(page: ChangesPage) {
+        db.inTransaction { cache(page) }
+        if (!page.hasMore) copies.prune(::opened)
+    }
+
+    /**
+     * The Blobs a screen may open: each cached Attachment's, and each cached Artifact's body. A row this build cannot
+     * read names every sha256 its text holds, so their copies stay.
+     */
+    private fun opened(): Set<String> =
+        db.cache().rowsOfAny(listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value)).flatMapTo(HashSet()) { row ->
+            if (row.entity == EntityName.ATTACHMENT.value) {
+                row.names(Attachment.serializer(), Attachment::blobSha256)
+            } else {
+                row.names(Artifact.serializer(), Artifact::contentBlob)
+            }
+        }
+
+    private fun <T> CachedRow.names(serializer: KSerializer<T>, member: (T) -> String): List<String> = try {
+        listOf(member(wireJson.decodeFromString(serializer, data)))
+    } catch (unreadable: IllegalArgumentException) {
+        SHA256_TEXT.findAll(data).map { it.value }.toList()
+    }
+
+    private fun cache(page: ChangesPage) {
         check(db.syncMeta().setCursor(page.nextSince) == 1) { "a changes page arrived before the Hub is known" }
         for (change in page.changes) {
             val data = change.data
@@ -249,6 +287,7 @@ class SyncStore(
     companion object {
         const val MAX_BATCH = 200
         private const val TAG = "SyncStore"
+        private val SHA256_TEXT = Regex("[0-9a-f]{64}")
 
         /** How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list. */
         const val COMMIT_RETRIES = 3

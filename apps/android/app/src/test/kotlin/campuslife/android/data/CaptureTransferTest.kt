@@ -67,7 +67,7 @@ class CaptureTransferTest {
             .build()
         val files = BlobFiles(blobDir)
         captures = CaptureOutbox(db, files, clock)
-        sync = SyncStore(db, files, clock)
+        sync = SyncStore(db, files, clock, HubCopies(folder.newFolder(), clock))
     }
 
     @Test

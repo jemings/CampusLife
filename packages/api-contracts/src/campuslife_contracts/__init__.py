@@ -8,6 +8,7 @@ from .contract import Contract, ContractError
 from .current import current_artifact
 from .headers import contract_headers
 from .jsonio import canonical_json
+from .material import material
 from .policy import effective_cloud_policy, resolve_cloud_policy
 from .text_hash import text_hash
 from .time_rule import expand_time_rule
@@ -65,6 +66,7 @@ __all__ = [
     "current_artifact",
     "effective_cloud_policy",
     "expand_time_rule",
+    "material",
     "position_at",
     "resolve_cloud_policy",
     "segment_starts",

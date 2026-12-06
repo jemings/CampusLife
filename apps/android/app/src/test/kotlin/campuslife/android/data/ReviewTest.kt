@@ -74,7 +74,7 @@ class ReviewTest {
     @Before
     fun open() {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        store = SyncStore(db, BlobFiles(folder.newFolder("blobs")), clock)
+        store = SyncStore(db, BlobFiles(folder.newFolder("blobs")), clock, HubCopies(folder.newFolder(), clock))
         review = Review(db, SEOUL)
     }
 
@@ -535,7 +535,7 @@ class ReviewTest {
             val strictReview = Review(strict, SEOUL)
             runBlocking(Dispatchers.IO) {
                 val client = HubClient(URL, FakeHub.HUB_ID, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build())
-                val engine = SyncEngine(SyncStore(strict, BlobFiles(folder.newFolder("strict")), clock), client, clock, "0.1.0")
+                val engine = SyncEngine(SyncStore(strict, BlobFiles(folder.newFolder("strict")), clock, HubCopies(folder.newFolder(), clock)), client, clock, "0.1.0")
                 assertEquals(SyncOutcome.Synced(), engine.run(false))
                 assertTrue(strictReview.accept(id))
                 assertEquals(SyncOutcome.Synced(), engine.run(false))

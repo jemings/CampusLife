@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
@@ -47,7 +48,7 @@ class SharesTest {
     fun open() {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         val files = BlobFiles(folder.newFolder("blobs"))
-        sync = SyncStore(db, files, clock)
+        sync = SyncStore(db, files, clock, HubCopies(folder.newFolder(), clock))
         shares = Shares(CaptureOutbox(db, files, clock))
     }
 
