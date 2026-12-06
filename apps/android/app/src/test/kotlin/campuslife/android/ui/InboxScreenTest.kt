@@ -170,6 +170,7 @@ class InboxScreenTest {
         compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
         compose.waitUntil(5_000) { sent().size == 1 }
         assertFalse(sent().single().body, "edits" in wireJson.parseToJsonElement(sent().single().body).jsonObject)
+        waitFor(text(R.string.inbox_sending))
 
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.category_seminar)).performScrollTo().assertIsSelected()
