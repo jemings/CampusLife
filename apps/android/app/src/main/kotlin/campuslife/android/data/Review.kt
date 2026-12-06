@@ -221,9 +221,11 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         else -> Decision.Open
     }
 
-    /** The Hub had decided the Suggestion before: still open in the cache, it waits for the pull that brings that. */
-    private fun lostState(result: MutationResult): Boolean =
-        result.result == MutationOutcome.CONFLICT && STATE in result.conflictedFields.orEmpty()
+    /**
+     * A conflict means the Hub decided the Suggestion, before (a conflict on state) or by this accept, whose patch lost
+     * every key it set and is recorded accepted all the same: still open in the cache, it waits for the pull.
+     */
+    private fun lostState(result: MutationResult): Boolean = result.result == MutationOutcome.CONFLICT
 
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
@@ -238,7 +240,6 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         const val ITEM = "item"
         const val CAPTURE = "capture"
         const val ATTACHMENT = "attachment"
-        const val STATE = "state"
 
         /** The kinds an unclassified Capture is made into (decision 5). */
         val MADE_KINDS = setOf(
