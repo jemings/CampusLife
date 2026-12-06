@@ -37,6 +37,23 @@ value class AttachmentRole(val value: String) {
     }
 }
 
+/** artifact/artifact artifact_type; a client keeps one it does not know but does not interpret it. */
+@Serializable
+@JvmInline
+value class ArtifactType(val value: String) {
+    companion object {
+        val TRANSCRIPT = ArtifactType("transcript")
+        val OCR = ArtifactType("ocr")
+        val SUMMARY = ArtifactType("summary")
+        val RENDITION = ArtifactType("rendition")
+        val OVERLAY = ArtifactType("overlay")
+        val IDENTIFY = ArtifactType("identify")
+        val EXTRACTION = ArtifactType("extraction")
+        val WEB_SNAPSHOT = ArtifactType("web_snapshot")
+        val LECTURE_NOTE = ArtifactType("lecture_note")
+    }
+}
+
 /** Capture origin type; a client sends only the known ones. */
 @Serializable
 @JvmInline
