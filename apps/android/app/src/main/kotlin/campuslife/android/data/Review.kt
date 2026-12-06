@@ -70,7 +70,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     /**
      * One Suggestion as shown. [form] is null for one that is only dismissed. [pairAccepted] when one it conflicts with is
      * accepted, by the Hub or by a decision of this device on its way (decision 4). [snapshots] holds, by sha256, what
-     * each Blob its web_snapshot Locators rest on was fetched as, of those whose Artifact is cached (decision 1).
+     * each web page Blob its web_snapshot and doc_path Locators rest on was fetched as, of those whose snapshot Artifact
+     * is cached (decision 1, #76 PR3 decision 2).
      * [patchedTitle] is the title of the Item a patch_item changes, as cached; null for another action, or when that
      * Item is not cached.
      */
@@ -251,8 +252,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 decision = decisionOf(suggestion, last?.state, last?.result) { id -> items[id]?.let(::madeItem) },
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
                 form = AcceptForm.of(suggestion, zone, patch?.let { items[it.id] }),
-                snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
-                    .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
+                snapshots = suggestion.locators().mapNotNull(::onPage)
+                    .mapNotNull { blob -> read.snapshots[blob]?.let { blob to it } }
                     .toMap(),
                 patchedTitle = patch?.let { items[it.id] }?.get("title")?.jsonPrimitive?.content,
             )
@@ -285,6 +286,13 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      * every key it set and is recorded accepted all the same: still open in the cache, it waits for the pull.
      */
     private fun lostState(result: MutationResult): Boolean = result.result == MutationOutcome.CONFLICT
+
+    /** The Blob a Locator that may rest on a web page names: a web_snapshot's, or a doc_path's (citations.py). */
+    private fun onPage(locator: Locator): String? = when (locator) {
+        is Locator.WebSnapshot -> locator.blob
+        is Locator.DocPath -> locator.blob
+        else -> null
+    }
 
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
