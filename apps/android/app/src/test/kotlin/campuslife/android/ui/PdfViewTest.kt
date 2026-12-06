@@ -62,6 +62,10 @@ class PdfViewTest {
     private class Document(private val pages: List<PageSize>, private val failing: Set<Int> = emptySet()) : PdfDocument {
         val drawn = CopyOnWriteArrayList<Pair<Int, Pair<Int, Int>>>()
         val closes = AtomicInteger()
+        private val closed = CountDownLatch(1)
+
+        /** Waits on the clock, not the compose clock: the close runs on the document's own thread. */
+        fun awaitClose(): Boolean = closed.await(10, TimeUnit.SECONDS)
 
         override val pageCount: Int get() = pages.size
 
@@ -74,6 +78,7 @@ class PdfViewTest {
 
         override fun close() {
             closes.incrementAndGet()
+            closed.countDown()
         }
     }
 
@@ -102,8 +107,10 @@ class PdfViewTest {
 
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { shown = false }
+        compose.waitForIdle()
 
-        compose.waitUntil(5_000) { document.closes.get() == 1 }
+        assertTrue(document.awaitClose())
+        assertEquals(1, document.closes.get())
         assertEquals(1, opens.get())
     }
 
@@ -116,9 +123,11 @@ class PdfViewTest {
         compose.waitUntil(5_000) { opens.get() == 1 }
 
         compose.runOnIdle { shown = false }
+        compose.waitForIdle()
         gate.countDown()
 
-        compose.waitUntil(5_000) { document.closes.get() == 1 }
+        assertTrue(document.awaitClose())
+        assertEquals(1, document.closes.get())
     }
 
     @Test
