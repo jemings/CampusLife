@@ -8,13 +8,20 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.ui.INBOX_BADGE
+import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.cardKey
+import campuslife.wire.Material
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -98,18 +105,96 @@ class MainActivityTest {
         compose.waitUntil(10_000) { badge() == "2" }
     }
 
+    @Test
+    fun `Back from a cited page left open across a tab switch returns to its card`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val ids = (1..31).map { "%08x-0000-4000-8000-%012x".format(it, it) }
+        runBlocking(Dispatchers.IO) {
+            // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
+            for ((n, id) in ids.withIndex()) {
+                val cited = n == 0
+                val row = suggestion(
+                    id,
+                    title = if (cited) "근거 있는 제안" else "제안 $n",
+                    evidence = if (cited) """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""" else "[]",
+                )
+                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, row))
+            }
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("근거 있는 제안").assertDoesNotExist()
+        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(ids.first()))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isEmpty() }
+
+        tab(R.string.tab_settings)
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { graph.citations.session.value != null }
+        compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("근거 있는 제안").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a cited rendition page opens named after the file it was made from, as a PDF`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val id = "%08x-0000-4000-8000-%012x".format(40, 40)
+        val docx = "12".repeat(32)
+        val attachment = "00000000-0000-4000-8000-000000000022"
+        val rendition = "00000000-0000-4000-8000-000000000031"
+        runBlocking(Dispatchers.IO) {
+            graph.db.cache().put(
+                CachedRow(
+                    "attachment",
+                    attachment,
+                    1,
+                    """{"id":"$attachment","capture_id":"$CAPTURE","blob_sha256":"$docx","role":"file",""" +
+                        """"cloud_policy":"local_only","original_filename":"과제.docx"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "artifact",
+                    rendition,
+                    2,
+                    """{"id":"$rendition","artifact_type":"rendition","subject_ref":"blob:$docx","job_key":"${"33".repeat(32)}",""" +
+                        """"pipeline_version":"libreoffice-1_24.2","input_hashes":["$docx"],"content_blob":"$RENDITION",""" +
+                        """"created_at":"2026-03-02T01:00:00.000Z"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "suggestion",
+                    id,
+                    3,
+                    suggestion(id, title = "근거 있는 제안", evidence = """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]"""),
+                ),
+            )
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
+        compose.waitUntil(10_000) { graph.citations.session.value != null }
+
+        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.session.value!!.subject)
+    }
+
     private fun badge(): String? = compose.onAllNodesWithTag(INBOX_BADGE, useUnmergedTree = true).fetchSemanticsNodes()
         .singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 
-    private fun suggestion(id: String) =
+    private fun suggestion(id: String, title: String = "메모", evidence: String = "[]") =
         """{"id":"$id","source_artifact_id":"7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d","action":"create_item",""" +
-            """"proposed":{"kind":"note","title":"메모","fields":{}},"evidence":[],""" +
+            """"proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,""" +
             """"fingerprint":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","state":"open"}"""
 
     private companion object {
         const val FIRST = "00000001-0000-4000-8000-000000000001"
         const val SECOND = "00000002-0000-4000-8000-000000000002"
         const val CAPTURE = "00000003-0000-4000-8000-000000000003"
+        val RENDITION = "31".repeat(32)
         const val CAPTURE_ROW = """{"id":"$CAPTURE","device_id":"5d1e7a2c-0b3f-4c6d-8e9a-1b2c3d4e5f60",""" +
             """"created_at":"2026-03-02T00:00:00.000Z","origin":{"type":"manual"},"user_note":"칠판 사진"}"""
     }

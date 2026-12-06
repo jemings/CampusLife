@@ -17,6 +17,7 @@ import campuslife.wire.EditRule
 import campuslife.wire.Edits
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Locator
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
@@ -438,6 +439,39 @@ class ReviewTest {
     }
 
     @Test
+    fun `a card carries the snapshot a doc_path Locator on a web page rests on, so its excerpt is asked`() {
+        val page = "https://club.example.invalid/notice"
+        hub.write("artifact", NEW_SNAPSHOT, snapshot(NEW_SNAPSHOT, page, "2026-03-02T00:00:00.000Z"))
+        hub.write("artifact", NEW_EXTRACTION, extraction(NEW_EXTRACTION, BODY, "2026-03-02T00:00:01.000Z"))
+        val id = hubHas(
+            suggestion(
+                create("동아리 공지", "note"),
+                evidence = """[{"v":1,"kind":"doc_path","blob":"$SHA","heading_path":["모집 안내"],"block_index":0}]""",
+            ),
+        )
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        val card = shown().card(id)!!
+
+        assertEquals(mapOf(SHA to Snapshot(page, "text/html", Instant.parse("2026-03-02T00:00:00Z"))), card.snapshots)
+        assertEquals(
+            Excerpts.Ask(SHA, Excerpts.Extraction(NEW_EXTRACTION, BODY), Locator.DocPath(1, SHA, listOf("모집 안내"), 0)),
+            Excerpts.ask(card.suggestion.locators().single(), card.snapshots, card.extractions),
+        )
+    }
+
+    @Test
+    fun `a card carries the current extraction of the page its evidence rests on, the newer of two`() {
+        hub.write("artifact", NEW_SNAPSHOT, snapshot(NEW_SNAPSHOT, "https://club.example.invalid/notice", "2026-03-02T00:00:00.000Z"))
+        hub.write("artifact", OLD_EXTRACTION, extraction(OLD_EXTRACTION, "cd".repeat(32), "2026-03-01T00:00:01.000Z"))
+        hub.write("artifact", NEW_EXTRACTION, extraction(NEW_EXTRACTION, BODY, "2026-03-02T00:00:01.000Z"))
+        val id = hubHas(suggestion(create("동아리 공지", "note"), evidence = """[{"v":1,"kind":"web_snapshot","blob":"$SHA","url":"https://club.example.invalid/notice"}]"""))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(mapOf(SHA to Excerpts.Extraction(NEW_EXTRACTION, BODY)), shown().card(id)!!.extractions)
+    }
+
+    @Test
     fun `an accept of a patch that would leave its Item ending before it starts is not queued`() {
         val item = "5d1e7a2c-3b4f-4a6d-8e9f-0a1b2c3d4e5f"
         hub.write(
@@ -625,6 +659,12 @@ class ReviewTest {
         println("makeItem of an unclassified Capture, every anchor missed, its two writes included: ${makes.joinToString(" ")} ms")
     }
 
+    /** An extraction of the page [SHA] whose body is [body]. */
+    private fun extraction(id: String, body: String, createdAt: String): JsonObject = wireJson.parseToJsonElement(
+        """{"id":"$id","artifact_type":"extraction","subject_ref":"blob:$SHA","job_key":"${"34".repeat(32)}","pipeline_version":"1",
+            "input_hashes":["$SHA"],"content_blob":"$body","created_at":"$createdAt"}""",
+    ).jsonObject
+
     private fun snapshot(id: String, finalUrl: String, createdAt: String): JsonObject = wireJson.parseToJsonElement(
         """{"id":"$id","artifact_type":"web_snapshot","subject_ref":"capture:$ITEM","job_key":"$SHA","pipeline_version":"1",
             "input_hashes":[],"content_blob":"$SHA","created_at":"$createdAt","fetched":{"final_url":"$finalUrl","media_type":"text/html"}}""",
@@ -707,6 +747,9 @@ class ReviewTest {
         const val CHANGES = "/v1/changes"
         const val OLD_SNAPSHOT = "1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081"
         const val NEW_SNAPSHOT = "2c3d4e5f-6071-4829-8b3c-4d5e6f708192"
+        const val OLD_EXTRACTION = "3d4e5f60-7182-4930-9c4d-5e6f70819203"
+        const val NEW_EXTRACTION = "4e5f6071-8293-4a41-8d5e-6f7081920314"
+        val BODY = "ab".repeat(32)
         const val OTHER_EPOCH = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
         const val ITEM = "16fd2706-8baf-433b-82eb-8c7fada847da"

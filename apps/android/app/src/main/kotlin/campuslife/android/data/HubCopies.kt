@@ -186,8 +186,14 @@ open class HubCopies(
         }
     }
 
+    /** How many times [clear] ran, so what was read from the copies before can be told apart. */
+    @Volatile
+    var clears: Long = 0
+        private set
+
     /** Drops every copy and part, as the user's "clear downloaded material" and a move to another Hub do. */
     fun clear(): Unit = synchronized(lock) {
+        clears++
         for (state in writing.values) state.take()
         for (file in files()) file.delete()
     }

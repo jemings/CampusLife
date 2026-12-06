@@ -42,6 +42,7 @@ import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
@@ -91,12 +92,12 @@ class MaterialsScreenTest {
             calls += "view ${entry.attachment.id}"
         }
 
-        override fun export(entry: MaterialShelf.Entry) {
-            calls += "export ${entry.attachment.id}"
+        override fun export(subject: Subject) {
+            calls += "export ${subject.key}"
         }
 
-        override fun chosen(attachment: String, to: Uri?) {
-            calls += "chosen $attachment $to"
+        override fun chosen(subject: String, to: Uri?) {
+            calls += "chosen $subject $to"
         }
 
         override fun fetchLarge() {
@@ -126,7 +127,7 @@ class MaterialsScreenTest {
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
 
     private fun session(step: Step, entry: MaterialShelf.Entry = original, purpose: Purpose = Purpose.View, page: Int = 0) =
-        Session(entry, purpose, step, page)
+        Session(Subject.Shelved(entry), purpose, step, page)
 
     private fun show(session: Session) = compose.setContent {
         MaterialSessionView(session, actions, onPair = { calls += "pair" }, onSettings = { calls += "settings" }, viewer = fakeViewer)
@@ -142,6 +143,17 @@ class MaterialsScreenTest {
 
     private fun list(vararg entries: MaterialShelf.Entry) = compose.setContent {
         MaterialList(entries.toList(), actions::view, { calls += "export ${it.attachment.id}" })
+    }
+
+    @Test
+    fun `a cited Blob saves as the type the cache knows it as, and as bytes under its own name when it knows none`() {
+        val unnamed = "이름 없는 파일"
+        val blob = "31".repeat(32)
+
+        assertEquals(SaveAs.Request("과제.pdf", Material.PDF), saveRequestOf(Subject.Cited(blob, "과제.doc", Material.PDF), unnamed))
+        assertEquals(SaveAs.Request("공지.html", "text/html"), saveRequestOf(Subject.Cited(blob, "공지.html", "text/html"), unnamed))
+        assertEquals(SaveAs.Request("과제.doc", "application/octet-stream"), saveRequestOf(Subject.Cited(blob, "과제.doc"), unnamed))
+        assertEquals(SaveAs.Request(unnamed, "application/octet-stream"), saveRequestOf(Subject.Cited(blob, null), unnamed))
     }
 
     @Test
@@ -457,7 +469,7 @@ class MaterialsScreenTest {
             { from, to -> saved += from to to },
             {},
             store.scope(),
-        )
+        ) { MaterialShelf.Named(null, null) }
     }
 
     @androidx.compose.runtime.Composable
@@ -525,7 +537,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope())
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope()) { MaterialShelf.Named(null, null) }
         return model to saved
     }
 

@@ -24,6 +24,7 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DocumentWriter
+import campuslife.android.data.Excerpts
 import campuslife.android.data.HubCopies
 import campuslife.android.data.LocalCleanup
 import campuslife.android.data.MaterialShelf
@@ -187,14 +188,27 @@ class AppGraph(
     }
 
     /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
-    val materialsModel: MaterialsModel by lazy {
+    val materialsModel: MaterialsModel by lazy { materialsModel() }
+
+    /** The PDF pages Inbox evidence cites (#76 PR3), opened in the Inbox tab: a model of its own, as the tab's state is. */
+    val citations: MaterialsModel by lazy { materialsModel() }
+
+    /**
+     * The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]; what they keep is
+     * forgotten when the copies are cleared, by the user or by a move to another Hub.
+     */
+    val excerpts: Excerpts by lazy { Excerpts(materials::open) { copies.clears } }
+
+    private fun materialsModel(): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
-        MaterialsModel(
-            MaterialShelf(db).observe(),
+        val shelf = MaterialShelf(db)
+        return MaterialsModel(
+            shelf.observe(),
             materials::open,
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            shelf::named,
         )
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -28,6 +29,7 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.DeviceNotSecure
+import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.InboxTabLabel
 import campuslife.android.ui.PairingScreen
@@ -70,12 +72,23 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(tab) {
                             if (tab != CAPTURE_TAB) graph.capture.closeCamera()
                         }
+                        // A cited page stays open while another tab shows; Back from it returns to the list's place.
+                        val inboxList = rememberLazyListState()
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
                             RECORD_TAB -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
                             CAPTURE_TAB -> CaptureScreen(graph.capture, graph.materialsModel, onPair = { tab = LINK_TAB }, onSettings = { tab = SETTINGS_TAB })
-                            INBOX_TAB -> InboxScreen(graph.inbox)
+                            INBOX_TAB -> InboxScreen(
+                                graph.inbox,
+                                sources = EvidenceSources(
+                                    graph.citations,
+                                    graph.excerpts,
+                                    onPair = { tab = LINK_TAB },
+                                    onSettings = { tab = SETTINGS_TAB },
+                                ),
+                                list = inboxList,
+                            )
                             else -> SettingsScreen(graph.settingsModel)
                         }
                     }

@@ -17,6 +17,8 @@ import campuslife.android.data.BlobEvent
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DeletingProvider
+import campuslife.android.data.Excerpt
+import campuslife.android.data.Excerpts
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
 import campuslife.android.sync.FakeHub
@@ -25,6 +27,7 @@ import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
+import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.SlotDraft
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
@@ -233,6 +236,64 @@ class AppGraphTest {
 
         waitFor { "android:deleteDocument" in DeletingProvider.asked }
     }
+
+    @Test
+    fun `an Inbox excerpt reads the snapshot's extraction body through the app's materials`() {
+        val page = "<p>신청은 3월 16일까지입니다.</p>".toByteArray()
+        val snapshot = digest(page)
+        val body = """{"blob":"$snapshot","blocks":[{"block_type":"paragraph","id":"${"ab".repeat(32)}","refs":[{"block_index":0,""" +
+            """"blob":"$snapshot","heading_path":[],"kind":"doc_path","v":1}],"text":"신청은 3월 16일까지입니다."}],""" +
+            """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
+        val sha = digest(body.toByteArray())
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
+
+        val ask = Excerpts.Ask(snapshot, Excerpts.Extraction("00000000-0000-4000-8000-000000000041", sha), null)
+
+        val excerpt = runBlocking { withTimeout(10_000) { graph.excerpts.of(ask).last() } }
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), excerpt)
+    }
+
+    @Test
+    fun `clearing the downloaded material, or moving to another Hub, forgets the excerpts read`() {
+        val page = "<p>신청은 3월 16일까지입니다.</p>".toByteArray()
+        val snapshot = digest(page)
+        val body = """{"blob":"$snapshot","blocks":[{"block_type":"paragraph","id":"${"ab".repeat(32)}","refs":[{"block_index":0,""" +
+            """"blob":"$snapshot","heading_path":[],"kind":"doc_path","v":1}],"text":"신청은 3월 16일까지입니다."}],""" +
+            """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
+        val sha = digest(body.toByteArray())
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
+        val head = Excerpts.Ask(snapshot, Excerpts.Extraction("00000000-0000-4000-8000-000000000041", sha), null)
+        val read = { runBlocking { withTimeout(10_000) { graph.excerpts.of(head).last() } } }
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), read())
+        graph.settingsModel.clearDownloaded()
+        waitFor { graph.settingsModel.state.value.copiesCleared }
+
+        assertEquals(null, graph.excerpts.kept(head))
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), read())
+        offMain { graph.store.changeHub() }
+
+        assertEquals(null, graph.excerpts.kept(head))
+    }
+
+    @Test
+    fun `a cited page saves through the app's document writer, in a model of the Inbox's own`() {
+        val bytes = "%PDF-1.7 렌디션".toByteArray()
+        val sha = digest(bytes)
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        val target = Uri.parse("content://campuslife.test.graph/documents/cited")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(target, written)
+
+        graph.citations.chosen(MaterialsModel.Subject.Cited(sha, null).key, target)
+
+        waitFor { written.toByteArray().contentEquals(bytes) }
+        assertTrue(graph.citations !== graph.materialsModel)
+    }
+
+    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun fileRow(id: String, sha: String) = CachedRow(
         "attachment",

@@ -2,6 +2,8 @@ package campuslife.android.data
 
 import campuslife.wire.AcceptForm
 import campuslife.wire.AcceptSuggestion
+import campuslife.wire.Artifact
+import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
 import campuslife.wire.CachedEntity
 import campuslife.wire.Capture
@@ -27,6 +29,7 @@ import campuslife.wire.RelationType
 import campuslife.wire.Snapshot
 import campuslife.wire.Suggestion
 import campuslife.wire.SuggestionState
+import campuslife.wire.currentArtifact
 import campuslife.wire.snapshotsOf
 import campuslife.wire.wireJson
 import java.time.ZoneId
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -70,7 +74,9 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     /**
      * One Suggestion as shown. [form] is null for one that is only dismissed. [pairAccepted] when one it conflicts with is
      * accepted, by the Hub or by a decision of this device on its way (decision 4). [snapshots] holds, by sha256, what
-     * each Blob its web_snapshot Locators rest on was fetched as, of those whose Artifact is cached (decision 1).
+     * each web page Blob its web_snapshot and doc_path Locators rest on was fetched as, of those whose snapshot Artifact
+     * is cached (decision 1, #76 PR3 decision 2). [extractions] holds, by sha256, the current extraction of each such
+     * Blob that has one: its excerpt's text (#76 PR3).
      * [patchedTitle] is the title of the Item a patch_item changes, as cached; null for another action, or when that
      * Item is not cached.
      */
@@ -81,6 +87,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val form: AcceptForm?,
         val snapshots: Map<String, Snapshot>,
         val patchedTitle: String? = null,
+        val extractions: Map<String, Excerpts.Extraction> = emptyMap(),
     )
 
     /**
@@ -181,6 +188,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val inbox: Inbox,
         val suggestions: Map<String, CachedEntity>,
         val snapshots: Map<String, Snapshot>,
+        val extractions: Map<String, Excerpts.Extraction>,
         val last: Map<String, ReviewLayer>,
         val captureSeqs: Map<String, Long>,
     )
@@ -210,6 +218,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             inbox = Inbox.of(rows + made),
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
             snapshots = snapshotsOf(artifacts.map { it.data }),
+            extractions = extractionsOf(artifacts.map { it.data }),
             last = last,
             captureSeqs = captureSeqs,
         )
@@ -251,8 +260,11 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 decision = decisionOf(suggestion, last?.state, last?.result) { id -> items[id]?.let(::madeItem) },
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
                 form = AcceptForm.of(suggestion, zone, patch?.let { items[it.id] }),
-                snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
-                    .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
+                snapshots = suggestion.locators().mapNotNull(Excerpts::pageOf)
+                    .mapNotNull { blob -> read.snapshots[blob]?.let { blob to it } }
+                    .toMap(),
+                extractions = suggestion.locators().mapNotNull(Excerpts::pageOf)
+                    .mapNotNull { blob -> read.extractions[blob]?.let { blob to it } }
                     .toMap(),
                 patchedTitle = patch?.let { items[it.id] }?.get("title")?.jsonPrimitive?.content,
             )
@@ -286,6 +298,25 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      */
     private fun lostState(result: MutationResult): Boolean = result.result == MutationOutcome.CONFLICT
 
+    /**
+     * The current extraction (currentArtifact) of each Blob among [artifacts]' extractions, by its sha256; one this build
+     * cannot read counts as none.
+     */
+    private fun extractionsOf(artifacts: List<JsonObject>): Map<String, Excerpts.Extraction> =
+        artifacts.filter { (it["artifact_type"] as? JsonPrimitive)?.content == ArtifactType.EXTRACTION.value }
+            .groupBy { (it["subject_ref"] as? JsonPrimitive)?.content.orEmpty() }
+            .filterKeys { it.startsWith(BLOB_REF) }
+            .mapNotNull { (subject, rows) ->
+                val current = currentArtifact(rows, subject, ArtifactType.EXTRACTION.value) ?: return@mapNotNull null
+                try {
+                    val artifact = Artifact.read(current)
+                    subject.removePrefix(BLOB_REF) to Excerpts.Extraction(artifact.id, artifact.contentBlob)
+                } catch (unreadable: IllegalArgumentException) {
+                    null
+                }
+            }
+            .toMap()
+
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
     private fun madeItem(row: JsonObject): MadeItem =
@@ -297,6 +328,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         private const val ITEM = "item"
         private const val CAPTURE = "capture"
         private const val CAPTURE_REF = "capture:"
+        private const val BLOB_REF = "blob:"
         private const val ATTACHMENT = "attachment"
 
         /** Under SQLite's least limit of bound variables, 999. */
