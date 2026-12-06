@@ -93,6 +93,8 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
         if (state.waitingForBackup > 0) Text(stringResource(R.string.settings_waiting_for_backup, state.waitingForBackup))
         OutlinedButton(onClick = model::askToFree) { Text(stringResource(R.string.settings_free)) }
         state.freed?.let { Text(stringResource(R.string.settings_freed, it)) }
+        if (state.copiesCleared) Text(stringResource(R.string.settings_copies_cleared))
+        OutlinedButton(onClick = model::clearDownloaded) { Text(stringResource(R.string.settings_clear_copies)) }
     }
     state.freeing?.let { FreeDialog(it, model) }
 }

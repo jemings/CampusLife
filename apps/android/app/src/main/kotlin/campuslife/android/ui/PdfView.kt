@@ -1,0 +1,381 @@
+package campuslife.android.ui
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import campuslife.android.R
+import java.io.Closeable
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A page's size in PDF points, as its document says it; a broken document may say 0. */
+data class PageSize(val width: Int, val height: Int)
+
+/** An open PDF the viewer reads. Not safe for two threads at once: [PdfView] calls it from one at a time. */
+interface PdfDocument : Closeable {
+    val pageCount: Int
+
+    fun pageSize(index: Int): PageSize
+
+    /** Draws page [index] over [bitmap], scaled to the bitmap's size. */
+    fun render(index: Int, bitmap: Bitmap)
+}
+
+/** The platform's renderer over a file opened read-only; its descriptor stays open until [close]. */
+class PlatformPdf private constructor(private val descriptor: ParcelFileDescriptor, private val renderer: PdfRenderer) : PdfDocument {
+    override val pageCount: Int get() = renderer.pageCount
+
+    override fun pageSize(index: Int): PageSize = renderer.openPage(index).use { PageSize(it.width, it.height) }
+
+    override fun render(index: Int, bitmap: Bitmap) {
+        renderer.openPage(index).use { it.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+    }
+
+    override fun close() {
+        try {
+            renderer.close()
+        } finally {
+            descriptor.close()
+        }
+    }
+
+    companion object {
+        /**
+         * Opens [file]. Throws FileNotFoundException when it cannot be opened (gone, or any other errno, which
+         * ParcelFileDescriptor words the same way), SecurityException when a password locks it, and IOException when
+         * PdfRenderer cannot read it.
+         */
+        fun open(file: File): PdfDocument {
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            return try {
+                PlatformPdf(descriptor, PdfRenderer(descriptor))
+            } catch (unread: Exception) {
+                descriptor.close()
+                throw unread
+            }
+        }
+    }
+}
+
+/** The longest side of a page's bitmap, in pixels. Not measured on a device: #53 looks at a tall page on the Fold8. */
+internal const val MAX_PAGE_SIDE = 8_192
+
+/** The most pixels of a page's bitmap: 64 MiB at 4 bytes a pixel, under the 100 MB a Canvas draws. */
+internal const val MAX_PAGE_PIXELS = 16_777_216L
+
+internal const val PDF_PAGES_TAG = "pdf-pages"
+internal const val PDF_SLIDER_TAG = "pdf-slider"
+
+private const val MIN_ZOOM = 1f
+private const val MAX_ZOOM = 4f
+private const val DOUBLE_TAP_ZOOM = 2f
+
+/** The tallest a page shows, in pixels, so a page far taller than wide still fits a layout's bounds. */
+private const val MAX_SHOWN_HEIGHT = 32_000L
+
+/** Width over height of a page not drawn yet: A4 upright, the usual lecture handout. */
+private const val PLACEHOLDER_RATIO = 210f / 297f
+
+/**
+ * The size of [page]'s bitmap at [width] pixels wide: scaled down, never up, so its longest side is at most
+ * [MAX_PAGE_SIDE] and its pixels at most [MAX_PAGE_PIXELS]. Null for a page with no width or height.
+ */
+internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
+    if (page.width <= 0 || page.height <= 0 || width <= 0) return null
+    val w = width.toDouble()
+    val h = w * page.height / page.width
+    val scale = minOf(1.0, MAX_PAGE_SIDE / maxOf(w, h), sqrt(MAX_PAGE_PIXELS / (w * h)))
+    return maxOf(1, (w * scale).toInt()) to maxOf(1, (h * scale).toInt())
+}
+
+/**
+ * A PDF as a column of its pages (#76 decision 6, the platform fallback), with pinch and double-tap zoom, the page it
+ * shows of how many, and a slider to move to a page. [open] opens the document; the descriptor it holds stays open
+ * while the pages show, so a copy deleted meanwhile still reads, and it is closed whichever way the view goes, even
+ * while it still opens. A file that cannot be opened calls [onLost]; one locked by a password, or one the renderer
+ * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, and [onPage] hears each page the
+ * column moves to. Pages draw one at a time on the document's own dispatcher, only those still on screen when their
+ * turn comes, each within [MAX_PAGE_SIDE] and [MAX_PAGE_PIXELS]; a page that cannot be drawn says so and the rest show.
+ */
+@Composable
+fun PdfView(
+    file: File,
+    modifier: Modifier = Modifier,
+    page: Int = 0,
+    onLost: () -> Unit,
+    onPage: (Int) -> Unit = {},
+    onSave: (() -> Unit)? = null,
+    open: (File) -> PdfDocument = PlatformPdf::open,
+) {
+    val lost by rememberUpdatedState(onLost)
+    val opener by rememberUpdatedState(open)
+    val opened by produceState<Opening>(Opening.Pending, file) {
+        val held = AtomicReference<Pages?>(null)
+        try {
+            value = withContext(Dispatchers.IO) { opening(file, opener, held) }
+            awaitCancellation()
+        } finally {
+            held.get()?.close()
+        }
+    }
+    when (val now = opened) {
+        Opening.Pending -> Waiting(modifier)
+        Opening.Gone -> {
+            LaunchedEffect(file) { lost() }
+            Waiting(modifier)
+        }
+        Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
+        Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
+        is Opening.Open -> PageColumn(now, page, onPage, modifier)
+    }
+}
+
+/** Opens [file]; its [Pages] go into [held] before this returns, so a caller that stops waiting still closes them. */
+private fun opening(file: File, open: (File) -> PdfDocument, held: AtomicReference<Pages?>): Opening {
+    val document = try {
+        open(file)
+    } catch (gone: FileNotFoundException) {
+        return Opening.Gone
+    } catch (locked: SecurityException) {
+        return Opening.Locked
+    } catch (unreadable: IOException) {
+        return Opening.Unreadable
+    }
+    val pages = Pages(document)
+    held.set(pages)
+    return try {
+        Opening.Open(pages, document.pageCount)
+    } catch (unreadable: RuntimeException) {
+        Opening.Unreadable
+    }
+}
+
+@Composable
+private fun Waiting(modifier: Modifier) {
+    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator()
+        Text(stringResource(R.string.pdf_opening))
+    }
+}
+
+@Composable
+private fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
+    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(said)
+        if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
+    }
+}
+
+@Composable
+private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, modifier: Modifier) {
+    val count = open.count
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = first.coerceIn(0, maxOf(0, count - 1)))
+    val turned by rememberUpdatedState(onPage)
+    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { turned(it) } }
+    var zoom by remember { mutableFloatStateOf(MIN_ZOOM) }
+    val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
+    Column(modifier) {
+        Position(list, count)
+        BoxWithConstraints(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag(PDF_PAGES_TAG)
+                .semantics { stateDescription = zoomSaid }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                zoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > MIN_ZOOM) MIN_ZOOM else DOUBLE_TAP_ZOOM }) },
+        ) {
+            val zoomed = maxWidth * zoom
+            val width = with(LocalDensity.current) { zoomed.roundToPx() }
+            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                LazyColumn(Modifier.width(zoomed).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(count) { index -> PageImage(open.pages, index, width) }
+                }
+            }
+        }
+    }
+}
+
+/** "N / M" and, past one page, a slider that moves the column to a page. */
+@Composable
+private fun Position(list: LazyListState, count: Int) {
+    val scope = rememberCoroutineScope()
+    val at = list.firstVisibleItemIndex
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.pdf_position, at + 1, count))
+        if (count > 1) {
+            Slider(
+                value = at.toFloat(),
+                onValueChange = { to -> scope.launch { list.scrollToItem(to.roundToInt().coerceIn(0, count - 1)) } },
+                valueRange = 0f..(count - 1).toFloat(),
+                modifier = Modifier.weight(1f).padding(start = 8.dp).testTag(PDF_SLIDER_TAG),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageImage(pages: Pages, index: Int, width: Int) {
+    val description = stringResource(R.string.pdf_page, index + 1)
+    val drawn by produceState<Drawn>(Drawn.Pending, pages, index, width) {
+        value = pages.render(index, width)
+    }
+    val bitmap = (drawn as? Drawn.Page)?.bitmap
+    DisposableEffect(bitmap) {
+        onDispose { bitmap?.recycle() }
+    }
+    val density = LocalDensity.current
+    val widthDp = with(density) { width.toDp() }
+    when (val now = drawn) {
+        Drawn.Pending -> Box(Modifier.width(widthDp).height(widthDp / PLACEHOLDER_RATIO))
+        Drawn.Failed -> Text(stringResource(R.string.pdf_page_unreadable, index + 1), Modifier.width(widthDp).padding(16.dp))
+        is Drawn.Page -> {
+            val shown = (width.toLong() * now.bitmap.height / now.bitmap.width).coerceIn(1L, MAX_SHOWN_HEIGHT).toInt()
+            Image(
+                now.bitmap.asImageBitmap(),
+                description,
+                Modifier.width(widthDp).height(with(density) { shown.toDp() }),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+private sealed interface Opening {
+    data object Pending : Opening
+
+    data object Gone : Opening
+
+    data object Locked : Opening
+
+    data object Unreadable : Opening
+
+    class Open(val pages: Pages, val count: Int) : Opening
+}
+
+private sealed interface Drawn {
+    data object Pending : Drawn
+
+    data object Failed : Drawn
+
+    class Page(val bitmap: Bitmap) : Drawn
+}
+
+/**
+ * An open document and the one dispatcher that uses it: renders and the close queue there one at a time, so no thread
+ * waits on a lock, a render whose page left the screen is dropped when its turn comes, and [close] returns at once.
+ */
+private class Pages(private val document: PdfDocument) {
+    private val thread = Dispatchers.IO.limitedParallelism(1)
+    private val closing = CoroutineScope(SupervisorJob() + thread)
+
+    @Volatile
+    private var closed = false
+
+    /** Page [index] drawn [width] pixels wide, within the bitmap bounds; failed when it has no size or cannot draw. */
+    suspend fun render(index: Int, width: Int): Drawn = withContext(thread) {
+        ensureActive()
+        if (closed) return@withContext Drawn.Failed
+        val size = try {
+            bitmapSize(document.pageSize(index), width)
+        } catch (unread: RuntimeException) {
+            null
+        }
+        val (w, h) = size ?: return@withContext Drawn.Failed
+        val bitmap = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (full: OutOfMemoryError) {
+            return@withContext Drawn.Failed
+        }
+        try {
+            bitmap.eraseColor(Color.WHITE)
+            document.render(index, bitmap)
+            Drawn.Page(bitmap)
+        } catch (unread: RuntimeException) {
+            bitmap.recycle()
+            Drawn.Failed
+        } catch (full: OutOfMemoryError) {
+            bitmap.recycle()
+            Drawn.Failed
+        }
+    }
+
+    /** Closes the document after the render running now, off the caller's thread. */
+    fun close() {
+        closing.launch {
+            if (closed) return@launch
+            closed = true
+            document.close()
+        }
+    }
+}

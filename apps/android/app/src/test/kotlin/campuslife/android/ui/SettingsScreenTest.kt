@@ -50,6 +50,21 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `clearing downloaded material empties the copies from the Hub and leaves the originals`() {
+        val rig = SettingsRig(folder.root).also { rig = it }
+        val sha = rig.committed("abc")
+        val copy = rig.copy("22".repeat(32))
+        rig.model.load()
+        compose.setContent { SettingsScreen(rig.model) }
+
+        compose.onNodeWithText(context.getString(R.string.settings_clear_copies)).performScrollTo().performClick()
+
+        compose.onNodeWithText(context.getString(R.string.settings_copies_cleared)).assertIsDisplayed()
+        assertFalse(copy.exists())
+        assertTrue(rig.files.has(sha))
+    }
+
+    @Test
     fun `free up space warns of copies only on the laptop before it drops them`() {
         val rig = SettingsRig(folder.root).also { rig = it }
         val sha = rig.committed("abc")

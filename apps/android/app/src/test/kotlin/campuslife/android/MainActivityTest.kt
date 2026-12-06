@@ -5,9 +5,11 @@ import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
@@ -15,6 +17,8 @@ import campuslife.android.ui.INBOX_BADGE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +39,33 @@ class MainActivityTest {
         val alarms = compose.activity.getSystemService(AlarmManager::class.java)
 
         compose.waitUntil(10_000) { shadowOf(alarms).scheduledAlarms.isNotEmpty() }
+    }
+
+    @Test
+    fun `the record tab's photo opens the camera on the capture tab`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+
+        compose.runOnUiThread { compose.activity.photoFromRecording() }
+        compose.waitForIdle()
+
+        assertTrue(graph.capture.camera.value)
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).assertIsSelected()
+        compose.runOnUiThread { graph.capture.closeCamera() }
+    }
+
+    @Test
+    fun `leaving the capture tab closes the camera, and coming back does not open it`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).performClick()
+        compose.runOnIdle { graph.capture.openCamera() }
+
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_settings)).performClick()
+        compose.waitForIdle()
+
+        assertFalse(graph.capture.camera.value)
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).performClick()
+        compose.waitForIdle()
+        assertFalse(graph.capture.camera.value)
     }
 
     @Test

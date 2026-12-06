@@ -212,6 +212,19 @@ interface CacheDao {
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")
     fun holding(entity: String, text: String): List<CachedRow>
 
+    /**
+     * What "Hub의 자료" lists (#76 decision 2): the cached Attachments and Captures, and the Artifacts that may be
+     * renditions, again each time the cache changes. The JSON kotlinx wrote escapes no letter nor _, so a rendition holds
+     * "rendition" as is; another Artifact that holds it is passed over by its artifact_type.
+     */
+    @Query(
+        """
+        SELECT * FROM entity_cache
+            WHERE entity IN ('attachment', 'capture') OR (entity = 'artifact' AND instr(data, '"rendition"') > 0)
+        """,
+    )
+    fun observeMaterialRows(): Flow<List<CachedRow>>
+
     @Query("DELETE FROM entity_cache")
     fun clear()
 
