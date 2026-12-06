@@ -8,11 +8,13 @@ import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.CreateRelation
 import campuslife.wire.DismissSuggestion
+import campuslife.wire.Edits
 import campuslife.wire.EntityName
 import campuslife.wire.Inbox
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.Mutation
+import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.RejectReason
@@ -74,11 +76,14 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     /**
      * Accepts an open Suggestion, or one whose last decision was refused, with the edits [changes] make (decision 2);
-     * false when it takes no decision now. One only dismissed is refused.
+     * false when it takes no decision now, as when it is no longer cached. One only dismissed is refused, and so are
+     * changes the form judges [Edits.Invalid].
      */
     fun accept(suggestionId: String, changes: Map<Cell, CellValue> = emptyMap()): Boolean = decide(suggestionId) { suggestion ->
         val form = requireNotNull(AcceptForm.of(suggestion, zone)) { "suggestion ${suggestion.id} is only dismissed" }
-        AcceptSuggestion(UUID.randomUUID().toString(), suggestion.id, form.edits(changes))
+        val edits = form.edits(changes)
+        require(edits is Edits.Ok) { "the form judged $edits; it is shown before an accept" }
+        AcceptSuggestion(UUID.randomUUID().toString(), suggestion.id, edits.edits)
     }
 
     /** Dismisses an open Suggestion, or one whose last decision was refused; false when it takes no decision now. */
@@ -106,7 +111,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
     private fun decide(suggestionId: String, mutation: (Suggestion) -> Mutation): Boolean {
         val queued = db.inTransaction {
-            val cached = requireNotNull(db.cache().get(SUGGESTION, suggestionId)) { "suggestion $suggestionId is not cached" }
+            val cached = db.cache().get(SUGGESTION, suggestionId) ?: return@inTransaction false
             val suggestion = wireJson.decodeFromString(Suggestion.serializer(), cached.data)
             val last = db.outbox().lastOf(SUGGESTION, suggestionId)
             val decision = decisionOf(suggestion, last?.state, last?.result) { null }
@@ -177,8 +182,13 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         suggestion.state == SuggestionState.SUPERSEDED -> Decision.Superseded
         state == TransferState.REJECTED.column ->
             Decision.Refused(result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason })
+        result != null && lostState(wireJson.decodeFromString(MutationResult.serializer(), result).decided()) -> Decision.Sending
         else -> Decision.Open
     }
+
+    /** The Hub had decided the Suggestion before: still open in the cache, it waits for the pull that brings that. */
+    private fun lostState(result: MutationResult): Boolean =
+        result.result == MutationOutcome.CONFLICT && STATE in result.conflictedFields.orEmpty()
 
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
@@ -191,6 +201,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         const val SUGGESTION = "suggestion"
         const val RELATION = "relation"
         const val ITEM = "item"
+        const val STATE = "state"
 
         /** The kinds an unclassified Capture is made into (decision 5). */
         val MADE_KINDS = setOf(
