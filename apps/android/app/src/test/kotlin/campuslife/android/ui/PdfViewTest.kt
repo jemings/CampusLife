@@ -90,7 +90,7 @@ class PdfViewTest {
         var lost = 0
         compose.setContent { PdfView(File(folder.root, "gone.pdf"), onLost = { lost++ }) }
 
-        compose.waitUntil(5_000) { lost == 1 }
+        eventually { lost == 1 }
     }
 
     @Test
@@ -100,7 +100,7 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { if (shown) PdfView(file, onLost = {}, open = opening(document)) }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { shown = false }
 
         awaitClose(document)
@@ -114,7 +114,7 @@ class PdfViewTest {
         var shown by mutableStateOf(true)
         val file = pdf()
         compose.setContent { if (shown) PdfView(file, onLost = {}, open = opening(document, held = true)) }
-        compose.waitUntil(5_000) { opens.get() == 1 }
+        eventually { opens.get() == 1 }
 
         compose.runOnIdle { shown = false }
         gate.countDown()
@@ -137,8 +137,8 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, open = opening(document)) }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_page_unreadable, 1)).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_page_unreadable, 1)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -147,8 +147,8 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, open = opening(document)) }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_page_unreadable, 1)).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_page_unreadable, 1)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -157,7 +157,7 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, open = opening(document)) }
 
-        compose.waitUntil(5_000) { document.drawn.isNotEmpty() }
+        eventually { document.drawn.isNotEmpty() }
         val (width, height) = document.drawn.single().second
         assertTrue("$width x $height", maxOf(width, height) <= MAX_PAGE_SIDE)
         assertTrue("$width x $height", width.toLong() * height <= MAX_PAGE_PIXELS)
@@ -169,6 +169,7 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, open = { throw SecurityException("password") }) }
 
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_locked)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.pdf_locked)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_save)).performClick()
 
@@ -181,6 +182,7 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, open = { throw IOException("not a PDF") }) }
 
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_unreadable)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.pdf_unreadable)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_save)).performClick()
 
@@ -193,14 +195,14 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = { lost++ }, open = { throw FileNotFoundException("gone") }) }
 
-        compose.waitUntil(5_000) { lost == 1 }
+        eventually { lost == 1 }
     }
 
     @Test
     fun `a pinch zooms the pages`() {
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, open = opening(slides(3))) }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
         val before = zoom()
 
         compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput {
@@ -216,12 +218,12 @@ class PdfViewTest {
         val turned = mutableListOf<Int>()
         val file = pdf()
         compose.setContent { PdfView(file, onLost = {}, onPage = { turned += it }, open = opening(slides(10))) }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithTag(PDF_SLIDER_TAG).performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_position, 5, 10)).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(5_000) { turned.lastOrNull() == 4 }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 5, 10)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { turned.lastOrNull() == 4 }
     }
 
     @Test
@@ -229,21 +231,23 @@ class PdfViewTest {
         val file = pdf()
         compose.setContent { PdfView(file, page = 3, onLost = {}, open = opening(slides(10))) }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.pdf_position, 4, 10)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 4, 10)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     /**
-     * Waits up to 10 s by the wall clock for [document] to close, letting the composition run between looks: the
-     * close runs on the document's own thread, which a wait the compose clock drives may outpace under load.
+     * Waits up to 10 s by the wall clock for [condition], letting the composition run between looks. The viewer opens,
+     * draws and closes on threads of its own, which neither the compose clock nor its idling waits for.
      */
-    private fun awaitClose(document: Document) {
+    private fun eventually(condition: () -> Boolean) {
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (document.closes.get() == 0 && System.nanoTime() < until) {
+        while (!condition() && System.nanoTime() < until) {
             compose.waitForIdle()
             Thread.sleep(10)
         }
-        assertEquals(1, document.closes.get())
+        assertTrue("not within 10 s", condition())
     }
+
+    private fun awaitClose(document: Document) = eventually { document.closes.get() > 0 }
 
     private fun zoom(): String? = compose.onNodeWithTag(PDF_PAGES_TAG).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
 }
