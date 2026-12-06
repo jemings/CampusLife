@@ -149,7 +149,7 @@ open class HubCopies(
     /** Runs [fetch] on a [Fetch] of [sha256]: the folder counts its part as being written until [fetch] returns. */
     fun <T> fetching(sha256: String, fetch: (Fetch) -> T): T {
         require(isSha256(sha256)) { "not a sha256: $sha256" }
-        synchronized(lock) { check(writing.put(sha256, Writing()) == null) { "two fetches of $sha256 at once" } }
+        synchronized(lock) { check(writing.putIfAbsent(sha256, Writing()) == null) { "two fetches of $sha256 at once" } }
         try {
             return fetch(Fetch(sha256))
         } finally {
