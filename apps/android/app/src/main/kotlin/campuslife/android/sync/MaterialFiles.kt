@@ -138,7 +138,7 @@ class MaterialFiles(
     private fun fetched(client: HubClient, sha256: String, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
         copies.fetching(sha256) { fetch(client, it, large, job, progress) }
     } catch (taken: HubCopies.Taken) {
-        Opened.Unavailable(Reason.DAMAGED)
+        null
     } catch (trouble: HubTrouble) {
         Opened.Unavailable(
             when (trouble) {
