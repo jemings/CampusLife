@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,9 +54,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+/** The camera seam: a viewfinder in the [Modifier] whose second argument closes it. */
+typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
+
 /**
  * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
- * 2): while one of those opens, it takes the screen. [onPair] and [onSettings] go to the tabs an open asks for.
+ * 2). The camera, when the user asked for it here or in the recording tab, shows over all of it, an open material too;
+ * otherwise an open material takes the screen. [onPair] and [onSettings] go to the tabs an open asks for. [camera]
+ * stands in for CameraX in tests.
  */
 @Composable
 fun CaptureScreen(
@@ -63,6 +71,7 @@ fun CaptureScreen(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
+    camera: CameraView? = null,
 ) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
@@ -70,17 +79,24 @@ fun CaptureScreen(
     val recent by model.recent.collectAsState()
     val shelf by materials.entries.collectAsStateWithLifecycle()
     val session by materials.session.collectAsStateWithLifecycle()
-    var camera by rememberSaveable { mutableStateOf(false) }
+    val wanted by model.camera.collectAsState()
+    var allowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        camera = granted
+        allowed = granted
         refused = !granted
+        if (!granted) model.closeCamera()
+    }
+    LaunchedEffect(wanted, allowed) {
+        if (wanted && !allowed) ask.launch(Manifest.permission.CAMERA)
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
-    if (camera) {
+    MaterialExport(materials, session)
+    if (wanted && allowed) {
         Column(modifier.fillMaxSize()) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
-            PhotoCamera(model, Modifier.weight(1f).fillMaxWidth()) { camera = false }
+            val shown = Modifier.weight(1f).fillMaxWidth()
+            if (camera != null) camera(shown, model::closeCamera) else PhotoCamera(model, shown, model::closeCamera)
         }
         return
     }
@@ -91,15 +107,7 @@ fun CaptureScreen(
     }
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
-        Button(
-            onClick = {
-                if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    camera = true
-                } else {
-                    ask.launch(Manifest.permission.CAMERA)
-                }
-            },
-        ) { Text(stringResource(R.string.capture_photo)) }
+        Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
         if (refused) Text(stringResource(R.string.capture_camera_needed))
         OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
         when (lastKept) {
@@ -193,7 +201,10 @@ fun CaptureList(
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(stringResource(stateOf(entry.transfer)), Modifier.weight(1f))
                 for (material in opens[entry.id].orEmpty()) {
-                    OutlinedButton(onClick = { onView(material) }) { Text(stringResource(R.string.materials_open_capture)) }
+                    val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
+                    OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }) {
+                        Text(stringResource(R.string.materials_open_capture))
+                    }
                 }
             }
         }

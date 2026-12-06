@@ -37,6 +37,22 @@ class CaptureModel(
 
     val lastKept: StateFlow<Boolean?> = kept.asStateFlow()
 
+    private val wanted = MutableStateFlow(false)
+
+    /**
+     * Whether the user asked for the camera, from this tab or the recording one. It is the app's, not the screen's, so
+     * the camera shows over a material that is open, and closing it shows the material again where it was.
+     */
+    val camera: StateFlow<Boolean> = wanted.asStateFlow()
+
+    fun openCamera() {
+        wanted.value = true
+    }
+
+    fun closeCamera() {
+        wanted.value = false
+    }
+
     /** Taken as the user presses the shutter. */
     fun shutter(): Photos.Shot = photos.shutter()
 
