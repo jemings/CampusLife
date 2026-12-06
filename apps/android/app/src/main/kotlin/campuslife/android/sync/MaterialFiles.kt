@@ -200,7 +200,7 @@ class MaterialFiles(
     private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Step {
         if (bytes.start != from && bytes.start != 0L) return Step.Elsewhere
         val toCome = bytes.size - bytes.start
-        if (!large && toCome > largeBytes) return Step.Large(toCome)
+        if (!large && toCome > largeBytes && metered()) return Step.Large(toCome)
         if (!fetch.makeRoom(bytes.start, bytes.size)) return Step.NoRoom
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
