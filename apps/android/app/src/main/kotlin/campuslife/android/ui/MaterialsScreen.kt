@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialShelf
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.wire.Material
@@ -82,15 +84,25 @@ private const val OCTETS = "application/octet-stream"
 /**
  * The system's "save as" for an export (#76 decision 6), asked once the original is here: when [session] is choosing.
  * It sits where the screen always composes it, so the answer comes back to it after the process was killed meanwhile,
- * and [MaterialActions.chosen] then writes the original from the shelf.
+ * and [MaterialActions.chosen] then writes the original from the shelf. The document chosen stays in saved state until
+ * its write ends, so a write the process lost with it is written again ("wt") when the screen comes back, rather than
+ * leaving a truncated file under its real name.
  */
 @Composable
 fun MaterialExport(actions: MaterialActions, session: Session?) {
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
+    var writing by rememberSaveable { mutableStateOf<String?>(null) }
+    var seen by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(false) }
     val unnamed = stringResource(R.string.materials_unnamed)
     val saveAs = rememberLauncherForActivityResult(SaveAs()) { to ->
         val attachment = exporting ?: return@rememberLauncherForActivityResult
         exporting = null
+        if (to != null) {
+            writing = pendingWrite(attachment, to)
+            seen = false
+            resumed = true
+        }
         actions.chosen(attachment, to)
     }
     val choosing = session?.takeIf { it.step == Step.Choosing }
@@ -100,10 +112,30 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
             saveAs.launch(saveRequestOf(choosing.entry, unnamed))
         }
     }
+    val pending = writing
+    val ours = session?.takeIf { pending != null && it.purpose == Purpose.Export && it.entry.attachment.id == pending.substringBefore('\n') }
+    LaunchedEffect(pending, ours?.step) {
+        if (pending == null) return@LaunchedEffect
+        when {
+            ours != null -> {
+                seen = true
+                if (ours.step !is Step.Fetching && ours.step != Step.Saving) writing = null
+            }
+            seen -> writing = null
+            !resumed -> {
+                resumed = true
+                actions.chosen(pending.substringBefore('\n'), Uri.parse(pending.substringAfter('\n')))
+            }
+        }
+    }
 }
 
+/** The document [to] chosen for [attachment], as saved state holds it until its write ends. */
+private fun pendingWrite(attachment: String, to: Uri): String = "$attachment\n$to"
+
 /**
- * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list; Back closes it.
+ * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list; Back closes it,
+ * except while an original is being written, which a close would leave unsaid.
  * [onPair] and [onSettings] go to the tabs a reason asks the user to visit.
  */
 @Composable
@@ -117,7 +149,7 @@ fun MaterialsSection(
     viewer: MaterialViewer = PlatformViewer,
 ) {
     if (session != null) {
-        BackHandler(onBack = actions::close)
+        BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
         MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
         return
     }
