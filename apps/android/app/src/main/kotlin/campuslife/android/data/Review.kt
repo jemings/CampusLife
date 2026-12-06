@@ -187,7 +187,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         fun sending(id: String): Boolean = read.last[id]?.state in SENDING
 
         fun accepted(id: String): Boolean =
-            suggestion(id)?.state == SuggestionState.ACCEPTED
+            suggestion(id)?.state == SuggestionState.ACCEPTED || (sending(id) && read.last[id]?.let(::isAccept) == true)
 
         fun card(suggestion: Suggestion): Card {
             val last = read.last[suggestion.id]
