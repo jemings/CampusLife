@@ -5,7 +5,6 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTouchHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodes
@@ -58,6 +57,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -341,10 +341,10 @@ class InboxScreenTest {
         compose.onNodeWithText("14:00").assertExists()
         compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
         compose.waitUntil(5_000) { sent().size == 1 }
-        assertEquals(
-            wireJson.parseToJsonElement("""{"all_day":false,"starts_at":"2026-03-12T05:00:00.000Z"}"""),
-            wireJson.parseToJsonElement(sent().single().body).jsonObject["edits"],
-        )
+        val edits = wireJson.parseToJsonElement(sent().single().body).jsonObject.getValue("edits").jsonObject
+        assertEquals(setOf("all_day", "starts_at"), edits.keys)
+        assertEquals(JsonPrimitive(false), edits["all_day"])
+        assertEquals(Instant.parse("2026-03-12T05:00:00Z"), Instant.parse(edits.getValue("starts_at").jsonPrimitive.content))
     }
 
     @Test
@@ -402,17 +402,18 @@ class InboxScreenTest {
         cachedItem("동아리 박람회")
         cached(
             suggestion(
-                """{"entity":"item","id":"$ITEM","set":{"title":{"from":"동아리 박람회","to":"2026 동아리 박람회"}}}""",
+                """{"entity":"item","id":"$ITEM","set":{"title":{"from":"동아리 박람회","to":"가을 축제"}}}""",
                 action = "patch_item",
             ),
         )
         val model = model()
         compose.setContent { InboxScreen(model) }
         waitFor(text(R.string.inbox_dismiss))
+        val headline = text(R.string.inbox_patch, "동아리 박람회", text(R.string.cell_title))
 
-        compose.onNodeWithText("동아리 박람회", substring = true).assertExists()
+        compose.onNodeWithText(headline).assertExists()
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
-        compose.onNodeWithText("동아리 박람회", substring = true).assertExists()
+        compose.onNodeWithText(headline).assertExists()
     }
 
     @Test
@@ -541,10 +542,12 @@ class InboxScreenTest {
     }
 
     private fun assertTouchTargets() {
-        val clickable = compose.onAllNodes(hasClickAction())
-        val count = clickable.fetchSemanticsNodes().size
-        assertEquals(true, count > 3)
-        for (at in 0 until count) clickable[at].assertTouchHeightIsAtLeast(48.dp)
+        val clickable = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        assertTrue(clickable.size > 3)
+        for (node in clickable) {
+            val height = with(node.layoutInfo.density) { node.touchBoundsInRoot.height.toDp() }
+            assertTrue("${node.config} is touched over $height", height >= 48.dp - 0.5.dp)
+        }
     }
 
     private fun cardIdTitled(title: String): String = madeTitled.getValue(title)
