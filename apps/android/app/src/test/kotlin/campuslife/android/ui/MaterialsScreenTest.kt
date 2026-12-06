@@ -48,8 +48,10 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -365,11 +367,21 @@ class MaterialsScreenTest {
 
     @Test
     fun `an export that cannot fetch the original never asks where`() {
-        val (model, saved) = exportModel(flowOf(Opened.Unavailable(Reason.OFFLINE)))
+        val offline = CompletableDeferred<Unit>()
+        val (model, saved) = exportModel(
+            flow {
+                emit(Opened.Progress(1, 10))
+                offline.await()
+                emit(Opened.Unavailable(Reason.OFFLINE))
+            },
+        )
         val registry = Answering(TARGET)
         exporting(model, registry)
 
         compose.runOnIdle { model.export(unsupported) }
+        compose.waitForIdle()
+        assertTrue("asked while the original still came", registry.asked.isEmpty())
+        offline.complete(Unit)
 
         compose.waitForIdle()
         assertTrue(registry.asked.isEmpty())
