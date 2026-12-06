@@ -12,10 +12,7 @@ import campuslife.wire.SuggestionState
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.semantics.SemanticsActions
@@ -75,20 +72,18 @@ class InboxScreenTest {
     val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var db: CampusLifeDatabase
-    private lateinit var scope: ModelScope
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
     private val pressed = Pressed()
 
     @Before
     fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        scope = ModelScope()
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
     }
 
     @After
     fun close() {
-        scope.close()
-        db.close()
+        store.close()
     }
 
     @Test
@@ -439,25 +434,21 @@ class InboxScreenTest {
     @Test
     fun `an edited accept the Outbox no longer takes is told, not dropped`() {
         val gate = Gate()
-        val held = CoroutineScope(SupervisorJob() + gate)
-        try {
-            val id = cached(suggestion(create("과제 2")))
-            val model = InboxModel(Review(db, SEOUL), held)
-            compose.setContent { InboxScreen(model) }
-            waitFor(text(R.string.inbox_edit))
-            compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
-            compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
+        val held = store.scope(gate)
+        val id = cached(suggestion(create("과제 2")))
+        val model = InboxModel(Review(db, SEOUL), held)
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_edit))
+        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+        compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
 
-            gate.hold()
+        gate.holding {
             assertEquals(true, runBlocking(Dispatchers.IO) { Review(db, SEOUL).dismiss(id) })
             compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-            gate.release()
-
-            waitFor(text(R.string.inbox_edit_not_sent))
-            assertEquals(listOf("suggestion.dismiss" to id), sent().map { it.op to it.entityId })
-        } finally {
-            held.cancel()
         }
+
+        waitFor(text(R.string.inbox_edit_not_sent))
+        assertEquals(listOf("suggestion.dismiss" to id), sent().map { it.op to it.entityId })
     }
 
     @Test
@@ -490,14 +481,12 @@ class InboxScreenTest {
 
     @Test
     fun `accepting, dismissing and making an Item from the screen touch the database off the main thread`() {
-        val strict = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()
-        val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
+        ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).use { strict ->
             fun put(entity: String, json: String) = runBlocking(Dispatchers.IO) {
-                strict.cache().put(CachedRow(entity, wireJson.parseToJsonElement(json).jsonObject.getValue("id").jsonPrimitive.content, ++rev, json))
+                strict.db.cache().put(CachedRow(entity, wireJson.parseToJsonElement(json).jsonObject.getValue("id").jsonPrimitive.content, ++rev, json))
             }
-            fun ops() = runBlocking(Dispatchers.IO) { strict.outbox().inState(TransferState.PENDING.column).map { it.op to it.entity } }
-            val model = InboxModel(Review(strict, SEOUL), io)
+            fun ops() = runBlocking(Dispatchers.IO) { strict.db.outbox().inState(TransferState.PENDING.column).map { it.op to it.entity } }
+            val model = InboxModel(Review(strict.db, SEOUL), strict.scope(Dispatchers.IO))
             compose.setContent { InboxScreen(model) }
 
             put("suggestion", wireJson.encodeToString(Suggestion.serializer(), suggestion(create("과제 2"))))
@@ -521,9 +510,6 @@ class InboxScreenTest {
                 listOf("suggestion.accept" to "suggestion", "suggestion.dismiss" to "suggestion", "create" to "item", "create" to "relation"),
                 ops(),
             )
-        } finally {
-            io.cancel()
-            strict.close()
         }
     }
 
@@ -551,24 +537,20 @@ class InboxScreenTest {
     @Test
     fun `a card's decisions are held back from the press until the Inbox shows the decision`() {
         val gate = Gate()
-        val held = CoroutineScope(SupervisorJob() + gate)
-        try {
-            val id = cached(suggestion(create("과제 2")))
-            val model = InboxModel(Review(db, SEOUL), held)
-            compose.setContent { InboxScreen(model) }
-            waitFor(text(R.string.inbox_accept))
+        val held = store.scope(gate)
+        val id = cached(suggestion(create("과제 2")))
+        val model = InboxModel(Review(db, SEOUL), held)
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_accept))
 
-            gate.hold()
+        gate.holding {
             compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
 
             compose.onNodeWithText(text(R.string.inbox_accept)).assertIsNotEnabled()
             compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsNotEnabled()
-            gate.release()
-            waitFor(text(R.string.inbox_sending))
-            assertEquals(listOf("suggestion.accept" to id), sent().map { it.op to it.entityId })
-        } finally {
-            held.cancel()
         }
+        waitFor(text(R.string.inbox_sending))
+        assertEquals(listOf("suggestion.accept" to id), sent().map { it.op to it.entityId })
     }
 
     /**
@@ -608,19 +590,20 @@ class InboxScreenTest {
         entity = "item",
     )
 
-    /** A dispatcher that runs on IO, or while held keeps what it is given until released. */
+    /** A dispatcher that runs on IO, or while [holding] keeps what it is given until the block ends. */
     private class Gate : CoroutineDispatcher() {
         @Volatile
         private var held = false
         private val kept = ConcurrentLinkedQueue<Runnable>()
 
-        fun hold() {
+        fun holding(block: () -> Unit) {
             held = true
-        }
-
-        fun release() {
-            held = false
-            while (true) Dispatchers.IO.dispatch(Dispatchers.IO, kept.poll() ?: break)
+            try {
+                block()
+            } finally {
+                held = false
+                while (true) Dispatchers.IO.dispatch(Dispatchers.IO, kept.poll() ?: break)
+            }
         }
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -686,20 +669,19 @@ class InboxScreenTest {
     @Test
     fun `a press the Outbox does not take leaves the card's other decisions open`() {
         val gate = Gate()
-        val held = CoroutineScope(SupervisorJob() + gate)
-        try {
-            cachedItem("동아리 박람회")
-            cached(
-                suggestion(
-                    """{"entity":"item","id":"$ITEM","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T02:00:00.000Z"}}}""",
-                    action = "patch_item",
-                ),
-            )
-            val model = InboxModel(Review(db, SEOUL), held)
-            compose.setContent { InboxScreen(model) }
-            waitFor(text(R.string.inbox_accept))
+        val held = store.scope(gate)
+        cachedItem("동아리 박람회")
+        cached(
+            suggestion(
+                """{"entity":"item","id":"$ITEM","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T02:00:00.000Z"}}}""",
+                action = "patch_item",
+            ),
+        )
+        val model = InboxModel(Review(db, SEOUL), held)
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_accept))
 
-            gate.hold()
+        gate.holding {
             // the Item is pulled with an end the proposed start now passes; the screen still shows the card it had
             cached(
                 """{"id":"$ITEM","kind":"event","schema_version":1,"title":"동아리 박람회",
@@ -707,41 +689,34 @@ class InboxScreenTest {
                 entity = "item",
             )
             compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
-            gate.release()
-
-            waitFor(text(R.string.rule_range_order))
-            compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
-            assertTrue(sent().isEmpty())
-        } finally {
-            held.cancel()
         }
+
+        waitFor(text(R.string.rule_range_order))
+        compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
+        assertTrue(sent().isEmpty())
     }
 
     @Test
     fun `the notice of an edited accept not sent shows within the screen`() {
         val gate = Gate()
-        val held = CoroutineScope(SupervisorJob() + gate)
-        try {
-            val id = cached(suggestion(create("과제 2")))
-            val model = InboxModel(Review(db, SEOUL), held)
-            compose.setContent { InboxScreen(model) }
-            waitFor(text(R.string.inbox_edit))
-            compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
-            compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
+        val held = store.scope(gate)
+        val id = cached(suggestion(create("과제 2")))
+        val model = InboxModel(Review(db, SEOUL), held)
+        compose.setContent { InboxScreen(model) }
+        waitFor(text(R.string.inbox_edit))
+        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+        compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
 
-            gate.hold()
+        gate.holding {
             assertEquals(true, runBlocking(Dispatchers.IO) { Review(db, SEOUL).dismiss(id) })
             compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-            gate.release()
-
-            waitFor(text(R.string.inbox_edit_not_sent))
-            val top = compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).fetchSemanticsNode().positionInRoot.y
-            assertTrue("the notice starts at y=$top px, above the list's top", top >= 0f)
-            compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertIsDisplayed()
-            compose.onNodeWithText("과제 2 (수정)").assertExists()
-        } finally {
-            held.cancel()
         }
+
+        waitFor(text(R.string.inbox_edit_not_sent))
+        val top = compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).fetchSemanticsNode().positionInRoot.y
+        assertTrue("the notice starts at y=$top px, above the list's top", top >= 0f)
+        compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertIsDisplayed()
+        compose.onNodeWithText("과제 2 (수정)").assertExists()
     }
 
     @Test
@@ -861,7 +836,7 @@ class InboxScreenTest {
         compose.runOnIdle { assertFalse(back!!.hasEnabledCallbacks()) }
     }
 
-    private fun model(): InboxModel = InboxModel(Review(db, SEOUL), scope)
+    private fun model(): InboxModel = InboxModel(Review(db, SEOUL), store.scope())
 
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
 

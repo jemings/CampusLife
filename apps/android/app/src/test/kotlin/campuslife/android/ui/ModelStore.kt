@@ -6,9 +6,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 
-/** The store a test's models read, and the scopes they run in. Closing it ends the scopes' work, then closes [db]. */
+/**
+ * The store a test's models read, and the scopes they run in. Closing it ends the scopes' work, a query a collector was
+ * running on Room's thread included, and only then closes [db] (#132, #151).
+ */
 class ModelStore(val db: CampusLifeDatabase) : AutoCloseable {
     private val scopes = ConcurrentLinkedQueue<CoroutineScope>()
 
@@ -17,7 +22,7 @@ class ModelStore(val db: CampusLifeDatabase) : AutoCloseable {
         CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
 
     override fun close() {
-        for (scope in scopes) scope.cancel()
+        runBlocking { for (scope in scopes) scope.coroutineContext.job.cancelAndJoin() }
         db.close()
     }
 }
