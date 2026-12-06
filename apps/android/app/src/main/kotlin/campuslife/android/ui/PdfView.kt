@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -155,6 +157,7 @@ internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
  * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, and [onPage] hears each page the
  * column moves to. Pages draw one at a time on the document's own dispatcher, only those still on screen when their
  * turn comes, each within [MAX_PAGE_SIDE] and [MAX_PAGE_PIXELS]; a page that cannot be drawn says so and the rest show.
+ * Another [file] is another document: it shows its own opening and starts at [page], never the pages of the one before.
  */
 @Composable
 fun PdfView(
@@ -165,6 +168,19 @@ fun PdfView(
     onPage: (Int) -> Unit = {},
     onSave: (() -> Unit)? = null,
     open: (File) -> PdfDocument = PlatformPdf::open,
+) = key(file) {
+    DocumentView(file, modifier, page, onLost, onPage, onSave, open)
+}
+
+@Composable
+private fun DocumentView(
+    file: File,
+    modifier: Modifier,
+    page: Int,
+    onLost: () -> Unit,
+    onPage: (Int) -> Unit,
+    onSave: (() -> Unit)?,
+    open: (File) -> PdfDocument,
 ) {
     val lost by rememberUpdatedState(onLost)
     val opener by rememberUpdatedState(open)
@@ -271,14 +287,23 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
 private fun Position(list: LazyListState, count: Int) {
     val scope = rememberCoroutineScope()
     val at = list.firstVisibleItemIndex
+    val position = stringResource(R.string.pdf_position, at + 1, count)
+    val name = stringResource(R.string.pdf_slider)
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.pdf_position, at + 1, count))
+        Text(position)
         if (count > 1) {
             Slider(
                 value = at.toFloat(),
                 onValueChange = { to -> scope.launch { list.scrollToItem(to.roundToInt().coerceIn(0, count - 1)) } },
                 valueRange = 0f..(count - 1).toFloat(),
-                modifier = Modifier.weight(1f).padding(start = 8.dp).testTag(PDF_SLIDER_TAG),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp)
+                    .testTag(PDF_SLIDER_TAG)
+                    .semantics {
+                        contentDescription = name
+                        stateDescription = position
+                    },
             )
         }
     }

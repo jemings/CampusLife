@@ -180,6 +180,7 @@
     <string name="pdf_locked">암호가 걸린 PDF라 앱에서 열 수 없습니다. 원본을 저장해 다른 앱에서 여세요.</string>
     <string name="pdf_page_unreadable">%1$d쪽: 이 쪽을 그릴 수 없습니다.</string>
     <string name="pdf_position">%1$d / %2$d</string>
+    <string name="pdf_slider">쪽 이동</string>
     <string name="pdf_zoom">%1$d%%</string>
     <string name="settings_clear_copies">내려받은 자료 지우기</string>
     <string name="settings_copies_cleared">내려받은 자료를 지웠습니다. Hub에는 그대로 있습니다.</string>
