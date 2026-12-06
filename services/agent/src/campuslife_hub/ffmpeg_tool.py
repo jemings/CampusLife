@@ -43,6 +43,10 @@ class DecodeFailed(Exception):
     """ffmpeg made no PCM of the segment."""
 
 
+class CannotStart(DecodeFailed):
+    """The ffmpeg the probe found cannot be started any more: the segment is not at fault."""
+
+
 class Decoder(Protocol):
     async def decode(self, source: Path, out: Path, work: Path) -> None:
         """Decode the segment at source to 16 kHz mono 16-bit PCM WAV at out, working in work; DecodeFailed if not."""
@@ -75,7 +79,7 @@ class FFmpeg:
                 stdout_max_bytes=STDOUT_MAX_BYTES, cwd=work, env=office.tool_env(work),
             )
         except OSError as error:
-            raise DecodeFailed(f"ffmpeg cannot be started: {error}") from None
+            raise CannotStart(f"ffmpeg cannot be started: {error}") from None
         if ran.timed_out:
             raise DecodeFailed(f"ffmpeg did not decode the segment within {DECODE_TIMEOUT_S}s")
         if ran.exit_code != 0:
