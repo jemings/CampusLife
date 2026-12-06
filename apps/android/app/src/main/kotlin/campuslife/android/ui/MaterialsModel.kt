@@ -222,7 +222,7 @@ class MaterialsModel(
                 var fetchedAgain = false
                 while (again) {
                     again = false
-                    open(blob, true).collect { opened ->
+                    open(blob, largeYes == blob).collect { opened ->
                         when (opened) {
                             is Opened.Progress -> show(job, Step.Fetching(opened))
                             is Opened.Unavailable -> show(job, Step.Unavailable(opened.reason))
