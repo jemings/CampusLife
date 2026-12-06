@@ -255,9 +255,10 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
                 }
                 .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > MIN_ZOOM) MIN_ZOOM else DOUBLE_TAP_ZOOM }) },
         ) {
-            val width = with(LocalDensity.current) { (maxWidth * zoom).roundToPx() }
+            val zoomed = maxWidth * zoom
+            val width = with(LocalDensity.current) { zoomed.roundToPx() }
             Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                LazyColumn(Modifier.width(maxWidth * zoom).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(Modifier.width(zoomed).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(count) { index -> PageImage(open.pages, index, width) }
                 }
             }
