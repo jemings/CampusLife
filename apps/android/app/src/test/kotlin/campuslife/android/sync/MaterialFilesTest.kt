@@ -504,6 +504,133 @@ class MaterialFilesTest {
         assertTrue(copy(FakeHub.digestOf(older)).exists())
     }
 
+    @Test
+    fun `a part no open is writing counts toward the most bytes and goes first`() {
+        copiesDir.mkdirs()
+        val left = part("22".repeat(32)).apply { writeBytes(ByteArray(slides.size)) }
+
+        assertEquals(Opened.Ready(copy()), materials(copies(mostBytes = slides.size.toLong())).opened().last())
+        assertFalse(left.exists())
+    }
+
+    @Test
+    fun `trimming past the most bytes leaves the part another open is writing`() = runBlocking {
+        val other = "다른 강의 자료".repeat(4000).toByteArray()
+        val otherSha = FakeHub.digestOf(other)
+        hub.stored[otherSha] = other
+        val materials = materials(copies(mostBytes = slides.size.toLong()))
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$otherSha" }) { request ->
+            hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
+                .body(HeldAfter(other, other.size / 2, gate).buffer().asResponseBody(OCTETS, other.size.toLong()))
+                .build()
+        }
+        val slow = async(Dispatchers.IO) { materials.open(otherSha).toList().last() }
+        while (part(otherSha).length() < other.size / 2) delay(10)
+        try {
+            assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
+        } finally {
+            gate.countDown()
+        }
+        assertEquals(Opened.Ready(copy(otherSha)), slow.await())
+    }
+
+    @Test
+    fun `clearing while the request for the rest is on its way fetches nothing more and leaves no copy`() {
+        val copies = copies()
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            copies.clear()
+            hub.blobBytes(request, 206, slides.copyOfRange(10, slides.size), "bytes 10-${slides.size - 1}/${slides.size}")
+        }
+
+        assertEquals(Opened.Unavailable(Reason.CLEARED), materials(copies).opened().last())
+        assertFalse(copy().exists())
+        assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `moving to another Hub while the request is on its way asks the old Hub nothing more`() {
+        val copies = copies()
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+        val next = FakeHub(hubId = OTHER_HUB_ID)
+        var current = hub
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            copies.clear()
+            current = next
+            hub.blobBytes(request, 206, slides.copyOfRange(10, slides.size), "bytes 10-${slides.size - 1}/${slides.size}")
+        }
+
+        val opened = runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+
+        assertEquals(Opened.Unavailable(Reason.CLEARED), opened.last())
+        assertEquals(1, downloads().size)
+        assertTrue(next.requests.isEmpty())
+    }
+
+    @Test
+    fun `clearing while the request is on its way leaves no copy`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            copies.clear()
+            hub.blobBytes(request, 200, slides, null)
+        }
+
+        assertEquals(Opened.Unavailable(Reason.CLEARED), materials(copies).opened().last())
+        assertFalse(copy().exists())
+    }
+
+    @Test
+    fun `two fetches at once still leave the margin free`() = runBlocking {
+        val other = "다른 강의 자료".repeat(4000).toByteArray()
+        val otherSha = FakeHub.digestOf(other)
+        hub.stored[otherSha] = other
+        val capacity = HubCopies.ROOM_MARGIN + other.size + slides.size - 1
+        val materials = materials(HubCopies(copiesDir, clock) { capacity - used() })
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
+        val slow = async(Dispatchers.IO) { materials.open(otherSha).toList().last() }
+        while (!part(otherSha).exists()) delay(10)
+        try {
+            withTimeout(2_000) { materials.open(sha).toList().last() }
+        } finally {
+            gate.countDown()
+        }
+        slow.await()
+
+        assertTrue(capacity - used() >= HubCopies.ROOM_MARGIN)
+    }
+
+    @Test
+    fun `a copy here opens while another Blob's copy is being synced`() = runBlocking {
+        val other = "다른 강의 자료".repeat(4000).toByteArray()
+        val otherSha = FakeHub.digestOf(other)
+        hub.stored[otherSha] = other
+        val syncing = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val copies = object : HubCopies(copiesDir, clock, HubCopies.MOST_BYTES, { room }) {
+            override fun force(file: File) {
+                if (file.name == "$otherSha.part") {
+                    syncing.countDown()
+                    gate.await()
+                }
+                super.force(file)
+            }
+        }
+        val materials = materials(copies)
+        materials.opened()
+        val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
+        syncing.await()
+        try {
+            assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
+        } finally {
+            gate.countDown()
+            slow.await()
+        }
+    }
+
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
 
     private fun held(request: okhttp3.Request, bytes: ByteArray, gate: CountDownLatch) =

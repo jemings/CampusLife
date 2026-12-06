@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -124,6 +125,27 @@ class HubCopiesTest {
         sync.applyPage(page(unreadableAttachment, unreadableArtifact))
 
         assertEquals(setOf(ORIGINAL, RENDITION, "$ORIGINAL.part"), held())
+    }
+
+    @Test
+    fun `a whole pull with no copies here reads no rows to prune by`() {
+        val asked = mutableListOf<String>()
+        val watched = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries()
+            .setQueryCallback({ sql, _ -> synchronized(asked) { asked += sql } }, Runnable::run)
+            .build()
+        try {
+            val store = SyncStore(watched, BlobFiles(folder.newFolder("blobs-2")), clock, HubCopies(folder.newFolder("empty"), clock))
+            store.knowHub(HUB_ID, EPOCH)
+
+            store.applyPage(page(attachment, rendition))
+
+            synchronized(asked) {
+                assertTrue(asked.any { "entity_cache" in it })
+                assertEquals(emptyList<String>(), asked.filter { "entity IN" in it })
+            }
+        } finally {
+            watched.close()
+        }
     }
 
     @Test
