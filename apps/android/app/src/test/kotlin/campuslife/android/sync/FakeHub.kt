@@ -120,6 +120,12 @@ class FakeHub(
         rows[entity to id] = Row(entity, id, ++seq, data)
     }
 
+    /** Removes a row from the changes feed, as a purge would: the feed sends it deleted. */
+    @Synchronized
+    fun remove(entity: String, id: String) {
+        rows[entity to id] = Row(entity, id, ++seq, null)
+    }
+
     fun row(entity: String, id: String): JsonObject? = rows[entity to id]?.data
 
     fun asked(method: String, path: String): List<Asked> = requests.filter { it.method == method && it.path == path }
@@ -307,18 +313,21 @@ class FakeHub(
 
     /**
      * As the Hub's suggestions.py: an open Suggestion moves once, and accepting a create_item makes the Item, with the
-     * edits over the proposal, and records it as created_item_id. A decided one is a conflict on state, left as it is.
+     * edits over the proposal, and records it as created_item_id. One the Hub does not hold is refused as deleted;
+     * dismissing a dismissed one is done already; any other decision on a decided one is a conflict on state.
      */
     private fun decide(id: String, mutation: JsonObject): JsonObject {
         val suggestionId = mutation.getValue("suggestion_id").jsonPrimitive.content
-        val row = rows["suggestion" to suggestionId]?.data ?: return result(id, "rejected") { put("reason", "link_target_missing") }
-        if (row.getValue("state").jsonPrimitive.content != "open") {
+        val row = rows["suggestion" to suggestionId]?.data ?: return result(id, "rejected") { put("reason", "deleted") }
+        val accepting = mutation.getValue("op").jsonPrimitive.content == "suggestion.accept"
+        val state = row.getValue("state").jsonPrimitive.content
+        if (!accepting && state == "dismissed") return result(id, "applied")
+        if (state != "open") {
             return result(id, "conflict") {
                 put("applied_fields", JsonArray(emptyList()))
                 put("conflicted_fields", buildJsonArray { add(JsonPrimitive("state")) })
             }
         }
-        val accepting = mutation.getValue("op").jsonPrimitive.content == "suggestion.accept"
         var decided = row + ("state" to JsonPrimitive(if (accepting) "accepted" else "dismissed"))
         if (accepting && row.getValue("action").jsonPrimitive.content == "create_item") {
             val itemId = java.util.UUID.randomUUID().toString()

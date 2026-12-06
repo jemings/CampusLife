@@ -271,6 +271,141 @@ class ReviewTest {
     }
 
     @Test
+    fun `a decision the Hub applied stays locked while its pull has not come`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertTrue(review.accept(id))
+        store.onResults(listOf(MutationResult(sent().single().mutationId, MutationOutcome.APPLIED)))
+
+        assertEquals(TransferState.ACKED.column, outboxRows().single { it.entityId == id }.state)
+        assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
+        assertFalse(review.dismiss(id))
+
+        hub.once({ it.path == CHANGES }, FakeHub.cut)
+        assertEquals(SyncOutcome.HubNotReached, engine().run(false))
+
+        assertEquals(TransferState.PULLING.column, outboxRows().single { it.entityId == id }.state)
+        assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
+        assertFalse(review.dismiss(id))
+        assertEquals(1, outboxRows().count { it.entity == "suggestion" })
+    }
+
+    @Test
+    fun `a capture made into an Item stays out of the Inbox while the pull has not come`() {
+        val capture = hubHas(capture())
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT)
+        hub.once({ it.path == CHANGES }, FakeHub.cut)
+        assertEquals(SyncOutcome.HubNotReached, engine().run(false))
+
+        assertEquals(emptyList<String>(), shown().captures.map { it.id })
+        assertNull(review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT))
+    }
+
+    @Test
+    fun `a refused decision shows the Hub's decision once another device decided`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        hub.once({ it.path == MUTATIONS }) { request -> refusingEach(request, "schema") }
+        assertTrue(review.accept(id))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        hubHas(suggestion(create("과제 2", "assignment"), id = id, state = "dismissed"))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(Review.Decision.Dismissed, shown().card(id)!!.decision)
+        assertFalse(review.accept(id))
+    }
+
+    @Test
+    fun `a decision answered conflict on state stays locked until the pull brings the Hub's decision`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        hubHas(suggestion(create("과제 2", "assignment"), id = id, state = "dismissed"))
+
+        assertTrue(review.accept(id))
+        hub.once({ it.path == CHANGES }, FakeHub.cut)
+        assertEquals(SyncOutcome.HubNotReached, engine().run(false))
+
+        assertEquals(TransferState.SETTLED.column, outboxRows().single { it.entityId == id }.state)
+        assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
+        assertFalse(review.dismiss(id))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        assertEquals(Review.Decision.Dismissed, shown().card(id)!!.decision)
+    }
+
+    @Test
+    fun `a pair shows accepted while this device's accept is on its way, and not while a dismiss is`() {
+        val first = UUID.randomUUID().toString()
+        val second = UUID.randomUUID().toString()
+        val third = UUID.randomUUID().toString()
+        hubHas(suggestion(create("시험 3월 20일", "note"), id = first, conflictsWith = second))
+        hubHas(suggestion(create("시험 3월 27일", "note"), id = second, conflictsWith = first))
+        hubHas(suggestion(create("시험 4월 3일", "note"), id = third, conflictsWith = first))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        review.accept(second)
+        review.dismiss(first)
+
+        assertEquals(true, shown().card(first)!!.pairAccepted)
+        assertEquals(false, shown().card(third)!!.pairAccepted)
+    }
+
+    @Test
+    fun `a card whose Suggestion left the cache takes no decision`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        store.epochChanged(OTHER_EPOCH)
+
+        assertFalse(review.accept(id))
+        assertFalse(review.dismiss(id))
+        assertEquals(emptyList<OutboxRow>(), sent())
+    }
+
+    @Test
+    fun `a capture is made into an Item of each of the six kinds`() {
+        val kinds = listOf(ItemKind.ANNOUNCEMENT, ItemKind.COURSE, ItemKind.EVENT, ItemKind.NOTE, ItemKind.OPPORTUNITY, ItemKind.ORGANIZATION)
+        val captures = kinds.map { hubHas(capture()) }
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        val made = kinds.zip(captures).map { (kind, capture) -> kind to review.makeItem(capture, "항목", kind) }
+
+        val created = sent().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CreateItem>()
+        assertEquals(made.map { (kind, id) -> id to kind }, created.map { it.id to it.data.kind })
+        assertEquals(emptyList<String>(), shown().captures.map { it.id })
+    }
+
+    @Test
+    fun `a title of spaces alone makes no Item`() {
+        val capture = hubHas(capture())
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "  ", ItemKind.NOTE) }
+        assertEquals(emptyList<OutboxRow>(), sent())
+    }
+
+    @Test
+    fun `dismissing what another device dismissed is applied, and a decision on a Suggestion the Hub no longer holds is refused as deleted`() {
+        val dismissed = hubHas(suggestion(create("과제 2", "assignment")))
+        val gone = hubHas(suggestion(create("과제 3", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+        hubHas(suggestion(create("과제 2", "assignment"), id = dismissed, state = "dismissed"))
+        hub.remove("suggestion", gone)
+
+        assertTrue(review.dismiss(dismissed))
+        assertTrue(review.accept(gone))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        val answers = outboxRows().filter { it.entity == "suggestion" }.associate { it.entityId to resultOf(it) }
+        assertEquals(MutationOutcome.APPLIED, answers.getValue(dismissed).result)
+        assertEquals(MutationOutcome.REJECTED to RejectReason.DELETED, answers.getValue(gone).let { it.result to it.reason })
+        assertEquals(Review.Decision.Dismissed, shown().card(dismissed)!!.decision)
+        assertNull(shown().card(gone))
+    }
+
+    @Test
     fun `the Inbox of a large cache is computed from its rows, and the time is printed`() {
         val (captures, suggestions) = 10_000 to 1_000
         db.inTransaction {
@@ -388,6 +523,8 @@ class ReviewTest {
         val URL = "http://hub.test/".toHttpUrl()
         val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
         const val MUTATIONS = "/v1/mutations"
+        const val CHANGES = "/v1/changes"
+        const val OTHER_EPOCH = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
         const val ITEM = "16fd2706-8baf-433b-82eb-8c7fada847da"
         const val SHA = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"

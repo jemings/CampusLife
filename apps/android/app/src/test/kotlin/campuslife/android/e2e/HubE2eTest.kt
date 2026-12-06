@@ -25,6 +25,8 @@ import campuslife.wire.CloudPolicy
 import campuslife.wire.ErrorCode
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Locator
+import campuslife.wire.MediaAnchor
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
@@ -33,6 +35,7 @@ import campuslife.wire.PairRequest
 import campuslife.wire.PairingOffer
 import campuslife.wire.Platform
 import campuslife.wire.Proposal
+import campuslife.wire.Suggestion
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.IOException
@@ -49,6 +52,7 @@ import okio.Buffer
 import okio.BufferedSink
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -131,16 +135,20 @@ class HubE2eTest {
         assertFed(course, capture)
 
         val review = Review(db, ZoneId.of("Asia/Seoul"))
-        val seeded = runBlocking { review.observe().first() }.cards
-            .single { (it.suggestion.proposal() as? Proposal.NewItem)?.item?.title == SEEDED_TITLE }.suggestion.id
+        val before = runBlocking { review.observe().first() }
+        val card = before.cards.single { (it.suggestion.proposal() as? Proposal.NewItem)?.item?.title == SEEDED_TITLE }
+        val seeded = card.suggestion.id
+        assertEquals(listOf(MediaAnchor.Capture(SEEDED_CAPTURE)), card.suggestion.locators().map { (it as Locator.MediaTime).anchor })
+        assertTrue(SEEDED_CAPTURE in before.captures.map { it.id })
         assertTrue(review.accept(seeded, mapOf(Cell.TITLE to CellValue.Text(EDITED_TITLE))))
         assertEquals(SyncOutcome.Synced(), engine.run(false))
         val accept = db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == seeded }
         assertEquals(MutationOutcome.APPLIED, wireJson.decodeFromString(MutationResult.serializer(), accept.result!!).result)
-        assertEquals(
-            Review.Decision.Accepted(Review.MadeItem(EDITED_TITLE, ItemKind.NOTE)),
-            runBlocking { review.observe().first() }.card(seeded)!!.decision,
-        )
+        val after = runBlocking { review.observe().first() }
+        assertEquals(Review.Decision.Accepted(Review.MadeItem(EDITED_TITLE, ItemKind.NOTE)), after.card(seeded)!!.decision)
+        val made = wireJson.decodeFromString(Suggestion.serializer(), db.cache().get("suggestion", seeded)!!.data).createdItemId
+        assertNotNull(db.cache().get("relation", "item:$made|evidence|capture:$SEEDED_CAPTURE"))
+        assertFalse(SEEDED_CAPTURE in after.captures.map { it.id })
 
         store.epochChanged(STALE_EPOCH)
         assertEquals(SyncOutcome.Synced(), engine.run(false))
@@ -189,6 +197,9 @@ class HubE2eTest {
         /** The title of the note the Suggestion hub_session.py seeds proposes, and the one this accept edits it to. */
         const val SEEDED_TITLE = "e2e 검토 메모"
         const val EDITED_TITLE = "e2e 검토 메모 (고침)"
+
+        /** The synthetic Capture the seeded Suggestion's one Locator rests on. */
+        const val SEEDED_CAPTURE = "9b2e4c1a-7d3f-4e8b-a6c5-1f0d2e3c4b5a"
 
         /** The Hub's 8 MiB chunk and a thousand bytes more: two chunks. */
         const val LARGE = 8 * 1024 * 1024 + 1000

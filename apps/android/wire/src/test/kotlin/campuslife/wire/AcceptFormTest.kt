@@ -178,6 +178,120 @@ class AcceptFormTest {
     }
 
     @Test
+    fun `turning all-day off sends every date as an instant`() {
+        val form = formOf(create("""{"kind":"event","title":"개교기념일","starts_at":{"date":"2026-05-15","tz":"Asia/Seoul"},"all_day":true,"fields":{}}"""))
+
+        assertEquals(
+            buildJsonObject {
+                put("all_day", false)
+                put("starts_at", "2026-05-14T15:00:00.000Z")
+            },
+            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+        )
+    }
+
+    @Test
+    fun `a patch of all-day dates keeps an edited date a local date`() {
+        val form = formOf(
+            suggestion(
+                "patch_item",
+                """{"entity":"item","id":"$ITEM","set":{
+                    "due_at":{"from":{"date":"2026-03-16","tz":"Asia/Seoul"},"to":{"date":"2026-03-23","tz":"Asia/Seoul"}}}}""",
+            ),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                putJsonObject("due_at") {
+                    put("date", "2026-03-30")
+                    put("tz", "Asia/Seoul")
+                }
+            },
+            form.edits(mapOf(Cell.DUE_AT to CellValue.When(LocalDate.parse("2026-03-30"), LocalTime.MIDNIGHT))),
+        )
+    }
+
+    @Test
+    fun `an edited all-day date keeps the zone its proposal named`() {
+        val form = formOf(create("""{"kind":"event","title":"학회","starts_at":{"date":"2026-05-15","tz":"America/New_York"},"all_day":true,"fields":{}}"""))
+
+        assertEquals(
+            buildJsonObject {
+                putJsonObject("starts_at") {
+                    put("date", "2026-05-16")
+                    put("tz", "America/New_York")
+                }
+            },
+            form.edits(mapOf(Cell.STARTS_AT to CellValue.When(LocalDate.parse("2026-05-16"), LocalTime.MIDNIGHT))),
+        )
+    }
+
+    @Test
+    fun `turning all-day off in a patch goes back to the instant its set had before`() {
+        val form = formOf(
+            suggestion(
+                "patch_item",
+                """{"entity":"item","id":"$ITEM","set":{"all_day":{"from":null,"to":true},
+                    "due_at":{"from":"2026-03-09T14:59:00.000Z","to":{"date":"2026-03-09","tz":"Asia/Seoul"}}}}""",
+            ),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                put("all_day", false)
+                put("due_at", "2026-03-09T14:59:00.000Z")
+            },
+            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+        )
+    }
+
+    @Test
+    fun `turning all-day off in a create puts every date in the zone of its first, and the end at the end of its day`() {
+        val form = formOf(
+            create(
+                """{"kind":"event","title":"학회","starts_at":{"date":"2026-05-15","tz":"America/New_York"},
+                    "ends_at":{"date":"2026-05-15","tz":"Asia/Seoul"},"all_day":true,"fields":{}}""",
+            ),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                put("all_day", false)
+                put("starts_at", "2026-05-15T04:00:00.000Z")
+                put("ends_at", "2026-05-16T04:00:00.000Z")
+            },
+            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+        )
+    }
+
+    @Test
+    fun `a one-day all-day event turned off lasts that whole day`() {
+        val form = formOf(
+            create(
+                """{"kind":"event","title":"개교기념일","starts_at":{"date":"2026-05-15","tz":"Asia/Seoul"},
+                    "ends_at":{"date":"2026-05-15","tz":"Asia/Seoul"},"all_day":true,"fields":{}}""",
+            ),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                put("all_day", false)
+                put("starts_at", "2026-05-14T15:00:00.000Z")
+                put("ends_at", "2026-05-15T15:00:00.000Z")
+            },
+            form.edits(mapOf(Cell.ALL_DAY to CellValue.Flag(false))),
+        )
+    }
+
+    /** item.json: body is x-text, kept with LF line ends (E7). */
+    @Test
+    fun `a body goes out with LF line ends`() {
+        val edits = formOf(create(EVENT)).edits(mapOf(Cell.BODY to CellValue.Text("첫 줄\r\n둘째 줄\r셋째 줄")))
+
+        assertEquals(JsonObject(mapOf("body" to JsonPrimitive("첫 줄\n둘째 줄\n셋째 줄"))), edits)
+    }
+
+    @Test
     fun `a value of the wrong type for its cell is refused`() {
         val form = formOf(create(EVENT))
 
