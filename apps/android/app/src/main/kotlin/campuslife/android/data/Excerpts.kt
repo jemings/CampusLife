@@ -201,7 +201,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
                 }
             }
             json.endObject()
-            return false
+            return at != null && kind == "doc_path" && blob == at.blob && headings == at.headingPath && index == at.blockIndex
         }
     }
 
