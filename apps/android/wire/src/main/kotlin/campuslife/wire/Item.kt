@@ -68,6 +68,12 @@ sealed interface ItemFields {
 
         /** The kinds this build reads fields of, one per item/fields/<kind> schema. */
         val knownKinds: List<ItemKind> get() = known.map { it.kind }
+
+        /** The field names item/fields/<kind> defines; none for a kind this build does not know. */
+        fun namesOf(kind: ItemKind): Set<String> =
+            known.firstOrNull { it.kind == kind }?.serializer?.descriptor
+                ?.let { descriptor -> (0 until descriptor.elementsCount).mapTo(LinkedHashSet(), descriptor::getElementName) }
+                .orEmpty()
     }
 }
 

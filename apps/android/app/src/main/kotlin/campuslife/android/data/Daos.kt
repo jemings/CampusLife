@@ -125,7 +125,65 @@ interface OutboxDao {
         """,
     )
     fun itemLayers(): List<ItemLayer>
+
+    @Query(
+        """
+        SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId ORDER BY seq DESC LIMIT 1
+        """,
+    )
+    fun lastOf(entity: String, entityId: String): OutboxRow?
+
+    @Query(REVIEW_LAYERS)
+    fun observeReviewLayers(): Flow<List<ReviewLayer>>
+
+    @Query(REVIEW_LAYERS)
+    fun reviewLayers(): List<ReviewLayer>
+
+    /**
+     * Whether a cached Relation, or one this device's unfinished create makes, has [anchor] at either end. A Relation's
+     * id is from|type|to, and neither end holds | (relation/relation.json id), so its ends are read from the id.
+     */
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM entity_cache WHERE entity = 'relation'
+                AND (substr(id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(id, -length(:anchor) - 1) = '|' || :anchor)
+            UNION ALL
+            SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
+                AND state IN ('held', 'pending', 'acked', 'pulling')
+                AND (substr(entity_id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(entity_id, -length(:anchor) - 1) = '|' || :anchor)
+        )
+        """,
+    )
+    fun reaches(anchor: String): Boolean
 }
+
+/**
+ * What the Inbox is computed from (#64): the cached rows it reads and the web_snapshot Artifacts its cards show, then
+ * every Mutation of a Suggestion this device keeps and the unfinished creates of Relations. Not sorted: a reader orders
+ * what it needs by seq. A cached row is the JSON kotlinx wrote from the changes feed (SyncStore.applyPage), which
+ * escapes no letter nor _, so a web_snapshot Artifact holds "web_snapshot" as is; another row that holds it is read and
+ * passed over by its artifact_type.
+ */
+private const val REVIEW_LAYERS = """
+        SELECT entity, id, rev, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache
+            WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation')
+                OR (entity = 'artifact' AND instr(data, '"web_snapshot"') > 0)
+        UNION ALL
+        SELECT entity, entity_id AS id, 0 AS rev, body AS json, seq, state, result FROM mutation_outbox
+            WHERE entity = 'suggestion' OR (entity = 'relation' AND state IN ('held', 'pending', 'acked', 'pulling'))
+        """
+
+/** A cached row (state null) or an outbox row of what the Inbox shows. */
+data class ReviewLayer(
+    val entity: String,
+    val id: String,
+    val rev: Long,
+    val json: String,
+    val seq: Long,
+    val state: String?,
+    val result: String?,
+)
 
 /** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)
@@ -143,6 +201,13 @@ interface CacheDao {
 
     @Query("SELECT * FROM entity_cache WHERE entity = :entity ORDER BY id")
     fun rowsOf(entity: String): List<CachedRow>
+
+    @Query("SELECT * FROM entity_cache WHERE entity = :entity AND id IN (:ids)")
+    fun rowsIn(entity: String, ids: List<String>): List<CachedRow>
+
+    /** The cached rows of [entity] whose JSON holds [text] somewhere: a narrowing a caller checks on the decoded rows. */
+    @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")
+    fun holding(entity: String, text: String): List<CachedRow>
 
     @Query("DELETE FROM entity_cache")
     fun clear()

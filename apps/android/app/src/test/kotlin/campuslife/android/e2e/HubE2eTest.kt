@@ -8,6 +8,7 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.CaptureOutbox.NewFile
+import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.TransferState
 import campuslife.android.data.UserData
@@ -18,21 +19,31 @@ import campuslife.android.sync.Pairing
 import campuslife.android.sync.SyncEngine
 import campuslife.android.sync.SyncOutcome
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Cell
+import campuslife.wire.CellValue
 import campuslife.wire.CloudPolicy
 import campuslife.wire.ErrorCode
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Locator
+import campuslife.wire.MediaAnchor
 import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.PairRequest
 import campuslife.wire.PairingOffer
 import campuslife.wire.Platform
+import campuslife.wire.Proposal
+import campuslife.wire.Suggestion
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.IOException
 import java.time.Clock
+import java.time.ZoneId
 import java.util.Collections
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
@@ -41,6 +52,7 @@ import okio.Buffer
 import okio.BufferedSink
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -80,9 +92,12 @@ class HubE2eTest {
     @After
     fun close() = db.close()
 
-    /** One pairing secret pairs once, so this is one walk through the decision 4 steps and then a stale epoch. */
+    /**
+     * One pairing secret pairs once, so this is one walk through the decision 4 steps and then a stale epoch. On the
+     * way it accepts, with an edit, the Suggestion hub_session.py seeds (#64 decision 9).
+     */
     @Test
-    fun `a phone pairs, uploads a capture across a cut mid-chunk, commits it once, reads it back, follows an epoch change and reissues its token`() {
+    fun `a phone pairs, uploads a capture across a cut mid-chunk, commits it once, reads it back, accepts a suggestion, follows an epoch change and reissues its token`() {
         val paired = Pairing().pair(url, PairRequest(offer.secret, Platform.ANDROID, "e2e phone", APP_VERSION), expectedHubId = offer.hubId)
         val course = items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))
         val capture = captures.open(Origin(OriginType.CAMERA))
@@ -118,6 +133,22 @@ class HubE2eTest {
         assertEquals(MutationOutcome.DUPLICATE, resent.result)
         assertEquals(MutationOutcome.APPLIED, resent.original?.result)
         assertFed(course, capture)
+
+        val review = Review(db, ZoneId.of("Asia/Seoul"))
+        val before = runBlocking { review.observe().first() }
+        val card = before.cards.single { (it.suggestion.proposal() as? Proposal.NewItem)?.item?.title == SEEDED_TITLE }
+        val seeded = card.suggestion.id
+        assertEquals(listOf(MediaAnchor.Capture(SEEDED_CAPTURE)), card.suggestion.locators().map { (it as Locator.MediaTime).anchor })
+        assertTrue(SEEDED_CAPTURE in before.captures.map { it.id })
+        assertTrue(review.accept(seeded, mapOf(Cell.TITLE to CellValue.Text(EDITED_TITLE))))
+        assertEquals(SyncOutcome.Synced(), engine.run(false))
+        val accept = db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == seeded }
+        assertEquals(MutationOutcome.APPLIED, wireJson.decodeFromString(MutationResult.serializer(), accept.result!!).result)
+        val after = runBlocking { review.observe().first() }
+        assertEquals(Review.Decision.Accepted(Review.MadeItem(EDITED_TITLE, ItemKind.NOTE)), after.card(seeded)!!.decision)
+        val made = wireJson.decodeFromString(Suggestion.serializer(), db.cache().get("suggestion", seeded)!!.data).createdItemId
+        assertNotNull(db.cache().get("relation", "item:$made|evidence|capture:$SEEDED_CAPTURE"))
+        assertFalse(SEEDED_CAPTURE in after.captures.map { it.id })
 
         store.epochChanged(STALE_EPOCH)
         assertEquals(SyncOutcome.Synced(), engine.run(false))
@@ -162,6 +193,13 @@ class HubE2eTest {
     private companion object {
         const val APP_VERSION = "0.1.0"
         const val STALE_EPOCH = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
+
+        /** The title of the note the Suggestion hub_session.py seeds proposes, and the one this accept edits it to. */
+        const val SEEDED_TITLE = "e2e 검토 메모"
+        const val EDITED_TITLE = "e2e 검토 메모 (고침)"
+
+        /** The synthetic Capture the seeded Suggestion's one Locator rests on. */
+        const val SEEDED_CAPTURE = "9b2e4c1a-7d3f-4e8b-a6c5-1f0d2e3c4b5a"
 
         /** The Hub's 8 MiB chunk and a thousand bytes more: two chunks. */
         const val LARGE = 8 * 1024 * 1024 + 1000

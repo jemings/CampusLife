@@ -31,6 +31,9 @@ data class Suggestion(
     fun proposal(): Proposal = Proposal.read(action, proposed)
 
     fun locators(): List<Locator> = evidence.map(Locator::read)
+
+    /** Whether this build can accept it: of a known action, with evidence it can show. Otherwise it is only dismissed. */
+    fun acceptable(): Boolean = proposal() !is Proposal.Unknown && locators().none { it is Locator.Unknown }
 }
 
 /** The user's decision as the Hub recorded it. */

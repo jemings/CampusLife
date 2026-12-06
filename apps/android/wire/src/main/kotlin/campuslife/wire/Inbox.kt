@@ -19,23 +19,31 @@ data class Inbox(val suggestions: List<Suggestion>, val captures: List<Capture>)
         const val ROWS = 200
 
         fun of(rows: Iterable<CachedEntity>): Inbox {
-            val read = rows.sortedByDescending { it.rev }.map { FeedRow.read(it.entity, it.data) }
-            val related = read.filterIsInstance<FeedRow.OfRelation>()
-                .flatMapTo(HashSet()) { listOf(it.relation.from, it.relation.to) }
-            val attachments = read.filterIsInstance<FeedRow.OfAttachment>()
-                .groupBy({ it.attachment.captureId }, { it.attachment })
+            val read = rows.filter { it.entity in READ }.map { it.rev to FeedRow.read(it.entity, it.data) }
+            val related = read.mapNotNull { (it.second as? FeedRow.OfRelation)?.relation }
+                .flatMapTo(HashSet()) { listOf(it.from, it.to) }
+            val attachments = read.mapNotNull { (it.second as? FeedRow.OfAttachment)?.attachment }
+                .groupBy { it.captureId }
             return Inbox(
-                suggestions = read.filterIsInstance<FeedRow.OfSuggestion>()
-                    .map { it.suggestion }
-                    .filter { it.state == SuggestionState.OPEN },
-                captures = read.filterIsInstance<FeedRow.OfCapture>()
-                    .map { it.capture }
-                    .filter { capture -> anchors(capture, attachments[capture.id].orEmpty()).none(related::contains) },
+                suggestions = read.lastFirst { (it as? FeedRow.OfSuggestion)?.suggestion?.takeIf { it.state == SuggestionState.OPEN } },
+                captures = read.lastFirst { row ->
+                    (row as? FeedRow.OfCapture)?.capture
+                        ?.takeIf { capture -> anchors(capture.id, attachments[capture.id].orEmpty()).none(related::contains) }
+                },
             )
         }
 
-        private fun anchors(capture: Capture, attachments: List<Attachment>): List<String> =
-            listOf("capture:${capture.id}") +
-                attachments.flatMap { listOf("attachment:${it.id}", "blob:${it.blobSha256}") }
+        /**
+         * What a Relation reaching classifies the Capture [captureId] with [attachments], its own: the Capture, each
+         * Attachment and each of their Blobs, as Relation ends.
+         */
+        fun anchors(captureId: String, attachments: List<Attachment>): List<String> =
+            listOf("capture:$captureId") + attachments.flatMap { listOf("attachment:${it.id}", "blob:${it.blobSha256}") }
+
+        private val READ = setOf(EntityName.SUGGESTION, EntityName.CAPTURE, EntityName.ATTACHMENT, EntityName.RELATION)
+
+        /** The rows [pick] keeps, the greatest rev first; only they are sorted. */
+        private fun <T : Any> List<Pair<Long, FeedRow>>.lastFirst(pick: (FeedRow) -> T?): List<T> =
+            mapNotNull { (rev, row) -> pick(row)?.let { rev to it } }.sortedByDescending { it.first }.map { it.second }
     }
 }

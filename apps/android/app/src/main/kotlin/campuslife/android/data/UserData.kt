@@ -26,6 +26,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Queues the create of an Item from [data], its text NFC, and returns its id; holding the transaction. */
+internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
+    require(data.title.isNotEmpty()) { "an Item has a title" }
+    val id = UUID.randomUUID().toString()
+    val canonical = data.copy(
+        title = nfc(data.title),
+        body = data.body?.let { nfc(it) },
+        fields = data.fields.canonical().jsonObject,
+    )
+    enqueue(CreateItem(UUID.randomUUID().toString(), id, canonical), TransferState.PENDING)
+    return id
+}
+
+private fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
+
 /** One row a patch or delete names. */
 data class EntityRef(val entity: MutableEntity, val id: String)
 
@@ -44,7 +59,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     /** Creates an Item and returns its id. */
     fun create(data: ItemData): String {
-        val id = db.inTransaction { queueCreate(data) }
+        val id = db.inTransaction { db.queueCreate(data) }
         wrote()
         return id
     }
@@ -73,7 +88,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     fun findOrCreate(data: ItemData, same: (ItemView) -> Boolean): String {
         var created = false
         val id = db.inTransaction {
-            shownItems(db.outbox().itemLayers()).firstOrNull(same)?.id ?: queueCreate(data).also { created = true }
+            shownItems(db.outbox().itemLayers()).firstOrNull(same)?.id ?: db.queueCreate(data).also { created = true }
         }
         if (created) wrote()
         return id
@@ -84,19 +99,6 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
-
-    /** Holding the transaction. */
-    private fun queueCreate(data: ItemData): String {
-        require(data.title.isNotEmpty()) { "an Item has a title" }
-        val id = UUID.randomUUID().toString()
-        val canonical = data.copy(
-            title = nfc(data.title),
-            body = data.body?.let { nfc(it) },
-            fields = data.fields.canonical().jsonObject,
-        )
-        db.enqueue(CreateItem(UUID.randomUUID().toString(), id, canonical), TransferState.PENDING)
-        return id
-    }
 
     /** Holding the transaction; false when every key was already at its value and nothing was queued. */
     private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
@@ -186,8 +188,6 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     private fun JsonObject.with(key: String, value: JsonElement): JsonObject =
         JsonObject(if (value == JsonNull) this - key else this + (key to value))
-
-    private fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
 
     private companion object {
         const val ID = "id"

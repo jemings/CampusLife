@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestLogEvent
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -47,6 +49,7 @@ val e2eHubUrl = providers.environmentVariable("CAMPUSLIFE_E2E_URL")
 val e2eOffer = providers.environmentVariable("CAMPUSLIFE_E2E_OFFER")
 
 tasks.withType<Test>().configureEach {
+    testLogging.events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
     inputs.file(referenceDdl)
         .withPropertyName("referenceDdl")
         .withPathSensitivity(PathSensitivity.NONE)

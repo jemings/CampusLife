@@ -34,6 +34,7 @@ val contractPackage = layout.projectDirectory.dir("../../../packages/api-contrac
 val contractFixtures = contractPackage.dir("fixtures")
 val contractSchemas = contractPackage.dir("schemas")
 val contractInit = contractPackage.file("src/campuslife_contracts/__init__.py")
+val mainSources = listOf(layout.projectDirectory.dir("src/main"), layout.projectDirectory.dir("../app/src/main"))
 
 tasks.test {
     // InboxTest prints its timing on synthetic rows, which the PR of #64 quotes (decision 7).
@@ -50,6 +51,11 @@ tasks.test {
     systemProperty("campuslife.contract.fixtures", contractFixtures.asFile.canonicalPath)
     systemProperty("campuslife.contract.schemas", contractSchemas.asFile.canonicalPath)
     systemProperty("campuslife.contract.init", contractInit.asFile.canonicalPath)
+    // ArtRegexTest reads the main sources of both modules for regex flags ART refuses.
+    mainSources.forEachIndexed { n, dir ->
+        inputs.dir(dir).withPropertyName("mainSources$n").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    systemProperty("campuslife.android.sources", mainSources.joinToString(File.pathSeparator) { it.asFile.canonicalPath })
 }
 
 tasks.register<JavaExec>("contractHarness") {
