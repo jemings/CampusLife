@@ -216,8 +216,8 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, onEdit: () -> U
 private fun Decisions(card: Review.Card, actions: InboxActions, onEdit: () -> Unit) {
     val id = card.suggestion.id
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { actions.accept(id) }) { Text(stringResource(R.string.inbox_accept)) }
         card.form?.let { form ->
+            Button(onClick = { actions.accept(id) }) { Text(stringResource(R.string.inbox_accept)) }
             if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit) { Text(stringResource(R.string.inbox_edit)) }
         }
         TextButton(onClick = { actions.dismiss(id) }) { Text(stringResource(R.string.inbox_dismiss)) }
