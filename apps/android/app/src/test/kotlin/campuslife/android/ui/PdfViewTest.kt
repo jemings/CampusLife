@@ -319,6 +319,7 @@ class PdfViewTest {
         val config = compose.onNodeWithTag(PDF_SLIDER_TAG).fetchSemanticsNode().config
 
         assertEquals(text(R.string.pdf_position, 13, 300), config.getOrNull(SemanticsProperties.StateDescription))
+        assertEquals(listOf(text(R.string.pdf_slider)), config.getOrNull(SemanticsProperties.ContentDescription))
     }
 
     @Test
