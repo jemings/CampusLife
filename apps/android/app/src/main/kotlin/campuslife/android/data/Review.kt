@@ -71,6 +71,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      * One Suggestion as shown. [form] is null for one that is only dismissed. [pairAccepted] when one it conflicts with is
      * accepted, by the Hub or by a decision of this device on its way (decision 4). [snapshots] holds, by sha256, what
      * each Blob its web_snapshot Locators rest on was fetched as, of those whose Artifact is cached (decision 1).
+     * [patchedTitle] is the title of the Item a patch_item changes, as cached; null for another action, or when that
+     * Item is not cached.
      */
     data class Card(
         val suggestion: Suggestion,
@@ -78,19 +80,27 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val pairAccepted: Boolean,
         val form: AcceptForm?,
         val snapshots: Map<String, Snapshot>,
+        val patchedTitle: String? = null,
     )
 
     /**
      * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
-     * first. A value: it reads no database, and any thread may read it.
+     * first, and the cards of the Suggestions this device [decided] that are no longer open, the last decided first, as
+     * many as the Outbox keeps of its decisions and at most [Inbox.ROWS] (decision 3). A value: it reads no database,
+     * and any thread may read it.
      */
-    class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val cardOf: (String) -> Card?) {
+    class Shown internal constructor(
+        val cards: List<Card>,
+        val captures: List<Capture>,
+        val decided: List<Card>,
+        private val cardOf: (String) -> Card?,
+    ) {
         private val lock = Any()
 
         /**
-         * The card of any cached Suggestion, a decided one too. The Item an accept made is known for a Suggestion this
-         * device decided, and the Item a patch changes for an open one; another card's [Card.form] is judged within
-         * the patch's set, and its [Decision.Accepted.item] is null.
+         * The card of any cached Suggestion, a decided one too. The Item an accept made, and the Item a patch changes,
+         * are known for the cards shown and the Suggestions this device decided; another card's [Card.form] is judged
+         * within the patch's set, its [Card.patchedTitle] and [Decision.Accepted.item] are null.
          */
         fun card(suggestionId: String): Card? = synchronized(lock) { cardOf(suggestionId) }
     }
@@ -191,8 +201,8 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     }
 
     /**
-     * Reads, by id, the Items the shown cards need besides [layers]: the one each open patch changes, and the one each
-     * accept of this device made.
+     * Reads, by id, the Items the shown cards need besides [layers]: the one each patch shown, open or decided here,
+     * changes, and the one each accept of this device made.
      */
     private fun shownOf(layers: List<ReviewLayer>): Shown {
         val read = read(layers)
@@ -201,7 +211,13 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         fun suggestion(id: String): Suggestion? =
             decoded.getOrPut(id) { read.suggestions[id]?.let { wireJson.decodeFromJsonElement(Suggestion.serializer(), it.data) } }
 
-        val patched = read.inbox.suggestions.mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
+        val open = read.inbox.suggestions.mapTo(HashSet()) { it.id }
+        val decided = read.last.values.sortedByDescending { it.seq }.asSequence()
+            .filter { it.id !in open }
+            .mapNotNull { suggestion(it.id) }
+            .take(Inbox.ROWS)
+            .toList()
+        val patched = (read.inbox.suggestions + decided).mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
         val made = read.last.keys.mapNotNull { id -> suggestion(id)?.takeIf { it.state == SuggestionState.ACCEPTED }?.createdItemId }
         val items = (patched + made).distinct().chunked(IDS_PER_QUERY)
             .flatMap { ids -> db.cache().rowsIn(ITEM, ids) }
@@ -223,13 +239,16 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 snapshots = suggestion.locators().filterIsInstance<Locator.WebSnapshot>()
                     .mapNotNull { locator -> read.snapshots[locator.blob]?.let { locator.blob to it } }
                     .toMap(),
+                patchedTitle = patch?.let { items[it.id] }?.get("title")?.jsonPrimitive?.content,
             )
         }
 
         val cards = HashMap<String, Card?>()
+        fun shown(suggestion: Suggestion): Card = card(suggestion).also { cards[suggestion.id] = it }
         return Shown(
-            cards = read.inbox.suggestions.map { suggestion -> card(suggestion).also { cards[suggestion.id] = it } },
+            cards = read.inbox.suggestions.map(::shown),
             captures = read.inbox.captures,
+            decided = decided.map(::shown),
             cardOf = { id -> cards.getOrPut(id) { suggestion(id)?.let(::card) } },
         )
     }
