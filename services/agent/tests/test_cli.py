@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from campuslife_hub import admin_client, admin_token, backup, devices, host, mutations, office_tool, tailscale_check
+from campuslife_hub import admin_client, admin_token, backup, devices, ffmpeg_tool, host, mutations, office_tool, tailscale_check
 from campuslife_hub.admin_auth import hub_proof
 from campuslife_hub.cli import main
 from campuslife_hub.clock import instant
@@ -589,7 +589,7 @@ async def test_serve_puts_the_sync_listener_on_8730_beside_the_admin_listener_an
 
     [(config, registry, sync_app)] = started
     assert registry.job_types == default_registry().job_types
-    assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
+    assert [name for name, _ in registry.planners] == ["files", "web_snapshots", "lectures"]
     assert (config.admin_port, config.sync_port) == (8731, 8730)
     assert config.devices == DeviceSettings(public_url=None, dormant_after=timedelta(days=90))
     assert config.trash_after == timedelta(days=30)
@@ -630,7 +630,7 @@ def test_serve_with_no_web_snapshots_serves_a_registry_that_fetches_nothing(tmp_
 
     [registry] = started
     assert "fetch.web_snapshot" not in registry.job_types
-    assert [name for name, _ in registry.planners] == ["files"]
+    assert [name for name, _ in registry.planners] == ["files", "lectures"]
 
 
 def test_serve_takes_a_dormant_period_of_up_to_a_hundred_years(tmp_path, monkeypatch):
@@ -1381,6 +1381,30 @@ def test_serve_with_libreoffice_converts_with_the_soffice_it_names_once_it_said_
     assert asked == [((str(soffice),), (str(soffice.with_name("unopkg")),))]
     assert {"render.libreoffice", "render.libreoffice_hwp"} <= set(registry.job_types)
     assert registry.tools["libreoffice"].ready and registry.tools["h2orestart"].ready
+
+
+def test_serve_decodes_recordings_with_the_ffmpeg_named_and_says_when_there_is_none(tmp_path, monkeypatch):
+    root = tmp_path / "CampusLife"
+    hub(root, "init")
+    asked, started = [], []
+
+    async def answering(ffmpeg):
+        asked.append(ffmpeg)
+        return ffmpeg_tool.Probed(ffmpeg_tool.FFmpeg((str(ffmpeg),), "7.1"), "ffmpeg 7.1") if ffmpeg is not None else ffmpeg_tool.NOT_SET
+
+    monkeypatch.setattr(ffmpeg_tool, "probe_installed", answering)
+    monkeypatch.setattr(host, "run_hub", lambda root, config, *, registry, sync_app: started.append(registry))
+    monkeypatch.setattr(host, "run", lambda ran: None)
+    monkeypatch.chdir(tmp_path)
+
+    assert hub(root, "serve", "--ffmpeg", str(Path("ffmpeg", "bin", "ffmpeg"))) == 0
+    assert hub(root, "serve") == 0
+
+    named, unnamed = started
+    assert asked == [tmp_path / "ffmpeg" / "bin" / "ffmpeg", None]
+    assert named.tools["ffmpeg"].ready and named.tools["ffmpeg"].said == "ffmpeg 7.1"
+    assert unnamed.tools["ffmpeg"] == ffmpeg_tool.NOT_SET.status()
+    assert {"transcribe.segment", "see.photo", "lecture.note"} <= named.job_types & unnamed.job_types
 
 
 def test_serve_without_libreoffice_probes_nothing_and_registers_no_converter(tmp_path, monkeypatch):

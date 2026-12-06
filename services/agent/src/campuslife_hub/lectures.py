@@ -1,0 +1,626 @@
+"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15): what the Hub makes of the recordings and photos
+about a lecture_session Item.
+
+Each audio_segment Blob is transcribed by a job of its own (transcribe.segment): ffmpeg decodes it, audio.pieces cuts
+it into 30-60 s pieces at its pauses, each piece goes to speech recognition, and its transcript Artifact, subject the
+segment's Blob, holds one paragraph block per piece with that piece's span of the segment. Each photo Blob is
+described by a job of its own (see.photo): a JPEG goes without its APP1 segments, and its image_description Artifact
+holds one block resting on the whole image. Once every one of those jobs about a session has ended, the session's note
+(lecture.note) is written in one call: the prompt holds the blocks of their current Artifacts that the note's
+provider may take, each named by an alias; the model cites aliases, and the Hub turns each it held into Locators, a
+place on a recording anchored by its Capture when the Capture has a timeline. Its lecture_note Artifact and the
+assignments and exams it proposes are recorded in one transaction.
+
+plan_session converges (decision 3): it plans a job for each input that has none, reuses each input's latest job
+otherwise, and plans the note from what those jobs made, so planning again plans nothing new until an input changes.
+It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
+model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
+whatever is set when it runs; the Artifact records the one the gateway sent to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import shutil
+import unicodedata
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from campuslife_contracts import canonical_json, validate
+from campuslife_contracts.timeline import capture_ms, position_at
+
+from . import artifacts, citations, jobs, policy, store, suggestions
+from .audio import NotPcm, pieces
+from .clock import DISPLAY_ZONE, instant
+from .db import Snapshot, Tx
+from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
+from .ingest import REPROCESS, CaptureView
+from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
+from .jpeg import NotJpeg, is_jpeg, without_app1
+from .providers import Audio, Capability, Image, Prompt, Route
+from .providers import settings as provider_settings
+from .providers.gateway import AlreadyMade, Denied, ProviderGateway
+from .store import Entity, EntityRef
+
+if TYPE_CHECKING:
+    from .job_runner import JobContext, JobRegistry
+
+log = logging.getLogger(__name__)
+
+TRANSCRIBE = "transcribe.segment"
+SEE = "see.photo"
+NOTE = "lecture.note"
+TRANSCRIPT = "transcript"
+IMAGE_DESCRIPTION = "image_description"
+"""What a photo shows, as a model described it: an open artifact_type, its body artifact/body."""
+LECTURE_NOTE = "lecture_note"
+PLANNER = "lectures"
+LECTURE_SESSION = "lecture_session"
+
+TRANSCRIBE_PIPELINE = Pipeline("transcribe.segment-1")
+SEE_PIPELINE = Pipeline("see.photo-1", prompt_version="see.photo-1")
+NOTE_PIPELINE = Pipeline("lecture.note-1", prompt_version="lecture.note-1")
+
+UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
+"""The job each role of an input gets."""
+MADE = {TRANSCRIBE: TRANSCRIPT, SEE: IMAGE_DESCRIPTION}
+CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE}
+SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobState.CANCELLED})
+
+DECODED = "decoded.wav"
+PHOTO_MAX_BYTES = 20 << 20
+"""The largest photo sent; a phone's JPEG is a few MB."""
+WHOLE_IMAGE = [0, 0, 1, 1]
+SEE_MAX_OUTPUT_TOKENS = 1024
+SEE_PROMPT = (
+    "This photo was taken during a lecture. For a study note, write out the text, formulas and diagrams it shows, "
+    "such as those on a board, a slide or a handout, as they are and in the language they are written in, and say "
+    "briefly what the rest shows. Do not identify or describe people."
+)
+NOTE_MAX_OUTPUT_TOKENS = 8192
+"""Not measured (측정하지 않음): a note of a 75-minute lecture; #138 measures it against a real provider."""
+BLOCK_CHARS = 4000
+NOTE_BLOCK_TYPES = ("heading", "paragraph", "question", "quiz")
+SUGGESTED_KINDS = {"assignment": "due_at", "exam": "starts_at"}
+"""The Item kinds a note proposes, and the column its date goes in."""
+NOTE_INSTRUCTIONS = (
+    "Write a study note of a lecture from the blocks below and from nothing else, in the language of the lecture. "
+    "Each block is given after its mark, such as [B:1]; a block marked (photo) describes a photo taken in the lecture. "
+    "Return blocks in reading order: heading, paragraph (write a formula in its text), question (a question to review "
+    "the lecture with) and quiz (a multiple-choice question: its choices, the index of the right one from 0, and why "
+    "it is right). For each block, cites lists the aliases of the blocks it rests on, such as B:1, one alias to an "
+    "item. Return in suggestions each assignment or exam the lecture announced: its title, its date (YYYY-MM-DD) and "
+    "time (HH:MM, Korea time) when they were said, null otherwise, and the aliases it rests on. Write no mark in text."
+)
+_NULLABLE_TEXT = {"type": ["string", "null"]}
+_CITES = {"type": "array", "items": {"type": "string"}}
+NOTE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["blocks", "suggestions"],
+    "properties": {
+        "blocks": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["type", "text", "cites", "choices", "answer", "explanation"],
+            "properties": {
+                "type": {"type": "string", "enum": list(NOTE_BLOCK_TYPES)},
+                "text": {"type": "string"},
+                "cites": _CITES,
+                "choices": {"type": ["array", "null"], "items": {"type": "string"}},
+                "answer": {"type": ["integer", "null"]},
+                "explanation": _NULLABLE_TEXT,
+            },
+        }},
+        "suggestions": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "title", "date", "time", "cites"],
+            "properties": {
+                "kind": {"type": "string", "enum": list(SUGGESTED_KINDS)},
+                "title": {"type": "string"},
+                "date": _NULLABLE_TEXT,
+                "time": _NULLABLE_TEXT,
+                "cites": _CITES,
+            },
+        }},
+    },
+}
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+TIME = re.compile(r"[0-9]{2}:[0-9]{2}")
+
+
+def block_id(job_key: str, ordinal: int) -> str:
+    """A transcript's or a note's block id: sha256 of canonical_json([job_key, ordinal]), as their schemas say."""
+    return hashlib.sha256(canonical_json([job_key, ordinal])).hexdigest()
+
+
+def _text(value: object) -> str:
+    return unicodedata.normalize("NFC", value).strip() if isinstance(value, str) else ""
+
+
+def _whole(sha256: str) -> dict:
+    return {"v": 1, "kind": "image_region", "blob": sha256, "box": list(WHOLE_IMAGE)}
+
+
+@dataclass(frozen=True)
+class Input:
+    """A recording segment or a photo about a session, and the Capture holding it."""
+
+    attachment: dict
+    capture: dict
+
+    @property
+    def sha256(self) -> str:
+        return self.attachment["blob_sha256"]
+
+    @property
+    def job_type(self) -> str:
+        return UPSTREAM[self.attachment["role"]]
+
+
+def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
+    """The audio_segment and photo Attachments about the session, linked one by one or by their Capture: by Capture
+    (created_at, id), a Capture's segments in seq order before its photos in the order committed; a Blob once."""
+    sources = runner.execute(
+        "SELECT json_extract(data, '$.from') FROM relations WHERE json_extract(data, '$.type') = 'about' AND json_extract(data, '$.to') = ?",
+        (f"{Entity.ITEM}:{session_id}",),
+    ).fetchall()
+    attachment_ids = sorted({source.removeprefix("attachment:") for (source,) in sources if source.startswith("attachment:")})
+    capture_ids = sorted({source.removeprefix("capture:") for (source,) in sources if source.startswith("capture:")})
+    rows = runner.execute(
+        "SELECT rowid, data FROM attachments WHERE id IN (SELECT value FROM json_each(?)) OR capture_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(attachment_ids), json.dumps(capture_ids)),
+    ).fetchall()
+    captures: dict[str, dict | None] = {}
+    held = []
+    for rowid, data in rows:
+        attachment = json.loads(data)
+        if attachment.get("role") not in UPSTREAM:
+            continue
+        capture_id = attachment["capture_id"]
+        if capture_id not in captures:
+            captures[capture_id] = store.get(runner, EntityRef(Entity.CAPTURE, capture_id))
+        if captures[capture_id] is not None:
+            held.append((rowid, attachment, captures[capture_id]))
+    held.sort(key=lambda each: (each[2]["created_at"], each[2]["id"], each[1]["role"] != "audio_segment", each[1].get("seq", 0), each[0]))
+    inputs: dict[str, Input] = {}
+    for _, attachment, capture in held:
+        inputs.setdefault(attachment["blob_sha256"], Input(attachment, capture))
+    return list(inputs.values())
+
+
+def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[str]:
+    """The lecture sessions these Attachments are about, by a link of their own or of their Capture."""
+    sources = sorted({f"attachment:{each['id']}" for each in attachments} | {f"capture:{each['capture_id']}" for each in attachments})
+    rows = runner.execute(
+        "SELECT DISTINCT json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.type') = 'about'"
+        " AND json_extract(data, '$.from') IN (SELECT value FROM json_each(?)) ORDER BY 1",
+        (json.dumps(sources),),
+    ).fetchall()
+    found = []
+    for (target,) in rows:
+        ref = EntityRef.parse(target)
+        if ref is not None and ref.entity is Entity.ITEM:
+            item = store.get(runner, ref)
+            if item is not None and item.get("kind") == LECTURE_SESSION:
+                found.append(ref.id)
+    return found
+
+
+def _route(routes: Mapping[Capability, Route], capability: Capability) -> dict | None:
+    route = routes.get(capability)
+    return None if route is None else {"provider": route.provider, "model": route.model}
+
+
+def _route_of(job: Job) -> Route | None:
+    named = job.params.get("route")
+    return None if named is None else Route(named["provider"], named["model"])
+
+
+def _latest(runner: Tx | Snapshot, job_type: str, subject_ref: str) -> Job | None:
+    found = [job for job in jobs.of_subject(runner, subject_ref) if job.job_type == job_type and not jobs.is_released(job)]
+    return found[-1] if found else None
+
+
+def _keyed(runner: Tx | Snapshot, job_key: str) -> Job | None:
+    row = runner.execute("SELECT id FROM processing_jobs WHERE job_key = ?", (job_key,)).fetchone()
+    return None if row is None else jobs.get(runner, row[0])
+
+
+def plan_session(
+    runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], reprocess: str | None = None,
+    captures: Collection[str] = frozenset(),
+) -> list[JobSpec]:
+    """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
+    of captures; and once every input's job has ended, the note of what they made that the note's provider takes
+    (its policies are takes), counting in its params the inputs it may not take (decision 7). An input's job is planned
+    whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10)."""
+    session = store.get(runner, EntityRef(Entity.ITEM, session_id))
+    if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
+        return []
+    routes = provider_settings.read(runner).routes
+    planned: list[JobSpec] = []
+    settled = True
+    contents: list[str] = []
+    excluded = 0
+    for each in session_inputs(runner, session_id):
+        subject = f"blob:{each.sha256}"
+        nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
+        job = _latest(runner, each.job_type, subject) if nonce is None else None
+        if job is None:
+            params = {"route": _route(routes, CAPABILITY[each.job_type]), **({REPROCESS: nonce} if nonce is not None else {})}
+            spec = JobSpec(each.job_type, subject, (each.sha256,), params)
+            job = _keyed(runner, jobs.job_key(spec, registry.pipeline(each.job_type)))
+            if job is None:
+                planned.append(spec)
+                settled = False
+                continue
+        if job.state not in SETTLED:
+            settled = False
+            continue
+        if policy.effective_policy(runner, [subject]) not in takes:
+            excluded += 1
+            continue
+        made = artifacts.current(runner, subject, MADE[each.job_type])
+        if made is not None:
+            contents.append(made["content_blob"])
+    if not settled or not contents:
+        return planned
+    params = {"session": session_id, "inputs": contents, "excluded": excluded, "route": _route(routes, Capability.GENERATE)}
+    return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(contents), params)]
+
+
+@dataclass(frozen=True)
+class _Source:
+    """An Artifact the note reads, the input it was made of and that input's Capture."""
+
+    artifact: dict
+    input: Input
+    segments: int
+    """How many audio_segment Attachments the Capture has."""
+
+    def refs(self, block: Mapping) -> list[dict]:
+        """The block's refs as the note cites them: a segment's span on the Capture's recording when its timeline
+        places it, and a photo's place on it when the photo was taken during it."""
+        timeline = self.input.capture.get("timeline")
+        refs = []
+        for ref in block.get("refs", ()):
+            if timeline is not None and ref.get("kind") == "media_time" and "blob" in ref and self.input.attachment["role"] == "audio_segment":
+                seq = self.input.attachment.get("seq", 0)
+                start = capture_ms(timeline, self.segments, seq, ref["start_ms"])
+                end = capture_ms(timeline, self.segments, seq, ref["end_ms"])
+                if start is not None and end is not None:
+                    ref = {"v": 1, "kind": "media_time", "capture": self.input.capture["id"], "start_ms": start, "end_ms": end}
+            refs.append(dict(ref))
+        taken = self.input.attachment.get("captured_mono_ns")
+        if self.input.attachment["role"] == "photo" and timeline is not None and taken is not None:
+            at = position_at(timeline, taken)
+            if at is not None:
+                refs.append({"v": 1, "kind": "media_time", "capture": self.input.capture["id"], "start_ms": at, "end_ms": at})
+        return refs
+
+
+@dataclass(frozen=True)
+class _Session:
+    title: str
+    course_id: str
+    course_title: str
+    sources: tuple[_Source, ...]
+
+
+def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
+    """What the note job reads, or why it cannot be written."""
+    session_id = job.params["session"]
+    session = store.get(snap, EntityRef(Entity.ITEM, session_id))
+    if session is None:
+        return f"lecture session {session_id} is not in the Hub"
+    course_id = session["fields"]["course_id"]
+    course = store.get(snap, EntityRef(Entity.ITEM, course_id)) or {}
+    by_blob = {each.sha256: each for each in session_inputs(snap, session_id)}
+    sources = []
+    for content in job.params["inputs"]:
+        row = snap.execute(
+            "SELECT data FROM artifacts WHERE content_blob = ? AND artifact_type IN (?, ?) ORDER BY rowid LIMIT 1", (content, TRANSCRIPT, IMAGE_DESCRIPTION),
+        ).fetchone()
+        if row is None:
+            return f"the Hub holds no transcript or photo description in Blob {content}"
+        artifact = json.loads(row[0])
+        made_of = by_blob.get(artifact["subject_ref"].removeprefix("blob:"))
+        if made_of is None:
+            return f"{artifact['subject_ref']} is no longer about lecture session {session_id}"
+        (segments,) = snap.execute(
+            "SELECT count(*) FROM attachments WHERE capture_id = ? AND json_extract(data, '$.role') = 'audio_segment'", (made_of.capture["id"],),
+        ).fetchone()
+        sources.append(_Source(artifact, made_of, segments))
+    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources))
+
+
+def _note_block(written: object) -> tuple[str, str, dict | None] | None:
+    """A block the model wrote as (block_type, text, payload), or None when it is not one a note holds."""
+    if not isinstance(written, Mapping) or written.get("type") not in NOTE_BLOCK_TYPES:
+        return None
+    text = _text(written.get("text"))
+    if not text:
+        return None
+    if written["type"] != "quiz":
+        return written["type"], text, None
+    choices, answer = written.get("choices"), written.get("answer")
+    if not isinstance(choices, list) or not all(isinstance(choice, str) for choice in choices):
+        return None
+    choices = [_text(choice) for choice in choices]
+    if len(choices) < 2 or not all(choices):
+        return None
+    if isinstance(answer, bool) or not isinstance(answer, int) or not 0 <= answer < len(choices):
+        return None
+    payload = {"choices": choices, "answer": answer}
+    explanation = _text(written.get("explanation"))
+    return "quiz", text, payload | ({"explanation": explanation} if explanation else {})
+
+
+def _cited(cites: object, held: citations.Allowed) -> tuple[list[dict], int]:
+    """The Locators of the aliases cited that the prompt held, each once, and how many cited were not."""
+    locators: list[dict] = []
+    refused = 0
+    for alias in cites if isinstance(cites, list) else ():
+        try:
+            found = citations.resolve([alias], held)
+        except citations.CitationRefused:
+            refused += 1
+            continue
+        locators += [locator for locator in found if locator not in locators]
+    return locators, refused
+
+
+def _when(day: object, at: object) -> tuple[str | dict, bool] | None:
+    """The date the model gave, as an instant of that time in Korea, or as a local_date there when no time was given,
+    and whether it is all day."""
+    if not isinstance(day, str) or not DATE.fullmatch(day):
+        return None
+    try:
+        parsed = date.fromisoformat(day)
+    except ValueError:
+        return None
+    if isinstance(at, str) and TIME.fullmatch(at):
+        try:
+            clock = time.fromisoformat(at)
+        except ValueError:
+            clock = None
+        if clock is not None:
+            return instant(datetime.combine(parsed, clock, tzinfo=DISPLAY_ZONE)), False
+    return {"date": parsed.isoformat(), "tz": DISPLAY_ZONE.key}, True
+
+
+def _proposal(written: object, course_id: str, held: citations.Allowed) -> tuple[dict | None, list[dict], int]:
+    """A create_item the model suggested, its evidence and how many of its citations were refused; None for one that
+    names no known kind or no title."""
+    if not isinstance(written, Mapping):
+        return None, [], 0
+    evidence, refused = _cited(written.get("cites"), held)
+    title = _text(written.get("title"))
+    kind = written.get("kind")
+    if kind not in SUGGESTED_KINDS or not title:
+        return None, evidence, refused
+    proposed = {"kind": kind, "title": title, "fields": {"course_id": course_id}}
+    when = _when(written.get("date"), written.get("time"))
+    if when is not None:
+        proposed[SUGGESTED_KINDS[kind]], proposed["all_day"] = when
+    return proposed, evidence, refused
+
+
+def _gateway(context: JobContext) -> ProviderGateway:
+    if context.gateway is None:
+        raise RuntimeError("a lecture job sends to a provider and the runner has no gateway")
+    return context.gateway
+
+
+def _held(context: JobContext, sha256: str) -> Path:
+    path = context.blobs.path_of(sha256)
+    if not path.is_file():
+        raise FileNotFoundError(f"the file of Blob {sha256} is missing")
+    return path
+
+
+async def _recorded(context: JobContext, job: Job, artifact_type: str, body: dict, schema: str, *, route: Route | None, then=None) -> Finished:
+    """Record body as the job's Artifact, and in the same transaction what then does with it."""
+    violations = validate(schema, body)
+    if violations:
+        return Failed(f"the {artifact_type} body breaks the contract: {violations}")
+    content = await context.blobs.put_bytes(canonical_json(body))
+
+    def record(tx: Tx) -> None:
+        artifact = artifacts.record(tx, job, artifact_type, content.sha256, route=route)
+        if then is not None:
+            then(tx, artifact)
+
+    try:
+        await context.db.write(record)
+    except artifacts.BreaksContract as error:
+        return Failed(str(error), OutcomeCode.UNSUPPORTED)
+    return Succeeded()
+
+
+class Lectures:
+    """The lecture pipeline's handlers, planner and end hooks; decoder is the ffmpeg the probe found, or None."""
+
+    def __init__(self, decoder: Decoder | None) -> None:
+        self.decoder = decoder
+
+    def register(self, registry: JobRegistry) -> None:
+        registry.handle(TRANSCRIBE, TRANSCRIBE_PIPELINE, self.transcribe)
+        registry.handle(SEE, SEE_PIPELINE, self.see)
+        registry.handle(NOTE, NOTE_PIPELINE, self.note)
+        registry.plan(PLANNER, self.plan)
+        registry.on_end(TRANSCRIBE, self.ended)
+        registry.on_end(SEE, self.ended)
+
+    async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
+        """What the sessions the Capture is about need; nothing on a Hub without a provider gateway."""
+        gateway = context.gateway
+        if gateway is None:
+            return []
+
+        def planned(snap: Snapshot) -> list[JobSpec]:
+            takes = gateway.takes_in(snap, Capability.GENERATE)
+            return [
+                spec
+                for session_id in sessions_about(snap, view.attachments)
+                for spec in plan_session(snap, context.registry, session_id, takes=takes, reprocess=view.reprocess, captures={view.capture["id"]})
+            ]
+
+        return await context.db.read(planned)
+
+    def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
+        """A segment's or photo's job ended: plan again each session its Blob is about."""
+        if context.gateway is None:
+            return
+        held = [json.loads(data) for (data,) in tx.execute("SELECT data FROM attachments WHERE blob_sha256 = ?", (job.subject_ref.removeprefix("blob:"),))]
+        takes = context.gateway.takes_in(tx, Capability.GENERATE)
+        for session_id in sessions_about(tx, held):
+            for spec in plan_session(tx, context.registry, session_id, takes=takes):
+                context.registry.enqueue(tx, spec)
+
+    async def transcribe(self, job: Job, context: JobContext) -> Finished:
+        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
+            return Succeeded()
+        if self.decoder is None:
+            return Blocked(OutcomeCode.NEEDS_CONVERSION, "ffmpeg is not set, so the segment cannot be decoded: serve --ffmpeg PATH names it, then retry")
+        gateway = _gateway(context)
+        sha256 = job.inputs[0]
+        source = _held(context, sha256)
+        work = context.work_dir(job)
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        try:
+            await self.decoder.decode(source, work / DECODED, work)
+            cut = await asyncio.to_thread(pieces, work / DECODED)
+        except CannotStart as error:
+            return Blocked(OutcomeCode.NEEDS_CONVERSION, f"{error}; once it is back, retry")
+        except (DecodeFailed, NotPcm) as error:
+            return Failed(f"the segment could not be decoded: {error}", OutcomeCode.CORRUPT)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        inputs, route = [f"blob:{sha256}"], _route_of(job)
+        sent = [Audio(piece.wav, "audio/wav", piece.duration_ms) for piece in cut]
+        if sent:
+            judged = await gateway.judge(Capability.TRANSCRIBE, inputs, sent, job_key=job.job_key, route=route)
+            if isinstance(judged, Denied):
+                return judged.blocked()
+            if isinstance(judged, AlreadyMade):
+                return Succeeded()
+        blocks, used = [], None
+        for piece, audio in zip(cut, sent, strict=True):
+            answered = await gateway.transcribe(inputs, audio, job_key=job.job_key, route=route)
+            if isinstance(answered, Denied):
+                return answered.blocked()
+            if isinstance(answered, AlreadyMade):
+                return Succeeded()
+            used = answered.route
+            text = _text(answered.reply.text)
+            if text:
+                ref = {"v": 1, "kind": "media_time", "blob": sha256, "start_ms": piece.start_ms, "end_ms": piece.end_ms}
+                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": text, "refs": [ref]})
+        body = {"v": 1, "blob": sha256, "blocks": blocks}
+        return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
+
+    async def see(self, job: Job, context: JobContext) -> Finished:
+        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, IMAGE_DESCRIPTION)) is not None:
+            return Succeeded()
+        gateway = _gateway(context)
+        sha256 = job.inputs[0]
+        source = _held(context, sha256)
+        if source.stat().st_size > PHOTO_MAX_BYTES:
+            return Failed(f"the photo is larger than {PHOTO_MAX_BYTES} bytes", OutcomeCode.UNSAFE_INPUT)
+        data = await asyncio.to_thread(source.read_bytes)
+        if data[4:8] == b"ftyp":
+            return Blocked(OutcomeCode.NEEDS_CONVERSION, "a HEIC, HEIF or AVIF photo is not sent; only a JPEG is, without its EXIF")
+        if not is_jpeg(data):
+            return Failed("the photo is not a JPEG", OutcomeCode.UNSUPPORTED)
+        try:
+            image = Image(without_app1(data), "image/jpeg", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
+        except NotJpeg as error:
+            return Failed(f"the photo is not a whole JPEG: {error}", OutcomeCode.CORRUPT)
+        answered = await gateway.see([f"blob:{sha256}"], image, job_key=job.job_key, route=_route_of(job))
+        if isinstance(answered, Denied):
+            return answered.blocked()
+        if isinstance(answered, AlreadyMade):
+            return Succeeded()
+        text = _text(answered.reply.text)
+        blocks = [{"id": block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [_whole(sha256)]}] if text else []
+        return await _recorded(context, job, IMAGE_DESCRIPTION, {"v": 1, "blocks": blocks}, "artifact/body", route=answered.route)
+
+    async def note(self, job: Job, context: JobContext) -> Finished:
+        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, LECTURE_NOTE)) is not None:
+            return Succeeded()
+        gateway = _gateway(context)
+        session = await context.db.read(lambda snap: _note_sources(snap, job))
+        if isinstance(session, str):
+            return Failed(session)
+
+        def read_blocks() -> list[tuple[str, dict, str]]:
+            held = []
+            for source in session.sources:
+                body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
+                label = "(photo) " if source.input.attachment["role"] == "photo" else ""
+                held += [(source.artifact["id"], {**block, "refs": source.refs(block)}, label) for block in body["blocks"] if block.get("text")]
+            return held
+
+        blocks = await asyncio.to_thread(read_blocks)
+        if not blocks:
+            return Failed("no transcript or photo description of the session holds any text to write a note from")
+        held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
+
+        def shown(block: Mapping) -> str:
+            text = block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…"
+            return citations.unmarked(text)
+
+        listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {label}{shown(block)}" for artifact_id, block, label in blocks)
+        heading = f"Course: {citations.unmarked(session.course_title)}\nLecture: {citations.unmarked(session.title)}"
+        prompt = Prompt(NOTE_INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
+        answered = await gateway.generate([f"blob:{content}" for content in job.params["inputs"]], prompt, job_key=job.job_key, route=_route_of(job))
+        if isinstance(answered, Denied):
+            return answered.blocked()
+        if isinstance(answered, AlreadyMade):
+            return Succeeded()
+        try:
+            written = json.loads(answered.reply.text)
+        except ValueError:
+            return Failed("the model's note is not JSON")
+        if not isinstance(written, Mapping) or not isinstance(written.get("blocks"), list) or not isinstance(written.get("suggestions"), list):
+            return Failed("the model's note is not the shape asked for")
+        note_blocks, refused_citations, refused_blocks = [], 0, 0
+        for each in written["blocks"]:
+            made = _note_block(each)
+            if made is None:
+                refused_blocks += 1
+                continue
+            block_type, text, payload = made
+            refs, refused = _cited(each.get("cites"), held)
+            refused_citations += refused
+            block = {"id": block_id(job.job_key, len(note_blocks)), "block_type": block_type, "text": text, "refs": refs}
+            note_blocks.append(block | ({"payload": payload} if payload is not None else {}))
+        proposals = []
+        for each in written["suggestions"]:
+            proposed, evidence, refused = _proposal(each, session.course_id, held)
+            refused_citations += refused
+            if proposed is not None:
+                proposals.append((proposed, evidence))
+        counted = [("inputs_excluded", job.params.get("excluded", 0)), ("citations_refused", refused_citations), ("blocks_refused", refused_blocks)]
+        warnings = [{"code": code, "payload": {"count": count}} for code, count in counted if count]
+        body = {"v": 1, "blocks": note_blocks, **({"warnings": warnings} if warnings else {})}
+
+        def propose(tx: Tx, artifact: dict) -> None:
+            for proposed, evidence in proposals:
+                try:
+                    suggestions.propose(tx, artifact["id"], "create_item", proposed, evidence)
+                except suggestions.InvalidSuggestion as error:
+                    log.warning("the note of job %s proposed what cannot be a Suggestion: %s", job.id, error)
+
+        return await _recorded(context, job, LECTURE_NOTE, body, "artifact/lecture_note", route=answered.route, then=propose)

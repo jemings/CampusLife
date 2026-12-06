@@ -47,7 +47,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from . import admin_client, autostart, backup, devices, fsck, host, ingest, office_tool, pipelines, sync_devices, tailscale_check
+from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, ingest, office_tool, pipelines, sync_devices, tailscale_check
 from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, NotTheHub
 from .admin_token import AdminTokenUnusable
 from .autostart import AutostartFailed, LogonTask
@@ -220,6 +220,10 @@ def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argpar
         "--libreoffice", metavar="PATH", type=_program,
         help="soffice of the LibreOffice that renders DOCX, PPTX, XLSX, DOC, PPT and XLS as PDF, in its program folder, and"
         " HWP and HWPX too when the H2Orestart extension is installed for all its users; without it these get no rendition",
+    )
+    parser.add_argument(
+        "--ffmpeg", metavar="PATH", type=_program,
+        help="the ffmpeg that decodes recording segments for transcription; without it recordings are not transcribed",
     )
     parser.add_argument(
         "--no-web-snapshots", action="store_true",
@@ -527,7 +531,7 @@ def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
         ("--admin-port", arguments.admin_port), ("--sync-port", arguments.sync_port),
         ("--backup-keep", arguments.backup_keep), ("--backup-warn-days", arguments.backup_warn_days),
         ("--public-url", arguments.public_url), ("--dormant-after-days", arguments.dormant_after_days),
-        ("--trash-days", arguments.trash_days), ("--libreoffice", arguments.libreoffice),
+        ("--trash-days", arguments.trash_days), ("--libreoffice", arguments.libreoffice), ("--ffmpeg", arguments.ffmpeg),
     ) if value is not None]
     switches = ["--no-web-snapshots"] if arguments.no_web_snapshots else []
     serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))], *switches]
@@ -562,7 +566,8 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
                 trash_after=timedelta(days=arguments.trash_days),
             )
             office = asyncio.run(office_tool.probe_installed(arguments.libreoffice))
-            registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office)
+            ffmpeg = asyncio.run(ffmpeg_tool.probe_installed(arguments.ffmpeg))
+            registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office, ffmpeg=ffmpeg)
             host.run(host.run_hub(root, config, registry=registry, sync_app=sync_devices.sync_app))
         case "open":
             _open(root, not arguments.no_browser)

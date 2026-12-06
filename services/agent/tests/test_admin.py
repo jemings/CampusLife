@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException
 from opentelemetry import trace
 
 from campuslife_hub import admin as admin_app
-from campuslife_hub import admin_auth, artifacts, backup, jobs, mutations, store
+from campuslife_hub import admin_auth, artifacts, backup, ffmpeg_tool, jobs, mutations, store
 from campuslife_hub.admin import Admin, create_app
 from campuslife_hub.admin_auth import (
     HELLO_LIFETIME, LOGIN_CODE_LIFETIME, MAX_SIGNED_BODY_BYTES, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, hello_mac,
@@ -1186,7 +1186,10 @@ async def test_the_captures_page_and_status_say_when_the_hub_has_no_libreoffice_
         await log_in(client)
         page = (await client.get("/")).text
 
-    assert status["tools"] == {"libreoffice": {"ready": False, "said": missing.said}, "h2orestart": {"ready": False, "said": missing.hwp_said}}
+    assert status["tools"] == {
+        "libreoffice": {"ready": False, "said": missing.said}, "h2orestart": {"ready": False, "said": missing.hwp_said},
+        "ffmpeg": {"ready": False, "said": ffmpeg_tool.NOT_SET.said},
+    }
     assert f'<p class="fact">{missing.said}</p>' in page
     assert f'<p class="fact">{missing.hwp_said}</p>' in page
 
@@ -1201,5 +1204,8 @@ async def test_the_captures_page_says_nothing_of_a_libreoffice_that_answered(tmp
         await log_in(client)
         page = (await client.get("/")).text
 
-    assert status["tools"] == {"libreoffice": {"ready": True, "said": found.said}, "h2orestart": {"ready": True, "said": found.hwp_said}}
+    assert status["tools"] == {
+        "libreoffice": {"ready": True, "said": found.said}, "h2orestart": {"ready": True, "said": found.hwp_said},
+        "ffmpeg": {"ready": False, "said": ffmpeg_tool.NOT_SET.said},
+    }
     assert "LibreOffice" not in page and "H2Orestart" not in page
