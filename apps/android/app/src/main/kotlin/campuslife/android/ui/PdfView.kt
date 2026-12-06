@@ -143,7 +143,7 @@ internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
     if (page.width <= 0 || page.height <= 0 || width <= 0) return null
     val w = width.toDouble()
     val h = w * page.height / page.width
-    val scale = 1.0
+    val scale = minOf(1.0, MAX_PAGE_SIDE / maxOf(w, h), sqrt(MAX_PAGE_PIXELS / (w * h)))
     return maxOf(1, (w * scale).toInt()) to maxOf(1, (h * scale).toInt())
 }
 
