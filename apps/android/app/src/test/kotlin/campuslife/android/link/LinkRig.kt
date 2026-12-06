@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
@@ -39,7 +40,7 @@ class LinkRig(dir: File, workManagerUp: Boolean = true, sealer: Sealer? = null) 
     private val files = BlobFiles(File(dir, "blobs").apply { mkdirs() })
     val captures = CaptureOutbox(db, files, clock)
     val items = UserData(db)
-    val store = SyncStore(db, files, clock)
+    val store = SyncStore(db, files, clock, HubCopies(File(dir, "hub-copies"), clock))
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     val vault = PairingVault(File(dir, "link"), sealer ?: GcmSealer { key })
 

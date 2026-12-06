@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.SyncMeta
 import campuslife.android.data.SyncStore
@@ -70,7 +71,7 @@ class CampusTest {
             .allowMainThreadQueries()
             .build()
         db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
-        sync = SyncStore(db, BlobFiles(folder.newFolder("blobs")), clock)
+        sync = SyncStore(db, BlobFiles(folder.newFolder("blobs")), clock, HubCopies(folder.newFolder(), clock))
         campus = Campus(UserData(db))
     }
 

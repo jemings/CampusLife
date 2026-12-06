@@ -8,6 +8,7 @@ import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
@@ -87,7 +88,7 @@ class RecordingsTest {
         items = UserData(db)
         campus = Campus(items)
         captures = CaptureOutbox(db, files, wall)
-        sync = SyncStore(db, files, wall)
+        sync = SyncStore(db, files, wall, HubCopies(folder.newFolder(), wall))
         recorder = FakeRecorder()
         recordings = Recordings(root, campus, captures, { recorder }, clock)
         photos = Photos(captures, recordings, clock)

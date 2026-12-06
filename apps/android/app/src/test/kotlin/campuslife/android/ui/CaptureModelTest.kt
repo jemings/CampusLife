@@ -10,6 +10,7 @@ import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.SyncStore
@@ -51,7 +52,7 @@ class CaptureModelTest {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         val files = BlobFiles(folder.newFolder("blobs"))
         val captures = CaptureOutbox(db, files, Clock.systemUTC())
-        sync = SyncStore(db, files, Clock.systemUTC())
+        sync = SyncStore(db, files, Clock.systemUTC(), HubCopies(folder.newFolder(), Clock.systemUTC()))
         val campus = Campus(UserData(db))
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         model = CaptureModel(

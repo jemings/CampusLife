@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
+import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.LocalCleanup
@@ -31,7 +32,7 @@ class SettingsRig(dir: File, secure: Boolean = true) : AutoCloseable {
     val db: CampusLifeDatabase = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
     val files = BlobFiles(File(dir, "blobs").apply { mkdirs() })
     private val captures = CaptureOutbox(db, files, clock)
-    private val sync = SyncStore(db, files, clock).apply { knowHub(HUB_ID, EPOCH) }
+    private val sync = SyncStore(db, files, clock, HubCopies(File(dir, "hub-copies"), clock)).apply { knowHub(HUB_ID, EPOCH) }
     val settings = LocalSettings(context.getSharedPreferences("settings-rig", Context.MODE_PRIVATE))
     val model = SettingsModel(settings, LocalCleanup(db, files, clock) { settings.retentionDays }, { secure }, CoroutineScope(Dispatchers.Unconfined))
 

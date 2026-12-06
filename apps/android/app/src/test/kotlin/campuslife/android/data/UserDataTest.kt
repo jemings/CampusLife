@@ -76,7 +76,7 @@ class UserDataTest {
             .allowMainThreadQueries()
             .build()
         items = UserData(db)
-        sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock)
+        sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
     }
 
     @Test
@@ -368,7 +368,7 @@ class UserDataTest {
     fun `a page before the Hub is known is refused`() {
         val fresh = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         try {
-            val store = SyncStore(fresh, BlobFiles(File(folder.root, "other")), clock)
+            val store = SyncStore(fresh, BlobFiles(File(folder.root, "other")), clock, HubCopies(folder.newFolder(), clock))
             assertThrows(IllegalStateException::class.java) { store.applyPage(page(hasMore = false)) }
         } finally {
             fresh.close()

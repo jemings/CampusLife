@@ -1,11 +1,13 @@
 package campuslife.wire.harness
 
+import campuslife.wire.Attachment
 import campuslife.wire.CachedEntity
 import campuslife.wire.CloudPolicy
 import campuslife.wire.Inbox
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
+import campuslife.wire.Material
 import campuslife.wire.Occurrence
 import campuslife.wire.Timeline
 import campuslife.wire.captureMs
@@ -31,6 +33,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
 /** What one run found. Only forward and vector problems fail the run itself; the comparator judges the outputs. */
@@ -146,6 +149,21 @@ private class LocatorTextVector(val locator: JsonObject, val text: String)
 @Serializable
 private class InboxVector(val rows: List<CachedEntity>, val suggestions: List<String>, val captures: List<String>)
 
+@Serializable
+private class MaterialVector(val attachment: Attachment, val artifacts: List<JsonObject>, val expected: JsonObject)
+
+/** A Material as the material vectors write it: its name, and the Blob it opens when it opens one. */
+private fun Material.toVector(): JsonObject {
+    val (name, blob) = when (this) {
+        is Material.Original -> "original" to blob
+        is Material.Rendition -> "rendition" to blob
+        Material.NoRendition -> "no_rendition" to null
+        Material.Unsupported -> "unsupported" to null
+        Material.Identifying -> "identifying" to null
+    }
+    return JsonObject(listOfNotNull("material" to JsonPrimitive(name), blob?.let { "blob" to JsonPrimitive(it) }).toMap())
+}
+
 /** The words of the Hub's review page, which the locator_text vectors hold (#64 decision 6). */
 val hubWords = LocatorWords(
     page = { "p.$it" },
@@ -189,6 +207,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
             val inbox = Inbox.of(vector.rows)
             Pair(inbox.suggestions.map { it.id }, inbox.captures.map { it.id }) to Pair(vector.suggestions, vector.captures)
         }
+    } + jsonFiles(root.resolve("material")).map { path ->
+        agrees(root, path, MaterialVector.serializer()) { Material.of(it.attachment, it.artifacts).toVector() to it.expected }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {

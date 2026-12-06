@@ -188,6 +188,7 @@ class FakeHub(
             asked.method == "PUT" && parts.size == 6 && parts[4] == "chunks" -> chunk(request, parts[3], parts[5].toLong(), asked.body!!)
             asked.method == "POST" && parts.size == 5 && parts[4] == "finalize" -> finish(request, parts[3])
             asked.method == "POST" && asked.path == "/v1/mutations" -> mutations(request, asked.text())
+            asked.method == "GET" && parts.size == 3 && parts[1] == "blobs" -> download(request, parts[2], asked.headers["Range"])
             asked.method == "GET" && asked.path == "/v1/changes" -> changes(request, asked.query.getValue("since").toLong(), asked.query.getValue("limit").toInt())
             asked.method == "POST" && asked.path == "/v1/devices/me/token" -> {
                 val issued = "$TOKEN-${++reissues}"
@@ -388,6 +389,34 @@ class FakeHub(
         })
     }
 
+    /**
+     * As the Hub's sync_blobs.download: the whole Blob with 200, or with Range: bytes=N- the bytes from N on with 206
+     * and Content-Range; N at or past the end is 416 with Content-Range bytes star/size.
+     */
+    private fun download(request: Request, sha256: String, range: String?): Response {
+        val bytes = stored[sha256] ?: return refusal(request, 404, "not_found")
+        if (range == null) return blobBytes(request, 200, bytes, null)
+        val first = RANGE_FROM.matchEntire(range)?.groupValues?.get(1)?.toLong() ?: return refusal(request, 400, "invalid_request")
+        if (first >= bytes.size) {
+            return refusal(request, 416, "invalid_request").newBuilder().header("Content-Range", "bytes */${bytes.size}").build()
+        }
+        return blobBytes(request, 206, bytes.copyOfRange(first.toInt(), bytes.size), "bytes $first-${bytes.size - 1}/${bytes.size}")
+    }
+
+    /** A download answer of [body], as the Hub sends it: its ETag, Accept-Ranges and, on 206, [contentRange]. */
+    fun blobBytes(request: Request, status: Int, body: ByteArray, contentRange: String?, sha256: String = request.url.pathSegments.last()): Response =
+        Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(status)
+            .message("fake")
+            .header("CampusLife-Hub-Id", hubId)
+            .header("ETag", "\"$sha256\"")
+            .header("Accept-Ranges", "bytes")
+            .apply { if (contentRange != null) header("Content-Range", contentRange) }
+            .body(body.toResponseBody(OCTETS))
+            .build()
+
     private fun chunkCount(size: Long): Long = (size + chunkSize - 1) / chunkSize
 
     private fun blob(sha256: String, size: Long) = buildJsonObject {
@@ -429,6 +458,8 @@ class FakeHub(
         const val SECRET = "00000000000000000000000000000000"
         const val DEVICE_ID = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
         private val JSON = "application/json".toMediaType()
+        private val OCTETS = "application/octet-stream".toMediaType()
+        private val RANGE_FROM = Regex("bytes=([0-9]+)-")
 
         /** The Hub's envelope refuses a CampusLife-Epoch that is not a lowercase UUIDv4 with 400 before the body. */
         private val EPOCH_FORM = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
