@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                                     onPair = { tab = LINK_TAB },
                                     onSettings = { tab = SETTINGS_TAB },
                                 ),
+                                list = inboxList,
                             )
                             else -> SettingsScreen(graph.settingsModel)
                         }
