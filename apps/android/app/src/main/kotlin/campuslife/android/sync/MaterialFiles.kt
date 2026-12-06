@@ -88,7 +88,7 @@ class MaterialFiles(
         try {
             return lock.mutex.withLock { block() }
         } finally {
-            synchronized(locks) { --lock.holders; locks.remove(sha256) }
+            synchronized(locks) { if (--lock.holders == 0) locks.remove(sha256) }
         }
     }
 
