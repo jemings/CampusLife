@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -22,7 +24,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,11 +34,13 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.Review
 import campuslife.wire.Capture
 import campuslife.wire.Cell
+import campuslife.wire.Edits
 import campuslife.wire.Inbox
 import campuslife.wire.ItemKind
 import campuslife.wire.Locator
@@ -61,11 +64,12 @@ fun captureKey(captureId: String): String = "capture:$captureId"
 /** The Inbox (#64): the open Suggestions and the unclassified Captures, and the decisions taken on them. */
 @Composable
 fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier) {
-    val shown by model.shown.collectAsState()
-    val decided by model.decided.collectAsState()
+    val shown by model.shown.collectAsStateWithLifecycle()
+    val pressed by model.pressed.collectAsStateWithLifecycle()
+    val notSent by model.notSent.collectAsStateWithLifecycle()
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, decided, model, modifier)
+        else -> InboxList(now, model, modifier, pressed, notSent)
     }
 }
 
@@ -79,12 +83,21 @@ fun InboxTabLabel(awaiting: Int) {
 
 /**
  * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
- * Above them, how each Suggestion in [decided] ended once it left the Inbox (decision 3).
+ * Above them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
+ * Captures [pressed] take no other press; [notSent] is the Suggestion whose edited accept was not queued.
  */
 @Composable
-fun InboxList(shown: Review.Shown, decided: List<String>, actions: InboxActions, modifier: Modifier = Modifier) {
+fun InboxList(
+    shown: Review.Shown,
+    actions: InboxActions,
+    modifier: Modifier = Modifier,
+    pressed: Set<String> = emptySet(),
+    notSent: String? = null,
+) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    val edited = editing?.let(shown::card)?.takeIf { it.form != null && it.decision.takesDecision() }
+    val list = rememberLazyListState()
+    val edited = editing?.let(shown::card)?.takeIf { it.form != null && it.decision.takesDecision() && it.suggestion.id !in pressed }
+    BackHandler(enabled = edited != null) { editing = null }
     if (edited != null) {
         AcceptEditor(
             edited,
@@ -98,30 +111,32 @@ fun InboxList(shown: Review.Shown, decided: List<String>, actions: InboxActions,
         return
     }
     val words = locatorWords()
-    val past = remember(shown, decided) {
-        val open = shown.cards.mapTo(HashSet()) { it.suggestion.id }
-        decided.filter { it !in open }.take(Inbox.ROWS).mapNotNull(shown::card)
-    }
     LazyColumn(
         modifier.fillMaxSize().testTag(INBOX_LIST),
+        state = list,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (notSent != null) {
+            item(key = "not-sent") { Text(stringResource(R.string.inbox_edit_not_sent), color = MaterialTheme.colorScheme.error) }
+        }
         if (shown.cards.isEmpty() && shown.captures.isEmpty()) item(key = "empty") { Text(stringResource(R.string.inbox_empty)) }
-        if (past.isNotEmpty()) {
+        if (shown.decided.isNotEmpty()) {
             item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
-            items(past, key = { "decided:${it.suggestion.id}" }) { card -> SuggestionCard(card, words, actions) {} }
+            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card -> SuggestionCard(card, words, actions, pressed = false) {} }
         }
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
             items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
-                SuggestionCard(card, words, actions) { editing = card.suggestion.id }
+                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed) { editing = card.suggestion.id }
             }
             more(shown.cards.size, "more:suggestions")
         }
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
-            items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture -> CaptureCard(capture, actions) }
+            items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
+                CaptureCard(capture, actions, pressed = capture.id in pressed)
+            }
             more(shown.captures.size, "more:captures")
         }
     }
@@ -138,32 +153,33 @@ private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.
 private fun Review.Decision.takesDecision(): Boolean = this == Review.Decision.Open || this is Review.Decision.Refused
 
 @Composable
-private fun SuggestionCard(card: Review.Card, words: LocatorWords, actions: InboxActions, onEdit: () -> Unit) {
+private fun SuggestionCard(card: Review.Card, words: LocatorWords, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
     val suggestion = card.suggestion
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Headline(suggestion.proposal())
+            Headline(card)
             when {
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
             for (locator in suggestion.locators()) Evidence(locator, card.snapshots, words)
-            DecisionOf(card, actions, onEdit)
+            DecisionOf(card, actions, pressed, onEdit)
         }
     }
 }
 
 /** What accepting does, in a line; an action this build does not know shows as one it cannot show. */
 @Composable
-private fun Headline(proposal: Proposal) {
-    when (proposal) {
+internal fun Headline(card: Review.Card) {
+    when (val proposal = card.suggestion.proposal()) {
         is Proposal.NewItem -> {
             Text(proposal.item.title, style = MaterialTheme.typography.titleMedium)
             Text(kindName(proposal.item.kind), style = MaterialTheme.typography.labelMedium)
         }
         is Proposal.ItemPatch -> {
             val names = proposal.set.keys.map { key -> Cell.entries.firstOrNull { it.key == key }?.let { stringResource(InboxNames.cell(it)) } ?: key }
-            Text(stringResource(R.string.inbox_patch, names.joinToString(", ")), style = MaterialTheme.typography.titleMedium)
+            val item = card.patchedTitle ?: stringResource(R.string.inbox_unknown_item)
+            Text(stringResource(R.string.inbox_patch, item, names.joinToString(", ")), style = MaterialTheme.typography.titleMedium)
         }
         is Proposal.NewRelation -> Text(
             stringResource(R.string.inbox_relation, proposal.relation.from, proposal.relation.to, proposal.relation.type.value),
@@ -185,9 +201,9 @@ private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: 
 }
 
 @Composable
-private fun DecisionOf(card: Review.Card, actions: InboxActions, onEdit: () -> Unit) {
+private fun DecisionOf(card: Review.Card, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
     when (val decision = card.decision) {
-        Review.Decision.Open -> Decisions(card, actions, onEdit)
+        Review.Decision.Open -> Decisions(card, actions, pressed, onEdit)
         is Review.Decision.Refused -> {
             Text(
                 stringResource(R.string.inbox_refused, stringResource(InboxNames.reason(decision.reason))),
@@ -195,7 +211,7 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, onEdit: () -> U
             )
             var again by rememberSaveable(card.suggestion.id) { mutableStateOf(false) }
             if (again) {
-                Decisions(card, actions, onEdit)
+                Decisions(card, actions, pressed, onEdit)
             } else {
                 OutlinedButton(onClick = { again = true }) { Text(stringResource(R.string.inbox_decide_again)) }
             }
@@ -210,24 +226,30 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, onEdit: () -> U
     }
 }
 
-/** Accepting as proposed or edited, which only a card with a form offers, and dismissing, which every card offers. */
+/**
+ * Accepting as proposed, which only a card whose form takes its proposal unedited offers; accepting edited, which a
+ * card with a form offers; and dismissing, which every card offers. What the form refuses of the proposal is told.
+ * While [pressed], none takes a press.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Decisions(card: Review.Card, actions: InboxActions, onEdit: () -> Unit) {
+private fun Decisions(card: Review.Card, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
     val id = card.suggestion.id
+    val unedited = remember(card.form) { card.form?.edits(emptyMap()) }
+    if (unedited is Edits.Invalid) Text(stringResource(InboxNames.rule(unedited.rule)), color = MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         card.form?.let { form ->
-            Button(onClick = { actions.accept(id) }) { Text(stringResource(R.string.inbox_accept)) }
-            if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit) { Text(stringResource(R.string.inbox_edit)) }
+            if (unedited is Edits.Ok) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
+            if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit, enabled = !pressed) { Text(stringResource(R.string.inbox_edit)) }
         }
-        TextButton(onClick = { actions.dismiss(id) }) { Text(stringResource(R.string.inbox_dismiss)) }
+        TextButton(onClick = { actions.dismiss(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_dismiss)) }
     }
 }
 
 /** An unclassified Capture, and making an Item of it: a title and one of the six kinds (decision 5). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CaptureCard(capture: Capture, actions: InboxActions) {
+private fun CaptureCard(capture: Capture, actions: InboxActions, pressed: Boolean) {
     var title by rememberSaveable(capture.id) { mutableStateOf("") }
     var kind by rememberSaveable(capture.id) { mutableStateOf<String?>(null) }
     OutlinedCard(Modifier.fillMaxWidth()) {
@@ -253,7 +275,7 @@ private fun CaptureCard(capture: Capture, actions: InboxActions) {
             val chosen = kind
             Button(
                 onClick = { if (chosen != null) actions.makeItem(capture.id, title.trim(), ItemKind(chosen)) },
-                enabled = title.isNotBlank() && chosen != null,
+                enabled = title.isNotBlank() && chosen != null && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }
     }

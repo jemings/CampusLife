@@ -157,7 +157,7 @@
     <string name="inbox_empty">결정할 것이 없습니다.</string>
     <string name="inbox_suggestions">제안 %1$d개</string>
     <string name="inbox_captures">분류하지 않은 수집 %1$d개</string>
-    <string name="inbox_decided">이번에 결정한 것</string>
+    <string name="inbox_decided">이 기기에서 결정한 것</string>
     <string name="inbox_more">남은 %1$d개는 앞의 것을 결정하면 보입니다.</string>
     <string name="inbox_accept">수락</string>
     <string name="inbox_edit">고쳐서 수락</string>
@@ -173,7 +173,9 @@
     <string name="inbox_pair_accepted">짝을 수락함</string>
     <string name="inbox_conflicts">이 제안과 맞지 않는 제안이 함께 있습니다. 하나씩 결정하세요.</string>
     <string name="inbox_unknown_kind">볼 수 없는 종류 (%1$s)</string>
-    <string name="inbox_patch">항목 고치기: %1$s</string>
+    <string name="inbox_patch">항목 고치기 · %1$s: %2$s</string>
+    <string name="inbox_unknown_item">알 수 없는 항목</string>
+    <string name="inbox_edit_not_sent">고친 수락을 보내지 못했습니다. 그사이 이 제안에 다른 결정이 들어갔습니다.</string>
     <string name="inbox_relation">관계 추가: %1$s → %2$s (%3$s)</string>
     <string name="inbox_snapshot">가져온 주소 %1$s · %2$s · %3$s</string>
     <string name="inbox_make">항목으로 만들기</string>

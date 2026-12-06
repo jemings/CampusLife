@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import campuslife.wire.Progress
 import campuslife.wire.Proposal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -64,7 +66,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val form = requireNotNull(card.form) { "a card without a form is only dismissed" }
-    var changes by remember(card.suggestion.id) { mutableStateOf(emptyMap<Cell, CellValue>()) }
+    var changes by rememberSaveable(card.suggestion.id, stateSaver = ChangesSaver) { mutableStateOf(emptyMap<Cell, CellValue>()) }
     val judged = remember(form, changes) { form.edits(changes) }
     val allDay = (changes[Cell.ALL_DAY] as? CellValue.Flag)?.on ?: form.allDay
     val kind = (card.suggestion.proposal() as? Proposal.NewItem)?.item?.kind
@@ -73,11 +75,12 @@ internal fun AcceptEditor(card: Review.Card, onAccept: (Map<Cell, CellValue>) ->
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(stringResource(R.string.inbox_edit), style = MaterialTheme.typography.titleMedium)
+        if (card.suggestion.proposal() is Proposal.ItemPatch) Headline(card)
         for (cell in form.cells) {
             CellInput(
                 cell = cell,
                 form = form,
-                value = changes[cell] ?: form.proposed(cell),
+                value = changes[cell] ?: form.held(cell, allDay),
                 allDay = allDay,
                 kind = kind,
                 changed = cell in changes,
@@ -155,44 +158,36 @@ private fun <T> Choices(label: String, entries: List<T>, chosen: T?, name: (T) -
 
 /**
  * The examples of the Item's kind by name, the proposed category among them when it is none of them, and a slug the
- * user types, which the form judges as an open name (#64 decision 10).
+ * user types, which the form judges as an open name (#64 decision 10). All of it reads the cell's [value]: a slug
+ * none of the choices is typed in, and while what is typed is blank the proposal it keeps shows chosen.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryInput(label: String, proposed: String?, value: CellValue, kind: ItemKind?, onChange: (CellValue) -> Unit) {
-    var own by rememberSaveable { mutableStateOf(false) }
-    var typed by rememberSaveable { mutableStateOf("") }
     val current = (value as? CellValue.Text)?.text
     val examples = Categories.choices(kind)
     val choices = if (proposed != null && proposed !in examples) examples + proposed else examples
+    val own = current != null && current !in choices
+    val sent = current?.takeIf { it.isNotBlank() } ?: proposed
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (slug in choices) {
             FilterChip(
-                selected = !own && current == slug,
-                onClick = {
-                    own = false
-                    onChange(CellValue.Text(slug))
-                },
+                selected = sent == slug,
+                onClick = { onChange(CellValue.Text(slug)) },
                 label = { Text(Categories.name(slug)?.let { stringResource(it) } ?: slug) },
             )
         }
         FilterChip(
             selected = own,
-            onClick = {
-                own = true
-                onChange(CellValue.Text(typed))
-            },
+            onClick = { if (!own) onChange(CellValue.Text("")) },
             label = { Text(stringResource(R.string.category_own)) },
         )
     }
     if (own) {
         OutlinedTextField(
-            value = typed,
-            onValueChange = {
-                typed = it
-                onChange(CellValue.Text(it))
-            },
+            value = current.orEmpty(),
+            onValueChange = { onChange(CellValue.Text(it)) },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.category_own_label)) },
             singleLine = true,
@@ -259,7 +254,7 @@ private fun TimeDialog(initial: LocalTime, onPick: (LocalTime) -> Unit, onDismis
         confirmButton = {
             TextButton(
                 onClick = {
-                    onPick(LocalTime.of(state.hour, state.minute))
+                    onPick(if (state.hour == initial.hour && state.minute == initial.minute) initial else LocalTime.of(state.hour, state.minute))
                     onDismiss()
                 },
             ) { Text(stringResource(R.string.inbox_ok)) }
@@ -270,3 +265,39 @@ private fun TimeDialog(initial: LocalTime, onPick: (LocalTime) -> Unit, onDismis
 }
 
 private val SHOWN_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+/**
+ * Keeps an editor's changes over the activity being made again, as folding the phone does: each as its cell's name and
+ * a tagged text of its value.
+ */
+private val ChangesSaver: Saver<Map<Cell, CellValue>, ArrayList<String>> = Saver(
+    save = { changes -> ArrayList(changes.map { (cell, value) -> cell.name + "=" + saved(value) }) },
+    restore = { lines ->
+        lines.associate { line ->
+            val (cell, value) = line.split("=", limit = 2)
+            Cell.valueOf(cell) to restored(value)
+        }
+    },
+)
+
+private fun saved(value: CellValue): String = when (value) {
+    CellValue.Empty -> "E"
+    is CellValue.Text -> "T" + value.text
+    is CellValue.When -> "W" + LocalDateTime.of(value.date, value.time)
+    is CellValue.Flag -> "F" + value.on
+    is CellValue.OfProgress -> "P" + value.progress.name
+    is CellValue.OfPriority -> "R" + value.priority.name
+}
+
+private fun restored(saved: String): CellValue {
+    val text = saved.substring(1)
+    return when (saved[0]) {
+        'E' -> CellValue.Empty
+        'T' -> CellValue.Text(text)
+        'W' -> LocalDateTime.parse(text).let { CellValue.When(it.toLocalDate(), it.toLocalTime()) }
+        'F' -> CellValue.Flag(text.toBooleanStrict())
+        'P' -> CellValue.OfProgress(Progress.valueOf(text))
+        'R' -> CellValue.OfPriority(Priority.valueOf(text))
+        else -> error("not a saved cell value: $saved")
+    }
+}

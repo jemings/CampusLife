@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
@@ -51,7 +52,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by graph.settingsModel.state.collectAsState()
             val secure = settings.deviceSecure
-            val awaiting by graph.inbox.awaiting.collectAsState()
+            val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
