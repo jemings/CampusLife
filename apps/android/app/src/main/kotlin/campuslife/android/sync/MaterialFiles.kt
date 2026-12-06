@@ -198,6 +198,7 @@ class MaterialFiles(
         var at = bytes.start
         while (at < bytes.size) {
             if (!job.isActive) throw CancellationException("the fetch of a Blob was cancelled")
+            if (fetch.taken) return false
             val read = try {
                 bytes.body.read(buffer, 0, minOf(buffer.size.toLong(), bytes.size - at).toInt())
             } catch (failed: IOException) {
