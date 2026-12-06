@@ -239,7 +239,7 @@ private fun Decisions(card: Review.Card, actions: InboxActions, pressed: Boolean
     if (unedited is Edits.Invalid) Text(stringResource(InboxNames.rule(unedited.rule)), color = MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         card.form?.let { form ->
-            if (unedited != null) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
+            if (unedited is Edits.Ok) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
             if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit, enabled = !pressed) { Text(stringResource(R.string.inbox_edit)) }
         }
         TextButton(onClick = { actions.dismiss(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_dismiss)) }
