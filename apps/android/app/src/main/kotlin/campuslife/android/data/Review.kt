@@ -133,7 +133,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
                 CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
             }
         return Layers(
-            inbox = Inbox.of(rows + made),
+            inbox = Inbox.of(rows),
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
             items = cached.filter { it.entity == ITEM }.associate { it.id to it.json },
             last = layers.filter { it.state != null && it.entity == SUGGESTION }.associateBy { it.id },
