@@ -66,6 +66,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     private fun press(id: String, edited: Boolean, decide: () -> Boolean) {
         notSentNow.value = null
+        pressedNow.update { it + id }
         scope.launch {
             if (!decide()) {
                 pressedNow.update { it - id }
