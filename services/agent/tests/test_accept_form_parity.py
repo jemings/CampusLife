@@ -1,8 +1,9 @@
 """The edits the Android accept form judges (#64 decision 2), judged by this Hub's suggestion.accept.
 
 Each case is one the form's tests (apps/android/wire/src/test/kotlin/campuslife/wire/AcceptFormTest.kt) name, with the
-proposal and the edits written there: the ones the form sends are applied, and the ones it holds Invalid are refused
-as schema. The form's rules come from the contract, so a change to either side shows here.
+proposal, the cached Item of a patch and the edits written there: the ones the form sends are applied, and the ones it
+holds Invalid are refused as schema. The edits are copied here by hand, so this guards against drift on the Hub's or
+the contract's side; AcceptFormTest guards the form's.
 """
 
 import pytest
@@ -29,6 +30,8 @@ ONE_DAY = {**HOLIDAY, "ends_at": {"date": "2026-05-15", "tz": SEOUL}}
 CONFERENCE = {"kind": "event", "title": "학회", "starts_at": {"date": "2026-05-15", "tz": NEW_YORK}, "all_day": True, "fields": {}}
 TWO_ZONES = {**CONFERENCE, "ends_at": {"date": "2026-05-15", "tz": SEOUL}}
 TWO_ZONES_TWO_DAYS = {**CONFERENCE, "ends_at": {"date": "2026-05-16", "tz": SEOUL}}
+FAIR = {"starts_at": "2026-03-09T01:00:00.000Z", "ends_at": "2026-03-09T03:00:00.000Z"}
+"""The cached Item AcceptFormTest's FAIR is, as columns over the task a created_item makes."""
 CLUB = {"kind": "event", "title": "로봇 동아리 모임", "fields": {"category": "robotics_club"}}
 
 
@@ -109,6 +112,35 @@ SENT_ON_PATCH = {
         {"all_day": {"from": None, "to": True}, "due_at": {"from": "2026-03-09T14:59:00.000Z", "to": day("2026-03-09")}},
         {"all_day": False, "due_at": "2026-03-09T14:59:00.000Z"},
     ),
+    "all-day turned off, the day moved, at the time before": (
+        {"due_at": "2026-03-16T14:59:00.000Z"},
+        {"all_day": {"from": None, "to": True}, "due_at": {"from": "2026-03-16T14:59:00.000Z", "to": day("2026-03-23")}},
+        {"all_day": False, "due_at": "2026-03-23T14:59:00.000Z"},
+    ),
+    "an end, the Item's start before it": (
+        FAIR,
+        {"ends_at": {"from": "2026-03-09T03:00:00.000Z", "to": "2026-03-09T04:00:00.000Z"}},
+        {"ends_at": "2026-03-09T03:00:00.000Z"},
+    ),
+}
+
+HELD_INVALID_ON_PATCH = {
+    "a start past the Item's end": (
+        FAIR,
+        {"starts_at": {"from": "2026-03-09T01:00:00.000Z", "to": "2026-03-09T01:30:00.000Z"}},
+        {"starts_at": "2026-03-09T04:00:00.000Z"},
+    ),
+    "an end before the Item's start": (
+        FAIR,
+        {"ends_at": {"from": "2026-03-09T03:00:00.000Z", "to": "2026-03-09T04:00:00.000Z"}},
+        {"ends_at": "2026-03-09T00:00:00.000Z"},
+    ),
+    "an end on an Item with no start, nothing changed": ({}, {"ends_at": {"from": None, "to": "2026-03-09T04:00:00.000Z"}}, None),
+    "all-day turned on, a date outside set an instant, nothing changed": (
+        FAIR,
+        {"all_day": {"from": None, "to": True}, "ends_at": {"from": "2026-03-09T03:00:00.000Z", "to": day("2026-03-09")}},
+        None,
+    ),
 }
 
 
@@ -125,3 +157,14 @@ async def test_what_the_form_sends_on_a_patch_is_applied(db, device, blob_store,
     assert result == {"result": "applied", "applied_fields": sorted(edits)}
     stored = rows(await feed(db), "item")[item_id]
     assert {key: stored.get(key) for key in edits} == edits
+
+
+@pytest.mark.parametrize(("item", "proposed", "edits"), HELD_INVALID_ON_PATCH.values(), ids=HELD_INVALID_ON_PATCH.keys())
+async def test_what_the_form_holds_invalid_on_a_patch_the_hub_refuses(db, device, blob_store, tmp_path, item, proposed, edits):
+    artifact_id, _ = await grounds(db, blob_store, tmp_path)
+    item_id, create = created_item(**item)
+    [made] = await apply(db, device, create)
+    assert made["result"] == "applied", made
+    suggestion = await propose(db, artifact_id, "patch_item", {"entity": "item", "id": item_id, "set": proposed})
+
+    assert await decide(db, device, accepting(suggestion, edits)) == {"result": "rejected", "reason": "schema"}
