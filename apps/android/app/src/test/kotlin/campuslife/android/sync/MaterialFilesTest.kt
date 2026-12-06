@@ -842,6 +842,18 @@ class MaterialFilesTest {
         assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size.toLong()).opened().last())
     }
 
+    @Test
+    fun `clearing while the request of a large Blob is on its way over a metered network ends as cleared`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            copies.clear()
+            hub.blobBytes(request, 200, slides, null)
+        }
+        val materials = MaterialFiles(originals, copies, { client() }, metered = { true }, largeBytes = slides.size - 1L)
+
+        assertEquals(Opened.Unavailable(Reason.CLEARED), materials.opened().last())
+    }
+
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
 
     private fun held(request: okhttp3.Request, bytes: ByteArray, gate: CountDownLatch) =

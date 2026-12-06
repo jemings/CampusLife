@@ -117,6 +117,16 @@ class MaterialsScreenTest {
     }
 
     @Test
+    fun `an original of a type nothing opens can be saved`() {
+        compose.setContent { MaterialList(listOf(unsupported), actions::view, { calls += "saveAs ${it.attachment.id}" }) }
+
+        compose.onNodeWithText(text(R.string.materials_open)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.materials_save)).assertTouchHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(listOf("saveAs ${unsupported.attachment.id}"), calls)
+    }
+
+    @Test
     fun `no materials yet says so`() {
         compose.setContent { MaterialList(emptyList(), actions::view, {}) }
 

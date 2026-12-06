@@ -142,6 +142,37 @@ class MaterialsModelTest {
     }
 
     @Test
+    fun `a new open gets its own refetch after an earlier open used one`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+        model.lost()
+        model.close()
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+
+        model.view(original)
+        model.lost()
+
+        assertEquals(4, asked.size)
+        assertEquals(Step.Showing(file), model.session.value?.step)
+    }
+
+    @Test
+    fun `a save whose copy goes twice is told as gone, not as a failed save`() {
+        val gone = File(folder.root, "gone")
+        answer(Opened.Ready(gone))
+        answer(Opened.Ready(gone))
+        saving = { from -> if (!from.exists()) throw FileNotFoundException(from.path) }
+
+        model.save(unsupported, TARGET)
+
+        assertEquals(2, asked.size)
+        assertEquals(Step.Unavailable(Reason.CLEARED), model.session.value?.step)
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
     fun `a large Blob on a metered network waits for the user's yes, then comes`() {
         answer(Opened.Large(80_000_000))
         answer(Opened.Ready(file))
