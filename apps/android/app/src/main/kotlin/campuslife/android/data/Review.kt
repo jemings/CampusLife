@@ -110,6 +110,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             val suggestion = wireJson.decodeFromString(Suggestion.serializer(), cached.data)
             val last = db.outbox().lastOf(SUGGESTION, suggestionId)
             val decision = decisionOf(suggestion, last?.state, last?.result) { null }
+            if (decision != Decision.Open && decision !is Decision.Refused) return@inTransaction false
             db.enqueue(mutation(suggestion), TransferState.PENDING)
             true
         }
