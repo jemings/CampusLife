@@ -4,7 +4,9 @@ import pytest
 
 from campuslife_contracts import Contract, bundled_contract, contract_root, material
 from campuslife_contracts.fixtures import layout_problems
-from campuslife_contracts.material import RENDERED_MEDIA_TYPES, discover_material_vectors, material_vector_problems
+from campuslife_contracts.material import (
+    RENDERED_MEDIA_TYPES, discover_material_vectors, discover_rendered_vectors, material_vector_problems, rendered_vector_problems,
+)
 
 from conftest import write_schema
 
@@ -130,13 +132,60 @@ def test_a_vector_that_disagrees_or_is_malformed_has_a_problem(tmp_path, value, 
     assert problems == ([] if problem is None else [problem])
 
 
+RENDERED = discover_rendered_vectors(contract_root())
+
+
+def test_the_types_the_hub_renders_are_one_contract_file_and_the_reference_holds_them():
+    assert [vector.name for vector in RENDERED] == ["converters"]
+    assert rendered_vector_problems(RENDERED[0]) == []
+
+
+def rendered_at(tmp_path, value):
+    path = tmp_path / "fixtures" / "rendered_media_types" / "converters.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+    (vector,) = discover_rendered_vectors(tmp_path)
+    return vector
+
+
+ODT = "application/vnd.oasis.opendocument.text"
+HWP = "application/x-hwp"
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ({"types": sorted(RENDERED_MEDIA_TYPES)}, None),
+        ({"types": sorted(RENDERED_MEDIA_TYPES | {ODT})},
+         f"gives {json.dumps(sorted(RENDERED_MEDIA_TYPES), separators=(',', ':'))}, "
+         f"the vector expects {json.dumps(sorted(RENDERED_MEDIA_TYPES | {ODT}), separators=(',', ':'))}"),
+        ({"types": sorted(RENDERED_MEDIA_TYPES - {HWP})},
+         f"gives {json.dumps(sorted(RENDERED_MEDIA_TYPES), separators=(',', ':'))}, "
+         f"the vector expects {json.dumps(sorted(RENDERED_MEDIA_TYPES - {HWP}), separators=(',', ':'))}"),
+        ({"types": sorted(RENDERED_MEDIA_TYPES, reverse=True)}, "types must be strings, sorted and each once"),
+        ({"types": [*sorted(RENDERED_MEDIA_TYPES), ODT, ODT]}, "types must be strings, sorted and each once"),
+        ({"types": [1]}, "types must be strings, sorted and each once"),
+        ({"kinds": []}, "members must be exactly types"),
+        ([], "a vector is a JSON object"),
+    ],
+    ids=["passes", "one-more-type", "one-type-fewer", "unsorted", "repeated", "not-a-string", "wrong-member", "not-an-object"],
+)
+def test_a_rendered_types_file_that_disagrees_or_is_malformed_has_a_problem(tmp_path, value, problem):
+    assert rendered_vector_problems(rendered_at(tmp_path, value)) == ([] if problem is None else [problem])
+
+
 def test_material_vectors_sit_directly_under_material(tmp_path):
     write_schema(tmp_path, "common/page", {"type": "integer"})
-    for relative in ("material/deeper/case.json", "material/notes.txt"):
+    for relative in (
+        "material/deeper/case.json", "material/notes.txt",
+        "rendered_media_types/deeper/converters.json", "rendered_media_types/notes.txt",
+    ):
         path = tmp_path / "fixtures" / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
     assert layout_problems(tmp_path, Contract.load(tmp_path)) == [
         "fixtures/material/deeper: vectors sit directly under material",
         "fixtures/material/notes.txt: not a .json file",
+        "fixtures/rendered_media_types/deeper: vectors sit directly under rendered_media_types",
+        "fixtures/rendered_media_types/notes.txt: not a .json file",
     ]
