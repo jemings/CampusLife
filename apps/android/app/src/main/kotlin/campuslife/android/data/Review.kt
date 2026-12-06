@@ -86,16 +86,24 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     /**
      * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
      * first, and the cards of the Suggestions this device [decided] that are no longer open, the last decided first, as
-     * many as the Outbox keeps of its decisions and at most [Inbox.ROWS] (decision 3). A value: it reads no database,
+     * many as the Outbox keeps of its decisions and at most [Inbox.ROWS] (decision 3). A decision the Hub refused is
+     * not one this device decided: its card stays open while it takes a decision again. A value: it reads no database,
      * and any thread may read it.
      */
     class Shown internal constructor(
         val cards: List<Card>,
         val captures: List<Capture>,
         val decided: List<Card>,
+        private val seqs: Map<String, Long> = emptyMap(),
         private val cardOf: (String) -> Card?,
     ) {
         private val lock = Any()
+
+        /**
+         * The seq of the last Mutation the Outbox holds of a decision on the Suggestion or the Capture [id]: an accept or
+         * a dismiss, or the evidence Relation of an Item made of the Capture. 0 when it holds none.
+         */
+        fun seqOf(id: String): Long = seqs[id] ?: 0L
 
         /**
          * The card of any cached Suggestion, a decided one too. The Item an accept made, and the Item a patch changes,
@@ -137,7 +145,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val made = db.inTransaction {
             if (!unclassified(captureId)) return@inTransaction null
             val item = db.queueCreate(ItemData(kind = kind, title = title, fields = JsonObject(emptyMap())))
-            val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
+            val relation = RelationData("item:$item", RelationType.EVIDENCE, "$CAPTURE_REF$captureId")
             val id = "${relation.from}|${relation.type.value}|${relation.to}"
             db.enqueue(CreateRelation(UUID.randomUUID().toString(), id, relation), TransferState.PENDING)
             item
@@ -174,6 +182,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val suggestions: Map<String, CachedEntity>,
         val snapshots: Map<String, Snapshot>,
         val last: Map<String, ReviewLayer>,
+        val captureSeqs: Map<String, Long>,
     )
 
     private fun read(layers: List<ReviewLayer>): Layers {
@@ -181,12 +190,17 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val (artifacts, rows) = cached
             .map { CachedEntity(EntityName(it.entity), it.id, it.rev, wireJson.parseToJsonElement(it.json).jsonObject) }
             .partition { it.entity == EntityName.ARTIFACT }
-        val made = layers.filter { it.state != null && it.entity == RELATION }
-            .mapNotNull { wireJson.decodeFromString(MutationSerializer, it.json) as? CreateRelation }
-            .map { create ->
-                val relation = Relation(create.id, create.data.from, create.data.type, create.data.to)
-                CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
-            }
+        val queued = layers.filter { it.state != null && it.entity == RELATION }
+            .mapNotNull { layer -> (wireJson.decodeFromString(MutationSerializer, layer.json) as? CreateRelation)?.let { layer.seq to it } }
+        val made = queued.map { (_, create) ->
+            val relation = Relation(create.id, create.data.from, create.data.type, create.data.to)
+            CachedEntity(EntityName.RELATION, create.id, 0, wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject)
+        }
+        val captureSeqs = HashMap<String, Long>()
+        for ((seq, create) in queued) {
+            if (!create.data.to.startsWith(CAPTURE_REF)) continue
+            captureSeqs.merge(create.data.to.removePrefix(CAPTURE_REF), seq) { a, b -> maxOf(a, b) }
+        }
         val last = HashMap<String, ReviewLayer>()
         for (layer in layers) {
             if (layer.state == null || layer.entity != SUGGESTION) continue
@@ -197,6 +211,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id },
             snapshots = snapshotsOf(artifacts.map { it.data }),
             last = last,
+            captureSeqs = captureSeqs,
         )
     }
 
@@ -213,7 +228,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
 
         val open = read.inbox.suggestions.mapTo(HashSet()) { it.id }
         val decided = read.last.values.sortedByDescending { it.seq }.asSequence()
-            .filter { it.id !in open }
+            .filter { it.id !in open && it.state != TransferState.REJECTED.column }
             .mapNotNull { suggestion(it.id) }
             .take(Inbox.ROWS)
             .toList()
@@ -249,6 +264,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             cards = read.inbox.suggestions.map(::shown),
             captures = read.inbox.captures,
             decided = decided.map(::shown),
+            seqs = read.last.mapValues { it.value.seq } + read.captureSeqs,
             cardOf = { id -> cards.getOrPut(id) { suggestion(id)?.let(::card) } },
         )
     }
@@ -280,6 +296,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         private const val RELATION = "relation"
         private const val ITEM = "item"
         private const val CAPTURE = "capture"
+        private const val CAPTURE_REF = "capture:"
         private const val ATTACHMENT = "attachment"
 
         /** Under SQLite's least limit of bound variables, 999. */
