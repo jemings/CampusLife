@@ -33,8 +33,9 @@ sealed interface Material {
         const val PDF = "application/pdf"
 
         /**
-         * The detected types a Hub converter renders to PDF (D31); the contract's fixtures/material and the Hub's tests
-         * hold the same set.
+         * The detected types a Hub converter renders to PDF (D31): the harness holds this set to the contract's
+         * fixtures/rendered_media_types, as the Python reference and the Swift client are held, and the Hub's tests hold
+         * its converters to the Python one.
          */
         val RENDERED_MEDIA_TYPES: Set<String> = setOf(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

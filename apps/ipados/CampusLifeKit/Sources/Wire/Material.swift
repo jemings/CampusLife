@@ -14,8 +14,9 @@ public enum Material: Sendable, Hashable {
 
     public static let pdf = "application/pdf"
 
-    /// The detected types a Hub converter renders to PDF (D31); the contract's fixtures/material and the Hub's tests
-    /// hold the same set.
+    /// The detected types a Hub converter renders to PDF (D31): the harness holds this set to the contract's
+    /// fixtures/rendered_media_types, as the Python reference and the Android client are held, and the Hub's tests hold
+    /// its converters to the Python one.
     public static let renderedMediaTypes: Set<String> = [
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
