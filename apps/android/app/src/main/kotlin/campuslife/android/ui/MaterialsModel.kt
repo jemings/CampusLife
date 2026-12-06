@@ -119,7 +119,7 @@ class MaterialsModel(
     override fun lost() {
         val now = current.value ?: return
         if (now.step !is Step.Showing) return
-        if (refetched) {
+        if (true) {
             current.value = now.copy(step = Step.Unavailable(Reason.CLEARED))
         } else {
             refetched = true
