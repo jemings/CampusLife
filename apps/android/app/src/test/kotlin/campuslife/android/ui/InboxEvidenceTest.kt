@@ -45,10 +45,12 @@ import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
 import java.time.ZoneId
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -113,7 +115,7 @@ class InboxEvidenceTest {
         }
     }
 
-    private fun sources() = EvidenceSources(
+    private fun sources(onPair: () -> Unit = {}) = EvidenceSources(
         citations,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
@@ -124,7 +126,7 @@ class InboxEvidenceTest {
                 return answers[minOf(excerptsAsked.lastIndex, answers.lastIndex)]
             }
         },
-        onPair = {},
+        onPair = onPair,
         onSettings = {},
         viewer = viewer,
     )
@@ -179,6 +181,31 @@ class InboxEvidenceTest {
 
         compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
         assertEquals(listOf(false, false), largeAsked)
+    }
+
+    @Test
+    fun `다시 시도 shows the excerpt is being asked again until an answer comes`() {
+        // The second ask is a connection attempt still on its way, as MaterialFiles.open is before the Hub answers.
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flow { awaitCancellation() })
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+
+        compose.onNodeWithText(text(R.string.materials_retry)).performClick()
+
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an excerpt that waits on pairing offers the way to the link tab`() {
+        var toPairing = 0
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_PAIRED)))
+        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
+        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources(onPair = { toPairing++ })) }
+
+        compose.onNodeWithText(text(R.string.materials_to_pairing)).performClick()
+
+        assertEquals(1, toPairing)
     }
 
     @Test

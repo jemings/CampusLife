@@ -19,7 +19,9 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.ui.INBOX_BADGE
 import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.cardKey
+import campuslife.wire.Material
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -134,6 +136,50 @@ class MainActivityTest {
 
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("근거 있는 제안").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a cited rendition page opens named after the file it was made from, as a PDF`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val id = "%08x-0000-4000-8000-%012x".format(40, 40)
+        val docx = "12".repeat(32)
+        val attachment = "00000000-0000-4000-8000-000000000022"
+        val rendition = "00000000-0000-4000-8000-000000000031"
+        runBlocking(Dispatchers.IO) {
+            graph.db.cache().put(
+                CachedRow(
+                    "attachment",
+                    attachment,
+                    1,
+                    """{"id":"$attachment","capture_id":"$CAPTURE","blob_sha256":"$docx","role":"file",""" +
+                        """"cloud_policy":"local_only","original_filename":"과제.docx"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "artifact",
+                    rendition,
+                    2,
+                    """{"id":"$rendition","artifact_type":"rendition","subject_ref":"blob:$docx","job_key":"${"33".repeat(32)}",""" +
+                        """"pipeline_version":"libreoffice-1_24.2","input_hashes":["$docx"],"content_blob":"$RENDITION",""" +
+                        """"created_at":"2026-03-02T01:00:00.000Z"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "suggestion",
+                    id,
+                    3,
+                    suggestion(id, title = "근거 있는 제안", evidence = """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]"""),
+                ),
+            )
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
+        compose.waitUntil(10_000) { graph.citations.session.value != null }
+
+        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.session.value!!.subject)
     }
 
     private fun badge(): String? = compose.onAllNodesWithTag(INBOX_BADGE, useUnmergedTree = true).fetchSemanticsNodes()

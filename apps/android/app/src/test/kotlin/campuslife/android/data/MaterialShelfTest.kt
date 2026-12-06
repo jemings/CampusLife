@@ -155,6 +155,35 @@ class MaterialShelfTest {
         assertEquals(MaterialShelf.Named(null, null), shelf.named(SHA_4))
     }
 
+    @Test
+    fun `a rendition is named by the rendition, not by an Artifact made from it`() {
+        // The rendition's own extraction, which the Hub made before it could cite a page of it: its subject is blob:<rendition>.
+        // Put first, with the smaller id, so it comes first in either order the query returns.
+        put(
+            "artifact",
+            "00000000-0000-4000-8000-000000000030",
+            """{"id": "00000000-0000-4000-8000-000000000030", "artifact_type": "extraction", "subject_ref": "blob:$PDF_2",
+               "job_key": "${"34".repeat(32)}", "pipeline_version": "1", "input_hashes": ["$PDF_2"],
+               "content_blob": "${"35".repeat(32)}", "created_at": "2026-03-02T03:00:00.000Z"}""",
+        )
+        attachment(ATTACHMENT_2, CAPTURE_1, SHA_2, detected = DOCX, name = "과제.docx")
+        rendition(ARTIFACT, of = SHA_2, pdf = PDF_2)
+
+        assertEquals(MaterialShelf.Named("과제.docx", Material.PDF), shelf.named(PDF_2))
+    }
+
+    @Test
+    fun `a cited file is typed as the Hub detected it, before what it was shared as`() {
+        put(
+            "attachment",
+            ATTACHMENT_1,
+            """{"id": "$ATTACHMENT_1", "capture_id": "$CAPTURE_1", "blob_sha256": "$SHA_1", "role": "file", "cloud_policy": "local_only",
+               "declared_mime": "application/octet-stream", "detected_mime": "${Material.PDF}", "original_filename": "1주차"}""",
+        )
+
+        assertEquals(MaterialShelf.Named("1주차", Material.PDF), shelf.named(SHA_1))
+    }
+
     private companion object {
         const val DEVICE = "00000000-0000-4000-8000-000000000001"
         const val CAPTURE_1 = "00000000-0000-4000-8000-000000000011"

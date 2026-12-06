@@ -256,6 +256,33 @@ class AppGraphTest {
     }
 
     @Test
+    fun `clearing the downloaded material, or moving to another Hub, forgets the excerpts read`() {
+        val page = "<p>신청은 3월 16일까지입니다.</p>".toByteArray()
+        val snapshot = digest(page)
+        val body = """{"blob":"$snapshot","blocks":[{"block_type":"paragraph","id":"${"ab".repeat(32)}","refs":[{"block_index":0,""" +
+            """"blob":"$snapshot","heading_path":[],"kind":"doc_path","v":1}],"text":"신청은 3월 16일까지입니다."}],""" +
+            """"extractor":{"id":"html","params":{},"version":"1"},"v":1}"""
+        val sha = digest(body.toByteArray())
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(body.toByteArray())
+        offMain {
+            graph.db.cache().put(artifactRow("00000000-0000-4000-8000-000000000041", "extraction", "blob:$snapshot", sha))
+        }
+        val head = Excerpts.Ask(snapshot, null)
+        val read = { runBlocking { withTimeout(10_000) { graph.excerpts.of(head).last() } } }
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), read())
+        graph.settingsModel.clearDownloaded()
+        waitFor { graph.settingsModel.state.value.copiesCleared }
+
+        assertEquals(null, graph.excerpts.kept(head))
+
+        assertEquals(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false), read())
+        offMain { graph.store.changeHub() }
+
+        assertEquals(null, graph.excerpts.kept(head))
+    }
+
+    @Test
     fun `a cited page saves through the app's document writer, in a model of the Inbox's own`() {
         val bytes = "%PDF-1.7 렌디션".toByteArray()
         val sha = digest(bytes)

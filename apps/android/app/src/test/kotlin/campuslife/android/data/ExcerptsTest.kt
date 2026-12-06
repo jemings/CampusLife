@@ -301,6 +301,55 @@ class ExcerptsTest {
         assertEquals(2, opened)
     }
 
+    @Test
+    fun `a body the cap cuts between two characters shows the head`() {
+        val filler = "a".repeat(600_000)
+        extracted(
+            body(
+                block("머리 문단", listOf(), 0),
+                block(filler, listOf("본문"), 0),
+                block(filler, listOf("본문"), 1),
+                block("인용한 문단", listOf("끝"), 0),
+            ),
+        )
+
+        val excerpt = excerpt(Excerpts.Ask(SNAPSHOT, docPath(listOf("끝"), 0))) as Excerpt.Shown
+
+        assertTrue(excerpt.text.startsWith("머리 문단\n"))
+        assertTrue(excerpt.cut)
+        assertTrue(excerpt.missed)
+    }
+
+    @Test
+    fun `what a newer extraction replaced is not kept for its card`() {
+        extracted(body(block("본문", listOf(), 0)))
+        val of = excerpts()
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+
+        extracted(body(block("고친 본문", listOf(), 0)), at = "2026-03-03T01:00:01.000Z", id = NEWER_ID)
+
+        assertNull(of.kept(head))
+    }
+
+    @Test
+    fun `an excerpt that did not come is asked again, and comes once the Hub answers`() {
+        extracted(body(block("본문", listOf(), 0)))
+        hub.once({ true }, FakeHub.cut)
+        val of = excerpts()
+
+        assertEquals(Excerpt.Unavailable(Reason.OFFLINE), excerpt(head, of))
+        assertNull(of.kept(head))
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+    }
+
+    @Test
+    fun `a web_snapshot's long head is its head, not a doc_path that missed`() {
+        val long = "가나다라마바사아자차".repeat(Excerpts.CHARS)
+        extracted(body(block(long, listOf(), 0)))
+
+        assertEquals(Excerpt.Shown(long.take(Excerpts.CHARS), cut = true, missed = false), excerpt(head))
+    }
+
     private fun docPath(headings: List<String>, index: Long) = Locator.DocPath(1, SNAPSHOT, headings, index)
 
     private companion object {

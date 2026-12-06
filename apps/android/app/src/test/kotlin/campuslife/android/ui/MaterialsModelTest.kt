@@ -648,6 +648,20 @@ class MaterialsModelTest {
         }
     }
 
+    @Test
+    fun `a cited save picked up again after the process died still knows its name and type`() {
+        answer(Opened.Unavailable(Reason.OFFLINE))
+        answer(Opened.Ready(file))
+        val target = Uri.parse("content://campuslife.test/documents/after-death")
+
+        // A fresh model, as after the process died while the picker was open: only the saved key and document come back.
+        model.chosen(Subject.Cited(RENDITION, "과제.doc", Material.PDF).key, target)
+        model.retry()
+
+        assertEquals(Step.Choosing, step())
+        assertEquals(Subject.Cited(RENDITION, "과제.doc", Material.PDF), model.session.value?.subject)
+    }
+
     private companion object {
         const val PDF = "copy.pdf"
         val ORIGINAL = "11".repeat(32)
