@@ -156,7 +156,7 @@ fun MaterialList(
                         }
                     }
                     val save = stringResource(R.string.materials_save_named, name)
-                    if (entry.material != Material.Unsupported) OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }) {
+                    OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }) {
                         Text(stringResource(R.string.materials_save))
                     }
                 }
