@@ -79,7 +79,7 @@ open class HubCopies(
                 state().size = size
                 return true
             }
-            val spare = spare(files().filter { isSha256(it.name) }, sha256)
+            val spare = spare(files(), sha256)
             if (free() + spare.sumOf { it.length() } < needed) return false
             for (file in spare) {
                 if (free() >= needed) break
