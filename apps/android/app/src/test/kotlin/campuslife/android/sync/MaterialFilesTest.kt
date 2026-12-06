@@ -804,6 +804,44 @@ class MaterialFilesTest {
         assertEquals(Opened.Unavailable(Reason.NO_ROOM), materials(copies).opened().last())
     }
 
+    private fun metered(largeBytes: Long, metered: Boolean = true) =
+        MaterialFiles(originals, copies(), { client() }, metered = { metered }, largeBytes = largeBytes)
+
+    @Test
+    fun `a Blob past the large size on a metered network asks first, and nothing is written`() {
+        val opened = metered(largeBytes = slides.size - 1L).opened()
+
+        assertEquals(Opened.Large(slides.size.toLong()), opened.last())
+        assertFalse(part().exists())
+        assertFalse(copy().exists())
+    }
+
+    @Test
+    fun `the user's yes fetches a large Blob on a metered network`() {
+        val opened = runBlocking { metered(largeBytes = slides.size - 1L).open(sha, large = true).toList() }
+
+        assertEquals(Opened.Ready(copy()), opened.last())
+    }
+
+    @Test
+    fun `a large Blob on an unmetered network comes without asking`() {
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size - 1L, metered = false).opened().last())
+    }
+
+    @Test
+    fun `only the bytes still to come count toward the large size`() {
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size - 10L).opened().last())
+        assertEquals("bytes=10-", downloads().single().headers["Range"])
+    }
+
+    @Test
+    fun `a Blob at the large size comes without asking`() {
+        assertEquals(Opened.Ready(copy()), metered(largeBytes = slides.size.toLong()).opened().last())
+    }
+
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
 
     private fun held(request: okhttp3.Request, bytes: ByteArray, gate: CountDownLatch) =
