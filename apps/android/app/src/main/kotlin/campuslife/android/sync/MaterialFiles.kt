@@ -147,7 +147,7 @@ class MaterialFiles(
         if (!copies.makeRoom(sha256, bytes.size - bytes.start)) return Step.NO_ROOM
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
-            copies.writePart(sha256, from) { out -> pump(bytes, out, job, progress) }
+            copies.writePart(sha256, bytes.start) { out -> pump(bytes, out, job, progress) }
             Step.WHOLE
         } catch (lost: ConnectionLost) {
             throw lost
