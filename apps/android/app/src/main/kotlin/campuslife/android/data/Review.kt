@@ -256,18 +256,18 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
     private fun madeItem(row: JsonObject): MadeItem =
         MadeItem(row.getValue("title").jsonPrimitive.content, ItemKind(row.getValue("kind").jsonPrimitive.content))
 
-    private companion object {
-        const val SUGGESTION = "suggestion"
-        const val RELATION = "relation"
-        const val ITEM = "item"
-        const val CAPTURE = "capture"
-        const val ATTACHMENT = "attachment"
+    companion object {
+        private const val SUGGESTION = "suggestion"
+        private const val RELATION = "relation"
+        private const val ITEM = "item"
+        private const val CAPTURE = "capture"
+        private const val ATTACHMENT = "attachment"
 
         /** Under SQLite's least limit of bound variables, 999. */
-        const val IDS_PER_QUERY = 500
+        private const val IDS_PER_QUERY = 500
 
-        /** The kinds an unclassified Capture is made into (decision 5). */
-        val MADE_KINDS = setOf(
+        /** The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them. */
+        val MADE_KINDS: Set<ItemKind> = setOf(
             ItemKind.ANNOUNCEMENT,
             ItemKind.COURSE,
             ItemKind.EVENT,
@@ -276,7 +276,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             ItemKind.ORGANIZATION,
         )
 
-        val SENDING = setOf(
+        private val SENDING = setOf(
             TransferState.HELD.column,
             TransferState.PENDING.column,
             TransferState.ACKED.column,

@@ -26,6 +26,8 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.DeviceNotSecure
+import campuslife.android.ui.InboxScreen
+import campuslife.android.ui.InboxTabLabel
 import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by graph.settingsModel.state.collectAsState()
             val secure = settings.deviceSecure
+            val awaiting by graph.inbox.awaiting.collectAsState()
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -60,12 +63,14 @@ class MainActivity : ComponentActivity() {
                             Tab(selected = tab == RECORD_TAB, onClick = { tab = RECORD_TAB }, text = { Text(stringResource(R.string.tab_record)) })
                             Tab(selected = tab == CAPTURE_TAB, onClick = { tab = CAPTURE_TAB }, text = { Text(stringResource(R.string.tab_capture)) })
                             Tab(selected = tab == SETTINGS_TAB, onClick = { tab = SETTINGS_TAB }, text = { Text(stringResource(R.string.tab_settings)) })
+                            Tab(selected = tab == INBOX_TAB, onClick = { tab = INBOX_TAB }, text = { InboxTabLabel(awaiting) })
                         }
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
                             RECORD_TAB -> RecordScreen(graph.record) { tab = CAPTURE_TAB }
                             CAPTURE_TAB -> CaptureScreen(graph.capture)
+                            INBOX_TAB -> InboxScreen(graph.inbox)
                             else -> SettingsScreen(graph.settingsModel)
                         }
                     }
@@ -107,6 +112,7 @@ class MainActivity : ComponentActivity() {
         const val RECORD_TAB = 2
         const val CAPTURE_TAB = 3
         const val SETTINGS_TAB = 4
+        const val INBOX_TAB = 5
 
         /** What the recording's own notification opens: the recording going on. */
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"

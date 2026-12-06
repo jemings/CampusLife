@@ -158,7 +158,7 @@ fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifi
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(kindOf(entry.origin.type)))
+                Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(stringResource(stateOf(entry.transfer)))
             }
@@ -166,7 +166,8 @@ fun CaptureList(entries: List<CaptureOutbox.Listed>, modifier: Modifier = Modifi
     }
 }
 
-private fun kindOf(type: OriginType): Int = when (type) {
+/** What a Capture came from, as the user reads it. */
+internal fun captureKindOf(type: OriginType): Int = when (type) {
     OriginType.RECORD -> R.string.capture_kind_record
     OriginType.CAMERA -> R.string.capture_kind_camera
     OriginType.SHARE -> R.string.capture_kind_share
