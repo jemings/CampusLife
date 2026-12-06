@@ -47,7 +47,7 @@ class ExcerptsTest {
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build())
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         hub.stored[SNAPSHOT] = PAGE
     }
 
