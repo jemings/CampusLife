@@ -114,14 +114,14 @@ fun InboxList(shown: Review.Shown, decided: List<String>, actions: InboxActions,
         }
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
-            items(shown.cards, key = { cardKey(it.suggestion.id) }) { card ->
+            items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
                 SuggestionCard(card, words, actions) { editing = card.suggestion.id }
             }
             more(shown.cards.size, "more:suggestions")
         }
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
-            items(shown.captures, key = { captureKey(it.id) }) { capture -> CaptureCard(capture, actions) }
+            items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture -> CaptureCard(capture, actions) }
             more(shown.captures.size, "more:captures")
         }
     }
