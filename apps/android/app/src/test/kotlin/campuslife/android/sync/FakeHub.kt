@@ -128,6 +128,7 @@ class FakeHub(
 
     fun row(entity: String, id: String): JsonObject? = rows[entity to id]?.data
 
+    @Synchronized
     fun asked(method: String, path: String): List<Asked> = requests.filter { it.method == method && it.path == path }
 
     override fun intercept(chain: Interceptor.Chain): Response {

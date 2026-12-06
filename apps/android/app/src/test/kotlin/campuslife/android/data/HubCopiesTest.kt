@@ -117,6 +117,16 @@ class HubCopiesTest {
     }
 
     @Test
+    fun `a cached row this build cannot read keeps the copies it names`() {
+        val unreadableAttachment = row(EntityName.ATTACHMENT, ATTACHMENT, """{"id": "$ATTACHMENT", "blob_sha256": "$ORIGINAL"}""")
+        val unreadableArtifact = row(EntityName.ARTIFACT, ARTIFACT, """{"id": "$ARTIFACT", "content_blob": "$RENDITION"}""")
+
+        sync.applyPage(page(unreadableAttachment, unreadableArtifact))
+
+        assertEquals(setOf(ORIGINAL, RENDITION, "$ORIGINAL.part"), held())
+    }
+
+    @Test
     fun `moving to another Hub empties the copies`() {
         sync.applyPage(page(attachment, rendition))
 

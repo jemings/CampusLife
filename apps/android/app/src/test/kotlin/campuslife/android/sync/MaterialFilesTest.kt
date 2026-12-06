@@ -9,8 +9,14 @@ import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,6 +29,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -51,9 +58,9 @@ class MaterialFilesTest {
 
     private fun copies(mostBytes: Long = HubCopies.MOST_BYTES) = HubCopies(copiesDir, clock, mostBytes) { room }
 
-    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, {
-        if (paired) HubClient(URL, FakeHub.HUB_ID, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build()) else null
-    })
+    private fun client(of: FakeHub = hub) = HubClient(URL, of.hubId, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(of).build())
+
+    private fun materials(copies: HubCopies = copies()) = MaterialFiles(originals, copies, { if (paired) client() else null })
 
     private fun MaterialFiles.opened(sha256: String = sha): List<Opened> = runBlocking { open(sha256).toList() }
 
@@ -241,6 +248,209 @@ class MaterialFilesTest {
         assertTrue(copiesDir.list().orEmpty().isEmpty())
     }
 
+    @Test
+    fun `a copy here opens while another Blob is still on its way`() = runBlocking {
+        val other = "다른 강의 자료".repeat(4000).toByteArray()
+        val otherSha = FakeHub.digestOf(other)
+        hub.stored[otherSha] = other
+        val materials = materials()
+        materials.opened()
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$otherSha" }) { request -> held(request, other, gate) }
+        val slow = async(Dispatchers.IO) { materials.open(otherSha).toList() }
+        while (downloads(otherSha).isEmpty()) delay(10)
+        try {
+            assertEquals(Opened.Ready(copy()), withTimeout(2_000) { materials.open(sha).toList().last() })
+        } finally {
+            gate.countDown()
+            slow.await()
+        }
+    }
+
+    @Test
+    fun `two opens of one Blob fetch it once`() = runBlocking {
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> held(request, slides, gate) }
+        val materials = materials()
+        val first = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+        while (downloads().isEmpty()) delay(10)
+        val second = async(Dispatchers.IO) { materials.open(sha).toList().last() }
+        delay(200)
+        gate.countDown()
+
+        assertEquals(Opened.Ready(copy()), first.await())
+        assertEquals(Opened.Ready(copy()), second.await())
+        assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `a sha256 that is not 64 lowercase hex names no file and asks no Hub`() {
+        File(folder.root, "secret").writeBytes(byteArrayOf(1, 2, 3))
+
+        for (name in listOf("../secret", sha.uppercase(), sha + "0", "")) {
+            assertEquals(listOf(Opened.Unavailable(Reason.DAMAGED)), materials().opened(name))
+        }
+        assertTrue(hub.requests.isEmpty())
+    }
+
+    @Test
+    fun `a name that is not a sha256 is a programming error to the copies and the Hub client`() {
+        val copies = copies()
+        for (name in listOf("../secret", sha.uppercase(), sha + "0", "")) {
+            assertThrows(IllegalArgumentException::class.java) { copies.copy(name) }
+            assertThrows(IllegalArgumentException::class.java) { copies.partLength(name) }
+            assertThrows(IllegalArgumentException::class.java) { client().blob(name, 0) {} }
+        }
+        assertTrue(hub.requests.isEmpty())
+    }
+
+    @Test
+    fun `a 200 to a Range request is the whole Blob over the part, kept from one download`() {
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> hub.blobBytes(request, 200, slides, null) }
+
+        val ready = materials().opened().last() as Opened.Ready
+
+        assertArrayEquals(slides, ready.file.readBytes())
+        assertEquals(listOf("bytes=10-"), downloads().map { it.headers["Range"] })
+    }
+
+    @Test
+    fun `a Hub that fails, or answers what this build cannot read, is offline`() {
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> hub.refusal(request, 503, "internal_error") }
+        assertEquals(Opened.Unavailable(Reason.OFFLINE), materials().opened().last())
+
+        copiesDir.mkdirs()
+        part().writeBytes(slides.copyOf(10))
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            hub.blobBytes(request, 206, slides.copyOfRange(10, slides.size), null)
+        }
+        assertEquals(Opened.Unavailable(Reason.OFFLINE), materials().opened().last())
+        assertEquals(10L, part().length())
+    }
+
+    @Test
+    fun `a part that cannot be written is damaged after one download`() {
+        copiesDir.mkdirs()
+        copiesDir.setWritable(false)
+        try {
+            assertEquals(Opened.Unavailable(Reason.DAMAGED), materials().opened().last())
+            assertEquals(1, downloads().size)
+        } finally {
+            copiesDir.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `a whole part that cannot be named as the copy is damaged`() {
+        File(copy(), "in the way").apply { parentFile!!.mkdirs() }.writeBytes(byteArrayOf(1))
+
+        assertEquals(Opened.Unavailable(Reason.DAMAGED), materials().opened().last())
+        assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `a collector that stops waiting stops the fetch, and the part keeps what came`() = runBlocking {
+        val half = slides.size / 2
+        val gate = CountDownLatch(1)
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
+                .body(HeldAfter(slides, half, gate).buffer().asResponseBody(OCTETS, slides.size.toLong()))
+                .build()
+        }
+        val materials = materials()
+        val collecting = launch(Dispatchers.IO) { materials.open(sha).collect {} }
+        while (part().length() < half) delay(10)
+
+        collecting.cancel()
+        gate.countDown()
+        collecting.join()
+
+        assertFalse(copy().exists())
+        assertTrue(part().length() in half.toLong() until slides.size.toLong())
+        assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `clearing while a Blob comes ends the fetch and leaves no copy`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { copies.clear() } }
+
+        materials(copies).opened()
+
+        assertFalse(copy().exists())
+        assertFalse(part().exists())
+        assertEquals(1, downloads().size)
+    }
+
+    @Test
+    fun `moving to another Hub while a Blob comes asks the old Hub nothing more`() {
+        val copies = copies()
+        val next = FakeHub(hubId = OTHER_HUB_ID)
+        var current = hub
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            halfway(request) {
+                copies.clear()
+                current = next
+            }
+        }
+
+        runBlocking { MaterialFiles(originals, copies, { client(current) }).open(sha).toList() }
+
+        assertFalse(copy().exists())
+        assertEquals(1, downloads().size)
+        assertTrue(next.requests.isEmpty())
+    }
+
+    private fun held(request: okhttp3.Request, bytes: ByteArray, gate: CountDownLatch) =
+        hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
+            .body(HeldAfter(bytes, 0, gate).buffer().asResponseBody(OCTETS, bytes.size.toLong()))
+            .build()
+
+    private fun halfway(request: okhttp3.Request, then: () -> Unit) =
+        hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
+            .body(Halfway(slides, then).buffer().asResponseBody(OCTETS, slides.size.toLong()))
+            .build()
+
+    /** A body that gives the first [free] bytes, then nothing until [gate] opens, then the rest a little at a time. */
+    private class HeldAfter(bytes: ByteArray, private val free: Int, private val gate: CountDownLatch) : Source {
+        private val left = Buffer().write(bytes)
+        private var given = 0L
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (left.size == 0L) return -1L
+            val most = if (given < free) free - given else {
+                gate.await()
+                TRICKLE
+            }
+            return left.read(sink, minOf(byteCount, left.size, most)).also { given += it }
+        }
+
+        override fun timeout(): Timeout = Timeout.NONE
+
+        override fun close() = Unit
+    }
+
+    /** A body that gives half of [bytes], runs [then] as another part of the app would meanwhile, then the rest. */
+    private class Halfway(private val bytes: ByteArray, private val then: () -> Unit) : Source {
+        private val left = Buffer().write(bytes)
+        private var ran = false
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (left.size == 0L) return -1L
+            if (!ran && left.size <= bytes.size / 2) {
+                then()
+                ran = true
+            }
+            return left.read(sink, minOf(byteCount, left.size, (bytes.size / 2).toLong()))
+        }
+
+        override fun timeout(): Timeout = Timeout.NONE
+
+        override fun close() = Unit
+    }
+
     /** A body that gives [bytes] and then loses the connection, as a phone leaving coverage mid-download. */
     private class CutAfter(bytes: ByteArray) : Source {
         private val left = Buffer().write(bytes)
@@ -257,5 +467,6 @@ class MaterialFilesTest {
         val URL = "https://hub.example.invalid/".toHttpUrl()
         val OCTETS = "application/octet-stream".toMediaType()
         const val OTHER_HUB_ID = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
+        const val TRICKLE = 16L
     }
 }
