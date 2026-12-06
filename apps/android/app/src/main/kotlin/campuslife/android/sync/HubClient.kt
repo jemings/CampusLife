@@ -1,5 +1,6 @@
 package campuslife.android.sync
 
+import campuslife.android.data.isSha256
 import campuslife.wire.CONTRACT_VERSION
 import campuslife.wire.ChangesPage
 import campuslife.wire.DeviceStatus
@@ -113,9 +114,11 @@ class HubClient(
      * GET /v1/blobs/{sha256} from byte [from] on (D7, D22): [take] reads the bytes as they come, while the answer is
      * open, and its value is the answer's. Without If-None-Match, since a Blob never changes under its sha256. A
      * refusal is read as a common/error; 416 means [from] is at or past the end. An IOException [take] lets out is a
-     * connection lost on the way, so [take] keeps its own write failures in what it returns.
+     * connection lost on the way, so [take] keeps its own write failures in what it returns. [sha256] is 64 lowercase hex
+     * characters, never a path.
      */
     fun <T> blob(sha256: String, from: Long, take: (BlobBytes) -> T): Answer<T> {
+        require(isSha256(sha256)) { "not a sha256: $sha256" }
         val builder = at("v1/blobs/$sha256").get()
         if (from > 0) builder.header("Range", "bytes=$from-")
         return exchange(builder, null) { response, what ->
