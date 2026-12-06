@@ -194,7 +194,7 @@ open class HubCopies(
 
     private fun trim(opening: String) {
         val files = files()
-        var bytes = files.filter { isSha256(it.name) }.sumOf { it.length() }
+        var bytes = files.sumOf { it.length() }
         for (file in spare(files, opening)) {
             if (bytes <= mostBytes) return
             bytes -= file.length()
@@ -203,7 +203,7 @@ open class HubCopies(
     }
 
     /** The files that may go to make room for [sha256], oldest first: none of its own, and no part a fetch is writing. */
-    private fun spare(files: List<File>, sha256: String): List<File> = files.filter { isSha256(it.name) }
+    private fun spare(files: List<File>, sha256: String): List<File> = files
         .filter { file -> file.name.removeSuffix(PART).let { it != sha256 && !(file.name.endsWith(PART) && it in writing) } }
         .sortedBy { it.lastModified() }
 
