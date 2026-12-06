@@ -204,7 +204,7 @@ open class HubCopies(
 
     /** The files that may go to make room for [sha256], oldest first: none of its own, and no part a fetch is writing. */
     private fun spare(files: List<File>, sha256: String): List<File> = files
-        .filter { file -> file.name.removeSuffix(PART).let { it != sha256 && !(file.name.endsWith(PART) && it in writing) } }
+        .filter { file -> file.name.removeSuffix(PART) != sha256 }
         .sortedBy { it.lastModified() }
 
     private fun files(): List<File> = dir.listFiles()?.filter { it.isFile }.orEmpty()
