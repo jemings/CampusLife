@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -71,6 +72,8 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(tab) {
                             if (tab != CAPTURE_TAB) graph.capture.closeCamera()
                         }
+                        // A cited page stays open while another tab shows; Back from it returns to the list's place.
+                        val inboxList = rememberLazyListState()
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                             CAMPUS_TAB -> CampusScreen(graph.campus)
@@ -84,6 +87,7 @@ class MainActivity : ComponentActivity() {
                                     onPair = { tab = LINK_TAB },
                                     onSettings = { tab = SETTINGS_TAB },
                                 ),
+                                list = inboxList,
                             )
                             else -> SettingsScreen(graph.settingsModel)
                         }

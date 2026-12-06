@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Badge
@@ -84,10 +85,16 @@ class EvidenceSources(
 
 /**
  * The Inbox (#64): the open Suggestions and the unclassified Captures, and the decisions taken on them. With [sources],
- * evidence shows its excerpt and opens its page, and a cited page's save asks where as "Hub의 자료" does.
+ * evidence shows its excerpt and opens its page, and a cited page's save asks where as "Hub의 자료" does. [list] is where
+ * the list is scrolled; the caller keeps it while another tab shows, as a cited page stays open meanwhile.
  */
 @Composable
-fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier, sources: EvidenceSources? = null) {
+fun InboxScreen(
+    model: InboxModel,
+    modifier: Modifier = Modifier,
+    sources: EvidenceSources? = null,
+    list: LazyListState = rememberLazyListState(),
+) {
     val shown by model.shown.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
     if (sources != null) {
@@ -96,7 +103,7 @@ fun InboxScreen(model: InboxModel, modifier: Modifier = Modifier, sources: Evide
     }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, model, modifier, pressed.keys, sources)
+        else -> InboxList(now, model, modifier, pressed.keys, sources, list)
     }
 }
 
@@ -113,7 +120,7 @@ fun InboxTabLabel(awaiting: Int) {
  * Below them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
  * Captures [pressed] take no other press. The editor stays until the Outbox takes its accept; one it does not take
  * is told in the editor, with the edits kept. A page opened from [sources] shows in place of the list, which keeps
- * where it was for Back.
+ * where it was in [list] for Back.
  */
 @Composable
 fun InboxList(
@@ -122,12 +129,12 @@ fun InboxList(
     modifier: Modifier = Modifier,
     pressed: Set<String> = emptySet(),
     sources: EvidenceSources? = null,
+    list: LazyListState = rememberLazyListState(),
 ) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var accepting by remember { mutableStateOf<String?>(null) }
     var notSent by remember { mutableStateOf<String?>(null) }
     val ui = rememberCoroutineScope()
-    val list = rememberLazyListState()
     val edited = editing?.let(shown::card)?.takeIf { card ->
         val id = card.suggestion.id
         card.form != null && (card.decision.takesDecision() || id == accepting || id == notSent)
