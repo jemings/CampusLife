@@ -147,7 +147,7 @@ interface OutboxDao {
         """
         SELECT EXISTS (
             SELECT 1 FROM entity_cache WHERE entity = 'relation'
-                AND (substr(id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(id, -length(:anchor) - 1) = '|' || :anchor)
+                AND (substr(id, -length(:anchor) - 1) = '|' || :anchor)
             UNION ALL
             SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
                 AND state IN ('held', 'pending', 'acked', 'pulling')
