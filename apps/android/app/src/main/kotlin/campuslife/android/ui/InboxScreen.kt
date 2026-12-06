@@ -286,7 +286,7 @@ private fun Evidence(locator: Locator, snapshots: Map<String, Snapshot>, words: 
 private fun ExcerptOf(ask: Excerpts.Ask, excerpts: ExcerptSource) {
     var attempt by remember(ask) { mutableIntStateOf(0) }
     var large by remember(ask) { mutableStateOf(false) }
-    val now by produceState(excerpts.kept(ask) ?: Excerpt.Coming, ask, large) {
+    val now by produceState(excerpts.kept(ask) ?: Excerpt.Coming, ask, attempt, large) {
         excerpts.of(ask, large).collect { value = it }
     }
     when (val shown = now) {
