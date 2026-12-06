@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.regex.Pattern
 import kotlin.reflect.KClass
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,6 +26,7 @@ enum class Cell(val key: String, internal val takes: KClass<out CellValue>) {
     DUE_AT("due_at", CellValue.When::class),
     ENDS_AT("ends_at", CellValue.When::class),
     ALL_DAY("all_day", CellValue.Flag::class),
+    CATEGORY("fields.category", CellValue.Text::class),
     PLACE_TEXT("fields.place_text", CellValue.Text::class),
     URL("fields.url", CellValue.Text::class),
     DUE_TEXT("fields.due_text", CellValue.Text::class),
@@ -57,19 +59,57 @@ sealed interface CellValue {
     data class OfPriority(val priority: Priority) : CellValue
 }
 
+/** What [AcceptForm.edits] judged: the edits to send, or the first cell whose value the contract refuses. */
+sealed interface Edits {
+    /** The edits of suggestion.accept; null when nothing differs from the proposal, as edits is then left out. */
+    data class Ok(val edits: JsonObject?) : Edits
+
+    data class Invalid(val cell: Cell, val rule: EditRule) : Edits
+}
+
+/** A contract rule the row an accept writes would break; each is named by where the contract states it. */
+enum class EditRule {
+    /** capture/capture.json#/properties/url, which a url field refers to: [URL_PATTERN]. */
+    URL,
+
+    /** common/open_name.json, which a category field refers to: [OPEN_NAME_PATTERN]. */
+    OPEN_NAME,
+
+    /** item/item.json dependentRequired: ends_at needs starts_at. */
+    ENDS_NEED_START,
+
+    /** item/item.json x-range-order: ends_at is not before starts_at; two local dates compare by their dates. */
+    RANGE_ORDER,
+}
+
+/** The pattern of capture/capture.json#/properties/url, as the contract writes it. */
+const val URL_PATTERN = "^https?://[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$"
+
+/** The pattern of common/open_name.json, as the contract writes it. */
+const val OPEN_NAME_PATTERN = "^[a-z][a-z_]*$"
+
+/** \s as the contract (ECMA-262) and the Hub (Python) read it: any Unicode space, the ideographic one too. */
+private val urlRegex = Pattern.compile(URL_PATTERN, Pattern.UNICODE_CHARACTER_CLASS).toRegex()
+private val openNameRegex = Regex(OPEN_NAME_PATTERN)
+
 /**
  * The cells accepting a Suggestion lets the user change, each holding what was proposed, and the edits of
  * suggestion.accept that the cells changed make (#64 decision 2). A create_item offers the columns and the text and
  * choice fields its kind defines; a patch_item only the keys its set proposes, as the Hub takes no other; an
- * add_relation nothing. Times show in [zone], and while the Item is all-day every date goes out as a local date there.
+ * add_relation nothing. Times show in [zone]. While the Item is all-day every date goes out as a local date.
  */
 class AcceptForm private constructor(
     val cells: List<Cell>,
     private val proposals: Map<Cell, JsonElement>,
+    private val befores: Map<Cell, JsonElement>,
     private val zone: ZoneId,
 ) {
     private val allDay: Boolean =
         (proposals[Cell.ALL_DAY] as? JsonPrimitive)?.booleanOrNull ?: DATES.any { proposals[it] is JsonObject }
+
+    /** The zone a create's local dates turn into instants in: that of the first of them, so its days stay in order. */
+    private val dayZone: ZoneId =
+        DATES.firstNotNullOfOrNull { (proposals[it]?.let(::dateOf) as? DateValue.On)?.day?.tz }?.let(ZoneId::of) ?: zone
 
     /** What [cell] holds before the user changes it. */
     fun proposed(cell: Cell): CellValue {
@@ -88,33 +128,39 @@ class AcceptForm private constructor(
     }
 
     /**
-     * The edits that [changes] make: each cell changed to a value other than the proposed one, an emptied cell left
-     * out; null when that leaves none, as edits is then left out of the accept. Turning all-day on or off sends the
-     * dates not changed too, in the form all-day takes.
+     * The edits that [changes] make, judged by the contract's rules on the row the accept would write: each cell
+     * changed to a value other than the proposed one, a cell emptied or left blank keeping the proposal. Turning
+     * all-day on or off sends the dates not changed too, in the form all-day takes. A patch is judged on the keys its
+     * set names, the only ones of the Item known here. [cells] and the type of each value are the caller's to keep.
      */
-    fun edits(changes: Map<Cell, CellValue>): JsonObject? {
+    fun edits(changes: Map<Cell, CellValue>): Edits {
         for ((cell, value) in changes) {
             require(cell in cells) { "${cell.key} is not a cell of this Suggestion" }
             require(value == CellValue.Empty || cell.takes.isInstance(value)) { "${cell.key} does not take $value" }
         }
         val allDay = (changes[Cell.ALL_DAY] as? CellValue.Flag)?.on ?: allDay
+        val row = mutableMapOf<Cell, JsonElement>()
         val edits = buildMap<String, JsonElement> {
             if (allDay != this@AcceptForm.allDay) put(Cell.ALL_DAY.key, JsonPrimitive(allDay))
             for (cell in cells.filter { it != Cell.ALL_DAY }) {
                 val proposed = proposals[cell]?.let { normal(cell, it) }
-                val value = when (val changed = changes[cell]) {
-                    null -> proposed?.let { if (cell.takes == CellValue.When::class) moved(dateOf(it), allDay) else it }
-                    else -> written(cell, changed, allDay)
+                val kept = proposed?.let { if (cell.takes == CellValue.When::class) moved(cell, dateOf(it), allDay) else it }
+                val value = changes[cell]?.let { written(cell, it, allDay) } ?: kept ?: continue
+                if (value != proposed) {
+                    broken(cell, value)?.let { return Edits.Invalid(cell, it) }
+                    put(cell.key, value)
                 }
-                if (value != null && value != proposed) put(cell.key, value)
+                row[cell] = value
             }
         }
-        return JsonObject(edits).takeIf { it.isNotEmpty() }
+        disordered(row, changes)?.let { return it }
+        return Edits.Ok(JsonObject(edits).takeIf { it.isNotEmpty() })
     }
 
     private fun written(cell: Cell, value: CellValue, allDay: Boolean): JsonElement? = when (value) {
         CellValue.Empty -> null
-        is CellValue.Text -> nfc(value.text).takeIf { it.isNotBlank() }?.let(::JsonPrimitive)
+        is CellValue.Text -> text(cell, if (cell == Cell.URL) value.text.trim() else value.text)
+            .takeIf { it.isNotBlank() }?.let(::JsonPrimitive)
         is CellValue.When -> encode(
             if (allDay) {
                 val tz = (proposals[cell]?.let(::dateOf) as? DateValue.On)?.day?.tz ?: zone.id
@@ -128,20 +174,51 @@ class AcceptForm private constructor(
         is CellValue.OfPriority -> wireJson.encodeToJsonElement(Priority.serializer(), value.priority)
     }
 
-    /** A proposed date in the form [allDay] takes: a local date in the display zone, or the instant a day starts. */
-    private fun moved(date: DateValue, allDay: Boolean): JsonElement = encode(
+    /**
+     * A proposed date in the form [allDay] takes. Turned on, an instant is its local date in the display zone.
+     * Turned off, a patch's date goes back to the instant its set had before when it had one; any other local date
+     * becomes the instant its day starts in [dayZone], and an end the instant that day ends, so a one-day span keeps
+     * its length.
+     */
+    private fun moved(cell: Cell, date: DateValue, allDay: Boolean): JsonElement = encode(
         when {
             date is DateValue.At && allDay -> DateValue.On(LocalDay(date.instant.atZone(zone).toLocalDate(), zone.id))
-            date is DateValue.On && !allDay -> DateValue.At(date.day.date.atStartOfDay(ZoneId.of(date.day.tz)).toInstant())
+            date is DateValue.On && !allDay -> befores[cell]?.let(::dateOf) as? DateValue.At
+                ?: DateValue.At(date.day.date.plusDays(if (cell == Cell.ENDS_AT) 1 else 0).atStartOfDay(dayZone).toInstant())
             else -> date
         },
     )
 
+    private fun broken(cell: Cell, value: JsonElement): EditRule? = when (cell) {
+        Cell.URL -> EditRule.URL.takeUnless { urlRegex.matches(value.jsonPrimitive.content) }
+        Cell.CATEGORY -> EditRule.OPEN_NAME.takeUnless { openNameRegex.matches(value.jsonPrimitive.content) }
+        else -> null
+    }
+
+    /** item/item.json dependentRequired and x-range-order on the dates of [row]; of a pair, a changed end is blamed. */
+    private fun disordered(row: Map<Cell, JsonElement>, changes: Map<Cell, CellValue>): Edits.Invalid? {
+        val end = row[Cell.ENDS_AT]?.let(::dateOf) ?: return null
+        if (Cell.STARTS_AT !in cells) return null
+        val start = row[Cell.STARTS_AT]?.let(::dateOf) ?: return Edits.Invalid(Cell.ENDS_AT, EditRule.ENDS_NEED_START)
+        val ordered = when {
+            start is DateValue.At && end is DateValue.At -> !end.instant.isBefore(start.instant)
+            start is DateValue.On && end is DateValue.On -> !end.day.date.isBefore(start.day.date)
+            else -> true
+        }
+        if (ordered) return null
+        val blamed = if (Cell.ENDS_AT in changes || Cell.STARTS_AT !in changes) Cell.ENDS_AT else Cell.STARTS_AT
+        return Edits.Invalid(blamed, EditRule.RANGE_ORDER)
+    }
+
     private fun normal(cell: Cell, proposed: JsonElement): JsonElement = when (cell.takes) {
         CellValue.When::class -> encode(dateOf(proposed))
-        CellValue.Text::class -> JsonPrimitive(nfc(proposed.jsonPrimitive.content))
+        CellValue.Text::class -> JsonPrimitive(text(cell, proposed.jsonPrimitive.content))
         else -> proposed
     }
+
+    /** NFC, and an x-text column (item/item.json body) with LF line ends (E7). */
+    private fun text(cell: Cell, text: String): String =
+        nfc(text).let { if (cell.key in TEXT_CELLS) it.replace("\r\n", "\n").replace('\r', '\n') else it }
 
     private fun dateOf(json: JsonElement): DateValue = wireJson.decodeFromJsonElement(DateValueSerializer, json)
 
@@ -159,14 +236,15 @@ class AcceptForm private constructor(
                     val fields = proposed["fields"] as? JsonObject
                     AcceptForm(cells, present(cells) { cell ->
                         cell.field.let { field -> if (field == null) proposed[cell.key] else fields?.get(field) }
-                    }, zone)
+                    }, emptyMap(), zone)
                 }
                 is Proposal.ItemPatch -> {
                     val set = proposed.getValue("set").jsonObject
                     val cells = Cell.entries.filter { it.key in set }
-                    AcceptForm(cells, present(cells) { cell -> set.getValue(cell.key).jsonObject["to"] }, zone)
+                    val entry = { cell: Cell, side: String -> set.getValue(cell.key).jsonObject[side] }
+                    AcceptForm(cells, present(cells) { entry(it, "to") }, present(cells) { entry(it, "from") }, zone)
                 }
-                is Proposal.NewRelation -> AcceptForm(emptyList(), emptyMap(), zone)
+                is Proposal.NewRelation -> AcceptForm(emptyList(), emptyMap(), emptyMap(), zone)
                 is Proposal.Unknown -> null
             }
         }
@@ -174,7 +252,9 @@ class AcceptForm private constructor(
         private fun present(cells: List<Cell>, at: (Cell) -> JsonElement?): Map<Cell, JsonElement> =
             cells.mapNotNull { cell -> at(cell)?.takeIf { it != JsonNull }?.let { cell to it } }.toMap()
 
-        private val DATES = setOf(Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT)
+        private val DATES = listOf(Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT)
+
+        private val TEXT_CELLS = textColumns.getValue(MutableEntity.ITEM)
 
         private fun nfc(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC)
     }

@@ -1,11 +1,14 @@
 package campuslife.wire
 
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
@@ -291,6 +294,25 @@ class AcceptFormTest {
         assertEquals(JsonObject(mapOf("body" to JsonPrimitive("첫 줄\n둘째 줄\n셋째 줄"))), edits)
     }
 
+    @Test
+    fun `the rules edits judges are those the contract writes`() {
+        val url = read("capture/capture.json").getValue("properties").jsonObject.getValue("url").jsonObject
+        assertEquals(url.getValue("pattern").jsonPrimitive.content, URL_PATTERN)
+        assertEquals(read("common/open_name.json").getValue("pattern").jsonPrimitive.content, OPEN_NAME_PATTERN)
+        val fields = schemas.resolve("item/fields").listFiles()!!.map { read("item/fields/${it.name}").getValue("properties").jsonObject }
+        assertEquals(
+            setOf("../../capture/capture.json#/properties/url"),
+            fields.mapNotNull { it["url"]?.jsonObject?.getValue("\$ref")?.jsonPrimitive?.content }.toSet(),
+        )
+        assertEquals(
+            setOf("../../common/open_name.json"),
+            fields.mapNotNull { it["category"]?.jsonObject?.getValue("\$ref")?.jsonPrimitive?.content }.toSet(),
+        )
+        val item = read("item/item.json")
+        assertEquals(wireJson.parseToJsonElement("""{"ends_at":["starts_at"]}"""), item.getValue("dependentRequired"))
+        assertEquals(wireJson.parseToJsonElement("""[{"start":"starts_at","end":"ends_at"}]"""), item.getValue("x-range-order"))
+    }
+
     /** capture/capture.json#/properties/url, which item/fields/<kind>.json url refers to: http(s), no whitespace. */
     @Test
     fun `a url the contract refuses is invalid, and one with spaces around it goes out trimmed`() {
@@ -298,6 +320,7 @@ class AcceptFormTest {
 
         assertEquals(Edits.Invalid(Cell.URL, EditRule.URL), form.edits(mapOf(Cell.URL to CellValue.Text("example.com"))))
         assertEquals(Edits.Invalid(Cell.URL, EditRule.URL), form.edits(mapOf(Cell.URL to CellValue.Text("https://club.example.invalid/a b"))))
+        assertEquals(Edits.Invalid(Cell.URL, EditRule.URL), form.edits(mapOf(Cell.URL to CellValue.Text("https://club.example.invalid/가\u3000나"))))
         assertEquals(
             Edits.Ok(JsonObject(mapOf("fields.url" to JsonPrimitive("https://club.example.invalid/fair")))),
             form.edits(mapOf(Cell.URL to CellValue.Text(" https://club.example.invalid/fair "))),
@@ -369,6 +392,10 @@ class AcceptFormTest {
             form.okEdits(mapOf(Cell.STARTS_AT to CellValue.Text("2026-03-09")))
         }
     }
+
+    private val schemas = File(checkNotNull(System.getProperty("campuslife.contract.schemas")) { "the build sets campuslife.contract.schemas" })
+
+    private fun read(path: String): JsonObject = wireJson.parseToJsonElement(schemas.resolve(path).canonicalFile.readText()).jsonObject
 
     private fun formOf(suggestion: Suggestion): AcceptForm = AcceptForm.of(suggestion, seoul)!!
 
