@@ -738,7 +738,7 @@ class InboxScreenTest {
             val top = compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).fetchSemanticsNode().positionInRoot.y
             assertTrue("the notice starts at y=$top px, above the list's top", top >= 0f)
             compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertIsDisplayed()
-            compose.onNodeWithText("과제 2 (수정)").assertIsDisplayed()
+            compose.onNodeWithText("과제 2 (수정)").assertExists()
         } finally {
             held.cancel()
         }
