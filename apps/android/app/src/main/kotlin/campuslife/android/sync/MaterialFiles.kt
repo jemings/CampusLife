@@ -143,7 +143,7 @@ class MaterialFiles(
 
     /** Bytes from the start of the Blob are its start whatever was asked; others must continue the part. */
     private fun write(sha256: String, from: Long, bytes: BlobBytes, job: Job, progress: (Opened.Progress) -> Unit): Step {
-        if (bytes.start != from) return Step.ELSEWHERE
+        if (bytes.start != from && bytes.start != 0L) return Step.ELSEWHERE
         if (!copies.makeRoom(sha256, bytes.size - bytes.start)) return Step.NO_ROOM
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
