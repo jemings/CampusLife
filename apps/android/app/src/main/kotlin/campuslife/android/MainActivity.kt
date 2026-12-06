@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
                             Tab(selected = tab == INBOX_TAB, onClick = { tab = INBOX_TAB }, text = { InboxTabLabel(awaiting) })
                         }
                         LaunchedEffect(tab) {
+                            if (tab != CAPTURE_TAB) graph.capture.closeCamera()
                         }
                         when (tab) {
                             LINK_TAB -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
