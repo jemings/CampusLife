@@ -21,6 +21,9 @@ from dataclasses import dataclass
 
 ALIAS = re.compile("B:[1-9][0-9]{0,5}")
 MARK = re.compile(r"\[(\s*B\s*:[^\]]*)\]")
+ALIAS_LIKE = re.compile(r"\[(?=\s*B\s*:)")
+"""The opening of what marks() would read as a mark."""
+FULLWIDTH_BRACKET = "\uff3b"
 
 
 class CitationRefused(ValueError):
@@ -59,6 +62,12 @@ def allowed(blocks: Iterable[tuple[str, Mapping]]) -> Allowed:
             aliases[known] = f"B:{len(aliases) + 1}"
             by_alias[aliases[known]] = Held(artifact_id, block["id"], tuple(block.get("refs", ())))
     return Allowed(by_alias, aliases)
+
+
+def unmarked(text: str) -> str:
+    """text with nothing a model would read as an alias mark: what a prompt holds of an input's own text, so that
+    text cannot pass for a mark the prompt wrote."""
+    return ALIAS_LIKE.sub(FULLWIDTH_BRACKET, text)
 
 
 def marks(text: str) -> list[str]:
