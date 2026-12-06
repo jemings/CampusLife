@@ -152,6 +152,9 @@ private class InboxVector(val rows: List<CachedEntity>, val suggestions: List<St
 @Serializable
 private class MaterialVector(val attachment: Attachment, val artifacts: List<JsonObject>, val expected: JsonObject)
 
+@Serializable
+private class RenderedTypesVector(val types: List<String>)
+
 /** A Material as the material vectors write it: its name, and the Blob it opens when it opens one. */
 private fun Material.toVector(): JsonObject {
     val (name, blob) = when (this) {
@@ -209,6 +212,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         }
     } + jsonFiles(root.resolve("material")).map { path ->
         agrees(root, path, MaterialVector.serializer()) { Material.of(it.attachment, it.artifacts).toVector() to it.expected }
+    } + jsonFiles(root.resolve("rendered_media_types")).map { path ->
+        agrees(root, path, RenderedTypesVector.serializer()) { Material.RENDERED_MEDIA_TYPES to it.types.toSet() }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {
