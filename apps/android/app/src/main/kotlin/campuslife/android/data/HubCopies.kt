@@ -188,7 +188,9 @@ open class HubCopies(
     }
 
     /** The room left once the fetches running have written the rest of what they made room for. */
-    private fun free(): Long = room()
+    private fun free(): Long = room() - writing.entries.sumOf { (sha256, state) ->
+        state.size?.let { maxOf(0L, it - partFile(sha256).length()) } ?: 0L
+    }
 
     private fun trim(opening: String) {
         val files = files()
