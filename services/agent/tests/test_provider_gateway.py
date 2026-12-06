@@ -669,3 +669,79 @@ async def test_what_the_user_approved_for_a_purged_blobs_job_does_not_carry_over
     assert again.job_key == job.job_key and again.id != job.id
     assert isinstance(denied, Denied) and denied.reason == DenyReason.CONFIRMATION_REQUIRED
     assert fake.calls == []
+
+
+STT = Route(FAKE, "fake-stt")
+STT_PRICE = {"audio_seconds": Decimal("0.001")}
+
+
+def parts(*seconds):
+    return [Audio(b"RIFF" + bytes(n), "audio/wav", duration_ms=n * 1000) for n in seconds]
+
+
+async def test_judging_a_jobs_parts_estimates_them_as_one_send_and_sends_and_writes_nothing(tmp_path):
+    """A job that sends in parts (#8 decision 1: a segment's pieces) is judged for all of them first: one denial, for
+    the whole, is what the user sees and approves."""
+    fake = FakeProvider()
+    async with gateway_on(tmp_path, fake) as (core, gateway, _):
+        await core.db.write(lambda tx: set_up(tx, route=STT, capability=Capability.TRANSCRIBE, prices=STT_PRICE, confirm_each_send=True))
+        segment = await imported(core, tmp_path, b"segment", "cloud_allowed")
+        before = await core.db.read(audit.entries)
+
+        judged = await gateway.judge(Capability.TRANSCRIBE, [segment], parts(40, 31), job_key="c" * 64)
+
+        after = await core.db.read(audit.entries)
+
+    assert isinstance(judged, Denied) and judged.reason == DenyReason.CONFIRMATION_REQUIRED
+    assert judged.estimate.units == {"audio_seconds": 71}
+    assert judged.estimate.bytes == 4 * 2 + 40 + 31
+    assert judged.estimate.approve_usd == Decimal("0.071")
+    assert fake.calls == [] and after == before
+
+
+async def test_parts_approved_as_a_whole_each_go_under_that_one_approval(tmp_path):
+    fake = FakeProvider()
+    async with gateway_on(tmp_path, fake) as (core, gateway, _):
+        await core.db.write(lambda tx: set_up(tx, route=STT, capability=Capability.TRANSCRIBE, prices=STT_PRICE, confirm_each_send=True))
+        segment = await imported(core, tmp_path, b"segment", "cloud_allowed")
+        job_key = "d" * 64
+        pieces = parts(40, 31)
+
+        denied = await gateway.judge(Capability.TRANSCRIBE, [segment], pieces, job_key=job_key)
+        await core.db.write(lambda tx: approve(tx, job_key, ApprovalKind.CONFIRMATION, denied.estimate.approve_usd, at=Clock()()))
+        judged = await gateway.judge(Capability.TRANSCRIBE, [segment], pieces, job_key=job_key)
+        sent = [await gateway.transcribe([segment], piece, job_key=job_key) for piece in pieces]
+
+    assert judged.approve_usd == Decimal("0.071") and judged.cost_usd == Decimal("0.071")
+    assert all(isinstance(each, Answered) for each in sent)
+    assert [call[2] for call in fake.calls] == pieces
+
+
+async def test_judging_answers_as_the_call_would_for_policy_setup_and_what_a_job_already_made(tmp_path):
+    async with gateway_on(tmp_path, key=False) as (core, gateway, _):
+        await core.db.write(lambda tx: set_up(tx, route=STT, capability=Capability.TRANSCRIBE, prices=STT_PRICE))
+        local = await imported(core, tmp_path, b"local segment", "local_only")
+        cloud = await imported(core, tmp_path, b"cloud segment", "cloud_allowed")
+        job = await core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("summary", cloud, (cloud.removeprefix("blob:"),)), SUMMARY))
+        content = (await core.blobs.put_bytes(b"made before")).sha256
+        await core.db.write(lambda tx: artifacts.record(tx, job, "summary", content))
+
+        blocked = await gateway.judge(Capability.TRANSCRIBE, [local], parts(10))
+        not_set_up = await gateway.judge(Capability.TRANSCRIBE, [cloud], parts(10))
+        made = await gateway.judge(Capability.TRANSCRIBE, [cloud], parts(10), job_key=job.job_key)
+
+    assert (blocked.reason, not_set_up.reason) == (DenyReason.POLICY_BLOCKED, DenyReason.NOT_SET_UP)
+    assert isinstance(made, AlreadyMade) and made.job_key == job.job_key
+
+
+async def test_what_a_provider_takes_is_read_in_the_transaction_a_planner_runs_in(tmp_path):
+    async with gateway_on(tmp_path, FakeProvider(), FakeProvider(name="local", local=True)) as (core, gateway, _):
+        unset = await core.db.read(lambda snap: gateway.takes_in(snap, Capability.GENERATE))
+        await core.db.write(set_up)
+        cloud = await core.db.read(lambda snap: gateway.takes_in(snap, Capability.GENERATE))
+        await core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local")))
+        local = await core.db.read(lambda snap: gateway.takes_in(snap, Capability.GENERATE))
+        also = await gateway.takes(Capability.GENERATE)
+
+    assert unset == frozenset({"cloud_allowed"}) and cloud == frozenset({"cloud_allowed"})
+    assert local == also == frozenset({"local_only", "cloud_allowed"})
