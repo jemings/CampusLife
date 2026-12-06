@@ -106,7 +106,7 @@ open class HubCopies(
          * another Blob's copy never waits for them. Files past [mostBytes] then go, never this copy. Throws an
          * IOException when the part cannot be read, synced or named.
          */
-        fun keep(): Kept = synchronized(lock) {
+        fun keep(): Kept {
             val part = partFile(sha256)
             if (taken || !part.isFile) return Kept.GONE
             val digest = try {
