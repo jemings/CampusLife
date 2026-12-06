@@ -183,7 +183,7 @@ class AppGraph(
      * over a metered network waits for the user's yes, whatever the upload setting says (#76 decision 4).
      */
     val materials: MaterialFiles by lazy {
-        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, client) } }, metered = { false })
+        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, client) } }, metered = ::metered)
     }
 
     /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
@@ -226,7 +226,7 @@ class AppGraph(
         SettingsModel(
             settings,
             cleanup,
-            {},
+            materials::clear,
             { context.getSystemService(KeyguardManager::class.java).isDeviceSecure },
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )

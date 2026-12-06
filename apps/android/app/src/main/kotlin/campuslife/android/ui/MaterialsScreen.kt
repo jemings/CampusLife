@@ -91,6 +91,7 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
     val saveAs = rememberLauncherForActivityResult(SaveAs()) { to ->
         val attachment = exporting ?: return@rememberLauncherForActivityResult
         exporting = null
+        actions.chosen(attachment, to)
     }
     val choosing = session?.takeIf { it.step == Step.Choosing }
     LaunchedEffect(choosing) {
@@ -116,6 +117,7 @@ fun MaterialsSection(
     viewer: MaterialViewer = PlatformViewer,
 ) {
     if (session != null) {
+        BackHandler(onBack = actions::close)
         MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
         return
     }
