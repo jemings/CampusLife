@@ -178,7 +178,7 @@ class Excerpts(private val db: CampusLifeDatabase, private val open: (sha256: St
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
             try {
-                JsonReader(InputStreamReader(capped, utf8)).use { json ->
+                JsonReader(InputStreamReader(capped, Charsets.UTF_8)).use { json ->
                     json.beginObject()
                     while (json.hasNext()) {
                         if (json.nextName() != "blocks") {
