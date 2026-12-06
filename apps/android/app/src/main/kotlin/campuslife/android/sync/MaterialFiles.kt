@@ -75,7 +75,7 @@ class MaterialFiles(
             return@channelFlow
         }
         val job = coroutineContext.job
-        send(fetching.getOrPut("") { Mutex() }.withLock { opened(sha256, job) { trySend(it) } })
+        send(here(sha256) ?: fetching.getOrPut(sha256) { Mutex() }.withLock { opened(sha256, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
     /** The user's "clear downloaded material": the originals kept here stay. */
