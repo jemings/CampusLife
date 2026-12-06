@@ -151,7 +151,7 @@ interface OutboxDao {
             UNION ALL
             SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
                 AND state IN ('held', 'pending', 'acked', 'pulling')
-                AND (substr(entity_id, 1, length(:anchor) + 1) = :anchor || '|' OR substr(entity_id, -length(:anchor) - 1) = '|' || :anchor)
+                AND (substr(entity_id, -length(:anchor) - 1) = '|' || :anchor)
         )
         """,
     )
