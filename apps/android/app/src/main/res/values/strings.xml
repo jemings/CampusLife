@@ -172,6 +172,8 @@
     <string name="materials_not_saved">저장하지 못했습니다.</string>
     <string name="pdf_unreadable">이 PDF를 표시할 수 없습니다.</string>
     <string name="pdf_page">%1$d쪽</string>
+    <string name="settings_clear_copies">내려받은 자료 지우기</string>
+    <string name="settings_copies_cleared">내려받은 자료를 지웠습니다. Hub에는 그대로 있습니다.</string>
     <string name="settings_retention_days">백업된 원본을 이 휴대폰에 두는 날 수</string>
     <string name="settings_retention_hint">Hub 백업에 든 원본은 이 날 수가 지나면 이 휴대폰에서 지웁니다(1–365). 입력을 마치면 저장합니다.</string>
     <string name="settings_large_on_metered">50 MB가 넘는 파일도 데이터 요금제 네트워크로 올리기</string>
