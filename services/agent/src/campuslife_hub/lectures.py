@@ -443,9 +443,9 @@ class _Heard:
     route: Route | None
 
 
-def _heard_before(kept: Path, cut: list[Piece]) -> dict[int, _Heard]:
-    """What earlier attempts heard of the pieces cut now, by index: a piece whose kept span differs, or whose file does
-    not read, is sent again."""
+def _heard_before(kept: Path, cut: list[Piece], route: Route | None) -> dict[int, _Heard]:
+    """What earlier attempts heard of the pieces cut now, by index, through route: a piece whose kept span differs,
+    which another route heard, or whose file does not read, is sent again, so a transcript is one model's."""
     heard = {}
     for index, piece in enumerate(cut):
         try:
@@ -454,8 +454,10 @@ def _heard_before(kept: Path, cut: list[Piece]) -> dict[int, _Heard]:
             continue
         if not isinstance(kept_piece, dict) or [kept_piece.get("start_ms"), kept_piece.get("end_ms")] != [piece.start_ms, piece.end_ms]:
             continue
-        route = kept_piece.get("route")
-        heard[index] = _Heard(kept_piece.get("text", ""), None if route is None else Route(route["provider"], route["model"]))
+        named = kept_piece.get("route")
+        if route is None or named != {"provider": route.provider, "model": route.model}:
+            continue
+        heard[index] = _Heard(kept_piece.get("text", ""), route)
     return heard
 
 
@@ -547,7 +549,8 @@ class Lectures:
             _plan_again(tx, [job.params["session"]], context)
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
-        """Decode the segment, cut it and send each piece; a piece heard before (kept in the job's work directory
+        """Decode the segment, cut it and send each piece to one route: the job's, or, for a job planned before one was
+        set, the one set as this attempt starts. A piece that route heard before (kept in the job's work directory
         between its attempts) is not sent again. A decode that ran out of time (DecodeTimedOut) is raised, so the runner
         tries the job again later rather than failing the segment as corrupt."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
@@ -570,8 +573,9 @@ class Lectures:
             return Failed(f"the segment could not be decoded: {error}", OutcomeCode.CORRUPT)
         finally:
             shutil.rmtree(decoding, ignore_errors=True)
-        inputs, route = [f"blob:{sha256}"], _route_of(job)
-        heard = await asyncio.to_thread(_heard_before, work / HEARD, cut)
+        inputs = [f"blob:{sha256}"]
+        route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.TRANSCRIBE))
+        heard = await asyncio.to_thread(_heard_before, work / HEARD, cut, route)
         unheard = [(index, piece, Audio(piece.wav, "audio/wav", piece.duration_ms)) for index, piece in enumerate(cut) if index not in heard]
         if unheard:
             judged = await gateway.judge(Capability.TRANSCRIBE, inputs, [audio for _, _, audio in unheard], job_key=job.job_key, route=route)
@@ -592,7 +596,7 @@ class Lectures:
             if heard[index].text:
                 ref = {"v": 1, "kind": "media_time", "blob": sha256, "start_ms": piece.start_ms, "end_ms": piece.end_ms}
                 blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": heard[index].text, "refs": [ref]})
-        used = heard[len(cut) - 1].route if cut else None
+        used = route if cut else None
         body = {"v": 1, "blob": sha256, "blocks": blocks}
         return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
 
