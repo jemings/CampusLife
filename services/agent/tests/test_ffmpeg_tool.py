@@ -108,6 +108,43 @@ async def test_a_real_ffmpeg_reads_a_wav_segment_too(ffmpeg, tmp_path):
     assert RATE == 16_000
 
 
+def test_a_decode_reads_only_local_files_in_a_recorders_formats():
+    """What keeps a segment from making ffmpeg read anything else: both whitelists, given before the input."""
+    argv = ffmpeg_tool.decode_command(("ffmpeg",), Path("segment"), Path("decoded.wav"))
+
+    assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+    assert argv[argv.index("-format_whitelist") + 1] == ffmpeg_tool.FORMATS
+    assert "concat" not in ffmpeg_tool.FORMATS.split(",") and "hls" not in ffmpeg_tool.FORMATS.split(",")
+    assert max(argv.index("-protocol_whitelist"), argv.index("-format_whitelist")) < argv.index("-i")
+
+
+async def test_a_decode_that_runs_past_its_time_says_so_apart_from_a_segment_that_cannot_be_decoded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ffmpeg_tool, "DECODE_TIMEOUT_S", 1.0)
+    slow = ffmpeg_tool.FFmpeg((sys.executable, "-c", "import time; time.sleep(60)"), "slow")
+    failing = ffmpeg_tool.FFmpeg((sys.executable, "-c", "import sys; sys.exit(1)"), "failing")
+
+    with pytest.raises(Exception) as timed_out:
+        await slow.decode(tmp_path / "segment", tmp_path / "decoded.wav", tmp_path)
+    with pytest.raises(ffmpeg_tool.DecodeFailed) as failed:
+        await failing.decode(tmp_path / "segment", tmp_path / "decoded.wav", tmp_path)
+
+    assert type(timed_out.value).__name__ == "DecodeTimedOut" and not isinstance(timed_out.value, ffmpeg_tool.DecodeFailed)
+    assert "exited 1" in str(failed.value)
+
+
+@pytest.mark.ffmpeg
+async def test_a_segment_that_is_a_concat_list_of_a_file_beside_it_is_not_followed(ffmpeg, tmp_path):
+    """concat's safe mode lets a relative name through, so only -format_whitelist keeps a segment from reading the
+    Blob beside it."""
+    (tmp_path / "beside").write_bytes(wav([(5_000, True)]))
+    segment = tmp_path / "segment"
+    segment.write_text("ffconcat version 1.0\nfile 'beside'\n", encoding="utf-8")
+    probed = await ffmpeg_tool.probe_installed(ffmpeg)
+
+    with pytest.raises(ffmpeg_tool.DecodeFailed):
+        await probed.tool.decode(segment, tmp_path / "decoded.wav", tmp_path)
+
+
 @pytest.mark.ffmpeg
 async def test_a_segment_that_is_a_playlist_is_not_followed_to_the_files_it_names(ffmpeg, tmp_path):
     """A segment's bytes are untrusted: one written as a playlist or a concat list must not make ffmpeg read another

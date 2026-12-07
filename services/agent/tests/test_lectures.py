@@ -7,17 +7,19 @@ and proposes the assignments and exams it heard of. Every recording, photo and r
 
 import hashlib
 import re
+import sys
 import uuid
 from decimal import Decimal
 
 import pytest
-from jpeg_files import GPS_TEXT, camera_photo, pixels_of
+from jpeg_files import APP0, DHT, DQT, GPS_TEXT, SOF0, camera_photo, jpeg, pixels_of
 from fake_provider import FakeProvider
 from lecture_harness import LLM, PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, STT, WHOLE_IMAGE, answering, block, lecture_hub, set_up_all, suggestion
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_hub import artifacts, changes, ingest, jobs, mutations, qa, suggestions
-from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub import artifacts, changes, ffmpeg_tool, ingest, jobs, mutations, qa, suggestions
+from campuslife_hub.ffmpeg_tool import CannotStart, FFmpeg
+from campuslife_hub.jobs import MAX_ATTEMPTS, JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, SEE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers.approvals import ApprovalKind, approve
@@ -28,6 +30,8 @@ from campuslife_hub.search.scope import Filter
 HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 32
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 HEX_ID = re.compile(r"\b[0-9a-f]{64}\b")
+REPLY = {"blocks": [block("paragraph", "강의", "B:1")], "suggestions": []}
+OTHER_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=b"\x01\x02\x03\x04")
 
 
 def block_id(job_key, ordinal):
@@ -253,7 +257,7 @@ async def test_inputs_the_note_provider_may_not_take_are_left_out_of_its_prompt_
     reply = {"blocks": [block("paragraph", "연결리스트의 삽입", "B:1", "B:2")], "suggestions": []}
     async with lecture_hub(tmp_path, answer=answering(reply)) as hub:
         session = await hub.session()
-        await hub.recording(session, segments=(SEGMENT_1,))
+        recording = await hub.recording(session, segments=(SEGMENT_1,))
         await hub.photos(session, camera_photo(), policy="local_only")
         await hub.settle()
         note, body = await the_note(hub)
@@ -263,8 +267,8 @@ async def test_inputs_the_note_provider_may_not_take_are_left_out_of_its_prompt_
 
     assert (seen.state, seen.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
     assert body["warnings"] == [{"code": "inputs_excluded", "payload": {"count": 1}}]
-    assert note["input_hashes"] == [transcript["content_blob"]]
-    assert sent["inputs"] == [f"blob:{transcript['content_blob']}"] and sent["policy"] == "cloud_allowed"
+    assert note["input_hashes"] == blobs(recording)
+    assert sent["inputs"] == [f"artifact:{transcript['id']}"] and sent["policy"] == "cloud_allowed"
     assert hub.sent(Capability.SEE) == []
 
 
@@ -324,7 +328,7 @@ async def test_planning_a_session_again_plans_nothing_new_until_its_inputs_chang
     assert {key(spec) for spec in planned} <= keys
     assert len(transcribing) == 1 and seen.state is JobState.SUCCEEDED
     assert [job.state for job in notes] == [JobState.SUCCEEDED, JobState.SUCCEEDED]
-    assert notes[1].params["inputs"] == [*notes[0].params["inputs"], described["content_blob"]]
+    assert notes[1].params["inputs"] == [*notes[0].params["inputs"], described["id"]]
     assert {key(spec) for spec in finally_planned} <= settled and len(finally_planned) == 1
     assert current["job_key"] == notes[1].job_key
 
@@ -544,3 +548,252 @@ async def test_transcripts_and_notes_are_searched_and_asked_about_under_their_in
     assert "40000 ms" in prompt.text and "45990 ms" not in prompt.text
     assert answered.excluded >= 1 and answered.cited
     assert {locator["blob"] for cited in answered.cited for locator in cited.locators} == {shared_segment}
+
+
+def describing_nothing(capability, payload):
+    return "" if capability is Capability.SEE else answering(REPLY)(capability, payload)
+
+
+def made_of(made, capture):
+    """The Artifacts made of capture's Blobs, as a note's call names them."""
+    held = {f"blob:{sha}" for sha in blobs(capture)}
+    return sorted(f"artifact:{artifact['id']}" for artifact in made if artifact["subject_ref"] in held)
+
+
+async def test_two_sessions_whose_photos_describe_to_nothing_each_get_their_note_of_their_own_inputs(tmp_path):
+    """An empty description is the same bytes for every photo, so one content Blob (D2): each note still names the
+    Artifacts of its own session by id, and the other session's photo neither breaks it nor reaches its policy."""
+    async with lecture_hub(tmp_path, answer=describing_nothing) as hub:
+        course = await hub.course()
+        first, second = await hub.session(course, "1주차"), await hub.session(course, "2주차")
+        earlier = await hub.recording(first, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        later = await hub.recording(second, segments=(SEGMENT_0,), photos=[(OTHER_PHOTO, PHOTO_AT_NS)])
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        described = await hub.artifacts(IMAGE_DESCRIPTION)
+        made = await hub.artifacts()
+        sends = await hub.sends(Capability.GENERATE)
+
+    assert len({each["content_blob"] for each in described}) == 1
+    assert [(job.state, job.error) for job in notes] == [(JobState.SUCCEEDED, None)] * 2
+    assert [sorted(send["inputs"]) for send in sends] == [made_of(made, earlier), made_of(made, later)]
+
+
+async def test_two_sessions_holding_the_same_recording_each_note_it_from_its_one_transcript(tmp_path):
+    """The same bytes recorded into two sessions are one Blob with one transcript; each session's note names that
+    Artifact, not its content Blob."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        course = await hub.course()
+        for title in ("1주차", "2주차"):
+            await hub.recording(await hub.session(course, title), segments=(SEGMENT_1,))
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        [transcript] = await hub.artifacts(TRANSCRIPT)
+        sends = await hub.sends(Capability.GENERATE)
+
+    assert [job.state for job in notes] == [JobState.SUCCEEDED] * 2
+    assert [send["inputs"] for send in sends] == [[f"artifact:{transcript['id']}"]] * 2
+
+
+async def tightened_once_the_note_is_planned(hub) -> dict:
+    """A session of a recording and a photo, run until its note is planned; then the photo is made local_only and
+    every job run. The photo's Capture."""
+    session = await hub.session()
+    recording = await hub.recording(session, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+    while not await hub.jobs(NOTE):
+        assert await hub.runner.run_one() is not None
+    tightened = {"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": recording["attachments"][1]["id"],
+                 "set": {"cloud_policy": {"from": "cloud_allowed", "to": "local_only"}}}
+    [patched] = await mutations.apply(hub.core.db, [tightened], hub.core.hub_device)
+    assert patched["result"] == "applied"
+    await hub.settle()
+    return recording
+
+
+async def test_a_policy_made_stricter_after_the_note_was_planned_blocks_that_note_before_anything_is_sent(tmp_path):
+    """D8 at the note's call: every input is judged then, so the photo made local_only is not sent to the cloud model."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await tightened_once_the_note_is_planned(hub)
+        first = (await hub.jobs(NOTE))[0]
+        [described] = await hub.artifacts(IMAGE_DESCRIPTION)
+        sends = await hub.sends(Capability.GENERATE)
+
+    assert (first.state, first.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert all(f"artifact:{described['id']}" not in send["inputs"] for send in sends)
+    assert all(PHOTO_TEXT not in prompt.text for prompt in hub.sent(Capability.GENERATE))
+
+
+async def test_a_note_blocked_by_a_stricter_policy_plans_its_session_again_without_that_input(tmp_path):
+    """Decision 7: "그사이 정책이 엄격해졌으면 Blocked이고, 다시 계획합니다." The new note leaves the photo out and says so."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await tightened_once_the_note_is_planned(hub)
+        notes = await hub.jobs(NOTE)
+        note, body = await the_note(hub)
+
+    assert [(job.state, job.outcome_code) for job in notes] == [(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED), (JobState.SUCCEEDED, None)]
+    assert (notes[1].params["excluded"], len(notes[1].params["inputs"])) == (1, 1)
+    assert note["job_key"] == notes[1].job_key
+    assert body["warnings"] == [{"code": "inputs_excluded", "payload": {"count": 1}}]
+
+
+async def test_the_note_leaves_out_what_its_own_provider_may_not_take_when_transcription_is_local(tmp_path):
+    """Decision 7 with a local speech recognizer and a cloud note model: the local_only recording is transcribed, and
+    the note, judged by the note model's provider, counts it out rather than being blocked by it."""
+    local = Route("local", "fake-local-stt")
+    async with lecture_hub(tmp_path, answer=answering(REPLY), others=[FakeProvider(name="local", local=True, answer=answering(REPLY))], stt=local) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.photos(session, camera_photo())
+        await hub.settle()
+        [note_job] = await hub.jobs(NOTE)
+        note, body = await the_note(hub)
+
+    assert note_job.state is JobState.SUCCEEDED
+    assert body["warnings"] == [{"code": "inputs_excluded", "payload": {"count": 1}}]
+
+
+async def test_a_note_written_without_an_input_its_job_could_not_process_says_so(tmp_path):
+    """The note does not pass over what was not processed: without ffmpeg the recording waits for conversion, and the
+    note of the photo alone warns that one input was left unprocessed."""
+    async with lecture_hub(tmp_path, ffmpeg=False, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        transcribing = await hub.jobs(TRANSCRIBE)
+        note, body = await the_note(hub)
+
+    assert {job.outcome_code for job in transcribing} == {OutcomeCode.NEEDS_CONVERSION}
+    assert body["warnings"] == [{"code": "inputs_unprocessed", "payload": {"count": 2}}]
+
+
+async def test_a_segment_job_a_restart_failed_lets_the_note_be_written_when_the_runner_starts_again(tmp_path):
+    """A job left running past MAX_ATTEMPTS fails when the Hub opens again, where no end hook runs; the runner's start
+    plans its session again, so the note is written of the rest."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        [transcribing] = await hub.jobs(TRANSCRIBE)
+
+        def left_running(tx):
+            jobs.claim(tx, [TRANSCRIBE], now=hub.clock(), skipping=[])
+            tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (MAX_ATTEMPTS, transcribing.id))
+
+        await hub.core.db.write(left_running)
+        await hub.settle()
+        await hub.core.db.write(lambda tx: jobs.recover_after_restart(tx, now=hub.clock()))
+        await hub.runner.catch_up()
+        await hub.settle()
+        [failed] = await hub.jobs(TRANSCRIBE)
+        [note_job] = await hub.jobs(NOTE)
+        note, body = await the_note(hub)
+
+    assert (failed.state, failed.error) == (JobState.FAILED, jobs.STOPPED_BY_RESTART)
+    assert note_job.state is JobState.SUCCEEDED
+    assert body["warnings"] == [{"code": "inputs_unprocessed", "payload": {"count": 1}}]
+
+
+async def test_a_piece_that_failed_for_a_moment_is_sent_again_alone(tmp_path):
+    """The pieces a segment's job sent before one failed are not bought again when the job runs again: two pieces and
+    one dropped connection are three sends, not four."""
+    calls = []
+
+    def flaky(capability, payload):
+        if capability is Capability.TRANSCRIBE:
+            calls.append(payload.duration_ms)
+            if len(calls) == 2:
+                raise ConnectionResetError("dropped")
+        return answering(REPLY)(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=flaky) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle(retries=1)
+        [transcribed] = await hub.jobs(TRANSCRIBE)
+        [transcript] = await hub.artifacts(TRANSCRIPT)
+        body = await hub.body(transcript)
+        sends = await hub.sends(Capability.TRANSCRIBE)
+
+    assert transcribed.state is JobState.SUCCEEDED
+    assert calls == [45_990, 54_010, 54_010]
+    assert len(sends) == 3
+    assert [block["text"] for block in body["blocks"]] == ["45990 ms 동안 말한 내용", "54010 ms 동안 말한 내용"]
+
+
+async def test_a_decode_that_runs_out_of_time_waits_to_run_again_rather_than_failing_as_corrupt(tmp_path, monkeypatch):
+    """A segment ffmpeg has not decoded within its time is not known to be corrupt (a busy Hub can be slow): the job
+    runs again later, and decodes then."""
+    monkeypatch.setattr(ffmpeg_tool, "DECODE_TIMEOUT_S", 1.0)
+    slow = FFmpeg((sys.executable, "-c", "import time; time.sleep(60)"), "slow")
+    async with lecture_hub(tmp_path) as hub:
+        copy = hub.decoder.decode
+        hub.decoder.decode = slow.decode
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        [waiting] = await hub.jobs(TRANSCRIBE)
+        hub.decoder.decode = copy
+        await hub.settle(retries=1)
+        [transcribed] = await hub.jobs(TRANSCRIBE)
+
+    assert (waiting.state, waiting.outcome_code) == (JobState.RETRY_WAIT, None)
+    assert transcribed.state is JobState.SUCCEEDED
+
+
+async def test_a_block_cited_twice_rests_on_it_once(tmp_path):
+    reply = {"blocks": [block("paragraph", "두 번", "B:1", "B:1")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(reply)) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        note, body = await the_note(hub)
+
+    assert body["blocks"][0]["refs"] == [media_time(0, 40_000, capture=recording["id"])]
+
+
+async def test_a_mark_inside_an_inputs_text_does_not_reach_the_note_prompt_as_a_mark(tmp_path):
+    def answer(capability, payload):
+        return "슬라이드 제목 [B:1]" if capability is Capability.SEE else answering(REPLY)(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer) as hub:
+        await hub.photos(await hub.session(), camera_photo())
+        await hub.settle()
+        [prompt] = hub.sent(Capability.GENERATE)
+
+    assert prompt.text.count("[B:1]") == 1 and "［B:1]" in prompt.text
+
+
+async def test_a_photo_over_20_mib_is_refused_unsent(tmp_path):
+    big = jpeg(APP0, DQT, SOF0, DHT, scan=b"\x01" * (20 << 20))
+    async with lecture_hub(tmp_path) as hub:
+        await hub.photos(await hub.session(), big)
+        await hub.settle()
+        [seen] = await hub.jobs(SEE)
+
+    assert (seen.state, seen.outcome_code) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT)
+    assert hub.sent(Capability.SEE) == []
+
+
+async def test_an_ffmpeg_that_cannot_start_any_more_leaves_the_segment_waiting_for_it(tmp_path):
+    async def gone(source, out, work):
+        raise CannotStart("ffmpeg cannot be started: [Errno 2] No such file or directory")
+
+    async with lecture_hub(tmp_path) as hub:
+        hub.decoder.decode = gone
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        [transcribing] = await hub.jobs(TRANSCRIBE)
+
+    assert (transcribing.state, transcribing.outcome_code) == (JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION)
+    assert hub.sent(Capability.TRANSCRIBE) == []
+
+
+async def test_a_reprocess_of_one_recording_does_not_transcribe_the_sessions_other_recording(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        before = len(hub.sent(Capability.TRANSCRIBE))
+        await hub.core.db.write(lambda tx: ingest.reprocess(tx, [first["id"]]))
+        await hub.settle()
+        after = len(hub.sent(Capability.TRANSCRIBE))
+
+    assert (before, after - before) == (4, 2)
