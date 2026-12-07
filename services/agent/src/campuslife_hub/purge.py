@@ -15,9 +15,9 @@ of those jobs goes too (#8 decision 9): the same bytes imported again make the s
 asked about anew. Each removed row leaves its tombstone (E5).
 
 The purge's journal row commits with those deletions. What lives outside the database goes after the
-commit: each registered hook drops what it keeps (an index, #9), and the Blob files are removed. A purge
-a crash, a failing hook or a file in use left unfinished is finished again when the Hub opens and at
-each maintenance.
+commit: each registered hook drops what it keeps (an index, #9; the work directories of the jobs on what
+went), and the Blob files are removed. A purge a crash, a failing hook or a file in use left unfinished is
+finished again when the Hub opens and at each maintenance.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 
 from . import conflict_records, jobs, store
 from .artifacts import WEB_SNAPSHOT
@@ -60,6 +60,8 @@ class PurgeTarget:
     items: tuple[str, ...] = ()
     snapshots_of: tuple[str, ...] = ()
     """The Captures whose web snapshot went: their pages are not fetched again (D2, U2; #63)."""
+    jobs: tuple[str, ...] = ()
+    """The jobs on what went, but an ingest it leaves to run: what they kept in their work directories goes (U2, S15)."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -239,15 +241,21 @@ def _subjects(target: PurgeTarget) -> list[str]:
     ]
 
 
+_ON_TARGET = (
+    "(subject_ref IN (SELECT value FROM json_each(:subjects))"
+    " OR EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs))))"
+)
+"""A job on what the purge removes: its subject goes, or it reads a Blob that goes."""
+
+
+def _on(target: PurgeTarget) -> dict[str, object]:
+    return {"subjects": _listed(_subjects(target)), "blobs": _listed(target.blobs), "unfinished": json.dumps(UNFINISHED_JOBS), "ingest": INGEST}
+
+
 def _forget_approvals(tx: Tx, target: PurgeTarget) -> None:
     """Remove the provider approvals of every job on what the purge removes, by subject or by an input Blob, before the
     Blobs go and their finished jobs' job_keys are released."""
-    tx.execute(
-        "DELETE FROM provider_approvals WHERE job_key IN (SELECT job_key FROM processing_jobs"
-        " WHERE subject_ref IN (SELECT value FROM json_each(:subjects))"
-        " OR EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs))))",
-        {"subjects": _listed(_subjects(target)), "blobs": _listed(target.blobs)},
-    )
+    tx.execute(f"DELETE FROM provider_approvals WHERE job_key IN (SELECT job_key FROM processing_jobs WHERE {_ON_TARGET})", _on(target))
 
 
 def _cancel_jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
@@ -255,20 +263,30 @@ def _cancel_jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
     goes, and those on a Capture whose web snapshot goes, a fetch that would bring the page back among them. Not an ingest: it
     reads the Capture as it is when it runs, not its inputs, and a Capture left without Attachments still has its link
     or note to plan from."""
-    subjects = _subjects(target)
     waiting = [
         job_id
         for (job_id,) in tx.execute(
             "SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:unfinished)) AND job_type != :ingest"
-            " AND (subject_ref IN (SELECT value FROM json_each(:subjects))"
-            " OR EXISTS (SELECT 1 FROM json_each(inputs) WHERE value IN (SELECT value FROM json_each(:blobs))))"
-            " ORDER BY rowid",
-            {"unfinished": json.dumps(UNFINISHED_JOBS), "subjects": _listed(subjects), "ingest": INGEST, "blobs": _listed(target.blobs)},
+            f" AND {_ON_TARGET} ORDER BY rowid",
+            _on(target),
         )
     ]
     for job_id in waiting:
         jobs.cancel(tx, job_id)
     return tuple(waiting)
+
+
+def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
+    """The jobs on what the purge removes, whatever their state (cancelled, released, over), but an ingest it leaves to
+    run."""
+    return tuple(
+        job_id
+        for (job_id,) in tx.execute(
+            "SELECT id FROM processing_jobs WHERE NOT (job_type = :ingest AND state IN (SELECT value FROM json_each(:unfinished)))"
+            f" AND {_ON_TARGET} ORDER BY id",
+            _on(target),
+        )
+    )
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
@@ -279,6 +297,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     now = now_instant()
     _forget_approvals(tx, target)
     cancelled = _cancel_jobs_on(tx, target)
+    target = replace(target, jobs=_jobs_on(tx, target))
     for entity, ids in (
         (Entity.RELATION, target.relations), (Entity.SUGGESTION, target.suggestions), (Entity.ARTIFACT, target.artifacts),
         (Entity.ATTACHMENT, target.attachments), (Entity.ITEM, target.items),

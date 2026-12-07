@@ -30,6 +30,7 @@ from .mutations import forget_old_results
 from .search.index import SearchIndex
 
 SEARCH_HOOK = "search"
+WORK_HOOK = "work"
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,14 @@ class ReadOnlyCore:
     layout: Layout
     db: ReadOnlyDatabase
     identity: HubIdentity
+
+
+def _forget_work(work: Path, target: purge.PurgeTarget) -> None:
+    """A purge's hook: the work directories of the jobs on what it removed go, since what a job kept there between
+    its attempts (the pieces a segment's job heard) was made of the purged bytes (U2)."""
+    for job_id in target.jobs:
+        with suppress(FileNotFoundError):
+            shutil.rmtree(work / job_id)
 
 
 def _issue_identity_and_hub_device(tx) -> tuple[HubIdentity, DeviceId]:
@@ -102,6 +111,7 @@ async def open_core(
         try:
             hooks = purge.PurgeHooks() if purge_hooks is None else purge_hooks
             hooks.register(SEARCH_HOOK, search.forget)
+            hooks.register(WORK_HOOK, lambda target: _forget_work(layout.work, target))
             identity, hub_device = await db.write(_issue_identity_and_hub_device)
             blobs = BlobStore(db, blobs_dir=layout.blobs, staging_dir=layout.staging, uploads_dir=layout.uploads)
             now = datetime.now(UTC)
