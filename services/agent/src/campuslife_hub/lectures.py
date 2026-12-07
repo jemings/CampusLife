@@ -244,7 +244,8 @@ def plan_session(
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
     of captures; and once every input's job has ended, the note of what they made that the note's provider takes
-    (its policies are takes), counting in its params the inputs it may not take (decision 7). An input's job is planned
+    (its policies are takes), counting in its params the inputs it may not take (decision 7) and those whose job ended
+    without an Artifact, which the note warns of rather than passing over. An input's job is planned
     whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10)."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
@@ -254,7 +255,7 @@ def plan_session(
     settled = True
     read: list[str] = []
     made_of: list[str] = []
-    excluded = 0
+    excluded = unprocessed = 0
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
         nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
@@ -274,12 +275,16 @@ def plan_session(
             excluded += 1
             continue
         made = artifacts.current(runner, subject, MADE[each.job_type])
-        if made is not None:
-            read.append(made["id"])
-            made_of.append(each.sha256)
+        if made is None:
+            unprocessed += 1
+            continue
+        read.append(made["id"])
+        made_of.append(each.sha256)
     if not settled or not read:
         return planned
-    params = {"session": session_id, "inputs": read, "excluded": excluded, "route": _route(routes, Capability.GENERATE)}
+    params = {
+        "session": session_id, "inputs": read, "excluded": excluded, "unprocessed": unprocessed, "route": _route(routes, Capability.GENERATE),
+    }
     return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
 
 
@@ -615,7 +620,10 @@ class Lectures:
             refused_citations += refused
             if proposed is not None:
                 proposals.append((proposed, evidence))
-        counted = [("inputs_excluded", job.params.get("excluded", 0)), ("citations_refused", refused_citations), ("blocks_refused", refused_blocks)]
+        counted = [
+            ("inputs_excluded", job.params.get("excluded", 0)), ("inputs_unprocessed", job.params.get("unprocessed", 0)),
+            ("citations_refused", refused_citations), ("blocks_refused", refused_blocks),
+        ]
         warnings = [{"code": code, "payload": {"count": count}} for code, count in counted if count]
         body = {"v": 1, "blocks": note_blocks, **({"warnings": warnings} if warnings else {})}
 
