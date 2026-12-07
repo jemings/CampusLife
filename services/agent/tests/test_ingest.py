@@ -79,8 +79,11 @@ async def test_a_commit_that_is_rejected_or_waits_for_blobs_registers_no_job(db,
 
 
 async def stored_rows(db):
-    """The rows the feed carries, without the revs a job sends its subject out again at."""
-    return sorted((row["entity"], row["id"], row["deleted"], row.get("data")) for row in await feed(db))
+    """The rows the feed carries as stored: without the revs a job sends its subject out again at, and without the
+    processing_summary the feed computes as it sends them (#8 decision 13)."""
+    def stored(data):
+        return None if data is None else {name: value for name, value in data.items() if name != "processing_summary"}
+    return sorted((row["entity"], row["id"], row["deleted"], stored(row.get("data"))) for row in await feed(db))
 
 
 async def test_the_ingest_job_is_registered_in_the_commit_transaction(db, device, blob_store, tmp_path, monkeypatch):

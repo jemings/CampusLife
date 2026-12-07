@@ -395,7 +395,7 @@ def test_the_default_registry_fetches_and_gives_the_handler_the_whole_bound_and_
 
     assert registry.pipeline(FETCH) == Pipeline(f"web_snapshot-1+L{FETCH_LIMITS.hash8()}")
     assert registry.timeout(FETCH) == timedelta(seconds=FETCH_LIMITS.total_s + 60)
-    assert [name for name, _ in registry.planners] == ["files", "web_snapshots"]
+    assert [name for name, _ in registry.planners] == ["files", "web_snapshots", "lectures"]
 
 
 async def test_the_fetch_job_reads_no_blob(db, device, blob_store, tmp_path):

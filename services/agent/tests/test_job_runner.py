@@ -736,3 +736,255 @@ async def test_a_retired_job_whose_subject_is_gone_is_not_queued_again(db, regis
     assert (await job(db, old)).state is JobState.FAILED
     assert await db.read(lambda snap: jobs.of_subject(snap, "attachment:1")) == [await job(db, old)]
     assert seen == []
+
+
+def queues_another(seen, *, then=None):
+    """An end hook that records what it saw and queues job 2 in the transaction it is given, then raises then."""
+    def hook(tx, ended, context):
+        seen.append((ended.id, ended.state, jobs.get(tx, ended.id).state, context))
+        jobs.enqueue(tx, spec(2, "follow.up"), EXTRACT, now=NOW)
+        if then is not None:
+            raise then
+    return hook
+
+
+@pytest.mark.parametrize(
+    ("result", "state"),
+    [(Succeeded(), JobState.SUCCEEDED), (Failed("not a PDF", OutcomeCode.CORRUPT), JobState.FAILED),
+     (Blocked(OutcomeCode.NOT_SET_UP, "no key"), JobState.BLOCKED)],
+)
+async def test_a_job_types_end_hooks_run_in_the_transaction_that_ends_its_job(db, registry, runner, result, state):
+    """#8 decision 3: what plans on the end of a job sees it ended, and what it queues commits with that end."""
+    seen = []
+    handles(registry, returning(result))
+    registry.on_end("extract.text", queues_another(seen))
+    [queued] = await enqueue(db, registry, spec())
+
+    await runner.run_due()
+
+    assert seen == [(queued.id, state, state, runner.context)]
+    assert (await job(db, queued)).state is state
+    assert [each.job_type for each in await db.read(lambda snap: jobs.latest(snap, 5))] == ["follow.up", "extract.text"]
+
+
+async def test_an_end_hook_that_raises_is_undone_and_the_job_ends_as_its_handler_said(db, registry, runner, caplog):
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", queues_another(seen, then=RuntimeError("planning broke")))
+    [queued] = await enqueue(db, registry, spec())
+
+    with caplog.at_level(logging.ERROR):
+        await runner.run_due()
+
+    assert len(seen) == 1
+    assert (await job(db, queued)).state is JobState.SUCCEEDED
+    assert [each.job_type for each in await db.read(lambda snap: jobs.latest(snap, 5))] == ["extract.text"]
+    assert "planning broke" in caplog.text
+
+
+async def test_a_job_that_waits_to_run_again_has_not_ended_and_one_whose_attempts_ran_out_has(db, registry, runner, clock):
+    seen = []
+    handles(registry, raising(OSError("disk")))
+    registry.on_end("extract.text", queues_another(seen))
+    [queued] = await enqueue(db, registry, spec())
+
+    await runner.run_due()
+    assert seen == []
+    for _ in range(MAX_ATTEMPTS - 1):
+        clock.now = datetime.fromisoformat((await job(db, queued)).next_attempt_at)
+        await runner.run_due()
+
+    assert [(state, stored) for _, state, stored, _ in seen] == [(JobState.FAILED, JobState.FAILED)]
+
+
+async def test_a_job_cancelled_while_it_ran_has_no_end_hook_run(db, registry, runner):
+    seen = []
+
+    async def cancelled_meanwhile(job, context):
+        await context.db.write(lambda tx: jobs.cancel(tx, job.id))
+        return Succeeded()
+
+    handles(registry, cancelled_meanwhile)
+    registry.on_end("extract.text", queues_another(seen))
+    [queued] = await enqueue(db, registry, spec())
+
+    await runner.run_due()
+
+    assert (await job(db, queued)).state is JobState.CANCELLED
+    assert seen == []
+
+
+def test_end_hooks_are_kept_per_job_type_in_the_order_they_were_given(registry):
+    first, second = (lambda tx, job, context: None), (lambda tx, job, context: None)
+    registry.on_end("extract.text", first)
+    registry.on_end("extract.text", second)
+
+    assert registry.end_hooks("extract.text") == (first, second)
+    assert registry.end_hooks("render.pdf") == ()
+
+
+def keeping(then):
+    """A handler that keeps a file in its job's work directory, as one keeps what it made between attempts, then ends
+    as then says or raises it."""
+    async def run(job, context):
+        work = context.work_dir(job)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "kept").write_text("heard", encoding="utf-8")
+        if isinstance(then, Exception):
+            raise then
+        return then
+
+    return run
+
+
+@pytest.fixture
+def working(db, blob_store, registry, clock, tmp_path):
+    return JobRunner(JobContext(db, blob_store, registry, tmp_path / "work"), clock=clock)
+
+
+@pytest.mark.parametrize(
+    ("then", "state", "kept"),
+    [(Succeeded(), JobState.SUCCEEDED, False), (Failed("not a PDF", OutcomeCode.CORRUPT), JobState.FAILED, False),
+     (Blocked(OutcomeCode.NOT_SET_UP, "no key"), JobState.BLOCKED, True), (OSError("disk"), JobState.RETRY_WAIT, True)],
+)
+async def test_a_jobs_work_directory_stays_while_the_job_waits_and_goes_when_it_ends(db, registry, working, tmp_path, then, state, kept):
+    """S15: what a handler keeps between attempts is there while its job waits to run again, blocked or after an error,
+    and goes with the job's end."""
+    handles(registry, keeping(then))
+    [queued] = await enqueue(db, registry, spec())
+
+    await working.run_due()
+
+    assert (await job(db, queued)).state is state
+    assert (tmp_path / "work" / queued.id).exists() is kept
+
+
+async def test_a_job_whose_attempts_ran_out_leaves_no_work_directory(db, registry, working, clock, tmp_path):
+    handles(registry, keeping(OSError("disk")))
+    [queued] = await enqueue(db, registry, spec())
+
+    await working.run_due()
+    for _ in range(MAX_ATTEMPTS - 1):
+        clock.now = datetime.fromisoformat((await job(db, queued)).next_attempt_at)
+        await working.run_due()
+
+    assert (await job(db, queued)).state is JobState.FAILED
+    assert not (tmp_path / "work" / queued.id).exists()
+
+
+async def test_a_job_cancelled_while_it_waits_leaves_no_work_directory(db, registry, working, tmp_path):
+    handles(registry, keeping(OSError("disk")))
+    [queued] = await enqueue(db, registry, spec())
+    await working.run_due()
+
+    cancelled = await working.cancel(queued.id)
+
+    assert cancelled.state is JobState.CANCELLED
+    assert not (tmp_path / "work" / queued.id).exists()
+
+
+async def test_a_job_cancelled_while_it_runs_leaves_no_work_directory(db, registry, working, tmp_path):
+    kept = asyncio.Event()
+
+    async def running(job, context):
+        await keeping(Succeeded())(job, context)
+        kept.set()
+        await asyncio.Event().wait()
+
+    handles(registry, running)
+    [queued] = await enqueue(db, registry, spec())
+    ran = asyncio.create_task(working.run_one())
+    await kept.wait()
+
+    cancelled = await working.cancel(queued.id)
+    await ran
+
+    assert cancelled.state is JobState.CANCELLED
+    assert not (tmp_path / "work" / queued.id).exists()
+
+
+def seeing(seen):
+    def hook(tx, ended, context):
+        seen.append((ended.id, ended.state, ended.error))
+
+    return hook
+
+
+async def left_running(db, registry, attempts):
+    """A job a stopped runner left running, with attempts used."""
+    [queued] = await enqueue(db, registry, spec())
+    await db.write(lambda tx: jobs.claim(tx, registry.job_types, now=NOW, skipping=[]))
+    await db.write(lambda tx: tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (attempts, queued.id)))
+    return queued
+
+
+async def start(runner):
+    """run_forever up to where it first runs due jobs, where it is stopped."""
+    stop = asyncio.Event()
+
+    async def stopped():
+        stop.set()
+        return 0
+
+    runner.run_due = stopped
+    try:
+        await asyncio.wait_for(runner.run_forever(stop, idle_s=30), 5)
+    finally:
+        del runner.run_due
+
+
+async def test_a_job_a_restart_failed_has_its_end_hooks_run_when_the_runner_starts(db, registry, working, tmp_path):
+    """#8 decision 3: a job left running past its last attempt fails when the runner starts again (E12), and what plans
+    on a job's end runs then, as on any other end; its work directory goes with it."""
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", seeing(seen))
+    queued = await left_running(db, registry, MAX_ATTEMPTS)
+    (tmp_path / "work" / queued.id).mkdir(parents=True)
+
+    await start(working)
+
+    assert seen == [(queued.id, JobState.FAILED, jobs.STOPPED_BY_RESTART)]
+    assert not (tmp_path / "work" / queued.id).exists()
+
+
+async def test_a_later_start_runs_no_end_hook_of_a_job_an_earlier_start_failed(db, registry, working):
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", seeing(seen))
+    queued = await left_running(db, registry, MAX_ATTEMPTS)
+
+    await start(working)
+    await start(working)
+
+    assert seen == [(queued.id, JobState.FAILED, jobs.STOPPED_BY_RESTART)]
+
+
+async def test_a_job_a_restart_left_waiting_has_no_end_hook_run_and_keeps_its_work_directory(db, registry, working, tmp_path):
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", seeing(seen))
+    queued = await left_running(db, registry, 1)
+    (tmp_path / "work" / queued.id).mkdir(parents=True)
+
+    await start(working)
+
+    assert (await job(db, queued)).state is JobState.RETRY_WAIT
+    assert seen == []
+    assert (tmp_path / "work" / queued.id).exists()
+
+
+async def test_a_job_retried_before_the_runner_starts_has_no_restart_end_hook_run(db, registry, working):
+    """An opening failed the job and the user retried it before a runner started: it has not ended, so its end hooks do
+    not run then; they run when it ends again."""
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", seeing(seen))
+    queued = await left_running(db, registry, MAX_ATTEMPTS)
+    await db.write(lambda tx: jobs.recover_after_restart(tx, now=NOW))
+    await db.write(lambda tx: jobs.retry(tx, queued.id, now=NOW))
+
+    await start(working)
+
+    assert (await job(db, queued)).state is JobState.PENDING
+    assert seen == []

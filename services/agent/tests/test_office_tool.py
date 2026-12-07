@@ -11,7 +11,7 @@ from extract_harness import hub_with
 from test_capture_commit import blob_store, device
 from test_office_converter import FAKE, deck, expected_env, hwp, seen, tool
 
-from campuslife_hub import office_tool, pipelines
+from campuslife_hub import ffmpeg_tool, office_tool, pipelines
 from campuslife_hub.extract import office
 from campuslife_hub.extract.extractors import ALL
 from campuslife_hub.extract.limits import MiB
@@ -146,7 +146,9 @@ def test_the_registry_converts_with_a_libreoffice_that_answered_and_says_so():
 
     assert "render.libreoffice" in registry.job_types
     assert registry.pipeline("render.libreoffice").version.startswith("libreoffice-1_7.6.4.1+L")
-    assert registry.tools == {"libreoffice": ToolStatus(True, "LibreOffice 7.6.4.1 at /opt/soffice"), "h2orestart": found.hwp_status()}
+    assert registry.tools == {
+        "libreoffice": ToolStatus(True, "LibreOffice 7.6.4.1 at /opt/soffice"), "h2orestart": found.hwp_status(), "ffmpeg": ffmpeg_tool.NOT_SET.status(),
+    }
     assert not registry.tools["h2orestart"].ready
     assert "render.libreoffice_hwp" not in registry.job_types
 
@@ -157,7 +159,9 @@ def test_without_a_libreoffice_that_answered_no_converter_is_registered_and_the_
 
     assert not any(job_type.startswith("render.") for job_type in registry.job_types)
     assert registry.job_types == pipelines.default_registry(web_snapshots=False).job_types
-    assert registry.tools == {"libreoffice": ToolStatus(False, probed.said), "h2orestart": ToolStatus(False, probed.hwp_said)}
+    assert registry.tools == {
+        "libreoffice": ToolStatus(False, probed.said), "h2orestart": ToolStatus(False, probed.hwp_said), "ffmpeg": ffmpeg_tool.NOT_SET.status(),
+    }
 
 
 async def test_a_deck_gets_no_render_job_when_the_probe_failed(db, device, blob_store, tmp_path):

@@ -266,6 +266,20 @@ def test_migration_0014_keeps_the_indexes_and_the_trigger_that_releases_a_gone_b
     }
 
 
+def test_migration_0015_leaves_every_job_as_it_was_owing_no_end_hook():
+    """#8: a job a restart fails owes its end hooks until a runner's start runs them; a job from before owes none."""
+    conn = connect()
+    migrate(conn, MIGRATIONS[:14])
+    conn.executemany(f"INSERT INTO processing_jobs ({', '.join(JOB_COLUMNS)}) VALUES ({', '.join('?' * len(JOB_COLUMNS))})", OLD_JOBS)
+
+    migrate(conn)
+
+    assert jobs_in(conn) == OLD_JOBS
+    assert conn.execute("SELECT DISTINCT end_hooks_owed FROM processing_jobs").fetchall() == [(0,)]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE processing_jobs SET end_hooks_owed = 2 WHERE id = 'j6'")
+
+
 def test_migration_0014_makes_the_hub_local_provider_tables_with_nothing_allowed():
     """#8 decisions 9 and 16: settings and approvals are the Hub's own, never synced; a new Hub sends to no provider."""
     conn = connect()

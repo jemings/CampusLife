@@ -28,7 +28,7 @@ from __future__ import annotations
 import enum
 import json
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -36,7 +36,7 @@ from decimal import Decimal
 from .. import audit, policy
 from ..audit import AuditEvent
 from ..clock import DISPLAY_ZONE, instant
-from ..db import Database, Tx
+from ..db import Database, Snapshot, Tx
 from ..jobs import Blocked, OutcomeCode
 from ..redaction import Redactor
 from . import PAYLOADS, Audio, Capability, Image, Payload, Prompt, Provider, ProviderFailed, Reply, Route
@@ -153,6 +153,14 @@ class _Send:
     key: str | None = field(repr=False)
 
 
+@dataclass(frozen=True)
+class _Allowed:
+    estimate: Estimate
+    key: str | None = field(repr=False)
+    confirmed: bool
+    budget_approved: bool
+
+
 def adapters() -> dict[str, Provider]:
     """The providers this Hub can send to, by name."""
     return {"openai": OpenAI()}
@@ -220,8 +228,11 @@ class ProviderGateway:
         """The policies the provider set for capability takes now: local_only and cloud_allowed inside the Hub, only
         cloud_allowed otherwise, as when no provider is set or this Hub has no adapter for it (the closed side). What a
         caller that picks its inputs filters them by before a call (#11 decision 8); the call judges them again."""
-        capability = Capability(capability)
-        route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
+        return await self.db.read(lambda snap: self.takes_in(snap, capability))
+
+    def takes_in(self, runner: Tx | Snapshot, capability: Capability) -> frozenset[str]:
+        """takes, read in a transaction the caller holds, such as a planner's."""
+        route = provider_settings.read(runner).routes.get(Capability(capability))
         provider = None if route is None else self._adapters.get(route.provider)
         return frozenset({LOCAL, CLOUD}) if provider is not None and provider.local else frozenset({CLOUD})
 
@@ -245,6 +256,35 @@ class ProviderGateway:
     async def generate(self, inputs: Iterable[str], prompt: Prompt, *, job_key: str | None = None, route: Route | None = None):
         return await self.call(Capability.GENERATE, inputs, prompt, job_key=job_key, route=route)
 
+    async def judge(
+        self, capability: Capability, inputs: Iterable[str], payloads: Sequence[Payload], *, job_key: str | None = None,
+        route: Route | None = None,
+    ) -> Estimate | Denied | AlreadyMade:
+        """How the calls of payloads, all made from inputs for job_key, would be judged as one send, without sending
+        or recording anything: their units and bytes summed. A job that sends its work in parts (a segment's pieces)
+        asks this first, so the user confirms, or the budget turns down, the whole rather than each part in turn; the
+        parts then go under the one approval, and each call is judged again."""
+        capability = Capability(capability)
+        payloads = tuple(payloads)
+        if not payloads or not all(isinstance(payload, PAYLOADS[capability]) for payload in payloads):
+            raise TypeError(f"{capability} is judged for one or more {PAYLOADS[capability].__name__}")
+        inputs = tuple(inputs)
+        if not inputs:
+            raise ValueError("a provider call has at least one input")
+        units: dict[str, int] = {}
+        for payload in payloads:
+            for unit, count in payload.units().items():
+                units[unit] = units.get(unit, 0) + count
+        size = sum(payload.size for payload in payloads)
+
+        def judged(snap: Snapshot) -> Estimate | Denied | AlreadyMade:
+            chosen = route if route is not None else provider_settings.read(snap).routes.get(capability)
+            provider = None if chosen is None else self._adapters.get(chosen.provider)
+            decided = self._judge(snap, capability, inputs, units, size, job_key, chosen, provider, self._clock())
+            return decided.estimate if isinstance(decided, _Allowed) else decided
+
+        return await self.db.read(judged)
+
     async def call(
         self, capability: Capability, inputs: Iterable[str], payload: Payload, *, job_key: str | None = None, route: Route | None = None,
     ) -> Answered | Denied | AlreadyMade:
@@ -262,7 +302,7 @@ class ProviderGateway:
         if route is None:
             route = await self.db.read(lambda snap: provider_settings.read(snap).routes.get(capability))
         provider = None if route is None else self._adapters.get(route.provider)
-        decided = await self.db.write(lambda tx: self._judge(tx, capability, inputs, payload, job_key, route, provider, self._clock()))
+        decided = await self.db.write(lambda tx: self._sent(tx, capability, inputs, payload, job_key, route, provider, self._clock()))
         if not isinstance(decided, _Send):
             return decided
         key = decided.key
@@ -280,10 +320,26 @@ class ProviderGateway:
         await self.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_RESULT, at=self._clock(), subject=job_key, details=answered))
         return Answered(reply, route, cost, decided.call_id)
 
-    def _judge(
+    def _sent(
         self, tx: Tx, capability: Capability, inputs: tuple[str, ...], payload: Payload, job_key: str | None, route: Route | None,
         provider: Provider | None, now: datetime,
     ) -> _Send | Denied | AlreadyMade:
+        """The send of payload, judged and recorded in the audit log before it goes; or why it does not go."""
+        decided = self._judge(tx, capability, inputs, payload.units(), payload.size, job_key, route, provider, now)
+        if not isinstance(decided, _Allowed):
+            return decided
+        call_id = str(uuid.uuid4())
+        audit.record(tx, AuditEvent.PROVIDER_SEND, at=now, subject=job_key, details={
+            "call_id": call_id, "job_key": job_key, "capability": capability.value, "provider": route.provider, "model": route.model,
+            "local": decided.estimate.local, "inputs": list(inputs), "bytes": payload.size, "policy": decided.estimate.policy,
+            "confirmed": decided.confirmed, "budget_approved": decided.budget_approved, "estimate_usd": _usd(decided.estimate.cost_usd),
+        })
+        return _Send(call_id, decided.key)
+
+    def _judge(
+        self, tx: Tx | Snapshot, capability: Capability, inputs: tuple[str, ...], units: Mapping[str, int], size: int,
+        job_key: str | None, route: Route | None, provider: Provider | None, now: datetime,
+    ) -> _Allowed | Denied | AlreadyMade:
         if job_key is not None:
             made = tuple(artifact_id for (artifact_id,) in tx.execute("SELECT id FROM artifacts WHERE job_key = ? ORDER BY id", (job_key,)))
             if made:
@@ -291,11 +347,10 @@ class ProviderGateway:
         effective = policy.effective_policy(tx, inputs)
         settings = provider_settings.read(tx)
         local = provider is not None and provider.local
-        units = payload.units()
         cost = Decimal(0) if local else None if route is None else _cost(settings, route, units)
         job_spent = _spent(tx, job_key=job_key) if job_key is not None else Decimal(0)
         estimate = Estimate(
-            capability, route, local, inputs, payload.size, units, cost, effective, job_key, job_spent,
+            capability, route, local, inputs, size, units, cost, effective, job_key, job_spent,
             _spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
         )
         if effective == BLOCKED:
@@ -335,10 +390,4 @@ class ProviderGateway:
                 if approved is None or not approved.covers(job_total):
                     return Denied(DenyReason.BUDGET_BLOCKED, estimate, f"a send of {cost} USD would pass the budget")
                 budget_approved = True
-        call_id = str(uuid.uuid4())
-        audit.record(tx, AuditEvent.PROVIDER_SEND, at=now, subject=job_key, details={
-            "call_id": call_id, "job_key": job_key, "capability": capability.value, "provider": route.provider, "model": route.model,
-            "local": local, "inputs": list(inputs), "bytes": payload.size, "policy": effective, "confirmed": confirmed,
-            "budget_approved": budget_approved, "estimate_usd": _usd(cost),
-        })
-        return _Send(call_id, key)
+        return _Allowed(estimate, key, confirmed, budget_approved)

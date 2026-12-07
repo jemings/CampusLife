@@ -30,6 +30,7 @@ from .mutations import forget_old_results
 from .search.index import SearchIndex
 
 SEARCH_HOOK = "search"
+WORK_HOOK = "work"
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,22 @@ class ReadOnlyCore:
     layout: Layout
     db: ReadOnlyDatabase
     identity: HubIdentity
+
+
+def _forget_work(work: Path, target: purge.PurgeTarget) -> None:
+    """A purge's hook: the work directories of the jobs on what it removed go, since what a job kept there between
+    its attempts (the pieces a segment's job heard) was made of the purged bytes (U2). One that cannot go now (a file
+    in use) does not keep the others; the hook then fails, and the next maintenance runs it again."""
+    left = []
+    for job_id in target.jobs:
+        try:
+            shutil.rmtree(work / job_id)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            left.append(error)
+    if left:
+        raise ExceptionGroup(f"{len(left)} work directories are left for the next maintenance", left)
 
 
 def _issue_identity_and_hub_device(tx) -> tuple[HubIdentity, DeviceId]:
@@ -102,6 +119,7 @@ async def open_core(
         try:
             hooks = purge.PurgeHooks() if purge_hooks is None else purge_hooks
             hooks.register(SEARCH_HOOK, search.forget)
+            hooks.register(WORK_HOOK, lambda target: _forget_work(layout.work, target))
             identity, hub_device = await db.write(_issue_identity_and_hub_device)
             blobs = BlobStore(db, blobs_dir=layout.blobs, staging_dir=layout.staging, uploads_dir=layout.uploads)
             now = datetime.now(UTC)
@@ -109,8 +127,8 @@ async def open_core(
             shutil.rmtree(layout.work, ignore_errors=True)
             await forget_old_results(db, now)
             recovered = await db.write(lambda tx: jobs.recover_after_restart(tx, now=now))
-            if recovered:
-                log.warning("%d jobs were running when the Hub last stopped; they wait again or failed", recovered)
+            if recovered.waiting or recovered.failed:
+                log.warning("of the jobs running when the Hub last stopped, %d wait again and %d failed", len(recovered.waiting), len(recovered.failed))
             for finish in await purge.finish_unfinished(db, blobs, hooks):
                 kept += finish.kept
                 if finish.failed_hooks:

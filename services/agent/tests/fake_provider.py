@@ -47,6 +47,8 @@ class FakeProvider:
     name: str = FAKE
     local: bool = False
     text: str = "fake reply"
+    answer: Callable[[Capability, object], str] | None = None
+    """The reply to each call, from its capability and payload, in place of text."""
     usage: Mapping[str, int] | None = None
     """What the reply says was used; the payload's own bound when None."""
     fail: Exception | None = None
@@ -60,7 +62,8 @@ class FakeProvider:
             await self.on_call()
         if self.fail is not None:
             raise self.fail
-        return Reply(self.text, dict(self.usage if self.usage is not None else payload.units()))
+        text = self.text if self.answer is None else self.answer(capability, payload)
+        return Reply(text, dict(self.usage if self.usage is not None else payload.units()))
 
 
 def set_up(tx, *, route: Route = LLM, capability: Capability = Capability.GENERATE, prices: Mapping[str, Decimal] = PRICES,

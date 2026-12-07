@@ -46,9 +46,6 @@ from .search.index import INDEXED_ARTIFACT_TYPES, Hit, Query
 from .search.scope import Filter
 from .store import Entity
 
-ALIAS_LIKE = re.compile(r"\[(?=\s*B\s*:)")
-"""The opening of what citations.marks would read as a mark."""
-FULLWIDTH_BRACKET = "\uff3b"
 FOOTNOTE = re.compile(r"\[\^[^\]\[]*\]")
 """A footnote mark as a Note's body writes one, [^key]."""
 KEY = re.compile(r"qa:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -175,17 +172,12 @@ async def gather(core: Core, hits: Sequence[Hit], takes: frozenset[str]) -> tupl
     return await asyncio.to_thread(_blocks, core, chosen), excluded
 
 
-def unmarked(text: str) -> str:
-    """text with nothing a model would read as an alias mark."""
-    return ALIAS_LIKE.sub(FULLWIDTH_BRACKET, text)
-
-
 def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allowed) -> Prompt:
     def text(block: Mapping) -> str:
-        return unmarked(block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…")
+        return citations.unmarked(block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…")
 
     blocks = "\n\n".join(f"{held.mark(each.artifact_id, each.block['id'])} {text(each.block)}" for each in evidence)
-    return Prompt(INSTRUCTIONS, f"Question: {unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
+    return Prompt(INSTRUCTIONS, f"Question: {citations.unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
 
 
 def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:

@@ -22,7 +22,7 @@ from campuslife_contracts import canonical_json
 from . import store
 from .clock import instant
 from .db import Snapshot, Tx
-from .store import EntityRef
+from .store import Entity, EntityRef
 
 
 class JobState(enum.StrEnum):
@@ -227,6 +227,25 @@ def of_subject(runner: Tx | Snapshot, subject_ref: str) -> list[Job]:
     return [_job(row) for row in rows]
 
 
+def summary(runner: Tx | Snapshot, subject_refs: Iterable[str]) -> dict | None:
+    """processing_summary (E20, #8 decision 13): the jobs about subject_refs that still stand, released ones left out,
+    counted by state, and the blocked ones by outcome_code; None when there are none."""
+    rows = runner.execute(
+        "SELECT state, outcome_code, count(*) FROM processing_jobs WHERE subject_ref IN (SELECT value FROM json_each(?))"
+        " AND NOT job_key GLOB ? GROUP BY state, outcome_code",
+        (json.dumps(list(dict.fromkeys(subject_refs))), RELEASED + "*"),
+    ).fetchall()
+    counted: dict[str, int] = {}
+    reasons: dict[str, int] = {}
+    for state, code, count in rows:
+        counted[state] = counted.get(state, 0) + count
+        if state == JobState.BLOCKED.value:
+            reasons[code] = reasons.get(code, 0) + count
+    if not counted:
+        return None
+    return {**counted, "blocked_reasons": reasons} if reasons else counted
+
+
 def latest(runner: Tx | Snapshot, limit: int) -> list[Job]:
     """The limit jobs enqueued last, the last first."""
     return [_job(row) for row in runner.execute(f"SELECT {COLUMNS} FROM processing_jobs ORDER BY rowid DESC LIMIT ?", (limit,))]
@@ -257,7 +276,16 @@ def enqueue(tx: Tx, spec: JobSpec, pipeline: Pipeline, *, now: datetime | None =
 
 
 def _touch_subject(tx: Tx, subject_ref: str) -> None:
-    """A job's state shows on its subject (processing_summary, E20), so the feed sends the subject out again."""
+    """A job's state shows on its subject (processing_summary, E20), so the feed sends the subject out again; a Blob is
+    no feed row, so a job on one sends again every Attachment holding it and their Captures (#8 decision 13)."""
+    kind, _, sha256 = subject_ref.partition(":")
+    if kind == "blob":
+        held = tx.execute("SELECT id, capture_id FROM attachments WHERE blob_sha256 = ? ORDER BY id", (sha256,)).fetchall()
+        for attachment_id, _ in held:
+            store.touch(tx, EntityRef(Entity.ATTACHMENT, attachment_id))
+        for capture_id in dict.fromkeys(capture_id for _, capture_id in held):
+            store.touch(tx, EntityRef(Entity.CAPTURE, capture_id))
+        return
     ref = EntityRef.parse(subject_ref)
     if ref is not None:
         store.touch(tx, ref)
@@ -349,6 +377,16 @@ def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     return get(tx, job_id)
 
 
+def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
+    """The jobs a restart failed whose end hooks no runner has run yet, oldest first."""
+    return [job_id for (job_id,) in runner.execute("SELECT id FROM processing_jobs WHERE end_hooks_owed = 1 ORDER BY rowid")]
+
+
+def end_hooks_run(tx: Tx, job_id: str) -> None:
+    """The job owes its end hooks no longer: written in the transaction that ran them."""
+    tx.execute("UPDATE processing_jobs SET end_hooks_owed = 0 WHERE id = ?", (job_id,))
+
+
 def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     """A job not yet finished ends cancelled; a finished one stays as it is.
 
@@ -358,12 +396,24 @@ def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     return get(tx, job_id)
 
 
-def recover_after_restart(tx: Tx, *, now: datetime) -> int:
-    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12); how many."""
-    rows = tx.execute("SELECT id FROM processing_jobs WHERE state = ?", (JobState.RUNNING.value,)).fetchall()
-    for (job_id,) in rows:
+@dataclass(frozen=True)
+class Recovered:
+    """The jobs one recover_after_restart found running, by id: those that wait again and those that failed."""
+
+    waiting: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+
+
+def recover_after_restart(tx: Tx, *, now: datetime) -> Recovered:
+    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12). One that fails
+    owes its end hooks, which no runner ran here, to the next runner's start (owing_end_hooks)."""
+    waiting, failed = [], []
+    for (job_id,) in tx.execute("SELECT id FROM processing_jobs WHERE state = ? ORDER BY rowid", (JobState.RUNNING.value,)).fetchall():
         if get(tx, job_id).attempts >= MAX_ATTEMPTS:
             finish(tx, job_id, Failed(STOPPED_BY_RESTART), now=now)
+            tx.execute("UPDATE processing_jobs SET end_hooks_owed = 1 WHERE id = ?", (job_id,))
+            failed.append(job_id)
         else:
             defer(tx, job_id, STOPPED_BY_RESTART, at=now, now=now)
-    return len(rows)
+            waiting.append(job_id)
+    return Recovered(tuple(waiting), tuple(failed))

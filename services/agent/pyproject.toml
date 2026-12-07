@@ -42,4 +42,7 @@ packages = ["src/campuslife_hub"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["libreoffice: needs a real LibreOffice, soffice on PATH (skipped without one; CI's ubuntu job installs it)"]
+markers = [
+  "libreoffice: needs a real LibreOffice, soffice on PATH (skipped without one; CI's ubuntu job installs it)",
+  "ffmpeg: needs a real ffmpeg on PATH (skipped without one; CI's ubuntu job installs it)",
+]
