@@ -7,6 +7,7 @@ itself is tested on its own (test_ffmpeg_tool). Every text the fake provider ans
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -189,6 +190,23 @@ class LectureHub:
         for _ in range(retries):
             self.clock.ahead += timedelta(hours=2)
             await self.runner.run_due()
+
+    async def start(self) -> None:
+        """Start the runner as the Hub does (run_forever), and stop it once it has run what was due after its start."""
+        stop = asyncio.Event()
+        run_due = self.runner.run_due
+
+        async def then_stop() -> int:
+            try:
+                return await run_due()
+            finally:
+                stop.set()
+
+        self.runner.run_due = then_stop
+        try:
+            await asyncio.wait_for(self.runner.run_forever(stop, idle_s=30), 20)
+        finally:
+            del self.runner.run_due
 
     async def jobs(self, job_type: str | None = None) -> list[jobs.Job]:
         rows = await self.core.db.read(lambda snap: [jobs.get(snap, row[0]) for row in snap.execute("SELECT id FROM processing_jobs ORDER BY rowid")])

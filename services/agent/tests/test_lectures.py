@@ -6,6 +6,7 @@ and proposes the assignments and exams it heard of. Every recording, photo and r
 """
 
 import hashlib
+import json
 import re
 import sys
 import uuid
@@ -13,11 +14,11 @@ from decimal import Decimal
 
 import pytest
 from jpeg_files import APP0, DHT, DQT, GPS_TEXT, SOF0, camera_photo, jpeg, pixels_of
-from fake_provider import FakeProvider
-from lecture_harness import LLM, PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, STT, WHOLE_IMAGE, answering, block, lecture_hub, set_up_all, suggestion
+from fake_provider import FAKE, PRICES, FakeProvider, set_up
+from lecture_harness import LLM, PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, STT, STT_PRICES, WHOLE_IMAGE, answering, block, lecture_hub, set_up_all, suggestion
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_hub import artifacts, changes, ffmpeg_tool, ingest, jobs, mutations, qa, suggestions
+from campuslife_hub import artifacts, changes, ffmpeg_tool, ingest, jobs, mutations, purge, qa, suggestions
 from campuslife_hub.ffmpeg_tool import CannotStart, FFmpeg
 from campuslife_hub.jobs import MAX_ATTEMPTS, JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, SEE, TRANSCRIBE, TRANSCRIPT
@@ -667,8 +668,8 @@ async def test_a_note_written_without_an_input_its_job_could_not_process_says_so
 
 
 async def test_a_segment_job_a_restart_failed_lets_the_note_be_written_when_the_runner_starts_again(tmp_path):
-    """A job left running past MAX_ATTEMPTS fails when the Hub opens again, where no end hook runs; the runner's start
-    plans its session again, so the note is written of the rest."""
+    """A job left running past MAX_ATTEMPTS fails when the runner starts again; that start plans its session again, so
+    the note is written of the rest."""
     async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
         session = await hub.session()
         await hub.recording(session, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
@@ -681,9 +682,7 @@ async def test_a_segment_job_a_restart_failed_lets_the_note_be_written_when_the_
 
         await hub.core.db.write(left_running)
         await hub.settle()
-        await hub.core.db.write(lambda tx: jobs.recover_after_restart(tx, now=hub.clock()))
-        await hub.runner.catch_up()
-        await hub.settle()
+        await hub.start()
         [failed] = await hub.jobs(TRANSCRIBE)
         [note_job] = await hub.jobs(NOTE)
         note, body = await the_note(hub)
@@ -736,6 +735,230 @@ async def test_a_decode_that_runs_out_of_time_waits_to_run_again_rather_than_fai
 
     assert (waiting.state, waiting.outcome_code) == (JobState.RETRY_WAIT, None)
     assert transcribed.state is JobState.SUCCEEDED
+
+
+FIRST_PIECE = "45990 ms 동안 말한 내용"
+
+
+def kept_texts(work) -> list[str]:
+    """Every file under the Hub's work directory, as text."""
+    return [path.read_text(encoding="utf-8", errors="replace") for path in sorted(work.rglob("*")) if path.is_file()]
+
+
+def second_piece_drops(times: int):
+    """The fake provider, but the first `times` sends of the 54010 ms piece drop."""
+    dropped = []
+
+    def answer(capability, payload):
+        if capability is Capability.TRANSCRIBE and payload.duration_ms == 54_010 and len(dropped) < times:
+            dropped.append(payload.duration_ms)
+            raise ConnectionResetError("dropped")
+        return answering(REPLY)(capability, payload)
+
+    return answer
+
+
+async def test_a_purged_recording_leaves_no_text_heard_of_it_in_the_work_directory(tmp_path):
+    """U2: the pieces a segment's job heard before a send dropped are text made of the recording, so its purge takes
+    them at once rather than when the Hub next opens."""
+    async with lecture_hub(tmp_path, answer=second_piece_drops(1)) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle()
+        [waiting] = await hub.jobs(TRANSCRIBE)
+        before = kept_texts(hub.core.layout.work)
+        purged = await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], hooks=hub.core.purge_hooks)
+        after = kept_texts(hub.core.layout.work)
+
+    assert waiting.state is JobState.RETRY_WAIT
+    assert any(FIRST_PIECE in text for text in before)
+    assert waiting.id in purged.cancelled
+    assert not any(FIRST_PIECE in text for text in after), f"the purged recording's text is still in work/: {after}"
+
+
+async def test_a_purged_recording_leaves_no_text_its_blocked_segment_job_heard(tmp_path):
+    """A blocked job is not cancelled by a purge but released, and what it heard goes with the recording all the same."""
+    async with lecture_hub(tmp_path, answer=second_piece_drops(1)) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle()
+        await hub.core.db.write(lambda tx: set_up_all(tx, confirm_each_send=True))
+        await hub.settle(retries=1)
+        [blocked] = await hub.jobs(TRANSCRIBE)
+        before = kept_texts(hub.core.layout.work)
+        purged = await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], hooks=hub.core.purge_hooks)
+        [released] = await hub.jobs(TRANSCRIBE)
+        after = kept_texts(hub.core.layout.work)
+
+    assert blocked.state is JobState.BLOCKED
+    assert any(FIRST_PIECE in text for text in before)
+    assert blocked.id not in purged.cancelled and jobs.is_released(released)
+    assert not any(FIRST_PIECE in text for text in after), f"the purged recording's text is still in work/: {after}"
+
+
+async def test_a_segment_job_that_failed_for_good_leaves_no_text_heard_of_it(tmp_path):
+    """data_root.work (S15): a job's work directory goes when the job ends, and one that used up MAX_ATTEMPTS has."""
+    async with lecture_hub(tmp_path, answer=second_piece_drops(MAX_ATTEMPTS)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle(retries=MAX_ATTEMPTS)
+        [failed] = await hub.jobs(TRANSCRIBE)
+        after = kept_texts(hub.core.layout.work)
+
+    assert failed.state is JobState.FAILED
+    assert not any(FIRST_PIECE in text for text in after), f"a failed job's heard text stays in work/: {after}"
+
+
+async def test_a_segment_job_cancelled_while_it_waits_leaves_no_text_heard_of_it(tmp_path):
+    async with lecture_hub(tmp_path, answer=second_piece_drops(1)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle()
+        [waiting] = await hub.jobs(TRANSCRIBE)
+        before = kept_texts(hub.core.layout.work)
+        cancelled = await hub.runner.cancel(waiting.id)
+        after = kept_texts(hub.core.layout.work)
+
+    assert any(FIRST_PIECE in text for text in before)
+    assert cancelled.state is JobState.CANCELLED
+    assert after == []
+
+
+async def test_a_segment_job_that_succeeded_leaves_nothing_in_its_work_directory(tmp_path):
+    async with lecture_hub(tmp_path, answer=second_piece_drops(1)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle(retries=1)
+        [done] = await hub.jobs(TRANSCRIBE)
+        left = kept_texts(hub.core.layout.work)
+
+    assert done.state is JobState.SUCCEEDED
+    assert left == []
+
+
+async def test_a_kept_piece_of_another_span_is_sent_again(tmp_path):
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        [transcribing] = await hub.jobs(TRANSCRIBE)
+        kept = hub.core.layout.work / transcribing.id / "heard"
+        kept.mkdir(parents=True)
+        other_span = {"start_ms": 0, "end_ms": 1, "text": "다른 구간", "route": {"provider": STT.provider, "model": STT.model}}
+        (kept / "0.json").write_text(json.dumps(other_span), encoding="utf-8")
+        await hub.settle()
+        [transcript] = await hub.artifacts(TRANSCRIPT)
+        body = await hub.body(transcript)
+
+    assert [payload.duration_ms for payload in hub.sent(Capability.TRANSCRIBE)] == [45_990, 54_010]
+    assert "다른 구간" not in [block["text"] for block in body["blocks"]]
+
+
+async def test_a_transcript_names_the_model_that_heard_every_piece_it_holds(tmp_path):
+    """A segment's job planned before a transcription model was set sends to the one set when it runs; a piece an
+    earlier attempt heard by another model is heard again, so the transcript is one model's and names it."""
+    async with lecture_hub(tmp_path, answer=second_piece_drops(1), routes=False) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle()
+        [blocked] = await hub.jobs(TRANSCRIBE)
+        await hub.core.db.write(lambda tx: set_up_all(tx))
+        await hub.core.db.write(lambda tx: jobs.retry(tx, blocked.id, now=hub.clock()))
+        await hub.settle()
+        other = Route(FAKE, "fake-stt-2")
+        await hub.core.db.write(lambda tx: set_up(tx, route=other, capability=Capability.TRANSCRIBE, prices=STT_PRICES, monthly_usd=Decimal("100")))
+        await hub.settle(retries=1)
+        [transcript] = await hub.artifacts(TRANSCRIPT)
+        body = await hub.body(transcript)
+        heard_by = {}
+        for capability, model, payload, _ in hub.provider.calls:
+            if capability is Capability.TRANSCRIBE:
+                heard_by[payload.duration_ms] = model
+
+    assert blocked.params["route"] is None
+    assert transcript["model"] == other.model
+    assert heard_by == {45_990: other.model, 54_010: other.model}, f"pieces heard by {heard_by}; the transcript names {transcript['model']}"
+    assert [block["text"] for block in body["blocks"]] == [FIRST_PIECE, "54010 ms 동안 말한 내용"]
+
+
+def left_running_at_its_last_attempt(hub, job_type):
+    """What a Hub that stopped mid-job leaves: the job running, its attempts used up."""
+    def left(tx):
+        claimed = jobs.claim(tx, [job_type], now=hub.clock(), skipping=[])
+        tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (MAX_ATTEMPTS, claimed.id))
+
+    return hub.core.db.write(left)
+
+
+async def test_a_photo_job_a_restart_failed_lets_the_note_be_written_when_the_runner_starts_again(tmp_path):
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        await left_running_at_its_last_attempt(hub, SEE)
+        await hub.settle()
+        await hub.start()
+        [failed] = await hub.jobs(SEE)
+        [note_job] = await hub.jobs(NOTE)
+
+    assert (failed.state, failed.error) == (JobState.FAILED, jobs.STOPPED_BY_RESTART)
+    assert note_job.state is JobState.SUCCEEDED
+
+
+async def test_a_later_start_writes_no_note_no_one_asked_for_after_the_note_model_changed(tmp_path):
+    """A start plans again only the sessions of the jobs that start found left running: a job an earlier start failed
+    has had its session planned then, and the note made then stands under a new note model (decision 3)."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        await left_running_at_its_last_attempt(hub, TRANSCRIBE)
+        await hub.settle()
+        await hub.start()
+        written = len(hub.sent(Capability.GENERATE))
+        await hub.core.db.write(lambda tx: set_up(tx, route=Route(FAKE, "fake-llm-2"), capability=Capability.GENERATE, prices=PRICES, monthly_usd=Decimal("100")))
+        await hub.start()
+        notes = await hub.jobs(NOTE)
+
+    assert written == 1
+    assert len(notes) == 1, f"the later start wrote another note: {[job.params['route'] for job in notes]}"
+    assert len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_a_start_after_the_note_model_changed_writes_no_note_when_no_job_was_left_running(tmp_path):
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        await hub.core.db.write(lambda tx: set_up(tx, route=Route(FAKE, "fake-llm-2"), capability=Capability.GENERATE, prices=PRICES, monthly_usd=Decimal("100")))
+        await hub.start()
+        notes = await hub.jobs(NOTE)
+
+    assert len(notes) == 1
+
+
+async def test_a_recording_no_job_was_planned_for_is_transcribed_when_its_session_is_planned_again(tmp_path):
+    """A recording committed before this pipeline has no segment job; the next planning of its session (here a photo
+    that joins it) plans one, as it plans every input that has none (decision 3)."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        await hub.core.db.write(lambda tx: tx.execute("DELETE FROM processing_jobs WHERE job_type = ?", (TRANSCRIBE,)))
+        await hub.photos(session, camera_photo())
+        await hub.settle()
+        [transcribed] = await hub.jobs(TRANSCRIBE)
+
+    assert transcribed.state is JobState.SUCCEEDED
+    assert [payload.duration_ms for payload in hub.sent(Capability.TRANSCRIBE)] == [40_000, 30_000]
+
+
+async def test_purging_a_photo_described_as_nothing_takes_its_own_sessions_note_and_no_other(tmp_path):
+    """Every empty description is one content Blob, yet a note names its inputs by their own Blobs: purging one photo
+    takes the note made of it (U2) and leaves the other session's."""
+    async with lecture_hub(tmp_path, answer=describing_nothing) as hub:
+        course = await hub.course()
+        first, second = await hub.session(course, "1주차"), await hub.session(course, "2주차")
+        earlier = await hub.recording(first, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        await hub.recording(second, segments=(SEGMENT_0,), photos=[(OTHER_PHOTO, PHOTO_AT_NS)])
+        await hub.settle()
+        before = [note["subject_ref"] for note in await hub.artifacts(LECTURE_NOTE)]
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(earlier)[1], hooks=hub.core.purge_hooks)
+        after = [note["subject_ref"] for note in await hub.artifacts(LECTURE_NOTE)]
+
+    assert before == [f"item:{first}", f"item:{second}"]
+    assert after == [f"item:{second}"]
 
 
 async def test_a_block_cited_twice_rests_on_it_once(tmp_path):

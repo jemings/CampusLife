@@ -177,6 +177,35 @@ async def test_a_runner_that_ends_with_an_error_is_logged_counted_and_started_ag
     assert "the job runner ended with OperationalError" in caplog.text
 
 
+async def test_a_job_the_hubs_opening_failed_has_its_end_hooks_run_when_the_runner_starts(tmp_path):
+    """A Hub that stopped mid-job leaves the job running; past its last attempt, the next opening fails it, before any
+    runner is there, and the runner runs its end hooks once it starts (#8 decision 3)."""
+    registry, seen = JobRegistry(), []
+
+    async def handled(job, context):
+        return Succeeded()
+
+    registry.handle("extract.text", EXTRACT, handled)
+    registry.on_end("extract.text", lambda tx, ended, context: seen.append((ended.id, ended.state, ended.error)))
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        queued = await core.db.write(lambda tx: registry.enqueue(tx, JobSpec("extract.text", "attachment:1", ("a" * 64,))))
+
+        def left_running(tx):
+            jobs.claim(tx, ["extract.text"], now=datetime.now(UTC) + timedelta(hours=1), skipping=[])
+            tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (jobs.MAX_ATTEMPTS, queued.id))
+
+        await core.db.write(left_running)
+
+    async with serving(tmp_path, registry=registry):
+
+        async def hooked():
+            return bool(seen)
+
+        await until(hooked)
+
+    assert seen == [(queued.id, JobState.FAILED, jobs.STOPPED_BY_RESTART)]
+
+
 async def test_a_runner_that_keeps_ending_with_an_error_starts_again_only_after_the_delay(tmp_path, monkeypatch):
     starts = []
 
