@@ -303,7 +303,11 @@ class _Source:
 
     def refs(self, block: Mapping) -> list[dict]:
         """The block's refs as the note cites them: a segment's span on the Capture's recording when its timeline
-        places it, and a photo's place on it when the photo was taken during it."""
+        places it, and a photo's place on it when the photo was taken during it.
+
+        A photo's captured_mono_ns is read on its Capture's timeline as if from the same boot (PR1 wire 7: the caller
+        states it). It holds because Android puts a photo only in the recording Capture under way; the timeline's
+        boot_id is not compared, since a photo carries none."""
         timeline = self.input.capture.get("timeline")
         refs = []
         for ref in block.get("refs", ()):
