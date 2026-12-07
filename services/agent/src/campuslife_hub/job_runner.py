@@ -53,7 +53,8 @@ type Planner = Callable[[CaptureView, JobContext], Awaitable[Iterable[JobSpec]]]
 type CatchUp = Callable[[JobContext], Awaitable[int]]
 """Queues what a planner's jobs lack for the files the Hub holds, and says how many jobs it queued."""
 type EndHook = Callable[[Tx, Job, JobContext], None]
-"""Runs in the transaction that ends a job of its type (succeeded, failed or blocked), and sees the job ended."""
+"""Runs in the transaction that ends a job of its type (succeeded, failed or blocked), and sees the job ended; for a job
+a restart failed, in a transaction of the runner's next start."""
 
 ENDED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED})
 
@@ -151,7 +152,9 @@ class JobRegistry:
 
     def on_end(self, job_type: str, hook: EndHook) -> None:
         """Run hook when a job of job_type ends, in the transaction that ends it: what plans on a job's end (a lecture
-        session's note, #8 decision 3) commits with that end or, raising, is undone alone."""
+        session's note, #8 decision 3) commits with that end or, raising, is undone alone. A job a restart failed
+        ended where no registry was (the Hub's opening) or before the runner served; its hooks run once, when the
+        runner starts."""
         self._end_hooks.setdefault(job_type, []).append(hook)
 
     def end_hooks(self, job_type: str) -> tuple[EndHook, ...]:
@@ -237,7 +240,10 @@ class JobRunner:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         retry_delays: tuple[timedelta, ...] = RETRY_DELAYS,
         stop_grace: timedelta = STOP_GRACE,
+        restart_failed: Iterable[str] = (),
     ) -> None:
+        """restart_failed: the jobs the Hub's opening failed (Core.restart_failed), whose end hooks the runner's first
+        start runs."""
         self.context = context
         self._clock = clock
         self._retry_delays = retry_delays
@@ -245,6 +251,7 @@ class JobRunner:
         self._running: dict[str, _Running] = {}
         self._left_running: dict[str, asyncio.Task] = {}
         self._wake = asyncio.Event()
+        self._restart_failed = list(restart_failed)
 
     async def _end(self, job: Job, task: asyncio.Task) -> None:
         """Cancel the handler and give it stop_grace to end."""
@@ -292,8 +299,18 @@ class JobRunner:
         """jobs.finish, then, when that ended a running job, its type's end hooks, each undone alone if it raises."""
         running = jobs.get(tx, job_id).state is JobState.RUNNING
         ended = jobs.finish(tx, job_id, result, now=now)
-        if not running or ended.state not in ENDED:
-            return ended
+        if running and ended.state in ENDED:
+            self._end_hooks(tx, ended)
+        return ended
+
+    def _ended_in_restart(self, tx: Tx, job_id: str) -> Job:
+        """The end hooks of a job a restart failed, while it is still failed."""
+        ended = jobs.get(tx, job_id)
+        if ended.state is JobState.FAILED:
+            self._end_hooks(tx, ended)
+        return ended
+
+    def _end_hooks(self, tx: Tx, ended: Job) -> None:
         for hook in self.context.registry.end_hooks(ended.job_type):
             tx.execute("SAVEPOINT job_ended")
             try:
@@ -303,7 +320,6 @@ class JobRunner:
                 log.exception("an end hook of job %s (%s) raised; what it did is undone", ended.id, ended.job_type)
             finally:
                 tx.execute("RELEASE job_ended")
-        return ended
 
     async def _settle(self, job: Job, task: asyncio.Task, running: _Running) -> None:
         """Wait for the handler, its time or a cancel, and record what is left to record."""
@@ -376,11 +392,16 @@ class JobRunner:
 
     async def run_forever(self, stop: asyncio.Event, *, idle_s: float = 5.0) -> None:
         """Run jobs as they come and fall due until stop is set. A job running then is stopped, within stop_grace,
-        and left running; the next run_forever, or the Hub opening again, recovers it (E12)."""
+        and left running; the next run_forever, or the Hub opening again, recovers it (E12). The end hooks of each job
+        that recovery failed run as the runner starts, before it catches up and serves."""
         now = self._clock()
         recovered = await self.context.db.write(lambda tx: jobs.recover_after_restart(tx, now=now))
-        if recovered:
-            log.warning("%d jobs were running when the runner last stopped; they wait again or failed", recovered)
+        if recovered.waiting or recovered.failed:
+            log.warning("of the jobs running when the runner last stopped, %d wait again and %d failed", len(recovered.waiting), len(recovered.failed))
+        self._restart_failed += recovered.failed
+        while self._restart_failed:
+            await self._record(lambda tx: self._ended_in_restart(tx, self._restart_failed[0]))
+            del self._restart_failed[0]
         try:
             await self.catch_up()
         except Exception:

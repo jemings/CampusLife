@@ -333,7 +333,7 @@ async def test_jobs_a_stopped_hub_left_running_wait_again_or_fail_once_out_of_at
     untouched = [await job(db, each.id) for each in (waiting, done)]
     restarted = NOW + timedelta(hours=1)
 
-    assert await db.write(lambda tx: jobs.recover_after_restart(tx, now=restarted)) == 2
+    assert await db.write(lambda tx: jobs.recover_after_restart(tx, now=restarted)) == jobs.Recovered(waiting=(fresh.id,), failed=(spent.id,))
 
     again, out = await job(db, fresh.id), await job(db, spent.id)
     assert (again.state, again.attempts, again.next_attempt_at, again.error) == (JobState.RETRY_WAIT, 1, instant(restarted), jobs.STOPPED_BY_RESTART)

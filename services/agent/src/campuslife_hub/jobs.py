@@ -386,12 +386,22 @@ def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     return get(tx, job_id)
 
 
-def recover_after_restart(tx: Tx, *, now: datetime) -> int:
-    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12); how many."""
-    rows = tx.execute("SELECT id FROM processing_jobs WHERE state = ?", (JobState.RUNNING.value,)).fetchall()
-    for (job_id,) in rows:
+@dataclass(frozen=True)
+class Recovered:
+    """The jobs one recover_after_restart found running, by id: those that wait again and those that failed."""
+
+    waiting: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+
+
+def recover_after_restart(tx: Tx, *, now: datetime) -> Recovered:
+    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12)."""
+    waiting, failed = [], []
+    for (job_id,) in tx.execute("SELECT id FROM processing_jobs WHERE state = ? ORDER BY rowid", (JobState.RUNNING.value,)).fetchall():
         if get(tx, job_id).attempts >= MAX_ATTEMPTS:
             finish(tx, job_id, Failed(STOPPED_BY_RESTART), now=now)
+            failed.append(job_id)
         else:
             defer(tx, job_id, STOPPED_BY_RESTART, at=now, now=now)
-    return len(rows)
+            waiting.append(job_id)
+    return Recovered(tuple(waiting), tuple(failed))

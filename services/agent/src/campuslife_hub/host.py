@@ -242,7 +242,10 @@ async def serve(
 ) -> None:
     """Serve until stop is set; raises when a listener ends on its own, after stopping the rest."""
     gateway = ProviderGateway(core.db, providers=adapters(), keys=KeyStore(core.layout.provider_keys), redactor=redactor, clock=clock)
-    runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock, stop_grace=config.stop_grace)
+    runner = JobRunner(
+        JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock, stop_grace=config.stop_grace,
+        restart_failed=core.restart_failed,
+    )
     record = RunnerRecord()
     stopping = asyncio.Event()
     admin = Admin(
