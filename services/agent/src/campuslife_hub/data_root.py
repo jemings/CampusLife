@@ -166,6 +166,7 @@ class Layout:
 
     @property
     def work(self) -> Path:
-        """Each running job's own directory, work/<job id>/, which its handler empties when it ends (S15); what a
+        """Each job's own directory, work/<job id>/, for what its handler keeps while the job runs or waits to run
+        again. It goes when the job is over (the runner, S15) and when a purge takes what the job was about (U2); what a
         stopped Hub left goes when the Hub opens."""
         return self.root / "work"

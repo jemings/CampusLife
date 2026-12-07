@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -55,6 +56,10 @@ type EndHook = Callable[[Tx, Job, JobContext], None]
 """Runs in the transaction that ends a job of its type (succeeded, failed or blocked), and sees the job ended."""
 
 ENDED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED})
+
+OVER = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED})
+"""The states a job does not run again from unless the user retries it: its work directory goes (S15). A blocked job
+and one waiting to retry keep theirs, to go on from what their handler kept."""
 
 
 @dataclass(frozen=True)
@@ -267,13 +272,21 @@ class JobRunner:
         return sorted(job_id for job_id, task in left.items() if not task.done())
 
     async def _try_again_later(self, job: Job, error: Exception) -> None:
-        db, now = self.context.db, self._clock()
+        now = self._clock()
         log.warning("job %s (%s) attempt %d raised %s", job.id, job.job_type, job.attempts, type(error).__name__)
         if job.attempts >= MAX_ATTEMPTS:
-            await db.write(lambda tx: self._finish(tx, job.id, Failed(_error_text(error)), now))
+            await self._record(lambda tx: self._finish(tx, job.id, Failed(_error_text(error)), now))
         else:
             delay = self._retry_delays[min(job.attempts, len(self._retry_delays)) - 1]
-            await db.write(lambda tx: jobs.defer(tx, job.id, _error_text(error), at=now + delay, now=now))
+            await self._record(lambda tx: jobs.defer(tx, job.id, _error_text(error), at=now + delay, now=now))
+
+    async def _record(self, write: Callable[[Tx], Job]) -> Job:
+        """Every write of what became of a job the runner ran or cancels passes here: once it commits, a job that is
+        over loses its work directory (S15), however it ended."""
+        job = await self.context.db.write(write)
+        if job.state in OVER and self.context.work_root is not None:
+            await asyncio.to_thread(shutil.rmtree, self.context.work_dir(job), ignore_errors=True)
+        return job
 
     def _finish(self, tx: Tx, job_id: str, result: Finished, now: datetime) -> Job:
         """jobs.finish, then, when that ended a running job, its type's end hooks, each undone alone if it raises."""
@@ -311,7 +324,7 @@ class JobRunner:
             result = _result_of(task)
             if result is _NOT_STARTED:
                 return
-            await self.context.db.write(lambda tx: self._finish(tx, job.id, result, self._clock()))
+            await self._record(lambda tx: self._finish(tx, job.id, result, self._clock()))
         except Exception as error:
             await self._try_again_later(job, error)
 
@@ -345,7 +358,7 @@ class JobRunner:
             if not running.cancel_requested.done():
                 running.cancel_requested.set_result(None)
             await running.settled.wait()
-        return await self.context.db.write(lambda tx: jobs.cancel(tx, job_id, now=self._clock()))
+        return await self._record(lambda tx: jobs.cancel(tx, job_id, now=self._clock()))
 
     async def catch_up(self) -> int:
         """Run each planner's catch_up; the number of jobs they queued."""
