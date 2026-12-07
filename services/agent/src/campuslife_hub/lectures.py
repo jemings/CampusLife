@@ -560,7 +560,8 @@ class Lectures:
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
         """Decode the segment, cut it and send each piece; a piece heard before (kept in the job's work directory
-        between its attempts) is not sent again."""
+        between its attempts) is not sent again. A decode that ran out of time (DecodeTimedOut) is raised, so the runner
+        tries the job again later rather than failing the segment as corrupt."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
             return Succeeded()
         if self.decoder is None:

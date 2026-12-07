@@ -50,9 +50,15 @@ class CannotStart(DecodeFailed):
     """The ffmpeg the probe found cannot be started any more: the segment is not at fault."""
 
 
+class DecodeTimedOut(Exception):
+    """ffmpeg did not finish within DECODE_TIMEOUT_S. A busy Hub can be that slow, so the segment is not known to be at
+    fault: not a DecodeFailed, and the job runs again later."""
+
+
 class Decoder(Protocol):
     async def decode(self, source: Path, out: Path, work: Path) -> None:
-        """Decode the segment at source to 16 kHz mono 16-bit PCM WAV at out, working in work; DecodeFailed if not."""
+        """Decode the segment at source to 16 kHz mono 16-bit PCM WAV at out, working in work; DecodeFailed if not,
+        DecodeTimedOut when it ran out of time."""
 
 
 def decode_command(tool: tuple[str, ...], source: Path, out: Path) -> list[str]:
@@ -85,7 +91,7 @@ class FFmpeg:
         except OSError as error:
             raise CannotStart(f"ffmpeg cannot be started: {error}") from None
         if ran.timed_out:
-            raise DecodeFailed(f"ffmpeg did not decode the segment within {DECODE_TIMEOUT_S}s")
+            raise DecodeTimedOut(f"ffmpeg did not decode the segment within {DECODE_TIMEOUT_S}s")
         if ran.exit_code != 0:
             raise DecodeFailed(f"ffmpeg exited {ran.exit_code}: {_stderr(ran)}")
         if not out.is_file():
