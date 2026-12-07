@@ -13,6 +13,9 @@ assignments and exams it proposes are recorded in one transaction.
 
 plan_session converges (decision 3): it plans a job for each input that has none, reuses each input's latest job
 otherwise, and plans the note from what those jobs made, so planning again plans nothing new until an input changes.
+The note names each Artifact it reads by id, in its params and in its call, never by its content Blob: equal bodies
+(every empty photo description) are one Blob (D2), which would tie sessions together. Its input_hashes are the Blobs
+those Artifacts are about, so its policy and a purge follow the recordings and photos it was made of.
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
 model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
 whatever is set when it runs; the Artifact records the one the gateway sent to.
@@ -249,7 +252,8 @@ def plan_session(
     routes = provider_settings.read(runner).routes
     planned: list[JobSpec] = []
     settled = True
-    contents: list[str] = []
+    read: list[str] = []
+    made_of: list[str] = []
     excluded = 0
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
@@ -271,11 +275,12 @@ def plan_session(
             continue
         made = artifacts.current(runner, subject, MADE[each.job_type])
         if made is not None:
-            contents.append(made["content_blob"])
-    if not settled or not contents:
+            read.append(made["id"])
+            made_of.append(each.sha256)
+    if not settled or not read:
         return planned
-    params = {"session": session_id, "inputs": contents, "excluded": excluded, "route": _route(routes, Capability.GENERATE)}
-    return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(contents), params)]
+    params = {"session": session_id, "inputs": read, "excluded": excluded, "route": _route(routes, Capability.GENERATE)}
+    return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
 
 
 @dataclass(frozen=True)
@@ -326,13 +331,10 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
     course = store.get(snap, EntityRef(Entity.ITEM, course_id)) or {}
     by_blob = {each.sha256: each for each in session_inputs(snap, session_id)}
     sources = []
-    for content in job.params["inputs"]:
-        row = snap.execute(
-            "SELECT data FROM artifacts WHERE content_blob = ? AND artifact_type IN (?, ?) ORDER BY rowid LIMIT 1", (content, TRANSCRIPT, IMAGE_DESCRIPTION),
-        ).fetchone()
-        if row is None:
-            return f"the Hub holds no transcript or photo description in Blob {content}"
-        artifact = json.loads(row[0])
+    for artifact_id in job.params["inputs"]:
+        artifact = store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id))
+        if artifact is None:
+            return f"Artifact {artifact_id} the note reads is no longer in the Hub"
         made_of = by_blob.get(artifact["subject_ref"].removeprefix("blob:"))
         if made_of is None:
             return f"{artifact['subject_ref']} is no longer about lecture session {session_id}"
@@ -584,7 +586,8 @@ class Lectures:
         listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {label}{shown(block)}" for artifact_id, block, label in blocks)
         heading = f"Course: {citations.unmarked(session.course_title)}\nLecture: {citations.unmarked(session.title)}"
         prompt = Prompt(NOTE_INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
-        answered = await gateway.generate([f"blob:{content}" for content in job.params["inputs"]], prompt, job_key=job.job_key, route=_route_of(job))
+        read = [f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in job.params["inputs"]]
+        answered = await gateway.generate(read, prompt, job_key=job.job_key, route=_route_of(job))
         if isinstance(answered, Denied):
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
