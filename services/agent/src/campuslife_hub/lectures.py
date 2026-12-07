@@ -454,6 +454,16 @@ async def _recorded(context: JobContext, job: Job, artifact_type: str, body: dic
     return Succeeded()
 
 
+def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None:
+    """Plan each session again and queue what it needs; nothing on a Hub without a provider gateway."""
+    if context.gateway is None:
+        return
+    takes = context.gateway.takes_in(tx, Capability.GENERATE)
+    for session_id in session_ids:
+        for spec in plan_session(tx, context.registry, session_id, takes=takes):
+            context.registry.enqueue(tx, spec)
+
+
 class Lectures:
     """The lecture pipeline's handlers, planner and end hooks; decoder is the ffmpeg the probe found, or None."""
 
@@ -467,6 +477,7 @@ class Lectures:
         registry.plan(PLANNER, self.plan)
         registry.on_end(TRANSCRIBE, self.ended)
         registry.on_end(SEE, self.ended)
+        registry.on_end(NOTE, self.note_ended)
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
         """What the sessions the Capture is about need; nothing on a Hub without a provider gateway."""
@@ -486,13 +497,14 @@ class Lectures:
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended: plan again each session its Blob is about."""
-        if context.gateway is None:
-            return
         held = [json.loads(data) for (data,) in tx.execute("SELECT data FROM attachments WHERE blob_sha256 = ?", (job.subject_ref.removeprefix("blob:"),))]
-        takes = context.gateway.takes_in(tx, Capability.GENERATE)
-        for session_id in sessions_about(tx, held):
-            for spec in plan_session(tx, context.registry, session_id, takes=takes):
-                context.registry.enqueue(tx, spec)
+        _plan_again(tx, sessions_about(tx, held), context)
+
+    def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
+        """A note blocked because an input's policy became stricter after it was planned: plan its session again, which
+        leaves that input out (decision 7: "그사이 정책이 엄격해졌으면 Blocked이고, 다시 계획합니다")."""
+        if job.state is JobState.BLOCKED and job.outcome_code is OutcomeCode.POLICY_BLOCKED:
+            _plan_again(tx, [job.params["session"]], context)
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
