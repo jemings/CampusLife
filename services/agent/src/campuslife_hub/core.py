@@ -59,10 +59,18 @@ class ReadOnlyCore:
 
 def _forget_work(work: Path, target: purge.PurgeTarget) -> None:
     """A purge's hook: the work directories of the jobs on what it removed go, since what a job kept there between
-    its attempts (the pieces a segment's job heard) was made of the purged bytes (U2)."""
+    its attempts (the pieces a segment's job heard) was made of the purged bytes (U2). One that cannot go now (a file
+    in use) does not keep the others; the hook then fails, and the next maintenance runs it again."""
+    left = []
     for job_id in target.jobs:
-        with suppress(FileNotFoundError):
+        try:
             shutil.rmtree(work / job_id)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            left.append(error)
+    if left:
+        raise ExceptionGroup(f"{len(left)} work directories are left for the next maintenance", left)
 
 
 def _issue_identity_and_hub_device(tx) -> tuple[HubIdentity, DeviceId]:

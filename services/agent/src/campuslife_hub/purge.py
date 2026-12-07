@@ -61,7 +61,8 @@ class PurgeTarget:
     snapshots_of: tuple[str, ...] = ()
     """The Captures whose web snapshot went: their pages are not fetched again (D2, U2; #63)."""
     jobs: tuple[str, ...] = ()
-    """The jobs on what went, but an ingest it leaves to run: what they kept in their work directories goes (U2, S15)."""
+    """The jobs on what went that were not running, but an ingest it leaves to run: what they kept in their work
+    directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -249,7 +250,10 @@ _ON_TARGET = (
 
 
 def _on(target: PurgeTarget) -> dict[str, object]:
-    return {"subjects": _listed(_subjects(target)), "blobs": _listed(target.blobs), "unfinished": json.dumps(UNFINISHED_JOBS), "ingest": INGEST}
+    return {
+        "subjects": _listed(_subjects(target)), "blobs": _listed(target.blobs), "unfinished": json.dumps(UNFINISHED_JOBS), "ingest": INGEST,
+        "running": JobState.RUNNING.value,
+    }
 
 
 def _forget_approvals(tx: Tx, target: PurgeTarget) -> None:
@@ -277,12 +281,15 @@ def _cancel_jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
 
 
 def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
-    """The jobs on what the purge removes, whatever their state (cancelled, released, over), but an ingest it leaves to
-    run."""
+    """The jobs on what the purge removes whose work directories its hook takes, read before it cancels any: those to
+    be cancelled or released and those over. Not a running job: its handler may still hold its directory (ffmpeg's
+    working directory, which Windows will not remove), and its runner removes it once it stops the job. Not an ingest
+    left to run."""
     return tuple(
         job_id
         for (job_id,) in tx.execute(
-            "SELECT id FROM processing_jobs WHERE NOT (job_type = :ingest AND state IN (SELECT value FROM json_each(:unfinished)))"
+            "SELECT id FROM processing_jobs WHERE state != :running"
+            " AND NOT (job_type = :ingest AND state IN (SELECT value FROM json_each(:unfinished)))"
             f" AND {_ON_TARGET} ORDER BY id",
             _on(target),
         )
@@ -296,8 +303,8 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         raise PurgeRefused(f"purging {sha256} does not reach the Notes {sorted(not_reached)}; only its fork Notes can go with it")
     now = now_instant()
     _forget_approvals(tx, target)
-    cancelled = _cancel_jobs_on(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
+    cancelled = _cancel_jobs_on(tx, target)
     for entity, ids in (
         (Entity.RELATION, target.relations), (Entity.SUGGESTION, target.suggestions), (Entity.ARTIFACT, target.artifacts),
         (Entity.ATTACHMENT, target.attachments), (Entity.ITEM, target.items),
