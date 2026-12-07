@@ -65,7 +65,7 @@ def decode_command(tool: tuple[str, ...], source: Path, out: Path) -> list[str]:
     """One decoder, filter and encoder thread each, so what a decode takes does not grow with the Hub's cores."""
     return [
         *tool, "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
-        "-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-threads", "1", "-i", str(source),
+        "-threads", "1", "-i", str(source),
         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-threads", "1", "-map_metadata", "-1", "-bitexact",
         "-fs", str(DECODED_MAX_BYTES), "-f", "wav", "-y", str(out),
     ]
