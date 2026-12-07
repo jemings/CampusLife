@@ -147,8 +147,10 @@ async def test_a_segment_that_is_a_concat_list_of_a_file_beside_it_is_not_follow
 
 @pytest.mark.ffmpeg
 async def test_a_segment_that_is_a_playlist_is_not_followed_to_the_files_it_names(ffmpeg, tmp_path):
-    """A segment's bytes are untrusted: one written as a playlist or a concat list must not make ffmpeg read another
-    file (or a URL) in its place."""
+    """A segment written as a playlist, or as a concat list naming another file by its absolute path, decodes to
+    nothing. ffmpeg refuses both before the whitelists matter: it does not open a playlist under this name, and concat's
+    safe mode refuses an absolute path. The whitelists themselves are held by the argv test and the relative concat
+    list."""
     elsewhere = tmp_path / "elsewhere.wav"
     elsewhere.write_bytes(wav([(5_000, True)]))
     probed = await ffmpeg_tool.probe_installed(ffmpeg)
