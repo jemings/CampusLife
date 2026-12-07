@@ -40,7 +40,7 @@ from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at
 
 from . import artifacts, citations, jobs, policy, store, suggestions
-from .audio import NotPcm, pieces
+from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
 from .db import Snapshot, Tx
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
@@ -78,6 +78,10 @@ CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE}
 SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobState.CANCELLED})
 
 DECODED = "decoded.wav"
+DECODING = "decoding"
+HEARD = "heard"
+"""Where a segment's job keeps, between its attempts, what each piece was heard to say: a piece sent before a later one
+failed is not sent (and paid for) again. The Hub empties its work directory when it opens, so a restart sends again."""
 PHOTO_MAX_BYTES = 20 << 20
 """The largest photo sent; a phone's JPEG is a few MB."""
 WHOLE_IMAGE = [0, 0, 1, 1]
@@ -428,6 +432,36 @@ def _gateway(context: JobContext) -> ProviderGateway:
     return context.gateway
 
 
+@dataclass(frozen=True)
+class _Heard:
+    text: str
+    route: Route | None
+
+
+def _heard_before(kept: Path, cut: list[Piece]) -> dict[int, _Heard]:
+    """What earlier attempts heard of the pieces cut now, by index: a piece whose kept span differs, or whose file does
+    not read, is sent again."""
+    heard = {}
+    for index, piece in enumerate(cut):
+        try:
+            kept_piece = json.loads((kept / f"{index}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(kept_piece, dict) or [kept_piece.get("start_ms"), kept_piece.get("end_ms")] != [piece.start_ms, piece.end_ms]:
+            continue
+        route = kept_piece.get("route")
+        heard[index] = _Heard(kept_piece.get("text", ""), None if route is None else Route(route["provider"], route["model"]))
+    return heard
+
+
+def _keep_heard(kept: Path, index: int, piece: Piece, heard: _Heard) -> None:
+    kept.mkdir(parents=True, exist_ok=True)
+    route = None if heard.route is None else {"provider": heard.route.provider, "model": heard.route.model}
+    written = kept / f"{index}.json.part"
+    written.write_text(json.dumps({"start_ms": piece.start_ms, "end_ms": piece.end_ms, "text": heard.text, "route": route}, ensure_ascii=False), encoding="utf-8")
+    written.replace(kept / f"{index}.json")
+
+
 def _held(context: JobContext, sha256: str) -> Path:
     path = context.blobs.path_of(sha256)
     if not path.is_file():
@@ -525,6 +559,8 @@ class Lectures:
             _plan_again(tx, [job.params["session"]], context)
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
+        """Decode the segment, cut it and send each piece; a piece heard before (kept in the job's work directory
+        between its attempts) is not sent again."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
             return Succeeded()
         if self.decoder is None:
@@ -533,39 +569,48 @@ class Lectures:
         sha256 = job.inputs[0]
         source = _held(context, sha256)
         work = context.work_dir(job)
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
+        decoding = work / DECODING
+        shutil.rmtree(decoding, ignore_errors=True)
+        decoding.mkdir(parents=True)
         try:
-            await self.decoder.decode(source, work / DECODED, work)
-            cut = await asyncio.to_thread(pieces, work / DECODED)
+            await self.decoder.decode(source, decoding / DECODED, decoding)
+            cut = await asyncio.to_thread(pieces, decoding / DECODED)
         except CannotStart as error:
             return Blocked(OutcomeCode.NEEDS_CONVERSION, f"{error}; once it is back, retry")
         except (DecodeFailed, NotPcm) as error:
+            shutil.rmtree(work, ignore_errors=True)
             return Failed(f"the segment could not be decoded: {error}", OutcomeCode.CORRUPT)
         finally:
-            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(decoding, ignore_errors=True)
         inputs, route = [f"blob:{sha256}"], _route_of(job)
-        sent = [Audio(piece.wav, "audio/wav", piece.duration_ms) for piece in cut]
-        if sent:
-            judged = await gateway.judge(Capability.TRANSCRIBE, inputs, sent, job_key=job.job_key, route=route)
+        heard = await asyncio.to_thread(_heard_before, work / HEARD, cut)
+        unheard = [(index, piece, Audio(piece.wav, "audio/wav", piece.duration_ms)) for index, piece in enumerate(cut) if index not in heard]
+        if unheard:
+            judged = await gateway.judge(Capability.TRANSCRIBE, inputs, [audio for _, _, audio in unheard], job_key=job.job_key, route=route)
             if isinstance(judged, Denied):
                 return judged.blocked()
             if isinstance(judged, AlreadyMade):
+                shutil.rmtree(work, ignore_errors=True)
                 return Succeeded()
-        blocks, used = [], None
-        for piece, audio in zip(cut, sent, strict=True):
+        for index, piece, audio in unheard:
             answered = await gateway.transcribe(inputs, audio, job_key=job.job_key, route=route)
             if isinstance(answered, Denied):
                 return answered.blocked()
             if isinstance(answered, AlreadyMade):
+                shutil.rmtree(work, ignore_errors=True)
                 return Succeeded()
-            used = answered.route
-            text = _text(answered.reply.text)
-            if text:
+            heard[index] = _Heard(_text(answered.reply.text), answered.route)
+            await asyncio.to_thread(_keep_heard, work / HEARD, index, piece, heard[index])
+        blocks = []
+        for index, piece in enumerate(cut):
+            if heard[index].text:
                 ref = {"v": 1, "kind": "media_time", "blob": sha256, "start_ms": piece.start_ms, "end_ms": piece.end_ms}
-                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": text, "refs": [ref]})
+                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": heard[index].text, "refs": [ref]})
+        used = heard[len(cut) - 1].route if cut else None
         body = {"v": 1, "blob": sha256, "blocks": blocks}
-        return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
+        finished = await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
+        shutil.rmtree(work, ignore_errors=True)
+        return finished
 
     async def see(self, job: Job, context: JobContext) -> Finished:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, IMAGE_DESCRIPTION)) is not None:
