@@ -377,6 +377,16 @@ def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     return get(tx, job_id)
 
 
+def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
+    """The jobs a restart failed whose end hooks no runner has run yet, oldest first."""
+    return [job_id for (job_id,) in runner.execute("SELECT id FROM processing_jobs WHERE end_hooks_owed = 1 ORDER BY rowid")]
+
+
+def end_hooks_run(tx: Tx, job_id: str) -> None:
+    """The job owes its end hooks no longer: written in the transaction that ran them."""
+    tx.execute("UPDATE processing_jobs SET end_hooks_owed = 0 WHERE id = ?", (job_id,))
+
+
 def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     """A job not yet finished ends cancelled; a finished one stays as it is.
 
@@ -395,11 +405,13 @@ class Recovered:
 
 
 def recover_after_restart(tx: Tx, *, now: datetime) -> Recovered:
-    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12)."""
+    """Jobs a stopped Hub left running wait again, due now, or fail once they used MAX_ATTEMPTS (E12). One that fails
+    owes its end hooks, which no runner ran here, to the next runner's start (owing_end_hooks)."""
     waiting, failed = [], []
     for (job_id,) in tx.execute("SELECT id FROM processing_jobs WHERE state = ? ORDER BY rowid", (JobState.RUNNING.value,)).fetchall():
         if get(tx, job_id).attempts >= MAX_ATTEMPTS:
             finish(tx, job_id, Failed(STOPPED_BY_RESTART), now=now)
+            tx.execute("UPDATE processing_jobs SET end_hooks_owed = 1 WHERE id = ?", (job_id,))
             failed.append(job_id)
         else:
             defer(tx, job_id, STOPPED_BY_RESTART, at=now, now=now)

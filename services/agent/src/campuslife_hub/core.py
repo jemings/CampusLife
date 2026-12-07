@@ -48,9 +48,6 @@ class Core:
     hub_device: DeviceId
     search: SearchIndex
     purge_hooks: purge.PurgeHooks
-    restart_failed: tuple[str, ...] = ()
-    """The jobs this opening failed, which a stopped Hub left running after their last attempt: the runner runs their
-    end hooks when it starts (JobRunner restart_failed)."""
 
 
 @dataclass(frozen=True)
@@ -132,7 +129,7 @@ async def open_core(
                     log.warning("purge %s is still unfinished: %s", finish.journal_id, purge.WAL_KEPT_REASON)
             for leftover in kept:
                 log.warning("left %s for a later clean-up: %s", leftover.path, leftover.reason)
-            yield Core(layout, db, blobs, identity, hub_device, search, hooks, recovered.failed)
+            yield Core(layout, db, blobs, identity, hub_device, search, hooks)
         finally:
             await asyncio.to_thread(search.close)
             await db.close()
