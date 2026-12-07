@@ -474,7 +474,7 @@ class Lectures:
         registry.handle(TRANSCRIBE, TRANSCRIBE_PIPELINE, self.transcribe)
         registry.handle(SEE, SEE_PIPELINE, self.see)
         registry.handle(NOTE, NOTE_PIPELINE, self.note)
-        registry.plan(PLANNER, self.plan)
+        registry.plan(PLANNER, self.plan, catch_up=self.catch_up)
         registry.on_end(TRANSCRIBE, self.ended)
         registry.on_end(SEE, self.ended)
         registry.on_end(NOTE, self.note_ended)
@@ -494,6 +494,24 @@ class Lectures:
             ]
 
         return await context.db.read(planned)
+
+    async def catch_up(self, context: JobContext) -> int:
+        """At the runner's start, plan again the sessions of each segment or photo job a restart failed: the Hub's
+        opening ends those (jobs.recover_after_restart), where no end hook runs. Planning converges, so a start that
+        finds the same jobs again queues nothing; the number of jobs queued."""
+
+        def planned(tx: Tx) -> int:
+            (before,) = tx.execute("SELECT count(*) FROM processing_jobs").fetchone()
+            failed = tx.execute(
+                "SELECT id FROM processing_jobs WHERE state = ? AND error = ? AND job_type IN (?, ?) AND job_key NOT GLOB ? ORDER BY rowid",
+                (JobState.FAILED.value, jobs.STOPPED_BY_RESTART, TRANSCRIBE, SEE, jobs.RELEASED + "*"),
+            ).fetchall()
+            for (job_id,) in failed:
+                self.ended(tx, jobs.get(tx, job_id), context)
+            (after,) = tx.execute("SELECT count(*) FROM processing_jobs").fetchone()
+            return after - before
+
+        return await context.db.write(planned)
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended: plan again each session its Blob is about."""
