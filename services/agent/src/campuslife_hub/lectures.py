@@ -443,7 +443,7 @@ class _Heard:
     route: Route | None
 
 
-def _heard_before(kept: Path, cut: list[Piece], route: Route | None) -> dict[int, _Heard]:
+def _heard_before(kept: Path, cut: list[Piece], route: Route) -> dict[int, _Heard]:
     """What earlier attempts heard of the pieces cut now, by index, through route: a piece whose kept span differs,
     which another route heard, or whose file does not read, is sent again, so a transcript is one model's."""
     heard = {}
@@ -455,7 +455,7 @@ def _heard_before(kept: Path, cut: list[Piece], route: Route | None) -> dict[int
         if not isinstance(kept_piece, dict) or [kept_piece.get("start_ms"), kept_piece.get("end_ms")] != [piece.start_ms, piece.end_ms]:
             continue
         named = kept_piece.get("route")
-        if route is None or named != {"provider": route.provider, "model": route.model}:
+        if named != {"provider": route.provider, "model": route.model}:
             continue
         heard[index] = _Heard(kept_piece.get("text", ""), route)
     return heard
@@ -550,14 +550,17 @@ class Lectures:
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
         """Decode the segment, cut it and send each piece to one route: the job's, or, for a job planned before one was
-        set, the one set as this attempt starts. A piece that route heard before (kept in the job's work directory
-        between its attempts) is not sent again. A decode that ran out of time (DecodeTimedOut) is raised, so the runner
+        set, the one set as this attempt starts; with neither, the job waits as not set up and sends nothing. A piece
+        that route heard before (kept in the job's work directory between its attempts) is not sent again. A decode that ran out of time (DecodeTimedOut) is raised, so the runner
         tries the job again later rather than failing the segment as corrupt."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
             return Succeeded()
         if self.decoder is None:
             return Blocked(OutcomeCode.NEEDS_CONVERSION, "ffmpeg is not set, so the segment cannot be decoded: serve --ffmpeg PATH names it, then retry")
         gateway = _gateway(context)
+        route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.TRANSCRIBE))
+        if route is None:
+            return Blocked(OutcomeCode.NOT_SET_UP, f"no provider is set for {Capability.TRANSCRIBE}; set one, then retry")
         sha256 = job.inputs[0]
         source = _held(context, sha256)
         work = context.work_dir(job)
@@ -574,7 +577,6 @@ class Lectures:
         finally:
             shutil.rmtree(decoding, ignore_errors=True)
         inputs = [f"blob:{sha256}"]
-        route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.TRANSCRIBE))
         heard = await asyncio.to_thread(_heard_before, work / HEARD, cut, route)
         unheard = [(index, piece, Audio(piece.wav, "audio/wav", piece.duration_ms)) for index, piece in enumerate(cut) if index not in heard]
         if unheard:
