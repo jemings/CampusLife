@@ -8,9 +8,11 @@ and proposes the assignments and exams it heard of. Every recording, photo and r
 import hashlib
 import json
 import re
+import shutil
 import sys
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from jpeg_files import APP0, DHT, DQT, GPS_TEXT, SOF0, camera_photo, jpeg, pixels_of
@@ -914,6 +916,124 @@ async def test_a_later_start_writes_no_note_no_one_asked_for_after_the_note_mode
     assert written == 1
     assert len(notes) == 1, f"the later start wrote another note: {[job.params['route'] for job in notes]}"
     assert len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_a_segment_job_an_opening_without_a_runner_failed_still_lets_its_sessions_note_be_written(tmp_path):
+    """A command that opens the data root while the Hub does not serve (the CLI) fails a job left running past its last
+    attempt, and no runner is there to run its end hooks; the Hub's next start runs them, so the note is written."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        await left_running_at_its_last_attempt(hub, TRANSCRIBE)
+        await hub.settle()
+        await hub.core.db.write(lambda tx: jobs.recover_after_restart(tx, now=hub.clock()))
+        await hub.start()
+        [failed] = await hub.jobs(TRANSCRIBE)
+        notes = await hub.jobs(NOTE)
+
+    assert (failed.state, failed.error) == (JobState.FAILED, jobs.STOPPED_BY_RESTART)
+    assert [note.state for note in notes] == [JobState.SUCCEEDED], f"note jobs: {notes}"
+
+
+async def test_a_segment_job_that_starts_with_no_transcription_model_sends_nothing_until_it_is_retried(tmp_path):
+    """No route, no call: a model set while such an attempt runs is not picked up piece by piece, which would leave a
+    transcript naming no model or several. The job waits as not set up, and its retry is heard by the model set."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY), routes=False) as hub:
+        judge, set_once = hub.gateway.judge, []
+
+        async def setting_meanwhile(*args, **kwargs):
+            if not set_once:
+                set_once.append(True)
+                await hub.core.db.write(lambda tx: set_up_all(tx))
+            return await judge(*args, **kwargs)
+
+        hub.gateway.judge = setting_meanwhile
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await hub.settle()
+        [blocked] = await hub.jobs(TRANSCRIBE)
+        assert blocked.params["route"] is None
+        assert (blocked.state, blocked.outcome_code, hub.sent(Capability.TRANSCRIBE)) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP, [])
+        await hub.core.db.write(lambda tx: set_up_all(tx))
+        await hub.core.db.write(lambda tx: jobs.retry(tx, blocked.id, now=hub.clock()))
+        await hub.settle()
+        [transcript] = await hub.artifacts(TRANSCRIPT)
+        heard_by = {model for capability, model, _, _ in hub.provider.calls if capability is Capability.TRANSCRIBE}
+
+    assert heard_by == {STT.model}
+    assert (transcript["provider"], transcript["model"]) == (STT.provider, STT.model)
+
+
+def failing_to_remove(paths):
+    """shutil.rmtree, but a work directory in paths cannot be removed, as Windows refuses a file a process holds open."""
+    real = shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) in paths and not kwargs.get("ignore_errors"):
+            raise PermissionError(32, "The process cannot access the file because it is being used by another process", str(path))
+        return real(path, *args, **kwargs)
+
+    return rmtree
+
+
+async def test_a_purge_leaves_a_running_segment_jobs_work_directory_to_its_runner(tmp_path, monkeypatch):
+    """On Windows the directory of a job still running holds its ffmpeg's working directory and cannot go; the purge
+    does not try, and the job's runner removes it once it stops the job (admin purge cancels it through the runner)."""
+    async with lecture_hub(tmp_path, answer=answering(REPLY)) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        assert (await hub.runner.run_one()).job_type == ingest.INGEST
+        running = await hub.core.db.write(lambda tx: jobs.claim(tx, [TRANSCRIBE], now=hub.clock(), skipping=[]))
+        work = hub.core.layout.work / running.id
+        (work / "decoding").mkdir(parents=True)
+        monkeypatch.setattr(shutil, "rmtree", failing_to_remove({work}))
+        purged = await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], hooks=hub.core.purge_hooks)
+        monkeypatch.undo()
+        left = work.exists()
+        await hub.runner.cancel(running.id)
+
+        assert running.id in purged.cancelled
+        assert (purged.finished, purged.failed_hooks) == (True, ())
+        assert left
+        assert not work.exists()
+
+
+async def two_segment_jobs_holding_what_they_heard(hub):
+    """A recording whose segment job waits to retry with a piece it heard, and a reprocess's second job on it, the same."""
+    recording = await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+    await hub.settle()
+    await hub.core.db.write(lambda tx: ingest.reprocess(tx, [recording["id"]]))
+    await hub.settle()
+    waiting = await hub.jobs(TRANSCRIBE)
+    assert [job.state for job in waiting] == [JobState.RETRY_WAIT, JobState.RETRY_WAIT]
+    assert sum(FIRST_PIECE in text for text in kept_texts(hub.core.layout.work)) == 2
+    return recording, waiting
+
+
+async def test_a_purge_takes_the_work_directories_of_every_job_on_the_recording(tmp_path):
+    async with lecture_hub(tmp_path, answer=second_piece_drops(2)) as hub:
+        recording, _ = await two_segment_jobs_holding_what_they_heard(hub)
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], hooks=hub.core.purge_hooks)
+        after = kept_texts(hub.core.layout.work)
+
+    assert not any(FIRST_PIECE in text for text in after), f"left after the purge: {after}"
+
+
+async def test_a_purge_that_cannot_remove_one_work_directory_removes_the_others_and_that_one_at_the_next_maintenance(tmp_path, monkeypatch):
+    """U2: a directory that cannot go (a file in use on Windows) leaves the purge unfinished, and the jobs after it in
+    the purge's list still lose theirs; the next maintenance (finish_unfinished) removes the one left."""
+    async with lecture_hub(tmp_path, answer=second_piece_drops(2)) as hub:
+        recording, waiting = await two_segment_jobs_holding_what_they_heard(hub)
+        first, second = sorted(job.id for job in waiting)
+        monkeypatch.setattr(shutil, "rmtree", failing_to_remove({hub.core.layout.work / first}))
+        purged = await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], hooks=hub.core.purge_hooks)
+        monkeypatch.undo()
+        left = (hub.core.layout.work / first).exists(), (hub.core.layout.work / second).exists()
+        finished = await purge.finish_unfinished(hub.core.db, hub.core.blobs, hub.core.purge_hooks)
+        after = kept_texts(hub.core.layout.work)
+
+    assert purged.failed_hooks == ("work",)
+    assert left == (True, False)
+    assert [each.failed_hooks for each in finished] == [()]
+    assert after == []
 
 
 async def test_a_start_after_the_note_model_changed_writes_no_note_when_no_job_was_left_running(tmp_path):

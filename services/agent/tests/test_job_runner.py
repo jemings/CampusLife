@@ -972,3 +972,19 @@ async def test_a_job_a_restart_left_waiting_has_no_end_hook_run_and_keeps_its_wo
     assert (await job(db, queued)).state is JobState.RETRY_WAIT
     assert seen == []
     assert (tmp_path / "work" / queued.id).exists()
+
+
+async def test_a_job_retried_before_the_runner_starts_has_no_restart_end_hook_run(db, registry, working):
+    """An opening failed the job and the user retried it before a runner started: it has not ended, so its end hooks do
+    not run then; they run when it ends again."""
+    seen = []
+    handles(registry, returning(Succeeded()))
+    registry.on_end("extract.text", seeing(seen))
+    queued = await left_running(db, registry, MAX_ATTEMPTS)
+    await db.write(lambda tx: jobs.recover_after_restart(tx, now=NOW))
+    await db.write(lambda tx: jobs.retry(tx, queued.id, now=NOW))
+
+    await start(working)
+
+    assert (await job(db, queued)).state is JobState.PENDING
+    assert seen == []

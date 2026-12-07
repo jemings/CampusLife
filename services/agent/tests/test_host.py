@@ -206,6 +206,38 @@ async def test_a_job_the_hubs_opening_failed_has_its_end_hooks_run_when_the_runn
     assert seen == [(queued.id, JobState.FAILED, jobs.STOPPED_BY_RESTART)]
 
 
+async def test_a_job_an_opening_without_a_runner_failed_has_its_end_hooks_run_when_the_hub_next_serves(tmp_path):
+    """A command that opens the data root while the Hub does not serve (the CLI) fails the job left running past its
+    last attempt; the Hub that serves next runs its end hooks."""
+    registry, seen = JobRegistry(), []
+
+    async def handled(job, context):
+        return Succeeded()
+
+    registry.handle("extract.text", EXTRACT, handled)
+    registry.on_end("extract.text", lambda tx, ended, context: seen.append((ended.id, ended.state, ended.error)))
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        queued = await core.db.write(lambda tx: registry.enqueue(tx, JobSpec("extract.text", "attachment:1", ("a" * 64,))))
+
+        def left_running(tx):
+            jobs.claim(tx, ["extract.text"], now=datetime.now(UTC) + timedelta(hours=1), skipping=[])
+            tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (jobs.MAX_ATTEMPTS, queued.id))
+
+        await core.db.write(left_running)
+    async with open_core(tmp_path / "root", create=False, sync_roots=[]) as command:
+        failed = await command.db.read(lambda snap: jobs.get(snap, queued.id))
+
+    async with serving(tmp_path, registry=registry):
+
+        async def hooked():
+            return bool(seen)
+
+        await until(hooked)
+
+    assert (failed.state, failed.error) == (JobState.FAILED, jobs.STOPPED_BY_RESTART)
+    assert seen == [(queued.id, JobState.FAILED, jobs.STOPPED_BY_RESTART)]
+
+
 async def test_a_runner_that_keeps_ending_with_an_error_starts_again_only_after_the_delay(tmp_path, monkeypatch):
     starts = []
 
