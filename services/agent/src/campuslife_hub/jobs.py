@@ -105,6 +105,8 @@ class Job:
     error: str | None
     created_at: str
     updated_at: str
+    estimate: dict | None = None
+    """What a job blocked by a provider denial waits to have approved: its Estimate.to_json (#8 decision 20)."""
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,9 @@ class Blocked:
 
     outcome_code: OutcomeCode
     error: str
+    estimate: Mapping[str, object] | None = None
+    """The Estimate.to_json of the provider send the job was denied, for the user to approve; kept until the job is
+    retried or finishes otherwise."""
 
 
 type Finished = Succeeded | Failed | Blocked
@@ -197,17 +202,17 @@ def check(spec: JobSpec, pipeline: Pipeline) -> str:
 
 COLUMNS = (
     "id, job_key, job_type, subject_ref, inputs, params, pipeline_version, provider, model, prompt_version,"
-    " state, outcome_code, attempts, next_attempt_at, error, created_at, updated_at"
+    " state, outcome_code, attempts, next_attempt_at, error, created_at, updated_at, estimate"
 )
 
 
 def _job(row: tuple) -> Job:
     (identifier, key, job_type, subject_ref, inputs, params, version, provider, model, prompt_version,
-     state, outcome_code, attempts, next_attempt_at, error, created_at, updated_at) = row
+     state, outcome_code, attempts, next_attempt_at, error, created_at, updated_at, estimate) = row
     return Job(
         identifier, key, job_type, subject_ref, tuple(json.loads(inputs)), json.loads(params),
         Pipeline(version, provider, model, prompt_version), JobState(state), None if outcome_code is None else OutcomeCode(outcome_code),
-        attempts, next_attempt_at, error, created_at, updated_at,
+        attempts, next_attempt_at, error, created_at, updated_at, None if estimate is None else json.loads(estimate),
     )
 
 
@@ -262,7 +267,7 @@ def enqueue(tx: Tx, spec: JobSpec, pipeline: Pipeline, *, now: datetime | None =
     stored = _stored(spec, pipeline)
     at = _now(now)
     inserted = tx.execute(
-        f"INSERT INTO processing_jobs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, NULL, ?, ?)"
+        f"INSERT INTO processing_jobs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, NULL, ?, ?, NULL)"
         " ON CONFLICT (job_key) DO NOTHING",
         (
             str(uuid.uuid4()), stored.job_key, stored.job_type, stored.subject_ref, stored.inputs, stored.params,
@@ -336,24 +341,26 @@ def next_due(runner: Tx | Snapshot, job_types: Iterable[str], *, skipping: Itera
     return due
 
 
-def _recorded(result: object) -> tuple[JobState, OutcomeCode | None, str | None]:
+def _recorded(result: object) -> tuple[JobState, OutcomeCode | None, str | None, str | None]:
+    estimate = None
     match result:
         case Succeeded(code) if code is None or code in OutcomeCode:
             state, error = JobState.SUCCEEDED, None
         case Failed(str() as error, code) if code is None or code in OutcomeCode:
             state = JobState.FAILED
-        case Blocked(code, str() as error) if code in OutcomeCode:
+        case Blocked(code, str() as error, shown) if code in OutcomeCode and (shown is None or isinstance(shown, Mapping)):
             state = JobState.BLOCKED
+            estimate = None if shown is None else json.dumps(dict(shown), ensure_ascii=False, sort_keys=True)
         case _:
             raise ValueError(f"{result!r} is not how a job finishes")
-    return state, None if code is None else OutcomeCode(code), error
+    return state, None if code is None else OutcomeCode(code), error, estimate
 
 
 def finish(tx: Tx, job_id: str, result: Finished, *, now: datetime | None = None) -> Job:
     """A running job ends as result says; a job no longer running stays as it is. ValueError for a result
     outside Succeeded, Failed and Blocked with their outcome codes and error strings."""
-    state, code, error = _recorded(result)
-    _change(tx, job_id, state, now, outcome_code=code, error=error, next_attempt_at=None)
+    state, code, error, estimate = _recorded(result)
+    _change(tx, job_id, state, now, outcome_code=code, error=error, next_attempt_at=None, estimate=estimate)
     return get(tx, job_id)
 
 
@@ -372,7 +379,7 @@ def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     job = get(tx, job_id)
     if is_released(job):
         raise NotRetryable(f"job {job_id} read a Blob the Hub no longer holds; the same bytes stored again are processed anew")
-    if not _change(tx, job_id, JobState.PENDING, now, attempts=0, outcome_code=None, error=None, next_attempt_at=instant(now)):
+    if not _change(tx, job_id, JobState.PENDING, now, attempts=0, outcome_code=None, error=None, next_attempt_at=instant(now), estimate=None):
         raise NotRetryable(f"job {job_id} is {job.state}; only a failed or blocked job is retried")
     return get(tx, job_id)
 
