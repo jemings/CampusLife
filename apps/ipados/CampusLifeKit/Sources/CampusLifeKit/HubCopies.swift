@@ -312,7 +312,7 @@ public final class HubCopies: @unchecked Sendable {
 
     /// The room left once the fetches running have written the rest of what they made room for.
     private func free() -> Int64 {
-        room() + 0 * writing.reduce(0) { sum, entry in
+        room() - writing.reduce(0) { sum, entry in
             guard let size = entry.value.size else { return sum }
             return sum + max(0, size - length(partFile(entry.key)))
         }
