@@ -76,8 +76,8 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 녹음 세그먼트 사전 검사 및 API 크기 제한에 따른 분할
 - STT provider interface 및 OpenAI adapter
 - 과목별 용어/키워드 힌트
-- transcript 구간을 Capture 타임라인 절대 시각(`media_time`)으로 변환
-- 이미지 EXIF 및 분석 결과 저장
+- 세그먼트 transcript는 blob 앵커 `media_time`으로 두고, 노트를 만들 때 Capture 타임라인 절대 시각으로 변환 (D33, D36)
+- 이미지 분석 결과 저장. 보내기 전에 EXIF·GPS(APP1) 제거 (D36)
 - 사진 단조 시계 값과 transcript 구간 상관관계
 - Vision provider interface
 - LLM note generator: 핵심 요약, 상세 설명, 용어, 수식/코드, 질문, 복습 퀴즈. 입력 블록 id로만 인용하고 Hub가 검증 (D13)

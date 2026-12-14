@@ -25,8 +25,8 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 
 - **파생 데이터 상속:** transcript, 요약, Suggestion, 필기(AnnotationLayer), 필기 OCR처럼 다른 자료에서 나온 데이터의 유효 정책은 `min(입력들)`입니다. 같은 Blob을 가리키는 Attachment가 여럿이면 그중 가장 엄격한 값입니다. 계산은 호출 시점에 하므로 정책을 엄격하게 바꾸면 그 뒤 호출부터 막힙니다.
 - **단일 검사 지점:** 모든 provider 호출은 `ProviderGateway.call()`을 거칩니다. adapter를 gateway 밖에서 import할 수 없도록 테스트로 강제합니다.
-- **동의 방식은 정책이 아니라 설정입니다:** `confirm_each_send`(전역 또는 과목)를 켜면 전송 전에 provider, 모델, 입력 종류·크기, 예상 비용, 취소 방법을 보여 줍니다. 월 예산·job당 상한을 넘으면 job이 `budget_blocked`로 사용자 승인을 기다립니다.
-- **전송 기록:** 외부 호출마다 audit_log에 `{시각, provider, model, 입력 id, 바이트, 정책 스냅샷, 확인 여부, 비용}`을 남깁니다. 정책을 엄격하게 바꾸면 "이미 N회 전송됨(회수 불가)"을 표시합니다.
+- **동의 방식은 정책이 아니라 설정입니다:** `confirm_each_send`(전역 또는 과목)를 켜면 전송 전에 provider, 모델, 입력 종류·크기, 예상 비용, 취소 방법을 보여 줍니다. 월 예산·job당 상한을 넘으면 job이 `budget_blocked`로 사용자 승인을 기다립니다. 가격을 모르는 모델은 늘 확인을 받고, 월 예산을 정하지 않으면 0으로 봅니다. 승인은 그 job의 지금까지 지출 + 이번 추정 금액에 걸립니다(D36).
+- **전송 기록:** 외부 호출마다 네트워크 전에 audit_log `provider_send`(시각, job·요청 키, provider, model, 입력 ref, 바이트, 정책 스냅샷, 확인·예산 승인 여부, 추정 금액)를, 응답 뒤에 `provider_result`(usage, 금액 또는 실패)를 남깁니다. 보낸 본문은 남기지 않습니다(D36). 정책을 엄격하게 바꾸면 "이미 N회 전송됨(회수 불가)"을 표시합니다. *(이 표시는 아직 없습니다. D36 결과)*
 - **`cloud_redacted`는 v1에 없습니다.** 한국어 PII 탐지 재현율이 검증되면(DECISIONS O5) 추가합니다.
 
 ## 네트워크 및 인증
@@ -41,7 +41,7 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 - SFTP·FolderSync·OpenSSH는 쓰지 않습니다. 해시와 ACK를 우회하는 두 번째 수집 경로가 되기 때문입니다(D5).
 - 제품 API는 장치별 토큰으로 모든 요청을 인증합니다(D6).
 - 전송은 sha256 검증, 생성자 ID 멱등(D4), `capture.commit` ACK를 사용합니다.
-- API key는 Windows Credential Manager/DPAPI 등 OS 보호 저장소에 보관합니다.
+- AI provider 키는 Hub를 돌리는 Windows 사용자의 DPAPI로 봉인한 파일(`provider-keys\<provider>.key`)에 두고, CLI `provider-key set`이 stdin으로 받습니다. DB·로그·백업에는 넣지 않고, 정책과 allow-list를 통과한 전송에서만 읽습니다(D36).
 - 로그에 access token, API key, 전체 강의 텍스트를 기록하지 않습니다. Hub는 자기가 발급한 장치 토큰과 pairing secret, 인증에 성공한 Bearer를 로그 redaction에 등록해 지웁니다.
 - 로컬 UI는 127.0.0.1 admin 포트에서 12시간짜리 HttpOnly·SameSite=Strict 세션 쿠키로 인증합니다. 쿠키는 포트를 가리지 않으므로, 같은 PC의 다른 포트에서 도는 웹 앱을 브라우저로 열면 그 앱에도 이 쿠키가 전송되고, 그 앱이 같은 이름의 쿠키를 심을 수도 있습니다(잔여 위험). Hub는 다른 앱이 남긴 형식 어긋난 쿠키가 있어도 세션을 읽지만, 쿠키를 가로챈 로컬 앱은 막지 못합니다. 신뢰하지 않는 로컬 웹 앱을 같은 브라우저로 열지 않고, 다 쓰면 로그아웃합니다.
 
