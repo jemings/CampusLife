@@ -13,7 +13,7 @@ final class NetworkCost: @unchecked Sendable {
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
-            self.set(path.isExpensive)
+            self?.set(path.isExpensive)
         }
         monitor.start(queue: DispatchQueue(label: "campuslife.network"))
     }
