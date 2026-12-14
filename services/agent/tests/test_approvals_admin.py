@@ -4,7 +4,7 @@ provider."""
 
 from decimal import Decimal
 
-from lecture_harness import LLM, SEGMENT_1, STT, admin_client, form_of, lecture_hub
+from lecture_harness import LLM, SEGMENT_0, SEGMENT_1, STT, admin_client, form_of, lecture_hub
 from test_admin import ORIGIN
 
 from campuslife_hub import jobs, purge
@@ -200,3 +200,33 @@ async def test_an_approval_wakes_the_runner_to_send_at_once(tmp_path, monkeypatc
 
     assert (refused.status_code, woken_before) == (409, [])
     assert sent.status_code == 303 and woken == [1]
+
+
+
+# Fix 2 of the review of #160.
+
+async def test_an_approval_of_a_job_that_waits_for_a_setting_records_nothing(tmp_path):
+    async with lecture_hub(tmp_path, routes=False) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            sent = await client.post(f"/approvals/{blocked.id}", data={"approval": "confirmation", "approve_usd": ""}, headers=ORIGIN)
+        rows = await approvals(hub)
+
+    assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
+    assert sent.status_code == 409 and rows == []
+
+
+async def test_the_latest_send_waiting_for_an_approval_is_listed_first(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        older, newer = await hub.core.db.read(lambda snap: [job_id for (job_id,) in snap.execute(
+            "SELECT id FROM processing_jobs WHERE job_type = ? AND state = 'blocked' ORDER BY rowid", (TRANSCRIBE,))])
+        async with admin_client(hub) as client:
+            page = (await client.get("/approvals")).text
+
+    assert page.index(f'action="/approvals/{newer}"') < page.index(f'action="/approvals/{older}"')

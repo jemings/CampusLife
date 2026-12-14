@@ -9,9 +9,9 @@ from decimal import Decimal
 
 import pytest
 from fake_provider import PROMPT, T0
-from lecture_harness import SEGMENT_0, SEGMENT_1, admin_client, lecture_hub
+from lecture_harness import SEGMENT_0, SEGMENT_1, admin_client, lecture_hub, new_id
 
-from campuslife_hub import audit
+from campuslife_hub import audit, mutations
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.lectures import TRANSCRIBE
 from campuslife_hub.providers import Capability, ProviderFailed
@@ -119,10 +119,51 @@ async def test_two_sessions_of_one_title_in_two_courses_are_two_rows_named_by_th
     assert one[0] + other[0] == len(sends) and one[1] + other[1] == added(sends, {sent["job_key"] for sent, _ in sends})
 
 
-@pytest.mark.parametrize("month", ["0000-01", "9999-12", "2026-00"])
+@pytest.mark.parametrize("month", ["0000-01", "0001-01", "9999-12", "2026-00"])
 async def test_a_month_the_display_zone_cannot_hold_is_refused(tmp_path, month):
+    """0001-01 starts at 0000-12-31T15:00 in UTC and 9999-12 ends in the year 10000, which datetime cannot hold."""
     async with lecture_hub(tmp_path) as hub:
         async with admin_client(hub) as client:
             response = await client.get(f"/costs?month={month}")
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(("month", "beyond"), [("0001-02", "0001-01"), ("9999-11", "9999-12")])
+async def test_the_first_and_last_months_whose_range_converts_are_shown_and_link_no_further(tmp_path, month, beyond):
+    async with lecture_hub(tmp_path) as hub:
+        async with admin_client(hub) as client:
+            response = await client.get(f"/costs?month={month}")
+
+    assert response.status_code == 200 and "No sends this month." in response.text
+    assert f"month={beyond}" not in response.text
+
+
+async def test_sessions_alike_by_title_and_course_are_told_apart_by_their_date_then_their_id(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        course = await hub.course()
+        first = await hub.session(course)
+        second, third = await hub.session(course, date="2026-03-09"), await hub.session(course, date="2026-03-09")
+        for session, segment in ((first, SEGMENT_0), (second, SEGMENT_1), (third, SEGMENT_0)):
+            await hub.recording(session, segments=(segment,))
+        await hub.settle()
+        async with admin_client(hub) as client:
+            page = (await client.get("/costs?month=2026-03")).text
+
+    assert row(page, "3주차 · 자료구조 · 2026-03-02")[0] > 0
+    assert row(page, f"3주차 · 자료구조 · 2026-03-09 · {second[:8]}")[0] > 0
+    assert row(page, f"3주차 · 자료구조 · 2026-03-09 · {third[:8]}")[0] > 0
+
+
+async def test_a_session_in_the_trash_keeps_its_costs_under_a_name_that_says_so(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        [result] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": session}], hub.core.hub_device)
+        assert result["result"] == "applied", result
+        sends = await sends_of(hub)
+        async with admin_client(hub) as client:
+            page = (await client.get("/costs?month=2026-03")).text
+
+    assert row(page, "3주차 (in the trash)") == (len(sends), added(sends, {sent["job_key"] for sent, _ in sends}))

@@ -365,3 +365,39 @@ async def test_an_allow_wakes_the_runner_to_run_what_it_let_go(tmp_path, monkeyp
             sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
 
     assert sent.status_code == 303 and woken == [1]
+
+
+
+# Fix 2 of the review of #160.
+
+async def test_a_recording_whose_routed_provider_has_no_adapter_points_to_the_provider_settings_and_offers_no_cloud_permission(tmp_path):
+    """Decision 23 by its intent: the job waits for an adapter (not_set_up), not for its policy, so loosening the
+    policy is not offered."""
+    async with lecture_hub(tmp_path) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.TRANSCRIBE, Route("ghost", "ghost-stt")))
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
+    assert "ghost cannot be sent to for transcribe: its adapter or key is missing" in main
+    assert "이 녹음 클라우드 처리 허용" not in main and "allow-cloud" not in main
+
+
+async def test_a_note_waiting_for_a_provider_points_to_the_provider_settings(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, None))
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        heard = await hub.jobs(TRANSCRIBE)
+        notes = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
+
+    assert {job.state for job in heard} == {JobState.SUCCEEDED}
+    assert [(job.state, job.outcome_code) for job in notes] == [(JobState.BLOCKED, OutcomeCode.NOT_SET_UP)]
+    assert "No provider is set for generate" in main and "이 녹음 클라우드 처리 허용" not in main
