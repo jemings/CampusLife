@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from jpeg_files import camera_photo
 from test_admin import ORIGIN
-from lecture_harness import PHOTO_AT_NS, SEGMENT_0, SEGMENT_1, WHOLE_IMAGE, admin_client, answering, block, form_of, lecture_hub, new_id
+from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, WHOLE_IMAGE, admin_client, answering, block, form_of, lecture_hub, new_id
 
 from campuslife_contracts import validate
 from campuslife_hub import artifacts, evidence, media, mutations, purge
@@ -430,3 +430,26 @@ async def test_a_session_whose_inputs_are_not_settled_has_no_note_to_regenerate(
 
     assert f'action="/lectures/{session}/regenerate"' not in page.text
     assert refused.status_code == 409 and notes == []
+
+
+# Quotes: what was heard at a place the note cites, and what a photo shows.
+
+async def test_the_note_and_its_suggestion_quote_what_was_heard_and_seen_where_they_cite(tmp_path):
+    """#8 decision 22: the blocks of the current transcript and photo description whose place meets a Locator are
+    quoted beside it, on the session page and on the review page of the Suggestion the note made."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        [proposed] = await hub.suggestions()
+        async with admin_client(hub) as client:
+            page = (await client.get(f"/lectures/{session}")).text
+            review = (await client.get(f"/suggestions/{proposed['id']}")).text
+
+    assert "<blockquote>45990 ms 동안 말한 내용</blockquote>" in page
+    assert "<blockquote>40000 ms 동안 말한 내용</blockquote>" in page
+    assert f"<blockquote>{PHOTO_TEXT}</blockquote>" in page
+    assert "<blockquote>54010 ms 동안 말한 내용</blockquote>" in page
+    assert "<blockquote>30000 ms 동안 말한 내용</blockquote>" not in page
+    assert "<blockquote>30000 ms 동안 말한 내용</blockquote>" in review
+    assert review.count("<blockquote>") == 1
