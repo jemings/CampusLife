@@ -15,8 +15,8 @@ from campuslife_hub.audit import AuditEvent
 from campuslife_hub.core import open_core
 from campuslife_hub.jobs import Blocked, JobSpec, OutcomeCode
 from campuslife_hub.providers import Audio, Capability, Image, Prompt, ProviderFailed, Route
-from campuslife_hub.providers import gateway as provider_gateway
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.providers import spending
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 from campuslife_hub.providers.gateway import AlreadyMade, Answered, Denied, DenyReason, ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
@@ -338,8 +338,8 @@ async def test_what_was_spent_is_read_through_indexes_not_by_scanning_the_audit_
 
         def plans(tx):
             planned = Planned(tx)
-            month = provider_gateway._spent(planned, since="2026-03-01T00:00:00.000Z")
-            job = provider_gateway._spent(planned, job_key="3" * 64)
+            month = spending.spent(planned, since="2026-03-01T00:00:00.000Z")
+            job = spending.spent(planned, job_key="3" * 64)
             return month, job, planned.plans
 
         month, job, plans = await core.db.write(plans)

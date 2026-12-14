@@ -18,15 +18,13 @@ answer appends provider_result with what was used and what it cost. Judging, in 
    is budget_blocked until the user approves the job past it.
 An approval covers what the job's sends cost in all, so the amount to approve for a call is Estimate.approve_usd, what
 the job spent so far and this send, not the send alone: after a send that failed, approving the send alone asks again.
-Spending is read from the audit log: a send's cost is its result's, else its estimate, since a send whose result is
-missing may have been billed. There is no ledger of answers (decision 12): a Hub that stops between an answer and the
+Spending is read from the audit log by the rule of providers.spending, which the costs page adds up by too. There is no ledger of answers (decision 12): a Hub that stops between an answer and the
 record of what it made calls once more, and the audit log shows both calls.
 """
 
 from __future__ import annotations
 
 import enum
-import json
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +42,7 @@ from . import settings as provider_settings
 from .approvals import ApprovalKind, approval
 from .keys import KeyStore, KeyUnusable
 from .openai import OpenAI
+from .spending import spent
 
 CLOUD = "cloud_allowed"
 LOCAL = "local_only"
@@ -181,32 +180,6 @@ def _cost(settings: provider_settings.ProviderSettings, route: Route, units: Map
 def _month_start(now: datetime) -> str:
     local = now.astimezone(DISPLAY_ZONE)
     return instant(local.replace(day=1, hour=0, minute=0, second=0, microsecond=0))
-
-
-_SENDS = (
-    "SELECT sent.details_json, (SELECT result.details_json FROM audit_log AS result"
-    f" WHERE result.event = '{AuditEvent.PROVIDER_RESULT.value}'"
-    "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
-    f" FROM audit_log AS sent WHERE sent.event = '{AuditEvent.PROVIDER_SEND.value}' AND "
-)
-"""The sends and each one's result. The events are written into the statement, not bound, so the planner can take the
-partial indexes migration 0014 put on audit_log for them; every call reads this in the one write transaction."""
-
-
-def _spent(tx: Tx, *, since: str | None = None, job_key: str | None = None) -> Decimal:
-    """What the sends since that instant, or of that job_key, cost: each its result's cost, else its estimate."""
-    if (since is None) == (job_key is None):
-        raise TypeError("spending is read since an instant or for a job_key")
-    if since is not None:
-        rows = tx.execute(_SENDS + "sent.at >= ?", (since,))
-    else:
-        rows = tx.execute(_SENDS + "json_extract(sent.details_json, '$.job_key') = ?", (job_key,))
-    total = Decimal(0)
-    for sent, result in rows:
-        answered = json.loads(result) if result is not None else {}
-        cost = answered.get("cost_usd") or json.loads(sent).get("estimate_usd")
-        total += Decimal(cost) if cost is not None else 0
-    return total
 
 
 class ProviderGateway:
@@ -348,10 +321,10 @@ class ProviderGateway:
         settings = provider_settings.read(tx)
         local = provider is not None and provider.local
         cost = Decimal(0) if local else None if route is None else _cost(settings, route, units)
-        job_spent = _spent(tx, job_key=job_key) if job_key is not None else Decimal(0)
+        job_spent = spent(tx, job_key=job_key) if job_key is not None else Decimal(0)
         estimate = Estimate(
             capability, route, local, inputs, size, units, cost, effective, job_key, job_spent,
-            _spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
+            spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
         )
         if effective == BLOCKED:
             return Denied(DenyReason.POLICY_BLOCKED, estimate, "an input's cloud_policy is blocked; it goes to no provider")
