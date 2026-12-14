@@ -127,14 +127,14 @@ struct MaterialsView: View {
         }
     }
 
-    static func opens(_ material: Material) -> Bool {
+    static func opens(_ material: Wire.Material) -> Bool {
         switch material {
         case .original, .rendition: true
         case .noRendition, .unsupported, .identifying: false
         }
     }
 
-    static func note(_ material: Material) -> String? {
+    static func note(_ material: Wire.Material) -> String? {
         switch material {
         case .original, .rendition: nil
         case .identifying: "판별 중"
