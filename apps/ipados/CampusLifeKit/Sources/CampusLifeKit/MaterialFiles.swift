@@ -146,7 +146,7 @@ public final class MaterialFiles: @unchecked Sendable {
 
     /// Why writing, syncing or naming failed, as far as the user can act on it.
     private func failed() -> Reason {
-        copies.shortOfRoom() ? .noRoom : .damaged
+        .noRoom
     }
 
     private enum Step {
