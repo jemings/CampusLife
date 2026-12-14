@@ -9,14 +9,18 @@ from fastapi.responses import HTMLResponse
 
 OPEN_CONFLICTS: ContextVar[int] = ContextVar("open_conflicts", default=0)
 """How many ConflictRecords are open, read for the signed-in request being answered; the nav shows it (#18)."""
+WAITING_APPROVALS: ContextVar[int] = ContextVar("waiting_approvals", default=0)
+"""How many jobs wait for a provider send to be approved, read the same way (#8 decision 27)."""
 
 
 def page(title: str, body: str, *, status: int = 200, signed_in: bool = True) -> HTMLResponse:
     """A local UI page: body is HTML the caller has escaped; title is escaped here."""
     count = OPEN_CONFLICTS.get()
     conflicts = f'<a href="/conflicts">Conflicts ({count})</a>' if count else '<a href="/conflicts">Conflicts</a>'
+    waiting = WAITING_APPROVALS.get()
+    approvals = f'<a href="/approvals">Approvals ({waiting})</a>' if waiting else '<a href="/approvals">Approvals</a>'
     nav = (
-        f'<nav><a href="/">Captures</a><a href="/inbox">Inbox</a><a href="/lectures">Lectures</a><a href="/planner">Planner</a>{conflicts}<a href="/items/new">New Item</a><a href="/search">Search</a><a href="/ask">Ask</a><a href="/import">Import</a><a href="/jobs">Jobs</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
+        f'<nav><a href="/">Captures</a><a href="/inbox">Inbox</a><a href="/lectures">Lectures</a><a href="/planner">Planner</a>{conflicts}<a href="/items/new">New Item</a><a href="/search">Search</a><a href="/ask">Ask</a><a href="/import">Import</a><a href="/jobs">Jobs</a>{approvals}<a href="/costs">Costs</a><a href="/providers">Providers</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
         '<form method="post" action="/logout"><button>Log out</button></form></nav>'
         if signed_in
         else ""

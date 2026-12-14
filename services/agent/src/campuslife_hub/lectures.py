@@ -32,19 +32,21 @@ import shutil
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at
 
-from . import artifacts, citations, jobs, policy, store, suggestions
+from . import artifacts, citations, jobs, mutations, policy, store, suggestions
 from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
+from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
 from .ingest import REPROCESS, CaptureView
+from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
 from .jpeg import NotJpeg, is_jpeg, without_app1
 from .providers import Audio, Capability, Image, Prompt, Route
@@ -53,6 +55,7 @@ from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
+    from .core import Core
     from .job_runner import JobContext, JobRegistry
 
 log = logging.getLogger(__name__)
@@ -300,6 +303,11 @@ WRITING = frozenset({JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, Jo
 not started beside it."""
 
 
+def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
+    """The latest job of a recording segment or photo of a session."""
+    return _latest(runner, each.job_type, f"blob:{each.sha256}")
+
+
 def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
     """The session's latest note job."""
     return _latest(runner, NOTE, f"{Entity.ITEM}:{session_id}")
@@ -330,6 +338,127 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     if standing is not None and standing.state in WRITING:
         return NotRegenerated(f"its note job is {standing.state}")
     return Regenerated(registry.enqueue(tx, note))
+
+
+CLOUD = "cloud_allowed"
+LOOSENED_FROM = ("blocked", "local_only")
+"""The policies 이 녹음 클라우드 처리 허용 changes to cloud_allowed."""
+LET_GO = ("applied", "duplicate")
+
+
+@dataclass(frozen=True)
+class Allowed:
+    results: tuple[dict, ...]
+    """The applier's result of each patch, in the order of the Attachment ids."""
+    retried: tuple[str, ...]
+    """The jobs held back by a policy that run again: the Blobs' and their sessions' notes'."""
+    regenerated: tuple[str, ...]
+    """The notes planned again, under a nonce when planning lands on an earlier note."""
+    still_blocked: tuple[tuple[str, str], ...]
+    """Each Blob a stricter policy still holds back, with why."""
+
+
+class NotAllowable(ValueError):
+    """The form names an Attachment that is not one of the Capture's recordings and photos, or a policy not below cloud_allowed."""
+
+
+def recordings_and_photos(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
+    """The audio_segment and photo Attachments of a Capture."""
+    held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", (capture_id,))]
+    return [attachment for attachment in held if attachment.get("role") in UPSTREAM]
+
+
+def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
+    """Why a Blob whose own Attachment is cloud_allowed is still held back: an open conflict asks for a stricter policy
+    (#18 decision 11), or another Attachment holding the same bytes is stricter."""
+    held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
+    for attachment in held:
+        asked = strictest_submitted_cloud_policy(runner, attachment["id"])
+        if asked is not None and asked != CLOUD:
+            return f"an open conflict asks for {asked}; settle it on the Conflicts page"
+    for attachment in held:
+        if attachment["cloud_policy"] != CLOUD:
+            return f"another Capture holds the same file as {attachment['cloud_policy']}"
+    return "what it was made into is held stricter"
+
+
+async def allow_cloud(
+    core: Core, context: JobContext, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
+) -> Allowed:
+    """이 녹음 클라우드 처리 허용 (decisions 10 and 23): the Capture's recordings and photos in seen, each patched from the
+    policy the page showed (D18) to cloud_allowed through the applier; then, in one transaction, the jobs that policy
+    held back run again: the BLOCKED policy_blocked jobs of each Blob let go, and those of the notes of the sessions they
+    are about (a note planned again lands on its own blocked job_key, fact A). When nothing is retried, a session whose
+    planned note is not its current note's job plans the note again under a nonce, since planning converges on an
+    earlier note job of the same job_key (fact B). The caller wakes the runner.
+
+    A patch that lost its compare-and-set (conflict) retries nothing; a Blob an open conflict or another Capture holds
+    stricter stays blocked and is named in still_blocked. The patch and the retry are not one transaction: sent again,
+    the same seed makes the patches duplicates and the retry happens."""
+    held = {attachment["id"]: attachment for attachment in await core.db.read(lambda snap: recordings_and_photos(snap, capture_id))}
+    if not seen or any(attachment_id not in held for attachment_id in seen) or any(policy not in LOOSENED_FROM for policy in seen.values()):
+        raise NotAllowable("Allow from the session's page: it names the recordings and photos of one Capture and what each is now.")
+    order = sorted(seen)
+    patches = [
+        {"mutation_id": derived(seed, "allow_cloud", index), "op": "patch", "entity": "attachment", "id": attachment_id,
+         "set": {"cloud_policy": {"from": seen[attachment_id], "to": CLOUD}}}
+        for index, attachment_id in enumerate(order)
+    ]
+    results = await mutations.apply(core.db, patches, core.hub_device)
+    let_go = [held[attachment_id] for attachment_id, result in zip(order, results) if result["result"] in LET_GO]
+    at = now or datetime.now(UTC)
+    gateway, registry = context.gateway, context.registry
+
+    def run_again(tx: Tx) -> Allowed:
+        retried: list[str] = []
+        still: list[tuple[str, str]] = []
+        loose = []
+        for sha256 in dict.fromkeys(attachment["blob_sha256"] for attachment in let_go):
+            if policy.effective_policy(tx, [f"blob:{sha256}"]) != CLOUD:
+                still.append((sha256, held_stricter(tx, sha256)))
+                continue
+            loose.append(sha256)
+            retried += _retried(tx, f"blob:{sha256}", lambda job: True, at)
+        sessions = sessions_about(tx, [attachment for attachment in let_go if attachment["blob_sha256"] in loose])
+        for session_id in sessions:
+            retried += _retried(tx, f"{Entity.ITEM}:{session_id}", lambda job: job.job_type == NOTE, at)
+        regenerated: list[str] = []
+        if not retried and gateway is not None:
+            takes = gateway.takes_in(tx, Capability.GENERATE)
+            for session_id in sessions:
+                planned = _note_again(tx, registry, session_id, takes, derived(seed, f"note:{session_id}", 0))
+                if planned is not None:
+                    regenerated.append(registry.enqueue(tx, planned).id)
+        return Allowed(tuple(results), tuple(retried), tuple(regenerated), tuple(still))
+
+    return await core.db.write(run_again)
+
+
+def _retried(tx: Tx, subject_ref: str, chosen, at: datetime) -> list[str]:
+    """The ids of the subject's jobs blocked by a policy that chosen picks, each retried."""
+    found = [job for job in jobs.of_subject(tx, subject_ref)
+             if chosen(job) and job.state is JobState.BLOCKED and job.outcome_code is OutcomeCode.POLICY_BLOCKED and not jobs.is_released(job)]
+    return [jobs.retry(tx, job.id, now=at).id for job in found]
+
+
+def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collection[str], nonce: str) -> JobSpec | None:
+    """The note to plan for the session now that more may go to its provider: none while its inputs are being read or
+    its note job is WRITING, or when its current note is the one planned; the planned note when it has no job yet; and
+    the same note under nonce when its job_key names an earlier job."""
+    planned = next((spec for spec in plan_session(tx, registry, session_id, takes=takes) if spec.job_type == NOTE), None)
+    if planned is None:
+        return None
+    key = jobs.job_key(planned, registry.pipeline(NOTE))
+    current = artifacts.current(tx, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
+    if current is not None and current["job_key"] == key:
+        return None
+    standing = note_job(tx, session_id)
+    if standing is not None and standing.state in WRITING:
+        return None
+    if _keyed(tx, key) is None:
+        return planned
+    again = next(spec for spec in plan_session(tx, registry, session_id, takes=takes, regenerate=nonce) if spec.job_type == NOTE)
+    return None if _keyed(tx, jobs.job_key(again, registry.pipeline(NOTE))) is not None else again
 
 
 @dataclass(frozen=True)
