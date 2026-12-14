@@ -233,10 +233,7 @@ public final class HubCopies: @unchecked Sendable {
 
     /// Whether the folder holds nothing: then a prune has nothing to keep, and the Blobs named need not be read.
     public var isEmpty: Bool {
-        get throws {
-            guard FileManager.default.fileExists(atPath: directory.path) else { return true }
-            return try locked { try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty }
-        }
+        locked { files().isEmpty }
     }
 
     /// How many times clear ran, so what was read from the copies before can be told apart.
