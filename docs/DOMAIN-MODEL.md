@@ -54,11 +54,11 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 | Entity | 주요 필드 |
 |---|---|
-| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|lecture_note, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
+| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
 | Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
-| ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error (상세는 동기화하지 않고 `processing_summary`만 노출) |
+| ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error, estimate?(막힌 job이 승인을 기다리는 Estimate, D36) (상세는 동기화하지 않고 `processing_summary`만 노출) |
 
-- Artifact의 provider·model·prompt_version은 모델을 쓴 job에만 있습니다(렌디션에는 없음). `processing_summary`는 Hub가 피드의 Capture·Attachment·Item 행을 보낼 때마다 계산해 싣는 열린 객체이고 저장하지 않습니다(#8 결정 13): job이 하나 이상인 state별 개수와, blocked job을 outcome_code별로 센 `blocked_reasons`입니다. Attachment는 그 blob이 subject인 job, Capture는 자기와 Attachment들의 job, Item은 그 Item이 subject인 job을 셉니다. 유효 `cloud_policy`는 저장하지 않고 호출 때 계산합니다(D8).
+- Artifact의 provider·model·prompt_version은 모델을 쓴 job에만 있습니다(렌디션에는 없음). `image_description`은 사진 한 장을 provider가 읽은 결과이고 본문은 `artifact/body`를 따릅니다(따로 색인하지 않고 노트로 찾힘). `lecture_note`의 `input_hashes`는 입력 Artifact(transcript, image_description)의 content Blob이 아니라 그것들이 가리키는 원본 Blob(세그먼트, 사진)입니다. 어느 transcript로 만들었는지는 job params만 압니다(D36). `processing_summary`는 Hub가 피드의 Capture·Attachment·Item 행을 보낼 때마다 계산해 싣는 열린 객체이고 저장하지 않습니다(#8 결정 13): job이 하나 이상인 state별 개수와, blocked job을 outcome_code별로 센 `blocked_reasons`입니다. Attachment는 그 blob이 subject인 job, Capture는 자기와 Attachment들의 job, Item은 그 Item이 subject인 job을 셉니다. 유효 `cloud_policy`는 저장하지 않고 호출 때 계산합니다(D8).
 - ContentBlock은 테이블이 아니라 extraction Artifact 본문의 block입니다(D26). `id = sha256(canonical_json([blob, extractor.id, extractor.version, extractor.params, ordinal]))`, block_type, text 또는 payload, refs(Locator)를 가집니다. 같은 Blob을 같은 추출기·버전·params로 읽으면 id가 같습니다. transcript·lecture_note 본문의 block id는 `sha256(canonical_json([job_key, ordinal]))`이고, 계약은 본문 안에서 겹치지 않는지만 봅니다(#8).
 - 알려진 block_type은 `heading`(payload `{level}`), `paragraph`, `page`(PDF 쪽, 텍스트 층이 없으면 text 없음), `table`(문서 안 표, payload 없음), `table_row`(시트·CSV의 행, payload `{formulas?}`), `table_header`, `notes`(슬라이드 노트)(#6), `footnote`(각주·미주), `equation`(한컴 수식 스크립트)(#7), `code`(소스·구조화 텍스트·노트북 셀), `cue`(자막 큐), `archive_listing`(압축 파일 멤버 목록, payload `{executables?}`), `media_info`(컨테이너 정보, payload `{duration_ms?, tracks[]}`)(#13, D33), `question`(학생이 생각할 질문, text 필수, payload 없음), `quiz`(객관식, text 필수, payload `{choices[2+], answer, explanation?}`)(#8)입니다. 각 블록의 text·ref·payload 규칙은 `packages/api-contracts/HARNESS.md`의 "Artifact 본문"에 있습니다. extraction warning은 `no_text_layer`, `limit_reached`, `replaced_characters`, `objects_skipped`, `syntax_error`, `outputs_skipped`, `member_unreadable`, `malformed_cues`입니다.
 - 본문이 있는 Artifact의 `content_blob`은 공통 envelope `artifact/body` `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고 type마다 스키마가 좁힙니다(`extraction`, `identify`, `transcript`, `lecture_note`). `rendition`은 본문이 없고 `content_blob`이 렌디션 PDF 자체입니다. 파이프라인은 렌디션을 Relation으로 잇지 않습니다(D26).
@@ -90,6 +90,13 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
   - Attachment `role`: 클라이언트가 Capture에 담아 올린 페이지 사본입니다.
   - `artifact_type`: Hub가 링크 Capture의 `url`을 가져온 결과입니다. Attachment가 아니며 Capture에 덧붙지 않습니다.
   - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 만드는 쪽은 #8입니다.
+- **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
+- **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
+- **노트 다시 만들기:** 노트 job만 nonce(`reprocess`)로 다시 돌려 새 AI 노트를 만드는 것. 전사와 사진 읽기는 다시 하지 않습니다.
+- **재처리:** Capture를 nonce로 다시 ingest하는 것. 녹음은 전사부터 다시 하므로 provider 비용이 다시 듭니다.
+- **전송 승인(provider approval):** 막힌 provider 전송 하나를 사용자가 허락한 기록. kind는 `confirmation`(전송 전 확인)과 `budget`(예산 초과)이고, Hub 로컬 표 `provider_approvals`에 job_key마다 남습니다. Devices 화면의 장치 승인(dormant 장치 재승인)과는 다른 것입니다.
+- **Estimate:** gateway가 한 전송을 판정할 때 낸 추정: provider, model, 입력과 그 실효 정책, 크기와 단위, 이번 추정 금액, 그 job의 지금까지 지출, 이번 달 지출, 예산. 막힌 job은 이것을 `processing_jobs.estimate`에 둡니다.
+- **승인 금액(`approve_usd`):** 승인이 허락하는 금액으로, 그 job의 지금까지 지출 + 이번 추정입니다. 가격을 모르면 None이고 None은 None으로만 승인됩니다.
 
 ## 3. Item kind
 
@@ -187,7 +194,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 - 본문이 있는 Artifact는 `artifact/body` envelope `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고, ref는 공통 Locator를 가리킵니다. #5가 envelope과 extraction·identify 본문을 정했고 #8이 additive로 넓힙니다(D26). `rendition`처럼 PDF 등 파일 자체가 내용인 Artifact는 envelope을 쓰지 않습니다.
 - Locator(`locator/locator`)의 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, line_range, archive_member, document`입니다. `media_time`은 `capture`(Capture 녹음 타임라인)나 `blob`(그 Blob 자신의 타임라인) 가운데 정확히 하나를 앵커로 가지고, extraction 블록의 `media_time`은 `blob` 앵커입니다. `line_range`는 텍스트 파일의 줄 범위(1부터, 양 끝 포함), `archive_member`는 압축 파일 안의 멤버 경로입니다(D33). kind는 Hub가 보내는 쪽에서 열린 값이고, 모르는 kind는 `blob`이 있으면 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 이 계약의 `v`는 1이고, page·slide·shape는 1부터, `block_index`는 0부터 셉니다. `box`는 표시 방향 기준 `[x, y, w, h]`입니다(E17). `annotation` kind는 #17이 추가합니다. 모르는 kind도 `blob`(sha256), `capture`(UUID), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지킵니다. 시트 이름의 31자 한도는 코드 포인트 기준이고, 스프레드시트의 한도는 UTF-16 31단위입니다. `sheet_range`의 `sheet`는 선택이고, 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위입니다(#6).
 - 앵커는 Blob 해시입니다(녹음은 Capture 타임라인, 필기는 레이어 revision).
-- LLM은 입력 ContentBlock id(extraction 본문의 block id)로만 인용하고, Hub가 그 id를 검증해 Locator로 치환합니다.
+- LLM은 입력 블록(extraction·transcript·image_description 본문의 block)을 프롬프트 별칭 `[B:n]`으로만 인용하고, Hub가 별칭을 블록으로 사상·검증해 Locator로 치환합니다(D13, D36).
 - 정확한 위치가 없으면 `document`를 쓰고 추정하지 않습니다.
 
 ## 8. AI 산출물과 사용자 편집 (D9)
