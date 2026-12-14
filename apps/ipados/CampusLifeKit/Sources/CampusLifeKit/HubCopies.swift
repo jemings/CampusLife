@@ -322,7 +322,7 @@ public final class HubCopies: @unchecked Sendable {
     private func trim(opening sha256: String) {
         let all = files()
         let keeps = keptNow()
-        var bytes = all.filter { file in Self.blobName(file.name).map { !keeps.contains($0) } ?? true }.reduce(0) { $0 + $1.bytes }
+        var bytes = all.filter { file in Self.blobName(file.name).map { _ in !keeps.isEmpty || true } ?? true }.reduce(0) { $0 + $1.bytes }
         for file in spare(all, for: sha256) {
             if bytes <= mostBytes { return }
             bytes -= file.bytes
