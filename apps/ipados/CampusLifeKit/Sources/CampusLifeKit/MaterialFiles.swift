@@ -51,6 +51,8 @@ public final class MaterialFiles: @unchecked Sendable {
     private let hub: @Sendable () -> HubClient?
     private let metered: @Sendable () -> Bool
     private let largeBytes: Int64
+    /// Writes bytes at the end of the part; only tests put a failing write here.
+    private let append: @Sendable (FileHandle, Data) throws -> Void
 
     /// A held lock, and how many opens hold or wait for it.
     private final class BlobLock {
@@ -67,11 +69,21 @@ public final class MaterialFiles: @unchecked Sendable {
         originals: BlobFiles, copies: HubCopies, hub: @escaping @Sendable () -> HubClient?,
         metered: @escaping @Sendable () -> Bool, largeBytes: Int64 = MaterialFiles.largeBytes
     ) {
+        self.init(originals: originals, copies: copies, hub: hub, metered: metered, largeBytes: largeBytes) { handle, bytes in
+            try handle.write(contentsOf: bytes)
+        }
+    }
+
+    init(
+        originals: BlobFiles, copies: HubCopies, hub: @escaping @Sendable () -> HubClient?,
+        metered: @escaping @Sendable () -> Bool, largeBytes: Int64, append: @escaping @Sendable (FileHandle, Data) throws -> Void
+    ) {
         self.originals = originals
         self.copies = copies
         self.hub = hub
         self.metered = metered
         self.largeBytes = largeBytes
+        self.append = append
     }
 
     /// Opens sha256; a name that is not a sha256 is damaged. A fetch cut short leaves its part for the next open to
@@ -231,7 +243,7 @@ public final class MaterialFiles: @unchecked Sendable {
             let read = try bytes.body.read(max: Int(min(Int64(Self.bufferBytes), bytes.size - at)))
             if read.isEmpty { throw HubTrouble.notReached("the answer ended \(bytes.size - at) bytes short") }
             do {
-                try handle.write(contentsOf: read)
+                try append(handle, read)
             } catch {
                 throw Unwritable(error: error)
             }

@@ -447,6 +447,27 @@ struct MaterialFilesTests {
         #expect(end == .unavailable(.noRoom))
     }
 
+    /// A write of the body that fails as a full volume does.
+    struct Full: Error {}
+
+    @Test func aVolumeThatFillsWhileTheBodyIsWrittenIsNoRoom() throws {
+        let room = rig.room
+        let materials = rig.materials { _, _ in
+            room.value = HubCopies.roomMargin - 1
+            throw Full()
+        }
+
+        #expect(try rig.opened(materials).last == .unavailable(.noRoom))
+        #expect(!rig.exists(rig.copy()))
+    }
+
+    @Test func aWriteOfTheBodyThatFailsWithRoomLeftIsDamaged() throws {
+        let materials = rig.materials { _, _ in throw Full() }
+
+        #expect(try rig.opened(materials).last == .unavailable(.damaged))
+        #expect(!rig.exists(rig.copy()))
+    }
+
     @Test func a200ToARangeRequestIsTheWholeBlobKeptFromOneDownload() throws {
         try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
         try slides.prefix(100).write(to: rig.part())

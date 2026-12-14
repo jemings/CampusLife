@@ -160,6 +160,74 @@ struct ShelfModelTests {
         #expect(rig.names().isEmpty)
     }
 
+    // MARK: a reload that ends after a clear or a keep
+
+    /// count shelved PDFs, each its own Blob, the one with the lowest id first on the shelf.
+    func shelved(_ count: Int) throws -> (rows: [CachedRow], blobs: [String]) {
+        var rows: [CachedRow] = []
+        var blobs: [String] = []
+        for index in 0..<count {
+            let blob = Self.padded(String(index + 1, radix: 16), to: 64)
+            let id = "00000000-0000-4000-8000-" + Self.padded(String(index + 1), to: 12)
+            rows.append(try MaterialShelfTests.row("attachment", id, [
+                "id": .string(id), "capture_id": .string("00000000-0000-4000-8000-000000000011"), "blob_sha256": .string(blob),
+                "role": .string("file"), "original_filename": .string("\(index).pdf"), "detected_mime": .string(Material.pdf),
+                "cloud_policy": .string("local_only"),
+            ]))
+            blobs.append(blob)
+        }
+        return (rows, blobs)
+    }
+
+    static func padded(_ text: String, to length: Int) -> String {
+        String(repeating: "0", count: length - text.count) + text
+    }
+
+    /// The reload reads the keeps of many files one by one; the user acts once it has begun. Each round is a race the
+    /// old code lost when the user's act landed between the reload's reading of the keeps and its writing of them, so a
+    /// few rounds show it; the state must match the disk whichever came first. Files that are no copy make each read of the
+    /// keeps slow, so the reading lasts well past the moment the user acts.
+    func raced(rounds: Int, _ act: (ShelfModel, [String]) throws -> Void, expect: (ShelfModel, HubCopies, [String]) -> Void) throws {
+        let (rows, blobs) = try shelved(100)
+        for _ in 0..<rounds {
+            let copies = rig.copies()
+            try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
+            for index in 0..<2_000 {
+                try Data().write(to: rig.copiesDir.appending(path: "other-\(index)"))
+            }
+            let begun = DispatchSemaphore(value: 0)
+            let threads = Threads()
+            let shelf = ShelfModel(
+                rows: { begun.signal(); return rows }, files: rig.materials(copies), exports: exports, run: threads.run
+            )
+            for blob in blobs.dropFirst() {
+                try copies.keep(blob)
+            }
+            shelf.reload()
+            #expect(begun.wait(timeout: .now() + 30) == .success)
+            Thread.sleep(forTimeInterval: 0.1)
+            try act(shelf, blobs)
+            #expect(threads.ended())
+            expect(shelf, copies, blobs)
+            shelf.clear()
+        }
+    }
+
+    @Test func aClearDuringAReloadLeavesNoFileShownAsKept() throws {
+        try raced(rounds: 3, { shelf, _ in shelf.clear() }) { shelf, _, _ in
+            #expect(shelf.state.kept.isEmpty)
+        }
+    }
+
+    @Test func aKeepDuringAReloadStaysShownAsKept() throws {
+        try raced(rounds: 3, { shelf, blobs in
+            try shelf.keep(try entry(blobs[0]), true)
+        }) { shelf, copies, blobs in
+            #expect(copies.isKept(blobs[0]))
+            #expect(shelf.state.kept.contains(blobs[0]))
+        }
+    }
+
     // MARK: the text of the file open
 
     /// The rows of a file whose current extraction is body, the Hub holding body.
@@ -229,6 +297,32 @@ struct ShelfModelTests {
         shelf.clear()
         #expect(!rig.exists(again))
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: exports.path)) ?? []).isEmpty)
+    }
+
+    @Test func savingTheCopyItselfLeavesTheCopies() throws {
+        let materials = rig.materials()
+        let shelf = shelf(materials, run: { _ in })
+        guard case .ready(let file) = try materials.open(rig.sha) else {
+            Issue.record("the Blob did not open")
+            return
+        }
+
+        let saved = shelf.exportCopy(of: file, name: nil)
+        #expect(saved == file)
+        shelf.exported(saved)
+
+        #expect(rig.exists(file))
+    }
+
+    /// What a save sheet left when the app quit goes with the next start.
+    @Test func theCopiesASaveSheetLeftGoWhenTheShelfStarts() throws {
+        let left = exports.appending(path: "left", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: left.appending(path: "4주차.pdf"))
+
+        _ = shelf(rig.materials(), run: { _ in })
+
+        #expect(!rig.exists(left.appending(path: "4주차.pdf")))
     }
 
     @Test func aNameThatIsNotAFileNameSavesTheCopyAsItIs() throws {

@@ -104,13 +104,16 @@ final class MaterialRig: @unchecked Sendable {
         HubClient(base: Self.url, hubID: hubID, token: FakeHub.token, transport: of ?? hub)
     }
 
-    func materials(_ copies: HubCopies? = nil, largeBytes: Int64 = MaterialFiles.largeBytes, hub other: FakeHub? = nil) -> MaterialFiles {
+    func materials(
+        _ copies: HubCopies? = nil, largeBytes: Int64 = MaterialFiles.largeBytes, hub other: FakeHub? = nil,
+        append: @escaping @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    ) -> MaterialFiles {
         let client = client(other)
         let paired = paired
         let metered = metered
         return MaterialFiles(
             originals: originals, copies: copies ?? self.copies(), hub: { paired.value ? client : nil },
-            metered: { metered.value }, largeBytes: largeBytes
+            metered: { metered.value }, largeBytes: largeBytes, append: append
         )
     }
 

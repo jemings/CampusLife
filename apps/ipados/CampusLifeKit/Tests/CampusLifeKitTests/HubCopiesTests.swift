@@ -232,13 +232,31 @@ struct HubCopiesTests {
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: copies.directory.path)) == [a, b])
     }
 
-    @Test func aCopiesFolderThatCannotBeListedDoesNotFailTheLastPage() throws {
+    /// The cache cannot be read: the Blobs named come from rows no longer there.
+    func breakTheCache(_ store: StoreFixture) throws {
+        try store.db.connection.execute(script: "DROP TABLE entity_cache")
+    }
+
+    @Test func aLastPageWhoseNamedBlobsCannotBeReadIsNotWritten() throws {
         let store = try StoreFixture()
-        let copies = store.copies
-        try? FileManager.default.removeItem(at: copies.directory)
-        try Data("not a folder".utf8).write(to: copies.directory)
+        let (a, _, _) = three()
+        _ = try rig.materials(store.copies).open(a)
         let sync = store.sync
         try sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
+        try breakTheCache(store)
+
+        #expect(throws: (any Error).self) { try sync.applyPage(store.lastPage(cursor: 4)) }
+
+        #expect(try sync.standing()?.cursor == 0)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: store.copies.directory.path)) == [a])
+    }
+
+    /// As Android's prune: with no copy here, nothing is read for it.
+    @Test func aLastPageWithNoCopyHereReadsNoNames() throws {
+        let store = try StoreFixture()
+        let sync = store.sync
+        try sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
+        try breakTheCache(store)
 
         try sync.applyPage(store.lastPage(cursor: 4))
 
@@ -288,6 +306,25 @@ struct HubCopiesTests {
         }
 
         #expect(try materials.open(b) == .unavailable(.noRoom))
+
+        release.signal()
+        #expect(firstDone.wait(timeout: .now() + 30) == .success)
+        #expect(firstEnd.value == .ready(rig.copy(a)))
+    }
+
+    @Test func theBytesAnotherOpenAlreadyWroteCountOnceTowardTheRoom() throws {
+        let (a, b, _) = three()
+        let rig = rig
+        let total = HubCopies.roomMargin + 2_000
+        let materials = rig.materials(HubCopies(directory: rig.copiesDir, now: { rig.clock.value }, room: { total - rig.bytesHere() }))
+        let (started, release) = try held(a, at: 2)
+        let (firstEnd, firstDone) = openAside(materials, a)
+        guard started.wait(timeout: .now() + 30) == .success else {
+            Issue.record("the first open never asked the Hub")
+            return
+        }
+
+        #expect(try materials.open(b) == .ready(rig.copy(b)))
 
         release.signal()
         #expect(firstDone.wait(timeout: .now() + 30) == .success)
