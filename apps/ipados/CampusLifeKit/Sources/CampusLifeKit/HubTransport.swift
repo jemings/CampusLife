@@ -191,7 +191,7 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
         ) {
-            completionHandler(request)
+            completionHandler(nil)
         }
 
         /// The answer's status and headers, once its first bytes or its end came.
