@@ -507,7 +507,7 @@ struct MaterialFilesTests {
         let hubID = FakeHub.hubID
         let length = 20 << 20
         let server = try LoopbackServer { _ in
-            .answer(status: 200, headers: ["CampusLife-Hub-Id": hubID], body: String(repeating: "a", count: length))
+            .trickle(status: 200, headers: ["CampusLife-Hub-Id": hubID], length: length, each: 1 << 20, pause: 0.02)
         }
         let client = HubClient(
             base: URL(string: "http://127.0.0.1:\(server.port)/")!, hubID: hubID, token: FakeHub.token, transport: URLSessionTransport()

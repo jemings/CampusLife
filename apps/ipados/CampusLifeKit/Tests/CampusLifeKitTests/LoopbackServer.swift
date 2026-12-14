@@ -14,6 +14,9 @@ final class LoopbackServer: @unchecked Sendable {
         case cut
         /// An answer whose Content-Length says length, its connection closed once body, shorter, is written.
         case cutAfter(status: Int, headers: [String: String], body: String, length: Int)
+        /// An answer of length bytes of "a", written each bytes at a time with pause seconds between, so they arrive
+        /// over time rather than all at once.
+        case trickle(status: Int, headers: [String: String], length: Int, each: Int, pause: TimeInterval)
     }
 
     struct Failure: Error {
@@ -150,6 +153,15 @@ final class LoopbackServer: @unchecked Sendable {
             case .cutAfter(let status, let headers, let body, let length):
                 _ = writeAll(connection, Self.head(status, headers, length: length) + Array(body.utf8))
                 return
+            case .trickle(let status, let headers, let length, let each, let pause):
+                guard writeAll(connection, Self.head(status, headers, length: length)) else { return }
+                var left = length
+                while left > 0 {
+                    let now = min(each, left)
+                    guard writeAll(connection, [UInt8](repeating: 97, count: now)) else { return }
+                    left -= now
+                    Thread.sleep(forTimeInterval: pause)
+                }
             }
         }
     }
