@@ -8,7 +8,9 @@ itself is tested on its own (test_ffmpeg_tool). Every text the fake provider ans
 from __future__ import annotations
 
 import asyncio
+import html
 import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -16,10 +18,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 from audio_files import wav
 from fake_provider import FAKE, KEY, LLM, PRICES, Clock, FakeProvider, set_up
+from test_admin import BASE, PORT, TOKEN, log_in
 
 from campuslife_hub import audit, jobs, mutations, store
+from campuslife_hub.admin import Admin, create_app
+from campuslife_hub.admin_auth import AdminAuth
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.core import open_core
 from campuslife_hub.job_runner import JobContext, JobRegistry, JobRunner
@@ -27,6 +33,7 @@ from campuslife_hub.lectures import Lectures, plan_session
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers.gateway import ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.redaction import Redactor
 from campuslife_hub.store import Entity, EntityRef
 
 STT = Route(FAKE, "fake-stt")
@@ -263,3 +270,23 @@ async def lecture_hub(tmp_path, *, answer=None, ffmpeg=True, key=True, routes=Tr
         if routes:
             await core.db.write(lambda tx: set_up_all(tx, confirm_each_send=confirm_each_send, monthly_usd=monthly_usd, stt=stt))
         yield LectureHub(core, gateway, registry, runner, provider, decoder, clock)
+
+
+@asynccontextmanager
+async def admin_client(hub: LectureHub, *, logged_in: bool = True):
+    """The local UI over the hub's Core, runner and gateway, and a browser on this machine talking to it, logged in
+    unless logged_in is false (test_admin's TOKEN, log_in and ORIGIN)."""
+    redactor = Redactor()
+    admin = Admin(hub.core, hub.runner, AdminAuth(TOKEN, redactor), redactor, gateway=hub.gateway)
+    transport = httpx.ASGITransport(app=create_app(admin, port=PORT))
+    async with httpx.AsyncClient(transport=transport, base_url=BASE) as client:
+        if logged_in:
+            await log_in(client)
+        yield client
+
+
+def form_of(page, action: str) -> dict[str, str]:
+    """The hidden fields of the form on page that posts to action."""
+    found = re.search(rf'<form method="post" action="{re.escape(action)}">(.*?)</form>', page.text, re.S)
+    assert found, page.text
+    return {html.unescape(name): html.unescape(value) for name, value in re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', found.group(1))}
