@@ -194,7 +194,7 @@ public final class MaterialFiles: @unchecked Sendable {
             switch step {
             case .large(let bytes): return .large(bytes: bytes)
             case .noRoom: return .unavailable(.noRoom)
-            case .notWritten: return .unavailable(.damaged)
+            case .notWritten: return .unavailable(failed())
             case .elsewhere: fetch.dropPart()
             case .whole:
                 if let copy = try fetch.promote() { return .ready(copy) }
