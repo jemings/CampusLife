@@ -303,6 +303,11 @@ WRITING = frozenset({JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, Jo
 not started beside it."""
 
 
+def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
+    """The latest job of a recording segment or photo of a session."""
+    return _latest(runner, each.job_type, f"blob:{each.sha256}")
+
+
 def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
     """The session's latest note job."""
     return _latest(runner, NOTE, f"{Entity.ITEM}:{session_id}")

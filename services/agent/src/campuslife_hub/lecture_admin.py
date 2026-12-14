@@ -10,10 +10,11 @@
   order, each block that rests on something ending in a footnote mark [^k] whose ref in fields.refs holds the
   block's Locators (decision 25).
 - POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
-- Held back, on the session's page: the recordings and photos a policy keeps from the provider of their job or of the
-  note. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming each
-  Attachment with the policy shown; one held stricter elsewhere (an open conflict, another Capture) says why; a provider
-  kept off the allow-list points to the Providers page instead (decision 23).
+- Held back, on the session's page: the recordings and photos a policy keeps from the routed provider of their job or
+  of the note. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming
+  each Attachment with the policy shown; one held stricter elsewhere (an open conflict, another Capture) says why. A
+  job blocked for want of a provider, or by one kept off the allow-list, points to the Providers page instead
+  (decision 23).
 - POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
   patch that lost its compare-and-set shows the way to the Conflicts page.
 
@@ -39,7 +40,7 @@ from .approvals_admin import KIND_OF
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
 from .item_form import hidden, in_display_zone, new_id
-from .jobs import Job, JobState
+from .jobs import Job, JobState, OutcomeCode
 from .listing import LectureSessionSummary, lecture_session, lecture_sessions
 from .providers import Capability
 from .providers import settings as provider_settings
@@ -241,18 +242,26 @@ def _fork_form(session_id: str, note: dict) -> str:
 
 
 def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
-    """The recordings and photos of the session a policy keeps from the provider of their job or of the note (decision
-    23): by Capture, a 이 녹음 클라우드 처리 허용 form for those whose own policy is below cloud_allowed, and why for those
-    held stricter elsewhere; and the providers set but kept off the allow-list, which no cloud permission helps."""
+    """What keeps the session's recordings and photos from their provider (decision 23, read by its intent). A file whose
+    policy is not one a routed provider takes, for its job or for the note: by Capture, a 이 녹음 클라우드 처리 허용 form
+    for those whose own policy is below cloud_allowed, and why for those held stricter elsewhere. A job blocked for want
+    of a provider, or by a provider kept off the allow-list, points to the Providers page instead, as no cloud
+    permission would let it go."""
     gateway = admin.gateway
     if gateway is None:
         return ""
-    takes = {capability: gateway.takes_in(snap, capability) for capability in Capability}
+    settings = provider_settings.read(snap)
+    local = dict(gateway.providers())
+
+    def kept_by_policy(capability: Capability, effective: str) -> bool:
+        return capability in settings.routes and effective not in gateway.takes_in(snap, capability)
+
+    inputs = lectures.session_inputs(snap, session_id)
     allowable: dict[str, dict[str, str]] = {}
     stricter = []
-    for each in lectures.session_inputs(snap, session_id):
+    for each in inputs:
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
-        if effective in takes[lectures.CAPABILITY[each.job_type]] and effective in takes[Capability.GENERATE]:
+        if not kept_by_policy(lectures.CAPABILITY[each.job_type], effective) and not kept_by_policy(Capability.GENERATE, effective):
             continue
         own = each.attachment["cloud_policy"]
         if own != lectures.CLOUD:
@@ -270,11 +279,23 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
             "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
         )
-    settings = provider_settings.read(snap)
-    local = dict(gateway.providers())
-    off_list = sorted({route.provider for route in settings.routes.values() if not local.get(route.provider, False) and route.provider not in settings.allowed})
+    blocked = [job for job in [*(lectures.input_job(snap, each) for each in inputs), lectures.note_job(snap, session_id)]
+               if job is not None and job.state is JobState.BLOCKED]
+    unset: set[Capability] = set()
+    off_list: set[str] = set()
+    for job in blocked:
+        capability = lectures.CAPABILITY.get(job.job_type, Capability.GENERATE)
+        route = settings.routes.get(capability)
+        if job.outcome_code is OutcomeCode.NOT_SET_UP:
+            unset.add(capability)
+        elif job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None and not local.get(route.provider, False) and route.provider not in settings.allowed:
+            off_list.add(route.provider)
+    for capability in sorted(unset):
+        route = settings.routes.get(capability)
+        why = f"No provider is set for {capability}" if route is None else f"{route.provider} cannot be sent to for {capability}: its adapter or key is missing"
+        parts.append(f'<p class="warning">{escape(why)}: set it up on the <a href="/providers">Providers page</a>, then retry there.</p>')
     parts += [f'<p class="warning">{escape(name)} is not on the provider allow-list, so nothing goes to it: allow it on the '
-              '<a href="/providers">Providers page</a>.</p>' for name in off_list]
+              '<a href="/providers">Providers page</a>.</p>' for name in sorted(off_list)]
     return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
 
 
