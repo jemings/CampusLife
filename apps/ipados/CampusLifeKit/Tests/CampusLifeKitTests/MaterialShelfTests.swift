@@ -242,4 +242,63 @@ struct MaterialShelfTests {
         #expect(recording.segments == [Self.sha("1"), Self.sha("2")])
         #expect(recording.timeline?.segmentStarts(segments: 2) == [0, 600_000])
     }
+
+    // MARK: Blob names from the Hub
+
+    @Test func aRenditionWhoseContentIsNotASHA256OpensNoRendition() throws {
+        let shelf = MaterialShelf.of([
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "4주차 트리.pptx", detected: Self.pptx),
+            try Self.row("artifact", "00000000-0000-4000-8000-000000000101", [
+                "id": .string("00000000-0000-4000-8000-000000000101"), "artifact_type": .string("rendition"),
+                "subject_ref": .string("blob:\(Self.sha("1"))"), "job_key": .string(Self.sha("0")),
+                "pipeline_version": .string("libreoffice-1_24.2"), "input_hashes": .array([.string(Self.sha("1"))]),
+                "content_blob": .string("../\(Self.sha("a").prefix(61))"), "created_at": .string("2026-03-02T01:10:00.000Z"),
+            ]),
+        ])
+
+        #expect(shelf.unfiled.map(\.material) == [.noRendition])
+        #expect(shelf.unfiled.first?.viewedBlob == nil)
+    }
+
+    @Test func aPdfWhoseBlobIsNotASHA256IsNotOpened() throws {
+        let shelf = MaterialShelf.of([
+            try Self.row("attachment", Self.a1, [
+                "id": .string(Self.a1), "capture_id": .string(Self.c1), "blob_sha256": .string("ABC"), "role": .string("file"),
+                "original_filename": .string("강의.pdf"), "detected_mime": .string(Material.pdf), "cloud_policy": .string("local_only"),
+            ]),
+        ])
+
+        #expect(shelf.unfiled.map(\.material) == [.unsupported])
+        #expect(shelf.unfiled.first?.viewedBlob == nil)
+    }
+
+    // MARK: what a scene opens again (decision 15)
+
+    @Test func theSceneOpensAgainTheFileUnderTheCourseItWasOpenedFrom() throws {
+        let shelf = MaterialShelf.of([
+            try Self.item(Self.course, kind: "course", title: "자료구조"),
+            try Self.item(Self.otherCourse, kind: "course", title: "알고리즘"),
+            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": .string("2026-03-23")]),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.otherCourse)"),
+        ])
+
+        #expect(shelf.entry(Self.a1, under: Self.course)?.session?.id == Self.session)
+        #expect(shelf.entry(Self.a1, under: Self.otherCourse)?.session == nil)
+        #expect(shelf.entry(Self.a1, under: Self.otherCourse)?.id == Self.a1)
+    }
+
+    @Test func theSceneOpensAgainAFileThatMovedToAnotherCourseOrIsGoneNot() throws {
+        let shelf = MaterialShelf.of([
+            try Self.item(Self.otherCourse, kind: "course", title: "알고리즘"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.attachment(Self.a2, capture: Self.c2, blob: "2", name: "기타.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.otherCourse)"),
+        ])
+
+        #expect(shelf.entry(Self.a1, under: Self.course)?.id == Self.a1)
+        #expect(shelf.entry(Self.a2, under: nil)?.id == Self.a2)
+        #expect(shelf.entry(Self.a3, under: nil) == nil)
+    }
 }

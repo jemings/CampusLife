@@ -72,7 +72,7 @@ struct JumpTests {
         #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 0, endMs: 0), recording: Self.none) == nil)
     }
 
-    @Test func aMediaTimeOnABlobIsThatBlobAtItsStart() {
+    @Test func aMediaTimeOnABlobIsThatBlobAtTheCitedTime() {
         #expect(Jump.of(.mediaTime(anchor: .blob(Self.segment1), startMs: 42_000, endMs: 43_000), recording: Self.none)
             == .media(blob: Self.segment1, offsetMs: 42_000))
     }

@@ -169,4 +169,18 @@ struct MaterialsModelTests {
         #expect(opens.asked.count == 2)
         #expect(model.session?.step == .unavailable(.cleared))
     }
+
+    @Test func anOpenAnotherReplacedShowsNothingInTheNewOneEvenWhenItEndsLast() throws {
+        let later = Box<[@Sendable () -> Void]>([])
+        let model = model(run: { work in later.value.append(work) })
+        model.view(try Self.entry(.rendition(artifact: [:], blob: Self.rendition)))
+        model.cite(blob: Self.original, name: "강의.pdf", page: 2)
+
+        later.value[1]()
+        later.value[0]()
+
+        #expect(model.session?.subject == .cited(blob: Self.original, name: "강의.pdf"))
+        #expect(model.session?.step == .showing(Self.file(Self.original), attempt: 1))
+        #expect(model.session?.page == 2)
+    }
 }

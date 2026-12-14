@@ -405,4 +405,126 @@ struct MaterialFilesTests {
         #expect(read.1 == Int64(slides.count))
         #expect(rig.downloads().first?.header("Range") == "bytes=7-")
     }
+
+    // MARK: what Android also keeps to (#16 PR7 review)
+
+    @Test func clearingWhileTheRequestOfALargeBlobIsOnItsWayOverAMeteredNetworkEndsCleared() throws {
+        rig.metered.value = true
+        let materials = rig.materials(largeBytes: 100)
+        let head = rig.head(length: slides.count)
+        let body = slides
+        rig.hub.onceStreamed({ $0.method == "GET" }) { _ in
+            materials.clear()
+            return (head, DataReader(body))
+        }
+
+        #expect(try rig.opened(materials) == [.unavailable(.cleared)])
+        #expect(rig.names().isEmpty)
+    }
+
+    @Test func aPartThatCannotBeWrittenWithRoomLeftIsDamaged() throws {
+        try FileManager.default.createDirectory(at: rig.part(), withIntermediateDirectories: true)
+
+        #expect(try rig.opened(rig.materials()).last == .unavailable(.damaged))
+        #expect(!rig.exists(rig.copy()))
+    }
+
+    @Test func aWholePartThatCannotBeNamedAsTheCopyIsDamaged() throws {
+        try FileManager.default.createDirectory(at: rig.copy(), withIntermediateDirectories: true)
+
+        #expect(try rig.opened(rig.materials()).last == .unavailable(.damaged))
+    }
+
+    @Test func aVolumeThatFillsBeforeTheCopyIsNamedIsNoRoom() throws {
+        try FileManager.default.createDirectory(at: rig.copy(), withIntermediateDirectories: true)
+        let room = rig.room
+        let materials = rig.materials()
+
+        let end = try materials.open(sha, progress: { step in
+            if case .progress(let bytes, let of) = step, bytes == of { room.value = HubCopies.roomMargin - 1 }
+        })
+
+        #expect(end == .unavailable(.noRoom))
+    }
+
+    @Test func a200ToARangeRequestIsTheWholeBlobKeptFromOneDownload() throws {
+        try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
+        try slides.prefix(100).write(to: rig.part())
+        let head = rig.head(length: slides.count)
+        let body = slides
+        rig.hub.onceStreamed({ $0.method == "GET" }) { _ in (head, DataReader(body)) }
+
+        #expect(try rig.opened(rig.materials()).last == .ready(rig.copy()))
+        #expect(try Data(contentsOf: rig.copy()) == slides)
+        #expect(rig.downloads().map { $0.header("Range") } == ["bytes=100-"])
+    }
+
+    @Test func aBlobAtTheLargeSizeOnAMeteredNetworkComesWithoutAsking() throws {
+        rig.metered.value = true
+
+        #expect(try rig.opened(rig.materials(largeBytes: Int64(slides.count))).last == .ready(rig.copy()))
+    }
+
+    @Test func resumingNeedsRoomOnlyForTheRestOfTheBlob() throws {
+        let half = slides.count / 2
+        try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
+        try slides.prefix(half).write(to: rig.part())
+        rig.room.value = Int64(slides.count - half) + HubCopies.roomMargin
+
+        #expect(try rig.opened(rig.materials()).last == .ready(rig.copy()))
+    }
+
+    @Test func aRedirectOfABlobIsNotFollowedSoTheTokenGoesNowhereElse() throws {
+        let hubID = FakeHub.hubID
+        let reached = Box(0)
+        let elsewhere = try LoopbackServer { _ in
+            reached.value += 1
+            return .answer(status: 200, headers: ["CampusLife-Hub-Id": hubID], body: "x")
+        }
+        let port = elsewhere.port
+        let server = try LoopbackServer { _ in
+            .answer(status: 302, headers: ["CampusLife-Hub-Id": hubID, "Location": "http://127.0.0.1:\(port)/elsewhere"], body: "")
+        }
+        let client = HubClient(
+            base: URL(string: "http://127.0.0.1:\(server.port)/")!, hubID: hubID, token: FakeHub.token, transport: URLSessionTransport()
+        )
+
+        let answer = try client.blob(sha256: sha, from: 0) { _ in () }
+
+        guard case .refused(let refusal) = answer else {
+            Issue.record("the redirect was followed: \(answer)")
+            return
+        }
+        #expect(refusal.status == 302)
+        #expect(reached.value == 0)
+        #expect(elsewhere.connections == 0)
+    }
+
+    @Test func aBodyLargerThanWhatIsHeldBeforeReadingComesWholeThroughURLSession() throws {
+        let hubID = FakeHub.hubID
+        let length = 20 << 20
+        let server = try LoopbackServer { _ in
+            .answer(status: 200, headers: ["CampusLife-Hub-Id": hubID], body: String(repeating: "a", count: length))
+        }
+        let client = HubClient(
+            base: URL(string: "http://127.0.0.1:\(server.port)/")!, hubID: hubID, token: FakeHub.token, transport: URLSessionTransport()
+        )
+
+        let answer = try client.blob(sha256: sha, from: 0) { bytes -> Int in
+            Thread.sleep(forTimeInterval: 2)
+            var read = 0
+            while true {
+                let next = try bytes.body.read(max: 1 << 16)
+                if next.isEmpty { break }
+                read += next.count
+            }
+            return read
+        }
+
+        guard case .ok(let read) = answer else {
+            Issue.record("refused: \(answer)")
+            return
+        }
+        #expect(read == length)
+    }
 }

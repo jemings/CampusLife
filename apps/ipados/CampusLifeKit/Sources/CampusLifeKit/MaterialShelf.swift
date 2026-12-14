@@ -18,6 +18,14 @@ public struct MaterialShelf {
         public let session: Session?
 
         public var id: String { attachment.id }
+
+        /// The Blob a view of this file opens: the original PDF or the current rendition; nil when it opens nothing.
+        public var viewedBlob: String? {
+            switch material {
+            case .original(let blob), .rendition(_, let blob): blob
+            case .noRendition, .unsupported, .identifying: nil
+            }
+        }
     }
 
     public struct Course: Sendable, Hashable, Identifiable {
@@ -32,6 +40,11 @@ public struct MaterialShelf {
         public let unfiled: [Entry]
 
         public static let empty = Shelf(courses: [], unfiled: [])
+
+        /// The entry of attachmentID a scene had open under course.
+        public func entry(_ attachmentID: String, under course: String?) -> Entry? {
+            nil
+        }
     }
 
     /// What the cache knows of a Blob: the name of the file it is or was made from, and its media type.

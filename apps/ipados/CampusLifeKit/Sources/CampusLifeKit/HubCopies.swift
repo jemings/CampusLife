@@ -26,6 +26,11 @@ public final class HubCopies: @unchecked Sendable {
     /// writes and keeps nothing more.
     public struct Taken: Error {}
 
+    /// What keep and unkeep throw for a Blob name from the Hub that is not a sha256.
+    public struct NotSHA256: Error, Sendable, Hashable {
+        public let name: String
+    }
+
     /// The most bytes the copies and parts not kept take, 500 MB, as Android's HubCopies.MOST_BYTES. Not measured: how
     /// much an iPad can spare and how often material is opened again is for a real device to find (#115).
     public static let mostBytes: Int64 = 500_000_000
@@ -255,7 +260,7 @@ public final class HubCopies: @unchecked Sendable {
     /// The user's offline keep of sha256: its copy, here now or fetched later, stays through every cleanup the app runs
     /// by itself. The keep is on the disk before this returns.
     public func keep(_ sha256: String) throws {
-        precondition(isSHA256(sha256), "not a sha256: \(sha256)")
+        guard isSHA256(sha256) else { throw NotSHA256(name: sha256) }
         try locked {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let mark = directory.appending(path: sha256 + Self.keepMark, directoryHint: .notDirectory)
@@ -268,7 +273,7 @@ public final class HubCopies: @unchecked Sendable {
 
     /// Ends the keep of sha256: its copy, if any, goes as any other copy does from now on.
     public func unkeep(_ sha256: String) throws {
-        precondition(isSHA256(sha256), "not a sha256: \(sha256)")
+        guard isSHA256(sha256) else { throw NotSHA256(name: sha256) }
         try locked {
             let mark = directory.appending(path: sha256 + Self.keepMark, directoryHint: .notDirectory)
             if FileManager.default.fileExists(atPath: mark.path) {
