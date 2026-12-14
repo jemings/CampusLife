@@ -33,6 +33,45 @@ public enum HubTrouble: Error, Sendable, Hashable {
     case unreadable(String)
 }
 
+/// What GET /v1/blobs/{sha256} sends: body, the Blob's bytes from start on, of a Blob of size bytes in all. A read of body
+/// that fails is HubTrouble.notReached: the connection was lost on the way.
+public struct BlobBytes {
+    public let start: Int64
+    public let size: Int64
+    public let body: any BodyReader
+}
+
+/// A body whose failed reads are the connection lost on the way.
+final class LostOnTheWay: BodyReader {
+    private let body: any BodyReader
+    private let what: String
+
+    init(_ body: any BodyReader, what: String) {
+        self.body = body
+        self.what = what
+    }
+
+    func read(max: Int) throws -> Data {
+        do {
+            return try body.read(max: max)
+        } catch let trouble as HubTrouble {
+            throw trouble
+        } catch {
+            throw HubTrouble.notReached("\(what): \(error)")
+        }
+    }
+
+    func readAll(atMost limit: Int) throws -> Data {
+        var whole = Data()
+        while whole.count < limit {
+            let next = try read(max: limit - whole.count)
+            if next.isEmpty { break }
+            whole.append(next)
+        }
+        return whole
+    }
+}
+
 /// The sync operations of openapi/sync.yaml, as the Device paired with Hub hubID at base calls them with token.
 /// Every request carries CampusLife-Contract; GET /v1/changes and POST /v1/mutations also carry the base epoch (D24).
 public final class HubClient: Sendable {
@@ -103,6 +142,92 @@ public final class HubClient: Sendable {
         try send("GET", "v1/changes", query: [URLQueryItem(name: "since", value: String(since))], epoch: epoch) { _, body in
             try ReceivedPage(body)
         }
+    }
+
+    /// GET /v1/blobs/{sha256} from byte from on (D7, D22): take reads the bytes as they come, while the answer is open,
+    /// and its value is the answer's. Without If-None-Match, since a Blob never changes under its sha256. A refusal is
+    /// read as a common/error; 416 means from is at or past the end. sha256 is 64 lowercase hex characters, never a path.
+    public func blob<T>(sha256: String, from: Int64, take: (BlobBytes) throws -> T) throws -> Answer<T> {
+        precondition(isSHA256(sha256), "not a sha256: \(sha256)")
+        var headers = [Self.contractHeader: String(contractVersion), "Authorization": "Bearer \(token)"]
+        if from > 0 {
+            headers["Range"] = "bytes=\(from)-"
+        }
+        let what = "GET /v1/blobs/\(sha256)"
+        let request = HubRequest(method: "GET", url: try Self.url(base, "v1/blobs/\(sha256)", []), headers: headers)
+        do {
+            return try transport.stream(request) { head, body in
+                try Passed.through { try blobAnswer(head, body, what: what, take: take) }
+            }
+        } catch let passed as Passed {
+            throw passed.error
+        } catch let trouble as HubTrouble {
+            throw trouble
+        } catch {
+            throw HubTrouble.notReached("\(what): \(error)")
+        }
+    }
+
+    /// What take lets out, carried past the transport's own failures so that they stay what they are.
+    private struct Passed: Error {
+        let error: any Error
+
+        static func through<T>(_ body: () throws -> T) throws -> T {
+            do {
+                return try body()
+            } catch {
+                throw Passed(error: error)
+            }
+        }
+    }
+
+    private func blobAnswer<T>(_ head: HubResponse, _ body: any BodyReader, what: String, take: (BlobBytes) throws -> T) throws -> Answer<T> {
+        guard let from = head.header(Self.hubIDHeader) else {
+            throw HubTrouble.notReached("\(what): \(head.status) without \(Self.hubIDHeader)")
+        }
+        guard from == hubID else { throw HubTrouble.otherHub(from) }
+        let lost = LostOnTheWay(body, what: what)
+        guard (200..<300).contains(head.status) else {
+            let text = (try? lost.readAll(atMost: Self.errorBodyBytes)) ?? Data()
+            return .refused(Refusal(status: head.status, error: try? WireJSON.decode(ErrorBody.self, from: text)))
+        }
+        let span: (start: Int64, size: Int64)
+        switch head.status {
+        case 200:
+            guard let length = head.header("Content-Length").flatMap({ Int64($0) }) else {
+                throw HubTrouble.unreadable("\(what): 200 without a Content-Length")
+            }
+            span = (0, length)
+        case 206:
+            guard let range = Self.contentRange(head.header("Content-Range")) else {
+                throw HubTrouble.unreadable("\(what): 206 with Content-Range \(head.header("Content-Range") ?? "none")")
+            }
+            span = range
+        default:
+            throw HubTrouble.unreadable("\(what): \(head.status), not 200 or 206")
+        }
+        let (start, size) = span
+        guard 0 <= start, start <= size else { throw HubTrouble.unreadable("\(what): bytes from \(start) of \(size)") }
+        return .ok(try take(BlobBytes(start: start, size: size, body: lost)))
+    }
+
+    /// The most bytes of a refusal read for its common/error.
+    static let errorBodyBytes = 64 * 1024
+
+    /// The first byte and the Blob's size of a 206's Content-Range, bytes FIRST-LAST/SIZE (blob/download_response_headers);
+    /// nil otherwise.
+    static func contentRange(_ header: String?) -> (Int64, Int64)? {
+        guard let header, header.hasPrefix("bytes ") else { return nil }
+        let spans = header.dropFirst("bytes ".count).split(separator: "/", omittingEmptySubsequences: false)
+        guard spans.count == 2 else { return nil }
+        let ends = spans[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard ends.count == 2, let first = digits(ends[0]), digits(ends[1]) != nil, let size = digits(spans[1]) else { return nil }
+        return (first, size)
+    }
+
+    private static func digits(_ text: Substring) -> Int64? {
+        guard (1...19).contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return Int64(text)
     }
 
     public func status(_ status: DeviceStatus) throws -> Answer<Void> {

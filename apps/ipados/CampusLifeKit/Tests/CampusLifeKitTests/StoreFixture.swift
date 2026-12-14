@@ -31,6 +31,7 @@ final class StoreFixture {
     let root: URL
     let clock: MovingClock
     let files: BlobFiles
+    let copies: HubCopies
     private(set) var db: StoreDatabase
     private(set) var captures: CaptureOutbox
     private(set) var items: UserData
@@ -41,7 +42,9 @@ final class StoreFixture {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         self.clock = try MovingClock(clock)
         files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))
-        let opened = try Self.open(root: root, files: files, clock: self.clock)
+        let moving = self.clock
+        copies = HubCopies(directory: root.appending(path: "hub-copies", directoryHint: .isDirectory), now: { moving.now.millisecondsSinceEpoch })
+        let opened = try Self.open(root: root, files: files, copies: copies, clock: self.clock)
         db = opened.0
         captures = opened.1
         items = opened.2
@@ -54,7 +57,7 @@ final class StoreFixture {
 
     /// Opens the store again on the same file, as a new process would after the old one died.
     func reopen() throws {
-        let opened = try Self.open(root: root, files: files, clock: clock)
+        let opened = try Self.open(root: root, files: files, copies: copies, clock: clock)
         db = opened.0
         captures = opened.1
         items = opened.2
@@ -62,11 +65,11 @@ final class StoreFixture {
     }
 
     private static func open(
-        root: URL, files: BlobFiles, clock: MovingClock
+        root: URL, files: BlobFiles, copies: HubCopies, clock: MovingClock
     ) throws -> (StoreDatabase, CaptureOutbox, UserData, SyncStore) {
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
         let now = { clock.now }
-        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, now: now))
+        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, now: now))
     }
 
     static let photo = CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")

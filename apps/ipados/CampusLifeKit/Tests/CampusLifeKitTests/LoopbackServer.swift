@@ -12,6 +12,11 @@ final class LoopbackServer: @unchecked Sendable {
     enum Reply: Sendable {
         case answer(status: Int, headers: [String: String], body: String)
         case cut
+        /// An answer whose Content-Length says length, its connection closed once body, shorter, is written.
+        case cutAfter(status: Int, headers: [String: String], body: String, length: Int)
+        /// An answer of length bytes of "a", written each bytes at a time with pause seconds between, so they arrive
+        /// over time rather than all at once.
+        case trickle(status: Int, headers: [String: String], length: Int, each: Int, pause: TimeInterval)
     }
 
     struct Failure: Error {
@@ -144,13 +149,29 @@ final class LoopbackServer: @unchecked Sendable {
                 return
             case .answer(let status, let headers, let body):
                 let content = Array(body.utf8)
-                var head = "HTTP/1.1 \(status) Answer\r\nContent-Length: \(content.count)\r\n"
-                for (name, value) in headers {
-                    head += "\(name): \(value)\r\n"
+                guard writeAll(connection, Self.head(status, headers, length: content.count) + content) else { return }
+            case .cutAfter(let status, let headers, let body, let length):
+                _ = writeAll(connection, Self.head(status, headers, length: length) + Array(body.utf8))
+                return
+            case .trickle(let status, let headers, let length, let each, let pause):
+                guard writeAll(connection, Self.head(status, headers, length: length)) else { return }
+                var left = length
+                while left > 0 {
+                    let now = min(each, left)
+                    guard writeAll(connection, [UInt8](repeating: 97, count: now)) else { return }
+                    left -= now
+                    Thread.sleep(forTimeInterval: pause)
                 }
-                guard writeAll(connection, Array((head + "\r\n").utf8) + content) else { return }
             }
         }
+    }
+
+    private static func head(_ status: Int, _ headers: [String: String], length: Int) -> [UInt8] {
+        var head = "HTTP/1.1 \(status) Answer\r\nContent-Length: \(length)\r\n"
+        for (name, value) in headers {
+            head += "\(name): \(value)\r\n"
+        }
+        return Array((head + "\r\n").utf8)
     }
 
     /// The body of the next request on connection, nil once the client closes it.

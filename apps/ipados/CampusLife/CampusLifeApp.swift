@@ -31,6 +31,7 @@ struct CampusLifeApp: App {
 
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
+    case materials
     case link
     case sync
 
@@ -38,6 +39,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .materials: "Hub의 자료"
         case .link: "Hub 연결"
         case .sync: "동기화"
         }
@@ -45,6 +47,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .materials: "folder"
         case .link: "qrcode.viewfinder"
         case .sync: "arrow.triangle.2.circlepath"
         }
@@ -63,6 +66,8 @@ struct RootView: View {
             .navigationTitle("CampusLife")
         } detail: {
             switch SidebarSection(rawValue: chosen) ?? .link {
+            case .materials:
+                MaterialsView(screen: services.materials, toPairing: { chosen = SidebarSection.link.rawValue })
             case .link:
                 PairingView(screen: services.pairing)
             case .sync:
@@ -71,6 +76,7 @@ struct RootView: View {
         }
         .task {
             services.pairing.load()
+            services.materials.reload()
         }
     }
 
