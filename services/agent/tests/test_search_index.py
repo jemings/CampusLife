@@ -338,6 +338,21 @@ async def test_a_purge_leaves_no_byte_of_what_it_removed_in_the_index_files(defa
     assert await sources(index, "다른") != []
 
 
+async def test_a_purge_through_an_index_that_leaves_secure_delete_off_keeps_the_marker_in_the_index_files(default_secure_delete_off, db, device, blob_store, tmp_path, index, monkeypatch):
+    """The control of the test above: forget's own steps on a connection without PRAGMA secure_delete leave the bytes."""
+    monkeypatch.setattr(search_index, "secure_delete_problems", lambda conn: [])
+    hub = await marked(db, device, blob_store, tmp_path, index)
+    hooks = PurgeHooks()
+    hooks.register("search", index.forget)
+    [marked_extraction] = [artifact for artifact in await hub.artifacts("extraction") if MARKER.encode() in (await hub.body(artifact))[1]]
+
+    purged = await purge.purge_blob(db, blob_store, marked_extraction["input_hashes"][0], hooks=hooks)
+
+    assert purged.finished
+    left = cache_bytes(index)
+    assert [text for text in MARKER_BYTES if text in left] != []
+
+
 KEPT_BLOCKS = 6000
 ROUNDS = 20
 MARKED_PER_ROUND = 10
