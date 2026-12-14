@@ -11,9 +11,10 @@
   block's Locators (decision 25).
 - POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
 - Held back, on the session's page: the recordings and photos a policy keeps from the routed provider of their job or
-  of the note. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming
-  each Attachment with the policy shown; one held stricter elsewhere (an open conflict, another Capture) says why. A
-  job blocked for want of a provider, or by one kept off the allow-list, points to the Providers page instead
+  of the note, whose adapter this Hub has. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용
+  form for their Capture, naming each Attachment with the policy shown; one held stricter elsewhere (an open conflict,
+  another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
+  points to the Providers page instead
   (decision 23).
 - POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
   patch that lost its compare-and-set shows the way to the Conflicts page.
@@ -253,15 +254,22 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     settings = provider_settings.read(snap)
     local = dict(gateway.providers())
 
+    def sendable(capability: Capability) -> bool:
+        """Whether capability has a provider routed whose adapter this Hub has; else its job waits for a setting, which
+        the gateway judges before the policy, and no cloud permission lets it go."""
+        route = settings.routes.get(capability)
+        return route is not None and route.provider in local
+
     def kept_by_policy(capability: Capability, effective: str) -> bool:
-        return capability in settings.routes and effective not in gateway.takes_in(snap, capability)
+        return sendable(capability) and effective not in gateway.takes_in(snap, capability)
 
     inputs = lectures.session_inputs(snap, session_id)
     allowable: dict[str, dict[str, str]] = {}
     stricter = []
     for each in inputs:
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
-        if not kept_by_policy(lectures.CAPABILITY[each.job_type], effective) and not kept_by_policy(Capability.GENERATE, effective):
+        own_capability = lectures.CAPABILITY[each.job_type]
+        if not sendable(own_capability) or not kept_by_policy(own_capability, effective) and not kept_by_policy(Capability.GENERATE, effective):
             continue
         own = each.attachment["cloud_policy"]
         if own != lectures.CLOUD:
