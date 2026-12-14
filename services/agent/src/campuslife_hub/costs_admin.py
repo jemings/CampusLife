@@ -45,8 +45,9 @@ PURGED = "Inputs since purged"
 OTHER = "Other"
 SESSION = "session:"
 """The prefix of a session's key among the groups, so a session titled like a fixed group stays its own row."""
-FIRST_YEAR, LAST_YEAR = 1, 9998
-"""The years whose months, and the month after, a date in the display zone can hold."""
+FIRST_MONTH, LAST_MONTH = (1, 2), (9999, 11)
+"""The first and last months whose whole range in the display zone converts to UTC: 0001-01 starts in the year 0 in UTC,
+and 9999-12 ends in the year 10000."""
 UNITS_NOTE = (
     "<p><small>An estimate counts the most a send may use: its whole output limit, and its input bytes as tokens. What "
     "the provider reports as used is in its own units and is usually less, so a send's estimate and its usage are not "
@@ -178,7 +179,7 @@ async def costs_page(request: Request) -> Response:
         year, month = now.year, now.month
     else:
         matched = MONTH.fullmatch(asked)
-        if matched is None or not 1 <= int(matched[2]) <= 12 or not FIRST_YEAR <= int(matched[1]) <= LAST_YEAR:
+        if matched is None or not 1 <= int(matched[2]) <= 12 or not FIRST_MONTH <= (int(matched[1]), int(matched[2])) <= LAST_MONTH:
             return refused("Name a month as YYYY-MM.")
         year, month = int(matched[1]), int(matched[2])
     since, until = instant(_month_start(year, month)), instant(_month_start(*_next(year, month)))
@@ -193,9 +194,10 @@ async def costs_page(request: Request) -> Response:
     whom = _summed(sends, labels)
     sessions = sorted((label for label in whom if label.startswith(SESSION)), key=lambda label: (names[label], label))
     before, after = _previous(year, month), _next(year, month)
+    links = [f'<a href="/costs?month={there[0]:04d}-{there[1]:02d}">{name}</a>'
+             for there, name in ((before, "Earlier month"), (after, "Later month")) if FIRST_MONTH <= there <= LAST_MONTH]
     return page(f"Costs {year:04d}-{month:02d}", (
-        f'<p><a href="/costs?month={before[0]:04d}-{before[1]:02d}">Earlier month</a> · '
-        f'<a href="/costs?month={after[0]:04d}-{after[1]:02d}">Later month</a></p>'
+        f"<p>{' · '.join(links)}</p>"
         f"<p>Total: {total.usd} USD in {total.sends} send{'s' if total.sends != 1 else ''}</p>"
         + _table("By model", models)
         + _table("By session, question and purged input", whom, [*sessions, QUESTIONS, PURGED, OTHER], names)
