@@ -108,7 +108,7 @@ public struct MaterialShelf {
 
     /// A current rendition this build cannot read counts as none: what the Attachment's type gives without one.
     private static func materialOf(_ attachment: Attachment, _ artifacts: [[String: JSONValue]]) -> Material {
-        (try? Material.of(attachment, artifacts: artifacts)) ?? ((try? Material.of(attachment, artifacts: [])) ?? .unsupported)
+        (try? Material.of(attachment, artifacts: [])) ?? .unsupported
     }
 
     private static func newestFirst(_ one: Entry, _ other: Entry) -> Bool {
