@@ -4,8 +4,10 @@ Usage:
   python3 tools/ipados_ci.py xunit FILE...
       Count the test cases in swift test's xunit reports. Exit 1 unless at
       least one passed and none failed.
-  python3 tools/ipados_ci.py xcresult BUNDLE
-      The same for an Xcode result bundle, read through xcresulttool.
+  python3 tools/ipados_ci.py xcresult BUNDLE [--require-bundle NAME]...
+      The same for an Xcode result bundle, read through xcresulttool. Each
+      --require-bundle names a test bundle of the run (a UI test bundle, say)
+      that must hold at least one passed test case of its own.
   python3 tools/ipados_ci.py simulator --name NAME --runtime RUNTIME [--timeout S] [--interval S]
       Wait until simctl lists the named simulator on the runtime as available
       and print its UDID. Exit 1 when it is not listed within the timeout.
@@ -93,8 +95,31 @@ def count_xcresult(summary: Mapping) -> RunCounts:
     return RunCounts(summary["passedTests"], failed, summary["skippedTests"])
 
 
+TEST_BUNDLE_NODES = ("Unit test bundle", "UI test bundle")
+
+
 def passed_in_bundle(tests: Mapping, bundle: str) -> int:
-    raise RunRejected("not built")
+    """The test cases that passed in the bundle named bundle, read from xcresulttool's test-results tests tree."""
+    def bundles(nodes: Iterable[Mapping]) -> Iterable[Mapping]:
+        for node in nodes:
+            if node.get("nodeType") in TEST_BUNDLE_NODES:
+                if node.get("name") == bundle:
+                    yield node
+            else:
+                yield from bundles(node.get("children", []))
+
+    def passed(node: Mapping) -> int:
+        if node.get("nodeType") == "Test Case":
+            return 1 if node.get("result") == "Passed" else 0
+        return sum(passed(child) for child in node.get("children", []))
+
+    found = list(bundles(tests.get("testNodes", [])))
+    if not found:
+        raise RunRejected(f"no test bundle {bundle} ran")
+    count = sum(passed(node) for node in found)
+    if not count:
+        raise RunRejected(f"no test of {bundle} passed")
+    return count
 
 
 def require_a_passing_run(counts: RunCounts) -> None:
@@ -206,17 +231,21 @@ def _list_devices_with_simctl(timeout_s: float) -> str:
 
 
 def _read_xcresult_summary(bundle: str) -> Mapping:
+    return _read_xcresult(bundle, "summary")
+
+
+def _read_xcresult_tests(bundle: str) -> Mapping:
+    return _read_xcresult(bundle, "tests")
+
+
+def _read_xcresult(bundle: str, what: str) -> Mapping:
     completed = subprocess.run(
-        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle, "--format", "json"],
+        ["xcrun", "xcresulttool", "get", "test-results", what, "--path", bundle, "--format", "json"],
         capture_output=True, text=True,
     )
     if completed.returncode:
         raise RunRejected(f"xcresulttool could not read {bundle}: {completed.stderr.strip()}")
     return json.loads(completed.stdout)
-
-
-def _read_xcresult_tests(bundle: str) -> Mapping:
-    raise RunRejected("not built")
 
 
 def _read_xunit_reports(paths: list[str]) -> list[str]:
@@ -269,6 +298,10 @@ def main(argv: list[str]) -> int:
             _judge("xunit", count_xunit(_read_xunit_reports(args.files)))
         elif args.command == "xcresult":
             _judge(args.bundle, count_xcresult(_read_xcresult_summary(args.bundle)))
+            if args.require_bundle:
+                tests = _read_xcresult_tests(args.bundle)
+                for name in args.require_bundle:
+                    print(f"{name}: {passed_in_bundle(tests, name)} passed")
         elif args.command == "simulator":
             print(find_simulator(
                 args.name, args.runtime, _list_devices_with_simctl,
