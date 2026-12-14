@@ -34,7 +34,7 @@ public final class UserData {
 
     private let db: StoreDatabase
 
-    public init(db: StoreDatabase) {
+    public init(db: StoreDatabase, wrote: @escaping () -> Void = {}) {
         self.db = db
     }
 

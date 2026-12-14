@@ -1,0 +1,34 @@
+import Foundation
+import Wire
+
+/// Why a Mutation was set aside, as the rejected list and a refused resolution say it. The result is read as the JSON
+/// it is, so a reason a later Hub adds shows as the Hub wrote it.
+public enum Rejection: Sendable, Hashable {
+    case reason(RejectReason)
+    /// A reason this build does not know, as the Hub wrote it.
+    case other(String)
+    /// A capture.commit whose Blobs the Hub kept asking for (retry): a copy was gone, or it asked too often in a row.
+    case blobs
+    /// No answer of the Hub's: it refused every batch the Mutation was in, or a Blob it needs is lost from this device.
+    case unanswered
+
+    /// The refusal a mutation/result tells, a duplicate's by its original; unanswered without one.
+    static func of(result: String?) -> Rejection {
+        .unanswered
+    }
+
+    public var text: String {
+        switch self {
+        case .reason(.owner): "Hub만 쓰는 값이라 이 기기가 바꿀 수 없습니다."
+        case .reason(.schema): "Hub의 형식 검사를 통과하지 못했습니다."
+        case .reason(.deleted): "대상이 지워졌거나 휴지통에 있습니다."
+        case .reason(.idReuse): "같은 ID로 다른 내용을 보냈습니다."
+        case .reason(.notCanonical): "글자가 NFC로 정규화되지 않았습니다."
+        case .reason(.linkTargetMissing): "이어 줄 대상이 Hub에 없습니다."
+        case .reason(.unsupportedEntity): "Hub가 이 종류의 변경을 받지 않습니다."
+        case .other(let reason): "Hub가 받지 않았습니다: \(reason)"
+        case .blobs: "Hub가 이 기록의 파일을 받지 못했습니다."
+        case .unanswered: "Hub가 이 변경이 든 묶음을 받지 않았거나, 올릴 파일이 이 기기에서 사라졌습니다."
+        }
+    }
+}
