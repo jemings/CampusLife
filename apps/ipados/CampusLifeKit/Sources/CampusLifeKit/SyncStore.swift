@@ -227,7 +227,7 @@ public final class SyncStore {
                 named.formUnion(Self.sha256s(in: row.data))
             }
         }
-        for row in try db.cachedRows(entity: EntityName.artifact.rawValue) where false {
+        for row in try db.cachedRows(entity: EntityName.artifact.rawValue) {
             if let artifact = try? jsonValue([String: JSONValue].self, from: row.data), case .string(let blob)? = artifact["content_blob"] {
                 named.insert(blob)
             } else {
