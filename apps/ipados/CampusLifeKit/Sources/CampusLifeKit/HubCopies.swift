@@ -230,6 +230,11 @@ public final class HubCopies: @unchecked Sendable {
         }
     }
 
+    /// Whether the folder holds nothing: then a prune has nothing to keep, and the Blobs named need not be read.
+    public var isEmpty: Bool {
+        locked { files().isEmpty }
+    }
+
     /// How many times clear ran, so what was read from the copies before can be told apart.
     public var clears: Int64 {
         locked { clearsSoFar }

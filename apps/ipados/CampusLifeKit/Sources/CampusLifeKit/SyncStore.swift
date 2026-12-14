@@ -190,8 +190,8 @@ public final class SyncStore {
     /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
     /// the text the Hub sent (client.sql). Once the cache holds the whole feed again, the copies of Blobs no row opens
     /// go, kept or not: that is how a purge reaches them. Before that, as after an epoch change, the cache does not
-    /// tell. The Blobs named are read with the page, so a page whose cache cannot be read is not written, and the
-    /// prune itself fails nothing: a copy it leaves goes at the next whole pull.
+    /// tell. The Blobs named are read with the page, so a page whose cache cannot be read is not written, and only
+    /// while a copy is here, as on Android; the prune itself fails nothing: a copy it leaves goes at the next whole pull.
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
         var named: Set<String>?
@@ -208,7 +208,7 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
-                named = try opened()
+                if !copies.isEmpty { named = try opened() }
             }
         }
         if let named {
