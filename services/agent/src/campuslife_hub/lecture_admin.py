@@ -110,6 +110,20 @@ def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[str]]) -> s
     return f'<section class="block">{written}{rests}</section>'
 
 
+def _quiz_lines(block: Mapping) -> list[str]:
+    """A quiz's numbered choices, 정답 and 해설 as its payload gives them; the contract lets a quiz go without one, and
+    then none is written."""
+    payload = block.get("payload") if isinstance(block.get("payload"), Mapping) else {}
+    choices = [citations.unfootnoted(choice)[0] for choice in payload.get("choices", []) if isinstance(choice, str)]
+    answer, explanation = payload.get("answer"), payload.get("explanation")
+    lines = [f"{number}. {choice}" for number, choice in enumerate(choices, 1)]
+    if isinstance(answer, int) and not isinstance(answer, bool) and 0 <= answer < len(choices):
+        lines.append(f"정답: {answer + 1}")
+    if isinstance(explanation, str):
+        lines.append(f"해설: {citations.unfootnoted(explanation)[0]}")
+    return lines
+
+
 def fork_body(blocks: Sequence[Mapping]) -> tuple[str, list[dict]]:
     """A fork's body and refs (decision 25): each block in order, a heading as "## ", a question as "Q. " and a quiz
     with its numbered choices, 정답 and 해설; a block resting on anything ends in [^k], k counting those blocks from 1,
@@ -124,11 +138,7 @@ def fork_body(blocks: Sequence[Mapping]) -> tuple[str, list[dict]]:
             case "question":
                 lines = [f"Q. {text}"]
             case "quiz":
-                payload = block.get("payload") or {}
-                choices = [citations.unfootnoted(choice)[0] for choice in payload.get("choices", [])]
-                lines = [text, *(f"{number}. {choice}" for number, choice in enumerate(choices, 1)), f"정답: {payload['answer'] + 1}"]
-                if "explanation" in payload:
-                    lines.append(f"해설: {citations.unfootnoted(payload['explanation'])[0]}")
+                lines = [text, *_quiz_lines(block)]
             case _:
                 lines = [text]
         written = "\n".join(lines)
