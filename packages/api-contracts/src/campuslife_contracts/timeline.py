@@ -2,7 +2,7 @@
 
 A capture-anchored media_time is a position on the recording a Capture's timeline describes, its audio_segment
 Attachments joined in seq order. These functions turn a segment's own offset and a photo's shutter time into such a
-position. The caller makes sure a mono_ns comes from the timeline's boot: the clock restarts with each boot, and the
+position, and a position back into its segment and offset (segment_at, which has no vectors: #8 decision 22). The caller makes sure a mono_ns comes from the timeline's boot: the clock restarts with each boot, and the
 functions cannot tell. All three read the events in mono_ns order, events of the same mono_ns as listed (a stable
 sort). capture_ms is null past int64, which no language holds.
 
@@ -14,6 +14,7 @@ fixtures/timeline/capture_ms/<case>.json: {"timeline", "segments", "seq", "local
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 
 from .contract import Contract
 from .jsonio import NotStrictJson, read_strict
@@ -69,6 +70,17 @@ def capture_ms(timeline: dict, segments: int, seq: int, local_ms: int) -> int | 
         return None
     place = starts[seq] + local_ms
     return place if place <= INT64_MAX else None
+
+
+def segment_at(timeline: dict, segments: int, place_ms: int) -> tuple[int, int] | None:
+    """The segment (seq) a position on the recording is in and the offset into it, capture_ms the other way round:
+    the last segment that starts at or before it, so a position where a segment starts is in that segment. None when
+    the timeline gives no start for each of the segments, or the position is before the recording."""
+    starts = segment_starts(timeline, segments)
+    if starts is None or place_ms < 0:
+        return None
+    seq = bisect_right(starts, place_ms) - 1
+    return seq, place_ms - starts[seq]
 
 
 OPERATIONS = {

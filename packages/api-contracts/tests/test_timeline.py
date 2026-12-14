@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from campuslife_contracts import Contract, bundled_contract, capture_ms, contract_root, position_at, segment_starts
+from campuslife_contracts import Contract, bundled_contract, capture_ms, contract_root, position_at, segment_at, segment_starts
 from campuslife_contracts.fixtures import layout_problems
 from campuslife_contracts.timeline import discover_timeline_vectors, timeline_vector_problems
 
@@ -111,6 +111,26 @@ def test_a_place_past_int64_has_none():
     assert capture_ms(ANDROID, 2, 0, 2**63 - 1) == 2**63 - 1
     assert capture_ms(ANDROID, 2, 1, 2**63 - 1 - 300_000) == 2**63 - 1
     assert capture_ms(ANDROID, 2, 1, 2**63 - 300_000) is None
+
+
+def test_a_place_on_the_recording_is_in_the_last_segment_starting_at_or_before_it():
+    """The inverse of capture_ms (#8 decision 22): a place at a segment's start is in that segment, not the one before."""
+    assert segment_at(ANDROID, 2, 0) == (0, 0)
+    assert segment_at(ANDROID, 2, 299_999) == (0, 299_999)
+    assert segment_at(ANDROID, 2, 300_000) == (1, 0)
+    assert segment_at(ANDROID, 2, 312_500) == (1, 12_500)
+
+
+def test_a_place_on_a_recording_whose_segments_the_timeline_does_not_start_has_no_segment():
+    assert segment_at(ANDROID, 3, 312_500) is None
+    assert segment_at(ANDROID, 2, -1) is None
+
+
+def test_a_segment_offset_and_its_place_on_the_recording_turn_into_each_other():
+    listed = timeline(event("start", 0, 0), event("segment_open", 300_000, 300_000), event("segment_open", 600_000, 600_000),
+                      event("stop", 900_000, 900_000))
+    for seq, local_ms in ((0, 0), (0, 299_999), (1, 0), (1, 1_000), (2, 0), (2, 299_999)):
+        assert segment_at(listed, 3, capture_ms(listed, 3, seq, local_ms)) == (seq, local_ms)
 
 
 VECTORS = discover_timeline_vectors(contract_root())

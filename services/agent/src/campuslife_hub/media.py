@@ -4,15 +4,32 @@ Attachment refined from it.
 Only this module writes either. blob_media is filled when an identify job ends and leaves with its Blob's row
 (migration 0009). detected_mime is the Hub's member of an Attachment and holds refine's value: it is written by
 planning, through set_detected_mime, whenever the value it computes differs from the stored one.
+
+shown_type is the one judge of whether the local UI lets a browser play or show an original (#8 decision 21).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import store
 from .db import Snapshot, Tx
 from .store import Entity, EntityRef
+
+
+TIMED = frozenset({"audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg", "audio/webm", "audio/flac", "video/mp4", "video/webm"})
+"""What the local UI plays from a place in it."""
+STILL = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+"""What the local UI shows as a picture. Neither list holds a type a browser runs as a page, such as svg or html."""
+
+
+def shown_type(attachment: Mapping) -> str | None:
+    """The type a browser is given the Attachment's original as, to play or show it: the one the Hub read of its bytes,
+    or else the one it was sent as, when TIMED or STILL holds it; None for any other."""
+    named = attachment.get("detected_mime") or attachment.get("declared_mime") or ""
+    media_type = named.split(";")[0].strip().lower()
+    return media_type if media_type in TIMED | STILL else None
 
 
 @dataclass(frozen=True)

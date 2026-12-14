@@ -34,7 +34,7 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from . import qa
+from . import evidence, qa
 from .admin_page import page
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
@@ -42,7 +42,8 @@ from .item_form import hidden, new_id, normalized
 from .providers import ProviderFailed
 from .providers.approvals import ApprovalKind, approve
 from .providers.gateway import DenyReason
-from .review_admin import UUID, applied_or_refused, locator_text, refused
+from .evidence import locator_text
+from .review_admin import UUID, applied_or_refused, refused
 from .search.analyzer import QueryTooLong
 from .search.scope import Filter
 from .search_admin import FILTERS, Unparsed, choices, files_of, filter_fields, parse_filter
@@ -147,8 +148,8 @@ async def ask_page(request: Request) -> Response:
 def _citations(snap: Snapshot, answer: qa.Answer) -> str:
     rows = []
     for cited in answer.cited:
-        places = [f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(dict(locator)))}</small>" if "blob" in locator
-                  else escape(locator_text(dict(locator))) for locator in cited.locators]
+        places = [(f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(dict(locator)))}</small>" if "blob" in locator
+                   else escape(locator_text(dict(locator)))) + evidence.player(evidence.place(snap, locator)) for locator in cited.locators]
         rows.append(f'<li id="cite-{cited.number}">{"; ".join(places) or "a block with no place"}</li>')
     return f'<ol class="citations">{"".join(rows)}</ol>' if rows else ""
 

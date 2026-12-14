@@ -1,0 +1,327 @@
+"""Lecture sessions and their AI notes on the admin listener (#8 decisions 22, 24, 25 and 27).
+
+- GET /lectures: the lecture sessions, the latest date first.
+- GET /lectures/{id}: the session's AI note, the current lecture_note Artifact about it (decision 4), block by block
+  with the places each rests on, played or shown where they are (evidence), and the note's warnings as sentences.
+  ?version=<artifact id> shows an older note of the session, read only. Below it: 다시 만들기, or, while the note
+  job has yet to finish, where it stands; the older notes; and the Notes forked from any of them.
+- POST /lectures/{id}/fork: the note as a Note of the user's own (D9: forking accepts it), one create through the
+  Mutation applier named from a seed the page drew, so a second send writes nothing. Its body is the blocks in
+  order, each block that rests on something ending in a footnote mark [^k] whose ref in fields.refs holds the
+  block's Locators (decision 25).
+- POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
+
+What a note holds came from a model, and a session's title from a user: each is escaped where it is written.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from html import escape
+from typing import TYPE_CHECKING
+
+from campuslife_contracts import validate
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse, Response
+
+from . import artifacts, citations, evidence, lectures, purge, qa, store
+from .admin_page import page
+from .db import Snapshot
+from .item_admin import refused_lines, violation_line
+from .item_form import hidden, in_display_zone, new_id
+from .jobs import Job, JobState
+from .listing import LectureSessionSummary, lecture_session, lecture_sessions
+from .providers import Capability
+from .review_admin import UUID, applied_or_refused, refused
+from .store import Entity, EntityRef
+
+if TYPE_CHECKING:
+    from .admin import Admin
+
+router = APIRouter()
+
+SESSION_ROWS = 200
+ERROR_CHARS = 300
+FORKED_TITLE = "{title} 노트"
+
+
+def _admin(request: Request) -> Admin:
+    return request.app.state.admin
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return one.format(n=count) if count == 1 else many.format(n=count)
+
+
+WARNINGS = {
+    "inputs_excluded": lambda n: f"{n}개 제외: " + _plural(
+        n, "{n} recording or photo whose cloud_policy does not let it go to the note's provider is not in this note.",
+        "{n} recordings and photos whose cloud_policy does not let them go to the note's provider are not in this note."),
+    "inputs_unprocessed": lambda n: _plural(n, "{n} input the Hub could not read is not in this note.", "{n} inputs the Hub could not read are not in this note."),
+    "citations_refused": lambda n: _plural(
+        n, "{n} citation the Hub could not check was taken out.", "{n} citations the Hub could not check were taken out."),
+    "blocks_refused": lambda n: _plural(n, "{n} block the Hub could not read is left out.", "{n} blocks the Hub could not read are left out."),
+}
+"""The warnings a lecture note carries (lectures.note), each as a sentence of its count."""
+
+
+def _warning(warning: Mapping) -> str:
+    code, payload = warning.get("code"), warning.get("payload")
+    count = payload.get("count") if isinstance(payload, Mapping) else None
+    if code in WARNINGS and isinstance(count, int) and not isinstance(count, bool):
+        return f'<p class="warning">{escape(WARNINGS[code](count))}</p>'
+    return f'<p class="warning">The note warns of <code>{escape(str(code))}</code>, which this Hub cannot say in words.</p>'
+
+
+def _quiz(block: Mapping) -> str:
+    payload = block.get("payload") if isinstance(block.get("payload"), Mapping) else {}
+    choices = [choice for choice in payload.get("choices", []) if isinstance(choice, str)]
+    answer, explanation = payload.get("answer"), payload.get("explanation")
+    listed = "".join(f"<li>{escape(choice)}</li>" for choice in choices)
+    said = []
+    if isinstance(answer, int) and 0 <= answer < len(choices):
+        said.append(f"<p>{answer + 1}. {escape(choices[answer])}</p>")
+    if isinstance(explanation, str):
+        said.append(f"<p>{escape(explanation)}</p>")
+    revealed = f"<details><summary>정답</summary>{''.join(said)}</details>" if said else ""
+    return f"<p>{escape(block.get('text', ''))}</p><ol>{listed}</ol>{revealed}"
+
+
+def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[str]]) -> str:
+    text = escape(str(block.get("text", "")))
+    match block.get("block_type"):
+        case "heading":
+            written = f"<h3>{text}</h3>"
+        case "paragraph":
+            written = f"<p>{text}</p>"
+        case "question":
+            written = f"<p><strong>Q.</strong> {text}</p>"
+        case "quiz":
+            written = _quiz(block)
+        case other:
+            written = f"<p><small>{escape(str(other))}</small> {text}</p>"
+    refs = [ref for ref in block.get("refs", []) if isinstance(ref, Mapping)]
+    rests = (
+        f"<details><summary>근거 {len(refs)}</summary>{evidence.html(snap, refs, quotes)}</details>" if refs else "<p><small>근거 없음</small></p>"
+    )
+    return f'<section class="block">{written}{rests}</section>'
+
+
+def _quiz_lines(block: Mapping) -> list[str]:
+    """A quiz's numbered choices, 정답 and 해설 as its payload gives them; the contract lets a quiz go without one, and
+    then none is written."""
+    payload = block.get("payload") if isinstance(block.get("payload"), Mapping) else {}
+    choices = [citations.unfootnoted(choice)[0] for choice in payload.get("choices", []) if isinstance(choice, str)]
+    answer, explanation = payload.get("answer"), payload.get("explanation")
+    lines = [f"{number}. {choice}" for number, choice in enumerate(choices, 1)]
+    if isinstance(answer, int) and not isinstance(answer, bool) and 0 <= answer < len(choices):
+        lines.append(f"정답: {answer + 1}")
+    if isinstance(explanation, str):
+        lines.append(f"해설: {citations.unfootnoted(explanation)[0]}")
+    return lines
+
+
+def fork_body(blocks: Sequence[Mapping]) -> tuple[str, list[dict]]:
+    """A fork's body and refs (decision 25): each block in order, a heading as "## ", a question as "Q. " and a quiz
+    with its numbered choices, 정답 and 해설; a block resting on anything ends in [^k], k counting those blocks from 1,
+    and its ref k holds its Locators. A footnote mark the model wrote is taken out (citations.unfootnoted)."""
+    parts: list[str] = []
+    refs: list[dict] = []
+    for block in blocks:
+        text = citations.unfootnoted(str(block.get("text", "")))[0]
+        match block.get("block_type"):
+            case "heading":
+                lines = [f"## {text}"]
+            case "question":
+                lines = [f"Q. {text}"]
+            case "quiz":
+                lines = [text, *_quiz_lines(block)]
+            case _:
+                lines = [text]
+        written = "\n".join(lines)
+        if block.get("refs"):
+            key = str(len(refs) + 1)
+            refs.append({"key": key, "locators": [dict(ref) for ref in block["refs"]]})
+            written += f"[^{key}]"
+        parts.append(written)
+    return "\n\n".join(parts), refs
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """What a session's page shows, read in one snapshot."""
+
+    session: LectureSessionSummary
+    notes: list[dict]
+    """Its lecture notes, the latest first."""
+    current: dict | None
+    shown: dict | None
+    job: Job | None
+    forks: list[dict]
+
+
+def _seen(snap: Snapshot, session_id: str, version: str | None) -> _Seen | None:
+    session = lecture_session(snap, session_id)
+    if session is None:
+        return None
+    subject = f"{Entity.ITEM}:{session_id}"
+    notes = [json.loads(data) for (data,) in snap.execute(
+        "SELECT data FROM artifacts WHERE artifact_type = ? AND json_extract(data, '$.subject_ref') = ?"
+        " ORDER BY json_extract(data, '$.created_at') DESC, id DESC", (lectures.LECTURE_NOTE, subject),
+    )]
+    current = artifacts.current(snap, subject, lectures.LECTURE_NOTE)
+    shown = next((note for note in notes if note["id"] == version), None) if version else current
+    forks = purge.fork_notes(snap, [note["id"] for note in notes])
+    return _Seen(session, notes, current, shown, lectures.note_job(snap, session_id), forks)
+
+
+async def _body(admin: Admin, note: dict) -> dict | None:
+    try:
+        return json.loads(await asyncio.to_thread(admin.core.blobs.path_of(note["content_blob"]).read_bytes))
+    except (OSError, ValueError):
+        return None
+
+
+def _job_line(admin: Admin, session_id: str, job: Job | None) -> str:
+    """Where the note job stands: 다시 만들기 once it is over, or what it waits for."""
+    if job is None:
+        return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
+                'as the <a href="/jobs">Jobs page</a> shows.</p>')
+    if job.state is JobState.BLOCKED:
+        return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
+                f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with.</p>')
+    if job.state in lectures.WRITING:
+        return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
+    failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
+              if job.state is not JobState.SUCCEEDED else "")
+    return (
+        f'{failed}<form method="post" action="/lectures/{escape(session_id)}/regenerate">{hidden("nonce", new_id())}'
+        "<p><button>다시 만들기</button> <small>Writes the note again from the transcripts and photo descriptions the session "
+        'has now, and costs another call to the note\'s provider. The recordings are not heard again: to hear them again, '
+        'Reprocess their Capture on the <a href="/">Captures page</a>.</small></p></form>'
+    )
+
+
+def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
+    shown = seen.shown
+    if shown is None:
+        return "<p>No note yet.</p>"
+    parts = [f"<p><small>Written {escape(in_display_zone(shown['created_at']))} by {escape(shown.get('model', 'a model'))}.</small></p>"]
+    if seen.current is None or shown["id"] != seen.current["id"]:
+        parts.append(f'<p class="warning">An older note, read only. <a href="/lectures/{escape(seen.session.id)}">The current note</a>.</p>')
+    if body is None:
+        return "".join(parts) + '<p class="warning">The note\'s text is missing from the Blob store.</p>'
+    parts += [_warning(warning) for warning in body.get("warnings", []) if isinstance(warning, Mapping)]
+    parts += [_block(snap, block, quotes) for block in body.get("blocks", []) if isinstance(block, Mapping)]
+    return "".join(parts)
+
+
+def _fork_form(session_id: str, note: dict) -> str:
+    return (
+        f'<form method="post" action="/lectures/{escape(session_id)}/fork">{hidden("seed", new_id())}{hidden("artifact", note["id"])}'
+        "<p><button>Fork into a Note</button> <small>A Note of your own to edit, with this note's evidence; the AI note "
+        "stays as it is.</small></p></form>"
+    )
+
+
+def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
+    session = seen.session
+    parts = [f"<p>{escape(' · '.join(part for part in (session.date, session.course) if part))}</p>", "<h2>AI note</h2>",
+             _note_html(snap, seen, body, quotes)]
+    if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
+        parts.append(_fork_form(session.id, seen.shown))
+    parts.append(_job_line(admin, session.id, seen.job))
+    older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
+    if older:
+        parts.append("<h2>Older notes</h2><ul>" + "".join(
+            f'<li><a href="/lectures/{escape(session.id)}?version={escape(note["id"])}">{escape(in_display_zone(note["created_at"]))}</a></li>'
+            for note in older
+        ) + "</ul>")
+    if seen.forks:
+        parts.append("<h2>My notes</h2><ul>" + "".join(
+            f'<li><a href="/items/{escape(fork["id"])}">{escape(fork["title"])}</a>{" (in the trash)" if "deleted_at" in fork else ""}</li>'
+            for fork in seen.forks
+        ) + "</ul>")
+    return "".join(parts)
+
+
+@router.get("/lectures")
+async def sessions_page(request: Request) -> Response:
+    sessions = await _admin(request).core.db.read(lambda snap: lecture_sessions(snap, SESSION_ROWS))
+    if not sessions:
+        return page("Lectures", "<p>No lecture sessions yet.</p>")
+    rows = "".join(
+        f'<tr><td>{escape(session.date)}</td><td>{escape(session.course or "")}</td>'
+        f'<td><a href="/lectures/{escape(session.id)}">{escape(session.title)}</a></td></tr>'
+        for session in sessions
+    )
+    return page("Lectures", f"<table><tr><th>Date</th><th>Course</th><th>Session</th></tr>{rows}</table>")
+
+
+@router.get("/lectures/{session_id}")
+async def session_page(request: Request, session_id: str) -> Response:
+    admin = _admin(request)
+    version = request.query_params.get("version")
+    seen = await admin.core.db.read(lambda snap: _seen(snap, session_id, version))
+    if seen is None or (version and seen.shown is None):
+        return page("Not found", "<p>No such lecture session, or no such note of it.</p>", status=404)
+    body = await _body(admin, seen.shown) if seen.shown is not None else None
+    locators = [ref for block in (body or {}).get("blocks", []) if isinstance(block, Mapping) for ref in block.get("refs", []) if isinstance(ref, Mapping)]
+    quotes = await evidence.quotes(admin.core, locators)
+    return page(seen.session.title, await admin.core.db.read(lambda snap: _session_page(admin, snap, seen, body, quotes)))
+
+
+def _forked(snap: Snapshot, session_id: str, artifact_id: str) -> tuple[str, dict] | None:
+    """The session's title and its note artifact_id, or None when the session or that note of it is not in the Hub."""
+    session = store.get(snap, EntityRef(Entity.ITEM, session_id))
+    note = store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id))
+    if session is None or note is None or note.get("artifact_type") != lectures.LECTURE_NOTE or note["subject_ref"] != f"{Entity.ITEM}:{session_id}":
+        return None
+    return session["title"], note
+
+
+@router.post("/lectures/{session_id}/fork")
+async def fork_form(request: Request, session_id: str) -> Response:
+    admin = _admin(request)
+    form = await request.form()
+    seed, artifact_id = str(form.get("seed") or ""), str(form.get("artifact") or "")
+    if not UUID.fullmatch(seed) or not UUID.fullmatch(artifact_id):
+        return refused("Fork from the session's page: it names the note and draws the form.")
+    found = await admin.core.db.read(lambda snap: _forked(snap, session_id, artifact_id))
+    if found is None:
+        return page("Not found", "<p>No such lecture session, or no such note of it.</p>", status=404)
+    title, note = found
+    body = await _body(admin, note)
+    if body is None:
+        return page("Missing", "<p>The note's text is missing from the Blob store.</p>", status=404)
+    text, refs = fork_body([block for block in body.get("blocks", []) if isinstance(block, Mapping)])
+    create = qa.note_create(seed, FORKED_TITLE.format(title=title), text, refs, forked_from=note["id"])
+    violations = validate("mutation/mutation", create)
+    if violations:
+        return refused_lines([violation_line(violation) for violation in violations])
+    return await applied_or_refused(admin, [create], f"/items/{create['id']}")
+
+
+@router.post("/lectures/{session_id}/regenerate")
+async def regenerate_form(request: Request, session_id: str) -> Response:
+    admin = _admin(request)
+    nonce = str((await request.form()).get("nonce") or "")
+    if not UUID.fullmatch(nonce):
+        return refused("Regenerate from the session's page: it draws the form.")
+    if await admin.core.db.read(lambda snap: lecture_session(snap, session_id)) is None:
+        return page("Not found", "<p>No such lecture session.</p>", status=404)
+    gateway = admin.gateway
+    if gateway is None:
+        return page("Not regenerated", '<p class="warning">This Hub runs without a provider gateway; no note can be written.</p>', status=503)
+    registry = admin.runner.context.registry
+    done = await admin.core.db.write(
+        lambda tx: lectures.regenerate(tx, registry, session_id, nonce, takes=gateway.takes_in(tx, Capability.GENERATE))
+    )
+    if isinstance(done, lectures.NotRegenerated):
+        return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
+                    f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
+    admin.runner.wake()
+    return RedirectResponse(f"/lectures/{session_id}", status_code=303)

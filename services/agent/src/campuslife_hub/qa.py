@@ -46,8 +46,6 @@ from .search.index import INDEXED_ARTIFACT_TYPES, Hit, Query
 from .search.scope import Filter
 from .store import Entity
 
-FOOTNOTE = re.compile(r"\[\^[^\]\[]*\]")
-"""A footnote mark as a Note's body writes one, [^key]."""
 KEY = re.compile(r"qa:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 SEARCHED = 50
 """The most hits a question reads to find its blocks."""
@@ -183,8 +181,7 @@ def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allow
 def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
     """The answer with each mark resolved against the blocks held, and each that does not resolve taken out, as is
     each footnote mark the model wrote; a "[^" left over is spaced apart so no Note reads it as one."""
-    text, dropped = FOOTNOTE.subn("", text)
-    text = text.replace("[^", "[ ^")
+    text, dropped = citations.unfootnoted(text)
     pieces: list[tuple[str, int | None]] = []
     numbers: dict[str, Cited] = {}
     start, kept = 0, ""
@@ -248,9 +245,11 @@ def note_refs(answer: Answer) -> list[dict]:
     return [{"key": str(cited.number), "locators": [dict(locator) for locator in cited.locators]} for cited in answer.cited if cited.locators]
 
 
-def note_create(seed: str, title: str, body: str, refs: list) -> dict:
-    """The create of a note named from seed, so the form sent again is a duplicate."""
-    data: dict = {"kind": "note", "title": normalized(title).strip(), "fields": {"refs": refs} if refs else {}}
+def note_create(seed: str, title: str, body: str, refs: list, *, forked_from: str | None = None) -> dict:
+    """The create of a note named from seed, so the form sent again is a duplicate; forked_from is the Artifact it is a
+    fork of (D9)."""
+    fields = {**({"forked_from_artifact": forked_from} if forked_from else {}), **({"refs": refs} if refs else {})}
+    data: dict = {"kind": "note", "title": normalized(title).strip(), "fields": fields}
     if body:
         data["body"] = normalized(body)
     return {"mutation_id": derived(seed, "mutation", 0), "op": "create", "entity": "item", "id": derived(seed, "item", 0), "data": data}

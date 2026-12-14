@@ -173,7 +173,8 @@ def _named_elsewhere(runner: Tx | Snapshot, sha256: str, removed: dict[str, set[
     )
 
 
-def _fork_notes(runner: Tx | Snapshot, artifacts: set[str]) -> list[dict]:
+def fork_notes(runner: Tx | Snapshot, artifacts: Iterable[str]) -> list[dict]:
+    """The Notes forked from any of artifacts (D9), in the order they were written."""
     return [
         json.loads(data)
         for (data,) in runner.execute(
@@ -210,7 +211,7 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[Pu
         )
     }
     target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, snapshots_of)))
-    return target, _fork_notes(runner, artifacts)
+    return target, fork_notes(runner, artifacts)
 
 
 def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:

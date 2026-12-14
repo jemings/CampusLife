@@ -8,9 +8,10 @@ The local UI is server-rendered HTML: Captures and their Attachments, each origi
 where its processing stands (S13), and a reprocess of one Capture or of all; the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
 with the overdue warning (U3); and the purge of one Blob, after a page that shows what goes, asks
-about the fork Notes and says the backup generations still hold it (U2). An original is always sent
-as an attachment, as octet-stream, nosniff and in a sandbox, so nothing a file holds runs in this
-origin. The admin API under /api/ is what the CLI uses while the Hub runs: login links, imports of
+about the fork Notes and says the backup generations still hold it (U2). An original is sent as an
+attachment, as octet-stream, nosniff and in a sandbox, so nothing a file holds runs in this origin; the same
+bytes are played or shown inline at /attachments/{id}/media only as a type media.shown_type allows, under the
+same nosniff and sandbox (#8 decision 21). The admin API under /api/ is what the CLI uses while the Hub runs: login links, imports of
 local paths, reprocess, backups, retry, cancel, status and stop (E11).
 """
 
@@ -29,7 +30,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import backup, conflict_records, conflicts_admin, device_admin, ingest, item_admin, jobs, planner_admin, purge, qa_admin, review_admin, search_admin
+from . import backup, conflict_records, conflicts_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, purge, qa_admin, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -225,22 +226,48 @@ async def reprocess_form(request: Request, capture_id: str) -> Response:
     return RedirectResponse(f"/?reprocessed={len(done.captures)}", status_code=303)
 
 
+ORIGINAL_HEADERS = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}
+"""What an original is sent with, as a download or to play: nothing in it runs in this origin."""
+
+
+async def _attachment(core: Core, attachment_id: str) -> dict | None:
+    row = await core.db.read(lambda snap: snap.execute("SELECT data FROM attachments WHERE id = ?", (attachment_id,)).fetchone())
+    return None if row is None else json.loads(row[0])
+
+
+def _held(core: Core, attachment: dict) -> Path | None:
+    path = core.blobs.path_of(attachment["blob_sha256"])
+    return path if path.is_file() else None
+
+
 @router.get("/attachments/{attachment_id}/original")
 async def original(request: Request, attachment_id: str) -> Response:
     core = _admin(request).core
-    row = await core.db.read(lambda snap: snap.execute("SELECT data FROM attachments WHERE id = ?", (attachment_id,)).fetchone())
-    if row is None:
+    attachment = await _attachment(core, attachment_id)
+    if attachment is None:
         return page("Not found", "<p>No such Attachment.</p>", status=404)
-    attachment = json.loads(row[0])
-    path = core.blobs.path_of(attachment["blob_sha256"])
-    if not path.is_file():
+    path = _held(core, attachment)
+    if path is None:
         return page("Missing", "<p>The original is missing from the Blob store.</p>", status=404)
     return FileResponse(
-        path,
-        media_type="application/octet-stream",
-        filename=attachment.get("original_filename") or attachment["blob_sha256"],
-        headers={"x-content-type-options": "nosniff", "content-security-policy": "sandbox"},
+        path, media_type="application/octet-stream", filename=attachment.get("original_filename") or attachment["blob_sha256"], headers=ORIGINAL_HEADERS,
     )
+
+
+@router.get("/attachments/{attachment_id}/media")
+async def played(request: Request, attachment_id: str) -> Response:
+    """The original inline, for an <audio> or <img> of a page; FileResponse answers its byte ranges."""
+    core = _admin(request).core
+    attachment = await _attachment(core, attachment_id)
+    if attachment is None:
+        return page("Not found", "<p>No such Attachment.</p>", status=404)
+    media_type = media.shown_type(attachment)
+    if media_type is None:
+        return page("Not playable", "<p>This file is not of a type the Hub plays or shows; download its original.</p>", status=415)
+    path = _held(core, attachment)
+    if path is None:
+        return page("Missing", "<p>The original is missing from the Blob store.</p>", status=404)
+    return FileResponse(path, media_type=media_type, headers=ORIGINAL_HEADERS)
 
 
 @router.get("/import")
@@ -606,10 +633,13 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search and question routes included; routers
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question and lecture routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
-    for added in (router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router, *routers):
+    for added in (
+        router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
+        lecture_admin.router, *routers,
+    ):
         app.include_router(added)
     app.state.admin = admin
     return AdminGuard(conflicts_admin.counting(app, admin), admin.auth, port)

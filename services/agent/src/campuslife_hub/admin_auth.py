@@ -70,7 +70,7 @@ MAX_PUBLIC_BODY_BYTES = 1024
 CLIENT_NONCE = re.compile("[0-9a-f]{64}")
 
 PAGE_HEADERS = {
-    "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     # Not no-referrer: under it a browser sends Origin: null on a form's POST, which the Origin check must refuse.
