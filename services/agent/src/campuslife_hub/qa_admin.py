@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from html import escape
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
@@ -41,6 +40,7 @@ from .item_admin import refused_lines, violation_line
 from .item_form import hidden, new_id, normalized
 from .providers import ProviderFailed
 from .providers.approvals import ApprovalKind, approve
+from .send_approval import APPROVED_BY, estimate_table, form_amount
 from .providers.gateway import DenyReason
 from .evidence import locator_text
 from .review_admin import UUID, applied_or_refused, refused
@@ -53,13 +53,6 @@ if TYPE_CHECKING:
 
 router = APIRouter()
 
-APPROVED_BY = {DenyReason.CONFIRMATION_REQUIRED: ApprovalKind.CONFIRMATION, DenyReason.BUDGET_BLOCKED: ApprovalKind.BUDGET}
-"""The denials a confirmation page approves, and the approval each takes."""
-ESTIMATE_ROWS = (
-    ("provider", "Provider"), ("model", "Model"), ("bytes", "Bytes sent"), ("cost_usd", "This send, USD"),
-    ("job_spent_usd", "This question so far, USD"), ("month_spent_usd", "This month, USD"), ("monthly_budget_usd", "Monthly budget, USD"),
-    ("job_cap_usd", "Cap of one question, USD"),
-)
 
 
 def _admin(request: Request) -> Admin:
@@ -180,14 +173,13 @@ def _answer_page(admin: Admin, question: str, answer: qa.Answer, citations_html:
 def _confirmation(asking: _Asking, withheld: qa.Withheld) -> Response:
     denied = withheld.denied
     shown = denied.estimate.to_json()
-    rows = "".join(f"<tr><th>{label}</th><td>{escape(str(shown[name]) if shown[name] is not None else 'not set')}</td></tr>" for name, label in ESTIMATE_ROWS)
     amount = shown["approve_usd"]
     asked_for = f"Approve {escape(amount)} USD for this question" if amount is not None else "Approve a send whose price is not known"
     why = "the monthly budget or the cap of one question" if denied.reason is DenyReason.BUDGET_BLOCKED else "sends to this provider are confirmed first"
     return page("Approve the send", (
         f"{_asked(asking.question)}<p>{escape(denied.detail)}: {why}.</p>"
-        f"<table>{rows}<tr><th>Blocks sent</th><td>{len(denied.estimate.inputs)} file{'s' if len(denied.estimate.inputs) != 1 else ''}</td></tr></table>"
-        f"{_excluded(withheld.excluded)}"
+        + estimate_table(shown, "question", f"<tr><th>Blocks sent</th><td>{len(denied.estimate.inputs)} file{'s' if len(denied.estimate.inputs) != 1 else ''}</td></tr>")
+        + f"{_excluded(withheld.excluded)}"
         f'<form method="post" action="/ask/approve">{hidden("approval", APPROVED_BY[denied.reason].value)}'
         f'{hidden("approve_usd", amount or "")}{_carried(asking)}<button>{asked_for}</button></form>{_back(asking)}'
     ))
@@ -243,19 +235,6 @@ async def ask_sent(request: Request) -> Response:
     return await _shown(admin, asking, await _ask(admin, asking))
 
 
-def _amount(text: str) -> Decimal | None:
-    """What the confirmation page drew to approve: an amount of at least 0 USD, or empty for a price not known."""
-    if not text:
-        return None
-    try:
-        amount = Decimal(text)
-    except InvalidOperation:
-        raise ValueError("not an amount") from None
-    if not amount.is_finite() or amount < 0:
-        raise ValueError("not an amount")
-    return amount
-
-
 @router.post("/ask/approve")
 async def approve_sent(request: Request) -> Response:
     admin = _admin(request)
@@ -265,7 +244,7 @@ async def approve_sent(request: Request) -> Response:
         return asking
     try:
         kind = ApprovalKind(str(form.get("approval") or ""))
-        amount = _amount(str(form.get("approve_usd") or ""))
+        amount = form_amount(str(form.get("approve_usd") or ""))
     except ValueError:
         return refused("Approve from the confirmation page: it names the approval and its amount.")
     if admin.gateway is None:
