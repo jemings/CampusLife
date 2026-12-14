@@ -62,6 +62,8 @@ async def test_a_months_costs_add_up_as_the_gateway_counts_them_by_model_session
         judged = await hub.gateway.judge(Capability.GENERATE, [segment], [PROMPT], job_key="qa:next")
         april = datetime(2026, 4, 1, 0, 0, tzinfo=UTC)
         await hub.core.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_SEND, at=april, details=sent_without_result(april, "qa:april", "7")))
+        april_midnight = datetime(2026, 3, 31, 15, 0, tzinfo=UTC)
+        await hub.core.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_SEND, at=april_midnight, details=sent_without_result(april_midnight, "qa:midnight", "2")))
         sends = await sends_of(hub)
         note_keys = {job.job_key for job in await hub.jobs() if job.subject_ref == f"item:{session}"}
         async with admin_client(hub) as client:
@@ -74,10 +76,10 @@ async def test_a_months_costs_add_up_as_the_gateway_counts_them_by_model_session
     assert row(march, "Questions") == (4, added(sends, {"qa:asked", "qa:failed", "qa:lost", "qa:early"}))
     assert row(march, "Questions")[1] > Decimal("0.75")
     assert row(march, "Inputs since purged") == (len([1 for sent, _ in sends if sent["job_key"] == purged.job_key]), added(sends, {purged.job_key}))
-    assert row(march, "3주차")[1] == added(sends, {kept.job_key} | note_keys)
+    assert row(march, "3주차 · 자료구조")[1] == added(sends, {kept.job_key} | note_keys)
     assert row(march, "fake fake-stt")[1] == added(sends, {purged.job_key, kept.job_key})
-    assert "ProviderFailed" in march and "qa:april" not in march
-    assert "Total: 7 USD" in april_page
+    assert "ProviderFailed" in march and "qa:april" not in march and "qa:midnight" not in march
+    assert "Total: 9 USD" in april_page and "qa:midnight" in april_page
     assert bad.status_code == 400
 
 
@@ -98,3 +100,29 @@ async def test_a_months_sends_are_read_through_the_time_index_not_by_scanning_th
     assert sends
     steps = [step for plan in plans for step in plan]
     assert steps and not [step for step in steps if step.startswith("SCAN")], steps
+
+
+
+async def test_two_sessions_of_one_title_in_two_courses_are_two_rows_named_by_their_course(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        first = await hub.session(await hub.course("자료구조"), title="3주차")
+        second = await hub.session(await hub.course("운영체제"), title="3주차")
+        await hub.recording(first, segments=(SEGMENT_0,))
+        await hub.recording(second, segments=(SEGMENT_1,))
+        await hub.settle()
+        sends = await sends_of(hub)
+        async with admin_client(hub) as client:
+            page = (await client.get("/costs?month=2026-03")).text
+
+    one, other = row(page, "3주차 · 자료구조"), row(page, "3주차 · 운영체제")
+    assert one[0] > 0 and other[0] > 0
+    assert one[0] + other[0] == len(sends) and one[1] + other[1] == added(sends, {sent["job_key"] for sent, _ in sends})
+
+
+@pytest.mark.parametrize("month", ["0000-01", "9999-12", "2026-00"])
+async def test_a_month_the_display_zone_cannot_hold_is_refused(tmp_path, month):
+    async with lecture_hub(tmp_path) as hub:
+        async with admin_client(hub) as client:
+            response = await client.get(f"/costs?month={month}")
+
+    assert response.status_code == 400

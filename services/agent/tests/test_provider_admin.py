@@ -5,13 +5,15 @@ recordings, the fake provider."""
 from decimal import Decimal
 
 from fake_provider import FAKE, FakeProvider
-from lecture_harness import SEGMENT_1, STT, admin_client, form_of, lecture_hub
+from lecture_harness import SEGMENT_0, SEGMENT_1, STT, admin_client, form_of, lecture_hub
 from test_admin import ORIGIN
 
+from campuslife_hub import jobs, purge
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import NOTE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.purge import PurgeHooks
 
 SET_UP = [
     ("/providers/route", {"capability": "transcribe", "provider": FAKE, "model": STT.model}),
@@ -100,3 +102,43 @@ async def test_a_route_set_to_nothing_leaves_the_capability_with_nowhere_to_go(t
 
     assert sent.status_code == 303
     assert Capability.SEE not in chosen.routes and chosen.routes[Capability.GENERATE] == Route(FAKE, "fake-llm")
+
+
+# Fix 1 of the review of #160.
+
+async def test_a_job_whose_recording_was_purged_is_neither_offered_nor_retried_and_the_others_still_are(tmp_path, monkeypatch):
+    """A purge leaves a blocked job of the recording blocked under a released key: history no retry can run."""
+    async with lecture_hub(tmp_path, routes=False) as hub:
+        session = await hub.session()
+        purged = await hub.recording(session, segments=(SEGMENT_1,))
+        kept = await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        await purge.purge_blob(hub.core.db, hub.core.blobs, purged["attachments"][0]["blob_sha256"], hooks=PurgeHooks())
+        woken = []
+        monkeypatch.setattr(hub.runner, "wake", lambda: woken.append(1))
+        async with admin_client(hub) as client:
+            shown = await client.get("/providers")
+            retried = await client.post("/providers/retry", headers=ORIGIN)
+        states = {job.subject_ref: (job.state, jobs.is_released(job)) for job in await hub.jobs(TRANSCRIBE)}
+
+    assert "설정을 기다리는 job 1개 다시 시도" in shown.text
+    assert retried.status_code == 303 and woken == [1]
+    assert states == {f"blob:{purged['attachments'][0]['blob_sha256']}": (JobState.BLOCKED, True),
+                      f"blob:{kept['attachments'][0]['blob_sha256']}": (JobState.PENDING, False)}
+
+
+async def test_the_retry_of_jobs_waiting_for_a_setting_leaves_a_job_waiting_for_an_approval_as_it_is(tmp_path):
+    async with lecture_hub(tmp_path, routes=False) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        waiting, asking = await hub.jobs(TRANSCRIBE)
+        await hub.core.db.write(lambda tx: tx.execute(
+            "UPDATE processing_jobs SET outcome_code = 'confirmation_required', estimate = '{\"approve_usd\": \"1\"}' WHERE id = ?", (asking.id,)))
+        async with admin_client(hub) as client:
+            await client.post("/providers/retry", headers=ORIGIN)
+        after = {job.id: (job.state, job.outcome_code, job.estimate) for job in await hub.jobs(TRANSCRIBE)}
+
+    assert after[waiting.id][0] is JobState.PENDING
+    assert after[asking.id] == (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED, {"approve_usd": "1"})

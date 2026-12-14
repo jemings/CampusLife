@@ -7,11 +7,12 @@ from decimal import Decimal
 from lecture_harness import LLM, SEGMENT_1, STT, admin_client, form_of, lecture_hub
 from test_admin import ORIGIN
 
-from campuslife_hub import jobs
+from campuslife_hub import jobs, purge
 from campuslife_hub.jobs import Blocked, JobState, OutcomeCode, Succeeded
 from campuslife_hub.lectures import NOTE, TRANSCRIBE
 from campuslife_hub.providers import Capability
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.purge import PurgeHooks
 
 
 async def approvals(hub):
@@ -145,3 +146,57 @@ async def test_every_page_names_the_approvals_waiting_the_costs_and_the_provider
 
     nav = page.split("<nav>")[1].split("</nav>")[0]
     assert '<a href="/approvals">Approvals</a>' in nav and '<a href="/costs">Costs</a>' in nav and '<a href="/providers">Providers</a>' in nav
+
+
+# Fix 1 of the review of #160.
+
+async def test_a_job_whose_recording_was_purged_waits_for_no_approval_and_an_approval_of_it_records_nothing(tmp_path):
+    """The purge leaves the blocked job under a released key; it is history, not something to approve."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        capture = await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=PurgeHooks())
+        form = {"approval": "confirmation", "approve_usd": blocked.estimate["approve_usd"]}
+        async with admin_client(hub) as client:
+            shown = await client.get("/approvals")
+            sent = await client.post(f"/approvals/{blocked.id}", data=form, headers=ORIGIN)
+        rows = await approvals(hub)
+        still = await held(hub)
+
+    assert jobs.is_released(still) and still.state is JobState.BLOCKED
+    assert "Approvals (1)" not in shown.text and f'action="/approvals/{blocked.id}"' not in shown.text
+    assert sent.status_code == 409 and "Nothing was approved" in sent.text and rows == []
+
+
+async def test_an_amount_posted_for_a_send_whose_price_is_not_known_records_nothing(tmp_path):
+    """Decision 20: None only as None, the other way round too."""
+    async with lecture_hub(tmp_path) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_price(tx, STT, "audio_seconds", None))
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            form = approve_form(await client.get("/approvals"), blocked)
+            sent = await client.post(f"/approvals/{blocked.id}", data={**form, "approve_usd": "0"}, headers=ORIGIN)
+        rows = await approvals(hub)
+
+    assert blocked.estimate["approve_usd"] is None
+    assert sent.status_code == 409 and rows == []
+
+
+async def test_an_approval_wakes_the_runner_to_send_at_once(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        woken = []
+        monkeypatch.setattr(hub.runner, "wake", lambda: woken.append(1))
+        async with admin_client(hub) as client:
+            form = approve_form(await client.get("/approvals"), blocked)
+            refused = await client.post(f"/approvals/{blocked.id}", data={**form, "approve_usd": "9"}, headers=ORIGIN)
+            woken_before = list(woken)
+            sent = await client.post(f"/approvals/{blocked.id}", data=form, headers=ORIGIN)
+
+    assert (refused.status_code, woken_before) == (409, [])
+    assert sent.status_code == 303 and woken == [1]

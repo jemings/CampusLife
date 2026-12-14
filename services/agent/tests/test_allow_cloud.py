@@ -5,17 +5,17 @@ and photos, the fake provider."""
 import uuid
 
 from jpeg_files import camera_photo
-from lecture_harness import PHOTO_AT_NS, SEGMENT_1, admin_client, form_of, lecture_hub, new_id
+from lecture_harness import PHOTO_AT_NS, SEGMENT_0, SEGMENT_1, admin_client, answering, form_of, lecture_hub, new_id
 from test_admin import ORIGIN
 from test_lectures import tightened_once_the_note_is_planned
 
 from campuslife_hub import artifacts, lectures, mutations, store
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, REPROCESS, SEE, TRANSCRIBE, plan_session
-from campuslife_hub.providers import Capability
+from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.store import Entity, EntityRef
-from fake_provider import FAKE
+from fake_provider import FAKE, FakeProvider
 
 
 def patch(attachment_id, old, new):
@@ -204,3 +204,164 @@ async def test_a_form_that_names_another_captures_attachment_or_no_policy_is_ref
 
     assert [response.status_code for response in sent] == [400, 400, 400, 400]
     assert policies == ["local_only", "local_only"]
+
+
+# Fix 1 of the review of #160.
+
+async def test_a_recording_no_provider_is_set_up_for_points_to_the_provider_settings_and_offers_no_cloud_permission(tmp_path):
+    """Decision 23 by its intent: a job that waits for a setting is not held back by its policy, so loosening the policy
+    is not offered; the setting is."""
+    async with lecture_hub(tmp_path, routes=False) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
+    assert "이 녹음 클라우드 처리 허용" not in main and "allow-cloud" not in main
+    assert 'href="/providers"' in main and "No provider is set for transcribe" in main
+
+
+async def test_a_session_where_nothing_is_held_back_says_nothing_of_the_allow_list(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.allow(tx, FAKE, False))
+        empty = await hub.session()
+        async with admin_client(hub) as client:
+            page = (await client.get(f"/lectures/{empty}")).text
+
+    assert "Held back" not in page and "allow-list" not in page
+
+
+async def test_a_photo_held_back_by_its_policy_is_seen_once_it_is_allowed(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        camera = await hub.photos(session, camera_photo(), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(SEE)
+        done = await allowed(hub, camera, {camera["attachments"][0]["id"]: "local_only"})
+        await hub.settle()
+        [seen] = await hub.jobs(SEE)
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert done.retried == (held.id,) and (seen.id, seen.state) == (held.id, JobState.SUCCEEDED)
+
+
+async def test_a_job_waiting_for_a_confirmation_is_not_let_go_by_a_cloud_permission(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(TRANSCRIBE)
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET outcome_code = 'confirmation_required' WHERE id = ?", (held.id,)))
+        done = await allowed(hub, recording, {recording["attachments"][0]["id"]: "local_only"})
+        [still] = await hub.jobs(TRANSCRIBE)
+
+    assert done.retried == ()
+    assert (still.state, still.outcome_code) == (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED)
+
+
+async def test_a_recording_heard_on_this_computer_but_kept_from_the_cloud_note_offers_the_permission(tmp_path):
+    def answer(capability, payload):
+        return f"연결리스트 {payload.duration_ms} ms" if capability is Capability.TRANSCRIBE else answering()(capability, payload)
+
+    local = Route("local", "fake-local-stt")
+    async with lecture_hub(tmp_path, answer=answer, others=[FakeProvider(name="local", local=True, answer=answer)], stt=local) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
+        await hub.settle()
+        heard = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            page = (await client.get(f"/lectures/{session}")).text
+
+    assert {job.state for job in heard} == {JobState.SUCCEEDED}
+    assert "이 녹음 클라우드 처리 허용" in page
+
+
+async def test_a_recording_the_cloud_speech_recognizer_may_not_take_offers_the_permission_though_the_note_is_local(tmp_path):
+    async with lecture_hub(tmp_path, others=[FakeProvider(name="local", local=True, answer=answering())]) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            page = (await client.get(f"/lectures/{session}")).text
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert "이 녹음 클라우드 처리 허용" in page
+
+
+async def test_a_file_another_capture_holds_stricter_stays_blocked_and_says_so(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        done = await allowed(hub, recording, {recording["attachments"][0]["id"]: "local_only"})
+
+    assert [sha for sha, _ in done.still_blocked] == [recording["attachments"][0]["blob_sha256"]] and done.retried == ()
+    assert done.still_blocked[0][1] == "another Capture holds the same file as local_only"
+
+
+async def test_no_note_is_planned_again_beside_a_note_job_still_being_written(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        photo = recording["attachments"][1]["id"]
+        assert (await patched(hub, photo, "cloud_allowed", "local_only"))["result"] == "applied"
+        await replanned(hub, session)
+        await hub.settle()
+
+        def regenerate(tx):
+            return lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE))
+
+        writing = await hub.core.db.write(regenerate)
+        done = await allowed(hub, recording, {photo: "local_only"})
+        notes = await hub.jobs(NOTE)
+
+    assert writing.job.state is JobState.PENDING
+    assert (done.retried, done.regenerated) == ((), ()) and len(notes) == 3
+
+
+async def test_a_note_of_a_file_still_held_stricter_is_not_retried(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        recording = await tightened_once_the_note_is_planned(hub)
+        photo = recording["attachments"][1]["id"]
+        blocked, _ = await hub.jobs(NOTE)
+        assert (await patched(hub, photo, "cloud_allowed", "blocked"))["result"] == "conflict"
+        done = await allowed(hub, recording, {photo: "local_only"})
+        notes = await hub.jobs(NOTE)
+
+    assert done.still_blocked and done.retried == ()
+    assert notes[0].id == blocked.id and notes[0].state is JobState.BLOCKED
+
+
+async def test_an_allow_form_posted_to_another_sessions_page_is_not_found_and_changes_nothing(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session, other = await hub.session(), await hub.session(title="4주차")
+        recording = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{other}/allow-cloud", data=form, headers=ORIGIN)
+        policy = (await attachment(hub, recording["attachments"][0]["id"]))["cloud_policy"]
+
+    assert sent.status_code == 404 and policy == "local_only"
+
+
+async def test_an_allow_wakes_the_runner_to_run_what_it_let_go(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        woken = []
+        monkeypatch.setattr(hub.runner, "wake", lambda: woken.append(1))
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+
+    assert sent.status_code == 303 and woken == [1]
