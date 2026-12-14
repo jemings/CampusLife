@@ -103,7 +103,7 @@ public final class HubCopies: @unchecked Sendable {
                 let state = try state()
                 state.size = nil
                 if state.taken { throw Taken() }
-                let needed = size - from + HubCopies.roomMargin
+                let needed = size + HubCopies.roomMargin
                 if copies.free() >= needed {
                     state.size = size
                     return true
