@@ -280,6 +280,25 @@ def test_migration_0015_leaves_every_job_as_it_was_owing_no_end_hook():
         conn.execute("UPDATE processing_jobs SET end_hooks_owed = 2 WHERE id = 'j6'")
 
 
+def test_migration_0016_gives_every_job_an_empty_estimate_and_a_new_database_the_column():
+    """#8 decision 20: the Estimate a blocked job waits to have approved is kept on its row; the jobs from before have
+    none, and the column holds JSON or nothing."""
+    old = connect()
+    migrate(old, MIGRATIONS[:15])
+    old.executemany(f"INSERT INTO processing_jobs ({', '.join(JOB_COLUMNS)}) VALUES ({', '.join('?' * len(JOB_COLUMNS))})", OLD_JOBS)
+    new = connect()
+
+    migrate(old)
+    migrate(new)
+
+    assert jobs_in(old) == OLD_JOBS
+    assert old.execute("SELECT DISTINCT estimate FROM processing_jobs").fetchall() == [(None,)]
+    for conn in (old, new):
+        assert "estimate" in [row[1] for row in conn.execute("PRAGMA table_info(processing_jobs)")]
+    with pytest.raises(sqlite3.IntegrityError):
+        old.execute("UPDATE processing_jobs SET estimate = 'not json' WHERE id = 'j4'")
+
+
 def test_migration_0014_makes_the_hub_local_provider_tables_with_nothing_allowed():
     """#8 decisions 9 and 16: settings and approvals are the Hub's own, never synced; a new Hub sends to no provider."""
     conn = connect()
