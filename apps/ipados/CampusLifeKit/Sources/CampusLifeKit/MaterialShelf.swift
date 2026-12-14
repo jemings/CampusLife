@@ -41,9 +41,11 @@ public struct MaterialShelf {
 
         public static let empty = Shelf(courses: [], unfiled: [])
 
-        /// The entry of attachmentID a scene had open under course.
+        /// The entry of attachmentID a scene had open under course; under another course or unfiled when it moved.
         public func entry(_ attachmentID: String, under course: String?) -> Entry? {
-            nil
+            let all = courses.flatMap(\.entries) + unfiled
+            return courses.first { $0.id == course }?.entries.first { $0.id == attachmentID }
+                ?? all.first { $0.id == attachmentID }
         }
     }
 
