@@ -336,7 +336,7 @@ public final class HubCopies: @unchecked Sendable {
             .filter { file in
                 if file.name.hasSuffix(Self.keepMark) { return false }
                 guard let blob = Self.blobName(file.name) else { return true }
-                if blob == sha256 { return false }
+                if blob == sha256 || keeps.contains(blob) { return false }
                 return !(file.name.hasSuffix(Self.part) && writing[blob] != nil)
             }
             .sorted { ($0.modified, $0.name) < ($1.modified, $1.name) }
