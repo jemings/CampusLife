@@ -12,6 +12,8 @@ final class LoopbackServer: @unchecked Sendable {
     enum Reply: Sendable {
         case answer(status: Int, headers: [String: String], body: String)
         case cut
+        /// An answer whose Content-Length says length, its connection closed once body, shorter, is written.
+        case cutAfter(status: Int, headers: [String: String], body: String, length: Int)
     }
 
     struct Failure: Error {
@@ -144,13 +146,20 @@ final class LoopbackServer: @unchecked Sendable {
                 return
             case .answer(let status, let headers, let body):
                 let content = Array(body.utf8)
-                var head = "HTTP/1.1 \(status) Answer\r\nContent-Length: \(content.count)\r\n"
-                for (name, value) in headers {
-                    head += "\(name): \(value)\r\n"
-                }
-                guard writeAll(connection, Array((head + "\r\n").utf8) + content) else { return }
+                guard writeAll(connection, Self.head(status, headers, length: content.count) + content) else { return }
+            case .cutAfter(let status, let headers, let body, let length):
+                _ = writeAll(connection, Self.head(status, headers, length: length) + Array(body.utf8))
+                return
             }
         }
+    }
+
+    private static func head(_ status: Int, _ headers: [String: String], length: Int) -> [UInt8] {
+        var head = "HTTP/1.1 \(status) Answer\r\nContent-Length: \(length)\r\n"
+        for (name, value) in headers {
+            head += "\(name): \(value)\r\n"
+        }
+        return Array((head + "\r\n").utf8)
     }
 
     /// The body of the next request on connection, nil once the client closes it.

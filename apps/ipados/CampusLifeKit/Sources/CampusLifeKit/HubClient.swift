@@ -33,6 +33,14 @@ public enum HubTrouble: Error, Sendable, Hashable {
     case unreadable(String)
 }
 
+/// What GET /v1/blobs/{sha256} sends: body, the Blob's bytes from start on, of a Blob of size bytes in all. A read of body
+/// that fails is HubTrouble.notReached: the connection was lost on the way.
+public struct BlobBytes {
+    public let start: Int64
+    public let size: Int64
+    public let body: any BodyReader
+}
+
 /// The sync operations of openapi/sync.yaml, as the Device paired with Hub hubID at base calls them with token.
 /// Every request carries CampusLife-Contract; GET /v1/changes and POST /v1/mutations also carry the base epoch (D24).
 public final class HubClient: Sendable {
@@ -103,6 +111,13 @@ public final class HubClient: Sendable {
         try send("GET", "v1/changes", query: [URLQueryItem(name: "since", value: String(since))], epoch: epoch) { _, body in
             try ReceivedPage(body)
         }
+    }
+
+    /// GET /v1/blobs/{sha256} from byte from on (D7, D22): take reads the bytes as they come, while the answer is open,
+    /// and its value is the answer's. Without If-None-Match, since a Blob never changes under its sha256. A refusal is
+    /// read as a common/error; 416 means from is at or past the end. sha256 is 64 lowercase hex characters, never a path.
+    public func blob<T>(sha256: String, from: Int64, take: (BlobBytes) throws -> T) throws -> Answer<T> {
+        throw Unimplemented()
     }
 
     public func status(_ status: DeviceStatus) throws -> Answer<Void> {

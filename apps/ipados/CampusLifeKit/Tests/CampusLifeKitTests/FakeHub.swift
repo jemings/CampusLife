@@ -86,6 +86,7 @@ final class FakeHub: HubTransport, @unchecked Sendable {
     private var seq: Int64 = 0
     private var reissues = 0
     private var overrides: [(match: (Asked) -> Bool, answer: (HubRequest) throws -> HubResponse)] = []
+    private var streamed: [(match: (Asked) -> Bool, answer: (HubRequest) throws -> (HubResponse, any BodyReader))] = []
 
     init(hubID: String = FakeHub.hubID, epoch: String = FakeHub.epoch, chunkSize: Int64 = 4) {
         self.hubID = hubID
@@ -98,6 +99,14 @@ final class FakeHub: HubTransport, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         overrides.append((match: match, answer: answer))
+    }
+
+    /// The next request match takes is answered by answer with a head and a body that comes as answer's reader gives
+    /// it, as when it is read through stream; answer may throw to cut the connection before the head.
+    func onceStreamed(_ match: @escaping (Asked) -> Bool, _ answer: @escaping (HubRequest) throws -> (HubResponse, any BodyReader)) {
+        lock.lock()
+        defer { lock.unlock() }
+        streamed.append((match: match, answer: answer))
     }
 
     func backup() -> Backup {
@@ -133,6 +142,40 @@ final class FakeHub: HubTransport, @unchecked Sendable {
     }
 
     func send(_ request: HubRequest) throws -> HubResponse {
+        let asked = record(request)
+        lock.lock()
+        let override = overrides.firstIndex { $0.match(asked) }.map { overrides.remove(at: $0).answer }
+        lock.unlock()
+        if let override {
+            return try override(request)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return answer(asked)
+    }
+
+    func stream<T>(_ request: HubRequest, _ take: (HubResponse, any BodyReader) throws -> T) throws -> T {
+        let asked = record(request)
+        lock.lock()
+        let streamedAnswer = streamed.firstIndex { $0.match(asked) }.map { streamed.remove(at: $0).answer }
+        let override = streamedAnswer == nil ? overrides.firstIndex { $0.match(asked) }.map { overrides.remove(at: $0).answer } : nil
+        lock.unlock()
+        if let streamedAnswer {
+            let (head, body) = try streamedAnswer(request)
+            return try take(head, body)
+        }
+        let response: HubResponse
+        if let override {
+            response = try override(request)
+        } else {
+            lock.lock()
+            response = answer(asked)
+            lock.unlock()
+        }
+        return try take(HubResponse(status: response.status, headers: response.headers), DataReader(response.body))
+    }
+
+    private func record(_ request: HubRequest) -> Asked {
         let parts = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
         var query: [String: String] = [:]
         for item in parts?.queryItems ?? [] {
@@ -149,14 +192,8 @@ final class FakeHub: HubTransport, @unchecked Sendable {
         )
         lock.lock()
         requests.append(asked)
-        let override = overrides.firstIndex { $0.match(asked) }.map { overrides.remove(at: $0).answer }
         lock.unlock()
-        if let override {
-            return try override(request)
-        }
-        lock.lock()
-        defer { lock.unlock() }
-        return answer(asked)
+        return asked
     }
 
     private func answer(_ asked: Asked) -> HubResponse {
@@ -193,6 +230,8 @@ final class FakeHub: HubTransport, @unchecked Sendable {
         case ("GET", "/v1/changes"):
             guard let since = asked.query["since"].flatMap({ Int64($0) }) else { return refusal(400, "invalid_request") }
             return changes(since: since, limit: asked.query["limit"].flatMap { Int($0) } ?? 500)
+        case ("GET", _) where parts.count == 3 && parts[1] == "blobs":
+            return blob(parts[2], range: asked.header("Range"))
         case ("POST", "/v1/devices/me/token"):
             reissues += 1
             let issued = "\(FakeHub.token)-\(reissues)"
@@ -361,6 +400,28 @@ final class FakeHub: HubTransport, @unchecked Sendable {
             "hub_id": .string(hubID), "epoch": .string(epoch), "changes": .array(changes),
             "next_since": .integer(page.last?.rev ?? since), "has_more": .bool(after.count > page.count),
         ])
+    }
+
+    /// GET /v1/blobs/{sha256} as sync_blobs.py answers it: the whole Blob, or with Range bytes=N- the rest from N; 416
+    /// when N is at or past the end.
+    func blob(_ sha256: String, range: String?) -> HubResponse {
+        guard let bytes = stored[sha256] else { return refusal(404, "not_found") }
+        let size = bytes.count
+        var headers = ["CampusLife-Hub-Id": hubID, "Content-Type": "application/octet-stream", "ETag": "\"\(sha256)\""]
+        guard let range else {
+            headers["Content-Length"] = String(size)
+            return HubResponse(status: 200, headers: headers, body: bytes)
+        }
+        guard range.hasPrefix("bytes="), range.hasSuffix("-"), let from = Int(range.dropFirst("bytes=".count).dropLast()) else {
+            return refusal(400, "invalid_request")
+        }
+        guard from < size else {
+            headers["Content-Range"] = "bytes */\(size)"
+            return HubResponse(status: 416, headers: headers, body: Data())
+        }
+        headers["Content-Range"] = "bytes \(from)-\(size - 1)/\(size)"
+        headers["Content-Length"] = String(size - from)
+        return HubResponse(status: 206, headers: headers, body: bytes.subdata(in: from..<size))
     }
 
     private func chunkCount(_ size: Int64) -> Int64 {

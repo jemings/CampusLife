@@ -47,10 +47,44 @@ public struct HubResponse: Sendable {
     }
 }
 
+/// The body of an answer as it comes: each read waits for the next bytes.
+public protocol BodyReader: AnyObject {
+    /// Up to max next bytes, at least one; empty once the body ended. Throws when the connection was lost on the way.
+    func read(max: Int) throws -> Data
+}
+
+/// A body already whole in memory.
+public final class DataReader: BodyReader {
+    private var rest: Data
+
+    public init(_ data: Data) {
+        rest = data
+    }
+
+    public func read(max: Int) throws -> Data {
+        let taken = rest.prefix(max)
+        rest = rest.dropFirst(taken.count)
+        return Data(taken)
+    }
+}
+
 /// Carries requests to the Hub and back. A sync pass runs on a thread of its own, so a call waits for its answer.
 public protocol HubTransport: Sendable {
     /// Throws when no answer came back: no connection, or one cut before the answer.
     func send(_ request: HubRequest) throws -> HubResponse
+
+    /// Sends request and gives take the answer's status and headers, its body empty, with the body to read as it comes
+    /// while the answer is open; the answer is closed once take returns, read to its end or not. Throws as send does
+    /// when no answer came back, and lets out what take throws.
+    func stream<T>(_ request: HubRequest, _ take: (HubResponse, any BodyReader) throws -> T) throws -> T
+}
+
+extension HubTransport {
+    /// A transport that only answers whole gives the body it read.
+    public func stream<T>(_ request: HubRequest, _ take: (HubResponse, any BodyReader) throws -> T) throws -> T {
+        let response = try send(request)
+        return try take(HubResponse(status: response.status, headers: response.headers), DataReader(response.body))
+    }
 }
 
 /// URLSession without cookies, caches or redirects: a redirect would carry the token to wherever it points.

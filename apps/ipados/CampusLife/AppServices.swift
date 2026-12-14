@@ -50,7 +50,8 @@ struct Parts {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
-        let store = SyncStore(db: db, files: files, now: now)
+        let copies = HubCopies(directory: try Self.copiesDirectory(in: directory), now: { Instant.current().millisecondsSinceEpoch })
+        let store = SyncStore(db: db, files: files, copies: copies, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         link = DeviceLink(
             vault: PairingVault(store: KeychainItem(service: Self.keychainService, account: "link")),
@@ -77,6 +78,10 @@ struct Parts {
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
         return directory
+    }
+
+    static func copiesDirectory(in directory: URL) throws -> URL {
+        directory.appending(path: "hub-copies", directoryHint: .isDirectory)
     }
 
     /// Decision 13: the store opens from the first unlock after a start, so a locked iPad syncs in the background. Files

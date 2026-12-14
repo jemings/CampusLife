@@ -35,11 +35,14 @@ public final class SyncStore {
 
     private let db: StoreDatabase
     private let files: BlobFiles
+    private let copies: HubCopies
     private let now: () -> Instant
 
-    public init(db: StoreDatabase, files: BlobFiles, now: @escaping () -> Instant) {
+    /// copies fetched from the Hub follow the feed this store pulls.
+    public init(db: StoreDatabase, files: BlobFiles, copies: HubCopies, now: @escaping () -> Instant) {
         self.db = db
         self.files = files
+        self.copies = copies
         self.now = now
     }
 
