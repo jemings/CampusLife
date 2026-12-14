@@ -100,7 +100,7 @@ public struct NoteDraft: Sendable, Hashable {
     /// (E7). A key left as it was is not here, nor any field of the note, so its refs stay as the Hub has them.
     public var changes: [String: JSONValue] {
         var changes: [String: JSONValue] = [:]
-        if nfc(title) != nfc(seenTitle) { changes["title"] = .string(nfc(title)) }
+        changes["title"] = .string(nfc(title))
         if lineEnds(body) != lineEnds(seenBody ?? "") { changes["body"] = .string(lineEnds(body)) }
         return changes
     }

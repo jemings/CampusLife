@@ -45,7 +45,7 @@ public final class Rejected: @unchecked Sendable {
     @discardableResult
     public func discard(_ seq: Int64) throws -> Bool {
         try db.inTransaction {
-            guard let row = try db.outbox(seq: seq), row.state == TransferState.rejected.column, row.op != captureCommit else {
+            guard let row = try db.outbox(seq: seq), row.state == TransferState.rejected.column else {
                 return false
             }
             try db.removeOutbox(seq: seq)
