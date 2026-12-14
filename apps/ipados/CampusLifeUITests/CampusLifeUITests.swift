@@ -26,8 +26,9 @@ final class CampusLifeUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// A sidebar row: its label's text, as the identifier reaches the label's icon too and the icon takes no tap.
     func open(_ app: XCUIApplication, section: String) {
-        let row = element(app, "sidebar.\(section)")
+        let row = app.staticTexts.matching(identifier: "sidebar.\(section)").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: Self.wait), "no sidebar row \(section)")
         row.tap()
     }
