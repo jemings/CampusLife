@@ -65,7 +65,7 @@ public final class MaterialFiles: @unchecked Sendable {
     private var locks: [String: BlobLock] = [:]
 
     /// metered has no default, so an app that forgets it does not build.
-    public init(
+    public convenience init(
         originals: BlobFiles, copies: HubCopies, hub: @escaping @Sendable () -> HubClient?,
         metered: @escaping @Sendable () -> Bool, largeBytes: Int64 = MaterialFiles.largeBytes
     ) {
