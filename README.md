@@ -11,7 +11,7 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 1. **대학 생활 전체가 대상:** 강의는 첫 번째 대표 사용 사례이며 데이터 모델은 수업에 종속되지 않습니다.
 2. **Local-first, store-and-forward:** 원본과 사용자 데이터의 기본 저장 위치는 Windows 노트북입니다. 노트북이 꺼져 있으면 Fold8·iPad가 각자 업로드 대기 자료를 보존하고 연결 복구 후 전송합니다.
 3. **사용자 통제:** 녹음·촬영은 사용자가 시작합니다. AI 전송, 일정 등록, 공유는 명시적 설정 또는 확인을 거칩니다.
-4. **원본과 파생 결과 분리:** 원본은 보존하고 transcript, 요약, 분류, 퀴즈는 재생성 가능한 파생 데이터로 취급합니다.
+4. **원본과 파생 결과 분리:** 원본은 보존하고 transcript, 요약, 분류, 퀴즈는 불변 파생 결과로 둡니다. 기록된 입력으로 다시 만들 수 있지만 결과가 같다고 보장하지 않으므로 백업합니다(D9).
 5. **AI provider 교체 가능:** STT, Vision, LLM, embedding은 provider interface 뒤에 둡니다.
 6. **출처 보존:** AI가 만든 노트와 일정에는 원본 파일, 페이지, 이미지, 녹음 구간 등 근거를 연결합니다.
 7. **실패해도 데이터 보호:** ACK, 체크섬, 재시도, 멱등 처리, 백업을 기본 설계에 포함합니다.
@@ -75,20 +75,22 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 | [보안·개인정보·데이터 수명주기](docs/PRIVACY-SECURITY.md) | cloud policy, 인증, 백업, 위협 모델 |
 | [구현 로드맵](docs/ROADMAP.md) | 단일 MVP 정의, Phase, 이슈 의존성 |
 | [UX/UI 디자인 기준](docs/UX-DESIGN.md) | Fold8 Cover/Inner, iPad Study Workspace |
-| [Windows Hub](services/agent/README.md) | Hub 설치·업데이트·제거, 파일 처리 상태·재처리, 백업·복원 운영 |
+| [Windows Hub](services/agent/README.md) | Hub 설치·업데이트·제거, 파일 처리 상태·재처리, 강의 노트와 AI provider(ffmpeg·키·비용·정책), 백업·복원 운영 |
 | [Android](apps/android/README.md) | Android 앱 빌드, 이 휴대폰에 남는 데이터, 설정과 보존 동작 |
 | [iPadOS Companion](apps/ipados/README.md) | iPad 앱 시작점 |
 | [AI 코딩 에이전트 지침](AGENTS.md) | 구현 시 지켜야 할 경계 |
 
 ## 첫 MVP 완료 기준
 
-[ROADMAP.md의 MVP 정의](docs/ROADMAP.md#mvp-정의-단일-기준)를 따릅니다. 요약하면 Fold8에서 강의 녹음·사진을 손실 없이 수집해 노트북이 온라인일 때 HTTPS로 업로드하고, 출처가 연결된 강의 노트를 만들며, 비강의 자료도 같은 Capture 경로로 저장하는 것까지입니다. 다중 형식 추출, Inbox 분류, Planner, iPad는 MVP 이후입니다. 그중 Hub 로컬 UI의 Inbox와 Suggestion 검토(#9, [D28](docs/DECISIONS.md))는 이미 있고, 제안을 만드는 AI producer는 #8입니다.
+[ROADMAP.md의 MVP 정의](docs/ROADMAP.md#mvp-정의-단일-기준)를 따릅니다. 요약하면 Fold8에서 강의 녹음·사진을 손실 없이 수집해 노트북이 온라인일 때 HTTPS로 업로드하고, 출처가 연결된 강의 노트를 만들며, 비강의 자료도 같은 Capture 경로로 저장하는 것까지입니다. 다중 형식 추출, Inbox 분류, Planner, iPad는 MVP 이후입니다. 그중 Hub 로컬 UI의 Inbox와 Suggestion 검토(#9, [D28](docs/DECISIONS.md))는 이미 있고, 녹음·사진으로 강의 노트와 과제·시험 제안을 만드는 것은 #8([D36](docs/DECISIONS.md))입니다. 실제 강의와 실제 키로 보는 품질·비용 확인은 [사내] #138입니다.
 
 ## 개인정보 주의
 
 강의 녹음·촬영은 학교 및 교수자의 정책과 참여자 동의를 먼저 확인해야 합니다. 강의 자료, 학생 정보, 성적, 행정 문서는 민감할 수 있으므로 기본값은 로컬 보관이며 외부 AI API 전송은 자료별 `cloud_policy`로 제어합니다. 실제 사용자 데이터나 API 키를 Git에 커밋하지 않습니다.
 
 Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문 블록과 질문만 AI provider로 보냅니다. 외부 provider에는 `cloud_allowed` 블록만, Hub 안 provider에는 `local_only` 블록도 보내고 `blocked` 블록은 보내지 않습니다. 보낼 블록이 없으면 provider를 부르지 않습니다. 답은 저장하지 않으며, 사용자가 Note로 저장할 때만 남습니다(Hub가 확인한 근거가 없는 답은 저장하지 않음). 전송 확인의 승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다. 검색 색인은 `<root>/cache/search.sqlite3`의 cache라 백업하지 않고, Hub를 멈추고 지우면 다음 시작 때 다시 만듭니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "검색"과 "질문"입니다.
+
+강의 노트(D36)는 세션에 이어진 녹음 조각과 사진(EXIF·GPS를 지운 JPEG), 그 전사·설명 텍스트를 provider로 보냅니다. 이 Hub의 provider는 Hub 밖 OpenAI 하나이고 로컬 STT가 없으므로, `cloud_allowed`인 녹음·사진만 처리되고 `local_only`·`blocked`는 보내지 않습니다. 키는 DPAPI로 봉인해 data root에 두고 백업하지 않습니다. 월 예산을 정하지 않으면 금액이 드는 전송은 모두 승인을 기다립니다. 실패했거나 취소된 전사를 다시 시도하면 녹음 조각을 다시 보내고 비용을 다시 냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "강의 노트와 AI provider"입니다.
 
 링크를 공유하면 Hub가 그 페이지를 한 번 가져와 보관합니다(D30). 일회용 로그인·구독 해지 링크는 GET만으로 소비될 수 있으므로 공유하지 않거나 Hub를 `serve --no-web-snapshots`로 실행해 끕니다([Windows Hub](services/agent/README.md)의 "웹 스냅샷").
 
