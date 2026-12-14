@@ -198,6 +198,7 @@ public final class MaterialFiles: @unchecked Sendable {
         _ fetch: HubCopies.Fetch, from: Int64, _ bytes: BlobBytes, large: Bool, stopped: () -> Bool,
         progress: (Opened) -> Void
     ) throws -> Step {
+        try fetch.check()
         if bytes.start != from && bytes.start != 0 { return .elsewhere }
         let toCome = bytes.size - bytes.start
         if !large && toCome > largeBytes && metered() { return .large(toCome) }
