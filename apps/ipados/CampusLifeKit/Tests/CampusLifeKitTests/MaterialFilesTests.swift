@@ -202,13 +202,18 @@ struct MaterialFilesTests {
         let materials = rig.materials()
         let head = rig.head(length: slides.count)
         let body = slides
+        let lastRead = Box(-1)
         rig.hub.onceStreamed({ $0.method == "GET" }) { _ in
-            (head, Paced(body, each: 64) { read in if read == 2 { materials.clear() } })
+            (head, Paced(body, each: 64) { read in
+                lastRead.value = read
+                if read == 2 { materials.clear() }
+            })
         }
 
         let opened = try rig.opened(materials)
 
         #expect(opened.last == .unavailable(.cleared))
+        #expect(lastRead.value == 2)
         #expect(rig.names().isEmpty)
         #expect(rig.downloads().count == 1)
     }
