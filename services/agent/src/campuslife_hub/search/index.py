@@ -17,8 +17,9 @@ The meta table names the Hub, its epoch and the index version (schema, analyzer,
 one of them is not what the database and this code say, the file is dropped and built again from since=0; a missing
 file is built the same way. A new extractor version is not a reason: its Artifact is a change like any other.
 
-The connection runs with PRAGMA secure_delete on and the FTS5 table with its own secure-delete option, and `forget`
-rewrites the FTS5 index and empties the write-ahead log, so the bytes of what a purge removed leave the files (U2).
+The connection runs with PRAGMA secure_delete on, and `forget` rewrites the FTS5 index and empties the write-ahead
+log, so the bytes of what a purge removed leave the files (U2). FTS5's own secure-delete option is not set: it has no
+effect on a contentless_delete table, and SQLite 3.55 refuses it there (#158).
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from . import scope
 from .analyzer import HANGUL_BIGRAM, LIKE_ESCAPE, SearchPlan, plan_query, storable
 from .scope import Filter
 
-SCHEMA = 1
+SCHEMA = 2
 ANALYZER = HANGUL_BIGRAM
 INDEXED_ARTIFACT_TYPES = ("extraction", "transcript", "lecture_note")
 """Their blocks are documents of the Artifact's subject: a Blob's reading, a segment's transcript (#8), and a lecture
@@ -69,7 +70,6 @@ _DDL = (
     " original TEXT NOT NULL, folded TEXT NOT NULL)",
     "CREATE INDEX docs_by_source ON docs (source)",
     f"CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1, tokenize='{ANALYZER.fts5_tokenize}')",
-    "INSERT INTO fts (fts, rank) VALUES ('secure-delete', 1)",
 )
 
 
@@ -401,9 +401,9 @@ class SearchIndex:
         a purge hook, so it runs on a worker thread and again until it ends.
 
         A source keeps its row, marked forgotten, so the follower works it out again when the purge's tombstones
-        come: purging the newer extraction of a Blob leaves the older one current. FTS5's secure-delete leaves the
-        first term of a leaf in the separators of the index's interior; 'optimize' writes the index again without
-        them (D27)."""
+        come: purging the newer extraction of a Blob leaves the older one current. A delete from a contentless_delete
+        table only marks the rowid in a tombstone, leaving its terms in the index; 'optimize' writes the index again
+        without them, and secure_delete clears the pages it frees (D27)."""
         with self._lock:
             conn = self._held()
             if conn is None:

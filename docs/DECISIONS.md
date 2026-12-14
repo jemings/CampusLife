@@ -599,7 +599,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **오케스트레이터 결정: 배치와 기동** (2026-11-26, "결정")
 - **E1. 배치:** `services/agent/`(패키지 `campuslife_hub`), `.python-version` 3.12, `uv.lock` 커밋. 계약 패키지는 editable path 의존입니다(non-editable이면 패키지 밖 `schemas/`를 찾지 못함). 루트 uv workspace는 쓰지 않습니다(#20의 패키지별 lock·CI와 충돌).
-- **E2. SQLite 기동 검사:** 하한 3.35(RETURNING)와 기능 probe(fts5, trigram, json_extract, generated column, FTS5 `secure-delete` 옵션(3.44)과 `contentless_delete`(3.43), D27). 실패하면 이유를 출력하고 기동을 거부합니다. 빌드의 버전 번호만으로는 어떤 모듈을 넣고 빌드했는지 알 수 없어서 실제로 시도해 봅니다. WAL, `synchronous=FULL`은 항상입니다. `secure_delete`를 켜지 못하는 빌드도 기동을 거부합니다.
+- **E2. SQLite 기동 검사:** 하한 3.35(RETURNING)와 기능 probe(fts5, trigram, json_extract, generated column, FTS5 `contentless_delete`(3.43), D27). 실패하면 이유를 출력하고 기동을 거부합니다. 빌드의 버전 번호만으로는 어떤 모듈을 넣고 빌드했는지 알 수 없어서 실제로 시도해 봅니다. WAL, `synchronous=FULL`은 항상입니다. `secure_delete`를 켜지 못하는 빌드도 기동을 거부합니다.
 - **E3. 마이그레이션:** 번호 붙인 SQL 파일과 `PRAGMA user_version`. DB가 코드보다 새로우면 기동을 거부합니다. alembic·ORM은 쓰지 않습니다.
 - **E11. 단일 인스턴스:** `<root>/hub.lock`(`msvcrt.locking`/`fcntl.flock`). 두 번째 실행은 메시지와 함께 0이 아닌 코드로 끝납니다. 쓰기 CLI는 서빙 중인 Hub의 admin API를 거치고, Hub가 없으면 lock을 직접 잡습니다. restore는 채울 빈 root의 lock을 잡습니다.
   - 읽기 명령(`ls`, `fsck`)은 DB에 쓰지 않습니다(2026-11-26, "PR #28 1차"). migrate·신원 발급을 하지 않고, 스키마가 코드와 다르면 거부합니다. 근거: lock을 쥔 옛 Hub가 있는데 새 checkout의 읽기 명령이 DB를 새 버전으로 올리면 옛 Hub가 깨집니다.
@@ -1135,7 +1135,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 삭제 뒤 `'optimize'`로 색인 전체를 다시 쓰면 0이 됩니다. 분석문을 저장하는 표와 contentless 표(`content=''`, `contentless_delete=1`) 둘 다 그렇습니다.
 
 **측정:** `services/agent/tools/search_purge_bench.py`가 **로컬 합성** 코퍼스(`search_bench.py`와 같은 100,000블록, 15.9M자)로 쟀습니다.
-- 두 모양 모두 WAL, `secure_delete=ON`, FTS5 `secure-delete` 옵션을 켜고, 색인처럼 원문과 `fold_original`을 거친 원문을 함께 담는 docs 표를 곁에 둡니다. 색인은 follower처럼 256블록씩 넣습니다.
+- 두 모양 모두 WAL, `secure_delete=ON`을 켜고, 색인처럼 원문과 `fold_original`을 거친 원문을 함께 담는 docs 표를 곁에 둡니다. stored는 FTS5 `secure-delete` 옵션을 켜고, contentless는 켜지 않습니다(#158). 위 수치는 두 모양 모두 옵션을 켠 2026-11-28 실행입니다. 색인은 follower처럼 256블록씩 넣습니다.
 - 블록 300개 끝에 코퍼스가 쓰지 않는 음절로만 된 표식 단어를 붙입니다. 그래서 표식의 bigram이 코퍼스의 항 사이에 끼어 여러 leaf에 흩어집니다.
 - purge는 표식 블록 300개를 한 트랜잭션에 지우고, `'optimize'`를 하고, WAL을 `TRUNCATE`로 비우는 데까지입니다(`forget`과 같음). 남은 표식은 DB·WAL 파일 바이트의 bigram 수와, `fts_idx` 항 가운데 표식 음절을 가진 수로 셉니다.
 - 크기는 purge 전 파일 크기이고, FTS 표와 docs 표(원문 + 접은 원문)를 더한 것입니다. 실제 cache 파일(`SearchIndex`)에는 출처 표, docs의 refs·block_id 열과 그 색인이 더해집니다. 같은 코퍼스를 실제 색인에 넣으면(PR #78 리뷰의 측정 스크립트) 파일 124.9 MB, 그 가운데 docs 표 88.9 MB이고, 300블록 forget은 0.363 s / 0.313 s입니다(로컬 합성, SQLite 3.45.1 / 3.50.4).
@@ -1151,15 +1151,29 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - `'optimize'`는 색인 전체를 다시 쓰므로 purge 시간은 색인 크기에 비례해 늘어납니다.
 - 실 DB 사본 기준 확인은 [사내] #67입니다.
 
-**결정:** contentless FTS5 표(`content=''`, `contentless_delete=1`)에 `secure-delete` 옵션을 켜고, `forget`은 문서를 지운 뒤 `'optimize'`와 `wal_checkpoint(TRUNCATE)`를 합니다(오케스트레이터 결정 2026-11-28, PR #78 리뷰).
+**결정:** contentless FTS5 표(`content=''`, `contentless_delete=1`)를 쓰고, `forget`은 문서를 지운 뒤 `'optimize'`와 `wal_checkpoint(TRUNCATE)`를 합니다(오케스트레이터 결정 2026-11-28, PR #78 리뷰).
 - **선택 규칙:** 두 모양 모두 표식이 0이면, purge 시간이 상대의 2배를 넘지 않는 한 파일이 작은 쪽을 고릅니다. contentless는 파일이 약 60%이고 purge도 더 짧습니다.
 - **버린 안:**
   - 분석문 저장 표. 파일이 1.6배이고, purge도 더 깁니다. 이 PR의 첫 판은 이 모양을 골랐지만, 그 근거였던 "contentless만 optimize가 필요하다"는 여러 leaf에 걸친 색인에서 틀렸습니다.
   - 지운 토큰의 접두를 가진 항이 있을 때만 optimize. 판정 규칙이 FTS5 내부 형식에 기대므로 SQLite 버전마다 깨질 수 있습니다.
 - **받아들이는 단점:**
   - purge마다 색인 전체를 다시 씁니다(100,000블록에서 약 0.3 s).
-  - SQLite 3.43(`contentless_delete`)과 3.44(FTS5 `secure-delete`) 이상이 필요합니다. 기동 probe가 둘 다 시도합니다(E2).
+  - SQLite 3.43(`contentless_delete`) 이상이 필요합니다. 기동 probe가 시도합니다(E2).
   - contentless 표는 `snippet()`·`highlight()`를 쓸 수 없습니다. snippet은 원문 표에서 Python으로 만듭니다(PR3).
+
+**FTS5 `secure-delete` 옵션을 뺌 (#158, 2026-12-15):** 처음 결정은 contentless 표에 FTS5 `secure-delete` 옵션도 켰습니다. SQLite 3.55.0이 이것을 거부해(`'secure-delete' may not be used with a contentless_delete=1 table`) 색인 파일을 만들 수 없었습니다.
+- **원인(1차 출처):** SQLite 3.55.0 릴리스 노트와 FTS5 문서 6.13절은 "contentless-delete 표에 이 옵션을 거는 것은 이제 오류이고, 3.55.0 전에는 오류가 아니었지만 효과가 없었다"고 적습니다. contentless-delete 표에서 행을 지우면 그 rowid의 tombstone만 남고 색인 항목은 병합 때까지 남습니다(FTS5 문서 6.5절). 그래서 지운 바이트를 없애는 것은 처음부터 `forget`의 `'optimize'`(tombstone 행을 빼고 색인을 다시 씀)와 `PRAGMA secure_delete`(그렇게 비운 페이지를 0으로 씀)였습니다.
+- **측정(로컬 합성, PR #159 본문의 측정 스크립트):** 시험 `test_search_index.py`의 공유 segment 경우와 같은 모양(라운드 20개, 라운드마다 kept 블록 300개와 표식 블록 10개를 한 트랜잭션에)으로 5개 코퍼스를 만들고, `forget`처럼 지운 뒤 DB·WAL 파일의 표식 bigram 974개 가운데 남은 수를 셉니다. SQLite 3.45.1(시스템 Python 3.12.3), 3.50.4(uv CPython 3.13.13), 3.51.1(pysqlite3-binary), 3.55.0(apsw)입니다.
+
+| 구성 | 3.45.1 / 3.50.4 / 3.51.1 | 3.55.0 |
+|---|---|---|
+| optimize + `secure_delete=ON`, 옵션 켬 | 0 (0–0) | 거부 |
+| optimize + `secure_delete=ON`, 옵션 없음 | 0 (0–0) | 0 (0–0) |
+| optimize + `secure_delete=OFF` | 956 (946–973) | 956 (946–973) |
+| optimize 없음 + `secure_delete=ON` | 4 (2–5) | 4 (2–5) |
+
+  - 칸은 코퍼스 5개(각 1회, 같은 입력이면 같은 값)의 중앙값(범위)입니다. 옵션을 켠 줄과 끈 줄은 3.55 전 세 빌드에서 60개 조합 모두 같은 값이었습니다.
+- **결정:** 색인 DDL에서 이 옵션을 빼고, 색인 스키마 번호를 2로 올립니다. 옵션을 걸고 만든 옛 색인 파일은 index_version이 달라 지우고 since=0부터 다시 만듭니다. 기동 probe는 FTS5 `secure-delete`를 더 묻지 않습니다. 시험 머리줄이 실행한 SQLite 버전과 `secure_delete` 기본값을 적어, CI 잡마다 어떤 빌드에서 돌았는지 로그에 남습니다.
 
 **색인 파일 `<root>/cache/search.sqlite3`:**
 - 백업하지 않는 cache입니다(D9). 파일이 없거나 meta의 `hub_id`, `epoch`, `index_version`(스키마 번호, 분석기 id, 색인하는 Artifact type 목록) 가운데 하나가 다르면 파일을 지우고 since=0부터 다시 만듭니다. 그래서 다시 만들려면 Hub를 멈추고 파일을 지우면 됩니다. 추출기 버전이 바뀌는 것은 다시 만들 이유가 아닙니다.

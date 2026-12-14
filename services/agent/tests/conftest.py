@@ -2,6 +2,8 @@ import asyncio
 import inspect
 import json
 import secrets
+import sqlite3
+from contextlib import closing
 
 import httpx
 import pytest
@@ -12,6 +14,13 @@ from campuslife_hub.data_root import Layout
 from campuslife_hub.db import Database
 from campuslife_hub.identity import ensure_identity
 from campuslife_hub.lock import HubLock
+
+
+def pytest_report_header():
+    """The SQLite this run tests on: the search index and the purge tests behave by its version and secure_delete default."""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        (secure_delete,) = conn.execute("PRAGMA secure_delete").fetchone()
+    return f"sqlite3: SQLite {sqlite3.sqlite_version} (secure_delete default {secure_delete})"
 
 
 @pytest.hookimpl(tryfirst=True)

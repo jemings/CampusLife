@@ -274,6 +274,26 @@ async def test_an_index_built_by_another_index_version_is_built_again(db, device
     assert await held_sources(index) == expected
 
 
+async def test_an_index_made_with_fts5_s_secure_delete_option_by_schema_1_is_built_again_without_it(db, device, blob_store, index):
+    expected = await built_with_a_stray(db, device, blob_store, index)
+    index.close()
+    schema_1 = f"1:{search_index.ANALYZER.id}:{','.join(search_index.INDEXED_ARTIFACT_TYPES)}"
+    old = sqlite3.connect(index._path, isolation_level=None)
+    old.execute("INSERT INTO fts_config (k, v) VALUES ('secure-delete', 1)")
+    old.execute("UPDATE meta SET value = ? WHERE key = 'index_version'", (schema_1,))
+    old.close()
+
+    assert await index.catch_up(db, blob_store) > 0
+
+    assert await held_sources(index) == expected
+    rebuilt = sqlite3.connect(index._path)
+    try:
+        assert rebuilt.execute("SELECT v FROM fts_config WHERE k = 'secure-delete'").fetchall() == []
+        assert rebuilt.execute("SELECT value FROM meta WHERE key = 'index_version'").fetchone() == (search_index.INDEX_VERSION,)
+    finally:
+        rebuilt.close()
+
+
 @pytest.mark.parametrize("column", ["epoch", "hub_id"])
 async def test_an_index_built_for_another_epoch_or_hub_is_built_again(db, device, blob_store, index, column):
     expected = await built_with_a_stray(db, device, blob_store, index)
@@ -338,6 +358,21 @@ async def test_a_purge_leaves_no_byte_of_what_it_removed_in_the_index_files(defa
     assert await sources(index, "다른") != []
 
 
+async def test_a_purge_through_an_index_that_leaves_secure_delete_off_keeps_the_marker_in_the_index_files(default_secure_delete_off, db, device, blob_store, tmp_path, index, monkeypatch):
+    """The control of the test above: forget's own steps on a connection without PRAGMA secure_delete leave the bytes."""
+    monkeypatch.setattr(search_index, "secure_delete_problems", lambda conn: [])
+    hub = await marked(db, device, blob_store, tmp_path, index)
+    hooks = PurgeHooks()
+    hooks.register("search", index.forget)
+    [marked_extraction] = [artifact for artifact in await hub.artifacts("extraction") if MARKER.encode() in (await hub.body(artifact))[1]]
+
+    purged = await purge.purge_blob(db, blob_store, marked_extraction["input_hashes"][0], hooks=hooks)
+
+    assert purged.finished
+    left = cache_bytes(index)
+    assert [text for text in MARKER_BYTES if text in left] != []
+
+
 KEPT_BLOCKS = 6000
 ROUNDS = 20
 MARKED_PER_ROUND = 10
@@ -391,7 +426,6 @@ async def test_a_connection_deleting_with_secure_delete_off_leaves_the_marker_in
     index.close()
     control = sqlite3.connect(index._path, isolation_level=None)
     control.execute("PRAGMA secure_delete = OFF")
-    control.execute("INSERT INTO fts (fts, rank) VALUES ('secure-delete', 0)")
     control.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM docs WHERE original LIKE '%ZQXJ7731%')")
     control.execute("DELETE FROM docs WHERE original LIKE '%ZQXJ7731%'")
     control.execute("PRAGMA wal_checkpoint(TRUNCATE)")
