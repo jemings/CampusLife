@@ -5,8 +5,9 @@
   it alone, and the two for every chosen one.
 - POST /inbox/decide: those decisions, each its own Mutation, so one the Hub refuses does not hold back the others; a
   page then gives each one's answer.
-- GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, accepted with edits (#9 decision 3); a
-  create_item one also opens the new Item form of another kind (item_admin, #10 decision 9).
+- GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, its evidence quoted as on an Item's page,
+  accepted with edits (#9 decision 3); a create_item one also opens the new Item form of another kind (item_admin,
+  #10 decision 9).
 - GET /items/{id}: an Item with its evidence and, for a Note, the places its refs cite, each quoted from the blocks of
   its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; a Note forked from a note that was written
   again since says 새 버전 있음 (D9). POST /items/{id}/tags adds a Tag, a new one or one of the same name, and
@@ -307,10 +308,10 @@ def _now_at(item: dict, key: str) -> object:
     return item["fields"].get(key.removeprefix("fields.")) if key.startswith("fields.") else item.get(key)
 
 
-def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
+def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list[str]]) -> str:
     sid = suggestion["id"]
     parts = [f"<p>{escape(suggestion['action'])} · {escape(suggestion['state'])}</p>", _conflicts(snap, suggestion),
-             "<h2>Evidence</h2>", evidence.html(snap, suggestion["evidence"])]
+             "<h2>Evidence</h2>", evidence.html(snap, suggestion["evidence"], quotes)]
     if suggestion["state"] != "open":
         went = _where_it_went(snap, sid)
         parts.append(f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else "")
@@ -363,7 +364,8 @@ async def suggestion_page(request: Request, suggestion_id: str) -> Response:
     suggestion = await _suggestion(admin, suggestion_id)
     if suggestion is None:
         return page("Not found", "<p>No such Suggestion.</p>", status=404)
-    title, body = await admin.core.db.read(lambda snap: (label(snap, suggestion), _suggestion_page(snap, suggestion)))
+    quotes = await evidence.quotes(admin.core, suggestion["evidence"])
+    title, body = await admin.core.db.read(lambda snap: (label(snap, suggestion), _suggestion_page(snap, suggestion, quotes)))
     return page(title, body)
 
 
