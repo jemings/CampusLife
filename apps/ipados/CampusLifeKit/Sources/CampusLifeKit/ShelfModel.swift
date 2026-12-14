@@ -79,7 +79,7 @@ public final class ShelfModel: @unchecked Sendable {
             while latest(\.shelfReads) == mine {
                 let writes = latest(\.keepWrites)
                 let kept = keptBlobs().intersection(shown)
-                let wrote = update(if: { self.keepWrites == writes }) { state in
+                let wrote = update(if: { self.shelfReads == mine && self.keepWrites == writes }) { state in
                     state.shelf = shelf
                     state.kept = kept
                 }
