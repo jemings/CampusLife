@@ -1,0 +1,3 @@
+# Synthetic values gitleaks reads as keys, by finding fingerprint (commit:file:rule:line).
+# 68c9800: the UITestHub pairing secret of #16 PR8a, a fixed test value for a Hub inside a Debug build, replaced since.
+68c9800024be5023cbc08f2fe8686091e2e469c2:apps/ipados/CampusLife/UITestHub.swift:generic-api-key:21
