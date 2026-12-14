@@ -79,3 +79,22 @@ async def test_a_months_costs_add_up_as_the_gateway_counts_them_by_model_session
     assert "ProviderFailed" in march and "qa:april" not in march
     assert "Total: 7 USD" in april_page
     assert bad.status_code == 400
+
+
+async def test_a_months_sends_are_read_through_the_time_index_not_by_scanning_the_audit_log(tmp_path):
+    from test_provider_gateway import Planned
+
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+
+        def plans(tx):
+            planned = Planned(tx)
+            return spending.sends_between(planned, MARCH_IN_SEOUL, "2026-03-31T15:00:00.000Z"), planned.plans
+
+        sends, plans = await hub.core.db.write(plans)
+
+    assert sends
+    steps = [step for plan in plans for step in plan]
+    assert steps and not [step for step in steps if step.startswith("SCAN")], steps
