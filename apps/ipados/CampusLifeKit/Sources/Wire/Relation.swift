@@ -12,6 +12,12 @@ public struct RelationData: Sendable, Hashable, Codable {
     public var from: String
     public var type: RelationType
     public var to: String
+
+    public init(from: String, type: RelationType, to: String) {
+        self.from = from
+        self.type = type
+        self.to = to
+    }
 }
 
 /// tag/tag: a Tag row.
