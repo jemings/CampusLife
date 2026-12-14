@@ -227,7 +227,6 @@ public final class MaterialFiles: @unchecked Sendable {
         var at = bytes.start
         while at < bytes.size {
             if stopped() { throw CancellationError() }
-            try fetch.check()
             let read = try bytes.body.read(max: Int(min(Int64(Self.bufferBytes), bytes.size - at)))
             if read.isEmpty { throw HubTrouble.notReached("the answer ended \(bytes.size - at) bytes short") }
             do {
