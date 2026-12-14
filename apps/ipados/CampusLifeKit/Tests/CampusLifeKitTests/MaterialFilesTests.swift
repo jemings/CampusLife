@@ -311,7 +311,10 @@ struct MaterialFilesTests {
             firstEnd.value = try? materials.open(sha)
             firstDone.signal()
         }.start()
-        started.wait()
+        guard started.wait(timeout: .now() + 30) == .success else {
+            Issue.record("the first open never asked the Hub")
+            return
+        }
         let secondEnd = Box<Opened?>(nil)
         let secondDone = DispatchSemaphore(value: 0)
         Thread {
@@ -320,8 +323,8 @@ struct MaterialFilesTests {
         }.start()
         Thread.sleep(forTimeInterval: 0.2)
         release.signal()
-        firstDone.wait()
-        secondDone.wait()
+        #expect(firstDone.wait(timeout: .now() + 30) == .success)
+        #expect(secondDone.wait(timeout: .now() + 30) == .success)
 
         #expect(firstEnd.value == .ready(rig.copy()))
         #expect(secondEnd.value == .ready(rig.copy()))

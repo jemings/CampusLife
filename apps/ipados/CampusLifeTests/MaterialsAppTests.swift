@@ -44,7 +44,7 @@ struct MaterialsAppTests {
         return PDFDocument(data: data)
     }
 
-    @MainActor final class Overlay: NSObject, PDFPageOverlayViewProvider {
+    @MainActor final class Overlay: NSObject, @preconcurrency PDFPageOverlayViewProvider {
         func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
             nil
         }
