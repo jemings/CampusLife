@@ -204,7 +204,6 @@ public final class MaterialsModel: @unchecked Sendable {
     private func showReady(_ mine: Int, _ file: URL, purpose: Purpose) {
         lock.lock()
         defer { lock.unlock() }
-        guard generation == mine else { return }
         switch purpose {
         case .view:
             attempts += 1
@@ -218,7 +217,7 @@ public final class MaterialsModel: @unchecked Sendable {
     private func show(_ mine: Int, _ step: Step) {
         lock.lock()
         defer { lock.unlock() }
-        guard generation == mine, let now = current else { return }
+        guard let now = current else { return }
         set(now.with(step: step))
     }
 
