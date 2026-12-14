@@ -121,9 +121,15 @@ public struct MaterialShelf {
         return Recording(timeline: capture.timeline, segments: segments)
     }
 
-    /// A current rendition this build cannot read counts as none: what the Attachment's type gives without one.
+    /// A current rendition this build cannot read counts as none: what the Attachment's type gives without one. A Blob
+    /// name that is not a sha256 opens nothing: it would name a path, not a copy.
     private static func materialOf(_ attachment: Attachment, _ artifacts: [[String: JSONValue]]) -> Material {
-        (try? Material.of(attachment, artifacts: artifacts)) ?? ((try? Material.of(attachment, artifacts: [])) ?? .unsupported)
+        let material = (try? Material.of(attachment, artifacts: artifacts)) ?? ((try? Material.of(attachment, artifacts: [])) ?? .unsupported)
+        switch material {
+        case .original(let blob) where !isSHA256(blob): return .unsupported
+        case .rendition(_, let blob) where !isSHA256(blob): return .noRendition
+        default: return material
+        }
     }
 
     private static func newestFirst(_ one: Entry, _ other: Entry) -> Bool {
