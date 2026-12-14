@@ -32,8 +32,9 @@ final class NetworkCost: @unchecked Sendable {
 }
 
 /// "Hub의 자료" as the screens observe it: the shelf read from the cache, the open the user started, what is kept
-/// offline, and the text of the file open. ShelfModel reads off the main thread and holds no lock while it reads, so
-/// nothing the main thread calls waits for a reload: a clear runs at once even while a kept file is fetched.
+/// offline, and the text of the file open. ShelfModel reads off the main thread and holds its own lock only for the
+/// state in memory, so the state never waits for a reload; a keep or a clear waits at most for
+/// one listing of the copies folder a reload is making. A clear runs at once even while a kept file is fetched.
 @MainActor
 final class MaterialsScreen: ObservableObject {
     typealias Reading = ShelfModel.Reading
