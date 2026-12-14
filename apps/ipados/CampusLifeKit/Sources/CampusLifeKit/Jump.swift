@@ -47,7 +47,7 @@ public enum Jump: Sendable, Hashable {
     /// many pages: the Hub exports hidden slides too, so then slide N is page N (#16 decision 12). Nil otherwise, and the
     /// rendition opens at its start.
     public static func slidePage(slide: Int64, slides: Int64?, pages: Int) -> Int? {
-        guard let slides, slides == Int64(pages), 1 <= slide, slide <= slides else { return nil }
+        guard let slides, 1 <= slide, slide <= slides else { return nil }
         return Int(slide - 1)
     }
 }
