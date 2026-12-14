@@ -35,6 +35,7 @@ from typing import NamedTuple
 
 from campuslife_hub.search.analyzer import HANGUL_BIGRAM
 
+
 class Shape(NamedTuple):
     options: str
     configuration: tuple[str, ...]
