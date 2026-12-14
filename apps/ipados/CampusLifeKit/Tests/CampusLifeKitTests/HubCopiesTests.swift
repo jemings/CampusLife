@@ -5,7 +5,8 @@ import Wire
 @testable import CampusLifeKit
 
 /// The copies fetched from the Hub: the most bytes, the room on the volume, the order they go in, and the offline keep
-/// (#16 PR7, orchestrator decision 2026-12-07): automatic cleanup leaves a kept copy; the user's clear takes it too.
+/// (#16 PR7, orchestrator decisions 2026-12-07 and 2026-12-14): the cap and the room cleanup leave a kept copy; the
+/// last page's prune takes it once no cached row names its Blob, and the user's clear takes it too.
 struct HubCopiesTests {
     let rig: MaterialRig
 

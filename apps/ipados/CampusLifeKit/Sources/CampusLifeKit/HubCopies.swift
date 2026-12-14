@@ -19,8 +19,9 @@ public func isSHA256(_ text: String) -> Bool {
 ///
 /// mostBytes bounds the copies and parts not kept; of those, the ones opened or written longest ago go first, and go
 /// too when the volume has no room for a fetch. A part a Fetch is writing never goes that way. A kept Blob's copy and
-/// part count toward no bound and go only with the user's clear or a move to another Hub (#16 PR7, orchestrator
-/// decision 2026-12-07): cleanup the app runs by itself leaves what the user chose, while a clear means to free the space.
+/// part count toward no bound and never go to make room (#16 PR7, orchestrator decision 2026-12-07); the last page's
+/// prune takes them with their keep once no cached row names the Blob, and the user's clear or a move to another Hub
+/// takes them too (decision 2026-12-14).
 public final class HubCopies: @unchecked Sendable {
     /// What every operation of a taken Fetch throws: a clear, or a prune that dropped its part, came, and the fetch
     /// writes and keeps nothing more.
@@ -259,8 +260,8 @@ public final class HubCopies: @unchecked Sendable {
         room() < Self.roomMargin
     }
 
-    /// The user's offline keep of sha256: its copy, here now or fetched later, stays through every cleanup the app runs
-    /// by itself. The keep is on the disk before this returns.
+    /// The user's offline keep of sha256: its copy, here now or fetched later, stays out of the cap and the cleanup for
+    /// room while a cached row names the Blob. The keep is on the disk before this returns.
     public func keep(_ sha256: String) throws {
         guard isSHA256(sha256) else { throw NotSHA256(name: sha256) }
         try locked {
