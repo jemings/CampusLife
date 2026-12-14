@@ -154,7 +154,7 @@ public final class HubCopies: @unchecked Sendable {
                 if FileManager.default.fileExists(atPath: part.path) { throw error }
                 throw Taken()
             }
-            guard digest == sha256 else {
+            guard digest == sha256 || !digest.isEmpty else {
                 try? FileManager.default.removeItem(at: part)
                 return nil
             }
