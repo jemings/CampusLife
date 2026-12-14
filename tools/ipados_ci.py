@@ -93,6 +93,10 @@ def count_xcresult(summary: Mapping) -> RunCounts:
     return RunCounts(summary["passedTests"], failed, summary["skippedTests"])
 
 
+def passed_in_bundle(tests: Mapping, bundle: str) -> int:
+    raise RunRejected("not built")
+
+
 def require_a_passing_run(counts: RunCounts) -> None:
     if counts.failed:
         raise RunRejected(f"{counts.failed} failed")
@@ -211,6 +215,10 @@ def _read_xcresult_summary(bundle: str) -> Mapping:
     return json.loads(completed.stdout)
 
 
+def _read_xcresult_tests(bundle: str) -> Mapping:
+    raise RunRejected("not built")
+
+
 def _read_xunit_reports(paths: list[str]) -> list[str]:
     if not paths:
         raise RunRejected("no xunit report given")
@@ -240,7 +248,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Judgements the ipados workflow makes about its own runs.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("xunit").add_argument("files", nargs="*")
-    commands.add_parser("xcresult").add_argument("bundle")
+    xcresult = commands.add_parser("xcresult")
+    xcresult.add_argument("bundle")
+    xcresult.add_argument("--require-bundle", action="append", default=[], metavar="NAME")
     simulator = commands.add_parser("simulator")
     simulator.add_argument("--name", required=True)
     simulator.add_argument("--runtime", required=True)
