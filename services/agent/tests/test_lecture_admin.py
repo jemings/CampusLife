@@ -529,7 +529,7 @@ async def test_a_fork_of_a_quiz_the_contract_lets_go_without_choices_writes_its_
         [fork] = [item for item in await hub.items() if item["kind"] == "note"]
 
     assert shown.status_code == 200 and forked.status_code == 303, forked.text
-    assert fork["body"].endswith("\n\n균형 잡힌 이진 탐색 트리의 탐색 시간은?[^3]")
+    assert fork["body"].endswith("\n\n균형 잡힌 이진 탐색 트리의 탐색 시간은?[^2]")
 
 
 async def test_a_note_job_waiting_to_try_again_is_not_regenerated(tmp_path):
