@@ -60,7 +60,7 @@ struct MaterialShelfTests {
         return try row("item", id, data)
     }
 
-    static func relation(_ from: String, _ type: String = "about", _ to: String) throws -> CachedRow {
+    static func relation(_ from: String, _ to: String, type: String = "about") throws -> CachedRow {
         let id = "\(from)|\(type)|\(to)"
         return try row("relation", id, ["id": .string(id), "from": .string(from), "type": .string(type), "to": .string(to)])
     }
@@ -155,7 +155,7 @@ struct MaterialShelfTests {
             try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
             try Self.attachment(Self.a2, capture: Self.c2, blob: "2", name: "기타.pdf"),
             try Self.relation("attachment:\(Self.a1)", "item:\(Self.course)"),
-            try Self.relation("item:\(Self.otherCourse)", "evidence", "attachment:\(Self.a1)"),
+            try Self.relation("item:\(Self.otherCourse)", "attachment:\(Self.a1)", type: "evidence"),
         ])
 
         #expect(shelf.courses.map(\.title) == ["알고리즘", "자료구조"])

@@ -67,7 +67,7 @@ struct HubCopiesTests {
         let (a, b, _) = three()
         try open(rig.materials(), a)
         let rig = rig
-        let total = HubCopies.roomMargin + 1_999
+        let total = HubCopies.roomMargin + 999
         let tight = rig.materials(HubCopies(directory: rig.copiesDir, now: { rig.clock.value }, room: { total - rig.bytesHere() }))
 
         #expect(try tight.open(b) == .unavailable(.noRoom))
