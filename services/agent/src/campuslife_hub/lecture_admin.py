@@ -1,4 +1,4 @@
-"""Lecture sessions and their AI notes on the admin listener (#8 decisions 22, 24, 25 and 27).
+"""Lecture sessions and their AI notes on the admin listener (#8 decisions 22, 23, 24, 25 and 27).
 
 - GET /lectures: the lecture sessions, the latest date first.
 - GET /lectures/{id}: the session's AI note, the current lecture_note Artifact about it (decision 4), block by block
@@ -10,6 +10,12 @@
   order, each block that rests on something ending in a footnote mark [^k] whose ref in fields.refs holds the
   block's Locators (decision 25).
 - POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
+- Held back, on the session's page: the recordings and photos a policy keeps from the provider of their job or of the
+  note. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming each
+  Attachment with the policy shown; one held stricter elsewhere (an open conflict, another Capture) says why; a provider
+  kept off the allow-list points to the Providers page instead (decision 23).
+- POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
+  patch that lost its compare-and-set shows the way to the Conflicts page.
 
 What a note holds came from a model, and a session's title from a user: each is escaped where it is written.
 """
@@ -27,7 +33,7 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, citations, evidence, lectures, purge, qa, store
+from . import artifacts, citations, evidence, lectures, policy, purge, qa, store
 from .admin_page import page
 from .approvals_admin import KIND_OF
 from .db import Snapshot
@@ -36,7 +42,9 @@ from .item_form import hidden, in_display_zone, new_id
 from .jobs import Job, JobState
 from .listing import LectureSessionSummary, lecture_session, lecture_sessions
 from .providers import Capability
+from .providers import settings as provider_settings
 from .review_admin import UUID, applied_or_refused, refused
+from .search_admin import files_of
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -47,6 +55,8 @@ router = APIRouter()
 SESSION_ROWS = 200
 ERROR_CHARS = 300
 FORKED_TITLE = "{title} 노트"
+FROM = "from:"
+"""The prefix of a field naming an Attachment the allow form patches, its value the policy the page showed."""
 
 
 def _admin(request: Request) -> Admin:
@@ -230,6 +240,44 @@ def _fork_form(session_id: str, note: dict) -> str:
     )
 
 
+def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
+    """The recordings and photos of the session a policy keeps from the provider of their job or of the note (decision
+    23): by Capture, a 이 녹음 클라우드 처리 허용 form for those whose own policy is below cloud_allowed, and why for those
+    held stricter elsewhere; and the providers set but kept off the allow-list, which no cloud permission helps."""
+    gateway = admin.gateway
+    if gateway is None:
+        return ""
+    takes = {capability: gateway.takes_in(snap, capability) for capability in Capability}
+    allowable: dict[str, dict[str, str]] = {}
+    stricter = []
+    for each in lectures.session_inputs(snap, session_id):
+        effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
+        if effective in takes[lectures.CAPABILITY[each.job_type]] and effective in takes[Capability.GENERATE]:
+            continue
+        own = each.attachment["cloud_policy"]
+        if own != lectures.CLOUD:
+            allowable.setdefault(each.capture["id"], {})[each.attachment["id"]] = own
+        else:
+            stricter.append(f'<p class="warning">{files_of(snap, each.sha256)} is still held back: {escape(lectures.held_stricter(snap, each.sha256))}.</p>')
+    parts = []
+    for capture_id, seen in allowable.items():
+        fields = "".join(hidden(f"{FROM}{attachment_id}", own) for attachment_id, own in seen.items())
+        policies = ", ".join(sorted(set(seen.values())))
+        parts.append(
+            f'<form method="post" action="/lectures/{escape(session_id)}/allow-cloud">{hidden("capture", capture_id)}{hidden("seed", new_id())}{fields}'
+            f"<p>{_plural(len(seen), '{n} recording or photo', '{n} recordings and photos')} of a Capture {'is' if len(seen) == 1 else 'are'} "
+            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>이 녹음 클라우드 처리 허용</button> "
+            "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
+            "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
+        )
+    settings = provider_settings.read(snap)
+    local = dict(gateway.providers())
+    off_list = sorted({route.provider for route in settings.routes.values() if not local.get(route.provider, False) and route.provider not in settings.allowed})
+    parts += [f'<p class="warning">{escape(name)} is not on the provider allow-list, so nothing goes to it: allow it on the '
+              '<a href="/providers">Providers page</a>.</p>' for name in off_list]
+    return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
+
+
 def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
     session = seen.session
     parts = [f"<p>{escape(' · '.join(part for part in (session.date, session.course) if part))}</p>", "<h2>AI note</h2>",
@@ -237,6 +285,7 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
     parts.append(_job_line(admin, session.id, seen.job))
+    parts.append(_held_back(admin, snap, session.id))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
     if older:
         parts.append("<h2>Older notes</h2><ul>" + "".join(
@@ -327,4 +376,32 @@ async def regenerate_form(request: Request, session_id: str) -> Response:
         return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
                     f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
     admin.runner.wake()
+    return RedirectResponse(f"/lectures/{session_id}", status_code=303)
+
+
+@router.post("/lectures/{session_id}/allow-cloud")
+async def allow_cloud_form(request: Request, session_id: str) -> Response:
+    admin = _admin(request)
+    form = await request.form()
+    capture_id, seed = str(form.get("capture") or ""), str(form.get("seed") or "")
+    seen = {str(name).removeprefix(FROM): str(value) for name, value in form.multi_items() if str(name).startswith(FROM)}
+    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or not seen or not all(UUID.fullmatch(each) for each in seen):
+        return refused("Allow from the session's page: it names the Capture, its recordings and photos and what each is now.")
+    about = await admin.core.db.read(lambda snap: lectures.sessions_about(snap, lectures.recordings_and_photos(snap, capture_id)))
+    if session_id not in about:
+        return page("Not found", "<p>No such lecture session, or no such recording of it.</p>", status=404)
+    if admin.gateway is None:
+        return page("Not allowed", '<p class="warning">This Hub runs without a provider gateway; nothing is sent to a provider.</p>', status=503)
+    try:
+        done = await lectures.allow_cloud(admin.core, admin.runner.context, capture_id, seen, seed, now=admin.clock())
+    except lectures.NotAllowable as error:
+        return refused(str(error))
+    admin.runner.wake()
+    lost = [result for result in done.results if result["result"] == "conflict"]
+    if lost:
+        return page("Not allowed", (
+            f'<p class="warning">{_plural(len(lost), "{n} recording or photo was", "{n} recordings and photos were")} changed since the page '
+            'was drawn, so the Hub kept what was there and retried nothing for it: see the <a href="/conflicts">Conflicts page</a>.</p>'
+            f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>'
+        ), status=409)
     return RedirectResponse(f"/lectures/{session_id}", status_code=303)
