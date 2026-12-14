@@ -54,7 +54,7 @@ public final class ShelfModel: @unchecked Sendable {
     ) {
         self.rows = rows
         let copies = files.copies
-        self.keptBlobs = keptBlobs ?? { copies.keptBlobs() }
+        self.keptBlobs = keptBlobs ?? { [] }
         self.files = files
         self.exports = exports
         self.run = run
