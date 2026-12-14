@@ -108,8 +108,8 @@ public final class MaterialFiles: @unchecked Sendable {
     }
 
     private func here(_ sha256: String) -> Opened? {
-        if originals.has(sha256) { return .ready(originals.file(sha256)) }
-        return copies.copy(sha256).map(Opened.ready)
+        if let copy = copies.copy(sha256) { return .ready(copy) }
+        return originals.has(sha256) ? .ready(originals.file(sha256)) : nil
     }
 
     /// Fetches with the Hub hub names now, unless an open of the same Blob did meanwhile. A fetch a clear or a prune
