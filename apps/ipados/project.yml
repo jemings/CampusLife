@@ -10,6 +10,10 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+  configs:
+    # UITestHub and its launch argument exist under DEBUG only (#16 PR8 decision 8).
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 targets:
   CampusLife:
     type: application
