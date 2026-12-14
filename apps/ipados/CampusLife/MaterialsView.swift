@@ -277,11 +277,25 @@ struct DocumentPane: View {
     let turned: (Int) -> Void
     @State private var document: PDFDocument?
     @State private var unreadable = false
+    /// The page the reader is on, once it turned; until then the one asked for.
+    @State private var current: Int?
 
     var body: some View {
         Group {
             if let document {
-                PDFPaneView(document: document, page: page, turned: turned)
+                PDFPaneView(document: document, page: page, turned: { turnedTo in
+                    current = turnedTo
+                    turned(turnedTo)
+                })
+                .overlay(alignment: .bottomTrailing) {
+                    Text("\(min(current ?? page, document.pageCount - 1) + 1) / \(document.pageCount)쪽")
+                        .font(.caption.monospacedDigit())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding()
+                        .accessibilityIdentifier("pdf-page")
+                }
             } else if unreadable {
                 ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
             } else {
@@ -290,6 +304,7 @@ struct DocumentPane: View {
         }
         .task(id: Shown(file: file, attempt: attempt)) {
             unreadable = false
+            current = nil
             if let opened = PDFDocument(url: file) {
                 document = opened
                 screen.placeSlide(pages: opened.pageCount)

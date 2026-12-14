@@ -1,0 +1,263 @@
+#if DEBUG
+import CampusLifeKit
+import Foundation
+import UIKit
+import Wire
+
+/// The Hub the UI tests talk to (#16 PR8 decision 8): a transport inside the app, on only when a Debug build is launched
+/// with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
+/// https://fake-hub.invalid, with a data folder and a Keychain service of the launch's own. "pairing" starts unpaired;
+/// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, and an open conflict on that note's
+/// body. A conflict.resolve it takes resolves the record in its feed, as the Hub does.
+final class UITestHub: HubTransport, @unchecked Sendable {
+    enum Scenario: String {
+        case pairing
+        case seeded
+    }
+
+    static let url = URL(string: "https://fake-hub.invalid")!
+    static let hubID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
+    static let epoch = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
+    static let secret = "0123456789abcdef0123456789abcdef"
+    static let deviceID = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+    static let token = "ui-test-token"
+    static let course = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+    static let capture = "16fd2706-8baf-433b-82eb-8c7fada847da"
+    static let attachment = "7d444840-9dc0-41c2-8a1b-5f0b6e8f3a21"
+    static let note = "9b2f6c1e-4a3d-4e8b-9c7a-2d1e0f3a4b5c"
+    static let record = "3e5a7c9d-1b2f-4d6e-8a0c-4f6b8d0e2a1c"
+
+    private struct Row {
+        let entity: String
+        let id: String
+        let rev: Int64
+        let data: [String: JSONValue]
+    }
+
+    private let lock = NSLock()
+    private var rows: [String: Row] = [:]
+    private var seq: Int64 = 0
+    private var results: [String: JSONValue] = [:]
+    private var blobs: [String: Data] = [:]
+
+    init(_ scenario: Scenario) {
+        if scenario == .seeded { seed() }
+    }
+
+    /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
+    /// transport, and for "seeded" a pairing as soon as the passes can run.
+    static func launch(_ name: String) throws -> Launch {
+        guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "uitest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let hub = UITestHub(scenario)
+        return Launch(
+            directory: directory,
+            keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
+            transports: Transports(pairing: hub, hub: { hub }),
+            started: { parts in
+                guard scenario == .seeded else { return }
+                _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
+            }
+        )
+    }
+
+    func send(_ request: HubRequest) throws -> HubResponse {
+        lock.lock()
+        defer { lock.unlock() }
+        return answer(request)
+    }
+
+    private func answer(_ request: HubRequest) -> HubResponse {
+        let parts = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+        var query: [String: String] = [:]
+        for item in parts?.queryItems ?? [] {
+            query[item.name] = item.value ?? ""
+        }
+        let path = request.url.path
+        switch (request.method, path) {
+        case ("POST", "/v1/pair"):
+            guard let body = json(request.body), body["secret"] == .string(Self.secret) else { return refusal(401, "unauthorized") }
+            return ok(200, ["device_id": .string(Self.deviceID), "token": .string(Self.token)])
+        case ("GET", "/v1/hub"):
+            return ok(200, [
+                "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "contract_version": .integer(1),
+                "min_contract_version": .integer(1),
+            ])
+        case ("POST", "/v1/devices/me/status"):
+            return response(204, Data())
+        case ("POST", "/v1/mutations"):
+            guard let body = json(request.body), case .array(let batch)? = body["mutations"] else { return refusal(400, "invalid_request") }
+            return ok(200, ["results": .array(batch.map(judge))])
+        case ("GET", "/v1/changes"):
+            guard let since = query["since"].flatMap({ Int64($0) }) else { return refusal(400, "invalid_request") }
+            return changes(since: since, limit: query["limit"].flatMap { Int($0) } ?? 500)
+        case ("GET", _) where path.hasPrefix("/v1/blobs/"):
+            return blob(String(path.dropFirst("/v1/blobs/".count)), range: request.headers.first { $0.key.lowercased() == "range" }?.value)
+        default:
+            return refusal(404, "not_found")
+        }
+    }
+
+    /// What the Hub's applier does with each Mutation the app sends, enough for the flows: a create writes its row, a
+    /// patch or a resolve writes its set, and a resolve resolves its record.
+    private func judge(_ element: JSONValue) -> JSONValue {
+        guard case .object(let mutation) = element, case .string(let id)? = mutation["mutation_id"] else {
+            return .object(["mutation_id": .string(""), "result": .string("rejected"), "reason": .string("schema")])
+        }
+        if let first = results[id] {
+            return .object(["mutation_id": .string(id), "result": .string("duplicate"), "original": first])
+        }
+        switch mutation["op"] {
+        case .string("create")?:
+            if case .string(let entity)? = mutation["entity"], case .string(let rowID)? = mutation["id"], case .object(var data)? = mutation["data"] {
+                data["id"] = .string(rowID)
+                if entity == "item" { data["schema_version"] = .integer(1) }
+                write(entity, rowID, data)
+            }
+        case .string("patch")?:
+            if case .string(let entity)? = mutation["entity"], case .string(let rowID)? = mutation["id"], case .object(let set)? = mutation["set"] {
+                written(entity, rowID, set)
+            }
+        case .string("conflict.resolve")?:
+            if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
+               case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
+                if case .object(let set)? = mutation["set"] {
+                    written(String(target[..<colon]), String(target[target.index(after: colon)...]), set)
+                }
+                var resolved = record.data
+                resolved["set"] = nil
+                resolved["resolved"] = .object(["at": .string(Instant.current().text), "mutation_id": .string(id)])
+                write("conflict_record", recordID, resolved)
+            }
+        default:
+            break
+        }
+        let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("applied")])
+        results[id] = result
+        return result
+    }
+
+    private func written(_ entity: String, _ id: String, _ set: [String: JSONValue]) {
+        guard var data = rows["\(entity)/\(id)"]?.data else { return }
+        for (key, change) in set {
+            guard case .object(let entry) = change, let to = entry["to"] else { continue }
+            if key.hasPrefix("fields.") {
+                var fields: [String: JSONValue] = [:]
+                if case .object(let members)? = data["fields"] { fields = members }
+                fields[String(key.dropFirst("fields.".count))] = to == .null ? nil : to
+                data["fields"] = .object(fields)
+            } else {
+                data[key] = to == .null ? nil : to
+            }
+        }
+        write(entity, id, data)
+    }
+
+    private func write(_ entity: String, _ id: String, _ data: [String: JSONValue]) {
+        seq += 1
+        var row = data
+        if entity == "item" { row["rev"] = .integer(seq) }
+        rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: row)
+    }
+
+    private func changes(since: Int64, limit: Int) -> HubResponse {
+        let after = rows.values.filter { $0.rev > since }.sorted { $0.rev < $1.rev }
+        let page = after.prefix(limit)
+        let changes: [JSONValue] = page.map { row in
+            .object([
+                "entity": .string(row.entity), "id": .string(row.id), "rev": .integer(row.rev), "deleted": .bool(false),
+                "data": .object(row.data),
+            ])
+        }
+        return ok(200, [
+            "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "changes": .array(changes),
+            "next_since": .integer(page.last?.rev ?? since), "has_more": .bool(after.count > page.count),
+        ])
+    }
+
+    /// GET /v1/blobs/{sha256} as sync_blobs.py answers it: the whole Blob, or with Range bytes=N- the rest from N.
+    private func blob(_ sha256: String, range: String?) -> HubResponse {
+        guard let bytes = blobs[sha256] else { return refusal(404, "not_found") }
+        let size = bytes.count
+        var headers = ["Content-Type": "application/octet-stream", "ETag": "\"\(sha256)\""]
+        guard let range, range.hasPrefix("bytes="), range.hasSuffix("-"), let from = Int(range.dropFirst("bytes=".count).dropLast()) else {
+            headers["Content-Length"] = String(size)
+            return response(200, bytes, headers)
+        }
+        guard from < size else {
+            headers["Content-Range"] = "bytes */\(size)"
+            return response(416, Data(), headers)
+        }
+        headers["Content-Range"] = "bytes \(from)-\(size - 1)/\(size)"
+        headers["Content-Length"] = String(size - from)
+        return response(206, bytes.subdata(in: from..<size), headers)
+    }
+
+    private func seed() {
+        let pdf = Self.pages(3)
+        var digest = SHA256()
+        digest.update(pdf)
+        let sha = digest.hex()
+        blobs[sha] = pdf
+        write("item", Self.course, [
+            "id": .string(Self.course), "kind": .string("course"), "schema_version": .integer(1), "title": .string("자료구조"),
+            "fields": .object([:]),
+        ])
+        write("capture", Self.capture, [
+            "id": .string(Self.capture), "device_id": .string(Self.deviceID), "created_at": .string("2026-03-02T00:30:00.000Z"),
+            "origin": .object(["type": .string("import")]),
+        ])
+        write("attachment", Self.attachment, [
+            "id": .string(Self.attachment), "capture_id": .string(Self.capture), "blob_sha256": .string(sha),
+            "role": .string("file"), "original_filename": .string("트리.pdf"), "detected_mime": .string("application/pdf"),
+            "cloud_policy": .string("local_only"),
+        ])
+        let relation = "attachment:\(Self.attachment)|about|item:\(Self.course)"
+        write("relation", relation, [
+            "id": .string(relation), "from": .string("attachment:\(Self.attachment)"), "type": .string("about"),
+            "to": .string("item:\(Self.course)"),
+        ])
+        write("item", Self.note, [
+            "id": .string(Self.note), "kind": .string("note"), "schema_version": .integer(1), "title": .string("트리 정리"),
+            "body": .string("트리는 비선형 구조다."), "fields": .object([:]),
+        ])
+        write("conflict_record", Self.record, [
+            "id": .string(Self.record), "entity_ref": .string("item:\(Self.note)"),
+            "set": .object(["body": .object([
+                "from_hash": .string(textHash("트리는 계층 구조다.")), "to": .string("트리는 계층을 이루는 비선형 구조다."),
+            ])]),
+        ])
+    }
+
+    /// A PDF of count pages, each saying its number.
+    static func pages(_ count: Int) -> Data {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        return renderer.pdfData { context in
+            for page in 1...count {
+                context.beginPage()
+                ("\(page)쪽" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 48)])
+            }
+        }
+    }
+
+    private func json(_ body: Data?) -> [String: JSONValue]? {
+        try? WireJSON.decode([String: JSONValue].self, from: body ?? Data())
+    }
+
+    private func ok(_ status: Int, _ body: [String: JSONValue]) -> HubResponse {
+        response(status, (try? WireJSON.encode(body)) ?? Data(), ["Content-Type": "application/json"])
+    }
+
+    private func refusal(_ status: Int, _ code: String) -> HubResponse {
+        ok(status, ["code": .string(code), "message": .string("refused: \(code)")])
+    }
+
+    private func response(_ status: Int, _ body: Data, _ headers: [String: String] = [:]) -> HubResponse {
+        var stamped = headers
+        stamped["CampusLife-Hub-Id"] = Self.hubID
+        stamped["CampusLife-Epoch"] = Self.epoch
+        return HubResponse(status: status, headers: stamped, body: body)
+    }
+}
+#endif

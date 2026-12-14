@@ -1,0 +1,120 @@
+import CampusLifeKit
+import SwiftUI
+import Wire
+
+/// "확인 필요": what the Hub did not take, latest answer first, with why; each can be read, dropped, or followed to the
+/// note or the conflict it was about. Nothing here sends it again (#16 PR8 decision 5).
+struct RejectedView: View {
+    @ObservedObject var screen: RejectedScreen
+    let notes: Set<String>
+    let toConflict: (String) -> Void
+    let toNote: (String) -> Void
+    @State private var viewing: Rejected.Entry?
+    @State private var discarding: Rejected.Entry?
+
+    var body: some View {
+        List {
+            if screen.entries.isEmpty {
+                Text("확인할 것이 없습니다.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(screen.entries) { entry in
+                Button {
+                    viewing = entry
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.what(entry))
+                        Text(entry.refusal.text).font(.caption).foregroundStyle(.secondary)
+                        if let when = Self.when(entry) {
+                            Text(when).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .swipeActions {
+                    if entry.discardable {
+                        Button("버리기", role: .destructive) { discarding = entry }
+                    }
+                }
+            }
+        }
+        .navigationTitle("확인 필요")
+        .sheet(item: $viewing) { entry in
+            NavigationStack {
+                ScrollView {
+                    Text(Self.pretty(entry.body))
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle(Self.what(entry))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { viewing = nil }
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if entry.entity == "conflict_record" {
+                            Button("충돌로 가기") {
+                                viewing = nil
+                                toConflict(entry.entityID)
+                            }
+                        } else if entry.entity == "item", notes.contains(entry.entityID) {
+                            Button("노트로 가기") {
+                                viewing = nil
+                                toNote(entry.entityID)
+                            }
+                        }
+                        if entry.discardable {
+                            Button("버리기", role: .destructive) {
+                                viewing = nil
+                                discarding = entry
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "이 변경을 버릴까요? Hub에 다시 보내지 않습니다.", isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
+        ) { entry in
+            Button("버리기", role: .destructive) { screen.discard(entry) }
+        }
+        .onAppear { screen.reload() }
+    }
+
+    private var discardAsked: Binding<Bool> {
+        Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
+    }
+
+    static func what(_ entry: Rejected.Entry) -> String {
+        switch (entry.op, entry.entity) {
+        case ("create", "item"): "항목 만들기"
+        case ("create", "relation"): "연결 만들기"
+        case ("create", "tag"): "태그 만들기"
+        case ("patch", _): "고치기"
+        case ("delete", _): "휴지통으로 옮기기"
+        case ("restore", _): "휴지통에서 되돌리기"
+        case ("conflict.resolve", _): "충돌 해소"
+        case ("suggestion.accept", _): "제안 수락"
+        case ("suggestion.dismiss", _): "제안 넘기기"
+        case ("capture.commit", _): "수집 올리기"
+        default: entry.op
+        }
+    }
+
+    static func when(_ entry: Rejected.Entry) -> String? {
+        entry.answeredAtMs.map { milliseconds in
+            Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(date: .abbreviated, time: .shortened)
+        }
+    }
+
+    /// The Mutation as sent, its JSON indented.
+    static func pretty(_ body: String) -> String {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(body.utf8)),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: data, encoding: .utf8)
+        else { return body }
+        return text
+    }
+}

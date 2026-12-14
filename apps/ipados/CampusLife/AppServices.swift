@@ -16,32 +16,105 @@ final class AppServices {
     let status: SyncStatus
     let schedule: ForegroundSchedule
     let materials: MaterialsScreen
+    let notes: NotesScreen
+    let conflicts: ConflictsScreen
+    let rejected: RejectedScreen
+    private let link: DeviceLink
+    private let work: StoreWork
 
-    private init(pairing: PairingScreen, status: SyncStatus, schedule: ForegroundSchedule, materials: MaterialsScreen) {
-        self.pairing = pairing
+    private init(parts: Parts, status: SyncStatus, materials: MaterialsScreen, work: StoreWork) {
+        pairing = PairingScreen(model: parts.pairing)
         self.status = status
-        self.schedule = schedule
+        schedule = parts.schedule
         self.materials = materials
+        notes = NotesScreen(notes: Notes(data: parts.items), work: work)
+        conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
+        rejected = RejectedScreen(rejected: parts.rejected, work: work)
+        link = parts.link
+        self.work = work
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
         do {
-            let parts = try Parts(at: try Parts.dataDirectory(), deviceName: UIDevice.current.name)
+            let launch = try Launch.current()
+            let parts = try Parts(
+                at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
+                transports: launch.transports
+            )
             let status = SyncStatus(schedule: parts.schedule)
             let link = parts.link
             let materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+            let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
+            let services = AppServices(parts: parts, status: status, materials: materials, work: work)
             parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
                 Task { @MainActor in
                     status.ended(outcome)
-                    materials.reload()
+                    services.reload()
                 }
             }
-            return .success(AppServices(
-                pairing: PairingScreen(model: parts.pairing), status: status, schedule: parts.schedule, materials: materials
-            ))
+            launch.started(parts)
+            return .success(services)
         } catch {
             return .failure(OpenFailure(description: "\(error)"))
         }
+    }
+
+    /// Reads every screen from the store again, as after a pass.
+    func reload() {
+        materials.reload()
+        notes.reload()
+        conflicts.reload()
+        rejected.reload()
+    }
+
+    /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does.
+    func open(_ locator: Locator) {
+        let link = link
+        let materials = materials
+        work.perform({ () -> Cited in
+            let rows = try link.cached(MaterialShelf.entities)
+            let jump = Jump.of(locator, recording: { MaterialShelf.recording($0, in: rows) })
+            return Cited(jump: jump, name: locator.blob.flatMap { MaterialShelf.named($0, in: rows).name })
+        }, then: { result in
+            if case .success(let cited) = result, let jump = cited.jump {
+                materials.open(jump, name: cited.name)
+            }
+        })
+    }
+}
+
+/// Where a citation opens, and the name of the file it names.
+private struct Cited: Sendable {
+    let jump: Jump?
+    let name: String?
+}
+
+/// How the app was started: as itself, or in a Debug build for a UI test against UITestHub (#16 PR8 decision 8).
+struct Launch {
+    let directory: URL
+    let keychainService: String
+    let transports: Transports
+    /// Runs once the passes can run.
+    let started: (Parts) -> Void
+
+    static func current() throws -> Launch {
+        #if DEBUG
+        if let scenario = UserDefaults.standard.string(forKey: "UITestHub") {
+            return try UITestHub.launch(scenario)
+        }
+        #endif
+        return Launch(directory: try Parts.dataDirectory(), keychainService: Parts.keychainService, transports: .live, started: { _ in })
+    }
+}
+
+/// What Parts reaches the Hub through: the pairing's transport, which never reuses a connection or sends twice, and
+/// the one every other call makes a client on.
+struct Transports: Sendable {
+    let pairing: any HubTransport
+    let hub: @Sendable () -> any HubTransport
+
+    static var live: Transports {
+        Transports(pairing: PairingTransport(), hub: { URLSessionTransport() })
     }
 }
 
@@ -53,11 +126,15 @@ struct Parts {
     let link: DeviceLink
     let pairing: PairingModel
     let materials: MaterialFiles
+    /// The write seams of user data; each write starts the passes again.
+    let items: UserData
+    let conflicts: Conflicts
+    let rejected: Rejected
     let cost = NetworkCost()
     /// Where the save sheet's copies are linked, on the volume of the copies; ShelfModel empties it as it starts.
     let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
-    init(at directory: URL, deviceName: String) throws {
+    init(at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live) throws {
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
@@ -67,10 +144,11 @@ struct Parts {
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let store = SyncStore(db: db, files: files, copies: copies, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let transport = transports.hub
         link = DeviceLink(
-            vault: PairingVault(store: KeychainItem(service: Self.keychainService, account: "link")),
-            store: store, schedule: schedule, pairing: Pairing(),
-            client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: URLSessionTransport()) },
+            vault: PairingVault(store: KeychainItem(service: keychainService, account: "link")),
+            store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
+            client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) },
             engine: { SyncEngine(store: store, hub: $0, appVersion: version, now: now) },
             appVersion: version
         )
@@ -78,9 +156,12 @@ struct Parts {
         let network = cost
         materials = MaterialFiles(
             originals: files, copies: copies,
-            hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: URLSessionTransport()) } },
+            hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) } },
             metered: { network.isExpensive }
         )
+        items = UserData(db: db, wrote: { paired.wrote() })
+        conflicts = Conflicts(db: db, wrote: { paired.wrote() })
+        rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
