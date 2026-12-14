@@ -20,21 +20,19 @@ file and is escaped like anything else shown. An instant is shown and typed in D
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
-from campuslife_contracts import canonical_json
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import artifacts, inbox, item_form, mutations, store
+from . import evidence, inbox, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
@@ -65,107 +63,9 @@ def _admin(request: Request) -> Admin:
     return request.app.state.admin
 
 
-def _ms(milliseconds: int) -> str:
-    seconds = milliseconds // 1000
-    return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
-
-
-def locator_text(locator: dict) -> str:
-    """Where a Locator points, as a person reads it (#9 decision 10). Not escaped."""
-    match locator.get("kind"):
-        case "pdf_page":
-            return f"p.{locator['page']}" + (", part of the page" if "box" in locator else "")
-        case "slide":
-            return f"slide {locator['slide']}" + (f", shape {locator['shape']}" if "shape" in locator else "")
-        case "doc_path":
-            paragraph = f"¶{locator['block_index'] + 1}"
-            return f"§ {' › '.join(locator['heading_path'])} {paragraph}" if locator["heading_path"] else paragraph
-        case "sheet_range":
-            return f"{locator['sheet']}!{locator['a1']}" if "sheet" in locator else locator["a1"]
-        case "media_time":
-            start, end = _ms(locator["start_ms"]), _ms(locator["end_ms"])
-            return start if start == end else f"{start}–{end}"
-        case "image_region":
-            return "part of the image"
-        case "web_snapshot":
-            return locator["url"] + (f"#{locator['anchor']}" if "anchor" in locator else "")
-        case "line_range":
-            start, end = locator["start_line"], locator["end_line"]
-            return f"L{start}" if start == end else f"L{start}–{end}"
-        case "archive_member":
-            return " › ".join(locator["member"])
-        case "document":
-            return "the whole file"
-        case kind:
-            return f"a place of kind {kind} this Hub cannot show"
-
-
-def anchor(locator: dict) -> str | None:
-    if "blob" in locator:
-        return f"blob:{locator['blob']}"
-    if "capture" in locator:
-        return f"capture:{locator['capture']}"
-    return None
-
-
-def _originals(snap: Snapshot, anchor: str | None) -> str:
-    """Links to the files an anchor is: the Attachments of a Blob or of a Capture."""
-    kind, _, identifier = (anchor or "").partition(":")
-    if kind not in ("blob", "capture"):
-        return ""
-    column = "blob_sha256" if kind == "blob" else "capture_id"
-    attachments = [json.loads(data) for (data,) in snap.execute(f"SELECT data FROM attachments WHERE {column} = ? ORDER BY id", (identifier,))]
-    if not attachments:
-        return " <small>(the Hub no longer holds the file)</small>"
-    return " " + ", ".join(
-        f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])}</a>'
-        for attachment in attachments
-    )
-
-
-def _said(locator: object) -> str:
-    return canonical_json(locator).decode("utf-8")
-
-
-def evidence_list(snap: Snapshot, locators: Sequence[dict], quotes: Mapping[str, list[str]] | None = None) -> str:
-    """Each Locator as a person reads it, with the files it is in and the text of the blocks quotes has for it."""
-    if not locators:
-        return "<p><small>No evidence.</small></p>"
-    lines = (
-        f"<li>{escape(locator_text(locator))}{_originals(snap, anchor(locator))}"
-        + "".join(f"<blockquote>{escape(text)}</blockquote>" for text in (quotes or {}).get(_said(locator), ())) + "</li>"
-        for locator in locators
-    )
-    return f'<ul class="evidence">{"".join(lines)}</ul>'
-
-
 def _evidence_locators(snap: Snapshot, item_id: str) -> list[dict]:
     return [locator for relation in _relations(snap, f"item:{item_id}")
             if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}" for locator in relation.get("locators", [])]
-
-
-async def quotes_of(admin: Admin, item_id: str) -> dict[str, list[str]]:
-    """For each Locator of an Item's evidence, the text of each block of its Blob's current extraction whose refs hold
-    it (#10 decision 7); a Locator no block holds has none, and the page shows where it points and the file."""
-    def found(snap: Snapshot) -> tuple[set[str], list[str]]:
-        locators = _evidence_locators(snap, item_id)
-        blobs = sorted({locator["blob"] for locator in locators if isinstance(locator.get("blob"), str)})
-        current = artifacts.current_of(snap, [f"blob:{blob}" for blob in blobs], "extraction")
-        return {_said(locator) for locator in locators}, [artifact["content_blob"] for artifact in current.values()]
-
-    wanted, bodies = await admin.core.db.read(found)
-    quotes: dict[str, list[str]] = {}
-    for content in bodies:
-        try:
-            body = json.loads(await asyncio.to_thread(admin.core.blobs.path_of(content).read_bytes))
-        except (OSError, ValueError):
-            continue
-        for block in body.get("blocks", []):
-            if not isinstance(block.get("text"), str):
-                continue
-            for said in {_said(ref) for ref in block.get("refs", [])} & wanted:
-                quotes.setdefault(said, []).append(block["text"])
-    return quotes
 
 
 def _item_title(snap: Snapshot, item_id: str) -> str:
@@ -209,7 +109,7 @@ def _suggestion_card(snap: Snapshot, suggestion: dict) -> str:
     return (
         f'<section class="card"><label><input type="checkbox" name="chosen" value="{sid}"> '
         f'<a href="/suggestions/{sid}">{escape(label(snap, suggestion))}</a></label>{kind}'
-        f"{_conflicts(snap, suggestion)}{evidence_list(snap, suggestion['evidence'])}"
+        f"{_conflicts(snap, suggestion)}{evidence.html(snap, suggestion['evidence'])}"
         + "".join(hidden(f"mutation_id.{suggestion['id']}.{decision}", new_id()) for decision in DECISIONS)
         + f"<p>{buttons}</p></section>"
     )
@@ -385,7 +285,7 @@ def _now_at(item: dict, key: str) -> object:
 def _suggestion_page(snap: Snapshot, suggestion: dict) -> str:
     sid = suggestion["id"]
     parts = [f"<p>{escape(suggestion['action'])} · {escape(suggestion['state'])}</p>", _conflicts(snap, suggestion),
-             "<h2>Evidence</h2>", evidence_list(snap, suggestion["evidence"])]
+             "<h2>Evidence</h2>", evidence.html(snap, suggestion["evidence"])]
     if suggestion["state"] != "open":
         went = _where_it_went(snap, sid)
         parts.append(f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else "")
@@ -500,13 +400,13 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
     ) + "</dl>")
     if "body" in item:
         parts.append(f"<pre>{escape(item['body'])}</pre>")
-    evidence = [relation for relation in relations if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}"]
+    evidenced = [relation for relation in relations if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}"]
     parts.append("<h2>Evidence</h2>")
     parts.append(
         "".join(
-            f"<p><code>{escape(relation['to'])}</code>{_originals(snap, relation['to'])}</p>"
-            + (evidence_list(snap, relation["locators"], quotes) if "locators" in relation else "")
-            for relation in evidence
+            f"<p><code>{escape(relation['to'])}</code>{evidence.originals(snap, relation['to'])}</p>"
+            + (evidence.html(snap, relation["locators"], quotes) if "locators" in relation else "")
+            for relation in evidenced
         )
         or "<p><small>No evidence.</small></p>"
     )
@@ -540,7 +440,7 @@ async def item_page(request: Request, item_id: str) -> Response:
     item = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id)))
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
-    quotes = await quotes_of(admin, item_id)
+    quotes = await evidence.quotes(admin.core, await admin.core.db.read(lambda snap: _evidence_locators(snap, item_id)))
     return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
 
 

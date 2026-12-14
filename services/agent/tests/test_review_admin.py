@@ -16,7 +16,7 @@ from test_admin import ORIGIN, browser_origin, hub, log_in, source, submitted
 
 from campuslife_contracts import contract_root
 from campuslife_contracts.review_vectors import discover_locator_text_vectors
-from campuslife_hub import artifacts, inbox, jobs, mutations, purge, review_admin, store, suggestions
+from campuslife_hub import artifacts, evidence, inbox, jobs, mutations, purge, review_admin, store, suggestions
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.local_import import import_files
 from campuslife_hub.store import Entity, EntityRef
@@ -414,7 +414,7 @@ def test_a_locator_reads_as_a_place_in_the_original(vector):
     """#9 decision 10: evidence is shown as text, with the original to download beside it. The contract's locator_text
     vectors hold the words, which the Android and iPad apps check their own rule against (#64 decision 6)."""
     case = json.loads(vector.path.read_text(encoding="utf-8"))
-    assert review_admin.locator_text(case["locator"]) == case["text"]
+    assert evidence.locator_text(case["locator"]) == case["text"]
 
 
 @pytest.mark.parametrize(("method", "path"), [

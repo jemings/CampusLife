@@ -26,7 +26,8 @@ from fastapi.responses import Response
 from . import store
 from .admin_page import page
 from .db import Snapshot
-from .review_admin import UUID, locator_text
+from .evidence import locator_text
+from .review_admin import UUID
 from .search.analyzer import QueryTooLong
 from .search.index import ANALYZER, Hit, Page, Query
 from .search.scope import FILE_KIND, DateRange, Filter

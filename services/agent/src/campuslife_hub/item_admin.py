@@ -33,11 +33,11 @@ from campuslife_contracts import text_hash, validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import item_form, mutations, store
+from . import evidence, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import FIELDS, ItemForm, Refused, derived, hidden, in_display_zone, new_id, skipped_line
-from .review_admin import UUID, anchor, answer, applied_or_refused, apply_as_hub, evidence_list, label, outcome_of, refused, sent_before
+from .review_admin import UUID, answer, applied_or_refused, apply_as_hub, label, outcome_of, refused, sent_before
 from .store import Entity, EntityRef
 from .suggestions import KIND_FIELDS
 from .user_data import ITEM_DATA, could_be_created, with_value
@@ -81,7 +81,7 @@ def new_item_form(snap: Snapshot, kind: str, all_day: bool, suggestion: dict | N
     switch = f'<a href="/items/new?kind={escape(kind)}{"" if all_day else "&amp;all_day=1"}{source}">{other}</a>'
     fields = "".join(f"<p><label>{_label(form, key)} {form.control(key)}</label></p>" for key in form.held)
     origin = (f'<p>From the Suggestion <a href="/suggestions/{escape(suggestion["id"])}">{escape(label(snap, suggestion))}</a>, '
-              f"dismissed once the Item is made. Its evidence goes with the Item:</p>{evidence_list(snap, suggestion['evidence'])}"
+              f"dismissed once the Item is made. Its evidence goes with the Item:</p>{evidence.html(snap, suggestion['evidence'])}"
               f"{hidden('suggestion', suggestion['id'])}") if suggestion else ""
     repeat = "" if all_day or suggestion else _repeat_section()
     return (
@@ -212,9 +212,9 @@ async def create_form(request: Request) -> Response:
     return await written(admin, batch, said)
 
 
-def anchors(evidence: Sequence[dict]) -> list[str]:
+def anchors(locators: Sequence[dict]) -> list[str]:
     """The files and Captures a Suggestion's evidence is in, each once, in order."""
-    return list(dict.fromkeys(found for locator in evidence if (found := anchor(locator)) is not None))
+    return list(dict.fromkeys(found for locator in locators if (found := evidence.anchor(locator)) is not None))
 
 
 async def made_of(admin: Admin, seed: str, item_id: str, suggestion: dict, said: Sequence[str], *,

@@ -42,7 +42,8 @@ from .item_form import hidden, new_id, normalized
 from .providers import ProviderFailed
 from .providers.approvals import ApprovalKind, approve
 from .providers.gateway import DenyReason
-from .review_admin import UUID, applied_or_refused, locator_text, refused
+from .evidence import locator_text
+from .review_admin import UUID, applied_or_refused, refused
 from .search.analyzer import QueryTooLong
 from .search.scope import Filter
 from .search_admin import FILTERS, Unparsed, choices, files_of, filter_fields, parse_filter
