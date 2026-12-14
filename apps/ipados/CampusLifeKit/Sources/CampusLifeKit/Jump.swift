@@ -30,7 +30,7 @@ public enum Jump: Sendable, Hashable {
     public static func of(_ locator: Locator, recording: (String) -> Recording?) -> Jump? {
         switch locator {
         case .pdfPage(let blob, let page, _):
-            return .page(blob: blob, page: 0)
+            return .page(blob: blob, page: page <= 1 ? 0 : Int(clamping: page - 1))
         case .slide(let blob, let slide, _):
             return .slide(blob: blob, slide: slide)
         case .mediaTime(.blob(let blob), let startMs, _):
