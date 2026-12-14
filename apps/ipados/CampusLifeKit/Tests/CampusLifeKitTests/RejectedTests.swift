@@ -30,7 +30,7 @@ final class RejectedTests {
         #expect(shown.map(\.mutationID) == [second, first])
         #expect(shown.allSatisfy { $0.refusal == .reason(.schema) })
         #expect(shown.map(\.op) == ["create", "create"])
-        #expect(shown.allSatisfy(\.discardable))
+        #expect(shown.allSatisfy { $0.discardable })
         #expect(try store.state(of: pending) == .pending)
     }
 
