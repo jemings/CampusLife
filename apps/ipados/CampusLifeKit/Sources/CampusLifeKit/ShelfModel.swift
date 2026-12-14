@@ -39,8 +39,9 @@ public final class ShelfModel: @unchecked Sendable {
     private var shelfReads = 0
     private var textReads = 0
 
-    /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheet's copies go in;
-    /// run starts work off the caller's thread, none of it waiting for another.
+    /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheet's copies go in, and
+    /// what a sheet left there when the app quit goes now; run starts work off the caller's thread, none of it waiting
+    /// for another.
     public init(
         rows: @escaping @Sendable () throws -> [CachedRow], files: MaterialFiles, exports: URL,
         run: @escaping (@escaping @Sendable () -> Void) -> Void
@@ -49,6 +50,7 @@ public final class ShelfModel: @unchecked Sendable {
         self.files = files
         self.exports = exports
         self.run = run
+        try? FileManager.default.removeItem(at: exports)
     }
 
     public var state: State {

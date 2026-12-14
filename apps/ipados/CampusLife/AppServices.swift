@@ -54,7 +54,7 @@ struct Parts {
     let pairing: PairingModel
     let materials: MaterialFiles
     let cost = NetworkCost()
-    /// Where the save sheet's copies are linked, on the volume of the copies; what a sheet left at a quit goes here.
+    /// Where the save sheet's copies are linked, on the volume of the copies; ShelfModel empties it as it starts.
     let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
     init(at directory: URL, deviceName: String) throws {
@@ -66,7 +66,6 @@ struct Parts {
         try Self.protect(copiesDirectory)
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let store = SyncStore(db: db, files: files, copies: copies, now: now)
-        try? FileManager.default.removeItem(at: exports)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         link = DeviceLink(
             vault: PairingVault(store: KeychainItem(service: Self.keychainService, account: "link")),
