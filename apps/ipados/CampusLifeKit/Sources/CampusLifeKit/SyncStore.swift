@@ -208,7 +208,7 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
-                if !copies.isEmpty { named = try opened() }
+                if try !copies.isEmpty { named = try opened() }
             }
         }
         if let named {
