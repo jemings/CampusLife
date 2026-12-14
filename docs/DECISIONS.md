@@ -236,11 +236,11 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - `cloud_allowed`: 설정의 provider allow-list로 전송할 수 있습니다.
 - **부착 위치:** Attachment에 둡니다. Capture를 만들 때 클라이언트가 해석한 값을 기록하므로 오프라인에서도 가능합니다.
   - 해석 순서: 명시값 → 연결된 Course Item의 `default_cloud_policy` → 전역 기본 `local_only`.
-  - 과목 기본값을 `cloud_allowed`로 바꿀 때는 "이 과목은 녹음 처리 허용을 확인함"을 한 번 받고 그 사실을 기록합니다.
+  - 과목 기본값을 `cloud_allowed`로 바꿀 때는 "이 과목은 녹음 처리 허용을 확인함"을 한 번 받고 그 사실을 기록합니다. *(아직 없습니다. #8 할 일 8이 맡습니다. D36 결과)*
 - **파생 규칙:** Artifact, Suggestion, AnnotationLayer, Note 요약의 유효 정책은 `min(입력들)`입니다.
   - 같은 Blob을 가리키는 여러 Attachment의 정책도 min입니다.
   - 계산은 저장하지 않고 provider 호출 시점에 입력의 현재 정책으로 합니다. 그래서 정책을 엄격하게 바꾸면 그 뒤의 호출부터 막힙니다.
-- **단일 검사 지점:** 모든 provider 호출은 `ProviderGateway.call(capability, inputs, payload)`를 거칩니다. 판정은 `allow | deny(reason) | needs_confirmation`입니다. adapter를 gateway 밖에서 import할 수 없도록 테스트로 강제합니다.
+- **단일 검사 지점:** 모든 provider 호출은 `ProviderGateway.call(capability, inputs, payload)`를 거칩니다. 판정은 `allow | deny(reason) | needs_confirmation`입니다. adapter를 gateway 밖에서 import할 수 없도록 테스트로 강제합니다. *(D36으로 대체됨: 결과는 `Answered`·`Denied(reason, estimate)`·`AlreadyMade`이고, 확인은 거절 사유 `confirmation_required`입니다)*
 - **동의 방식:** 정책이 아니라 설정입니다.
   - `confirm_each_send`(전역 또는 과목, 기본 false): true면 전송 전에 provider, 모델, 입력 종류·크기, 예상 비용, 취소 방법을 보여 줍니다.
   - budget guard: 월 예산이나 job당 상한을 넘으면 job이 `budget_blocked`가 되어 사용자 승인을 기다립니다.
@@ -265,9 +265,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **결정:** B.
 - `Artifact{id, artifact_type, subject_ref, job_key, provider, model, prompt_version, pipeline_version, input_hashes[], content_blob, created_at}`. *(D20으로 대체됨: provider·model·prompt_version은 모델을 쓴 job에만 있는 선택 열, `artifact_type`은 열린 값)*
-- 재실행은 새 Artifact를 만듭니다. `(subject_ref, artifact_type)`별 `current` 포인터는 Hub가 소유합니다.
+- 재실행은 새 Artifact를 만듭니다. `(subject_ref, artifact_type)`별 `current` 포인터는 Hub가 소유합니다. *(D36으로 대체됨: current는 저장한 포인터가 아니라 `(created_at, id)`가 가장 큰 것을 고르는 계약 규칙이고, Hub와 클라이언트가 같은 규칙으로 고릅니다)*
 - "AI 노트 편집"을 누르면 `Note` Item(`fields.forked_from_artifact`)이 생기고, 본문과 인용이 복사됩니다. 이후 편집은 Note의 Mutation입니다.
-- 새 AI 버전이 나오면 UI는 "새 버전 있음(비교)"만 보여 주고 Note를 바꾸지 않습니다.
+- 새 AI 버전이 나오면 UI는 "새 버전 있음(비교)"만 보여 주고 Note를 바꾸지 않습니다. *(D36: 비교는 두지 않고 "새 버전 있음"과 새 노트 링크만 보입니다)*
 - 문서 표현을 "**기록된 입력으로 재실행 가능**(결과는 달라질 수 있음)"으로 고칩니다.
   - Artifact는 백업 대상입니다.
   - 캐시로 취급하는 것은 FTS 인덱스, 썸네일, overlay 렌더링뿐입니다.
@@ -1186,7 +1186,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 문서는 출처(`item:`, `attachment:`, `blob:`)마다 둡니다.
   - Item의 title과 body. soft-delete된 Item은 빼고, restore되면 다시 넣습니다.
   - Attachment의 `original_filename`.
-  - Blob의 현재 extraction 블록과 그 refs. "현재"는 `artifacts.current`가 고릅니다. 살아 있는 것 가운데 마지막에 기록된 Artifact이고, 기록 순서는 `artifacts` 행의 rowid입니다. rev로 고르면 touch(그 Artifact를 subject로 하는 job)가 옛 Artifact를 current로 되돌립니다(PR #78 리뷰).
+  - Blob의 현재 extraction 블록과 그 refs. "현재"는 `artifacts.current`가 고릅니다. 살아 있는 것 가운데 마지막에 기록된 Artifact이고, 기록 순서는 `artifacts` 행의 rowid입니다. rev로 고르면 touch(그 Artifact를 subject로 하는 job)가 옛 Artifact를 current로 되돌립니다(PR #78 리뷰). *(D36으로 대체됨: current는 살아 있는 것 가운데 `(created_at, id)`가 가장 큰 Artifact입니다.)*
   - Suggestion, Capture, Relation, Tag, ConflictRecord(진 제출값이라 색인하지 않음), 그리고 이 코드가 모르는 entity의 행은 건너뜁니다.
 - 원문은 `analyze`·`fold_original`과 같은 치환(제어문자, 짝 없는 surrogate → 공백, NFC)을 거쳐 저장합니다.
 
@@ -1234,7 +1234,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 ### 질문 (#11 PR4, 2026-12-06)
 
 **질문 `qa.ask`와 화면 `GET·POST /ask`(로컬 UI, admin 리스너만):** #11 계약 결정 8을 #8의 gateway·정책·citations 위에 구현합니다. job runner를 거치지 않고, 요청 키 `qa:<uuid>`로 gateway를 부릅니다. 승인과 지출은 이 키로 셉니다.
-- **근거는 검색이 고른 Artifact 블록만입니다.** 검색 결과 가운데 `part = block`인 hit의 출처(Blob)마다 현재 extraction(`artifacts.current_of`)을 읽고, 그 본문에서 block id로 블록을 다시 꺼냅니다. 색인은 cache이므로 보내는 글은 Hub가 가진 본문입니다. 본문에 그 블록이 없으면(색인이 뒤처짐) 뺍니다. Item 제목·본문과 파일명 hit는 정책도 Locator도 없어 근거가 아닙니다.
+- **근거는 검색이 고른 Artifact 블록만입니다.** 검색 결과 가운데 `part = block`인 hit의 출처(Blob)마다 현재 extraction(`artifacts.current_of`)을 읽고, 그 본문에서 block id로 블록을 다시 꺼냅니다. 색인은 cache이므로 보내는 글은 Hub가 가진 본문입니다. 본문에 그 블록이 없으면(색인이 뒤처짐) 뺍니다. Item 제목·본문과 파일명 hit는 정책도 Locator도 없어 근거가 아닙니다. *(D36으로 대체됨: Ask는 current extraction에 더해 transcript와 lecture_note 블록도 읽고 보냅니다.)*
 - **찾을 낱말은 질문과 따로 받습니다(구현 세부).** 검색은 모든 낱말이 있어야 찾는데(AND), 질문 그대로는 "연결리스트의"처럼 조사가 붙은 낱말이 블록에 없어 아무것도 찾지 못하기 쉽습니다. 그래서 화면에 "Search for" 칸을 두고, 비우면 질문을 그대로 찾습니다. 버린 안: 질문을 OR로 찾기. 조사가 붙은 낱말은 bigram 구(phrase)가 되어 OR로도 찾지 못하고, 검색 화면과 결과가 달라집니다.
 - **정책 거르기:** 블록마다 그 Artifact의 정책(`policy.effective_policy(snap, ["artifact:<id>"])`)을 계산하고, generate에 정한 provider가 받는 정책(`ProviderGateway.takes`)에 없으면 뺍니다. Hub 안 provider는 `local_only`·`cloud_allowed`, 밖이거나 정해지지 않았으면 `cloud_allowed`만 받습니다(닫힌 쪽). 정책을 추적하지 못한 Artifact는 뺍니다. "n개 제외"의 n은 읽은 hit(50개까지) 가운데 정책 때문에 뺀 블록 수입니다. 남은 블록 가운데 앞에서부터 8개, 블록마다 4,000자까지 프롬프트에 넣습니다. gateway는 보내기 직전에 입력 전체의 정책을 다시 판정합니다.
 - **근거가 0이면** provider도 gateway도 부르지 않고 "자료에서 찾지 못함"으로 답합니다. audit log에 `provider_send`가 남지 않습니다.
@@ -1772,6 +1772,74 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 코드는 `services/agent/src/campuslife_hub/`의 `agenda.py`, `item_form.py`, `item_admin.py`, `planner_admin.py`에 있습니다.
 - 운영 방법은 `services/agent/README.md`의 "Item과 Planner"에 있습니다.
 - 범위 밖: 모바일 Planner 화면(#117), 알림 예약 엔진(#3 결정 9, #16), 실기기 알림(#53, #115), 외부 캘린더, "자정"·"주말까지" 해석(#8).
+
+## D36. 강의 노트: provider 계층, 녹음·사진 파이프라인, 로컬 UI (#8, 2026-12-05 ~ 2026-12-15)
+
+**문제:** 녹음과 사진을 출처가 연결된 강의 노트로 만들 길이 없었습니다.
+- provider를 부르는 코드가 없어 D8의 단일 검사 지점(정책 min, 확인, 예산, 전송 기록)이 아직 설계뿐이었습니다.
+- 녹음 세그먼트를 전사하고, 사진을 읽고, 그 결과를 한 노트로 묶는 job이 없었습니다.
+- "어느 Artifact가 현재인가"를 Hub와 두 클라이언트가 같은 규칙으로 고를 수 없었습니다.
+- 로컬 UI에 노트 열람, 근거 재생, 전송 승인, 비용, provider 설정 화면이 없었습니다.
+
+**결정** (오케스트레이터 결정 2026-12-05·2026-12-14, 근거는 #8 grilling과 계약서. 번호는 #8 본문 "결정"의 번호이고, 각 PR의 리뷰에서 바뀐 것은 그 PR 아래에 적습니다):
+- **계약(PR1, #140)**
+  - Artifact type `transcript`(subject `blob:<세그먼트>`, 본문 `{v, blob, blocks}`, 블록마다 `text`와 blob 앵커 `media_time` ref 1개 이상)와 `lecture_note`를 둡니다. 둘 다 `input_hashes`가 1개 이상입니다. purge가 `input_hashes`로 Artifact를 찾기 때문입니다.
+  - block_type `question`(text만, payload 없음)과 `quiz`(text, payload `{choices 2개 이상, answer, explanation?}`)를 둡니다. `0 ≤ answer < len(choices)`는 스키마로 표현할 수 없어 Python 참조 검사와 Hub가 거부합니다. transcript의 `block_type`은 닫지 않습니다(열린 값이라 클라이언트가 모르는 type을 견딤). Hub가 `paragraph`만 쓰는 것은 Hub 시험이 확인합니다.
+  - Note `fields.refs`는 `[{key, locators}]`이고 본문의 `[^key]`가 key를 가리킵니다(결정 5). 클라이언트가 보내는 refs는 create와 patch의 `to`가 같은 닫힌 모양으로 검사됩니다. patch의 `from`은 Hub가 보낸 값이라 열려 있습니다.
+  - `processing_summary`는 Capture·Attachment·Item 행의 Hub 소유 멤버입니다(결정 13). 0이 아닌 state별 개수와 열린 `blocked_reasons{outcome_code: 수}`이고, `changes.page()`가 행을 보낼 때 계산하며 저장하지 않습니다. subject가 `blob:<sha>`인 job이 바뀌면 그 Blob의 Attachment와 Capture를 touch해 피드로 다시 내보냅니다. 버린 안: touch할 때 행 data에 저장(낡을 수 있고 Mutation이 읽는 행에 섞임).
+  - **current 규칙(결정 4):** 같은 (subject_ref, artifact_type)의 살아 있는 Artifact 가운데 `(created_at, id)`가 가장 큰 것입니다. id는 문자열로 비교합니다. Hub는 Artifact를 같은 (subject_ref, artifact_type)의 직전 `created_at`보다 1 ms 이상 늦게 기록하므로, 시계가 뒤로 가도 기록 순서와 규칙이 같습니다.
+  - **timeline 함수:** `segment_starts`·`position`·`capture_ms` 셋 모두 events를 `mono_ns` 안정 정렬한 순서로 읽습니다. `capture_ms`가 int64를 넘으면 세 언어 모두 null입니다.
+  - **vector를 더하는 PR은 세 언어를 함께 넣습니다.** Android·iPad 하네스가 `fixtures/` 아래 vector 수와 돌린 수가 같아야 통과하기 때문입니다. 버린 안: vector를 `fixtures/` 밖에 두거나 개수 검사를 느슨하게 하기.
+- **provider 계층(PR2, #141)**
+  - **gateway(결정 8):** `ProviderGateway.call(capability, inputs, payload)`는 `Answered`, `Denied(reason, estimate)`, `AlreadyMade` 가운데 하나를 돌려줍니다. 위에 `transcribe`·`see`·`generate`가 있습니다. 거절을 무엇으로 바꿀지는 호출자가 정합니다. job은 같은 이름의 outcome으로 Blocked가 되고, 질문(D27)은 확인 화면을 보입니다. 정책은 `policy.effective_policy(snap, inputs)` 하나가 계산하고, 입력이 비었거나 정책을 찾을 수 없는 입력이 있으면 보내지 않습니다(닫힌 쪽). 이것은 `Denied`가 아니라 `ValueError`입니다. 거절 사유가 아니라 호출자의 오류이므로, job이면 재시도를 쓰다가 failed로 끝납니다. gateway의 provider와 키는 비공개이고, 경계 시험이 gateway 밖에서 adapter를 쓰지 못하게 막습니다.
+  - **판정 순서:** 이미 Artifact가 있는 job_key → 정책 `blocked` → route 없음·adapter 없음(`not_set_up`) → provider가 받지 않는 정책(`policy_blocked`) → allow-list 밖(`policy_blocked`) → 키 없음·쓸 수 없는 키(`not_set_up`) → 확인 → 예산 순서입니다. 쓸 수 없는 키는 예외가 아니라 거절입니다. 예외이면 job이 `MAX_ATTEMPTS`를 태우고 failed로 끝나 키를 다시 넣어도 돌아오지 않기 때문입니다.
+  - **확인과 예산(결정 9):** 새 job outcome `confirmation_required`와 `not_set_up`을 둡니다(migration 0014). `not_set_up`을 `policy_blocked`와 나눈 것은 결정 10의 허용 버튼이 키 없는 job에 붙지 않게 하려는 것입니다. 승인은 Hub 로컬 표 `provider_approvals(job_key, kind, estimate, approved_at)`에 있고 kind는 `confirmation`·`budget`입니다. 승인할 금액은 Estimate의 `approve_usd`, 곧 그 job의 지금까지 지출 + 이번 추정입니다. 이번 추정만 승인하면 실패한 send 뒤 재시도에서 확인이 끝없이 되풀이되기 때문입니다. 가격을 모르는 전송은 확인을 받습니다. 승인은 (job_key, kind)마다 하나이므로 한 job에 한 번이고, 승인한 뒤에는 그 job의 가격 모르는 전송을 다시 묻지 않습니다. 가격을 모르는 전송은 예산 판정을 건너뛰어 월 예산·job 상한에 걸리지 않습니다. 지출 합계에는 응답 usage로 계산한 금액이 들어가고, 그것도 모르면 0으로 들어갑니다. 예산을 믿으려면 단가를 모두 채워야 합니다. 월 예산을 정하지 않았으면 0으로 봅니다. 세그먼트 job은 아직 듣지 못한 조각 전부를 `gateway.judge`로 한 번에 판정해 승인 금액에 합산하고(조각마다 묻지 않게), 이어 조각마다 그 승인 아래서 다시 판정합니다. purge는 그 입력의 job_key에 걸린 승인도 지웁니다. 같은 바이트를 다시 들이면 job_key가 같아서, 남은 승인이 새 전송을 묻지 않고 덮기 때문입니다. 버린 안: `budget_blocked` 재사용(화면이 이유를 구분하지 못함).
+  - **전송 기록(결정 11):** 네트워크 전에 `provider_send`(call id, job_key, provider, model, 입력 ref, 바이트, 정책, 확인 여부, 추정 금액)를, 응답 뒤에 `provider_result`(usage, 금액, 또는 실패)를 audit_log에 append합니다. 보낸 직후 Hub가 죽어도 전송 기록이 남습니다. 지출은 이 두 기록에서 읽습니다: 결과의 금액, 없으면 보낸 기록의 추정입니다(`providers/spending.py`, gateway와 비용 화면이 같은 규칙을 씀). 이번 달 지출은 0014의 audit 부분 인덱스로 범위를 좁혀 읽습니다. 구현자가 합성 데이터로 로컬에서 잰 `spent_bench.py` 값은 send 8000건에 11.06 s에서 0.02 s가 되었습니다(PR #141, 운영 수치가 아님. 리뷰어의 같은 조건 로컬 측정은 11.5 s였습니다).
+  - **비용 중복 없음의 정의(결정 12):** Artifact가 기록된 뒤의 재시도는 provider를 부르지 않습니다(D4 job_key). 응답과 기록 사이에 Hub가 멈추면 그 호출은 다시 부르고 audit에 두 번 남습니다. 버린 안: 응답 원장 표(강의 텍스트를 DB에 두게 되어 purge가 다룰 면이 늘어남).
+  - **HTTP와 키(결정 16):** OpenAI adapter는 httpcore를 직접 쓰고, httpcore를 import하는 모듈은 `webfetch`와 `providers` 둘뿐입니다(경계 시험). SDK의 숨은 재시도를 피하려는 것입니다. 텍스트·사진 요청(Responses API)에는 `store: false`를 넣습니다. 녹음 전사 요청은 전사 endpoint로 보내는 form이고 이 매개변수가 없습니다. provider가 녹음을 보관하는지는 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다. 키는 Hub를 돌리는 Windows 사용자의 DPAPI로 봉인한 파일 `provider-keys\<provider>.key`에 있고, DB와 백업 밖입니다. CLI `provider-key set`이 stdin으로 받습니다. 키는 정책과 allow-list를 통과한 뒤에만 읽고 로그 redaction에 등록합니다. route, allow-list, 단가, 예산, 전역 확인은 동기화하지 않는 Hub 로컬 표에 있습니다.
+  - **인용 별칭(결정 6):** 프롬프트의 블록은 `[B:12]` 같은 짧은 별칭이고, `citations`가 별칭을 실제 블록으로 사상해 검증합니다. `[B:01]`, `[B:2, B:3]`, `[B: 1]`처럼 모양이 어긋난 표식은 거부합니다(D13, 닫힌 쪽).
+  - 버린 안: gateway가 job을 직접 막기(job runner 밖의 질문 경로에 맞지 않음).
+- **녹음·사진 파이프라인(PR3, #155)**
+  - **계획(결정 3):** 노트의 subject는 `item:<lecture_session>`입니다. `plan_session`은 같은 입력이면 같은 job_key를 내는 수렴 함수이고, 세션에 `about`인 Capture가 들어올 때와 세션의 job이 끝날 때 돕니다. 입력마다 job이 없으면 만들고, 모든 입력의 job이 끝 상태(blocked·failed 포함)가 되면 노트 job을 넣습니다. 버린 안: subject를 Capture로 두기, handler가 defer로 기다리기(`MAX_ATTEMPTS`를 태움).
+  - **전사(결정 1):** 세그먼트(약 5분)마다 job 하나입니다. ffmpeg는 16 kHz mono PCM으로 디코드만 하고, Hub(Python)가 가장 조용한 20 ms 창을 찾아 30–60초 조각으로 잘라 WAV로 보냅니다. 조각의 시작 위치가 시간 해상도입니다. provider 타임스탬프에는 기대지 않습니다(권장 전사 모델은 text만 줌). ffmpeg는 `serve --ffmpeg PATH`로만 가리키고, 없으면 job은 Blocked `needs_conversion`입니다. 디코드는 1 GiB, 스레드 1개, 300 s(측정하지 않은 값, [[사내] #138](https://github.com/jemings/CampusLife/issues/138)) 안에서 돌고, 시간 초과는 runner가 다시 시도하며, 디코드 실패는 `corrupt`입니다. 1시간을 넘게 디코드되는 세그먼트는 거기서 멈추고 거부합니다(녹음기가 만든 것이 아님).
+  - **transcript는 세그먼트 것만 저장합니다(결정 2).** 앵커는 blob이고, 노트 job이 프롬프트를 만들 때 capture 앵커로 바꿉니다. 버린 안: capture 수준 transcript도 저장(상태 주인 둘, 색인 이중). 절단은 ffmpeg로 디코드하고 Python이 무음 근처에서 자릅니다. ffmpeg `silencedetect`로 다시 짜는 안은 버렸습니다(PR3 착륙 기록).
+  - **사진(결정 14):** 보내기 전에 JPEG의 APP1(EXIF·XMP·GPS)을 모두 지웁니다. 그 밖의 구간(IPTC를 담는 APP13, 주석 COM 등)은 그대로 둡니다. HEIC·HEIF·AVIF는 Blocked `needs_conversion`, JPEG이 아니면 `unsupported`, 끝까지 읽히지 않는 JPEG은 `corrupt`, 20 MiB 넘으면 `unsafe_input`입니다. 결과는 새 artifact_type `image_description`이고, 근거는 전체 이미지 `image_region`과 촬영 시각 점 하나입니다. APP1과 함께 EXIF Orientation도 사라집니다.
+  - **한 transcript, 한 모델:** route(provider, model)는 계획 때 job params에 고정되고 job_key의 일부입니다. 설정 전에 계획된 job(route `null`)은 시도를 시작할 때의 설정을 쓰고, 그때도 없으면 보내지 않고 `not_set_up`입니다. 막힌 job을 retry하면 계획 때의 route를 씁니다. 설정 변경은 재처리로만 반영됩니다. 강의 세션에 이어진 Capture를 재처리하면 그 녹음·사진의 job이 nonce로 다시 계획되어 provider로 다시 가고, 새 전사·설명 Artifact를 입력으로 노트도 새 job이 되어 비용이 다시 듭니다(확인·예산 적용). Reprocess every Capture와 `reprocess --all`도 마찬가지입니다.
+  - **조각 보관과 재전송(결정 12 보강):** segment job은 조각마다 들은 텍스트와 route를 `work\<job id>\heard\`에 남기고, 일시 실패 뒤 retry는 아직 듣지 못한 조각만 보냅니다. 다른 route가 들은 조각은 다시 보냅니다. work dir은 job이 끝나면(성공, 실패, 취소) 지우고, purge는 그 녹음의 job(도는 것 제외)의 work dir을, Hub를 다시 열 때는 모든 work dir을 지웁니다. 그래서 끝까지 실패한 segment job을 retry하거나, Hub를 다시 연 뒤 막힌 segment job을 retry하거나, segment job이 도는 중 Hub가 멈추면 모든 조각을 다시 보내고 비용을 다시 냅니다. 취소된 job은 retry할 수 없고(`jobs.retry`는 failed와 blocked만 받음), 다시 돌리려면 Capture를 재처리합니다. 멈추라고 한 뒤 stop grace(5초) 안에 끝나지 않은 handler가 있으면 그 work dir의 텍스트는 handler가 끝날 때까지 남습니다. 조각을 job 끝 뒤까지 두면 강의 텍스트가 남기 때문입니다(U2).
+  - **노트의 입력은 Artifact입니다.** 노트 job의 params와 gateway 입력은 transcript와 사진 설명을 `artifact:<id>`로 가리키므로, job_key가 입력 Artifact의 버전을 따라갑니다. 노트의 `input_hashes`는 그 Artifact들이 가리키는 원본 Blob(세그먼트, 사진)이라 정책과 purge가 원본을 따라갑니다. `artifact.json`의 "입력 Artifact는 그 content Blob으로 센다"와 다른 점이고, 빈 사진 설명들이 content Blob 하나를 같이 써서 두 세션의 노트가 엮였기 때문입니다. 그래서 클라이언트는 `input_hashes`로 노트가 어느 transcript로 만들어졌는지 알 수 없습니다.
+  - **노트 구성(결정 15):** 출력 상한 `max_output_tokens`는 8192이고 측정하지 않은 값입니다([[사내] #138](https://github.com/jemings/CampusLife/issues/138)). LLM 한 번의 구조화 출력으로 노트 블록(`heading`·`paragraph`·`question`·`quiz`)과 제안 후보를 함께 받고, Artifact 기록과 `propose`를 한 트랜잭션으로 합니다. 과제의 날짜는 `due_at`, 시험은 `starts_at`이고, 시각이 있으면 Asia/Seoul의 instant, 날짜뿐이면 종일 `local_date`, 읽을 수 없으면 뺍니다. 퀴즈·플래시카드 Item은 #66입니다.
+  - **정책이 섞인 입력(결정 7):** 노트 provider가 받지 않는 정책의 입력은 빼고 `inputs_excluded {count}`를 답니다. job이 Artifact 없이 끝난 입력은 `inputs_unprocessed {count}`, 거부한 인용과 블록은 `citations_refused`·`blocks_refused`입니다. 정책에 막힌 노트는 그 job의 끝 hook이 세션을 다시 계획합니다. 버린 안: 하나라도 엄격하면 노트 전체를 막기.
+  - **재시작으로 실패한 job의 끝 hook:** migration 0015의 `processing_jobs.end_hooks_owed`를 재시작 복구가 job을 실패시키는 트랜잭션에서 켜고, 다음 runner가 시작할 때 hook을 한 번 실행한 뒤 끕니다. 시작 때 세션 전체를 훑지 않으므로 아무도 요청하지 않은 유료 노트가 생기지 않습니다. 그 hook이 예외를 내면 그 hook만 되돌리고 다시 실행하지 않으며, 세션은 다음 입력이나 job의 끝에서 계획됩니다.
+- **로컬 UI(PR4a #157, PR4b #160)**
+  - **재생(결정 21):** `GET /attachments/{id}/media`가 원본을 inline으로 보냅니다. 형식은 `detected_mime or declared_mime`이 허용 목록(audio/mp4·mpeg·wav·ogg·webm·flac, video/mp4·webm, image/jpeg·png·gif·webp)에 있을 때만이고, 나머지는 415입니다. `nosniff`와 `CSP: sandbox`는 유지하고, 페이지 CSP에 `media-src 'self'`를 더합니다. `/original`은 그대로 내려받기입니다. 재생은 `cloud_policy`로 막지 않습니다(`blocked`는 모델 추론만 막음).
+  - **근거(결정 22):** 근거를 화면으로 바꾸는 것은 `evidence` 모듈 하나이고, 세션·Item·Inbox·질문 인용이 같이 씁니다. capture 앵커는 `campuslife_contracts.timeline.segment_at`(capture_ms의 역함수, 경계의 ms는 뒤 세그먼트)으로 세그먼트를 고릅니다. 발췌는 `transcript`·`image_description`의 current 블록 가운데 ref 범위가 겹치는 것입니다. **extraction 블록은 #10 결정 7대로 그 refs에 같은 Locator가 있을 때만 인용합니다**(PR4a 리뷰). 두 구간은 끝점만 닿으면 겹치지 않고, 점은 구간 경계를 포함합니다. capture 앵커 구간이 세그먼트 끝을 넘으면 세그먼트 끝에서 자릅니다. 겹침을 쓰면 상자 없는 Locator가 그 이미지의 OCR 블록을 모두 인용하기 때문입니다. 발췌는 세션·Suggestion·Item 화면에 보이고, Inbox 목록과 질문 인용에는 넣지 않습니다. 일부 세그먼트를 purge하면 그 Capture의 근거는 자리를 찾지 못한다고 보입니다.
+  - **fork(결정 25):** **Fork into a Note**는 블록 순서대로 본문을 쓰고(heading `## `, question `Q. `, quiz는 번호 붙인 선택지와 `정답:`·`해설:`), refs가 있는 블록 끝에 `[^k]`를 붙여 `fields.refs`에 둡니다. LLM text 안의 `[^…]`는 지우고 남은 `[^`는 `[ ^`로 띄웁니다. payload가 없는 quiz는 선택지와 정답 줄 없이 씁니다(지어내지 않음). fork는 사용자의 수락이고(D9) Mutation 적용기를 거칩니다. 원본이 current가 아니면 Note 화면이 "새 버전 있음"과 링크를 보입니다. 비교(diff)는 없습니다.
+  - **다시 만들기(결정 24):** 노트 job만 `reprocess` nonce로 다시 돌립니다. 상류 job은 다시 돌지 않습니다. 노트 job이 미정착(pending·running·retry_wait·blocked)이면 버튼 대신 그 상태와 할 일을 보입니다. 전사까지 다시 하려면 Capture의 재처리입니다.
+  - **승인할 Estimate는 `processing_jobs.estimate` 열에 둡니다(결정 20, migration 0016).** 막힌 job의 Estimate를 그 job 행이 가지므로, 승인이 대조할 값의 주인이 하나입니다. `finish`와 `retry`가 지웁니다. 승인 POST는 한 쓰기 안에서 job이 막혀 있고 기다리는 승인의 종류가 맞는지, 저장한 `approve_usd`가 폼 값과 같은지(None은 None과만) 보고, 맞으면 승인 기록, retry, runner 깨우기를 합니다. 맞지 않으면 아무것도 쓰지 않습니다. 0016 DB는 이전 Hub가 거부합니다. 단가가 바뀌면 저장한 값이 낡지만, 다시 막혀 새 금액을 묻습니다(닫힌 쪽). 버린 안: 별도 표(주인 둘), 화면에서 다시 판정, `error` 문자열에 JSON.
+  - **provider 설정(결정 19):** 로컬 UI `/providers`가 route, allow-list, 단위(`input_tokens`·`output_tokens`·`audio_seconds`·`images`)별 단가, 월 예산·job 상한, 전역 확인을 정합니다. 키는 CLI로 넣고 화면은 "저장됨/없음"만 보입니다. 설정 변경은 audit하지 않습니다(D8은 전송만 요구). "설정을 기다리는 job N개 다시 시도"가 `not_set_up` job을 retry합니다.
+  - **"이 녹음 클라우드 처리 허용"(결정 10·23):** `lectures.allow_cloud`가 그 Capture의 녹음·사진 Attachment 가운데 `cloud_allowed`가 아닌 것을 화면에 보인 값(`from`)으로 patch하고(D18), 적용된 Blob의 막힌 `policy_blocked` job과 그 Blob이 about인 세션의 막힌 `policy_blocked` 노트 job을 한 쓰기에서 retry합니다. retry한 것이 없고 계획된 노트가 current 노트의 job이 아니면 nonce로 다시 계획합니다. 노트 job 자체가 막혔거나(A), 정책을 조였다 풀어 옛 노트로 수렴하는(B) 경우에도 새 노트가 생기게 하려는 것입니다. patch와 retry는 한 트랜잭션이 아니므로, 그 사이 Hub가 죽으면 버튼을 다시 누릅니다(patch는 duplicate, retry는 일어남). CAS에 진 Attachment는 retry하지 않고 `/conflicts`로 안내합니다. 열린 ConflictRecord나 다른 Capture가 같은 Blob을 더 엄격하게 쥐면 "아직 막힘"과 이유를 보이고 retry하지 않습니다. `allow_cloud`는 계약대로 `JobContext`를 받는데 거기에 runner가 없으므로, runner를 깨우는 것은 부른 라우트입니다. 3단계의 노트는 비용을 다시 냅니다(확인과 예산은 그대로 적용).
+  - **버튼은 정책이 막는 것일 때만 보입니다(PR4b 리뷰).** 파일 자신의 job capability에 provider가 route되어 있고 Hub에 그 adapter가 있으며, 그 job이나 노트의 provider(역시 route와 adapter가 있는 것)의 `takes_in`에 실효 정책이 없을 때입니다. route나 adapter가 없으면(`not_set_up`) gateway가 정책보다 먼저 거절하므로 버튼 대신 `/providers` 안내를 보이고, allow-list 밖이면 역시 `/providers`로 안내합니다. 이 안내들은 세션에 실제로 막힌 job이 있을 때만 보입니다. 버린 안: route가 없어도 버튼을 보이기(막는 것은 설정인데 정책을 풀라고 권함).
+  - **purge된 입력의 job은 손댈 수 없습니다(PR4b 리뷰).** 키가 `released:`인 막힌 job은 retry할 수 없으므로(`NotRetryable`) `/providers`의 다시 시도와 `/approvals` 목록·nav 수에서 빠지고, 그 job의 승인 POST는 아무것도 쓰지 않습니다. 규칙은 `jobs.waits`·`jobs.blocked_for` 한 곳에 있습니다.
+  - **비용(결정 26):** `/costs?month=YYYY-MM`은 Asia/Seoul 기준 달의 send를 `at` 범위로 읽어 모델별, 세션별(job_key → job → subject), 질문(`qa:`), purge된 입력(released 키)으로 묶고, 최근 send 200건을 보입니다. 세션 묶음은 세션 id로 하고 이름은 "제목 · 과목"이며, 그래도 같으면 날짜, 그래도 같으면 id 앞 8자를 붙입니다(PR4b 리뷰). 여러 세션에 about인 Blob의 send는 각 세션에 모두 셉니다. 달의 범위 전체가 UTC로 바뀌는 0001-02 ~ 9999-11만 받고 나머지는 400입니다. 추정은 이미지 1장·오디오 초 단위이고 usage는 토큰 단위라 둘의 단위가 다르다는 것을 화면이 밝힙니다. 맞추는 일은 실제 키로 재는 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)입니다.
+  - **화면 언어(결정 27):** 영어 본문에 계약이 이름 붙인 한국어 라벨("n개 제외", "이 녹음 클라우드 처리 허용", "다시 만들기")을 씁니다. nav에 Lectures, Approvals (N), Costs, Providers가 있습니다. LLM 출력(블록 text, 선택지, 해설, 제목, 파일명)은 모두 escape합니다.
+- **CI 기준 읽기(오케스트레이터 결정 2026-12-14):** PR4a 때 `hub / ubuntu`는 CI의 CPython 3.12.16에 든 SQLite 3.55가 검색 색인 DDL을 거부해 base에서도 빨강이었습니다(#158). 그래서 #157의 "CI green"은 "base와 견주어 새 실패가 없고 나머지 check가 green"으로 읽었습니다. #158 뒤의 PR은 원래 기준(ubuntu 포함 green)입니다.
+- 버린 안
+  - 세그먼트 통째로 전사: 근거가 5분 단위라 D13의 "오디오 시간 범위"가 쓸모없어집니다.
+  - 저장 포인터나 `current` 멤버: 행 두 개를 써야 하고, 페이지 경계에서 둘 다 current이거나 둘 다 아닌 순간이 생깁니다.
+  - 프롬프트에 64자리 block id를 그대로 넣기: 토큰이 늘고 옮겨 적기 오류가 생깁니다.
+
+**결과:**
+- D8의 판정 `allow | deny(reason) | needs_confirmation`은 위 gateway의 세 결과와 outcome 넷(`policy_blocked`·`not_set_up`·`confirmation_required`·`budget_blocked`)이 되었습니다.
+- D9의 "`current` 포인터는 Hub가 소유"는 위 current 규칙이 되었고, "새 버전 있음(비교)"는 비교 없이 "새 버전 있음"과 링크입니다.
+- 완료 기준 "처리 실패 후 재시도해도 같은 job_key의 Artifact와 비용이 중복되지 않습니다"는 결정 12의 정의와 위 조각 재전송을 따릅니다.
+- 로컬 STT가 없으므로 Hub의 provider는 Hub 밖 provider(OpenAI) 하나이고, `local_only` 녹음·사진은 provider로 가지 않습니다(D8 결과, 미결 O1).
+- D8의 "정책을 엄격하게 바꾸면 '이미 N회 전송됨(회수 불가)'을 UI에 표시"는 아직 구현되지 않았고, 화면만 남은 것도 아닙니다. 기존 Attachment의 정책을 조이는 UI가 어느 장치에도 없습니다(Hub `lectures.allow_cloud`는 느슨하게만 하고, Android·iPad는 Capture를 만들 때만 `cloud_policy`를 정함). Hub Item 폼은 과목의 `default_cloud_policy`를 바꾸지만 D8의 "이 과목은 녹음 처리 허용을 확인함" 기록을 남기지 않습니다. 남은 일은 #8 할 일 8이 맡습니다: 외부 전송마다 닿은 Blob의 기록(migration 0017), Capture의 정책을 조이고 N을 보이는 Hub 컨트롤, 강의 밖 파일을 느슨하게 하는 일반형 화면, 과목 기본값을 `cloud_allowed`로 바꿀 때의 확인 기록. D8의 과목별 `confirm_each_send`는 이미 있습니다. Hub Item 폼이 과목의 체크 칸으로 그리고, gateway가 과목 값을 읽습니다.
+- **질문(Ask)과 검색도 전사와 AI 노트를 읽습니다.** 색인 type은 `extraction`·`transcript`·`lecture_note`이고, Ask는 그 블록을 입력의 정책(min) 안에서 gateway를 거쳐 provider로 보냅니다(D27).
+- 계약은 `schemas/artifact/{transcript,lecture_note}.json`, `schemas/item/fields/note.json`, `schemas/sync/changes_page.json`(`processing_summary`), vector는 `fixtures/current/pick/`과 `fixtures/timeline/`에 있습니다.
+- 코드는 `services/agent/src/campuslife_hub/`의 `providers/`(gateway, approvals, keys, settings, spending, openai), `policy.py`, `citations.py`, `artifacts.py`, `lectures.py`, `audio.py`, `jpeg.py`, `ffmpeg_tool.py`, `evidence.py`, `lecture_admin.py`, `approvals_admin.py`, `provider_admin.py`, `costs_admin.py`, `send_approval.py`와 migration 0014–0016에 있습니다.
+- 운영 방법은 `services/agent/README.md`의 "강의 노트와 AI provider"에 있습니다.
+- #8의 PR6·PR7(MVP 뒤)은 #8에 남습니다: OCR fallback, 문서 입력(PDF·슬라이드 extraction을 노트 입력에), 가져온 이미지의 EXIF 시각, 교차 분석(`supersedes`·`conflicts_with` 제안), Inbox 분류 producer.
+- 범위 밖: 실제 강의·실제 키로 보는 품질·비용·예산 기본값·로컬 STT와 Edge 재생 확인([[사내] #138](https://github.com/jemings/CampusLife/issues/138)), 퀴즈·플래시카드 Item(#66), Android의 `processing_summary` 표시(#76 후속), 과목 기본값을 `cloud_allowed`로 바꿀 때의 확인 기록과 Attachment `cloud_policy` 편집 화면의 일반형.
 
 ## 미결 결정
 

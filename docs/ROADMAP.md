@@ -15,7 +15,7 @@
 3. 노트북이 온라인이 되면 Tailscale 경유 HTTPS로 Blob 업로드가 재개되고, 해시 검증과 `capture.commit` ACK 후 AI 처리가 시작된다.
 4. transcript와 사진을 녹음 타임라인으로 연결해 출처(Locator)가 포함된 강의 노트를 만들고, Windows 로컬 웹 UI에서 열람한다. 과제·마감 후보는 Suggestion으로만 나온다.
 5. PDF, 이미지, 웹 링크, 텍스트 메모 등 비강의 자료도 같은 Capture 경로로 Hub에 저장되고 목록·원본 열람이 된다(형식별 추출·분류는 MVP 이후).
-6. 네트워크·앱·AI 실패 후 재시도해도 중복 원본·중복 산출물·중복 비용이 생기지 않는다.
+6. 네트워크·앱·AI 실패 후 재시도해도 중복 원본·중복 산출물·중복 비용이 생기지 않는다. 알려진 예외: 끝까지 실패한 세그먼트 job을 retry하면 모든 조각을 다시 보내고 비용을 다시 낸다(Artifact가 기록된 job은 다시 부르지 않음, D36).
 
 README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 
@@ -76,8 +76,8 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 녹음 세그먼트 사전 검사 및 API 크기 제한에 따른 분할
 - STT provider interface 및 OpenAI adapter
 - 과목별 용어/키워드 힌트
-- transcript 구간을 Capture 타임라인 절대 시각(`media_time`)으로 변환
-- 이미지 EXIF 및 분석 결과 저장
+- 세그먼트 transcript는 blob 앵커 `media_time`으로 두고, 노트를 만들 때 Capture 타임라인 절대 시각으로 변환 (D33, D36)
+- 이미지 분석 결과 저장. 보내기 전에 EXIF·GPS(APP1) 제거 (D36)
 - 사진 단조 시계 값과 transcript 구간 상관관계
 - Vision provider interface
 - LLM note generator: 핵심 요약, 상세 설명, 용어, 수식/코드, 질문, 복습 퀴즈. 입력 블록 id로만 인용하고 Hub가 검증 (D13)

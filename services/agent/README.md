@@ -16,6 +16,7 @@ Windows 11 노트북에서 도는 CampusLife의 유일한 원천 저장소(Hub)�
   - [H2Orestart](https://github.com/ebandal/H2Orestart): HWP·HWPX까지 렌디션하려면 이 LibreOffice 확장을 **모든 사용자용으로** 설치합니다(관리자 권한으로 LibreOffice `program` 폴더의 unopkg를 `unopkg add --shared <H2Orestart.oxt>`로 실행). 한 사용자에게만 설치한 확장은 변환에 쓰이지 않습니다. Hub는 시작할 때 soffice와 같은 폴더의 unopkg로 `unopkg list --shared`를 물어 H2Orestart를 찾습니다.
   - Java 런타임(JRE): H2Orestart는 Java 확장이라 LibreOffice가 찾을 수 있는 JRE가 있어야 합니다. Hub는 JRE를 확인하지 않고, 없으면 HWP job이 실패로 끝납니다.
   - 준비가 됐는지는 `campuslife-hub status`의 `tool libreoffice`·`tool h2orestart` 줄이 말합니다.
+- (선택) 강의 녹음 전사(D36): [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg 경로>`로 가리킵니다. 없으면 녹음이 전사되지 않을 뿐 Hub는 돕니다. AI provider의 키와 설정은 아래 "강의 노트와 AI provider"입니다.
 
 ## 설치
 
@@ -40,7 +41,7 @@ uv run campuslife-hub open
    - 작업은 `.venv\Scripts\campuslife-hubw.exe --root <data root> serve`를 실행합니다. 콘솔 창이 없으므로 Hub의 로그와, 기동을 거부한 이유(Store Python, 더 새 DB, 맞지 않는 SQLite, 이미 도는 Hub, 쓰고 있는 포트, 동기화 폴더 등)는 `<data root>\logs\hub.log`에 남습니다. 이유가 남는 것은 data root에 Hub(`database\campuslife.sqlite3`)가 있을 때뿐입니다. Hub가 없는 root에는 파일을 만들지 않습니다. 이 파일은 5 MiB가 차면 `hub.log.1`…`hub.log.5`로 밀려나 최대 6개(30 MiB)를 둡니다.
    - 작업이 곧바로 끝났는데 `hub.log`에 이유가 없으면(data root에 Hub가 없는 경우, 로그 폴더를 쓸 수 없는 경우 등) 콘솔에서 같은 명령 `uv run campuslife-hub --root <data root> serve`를 실행해 이유를 봅니다.
    - 시간 제한 없음, 배터리 사용 중에도 시작·유지, 이미 돌고 있으면 새 시작은 무시합니다.
-   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
+   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice`, `--ffmpeg`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
 5. `schtasks /Run`은 다음 로그온을 기다리지 않고 지금 시작합니다. 로그아웃 후 다시 로그인해도 됩니다. 기동에 몇 초가 걸리므로 `status`가 서빙하는 Hub가 없다고 하면 잠시 뒤 다시 실행합니다.
 6. `open`은 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
@@ -83,20 +84,21 @@ uv run campuslife-hub autostart unregister
 | 명령 | 하는 일 |
 |---|---|
 | `init` | data root, DB, Hub 신원을 만듦 |
-| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--no-web-snapshots`). 보통은 작업이 실행함 |
+| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--ffmpeg PATH`(녹음 세그먼트를 디코드할 ffmpeg. 기동 때 버전을 묻고, 없으면 녹음을 전사하지 않음), `--no-web-snapshots`). 보통은 작업이 실행함 |
 | `open` | 로컬 UI를 1회용 로그인 링크로 엶 |
 | `import <파일…>` | 파일들을 Capture 하나로 가져옴(`--policy`, `--link item:<id>`) |
-| `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로) |
+| `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로). 강의 세션에 이어진 녹음·사진은 provider로 다시 보내 전사·사진 읽기·노트의 비용이 다시 듦(확인·예산 적용) |
 | `backup --to <폴더>` | 백업 세대 하나를 씀(`--keep N`) |
 | `restore --from <폴더>` | 빈 data root에 백업 세대를 복원(`--generation NAME`) |
 | `fsck` | 모든 Blob의 해시를 다시 계산하고 누락·손상·고아 Blob을 보고 |
-| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 변환 도구(LibreOffice, H2Orestart) 준비 여부와 그 이유 |
+| `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 도구(LibreOffice, H2Orestart, ffmpeg) 준비 여부와 그 이유 |
 | `stop` | 도는 Hub를 멈춤 |
 | `ls` | Capture와 Attachment 목록 |
 | `autostart xml\|register\|unregister` | 로그온 자동 시작 작업 |
 | `devices` | pairing한 장치 목록(id, 플랫폼, 상태, pairing 시각, 마지막 접속, 이름) |
 | `revoke <id>` | 장치를 revoke(되돌릴 수 없음). 다음 요청부터 `device_revoked`이고 끝나지 않은 업로드를 지움 |
 | `approve <id>` | dormant 장치를 다시 승인. 같은 id와 토큰으로 이어서 동기화함 |
+| `provider-key set\|remove <provider>` | AI provider 키를 stdin으로 받아 이 Windows 사용자의 DPAPI로 봉인해 data root에 둠(백업하지 않음), 또는 지움. 잠그지 않으며 도는 Hub는 전송마다 이 파일을 읽음 |
 | `tailscale-check` | `tailscale serve`가 sync 리스너만 노출하는지 확인하고 기대 `hub_url`을 출력(`--sync-port`, `--admin-port`, `--public-url`) |
 
 Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `open`·`status`·`stop`은 도는 Hub가 있어야 합니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--public-url`을 주지 않으면 그 root에서 도는 Hub에게 `public_url`을 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 비교 없이 노출 검사를 계속합니다.
@@ -114,7 +116,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - **렌디션(D31):** `serve --libreoffice`가 가리키는 LibreOffice가 PPTX·DOCX·XLSX·PPT·DOC·XLS를, H2Orestart가 있으면 HWP·HWPX도 열람용 PDF로 바꿔 rendition Artifact로 둡니다. 슬라이드는 숨김 슬라이드까지 쪽이 되어 슬라이드 N이 N쪽입니다. 매크로는 돌지 않습니다. 변환할 수 없는 파일은 `unsupported`, 도구가 사라졌으면 `needs_conversion`으로 멈추고 고친 뒤 **Jobs**의 Retry로 다시 합니다. LibreOffice나 H2Orestart를 설치·업그레이드하거나 `--libreoffice`를 바꾸면 Hub를 다시 시작해야 반영됩니다. 다시 시작하면 처음 생긴 변환기가 이미 가진 파일을 렌디션하고, 업그레이드로 버전만 바뀐 변환기는 이미 만든 렌디션을 재처리할 때만 새로 만듭니다(옛 렌디션도 남음).
 - 로컬 UI의 **Captures**가 파일마다 판별 형식, job 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 이름이 바이트와 다른 형식을 말하거나 읽는 추출기가 없으면 그것도 적습니다. 더 자세한 job 목록은 **Jobs**에 있습니다.
 - 가져오기 폼에서 강의 세션을 고르면 가져온 파일이 모두 그 LectureSession에 연결됩니다. CLI는 `import --link item:<id>`입니다.
-- **재처리:** Captures의 **Reprocess**(Capture 하나)나 **Reprocess every Capture**, 또는 `campuslife-hub reprocess --capture <id> | --all`. 판별부터 다시 하고 새 Artifact를 만들며, 원본과 옛 Artifact는 그대로 둡니다. 같은 추출기 버전이면 block id가 같습니다. Hub를 업데이트해 추출기의 버전이 바뀌어도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 업데이트로 새 추출기·변환기가 생기면 Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 읽는 파일에 job을 넣습니다(예: `pdf` 추출기가 생긴 업데이트 뒤 첫 시작은 이미 가진 PDF를 모두 읽음). `html` 추출기가 생긴 업데이트 뒤에는 이미 가진 HTML 첨부와 웹 스냅샷을 읽습니다. 그 전에 `text`로 읽혔던 `.xhtml` 첨부는 html extraction이 하나 더 생기고, 옛 text extraction도 남습니다. `hwpx`·`hwp` 추출기가 생긴 업데이트 뒤에는 이미 가진 HWPX·HWP를 읽습니다. `media`·`archive` 추출기가 생긴 업데이트(#13 PR4, 판별 규칙은 그대로) 뒤에는 이미 가진 오디오·비디오 파일과 ZIP을 읽습니다. 다만 루트 항목을 정규형이 아닌 대소문자로 쓴 HWP(`FILEHEADER` 등)를 이전 Hub가 이미 다른 형식(OLE 복합 파일)으로 판별했다면, 그 파일은 재처리해야 HWP로 읽힙니다. 같은 업데이트가 identify 규칙도 바꾸면(예: #6의 `sniff.VERSION` 2, #13의 3) 기존 파일은 이 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26). Hub가 돌지 않을 때 실행하면 job만 쌓이고 다음 `serve`에서 돕니다.
+- **재처리:** Captures의 **Reprocess**(Capture 하나)나 **Reprocess every Capture**, 또는 `campuslife-hub reprocess --capture <id> | --all`. 판별부터 다시 하고 새 Artifact를 만들며, 원본과 옛 Artifact는 그대로 둡니다. **강의 세션에 이어진 Capture의 녹음·사진은 provider로 다시 보내므로 전사·사진 읽기·노트의 비용이 다시 듭니다**(확인과 예산은 그대로 적용, 아래 "강의 노트와 AI provider"). **Reprocess every Capture**와 `--all`은 그런 Capture 모두에 해당합니다. 같은 추출기 버전이면 block id가 같습니다. Hub를 업데이트해 추출기의 버전이 바뀌어도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 업데이트로 새 추출기·변환기가 생기면 Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 읽는 파일에 job을 넣습니다(예: `pdf` 추출기가 생긴 업데이트 뒤 첫 시작은 이미 가진 PDF를 모두 읽음). `html` 추출기가 생긴 업데이트 뒤에는 이미 가진 HTML 첨부와 웹 스냅샷을 읽습니다. 그 전에 `text`로 읽혔던 `.xhtml` 첨부는 html extraction이 하나 더 생기고, 옛 text extraction도 남습니다. `hwpx`·`hwp` 추출기가 생긴 업데이트 뒤에는 이미 가진 HWPX·HWP를 읽습니다. `media`·`archive` 추출기가 생긴 업데이트(#13 PR4, 판별 규칙은 그대로) 뒤에는 이미 가진 오디오·비디오 파일과 ZIP을 읽습니다. 다만 루트 항목을 정규형이 아닌 대소문자로 쓴 HWP(`FILEHEADER` 등)를 이전 Hub가 이미 다른 형식(OLE 복합 파일)으로 판별했다면, 그 파일은 재처리해야 HWP로 읽힙니다. 같은 업데이트가 identify 규칙도 바꾸면(예: #6의 `sniff.VERSION` 2, #13의 3) 기존 파일은 이 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26). Hub가 돌지 않을 때 실행하면 job만 쌓이고 다음 `serve`에서 돕니다.
 - 실패한 job은 **Jobs**의 Retry로 같은 job을 다시 시도합니다. 원본이 purge된 뒤의 job은 Retry가 없습니다.
 
 ### 웹 스냅샷 (D30)
@@ -171,7 +173,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 
 ### 검색 (D27)
 
-- 로컬 UI의 **Search**는 Item의 제목·본문, 파일명, 추출된 본문을 찾습니다. 한국어는 단어 안의 어느 부분이든 찾고("자료구조"로 "자료구조를"), 영어와 숫자는 단어 단위로 찾습니다. 대소문자와 라틴 글자의 악센트는 무시합니다. Apple 기기에서 온 NFD 파일명도 NFC 질의로 찾힙니다.
+- 로컬 UI의 **Search**는 Item의 제목·본문, 파일명, 추출된 본문, 녹음 전사(transcript), AI 노트(lecture_note)의 본문을 찾습니다. 한국어는 단어 안의 어느 부분이든 찾고("자료구조"로 "자료구조를"), 영어와 숫자는 단어 단위로 찾습니다. 대소문자와 라틴 글자의 악센트는 무시합니다. Apple 기기에서 온 NFD 파일명도 NFC 질의로 찾힙니다.
 - 따옴표, `*`, `NEAR(`, `col:`, `^`, `AND`·`OR`·`NOT`은 연산자가 아니라 글자로 찾습니다. 질의는 256자, 16단어까지이고 넘으면 거부됩니다.
 - 과목, 학기, Tag, kind(`file`은 파일만), 날짜(Asia/Seoul, 양 끝 포함)로 좁힐 수 있고, 여러 개를 고르면 모두 만족하는 것만 나옵니다. 파일은 그 파일이나 Capture가 과목·그 과목의 수업(lecture_session)·Tag가 붙은 Item에 `about`으로 이어져 있을 때 거기에 속합니다. 공유한 링크의 웹 스냅샷은 그 Capture나 함께 공유한 파일(스크린샷 등)이 이어진 곳에 속합니다. 두 과목에서 받은 같은 파일은 두 과목 모두에 나옵니다. 파일의 날짜는 촬영 시각, 없으면 Capture를 받은 시각이고, Item의 날짜는 시작·마감·수업 날짜입니다.
 - 결과는 50개까지 보이고, Item 화면이나 원본 내려받기로 이어지며 추출 본문이면 위치(p.2, slide 3 등)를 적습니다. 휴지통의 Item과 purge한 파일은 나오지 않습니다.
@@ -179,12 +181,58 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 
 ### 질문 (D27, D8)
 
-- 로컬 UI의 **Ask**는 질문에 파일의 추출 본문으로 답합니다. **Search for**에 적은 낱말(비우면 질문)로 Search와 같이 찾고 같은 필터로 좁힙니다. Search는 모든 낱말이 든 것만 찾으므로, 질문에 조사가 붙은 낱말("연결리스트의")이 있으면 찾을 낱말을 따로 적습니다.
-- **provider로 보내는 것:** 질문과, 찾은 결과 가운데 추출 본문 블록만입니다. 앞에서부터 8개, 블록마다 4,000자까지입니다. 파일명과 Item의 제목·본문은 보내지 않습니다. 보내는 곳은 generate에 정한 provider 하나이고, Hub 밖 provider의 키는 `provider-key set`으로 둡니다.
+- 로컬 UI의 **Ask**는 질문에 파일의 추출 본문, 녹음 전사, AI 노트로 답합니다. **Search for**에 적은 낱말(비우면 질문)로 Search와 같이 찾고 같은 필터로 좁힙니다. Search는 모든 낱말이 든 것만 찾으므로, 질문에 조사가 붙은 낱말("연결리스트의")이 있으면 찾을 낱말을 따로 적습니다.
+- **provider로 보내는 것:** 질문과, 찾은 결과 가운데 추출 본문·전사·AI 노트의 블록만입니다. 전사와 AI 노트 블록은 그 녹음·사진의 정책(가장 엄격한 것)을 따르고, 다른 블록처럼 gateway의 판정·확인·예산을 거칩니다. 앞에서부터 8개, 블록마다 4,000자까지입니다. 파일명과 Item의 제목·본문은 보내지 않습니다. 보내는 곳은 generate에 정한 provider 하나이고, Hub 밖 provider의 키는 `provider-key set`으로 둡니다.
 - **정책:** 블록마다 그 원본 파일의 `cloud_policy`(여러 파일이면 가장 엄격한 것)를 봅니다. Hub 밖 provider에는 `cloud_allowed`만, Hub 안 provider에는 `local_only`도 보내고, `blocked`는 어디에도 보내지 않습니다. 뺀 블록 수는 "n개 제외"로 보입니다. 보낼 블록이 하나도 없으면 provider를 부르지 않고 "자료에서 찾지 못함"으로 답합니다. 보내기 직전에 gateway가 정책을 다시 판정하고, audit log에 보낸 것(`provider_send`)과 받은 것(`provider_result`)을 질문의 요청 키 `qa:<uuid>`로 남깁니다.
 - **확인과 예산:** 보내기 전에 확인하도록 했거나 이번 달 예산·한 질문의 상한을 넘으면, 확인 화면이 provider·모델·보낼 크기·추정 금액과 승인할 금액(그 질문의 지금까지 지출 + 이번 추정)을 보입니다. 승인하면 같은 질문을 다시 보냅니다. **승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다.** 질문이나 찾을 낱말·필터를 바꾸면 다시 확인을 받고, 그사이 금액이 바뀌었으면 새 금액으로 다시 묻습니다. **Cancel**은 아무것도 보내거나 승인하지 않고 묻기 화면으로 돌아갑니다. provider를 정하지 않았으면 찾기 전에 그 이유를 보이고, 키가 없거나 정책·허용 목록이 막으면 이유만 보이고 끝납니다. 묻는 사이 자료가 purge되면 다시 물어 달라고 합니다. provider가 답하지 않으면 **Ask again**으로 같은 질문을 다시 보냅니다.
 - **인용:** 답의 위첨자 번호는 보낸 블록이고, 아래에 그 파일과 위치(p.2, slide 3 등)를 적습니다. 보내지 않은 블록을 가리키는 표식과 모델이 쓴 각주 표식(`[^…]`)은 답에서 빼고 몇 개 뺐는지 적습니다.
 - **답은 저장하지 않습니다.** **Note로 저장**을 누르면 질문을 제목, 답을 본문으로 하는 Note가 생기고, 본문의 `[^n]`마다 그 블록의 위치가 Note의 refs에 들어갑니다. 같은 화면에서 두 번 눌러도 Note는 하나입니다. 답은 화면을 닫으면 사라집니다. **근거가 없는 답(확인된 인용이 0개)은 저장하지 않습니다**: "Hub가 확인한 근거가 없습니다"가 보이고 저장 버튼이 없습니다. Hub를 다시 시작하면 이전 답 화면의 저장 버튼은 듣지 않으므로 다시 묻습니다.
+
+### 강의 노트와 AI provider (D36, D8)
+
+강의 세션(lecture_session Item)에 `about`으로 이어진 녹음과 사진으로 Hub가 출처가 연결된 AI 노트를 만듭니다. 녹음 세그먼트는 전사하고, 사진은 provider가 읽어 설명을 만들며, 그 둘로 노트와 과제·시험 제안을 한 번에 씁니다. 로컬 UI의 **Lectures**가 세션 목록이고, 세션 화면이 노트, 근거, 처리 상태를 보입니다.
+
+**준비 (한 번)**
+1. **ffmpeg:** 녹음을 디코드할 [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg.exe 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register --ffmpeg <경로>`로 다시 등록합니다. Hub는 ffmpeg를 찾거나 내려받지 않고, 시작할 때 버전을 한 번 묻습니다. 준비가 됐는지는 `status`의 `tool ffmpeg` 줄이 말합니다. 없으면 세그먼트 job이 `needs_conversion`으로 멈춥니다. 설치한 뒤 Hub를 다시 시작하고 **Jobs**의 Retry로 다시 시도합니다. 사진에는 ffmpeg가 필요 없습니다. 디코드는 메모리 1 GiB, 스레드 1개, 300 s(측정하지 않은 값) 안에서 돌고, 1시간을 넘게 디코드되는 세그먼트는 거기서 멈추고 거부합니다.
+2. **키:** `uv run campuslife-hub provider-key set openai`를 실행하고 키를 칩니다(터미널에서는 화면에 보이지 않고, 파이프로도 넣을 수 있음). 키는 이 Windows 사용자의 DPAPI로 봉인되어 data root의 `provider-keys\openai.key`에 있고, DB·로그·백업에 들어가지 않습니다. 그래서 복원한 Hub에는 키를 다시 넣습니다. 지우려면 `provider-key remove openai`입니다. 도는 Hub는 전송할 때마다 이 파일을 읽으므로 다시 시작하지 않아도 됩니다.
+3. **설정:** 로컬 UI의 **Providers**에서 정합니다. 설정은 동기화하지 않는 Hub 로컬 표에 있고 audit하지 않습니다.
+   - capability(`transcribe`, `see`, `generate`)마다 provider와 모델 id. 이 Hub의 provider는 `openai` 하나이고 Hub 밖 provider입니다.
+   - allow-list: Hub 밖 provider는 여기에 올려야 보냅니다.
+   - 단가: 모델마다 단위(`input_tokens`, `output_tokens`, `audio_seconds`, `images`)별 USD. 모르는 칸이 있으면 추정 금액이 "알 수 없음"이고, 그 job은 처음 보낼 때 한 번 확인을 받습니다. 승인한 뒤에는 같은 job의 가격 모르는 전송을 다시 묻지 않습니다. **가격 모르는 전송은 월 예산과 job 상한에 걸리지 않습니다.** 지출 합계에는 응답 usage로 계산한 금액이 들어가고(예: 토큰 단가만 채운 모델이 토큰 usage를 돌려줄 때), 그 금액도 모르면 0으로 들어갑니다. 예산을 믿으려면 단가를 모두 채웁니다.
+   - 월 예산과 job 하나의 상한, 전역 "보내기 전에 묻기". **월 예산을 정하지 않으면 0으로 봅니다.** 금액이 드는 전송은 모두 승인을 기다립니다. 과목마다 묻게 하려면 그 과목 Item의 **Edit**에서 `confirm_each_send`를 true로 고릅니다(과목 Item 폼에만 있고 **Providers** 화면에는 없음. Android·iPad에는 이 칸이 없습니다).
+   - 키 칸은 "저장됨/없음"만 보입니다.
+   - **설정을 기다리는 job N개 다시 시도**는 설정이 없어 멈춘(`not_set_up`) job을 다시 시도합니다.
+
+**보내는 것과 정책**
+- **녹음:** 세그먼트(약 5분)를 16 kHz mono로 디코드해 가장 조용한 곳에서 30–60초 조각으로 잘라 WAV로 보냅니다. 조각의 시작이 근거 시각의 해상도입니다.
+- **사진:** JPEG만 보내고, 보내기 전에 APP1(EXIF·XMP·GPS 위치)을 모두 지웁니다. 그 밖의 JPEG 구간(IPTC를 담는 APP13, 주석 COM 등)은 그대로 보냅니다. 회전 정보(Orientation)도 함께 사라져 provider가 옆으로 누운 사진을 볼 수 있습니다. HEIC·HEIF·AVIF는 `needs_conversion`, 20 MiB 넘는 사진은 `unsafe_input`으로 보내지 않습니다.
+- **노트:** 세션의 전사와 사진 설명을 블록마다 4,000자까지, 세션 제목과 과목 이름과 함께 보냅니다.
+- **정책(D8):** 입력마다 `cloud_policy`(같은 파일을 가진 Attachment가 여럿이면 가장 엄격한 것, 열린 충돌이 더 엄격한 값을 냈으면 그것)를 보내기 직전에 다시 봅니다. Hub 밖 provider에는 `cloud_allowed`만 갑니다. **이 Hub에는 로컬 STT가 없으므로 `local_only`·`blocked` 녹음은 전사되지 않습니다**(미결 O1). 노트에 넣지 못한 입력은 노트가 "n개 제외"로 적고, job이 결과 없이 끝난 입력도 그 수를 적습니다.
+- **기록:** 보내기 전에 `provider_send`, 받은 뒤에 `provider_result`(usage, 금액 또는 실패)를 audit log에 남깁니다. 본문은 남기지 않습니다. 텍스트(노트·질문)와 사진 요청에는 `store: false`를 넣습니다. 녹음 전사 요청(전사 endpoint로 보내는 form)에는 그 매개변수가 없으므로, provider가 녹음을 보관하는지는 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다.
+
+**세션 화면**
+- 로컬 UI 메뉴(nav)에 **Lectures**, **Approvals**(승인을 기다리는 job이 있으면 그 수), **Costs**, **Providers**가 있습니다.
+- AI 노트(current 판)와 옛 판 목록, 블록마다의 근거를 보입니다. 근거마다 녹음의 그 구간을 재생하는 플레이어나 사진을 펼칠 수 있습니다. 재생은 `GET /attachments/{id}/media`가 inline으로 보내고, 허용 목록 밖 형식은 415입니다. `/original`은 그대로 내려받기입니다. 실제 Edge에서 m4a·`#t=` 재생은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)이 확인합니다.
+- **Fork into a Note**는 노트를 내 Note로 복사합니다. 각주 `[^n]`마다 근거가 Note의 refs에 들어가고, 이후 편집은 그 Note에만 합니다. Note 화면의 **Cited** 절이 각주마다 그 근거(재생·사진·발췌)를 보입니다. AI 노트가 새로 만들어지면 Note 화면이 "새 버전 있음"과 링크를 보이고, 내 Note는 바뀌지 않습니다.
+- **다시 만들기**는 노트 job만 다시 돌려 새 노트를 만듭니다. 전사와 사진 읽기는 다시 하지 않지만 노트 전송의 비용은 다시 듭니다. 노트 job이 아직 끝나지 않았거나 막혀 있으면 버튼 대신 그 상태와 할 일(승인, Retry)을 보입니다.
+- **Held back:** 다음 중 하나가 있을 때 나옵니다. 정책 때문에 provider로 가지 않는 녹음·사진(허용 버튼, 또는 그 파일이 이미 cloud_allowed인데 열린 충돌이 더 엄격한 정책을 묻거나 같은 바이트의 다른 Attachment가 더 엄격하면 "still held back"), provider 설정이 없어(`not_set_up`) 막힌 job, allow-list 밖 provider라서 `policy_blocked`로 막힌 job(이 둘은 **Providers** 안내). 허용 버튼과 "still held back"은 job이 막히기 전(대기 중)에도 보입니다. `needs_conversion`·`confirmation_required`·`budget_blocked`로 막힌 job은 이 절에 나오지 않습니다(Jobs와 Approvals에서 봄).
+  - **이 녹음 클라우드 처리 허용**: 녹음·사진이 정책 때문에 provider로 가지 못할 때 Capture마다 나옵니다. provider가 route되어 있고 Hub에 그 adapter가 있는데 실효 정책을 받지 않을 때입니다. 누르면 그 Capture의 녹음·사진 `cloud_policy`를 `cloud_allowed`로 바꾸고(화면이 보인 값과 다르면 바꾸지 않고 **Conflicts**로 안내), 정책에 막혀 있던 job과 노트를 다시 돌립니다. 필요하면 새 노트도 계획합니다. **허용한 녹음은 Hub 밖 provider로 가고 비용이 듭니다.** 다른 Capture나 열린 충돌이 같은 파일을 더 엄격하게 쥐고 있으면 "still held back"과 이유를 보이고 그 파일은 다시 돌리지 않습니다. 중간에 Hub가 멈췄으면 버튼을 다시 누릅니다.
+  - provider가 없거나 adapter·키가 없어 막혔으면 버튼 대신 **Providers**로 안내합니다. 정책을 풀어도 보낼 곳이 없기 때문입니다. allow-list 밖 provider도 **Providers**로 안내합니다.
+- **Hub 밖에서 바뀐 정책은 자동으로 다시 돌지 않습니다.** 지금은 기존 녹음·사진의 정책을 바꾸는 화면이 Android·iPad에 없습니다(Capture를 만들 때만 정함, D36). 다른 경로로 정책이 느슨해졌으면 **Jobs**에서 막힌(`policy_blocked`) job을 Retry합니다. 노트가 옛 판이면 세션 화면의 **다시 만들기**를 누릅니다.
+
+**승인과 비용**
+- **Approvals**(nav에 기다리는 수)는 확인(`confirmation_required`)이나 예산 초과(`budget_blocked`)로 멈춘 job마다 provider, 모델, 보낼 크기, 추정 금액과 승인할 금액을 보입니다. 승인할 금액은 그 job의 지금까지 지출 + 이번 추정입니다. 승인하면 그 job이 곧 다시 돕니다. 화면을 연 뒤 기다리는 금액이 바뀌었으면 아무것도 기록하지 않으므로, 목록을 다시 열어 새 금액으로 승인합니다. 입력이 purge된 job은 목록에 나오지 않습니다.
+- **Costs**는 Asia/Seoul 기준 한 달(`/costs?month=2027-03`)의 전송을 모델별, 세션별("제목 · 과목"), 질문, purge된 입력으로 묶고 최근 200건을 보입니다. 금액은 결과의 금액이고, 결과가 없는 전송(실패, 응답 전 Hub 정지)은 추정 금액입니다. 예산 판정도 같은 규칙입니다. 한 녹음이 여러 세션에 이어져 있으면 그 전송은 세션마다 모두 셉니다. 추정은 이미지 장 수·오디오 초 단위이고 usage는 토큰 단위라 둘이 맞지 않을 수 있습니다. 실제 키로 맞춰 보는 일은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)입니다.
+
+**다시 시도하면 다시 보내는 것과 비용**
+- 결과(Artifact)가 기록된 job은 다시 시도해도 provider를 부르지 않습니다. 응답을 받은 뒤 기록하기 전에 Hub가 멈추면 그 호출은 다시 부르고 audit에 두 번 남습니다.
+- 세그먼트 job은 조각마다 들은 텍스트를 `work\<job id>\heard\`에 두고, 막혀 있거나 재시도를 기다리는 동안에는 아직 듣지 못한 조각만 보냅니다. 다만 Hub를 다시 시작하면 이 텍스트가 모두 지워지므로, 그 뒤의 Retry는 모든 조각을 다시 보냅니다.
+- **끝까지 실패한 세그먼트 job을 Retry하면 모든 조각을 다시 보내고 비용을 다시 냅니다.** 세그먼트 job이 도는 중에 Hub가 멈춘 경우도 같습니다. 조각 텍스트는 job이 끝날 때 지우기 때문입니다. 취소한 job은 Retry할 수 없습니다. 취소한 녹음을 다시 돌리려면 Capture를 재처리하고, 그러면 모든 조각을 다시 보내고 비용이 듭니다.
+- 세그먼트 job은 아직 듣지 못한 조각 전부를 한 번에 판정합니다. 그래서 확인·예산 승인 화면의 금액은 조각 하나가 아니라 그 세그먼트의 남은 조각 전부입니다. 승인한 뒤에는 조각마다 그 승인 안에서 다시 판정합니다.
+- **막힌 job을 Retry하면 계획할 때의 provider와 모델을 씁니다.** Providers에서 모델을 바꿔도 이미 계획된 job에는 반영되지 않습니다. 반영하려면 Captures의 **Reprocess**로 Capture를 재처리합니다. 재처리는 전사부터 다시 하므로 비용이 다시 듭니다. 설정 전에 계획된 job만은 시도할 때의 설정을 씁니다.
+- 이 기능이 생기기 전에 들어온 녹음은 세션이 다시 계획될 때(그 세션에 새 Capture가 들어오거나 세션의 job이 끝나거나 재처리할 때) 전사됩니다.
+
+실제 강의·실제 키로 보는 노트 품질, 비용, 예산 기본값, 로컬 STT, 노트 출력 상한(`max_output_tokens` 8192, 측정하지 않은 값)은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다.
 
 ### sync 리스너와 tailscale serve (D5, D22)
 
@@ -287,6 +335,11 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 판별·추출 결과(identify·extraction Artifact, Blob마다의 판별 형식) | 무기한. 원본을 purge하면 함께 지움. 추출기 버전이나 params가 바뀌거나 재처리해 새로 추출해도 옛 Artifact는 남음 |
 | 렌디션(rendition Artifact와 그 PDF Blob. `serve --libreoffice`가 가리키는 LibreOffice가 Office 파일을, H2Orestart가 HWP·HWPX를 변환. 준비물은 위 "준비물") | 무기한. 원본을 purge하면 함께 지움. LibreOffice·H2Orestart 업그레이드로 변환기 버전이 바뀌어도 재처리할 때만 새로 만들고, 그때도 옛 렌디션은 남음 |
 | 끝난 처리 job(`processing_jobs`) | 무기한. 입력 Blob이 purge·정리로 없어지면, 그때 끝나 있던 job은 행이 이력으로 남고 `job_key`만 `released:<id>`로 풀림(다시 시도할 수 없음). 그래서 같은 바이트가 다시 들어오면 판별·추출을 다시 함. 그때 아직 대기·실행 중이던 job은 key를 지킴 |
-| `work\<job id>\`(추출 child의 작업 디렉터리) | job이 끝날 때 지움. Hub가 멈춰 남은 것은 다음 기동 때 지움 |
-| 질문(**Ask**)의 답 | 저장하지 않음. 화면을 닫으면 사라지고, **Note로 저장**한 것만 Note로 남음. 보낸 것과 받은 것의 기록(`provider_send`·`provider_result`, 요청 키·provider·모델·입력 ref·크기·금액, 본문 없음)은 `audit_log`에 무기한, 질문마다의 승인(`provider_approvals`)도 무기한 |
+| `work\<job id>\`(job의 작업 디렉터리) | job이 끝날 때(성공·실패·취소) 지움. 막힌 job과 재시도를 기다리는 job은 남김. Hub가 멈춰 남은 것은 다음 기동 때 지움. 멈추라고 한 뒤 5초(stop grace) 안에 끝나지 않은 handler가 있으면 그 handler가 끝날 때까지 남음 |
+| 질문(**Ask**)의 답 | 저장하지 않음. 화면을 닫으면 사라지고, **Note로 저장**한 것만 Note로 남음. 보낸 것과 받은 것의 기록(`provider_send`·`provider_result`, 요청 키·provider·모델·입력 ref·크기·금액, 본문 없음)은 `audit_log`에 무기한(강의 노트의 전송도 같음), 질문마다의 승인(`provider_approvals`)도 무기한 |
+| 전사·사진 설명·AI 노트(transcript·image_description·lecture_note Artifact) | 무기한. 그 녹음 세그먼트나 사진을 purge하면 함께 지움(AI 노트는 입력 하나만 purge돼도 지움, fork한 내 노트는 남음). 다시 만들기·재처리로 새 판이 생겨도 옛 판은 남음 |
+| 세그먼트 job의 조각 텍스트 `work\<job id>\heard\` | 막혀 있거나 재시도를 기다리는 동안만. job이 끝날 때(성공·실패·취소), 그 녹음을 purge할 때, Hub가 시작할 때 지움 |
+| 막힌 job의 Estimate(`processing_jobs.estimate`) | 그 job이 끝나거나 다시 시도될 때 지움 |
+| 전송 승인(`provider_approvals`) | 무기한. 그 job의 입력을 purge하면 함께 지움 |
+| AI provider 키 `provider-keys\<provider>.key` | `provider-key remove`까지. DPAPI로 봉인, DB·백업에 없음 |
 | 검색 색인 `cache\search.sqlite3` | cache. 백업하지 않음. purge한 자료는 그때 색인에서도 지움. Hub를 멈추고 지우면 다음 기동 때 다시 만듦 |

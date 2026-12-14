@@ -95,7 +95,7 @@ Agent 내부 모듈과 소유 관계:
 - EmbeddingProvider (후속)
 - DocumentExtractionProvider (후속)
 
-첫 구현은 OpenAI API adapter를 제공할 수 있지만 모델 ID는 코드에 흩어 놓지 않고 설정으로 관리합니다. 모델 ID·provider는 job_key의 일부이므로 설정을 바꾸면 새 Artifact가 생깁니다(D4). 모든 호출은 `ProviderGateway`를 거칩니다(D8). 신규 파일 전사 권장 모델, 파일 크기 제한과 지원 형식은 공식 문서에서 확인합니다:
+첫 구현은 OpenAI API adapter를 제공할 수 있지만 모델 ID는 코드에 흩어 놓지 않고 설정으로 관리합니다. 모델 ID·provider는 job_key의 일부이므로 설정을 바꾸면 그 뒤에 계획되는 job(재처리 포함)이 새 Artifact를 만듭니다(D4). 이미 계획된 job은 retry해도 계획 때의 provider와 모델을 씁니다(D36). 모든 호출은 `ProviderGateway`를 거칩니다(D8). 신규 파일 전사 권장 모델, 파일 크기 제한과 지원 형식은 공식 문서에서 확인합니다:
 https://developers.openai.com/api/docs/guides/transcription
 
 이미지 분석:
@@ -121,7 +121,7 @@ https://developers.openai.com/api/docs/guides/images-vision
 
 - Ingest: `capture.commit` 트랜잭션에서 초기 job 등록
 - Extract: magic bytes 판별, EXIF, 문서 구조, OCR, PDF 렌디션 (`extractors`, subprocess)
-- Transcribe: 녹음 세그먼트를 타임라인으로 이어 붙이고 API 제한에 맞게 분할. 오프셋은 Capture 타임라인 절대 시각으로 변환(D13)
+- Transcribe: 녹음 세그먼트마다 ffmpeg로 디코드해 30–60초 조각으로 나눠 전사. transcript는 세그먼트 Blob 앵커 `media_time`이고, 노트를 만들 때 Capture 타임라인 절대 시각으로 바꿈(D33, D36)
 - Analyze: 슬라이드/사진/PDF 페이지를 Vision 또는 OCR 처리
 - Correlate: 사진의 단조 시계 값과 녹음 타임라인 연결(D15)
 - Synthesize: 입력 ContentBlock마다 프롬프트 안의 짧은 별칭 `[B:n]`을 붙여 LLM에 넣고, 인용한 별칭을 Hub(`citations`)가 그 블록으로 사상·검증해 Locator로 치환(D13)

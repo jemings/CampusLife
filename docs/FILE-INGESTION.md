@@ -187,7 +187,7 @@ extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장
 6. 강의 설명과 배포 자료 사이의 관계 및 차이를 분석합니다.
 7. 핵심 주제별 상세 노트를 생성합니다.
 8. 과제/시험/다음 주 준비사항을 Suggestion으로 만듭니다.
-9. 출처는 LLM이 입력 ContentBlock id(`[B:<id>]`)로만 인용하고, Hub가 검증해 Locator로 바꿉니다(D13).
+9. 출처는 LLM이 입력 블록에 붙인 프롬프트 별칭(`[B:n]`)으로만 인용하고, Hub `citations`가 별칭을 블록으로 사상·검증해 Locator로 바꿉니다(D13, #8 결정 6).
 10. 일정과 할 일은 사용자가 Suggestion을 수락해야 Item이 되어 Planner에 들어갑니다(D10).
 
 자료 간 상충하는 날짜/지시/버전은 AI가 임의로 고르지 않고, 서로 `conflicts_with`로 묶인 Suggestion 쌍으로 보여줍니다.
@@ -212,7 +212,7 @@ locator를 추출할 수 없으면 파일명/문서 단위 근거로 표시하�
 
 Windows 로컬 UI는 파일마다 그 파일에 필요한 job(Blob의 identify, 판별 결과로 고른 extract·render)의 최근 상태와 `outcome_code`, 실패 이유를 보여 줍니다. 링크 Capture는 Capture에 붙은 줄 하나가 fetch job과 스냅샷의 identify·extract job을 같은 방식으로 보여 줍니다(D30). 이름과 바이트의 불일치, "읽는 추출기 없음", 처리 규칙이 바뀌었거나 새 추출기·새 버전이 이 파일을 읽을 수 있다는 사실은 저장하지 않고 화면을 그릴 때 계산합니다.
 
-**재처리:** `reprocess`는 `capture.ingest`를 nonce와 함께 다시 넣고, 그 nonce가 identify·extract·render job params에 들어가 다시 돕니다. 원본 Blob은 바꾸지 않고, 같은 추출기 버전이면 block id가 같습니다. 추출기를 올려도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 새로 생긴 추출기·변환기는 다릅니다. Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 한 번도 읽지 않은 파일에 job을 넣습니다. 같은 업데이트가 identify 규칙(`sniff.VERSION`이나 identify 상한)도 바꾸면 기존 파일은 그 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26).
+**재처리:** `reprocess`는 `capture.ingest`를 nonce와 함께 다시 넣고, 그 nonce가 identify·extract·render job params에 들어가 다시 돕니다. 강의 세션에 이어진 Capture는 그 녹음 전사·사진 읽기 job도 nonce로 다시 계획되어 provider로 다시 보내고, 새 전사·설명으로 노트도 다시 만들어 비용이 다시 듭니다(확인·예산 적용, D36). 원본 Blob은 바꾸지 않고, 같은 추출기 버전이면 block id가 같습니다. 추출기를 올려도 자동으로 다시 처리하지 않으므로, 새 버전으로 읽히고 싶은 Capture는 재처리합니다. 새로 생긴 추출기·변환기는 다릅니다. Hub가 시작할 때, 지금 identify 규칙으로 판별된 파일 가운데 그것이 한 번도 읽지 않은 파일에 job을 넣습니다. 같은 업데이트가 identify 규칙(`sniff.VERSION`이나 identify 상한)도 바꾸면 기존 파일은 그 조건에 들지 않으므로 재처리해야 새 추출기로 읽힙니다(D26).
 
 ## 10. 보안 및 리소스 보호
 
