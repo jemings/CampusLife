@@ -76,7 +76,7 @@ public final class ShelfModel: @unchecked Sendable {
         run { [self] in
             let shelf = MaterialShelf.of((try? rows()) ?? [])
             let shown = Set((shelf.courses.flatMap(\.entries) + shelf.unfiled).compactMap(\.viewedBlob))
-            while true {
+            while latest(\.shelfReads) == mine {
                 let writes = latest(\.keepWrites)
                 let kept = keptBlobs().intersection(shown)
                 let wrote = update(if: { self.shelfReads == mine && self.keepWrites == writes }) { state in
