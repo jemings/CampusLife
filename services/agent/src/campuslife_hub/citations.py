@@ -24,6 +24,8 @@ MARK = re.compile(r"\[(\s*B\s*:[^\]]*)\]")
 ALIAS_LIKE = re.compile(r"\[(?=\s*B\s*:)")
 """The opening of what marks() would read as a mark."""
 FULLWIDTH_BRACKET = "\uff3b"
+FOOTNOTE = re.compile(r"\[\^[^\]\[]*\]")
+"""A Note's footnote mark, [^key] (#8 decision 5)."""
 
 
 class CitationRefused(ValueError):
@@ -68,6 +70,13 @@ def unmarked(text: str) -> str:
     """text with nothing a model would read as an alias mark: what a prompt holds of an input's own text, so that
     text cannot pass for a mark the prompt wrote."""
     return ALIAS_LIKE.sub(FULLWIDTH_BRACKET, text)
+
+
+def unfootnoted(text: str) -> tuple[str, int]:
+    """A model's text with each footnote mark it wrote taken out, and how many; a "[^" left over is spaced apart, so
+    no Note the text goes into reads it as a mark of its own."""
+    text, dropped = FOOTNOTE.subn("", text)
+    return text.replace("[^", "[ ^"), dropped
 
 
 def marks(text: str) -> list[str]:

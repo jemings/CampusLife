@@ -46,8 +46,6 @@ from .search.index import INDEXED_ARTIFACT_TYPES, Hit, Query
 from .search.scope import Filter
 from .store import Entity
 
-FOOTNOTE = re.compile(r"\[\^[^\]\[]*\]")
-"""A footnote mark as a Note's body writes one, [^key]."""
 KEY = re.compile(r"qa:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 SEARCHED = 50
 """The most hits a question reads to find its blocks."""
@@ -183,8 +181,7 @@ def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allow
 def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
     """The answer with each mark resolved against the blocks held, and each that does not resolve taken out, as is
     each footnote mark the model wrote; a "[^" left over is spaced apart so no Note reads it as one."""
-    text, dropped = FOOTNOTE.subn("", text)
-    text = text.replace("[^", "[ ^")
+    text, dropped = citations.unfootnoted(text)
     pieces: list[tuple[str, int | None]] = []
     numbers: dict[str, Cited] = {}
     start, kept = 0, ""
