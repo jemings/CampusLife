@@ -2,9 +2,10 @@ import Foundation
 import Wire
 
 /// What "Hub의 자료" holds besides the open: the shelf read from the cache, the files kept offline, the text of the
-/// file open, and the copies handed to the system's save sheet. Nothing here waits behind anything else: the user's
-/// clear runs on the caller's thread at once, even while a kept file is fetched or a pass holds the store (#16,
-/// orchestrator decision 2026-12-14), and reads and fetches each go to run on their own.
+/// file open, and the copies handed to the system's save sheet. Its lock guards only the state in memory and is never
+/// held while the cache or the disk is read, so the state and the user's acts never wait for a reload. The user's clear
+/// runs on the caller's thread at once, even while a kept file is fetched or a pass holds the store (#16, orchestrator
+/// decision 2026-12-14), and reads and fetches each go to run on their own.
 public final class ShelfModel: @unchecked Sendable {
     /// The text of an extraction, as the text pane shows it.
     public enum Reading: Sendable, Hashable {
