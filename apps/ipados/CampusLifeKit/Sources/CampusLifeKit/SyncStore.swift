@@ -189,10 +189,12 @@ public final class SyncStore {
     /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
     /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
     /// the text the Hub sent (client.sql). Once the cache holds the whole feed again, the copies of Blobs no row opens
-    /// go, unless the user kept them: that is how a purge reaches them. Before that, as after an epoch change, the cache
-    /// does not tell.
+    /// go, kept or not: that is how a purge reaches them. Before that, as after an epoch change, the cache does not
+    /// tell. The Blobs named are read with the page, so a page whose cache cannot be read is not written, and the
+    /// prune itself fails nothing: a copy it leaves goes at the next whole pull.
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
+        var named: Set<String>?
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
@@ -206,10 +208,11 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
+                named = try opened()
             }
         }
-        if !page.hasMore {
-            try copies.prune { try self.opened() }
+        if let named {
+            copies.prune(named: named)
         }
     }
 

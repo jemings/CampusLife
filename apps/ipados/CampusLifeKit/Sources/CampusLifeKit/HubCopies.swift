@@ -214,17 +214,14 @@ public final class HubCopies: @unchecked Sendable {
         }
     }
 
-    /// Drops each copy and part of a Blob not in named and not kept, and anything else in the folder but a keep; a
-    /// fetch whose part goes is taken. named runs only when the folder holds something.
-    public func prune(named: () throws -> Set<String>) throws {
-        if files().isEmpty { return }
-        let kept = try named()
+    /// Drops each copy, part and keep of a Blob not in named, and anything else in the folder; a fetch whose part goes
+    /// is taken. A kept copy goes too once no cached row names its Blob: that is how a purge reaches it (#16,
+    /// orchestrator decision 2026-12-14).
+    public func prune(named: Set<String>) {
         locked {
-            let keeps = keptNow()
             for file in files() {
                 let sha256 = Self.blobName(file.name)
-                if let sha256, kept.contains(sha256) || keeps.contains(sha256) { continue }
-                if file.name.hasSuffix(Self.keepMark), sha256 != nil { continue }
+                if let sha256, named.contains(sha256) { continue }
                 delete(file.name)
                 if file.name.hasSuffix(Self.part), let sha256 {
                     writing[sha256]?.take()
