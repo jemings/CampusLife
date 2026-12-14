@@ -510,21 +510,31 @@ struct MaterialFilesTests {
             base: URL(string: "http://127.0.0.1:\(server.port)/")!, hubID: hubID, token: FakeHub.token, transport: URLSessionTransport()
         )
 
-        let answer = try client.blob(sha256: sha, from: 0) { bytes -> Int in
-            Thread.sleep(forTimeInterval: 2)
-            var read = 0
-            while true {
-                let next = try bytes.body.read(max: 1 << 16)
-                if next.isEmpty { break }
-                read += next.count
+        let sha = sha
+        let read = Box<Answer<Int>?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        Thread {
+            read.value = try? client.blob(sha256: sha, from: 0) { bytes -> Int in
+                Thread.sleep(forTimeInterval: 2)
+                var read = 0
+                while true {
+                    let next = try bytes.body.read(max: 1 << 16)
+                    if next.isEmpty { break }
+                    read += next.count
+                }
+                return read
             }
-            return read
-        }
+            done.signal()
+        }.start()
 
-        guard case .ok(let read) = answer else {
-            Issue.record("refused: \(answer)")
+        guard done.wait(timeout: .now() + 60) == .success else {
+            Issue.record("the body stopped coming once the reader fell behind")
             return
         }
-        #expect(read == length)
+        guard case .ok(let bytes)? = read.value else {
+            Issue.record("refused: \(String(describing: read.value))")
+            return
+        }
+        #expect(bytes == length)
     }
 }

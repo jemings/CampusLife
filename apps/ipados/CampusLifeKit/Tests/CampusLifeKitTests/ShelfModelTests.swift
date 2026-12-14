@@ -44,6 +44,12 @@ struct ShelfModelTests {
             lock.unlock()
         }
 
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return works.count
+        }
+
         subscript(_ index: Int) -> @Sendable () -> Void {
             lock.lock()
             defer { lock.unlock() }
@@ -176,6 +182,7 @@ struct ShelfModelTests {
         let shelf = shelf(rig.materials(), rows: rows, run: later.run)
         shelf.readText(of: first)
         shelf.readText(of: second)
+        try #require(later.count == 2)
 
         later[1]()
         later[0]()
@@ -193,6 +200,7 @@ struct ShelfModelTests {
         let later = Later()
         let shelf = shelf(rig.materials(), rows: [try extracted(file, "닫은 문서", slide: 1)], run: later.run)
         shelf.readText(of: file)
+        try #require(later.count == 1)
 
         shelf.dropText()
         later[0]()

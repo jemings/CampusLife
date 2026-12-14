@@ -175,6 +175,7 @@ struct MaterialsModelTests {
         let model = model(run: { work in later.value.append(work) })
         model.view(try Self.entry(.rendition(artifact: [:], blob: Self.rendition)))
         model.cite(blob: Self.original, name: "강의.pdf", page: 2)
+        try #require(later.value.count == 2)
 
         later.value[1]()
         later.value[0]()
