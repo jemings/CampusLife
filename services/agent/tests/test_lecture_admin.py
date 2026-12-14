@@ -13,13 +13,14 @@ from test_admin import ORIGIN
 from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, WHOLE_IMAGE, admin_client, answering, block, form_of, lecture_hub, new_id
 
 from campuslife_contracts import validate
-from campuslife_hub import artifacts, evidence, media, mutations, purge
+from campuslife_hub import artifacts, evidence, media, mutations, purge, qa, store
 from campuslife_hub.admin_auth import PAGE_HEADERS
 from campuslife_hub.evidence import FileOnly, Picture, Playable, Unplaceable
 from campuslife_hub.jobs import JobState
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, TRANSCRIBE
 from campuslife_hub.purge import PurgeHooks
-from campuslife_hub.providers import Capability
+from campuslife_hub.store import Entity, EntityRef
+from campuslife_hub.providers import Capability, ProviderFailed
 from campuslife_hub.providers import settings as provider_settings
 
 EVIL = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
@@ -50,11 +51,13 @@ async def placed(hub, locator):
     return await hub.core.db.read(lambda snap: evidence.place(snap, locator))
 
 
-async def committed(hub, *attachments, session=None):
-    """A Capture of files with the given (role, declared_mime, bytes), about session when one is given."""
+async def committed(hub, *attachments, session=None, filename=None, attachment_ids=None):
+    """A Capture of files with the given (role, declared_mime, bytes), about session when one is given, each named
+    filename when one is given and with attachment_ids, in order, when they are given."""
     capture = {"id": new_id(), "created_at": "2026-03-02T00:50:00.000Z", "origin": {"type": "share"}, "links": [], "attachments": [
-        {"id": new_id(), "blob_sha256": (await hub.core.blobs.put_bytes(data)).sha256, "role": role, "declared_mime": mime, "cloud_policy": "cloud_allowed"}
-        for role, mime, data in attachments
+        {"id": attachment_ids[index] if attachment_ids else new_id(), "blob_sha256": (await hub.core.blobs.put_bytes(data)).sha256, "role": role,
+         "declared_mime": mime, "cloud_policy": "cloud_allowed", **({"original_filename": filename} if filename else {})}
+        for index, (role, mime, data) in enumerate(attachments)
     ]}
     if session is not None:
         capture["links"].append({"type": "about", "to": f"item:{session}"})
@@ -73,17 +76,21 @@ async def test_a_notes_text_quiz_and_title_are_escaped_on_the_session_page_and_i
         block("question", EVIL),
     ], "suggestions": []}
     async with lecture_hub(tmp_path, answer=answering(note)) as hub:
-        session = await hub.session(title=EVIL)
+        session = await hub.session(await hub.course(EVIL), title=EVIL)
         await hub.recording(session, segments=(SEGMENT_1,))
         await hub.settle()
+        written = await current_note(hub, session)
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE artifacts SET data = json_set(data, '$.model', ?) WHERE id = ?", (EVIL, written["id"])))
         async with admin_client(hub) as client:
             listed = await client.get("/lectures")
             shown = await client.get(f"/lectures/{session}")
             forked = await client.post(f"/lectures/{session}/fork", data=form_of(shown, f"/lectures/{session}/fork"), headers=ORIGIN)
             fork = await client.get(forked.headers["location"])
+            with_fork = await client.get(f"/lectures/{session}")
 
     assert shown.status_code == 200 and forked.status_code == 303
-    for page in (listed, shown, fork):
+    assert f"{EVIL} 노트".replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;") in with_fork.text
+    for page in (listed, shown, fork, with_fork):
         assert "<script>" not in page.text and "<img src=x" not in page.text, page.text
         assert "&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;" in page.text
     assert shown.text.count("&lt;script&gt;") >= 6
@@ -453,3 +460,175 @@ async def test_the_note_and_its_suggestion_quote_what_was_heard_and_seen_where_t
     assert "<blockquote>30000 ms 동안 말한 내용</blockquote>" not in page
     assert "<blockquote>30000 ms 동안 말한 내용</blockquote>" in review
     assert review.count("<blockquote>") == 1
+
+
+
+# Fix 1 of the review of #157.
+
+async def test_what_a_model_heard_and_a_files_name_are_escaped_beside_the_evidence(tmp_path):
+    """The quotes come from a speech or vision model and the name from a phone: neither runs on the page."""
+    async with lecture_hub(tmp_path) as hub:
+        capture = await committed(hub, ("file", "audio/wav", b"RIFF synthetic"), filename=EVIL)
+        place = media_time(0, 1_000, blob=blobs(capture)[0])
+        drawn = await hub.core.db.read(lambda snap: evidence.html(snap, [place], {evidence.said(place): [EVIL]}))
+
+    assert "<script>" not in drawn and "<img src=x" not in drawn, drawn
+    assert drawn.count("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;") == 2
+
+
+async def test_a_transcript_block_is_quoted_where_a_place_overlaps_it_and_not_where_it_only_touches_it(tmp_path):
+    """#8 decision 22: a block whose span overlaps the Locator's is quoted, not only one whose span is the same."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.session())
+        await hub.settle()
+        inside = media_time(110_000, 120_000, capture=recording["id"])
+        up_to_a_cut = media_time(20_000, 45_990, blob=blobs(recording)[0])
+        quotes = await evidence.quotes(hub.core, [inside, up_to_a_cut])
+
+    assert quotes == {evidence.said(inside): ["40000 ms 동안 말한 내용"], evidence.said(up_to_a_cut): ["45990 ms 동안 말한 내용"]}
+
+
+async def test_an_extraction_block_is_quoted_only_where_it_rests_on_the_very_same_place(tmp_path):
+    """#10 decision 7 stays: an OCR block is quoted for its own place, not for an overlapping box nor for the whole image."""
+    async with lecture_hub(tmp_path) as hub:
+        capture = await committed(hub, ("file", "image/png", b"synthetic scan"))
+        sha = blobs(capture)[0]
+        region = lambda box: {"v": 1, "kind": "image_region", "blob": sha, "box": box}  # noqa: E731
+        body = {"v": 1, "blocks": [
+            {"id": "b" * 64, "block_type": "paragraph", "text": "왼쪽 위", "refs": [region([0, 0, 0.5, 0.5])]},
+            {"id": "c" * 64, "block_type": "paragraph", "text": "오른쪽 아래", "refs": [region([0.5, 0.5, 0.5, 0.5])]},
+        ]}
+        content = await hub.core.blobs.put_bytes(json.dumps(body).encode())
+        extraction = {"id": new_id(), "artifact_type": "extraction", "subject_ref": f"blob:{sha}", "job_key": "e" * 64, "pipeline_version": "extract-1",
+                      "input_hashes": [sha], "content_blob": content.sha256, "created_at": "2026-03-02T01:00:00.000Z"}
+        await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, extraction["id"]), extraction))
+        same, overlapping = region([0, 0, 0.5, 0.5]), region([0.25, 0.25, 0.5, 0.5])
+        boxless = {"v": 1, "kind": "image_region", "blob": sha}
+        quotes = await evidence.quotes(hub.core, [same, overlapping, boxless])
+
+    assert quotes == {evidence.said(same): ["왼쪽 위"]}
+
+
+async def test_a_fork_of_a_quiz_the_contract_lets_go_without_choices_writes_its_question_alone(tmp_path):
+    """A quiz block needs no payload under the contract: its fork is its text, with no choice or answer made up."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        note = await current_note(hub, session)
+        body = await hub.body(note)
+        quiz = next(each for each in body["blocks"] if each["block_type"] == "quiz")
+        quiz.pop("payload")
+        assert validate("artifact/lecture_note", body) == []
+        content = await hub.core.blobs.put_bytes(json.dumps(body).encode())
+        await hub.core.db.write(lambda tx: tx.execute(
+            "UPDATE artifacts SET data = json_set(data, '$.content_blob', ?) WHERE id = ?", (content.sha256, note["id"])))
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            forked = await client.post(f"/lectures/{session}/fork", data=form_of(shown, f"/lectures/{session}/fork"), headers=ORIGIN)
+        [fork] = [item for item in await hub.items() if item["kind"] == "note"]
+
+    assert shown.status_code == 200 and forked.status_code == 303, forked.text
+    assert fork["body"].endswith("\n\n균형 잡힌 이진 탐색 트리의 탐색 시간은?[^3]")
+
+
+async def test_a_note_job_waiting_to_try_again_is_not_regenerated(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            await client.post(f"/lectures/{session}/regenerate", data=form_of(shown, f"/lectures/{session}/regenerate"), headers=ORIGIN)
+            hub.provider.fail = ProviderFailed("the provider did not answer this time")
+            await hub.settle()
+            waiting = await client.get(f"/lectures/{session}")
+            refused = await client.post(f"/lectures/{session}/regenerate", data={"nonce": new_id()}, headers=ORIGIN)
+        states = [job.state for job in await hub.jobs(NOTE)]
+
+    assert states == [JobState.SUCCEEDED, JobState.RETRY_WAIT]
+    assert f'action="/lectures/{session}/regenerate"' not in waiting.text and "retry_wait" in waiting.text
+    assert refused.status_code == 409
+
+
+async def test_a_fork_of_an_older_note_is_listed_on_the_session_page(tmp_path):
+    """#8 decision 25: the session page finds the forks of every note of the session, not of the current one alone."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        older = await current_note(hub, session)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            await client.post(f"/lectures/{session}/regenerate", data=form_of(shown, f"/lectures/{session}/regenerate"), headers=ORIGIN)
+            await hub.settle()
+            forked = await client.post(f"/lectures/{session}/fork", data={"seed": new_id(), "artifact": older["id"]}, headers=ORIGIN)
+            page = (await client.get(f"/lectures/{session}")).text
+
+    assert forked.status_code == 303
+    assert f'href="{forked.headers["location"]}"' in page
+
+
+async def test_a_type_the_hub_read_with_parameters_or_capitals_is_played_as_its_plain_type(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        capture = await committed(hub, ("file", "application/octet-stream", b"synthetic m4a"))
+        [attachment] = capture["attachments"]
+        await hub.core.db.write(lambda tx: media.set_detected_mime(tx, attachment, "Audio/MP4; codecs=mp4a.40.2"))
+        async with admin_client(hub) as client:
+            response = await client.get(f"/attachments/{attachment['id']}/media")
+
+    assert (response.status_code, response.headers["content-type"]) == (200, "audio/mp4")
+
+
+async def test_a_place_on_a_file_held_twice_plays_from_the_attachment_the_hub_can_play(tmp_path):
+    first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+    async with lecture_hub(tmp_path) as hub:
+        capture = await committed(hub, ("file", "application/octet-stream", b"RIFF same"), ("file", "audio/wav", b"RIFF same"), attachment_ids=[first, second])
+        played = await placed(hub, media_time(1_000, 2_000, blob=blobs(capture)[0]))
+
+    assert played == Playable(second, Decimal("1"), Decimal("2"))
+
+
+async def test_an_answers_citation_on_a_recording_plays_where_it_points(tmp_path, monkeypatch):
+    """#11's citations show evidence through the evidence module, so one on a recording plays at its place."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_0, SEGMENT_1))
+        place = media_time(110_000, 120_000, capture=recording["id"])
+
+        async def answered(*_, **__):
+            return qa.Answer((("들은 내용", 1),), (qa.Cited(1, "B:1", (place,)),), 0, 0)
+
+        monkeypatch.setattr(qa, "ask", answered)
+        async with admin_client(hub) as client:
+            page = (await client.post("/ask", headers=ORIGIN, data={"nonce": new_id(), "q": "무엇을 말했나?"})).text
+
+    assert f'src="/attachments/{ids(recording)[1]}/media#t=10,20"' in page
+
+
+async def test_a_fork_whose_create_breaks_the_contract_is_refused_before_anything_is_sent(tmp_path, monkeypatch):
+    """A note cites a place of a kind a Note's refs may not hold: the create is checked and refused, not sent."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        note = await current_note(hub, session)
+        body = await hub.body(note)
+        body["blocks"][1]["refs"] = [{"v": 1, "kind": "hologram", "blob": "0" * 64}]
+        content = await hub.core.blobs.put_bytes(json.dumps(body).encode())
+        await hub.core.db.write(lambda tx: tx.execute(
+            "UPDATE artifacts SET data = json_set(data, '$.content_blob', ?) WHERE id = ?", (content.sha256, note["id"])))
+        sent = []
+        applying = mutations.apply
+
+        async def counted(*args, **kwargs):
+            sent.append(args[1])
+            return await applying(*args, **kwargs)
+
+        monkeypatch.setattr(mutations, "apply", counted)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            forked = await client.post(f"/lectures/{session}/fork", data=form_of(shown, f"/lectures/{session}/fork"), headers=ORIGIN)
+        forks = [item for item in await hub.items() if item["kind"] == "note"]
+
+    assert forked.status_code == 400 and "Nothing was written" in forked.text
+    assert sent == [] and forks == []
