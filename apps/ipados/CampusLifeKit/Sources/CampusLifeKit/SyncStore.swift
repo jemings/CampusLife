@@ -208,9 +208,9 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
-                if !copies.isEmpty { named = try opened() }
             }
         }
+        if !page.hasMore, !copies.isEmpty { named = try opened() }
         if let named {
             copies.prune(named: named)
         }
