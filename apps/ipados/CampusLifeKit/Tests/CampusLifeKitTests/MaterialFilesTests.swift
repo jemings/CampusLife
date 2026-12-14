@@ -500,6 +500,9 @@ struct MaterialFilesTests {
         #expect(elsewhere.connections == 0)
     }
 
+    // Linux's FoundationNetworking starts a suspended data task again from the first byte on resume, so the session
+    // delivers the held bytes twice there (run 49213554593); the app runs on Apple's URLSession only.
+    #if canImport(Darwin)
     @Test func aBodyLargerThanWhatIsHeldBeforeReadingComesWholeThroughURLSession() throws {
         let hubID = FakeHub.hubID
         let length = 20 << 20
@@ -537,4 +540,5 @@ struct MaterialFilesTests {
         }
         #expect(bytes == length)
     }
+    #endif
 }
