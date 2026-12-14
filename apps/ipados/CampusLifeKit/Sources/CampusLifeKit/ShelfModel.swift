@@ -39,6 +39,9 @@ public final class ShelfModel: @unchecked Sendable {
     /// Which read of the shelf and of the text is the latest: an earlier one that ends later shows nothing.
     private var shelfReads = 0
     private var textReads = 0
+    /// How many times the user's clear or keep changed the keeps on the disk: a reload that read the keeps before one
+    /// of them reads them again.
+    private var keepWrites = 0
 
     /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheet's copies go in, and
     /// what a sheet left there when the app quit goes now; run starts work off the caller's thread, none of it waiting
@@ -62,18 +65,23 @@ public final class ShelfModel: @unchecked Sendable {
         return current
     }
 
-    /// Reads the shelf from the cache again, as after a pass.
+    /// Reads the shelf from the cache again, as after a pass. The keeps are read with no lock held; when the user's
+    /// clear or keep changes them meanwhile, they are read again, so the state shows them as the disk holds them after.
     public func reload() {
         let mine = bump(\.shelfReads)
         let rows = rows
         let keptBlobs = keptBlobs
         run { [self] in
             let shelf = MaterialShelf.of((try? rows()) ?? [])
-            let entries = shelf.courses.flatMap(\.entries) + shelf.unfiled
-            // The keeps are read under the lock clear and keep write the state under, so neither's result is undone.
-            update(if: \.shelfReads, is: mine) { state in
-                state.shelf = shelf
-                state.kept = keptBlobs().intersection(entries.compactMap(\.viewedBlob))
+            let shown = Set((shelf.courses.flatMap(\.entries) + shelf.unfiled).compactMap(\.viewedBlob))
+            while latest(\.shelfReads) == mine {
+                let writes = latest(\.keepWrites)
+                let kept = keptBlobs().intersection(shown)
+                let wrote = update(if: { self.shelfReads == mine && self.keepWrites == writes }) { state in
+                    state.shelf = shelf
+                    state.kept = kept
+                }
+                if wrote { return }
             }
         }
     }
@@ -87,7 +95,7 @@ public final class ShelfModel: @unchecked Sendable {
         } else {
             try files.copies.unkeep(blob)
         }
-        update { state in
+        keepsWritten { state in
             if on {
                 state.kept.insert(blob)
             } else {
@@ -106,7 +114,7 @@ public final class ShelfModel: @unchecked Sendable {
     public func clear() {
         files.clear()
         try? FileManager.default.removeItem(at: exports)
-        update { state in
+        keepsWritten { state in
             state.kept = []
             state.clears += 1
         }
@@ -130,7 +138,7 @@ public final class ShelfModel: @unchecked Sendable {
             } else {
                 read = .missing
             }
-            update(if: \.textReads, is: mine) { $0.text = read }
+            update(if: { self.textReads == mine }) { $0.text = read }
         }
     }
 
@@ -169,16 +177,38 @@ public final class ShelfModel: @unchecked Sendable {
         return self[keyPath: reads]
     }
 
-    private func update(if reads: ReferenceWritableKeyPath<ShelfModel, Int>? = nil, is mine: Int = 0, _ change: (inout State) -> Void) {
+    private func latest(_ count: KeyPath<ShelfModel, Int>) -> Int {
         lock.lock()
-        if let reads, self[keyPath: reads] != mine {
+        defer { lock.unlock() }
+        return self[keyPath: count]
+    }
+
+    private func update(_ change: (inout State) -> Void) {
+        update(if: { true }, change)
+    }
+
+    /// Writes change into the state, unless isLatest, asked under the lock, says the work writing is no longer the
+    /// latest; returns whether it wrote.
+    @discardableResult
+    private func update(if isLatest: () -> Bool, _ change: (inout State) -> Void) -> Bool {
+        lock.lock()
+        guard isLatest() else {
             lock.unlock()
-            return
+            return false
         }
         change(&current)
         let now = current
         let changed = changed
         lock.unlock()
         changed?(now)
+        return true
+    }
+
+    /// Writes into the state what the user's clear or keep did to the keeps on the disk, counted with it.
+    private func keepsWritten(_ change: (inout State) -> Void) {
+        update { state in
+            keepWrites += 1
+            change(&state)
+        }
     }
 }
