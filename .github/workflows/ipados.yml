@@ -148,6 +148,18 @@ jobs:
           echo "DESTINATION=platform=iOS Simulator,arch=arm64,id=$udid" >> "$GITHUB_ENV"
       - name: Generate the Xcode project from project.yml
         run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml'
+      # UITestHub is compiled under DEBUG only, so a Release build carries no fake Hub (#16 PR8 decision 8).
+      - name: DEBUG is a compilation condition of the Debug configuration only
+        run: |
+          for configuration in Debug Release; do
+            xcodebuild -showBuildSettings -project CampusLife.xcodeproj -target CampusLife -configuration "$configuration" \
+              > "$RUNNER_TEMP/settings-$configuration.txt"
+            grep -E '^ *SWIFT_ACTIVE_COMPILATION_CONDITIONS = ' "$RUNNER_TEMP/settings-$configuration.txt" \
+              > "$RUNNER_TEMP/conditions-$configuration.txt" || true
+            echo "$configuration: $(cat "$RUNNER_TEMP/conditions-$configuration.txt")"
+          done
+          grep -qw DEBUG "$RUNNER_TEMP/conditions-Debug.txt"
+          ! grep -qw DEBUG "$RUNNER_TEMP/conditions-Release.txt"
       # Ad-hoc, as Xcode signs a simulator build to run locally: no certificate, team or profile. An unsigned app
       # host has no entitlements, and every Keychain call fails with errSecMissingEntitlement (#16 PR5 decision).
       - name: Build for testing, ad-hoc signed for the simulator
@@ -164,15 +176,9 @@ jobs:
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
+      # The UI test bundle must pass on its own: a run that left it out would still count the unit tests (decision 9).
       - name: Count the tests that ran
-        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult"
-      - name: Print the test tree of the result bundle (for a tools fixture)
-        if: ${{ !cancelled() }}
-        run: |
-          echo "::group::xcresulttool tests"
-          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/CampusLife.xcresult" --format json
-          echo
-          echo "::endgroup::"
+        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" --require-bundle CampusLifeUITests
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         if: ${{ !cancelled() }}
       - name: Build the contract harness for the macOS host
