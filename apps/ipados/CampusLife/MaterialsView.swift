@@ -146,7 +146,7 @@ struct MaterialsView: View {
     /// Opens again the document the scene had open, once the shelf holds it.
     private func restore() {
         guard !restored, screen.session == nil, let document else { return }
-        guard let entry = screen.entry(document) else { return }
+        guard let entry = screen.entry(document, under: course) else { return }
         restored = true
         screen.view(entry, page: page)
     }
@@ -210,13 +210,13 @@ struct MaterialViewer: View {
             } else {
                 ProgressView("Hub에서 받는 중…")
             }
-        case .showing(let file, _):
+        case .showing(let file, let attempt):
             if showsText {
                 ExtractionPane(reading: screen.text)
             } else if case .time(let ms)? = screen.place {
                 MediaPane(file: file, offsetMs: ms)
             } else {
-                DocumentPane(screen: screen, file: file, page: session.page, slides: screen.slides, turned: turned)
+                DocumentPane(screen: screen, file: file, attempt: attempt, page: session.page, slides: screen.slides, turned: turned)
             }
         case .unavailable(let reason):
             ContentUnavailableView {
@@ -243,7 +243,7 @@ struct MaterialViewer: View {
                 Button("취소", action: close)
             }
         case .choosing(let file):
-            ExportPicker(file: file, name: session.subject.name, done: exported)
+            ExportPicker(screen: screen, file: file, name: session.subject.name, done: exported)
         }
     }
 
@@ -266,10 +266,12 @@ struct MaterialViewer: View {
     }
 }
 
-/// A PDF open at its page; a slide waiting for its page goes there once the deck's slide count is known.
+/// A PDF open at its page; a slide waiting for its page goes there once the deck's slide count is known. A copy fetched
+/// again after it went is read again though its path is the same.
 struct DocumentPane: View {
     @ObservedObject var screen: MaterialsScreen
     let file: URL
+    let attempt: Int
     let page: Int
     let slides: Int64?
     let turned: (Int) -> Void
@@ -286,7 +288,8 @@ struct DocumentPane: View {
                 ProgressView()
             }
         }
-        .task(id: file) {
+        .task(id: Shown(file: file, attempt: attempt)) {
+            unreadable = false
             if let opened = PDFDocument(url: file) {
                 document = opened
                 screen.placeSlide(pages: opened.pageCount)
@@ -301,6 +304,11 @@ struct DocumentPane: View {
                 screen.placeSlide(pages: document.pageCount)
             }
         }
+    }
+
+    private struct Shown: Hashable {
+        let file: URL
+        let attempt: Int
     }
 }
 
@@ -347,50 +355,55 @@ struct MediaPane: View {
     }
 }
 
-/// The system's save sheet for a copy of file under name.
+/// The system's save sheet for a copy of file under name. The copies are named by sha256, so the sheet gets a link
+/// under the file's own name, removed once the sheet ends.
 struct ExportPicker: UIViewControllerRepresentable {
+    let screen: MaterialsScreen
     let file: URL
     let name: String?
     let done: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(done: done)
+        Coordinator(screen: screen, done: done)
     }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [Self.named(file, name)], asCopy: true)
+        let copy = screen.exportCopy(of: file, name: name)
+        context.coordinator.copy = copy
+        let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)
         picker.delegate = context.coordinator
         return picker
     }
 
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 
-    /// The copies are named by sha256, so the save sheet gets a link under the file's own name.
-    static func named(_ file: URL, _ name: String?) -> URL {
-        guard let name, !name.isEmpty, !name.contains("/") else { return file }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "export-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let named = folder.appending(path: name, directoryHint: .notDirectory)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.linkItem(at: file, to: named)
-            return named
-        } catch {
-            return file
-        }
+    static func dismantleUIViewController(_ controller: UIDocumentPickerViewController, coordinator: Coordinator) {
+        coordinator.ended()
     }
 
     @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let screen: MaterialsScreen
         let done: (Bool) -> Void
+        var copy: URL?
 
-        init(done: @escaping (Bool) -> Void) {
+        init(screen: MaterialsScreen, done: @escaping (Bool) -> Void) {
+            self.screen = screen
             self.done = done
         }
 
+        func ended() {
+            guard let copy else { return }
+            self.copy = nil
+            screen.exported(copy)
+        }
+
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            ended()
             done(true)
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            ended()
             done(false)
         }
     }

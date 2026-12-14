@@ -29,7 +29,7 @@ final class AppServices {
             let parts = try Parts(at: try Parts.dataDirectory(), deviceName: UIDevice.current.name)
             let status = SyncStatus(schedule: parts.schedule)
             let link = parts.link
-            let materials = MaterialsScreen(link: link, files: parts.materials)
+            let materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
             parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
                 Task { @MainActor in
                     status.ended(outcome)
@@ -54,6 +54,8 @@ struct Parts {
     let pairing: PairingModel
     let materials: MaterialFiles
     let cost = NetworkCost()
+    /// Where the save sheet's copies are linked, on the volume of the copies; what a sheet left at a quit goes here.
+    let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
     init(at directory: URL, deviceName: String) throws {
         let now = { Instant.current() }
@@ -64,6 +66,7 @@ struct Parts {
         try Self.protect(copiesDirectory)
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let store = SyncStore(db: db, files: files, copies: copies, now: now)
+        try? FileManager.default.removeItem(at: exports)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         link = DeviceLink(
             vault: PairingVault(store: KeychainItem(service: Self.keychainService, account: "link")),

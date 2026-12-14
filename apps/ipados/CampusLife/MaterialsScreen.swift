@@ -32,19 +32,11 @@ final class NetworkCost: @unchecked Sendable {
 }
 
 /// "Hub의 자료" as the screens observe it: the shelf read from the cache, the open the user started, what is kept
-/// offline, and the text of the file open.
+/// offline, and the text of the file open. ShelfModel does the work off the main thread, none of it queued behind
+/// another: a clear runs at once even while a kept file is fetched.
 @MainActor
 final class MaterialsScreen: ObservableObject {
-    /// The text of an extraction, as the text pane shows it.
-    enum Reading: Equatable {
-        case none
-        case reading
-        /// The Hub has no extraction of this file yet.
-        case missing
-        /// The extraction did not open, or is not text this build reads.
-        case unreadable
-        case read(ExtractionText)
-    }
+    typealias Reading = ShelfModel.Reading
 
     /// What the file open shows besides its page: a slide waiting for the deck's slide count, or a time in a recording.
     enum Place: Equatable {
@@ -57,82 +49,72 @@ final class MaterialsScreen: ObservableObject {
     @Published private(set) var kept: Set<String> = []
     @Published private(set) var text = Reading.none
     @Published private(set) var place: Place?
-    /// The slide count of the deck open, from its extraction; nil while unknown.
-    @Published private(set) var slides: Int64?
     @Published private(set) var cleared = false
 
     private let model: MaterialsModel
-    private let files: MaterialFiles
-    private let link: DeviceLink
-    private let work = DispatchQueue(label: "campuslife.materials", qos: .userInitiated)
+    private let desk: ShelfModel
+    private var clearsSeen = 0
 
-    init(link: DeviceLink, files: MaterialFiles) {
-        self.link = link
-        self.files = files
-        model = MaterialsModel(
-            open: { try files.open($0, large: $1, stopped: $2, progress: $3) },
-            run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
-        )
+    init(link: DeviceLink, files: MaterialFiles, exports: URL) {
+        let run: (@escaping @Sendable () -> Void) -> Void = { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
+        model = MaterialsModel(open: { try files.open($0, large: $1, stopped: $2, progress: $3) }, run: run)
+        desk = ShelfModel(rows: { try link.cached(MaterialShelf.entities) }, files: files, exports: exports, run: run)
         model.changed = { [weak self] session in
             guard let self else { return }
             Task { @MainActor in self.session = session }
         }
-    }
-
-    /// Reads the shelf from the cache again, as after a pass.
-    func reload() {
-        let link = self.link
-        let copies = self.files.copies
-        work.async {
-            let shelf = MaterialShelf.of((try? link.cached(MaterialShelf.entities)) ?? [])
-            let entries = shelf.courses.flatMap(\.entries) + shelf.unfiled
-            let kept = Set(entries.compactMap(Self.viewed).filter { copies.isKept($0) })
-            Task { @MainActor in
-                self.shelf = shelf
-                self.kept = kept
-            }
+        desk.changed = { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.take(self.desk.state) }
         }
     }
 
-    /// The entry whose Attachment is attachmentID, under any course or unfiled.
-    func entry(_ attachmentID: String) -> MaterialShelf.Entry? {
-        (shelf.courses.flatMap(\.entries) + shelf.unfiled).first { $0.attachment.id == attachmentID }
+    /// The slide count of the deck open, from its extraction; nil while unknown.
+    var slides: Int64? {
+        if case .read(let extraction) = text { return extraction.lastSlide }
+        return nil
+    }
+
+    /// Reads the shelf from the cache again, as after a pass.
+    func reload() { desk.reload() }
+
+    /// The entry a scene had open: attachmentID under course, or wherever it moved.
+    func entry(_ attachmentID: String, under course: String?) -> MaterialShelf.Entry? {
+        shelf.entry(attachmentID, under: course)
     }
 
     func view(_ entry: MaterialShelf.Entry, page: Int = 0) {
         place = nil
-        slides = nil
         model.view(entry, page: page)
-        readText(of: entry.attachment.blobSHA256)
+        desk.readText(of: entry.attachment.blobSHA256)
     }
 
     /// Where a citation opens (#16 decision 12): the entry point the evidence cards call.
     func open(_ jump: Jump, name: String?) {
         place = nil
-        slides = nil
         switch jump {
         case .page(let blob, let page):
             model.cite(blob: blob, name: name, page: page)
-            text = .none
+            desk.dropText()
         case .slide(let blob, let slide):
             if let shelved = entry(blob: blob) {
                 model.view(shelved)
                 place = .slide(slide)
-                readText(of: blob)
+                desk.readText(of: blob)
             } else {
                 model.cite(blob: blob, name: name, page: 0)
-                text = .none
+                desk.dropText()
             }
         case .media(let blob, let offsetMs):
             model.cite(blob: blob, name: name, page: 0)
             place = .time(ms: offsetMs)
-            text = .none
+            desk.dropText()
         case .document(let blob):
             if let shelved = entry(blob: blob) {
                 view(shelved)
             } else {
                 model.cite(blob: blob, name: name, page: 0)
-                text = .none
+                desk.dropText()
             }
         }
     }
@@ -155,13 +137,22 @@ final class MaterialsScreen: ObservableObject {
         model.export(.shelved(entry))
     }
 
+    /// A copy of file under name for the save sheet; exported(_:) removes it once the sheet ends.
+    func exportCopy(of file: URL, name: String?) -> URL {
+        desk.exportCopy(of: file, name: name)
+    }
+
+    func exported(_ copy: URL) {
+        desk.exported(copy)
+    }
+
     func fetchLarge() { model.fetchLarge() }
 
     func retry() { model.retry() }
 
     func close() {
         place = nil
-        text = .none
+        desk.dropText()
         model.close()
     }
 
@@ -170,87 +161,34 @@ final class MaterialsScreen: ObservableObject {
     func turned(page: Int) { model.turned(page: page) }
 
     func isKept(_ entry: MaterialShelf.Entry) -> Bool {
-        Self.viewed(entry).map(kept.contains) ?? false
+        entry.viewedBlob.map(kept.contains) ?? false
     }
 
     /// Keeps what the entry opens offline, fetching it now; a large one over a costly network waits for its open.
     func keep(_ entry: MaterialShelf.Entry, _ on: Bool) {
-        guard let blob = Self.viewed(entry) else { return }
-        let files = self.files
-        work.async {
-            do {
-                if on {
-                    try files.copies.keep(blob)
-                } else {
-                    try files.copies.unkeep(blob)
-                }
-            } catch {
-                return
-            }
-            Task { @MainActor in
-                if on {
-                    self.kept.insert(blob)
-                } else {
-                    self.kept.remove(blob)
-                }
-            }
-            if on {
-                _ = try? files.open(blob)
-            }
-        }
+        try? desk.keep(entry, on)
     }
 
-    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too.
+    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too, at once.
     func clear() {
-        let files = self.files
-        work.async {
-            files.clear()
-            Task { @MainActor in
-                self.kept = []
-                self.cleared = true
-            }
-        }
+        desk.clear()
     }
 
     func clearedSeen() {
         cleared = false
     }
 
+    private func take(_ state: ShelfModel.State) {
+        shelf = state.shelf
+        kept = state.kept
+        text = state.text
+        if state.clears != clearsSeen {
+            clearsSeen = state.clears
+            cleared = true
+        }
+    }
+
     private func entry(blob: String) -> MaterialShelf.Entry? {
         (shelf.courses.flatMap(\.entries) + shelf.unfiled).first { $0.attachment.blobSHA256 == blob }
-    }
-
-    /// Reads the current extraction of blob, fetching it when no copy is here; a large one over a costly network is not
-    /// fetched for this.
-    private func readText(of blob: String) {
-        text = .reading
-        let link = self.link
-        let files = self.files
-        work.async {
-            let rows = (try? link.cached(MaterialShelf.entities)) ?? []
-            let read: Reading
-            if let content = MaterialShelf.extraction(of: blob, in: rows) {
-                if case .ready(let file)? = try? files.open(content), let extraction = try? ExtractionText.read(file) {
-                    read = .read(extraction)
-                } else {
-                    read = .unreadable
-                }
-            } else {
-                read = .missing
-            }
-            Task { @MainActor in
-                self.text = read
-                if case .read(let extraction) = read {
-                    self.slides = extraction.lastSlide
-                }
-            }
-        }
-    }
-
-    nonisolated private static func viewed(_ entry: MaterialShelf.Entry) -> String? {
-        switch entry.material {
-        case .original(let blob), .rendition(_, let blob): blob
-        case .noRendition, .unsupported, .identifying: nil
-        }
     }
 }
