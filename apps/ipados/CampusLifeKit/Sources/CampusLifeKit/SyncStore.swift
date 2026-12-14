@@ -250,7 +250,7 @@ public final class SyncStore {
             run = []
         }
         if run.count == 64 { found.insert(String(decoding: run, as: UTF8.self)) }
-        return []
+        return found
     }
 
     private func answer(_ result: MutationResult) throws {
