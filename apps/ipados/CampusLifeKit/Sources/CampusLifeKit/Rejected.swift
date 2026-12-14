@@ -23,15 +23,34 @@ public final class Rejected: @unchecked Sendable {
         public var discardable: Bool { op != captureCommit }
     }
 
-    public init(db: StoreDatabase) {}
+    private let db: StoreDatabase
 
-    public func shown() throws -> [Entry] {
-        throw StoreError.refused("not built")
+    public init(db: StoreDatabase) {
+        self.db = db
     }
 
+    /// The rejected rows, the latest answer first; one never answered, set aside by this device, after every answered one.
+    public func shown() throws -> [Entry] {
+        try db.outboxRows(in: [.rejected])
+            .sorted { ($0.answeredAtMs ?? Int64.min, $0.seq) > ($1.answeredAtMs ?? Int64.min, $1.seq) }
+            .map { row in
+                Entry(
+                    seq: row.seq, mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID,
+                    refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs, body: row.body
+                )
+            }
+    }
+
+    /// Drops the rejected row seq from the Outbox; false when it is no longer rejected, or is a capture.commit.
     @discardableResult
     public func discard(_ seq: Int64) throws -> Bool {
-        throw StoreError.refused("not built")
+        try db.inTransaction {
+            guard let row = try db.outbox(seq: seq), row.state == TransferState.rejected.column, row.op != captureCommit else {
+                return false
+            }
+            try db.removeOutbox(seq: seq)
+            return true
+        }
     }
 }
 

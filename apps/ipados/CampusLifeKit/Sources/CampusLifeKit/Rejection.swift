@@ -14,7 +14,16 @@ public enum Rejection: Sendable, Hashable {
 
     /// The refusal a mutation/result tells, a duplicate's by its original; unanswered without one.
     static func of(result: String?) -> Rejection {
-        .unanswered
+        guard let decided = decidedResult(result), case .string(let outcome)? = decided["result"] else { return .unanswered }
+        switch outcome {
+        case MutationOutcome.retry.rawValue:
+            return .blobs
+        case MutationOutcome.rejected.rawValue:
+            guard case .string(let reason)? = decided["reason"] else { return .other("") }
+            return RejectReason(rawValue: reason).map(Rejection.reason) ?? .other(reason)
+        default:
+            return .other(outcome)
+        }
     }
 
     public var text: String {
@@ -31,4 +40,14 @@ public enum Rejection: Sendable, Hashable {
         case .unanswered: "Hub가 이 변경이 든 묶음을 받지 않았거나, 올릴 파일이 이 기기에서 사라졌습니다."
         }
     }
+}
+
+/// The members of the result that decided a Mutation: a duplicate's original, else the result itself; nil when there
+/// is none or it is not a JSON object.
+func decidedResult(_ result: String?) -> [String: JSONValue]? {
+    guard let result, case .object(let members)? = try? jsonValue(JSONValue.self, from: result) else { return nil }
+    if members["result"] == .string(MutationOutcome.duplicate.rawValue), case .object(let original)? = members["original"] {
+        return original
+    }
+    return members
 }

@@ -74,21 +74,202 @@ public final class Conflicts: @unchecked Sendable {
         case notOpen
     }
 
-    public init(db: StoreDatabase, wrote: @escaping () -> Void = {}) {}
+    private let db: StoreDatabase
+    private let data: UserData
+    private let wrote: () -> Void
 
+    public init(db: StoreDatabase, wrote: @escaping () -> Void = {}) {
+        self.db = db
+        data = UserData(db: db)
+        self.wrote = wrote
+    }
+
+    /// keys as the Hub writes or holds them back (user_data.py units): each BOUND_KEYS group among them, then every
+    /// other key alone, in the order given.
     public static func units(_ keys: [String]) -> [Unit] {
-        []
+        let grouped = boundKeys.map { group in Unit(keys.filter(group.contains)) }.filter { !$0.keys.isEmpty }
+        let alone = keys.filter { key in !boundKeys.contains { $0.contains(key) } }.map { Unit([$0]) }
+        return grouped + alone
     }
 
+    /// The open records, the one the Hub changed last first. A record in the trash is shown; a record this build cannot
+    /// read is left out.
     public func shown() throws -> [Record] {
-        throw StoreError.refused("not built")
+        try db.inTransaction {
+            let rows = try db.cachedRows(entity: EntityName.conflictRecord.rawValue)
+            let open = rows.compactMap { row in OpenRecord(row).map { (rev: row.rev, record: $0) } }
+            return try open.sorted { ($0.rev, $0.record.id) > ($1.rev, $1.record.id) }.map { try record($0.record) }
+        }
     }
 
+    /// Queues the resolve of record id that choices make, a unit not chosen keeping the Hub's values. seen holds the
+    /// Hub values the user saw, which each value taken carries as its from, x-text as its from_hash (D18). With every
+    /// value kept the resolve has no set. Taking a value for an Item in the trash restores it first, in the same
+    /// transaction, once the Item with the values taken keeps ItemRules; a target that is gone takes nothing.
     public func resolve(_ id: String, choices: [Unit: Choice], seen: [String: JSONValue]) throws -> Resolved {
-        throw StoreError.refused("not built")
+        let resolved = try db.inTransaction { () throws -> Resolved in
+            guard let row = try db.cached(entity: EntityName.conflictRecord.rawValue, id: id), let open = OpenRecord(row) else {
+                return .notOpen
+            }
+            switch try state(of: id) {
+            case .open, .refused: break
+            case .sending: return .notOpen
+            }
+            let ref = EntityRef(entity: open.entity, id: open.entityID)
+            guard let target = try data.shown(ref) else {
+                try enqueue(open, set: [:])
+                return .queued
+            }
+            let set = try taken(open, choices: choices, seen: seen)
+            if target.deleted, !set.isEmpty {
+                if open.entity == .item {
+                    let broken = ItemRules.violations(UserData.overlaid(target.row, set))
+                    if !broken.isEmpty { return .wouldBreak(broken) }
+                }
+                try db.enqueue(.restore(Restore(mutationID: newID(), entity: open.entity, id: open.entityID)), state: .pending)
+            }
+            try enqueue(open, set: set)
+            return .queued
+        }
+        if resolved == .queued { wrote() }
+        return resolved
     }
 
+    /// How a value shows beside the others: an instant in the display zone (D11), a local date as its day, text as it
+    /// is, any other value as its JSON; nothing as "(없음)".
     public static func shownValue(_ value: JSONValue) -> String {
-        ""
+        switch value {
+        case .null:
+            return "(없음)"
+        case .string(let text):
+            guard let instant = try? Instant(parsing: text) else { return text }
+            return displayed(instant)
+        case .object(let members):
+            if case .string(let date)? = members["date"], case .string? = members["tz"], members.count == 2 { return date }
+            return (try? jsonText(value)) ?? "\(value)"
+        case .array(let values):
+            return values.map(shownValue).joined(separator: ", ")
+        default:
+            return (try? jsonText(value)) ?? "\(value)"
+        }
+    }
+
+    private static func displayed(_ instant: Instant) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: displayZone)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(instant.millisecondsSinceEpoch) / 1000))
+    }
+
+    private func record(_ open: OpenRecord) throws -> Record {
+        let shown = try data.shown(EntityRef(entity: open.entity, id: open.entityID))
+        let target = shown.map { Target.shown(name: name(of: $0.row, open.entity), inTrash: $0.deleted) } ?? Target.gone
+        let texts = textColumns[open.entity] ?? []
+        let units = Self.units(open.set.keys.sorted()).map { unit in
+            UnitView(
+                unit: unit,
+                hub: Dictionary(uniqueKeysWithValues: unit.keys.map { key in
+                    (key, shown.map { UserData.value(at: key, in: $0.row) } ?? JSONValue.null)
+                }),
+                submitted: Dictionary(uniqueKeysWithValues: unit.keys.map { key in (key, open.set[key] ?? .null) }),
+                writable: unit.keys.count == 1 && texts.contains(unit.keys[0])
+            )
+        }
+        return Record(id: open.id, entity: open.entity, entityID: open.entityID, target: target, units: units, state: try state(of: open.id))
+    }
+
+    /// The record's state by its last conflict.resolve: open without one; sending while it waits to go or for the pull
+    /// after its answer, a conflict's too, as the Hub resolved the record then; refused when rejected.
+    private func state(of recordID: String) throws -> State {
+        guard let last = try db.lastOutbox(entity: EntityName.conflictRecord.rawValue, entityID: recordID) else { return .open }
+        let state = try TransferState.of(last.state)
+        if overlaidStates.contains(state) { return .sending }
+        if state == .rejected { return .refused(Rejection.of(result: last.result), restored: try restored(before: last)) }
+        if decidedResult(last.result)?["result"] == .string(MutationOutcome.conflict.rawValue) { return .sending }
+        return .open
+    }
+
+    /// Whether the restore queued with resolve, just before it, was applied.
+    private func restored(before resolve: OutboxRow) throws -> Bool {
+        guard let restore = try db.outbox(seq: resolve.seq - 1), restore.op == "restore" else { return false }
+        return decidedResult(restore.result)?["result"] == .string(MutationOutcome.applied.rawValue)
+    }
+
+    /// The set choices take: each key of a unit taken, with what the user saw as its from.
+    private func taken(_ open: OpenRecord, choices: [Unit: Choice], seen: [String: JSONValue]) throws -> [String: SetEntry] {
+        let texts = textColumns[open.entity] ?? []
+        var set: [String: SetEntry] = [:]
+        for unit in Self.units(open.set.keys.sorted()) {
+            var to: [String: JSONValue] = [:]
+            switch choices[unit] ?? .hub {
+            case .hub:
+                continue
+            case .submitted:
+                for key in unit.keys { to[key] = try (open.set[key] ?? .null).canonical() }
+            case .written(let text):
+                guard unit.keys.count == 1, texts.contains(unit.keys[0]) else {
+                    throw StoreError.refused("\(unit.keys.joined(separator: ", ")) cannot be written anew")
+                }
+                to[unit.keys[0]] = .string(nfc(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")))
+            }
+            for key in unit.keys {
+                guard let saw = seen[key] else { throw StoreError.refused("no value seen for \(key)") }
+                let from = try saw.canonical()
+                let check: SetEntry.Seen
+                if texts.contains(key) {
+                    if case .string(let text) = from { check = .textHash(textHash(text)) } else { check = .textHash(nil) }
+                } else {
+                    check = .value(from)
+                }
+                set[key] = SetEntry(seen: check, to: to[key] ?? .null)
+            }
+        }
+        return set
+    }
+
+    private func enqueue(_ open: OpenRecord, set: [String: SetEntry]) throws {
+        let resolve = ResolveConflict(mutationID: newID(), conflictRecordID: open.id, entity: open.entity, set: set.isEmpty ? nil : set)
+        try db.enqueue(.resolveConflict(resolve), state: .pending)
+    }
+
+    private func name(of row: [String: JSONValue], _ entity: MutableEntity) -> String? {
+        let key: String
+        switch entity {
+        case .item: key = "title"
+        case .tag: key = "name"
+        case .attachment: key = "original_filename"
+        case .relation: return nil
+        }
+        if case .string(let name)? = row[key] { return name }
+        return nil
+    }
+}
+
+/// An open ConflictRecord as the cache holds it (conflict_record.json): set present, entity_ref naming an entity a
+/// resolve can name. nil for any other row, a resolved one among them.
+private struct OpenRecord {
+    let id: String
+    let entity: MutableEntity
+    let entityID: String
+    /// Each key's submitted to.
+    let set: [String: JSONValue]
+
+    init?(_ row: CachedRow) {
+        guard case .object(let members)? = try? jsonValue(JSONValue.self, from: row.data),
+              case .string(let id)? = members["id"],
+              case .string(let target)? = members["entity_ref"], let colon = target.firstIndex(of: ":"),
+              let entity = MutableEntity(rawValue: String(target[..<colon])),
+              case .object(let changes)? = members["set"], !changes.isEmpty
+        else { return nil }
+        var set: [String: JSONValue] = [:]
+        for (key, change) in changes {
+            guard case .object(let entry) = change, let to = entry["to"] else { return nil }
+            set[key] = to
+        }
+        self.id = id
+        self.entity = entity
+        entityID = String(target[target.index(after: colon)...])
+        self.set = set
     }
 }

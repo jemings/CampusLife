@@ -216,6 +216,18 @@ extension StoreDatabase {
             .first.map(outboxRow)
     }
 
+    func outbox(seq: Int64) throws -> OutboxRow? {
+        try connection.rows("SELECT * FROM mutation_outbox WHERE seq = ?", [.integer(seq)]).first.map(outboxRow)
+    }
+
+    /// The last row made for entity's row entityID, whatever its state.
+    func lastOutbox(entity: String, entityID: String) throws -> OutboxRow? {
+        try connection.rows(
+            "SELECT * FROM mutation_outbox WHERE entity = ? AND entity_id = ? ORDER BY seq DESC LIMIT 1",
+            [.text(entity), .text(entityID)]
+        ).first.map(outboxRow)
+    }
+
     func pending(max: Int) throws -> [OutboxRow] {
         try connection.rows(
             "SELECT * FROM mutation_outbox WHERE state = 'pending' ORDER BY seq LIMIT ?", [.integer(Int64(max))]

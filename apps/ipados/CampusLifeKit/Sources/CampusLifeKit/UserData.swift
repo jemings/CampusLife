@@ -12,8 +12,9 @@ public struct EntityRef: Sendable, Hashable {
 }
 
 /// The write seam for user data: ids, mutation_ids and every set entry's from are made in here (Android's
-/// data/UserData.kt). What it shows is the Hub's last state with this device's unfinished Mutations laid over it.
-public final class UserData {
+/// data/UserData.kt). What it shows is the Hub's last state with this device's unfinished Mutations laid over it, a
+/// queued conflict.resolve's values too (#16 PR8 decision 4). wrote runs after each call that queued a Mutation.
+public final class UserData: @unchecked Sendable {
     /// An Item as shown; pending while a Mutation of it has not been answered.
     public struct ItemView: Sendable, Hashable {
         public let id: String
@@ -33,9 +34,11 @@ public final class UserData {
     }
 
     private let db: StoreDatabase
+    private let wrote: () -> Void
 
     public init(db: StoreDatabase, wrote: @escaping () -> Void = {}) {
         self.db = db
+        self.wrote = wrote
     }
 
     /// Creates an Item and returns its id.
@@ -49,6 +52,7 @@ public final class UserData {
         try db.inTransaction {
             try db.enqueue(.createItem(CreateItem(mutationID: newID(), id: id, data: canonical)), state: .pending)
         }
+        wrote()
         return id
     }
 
@@ -62,13 +66,13 @@ public final class UserData {
         guard Set(changes.keys).isSuperset(of: seen.keys) else {
             throw StoreError.refused("a seen value for a key not set")
         }
-        try db.inTransaction {
+        let queued = try db.inTransaction {
             let shown = try requireShown(ref).row
             let hashed = textColumns[ref.entity] ?? []
             var set: [String: SetEntry] = [:]
             for (key, change) in changes {
                 let to = try change.canonical()
-                let from = try seen[key]?.canonical() ?? value(at: key, in: shown)
+                let from = try seen[key]?.canonical() ?? Self.value(at: key, in: shown)
                 if from == to { continue }
                 let check: SetEntry.Seen
                 if hashed.contains(key) {
@@ -78,9 +82,11 @@ public final class UserData {
                 }
                 set[key] = SetEntry(seen: check, to: to)
             }
-            if set.isEmpty { return }
+            if set.isEmpty { return false }
             try db.enqueue(.patch(Patch(mutationID: newID(), entity: ref.entity, id: ref.id, set: set)), state: .pending)
+            return true
         }
+        if queued { wrote() }
     }
 
     public func delete(_ ref: EntityRef) throws {
@@ -88,6 +94,7 @@ public final class UserData {
             _ = try requireShown(ref)
             try db.enqueue(.delete(Delete(mutationID: newID(), entity: ref.entity, id: ref.id)), state: .pending)
         }
+        wrote()
     }
 
     /// Items as shown now, soft-deleted ones left out: the Hub's rows first, by id, then those made here, in order.
@@ -102,28 +109,58 @@ public final class UserData {
         }
         let baseByID = Dictionary(bases.map { ($0.id, $0.data) }, uniquingKeysWith: { first, _ in first })
         let layersByID = Dictionary(grouping: layers, by: \.entityID)
+        let resolves = try resolveLayers()
         return try ids.compactMap { id in
-            guard let shown = try fold(base: baseByID[id], layers: layersByID[id] ?? []), !shown.deleted,
+            let laid = inOrder((layersByID[id] ?? []) + (resolves[ref(entity, id)] ?? []))
+            guard let shown = try fold(base: baseByID[id], layers: laid), !shown.deleted,
                 case .string(let kind)? = shown.row["kind"]
             else { return nil }
             return ItemView(id: id, kind: ItemKind(rawValue: kind), row: shown.row, pending: shown.pending)
         }
     }
 
-    private struct Shown {
+    /// A row as shown, the trash's too.
+    struct Shown {
         var row: [String: JSONValue]
         var deleted: Bool
         var pending: Bool
     }
 
     private func requireShown(_ ref: EntityRef) throws -> Shown {
-        let entity = ref.entity.rawValue
-        let base = try db.cached(entity: entity, id: ref.id)?.data
-        guard let shown = try fold(base: base, layers: try db.overlay(entity: entity, entityID: ref.id)), !shown.deleted
-        else {
-            throw StoreError.refused("\(entity) \(ref.id) is not shown")
+        guard let shown = try self.shown(ref), !shown.deleted else {
+            throw StoreError.refused("\(ref.entity.rawValue) \(ref.id) is not shown")
         }
         return shown
+    }
+
+    /// The row of ref as shown, in the trash or not; nil when neither the cache nor this device's writes hold it.
+    func shown(_ ref: EntityRef) throws -> Shown? {
+        let entity = ref.entity.rawValue
+        let base = try db.cached(entity: entity, id: ref.id)?.data
+        let laid = try db.overlay(entity: entity, entityID: ref.id) + (try resolveLayers()[self.ref(entity, ref.id)] ?? [])
+        return try fold(base: base, layers: inOrder(laid))
+    }
+
+    /// The queued conflict.resolve rows, each under the entity_ref its cached record names: the entity it writes.
+    private func resolveLayers() throws -> [String: [OutboxRow]] {
+        let records = EntityName.conflictRecord.rawValue
+        var layers: [String: [OutboxRow]] = [:]
+        for layer in try db.overlays(entity: records) {
+            guard let record = try db.cached(entity: records, id: layer.entityID),
+                  case .object(let members)? = try? jsonValue(JSONValue.self, from: record.data),
+                  case .string(let target)? = members["entity_ref"]
+            else { continue }
+            layers[target, default: []].append(layer)
+        }
+        return layers
+    }
+
+    private func ref(_ entity: String, _ id: String) -> String {
+        "\(entity):\(id)"
+    }
+
+    private func inOrder(_ layers: [OutboxRow]) -> [OutboxRow] {
+        layers.sorted { $0.seq < $1.seq }
     }
 
     private func fold(base: String?, layers: [OutboxRow]) throws -> Shown? {
@@ -137,7 +174,12 @@ public final class UserData {
                 deleted = false
             case .patch(let patch):
                 let conflicted = try conflictedKeys(of: layer)
-                row = row.map { overlay($0, patch.set.filter { !conflicted.contains($0.key) }) }
+                row = row.map { Self.overlaid($0, patch.set.filter { !conflicted.contains($0.key) }) }
+            case .resolveConflict(let resolve):
+                if let set = resolve.set {
+                    let conflicted = try conflictedKeys(of: layer)
+                    row = row.map { Self.overlaid($0, set.filter { !conflicted.contains($0.key) }) }
+                }
             case .delete:
                 deleted = true
             case .restore:
@@ -164,7 +206,8 @@ public final class UserData {
         return row
     }
 
-    private func overlay(_ row: [String: JSONValue], _ set: [String: SetEntry]) -> [String: JSONValue] {
+    /// row with each set key at its to; a null to removes the key (A3).
+    static func overlaid(_ row: [String: JSONValue], _ set: [String: SetEntry]) -> [String: JSONValue] {
         var shown = row
         for (key, entry) in set {
             if let field = fieldName(key) {
@@ -179,7 +222,8 @@ public final class UserData {
         return shown
     }
 
-    private func value(at key: String, in row: [String: JSONValue]) -> JSONValue {
+    /// The value of a set key in row, null when absent.
+    static func value(at key: String, in row: [String: JSONValue]) -> JSONValue {
         if let field = fieldName(key) {
             if case .object(let members)? = row[fieldsKey] { return members[field] ?? .null }
             return .null
@@ -187,7 +231,7 @@ public final class UserData {
         return row[key] ?? .null
     }
 
-    private func fieldName(_ key: String) -> String? {
+    private static func fieldName(_ key: String) -> String? {
         key.hasPrefix(fieldsPrefix) ? String(key.dropFirst(fieldsPrefix.count)) : nil
     }
 }
