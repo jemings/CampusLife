@@ -17,6 +17,7 @@ from campuslife_hub import artifacts, evidence, media, mutations, purge, qa, sto
 from campuslife_hub.admin_auth import PAGE_HEADERS
 from campuslife_hub.evidence import FileOnly, Picture, Playable, Unplaceable
 from campuslife_hub.jobs import JobState
+from campuslife_hub.lecture_admin import fork_body
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, TRANSCRIBE
 from campuslife_hub.purge import PurgeHooks
 from campuslife_hub.store import Entity, EntityRef
@@ -632,3 +633,54 @@ async def test_a_fork_whose_create_breaks_the_contract_is_refused_before_anythin
 
     assert forked.status_code == 400 and "Nothing was written" in forked.text
     assert sent == [] and forks == []
+
+
+# The re-review of #157: what PR4a left unguarded.
+
+async def test_a_part_of_a_photo_quotes_the_description_of_the_whole_photo(tmp_path):
+    """#8 decision 22: an image_description block whose box overlaps the place is quoted, not only one with the same box."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.session(), photos=[(camera_photo(), PHOTO_AT_NS)])
+        await hub.settle()
+        part = {"v": 1, "kind": "image_region", "blob": blobs(recording)[2], "box": [0.25, 0.25, 0.5, 0.5]}
+        quotes = await evidence.quotes(hub.core, [part])
+
+    assert quotes == {evidence.said(part): [PHOTO_TEXT]}
+
+
+async def test_a_point_on_a_recording_quotes_the_transcript_block_it_falls_in(tmp_path):
+    """#8 decision 22: a point (start = end), as a photo's place on the recording is, meets the span it is in."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.session())
+        await hub.settle()
+        point = media_time(120_000, 120_000, capture=recording["id"])
+        quotes = await evidence.quotes(hub.core, [point])
+
+    assert quotes == {evidence.said(point): ["40000 ms 동안 말한 내용"]}
+
+
+def test_a_footnote_mark_a_model_wrote_in_a_quizs_choice_or_explanation_is_taken_out_of_the_fork():
+    """#8 decision 25 holds in a quiz's choices and explanation as in its text: otherwise the fork Note reads the model's
+    mark as a citation of its own refs."""
+    quiz = {"id": "a" * 64, "block_type": "quiz", "text": "탐색 시간은?", "refs": [{"v": 1, "kind": "document", "blob": "0" * 64}],
+            "payload": {"choices": ["O(1)[^1]", "O(log n) [^x"], "answer": 1, "explanation": "높이가 log n이다[^1]."}}
+    body, refs = fork_body([quiz])
+
+    assert body == "탐색 시간은?\n1. O(1)\n2. O(log n) [ ^x\n정답: 2\n해설: 높이가 log n이다.[^1]"
+    assert [ref["key"] for ref in refs] == ["1"]
+
+
+async def test_a_fork_names_a_note_of_the_session_it_is_posted_to(tmp_path):
+    """A fork posted to one session's page with another session's note is refused: the title would be the wrong session's."""
+    async with lecture_hub(tmp_path) as hub:
+        first, second = await hub.session(title="1주차"), await hub.session(title="2주차")
+        await hub.recording(first, segments=(SEGMENT_1,))
+        await hub.settle()
+        note = await current_note(hub, first)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{first}"), f"/lectures/{first}/fork")
+            forked = await client.post(f"/lectures/{second}/fork", data=form, headers=ORIGIN)
+        notes = [item for item in await hub.items() if item["kind"] == "note"]
+
+    assert form["artifact"] == note["id"]
+    assert forked.status_code == 404 and notes == []
