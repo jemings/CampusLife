@@ -87,7 +87,9 @@ public final class Conflicts: @unchecked Sendable {
     /// keys as the Hub writes or holds them back (user_data.py units): each BOUND_KEYS group among them, then every
     /// other key alone, in the order given.
     public static func units(_ keys: [String]) -> [Unit] {
-        return keys.map { Unit([$0]) }
+        let grouped = boundKeys.map { group in Unit(keys.filter(group.contains)) }.filter { !$0.keys.isEmpty }
+        let alone = keys.filter { key in !boundKeys.contains { $0.contains(key) } }.map { Unit([$0]) }
+        return grouped + alone
     }
 
     /// The open records, the one the Hub changed last first. A record in the trash is shown; a record this build cannot
@@ -118,11 +120,11 @@ public final class Conflicts: @unchecked Sendable {
                 try enqueue(open, set: [:])
                 return .queued
             }
-            let set = try taken(open, choices: choices, seen: Dictionary(uniqueKeysWithValues: open.set.keys.map { ($0, UserData.value(at: $0, in: target.row)) }))
-            if target.deleted {
+            let set = try taken(open, choices: choices, seen: seen)
+            if target.deleted, !set.isEmpty {
                 if open.entity == .item {
                     let broken = ItemRules.violations(UserData.overlaid(target.row, set))
-                    _ = broken
+                    if !broken.isEmpty { return .wouldBreak(broken) }
                 }
                 try db.enqueue(.restore(Restore(mutationID: newID(), entity: open.entity, id: open.entityID)), state: .pending)
             }

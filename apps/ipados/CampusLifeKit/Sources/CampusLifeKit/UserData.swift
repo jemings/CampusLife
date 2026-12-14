@@ -86,8 +86,7 @@ public final class UserData: @unchecked Sendable {
             try db.enqueue(.patch(Patch(mutationID: newID(), entity: ref.entity, id: ref.id, set: set)), state: .pending)
             return true
         }
-        _ = queued
-        wrote()
+        if queued { wrote() }
     }
 
     public func delete(_ ref: EntityRef) throws {
@@ -177,7 +176,7 @@ public final class UserData: @unchecked Sendable {
                 let conflicted = try conflictedKeys(of: layer)
                 row = row.map { Self.overlaid($0, patch.set.filter { !conflicted.contains($0.key) }) }
             case .resolveConflict(let resolve):
-                if let set = resolve.set, false {
+                if let set = resolve.set {
                     let conflicted = try conflictedKeys(of: layer)
                     row = row.map { Self.overlaid($0, set.filter { !conflicted.contains($0.key) }) }
                 }
