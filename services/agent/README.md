@@ -193,12 +193,12 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 강의 세션(lecture_session Item)에 `about`으로 이어진 녹음과 사진으로 Hub가 출처가 연결된 AI 노트를 만듭니다. 녹음 세그먼트는 전사하고, 사진은 provider가 읽어 설명을 만들며, 그 둘로 노트와 과제·시험 제안을 한 번에 씁니다. 로컬 UI의 **Lectures**가 세션 목록이고, 세션 화면이 노트, 근거, 처리 상태를 보입니다.
 
 **준비 (한 번)**
-1. **ffmpeg:** 녹음을 디코드할 [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg.exe 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register --ffmpeg <경로>`로 다시 등록합니다. Hub는 ffmpeg를 찾거나 내려받지 않고, 시작할 때 버전을 한 번 묻습니다. 준비가 됐는지는 `status`의 `tool ffmpeg` 줄이 말합니다. 없으면 세그먼트 job이 `needs_conversion`으로 멈춥니다. 설치한 뒤 Hub를 다시 시작하고 **Jobs**의 Retry로 다시 시도합니다. 사진에는 ffmpeg가 필요 없습니다.
+1. **ffmpeg:** 녹음을 디코드할 [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg.exe 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register --ffmpeg <경로>`로 다시 등록합니다. Hub는 ffmpeg를 찾거나 내려받지 않고, 시작할 때 버전을 한 번 묻습니다. 준비가 됐는지는 `status`의 `tool ffmpeg` 줄이 말합니다. 없으면 세그먼트 job이 `needs_conversion`으로 멈춥니다. 설치한 뒤 Hub를 다시 시작하고 **Jobs**의 Retry로 다시 시도합니다. 사진에는 ffmpeg가 필요 없습니다. 디코드는 메모리 1 GiB, 스레드 1개, 300 s(측정하지 않은 값) 안에서 돌고, 1시간을 넘게 디코드되는 세그먼트는 거기서 멈추고 거부합니다.
 2. **키:** `uv run campuslife-hub provider-key set openai`를 실행하고 키를 칩니다(터미널에서는 화면에 보이지 않고, 파이프로도 넣을 수 있음). 키는 이 Windows 사용자의 DPAPI로 봉인되어 data root의 `provider-keys\openai.key`에 있고, DB·로그·백업에 들어가지 않습니다. 그래서 복원한 Hub에는 키를 다시 넣습니다. 지우려면 `provider-key remove openai`입니다. 도는 Hub는 전송할 때마다 이 파일을 읽으므로 다시 시작하지 않아도 됩니다.
 3. **설정:** 로컬 UI의 **Providers**에서 정합니다. 설정은 동기화하지 않는 Hub 로컬 표에 있고 audit하지 않습니다.
    - capability(`transcribe`, `see`, `generate`)마다 provider와 모델 id. 이 Hub의 provider는 `openai` 하나이고 Hub 밖 provider입니다.
    - allow-list: Hub 밖 provider는 여기에 올려야 보냅니다.
-   - 단가: 모델마다 단위(`input_tokens`, `output_tokens`, `audio_seconds`, `images`)별 USD. 모르는 칸이 있으면 추정 금액이 "알 수 없음"이고, 그 job은 처음 보낼 때 한 번 확인을 받습니다. 승인한 뒤에는 같은 job의 가격 모르는 전송을 다시 묻지 않습니다. **가격 모르는 전송은 월 예산과 job 상한에 걸리지 않고 지출 합계에도 0으로 들어갑니다.** 예산을 믿으려면 단가를 모두 채웁니다.
+   - 단가: 모델마다 단위(`input_tokens`, `output_tokens`, `audio_seconds`, `images`)별 USD. 모르는 칸이 있으면 추정 금액이 "알 수 없음"이고, 그 job은 처음 보낼 때 한 번 확인을 받습니다. 승인한 뒤에는 같은 job의 가격 모르는 전송을 다시 묻지 않습니다. **가격 모르는 전송은 월 예산과 job 상한에 걸리지 않습니다.** 지출 합계에는 응답 usage로 계산한 금액이 들어가고(예: 토큰 단가만 채운 모델이 토큰 usage를 돌려줄 때), 그 금액도 모르면 0으로 들어갑니다. 예산을 믿으려면 단가를 모두 채웁니다.
    - 월 예산과 job 하나의 상한, 전역 "보내기 전에 묻기". **월 예산을 정하지 않으면 0으로 봅니다.** 금액이 드는 전송은 모두 승인을 기다립니다. 과목마다 묻게 하려면 그 과목 Item의 **Edit**에서 `confirm_each_send`를 true로 고릅니다(과목 Item 폼에만 있고 **Providers** 화면에는 없음. Android·iPad에는 이 칸이 없습니다).
    - 키 칸은 "저장됨/없음"만 보입니다.
    - **설정을 기다리는 job N개 다시 시도**는 설정이 없어 멈춘(`not_set_up`) job을 다시 시도합니다.
@@ -211,13 +211,14 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - **기록:** 보내기 전에 `provider_send`, 받은 뒤에 `provider_result`(usage, 금액 또는 실패)를 audit log에 남깁니다. 본문은 남기지 않습니다. 텍스트(노트·질문)와 사진 요청에는 `store: false`를 넣습니다. 녹음 전사 요청(전사 endpoint로 보내는 form)에는 그 매개변수가 없으므로, provider가 녹음을 보관하는지는 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다.
 
 **세션 화면**
+- 로컬 UI 메뉴(nav)에 **Lectures**, **Approvals**(승인을 기다리는 job이 있으면 그 수), **Costs**, **Providers**가 있습니다.
 - AI 노트(current 판)와 옛 판 목록, 블록마다의 근거를 보입니다. 근거마다 녹음의 그 구간을 재생하는 플레이어나 사진을 펼칠 수 있습니다. 재생은 `GET /attachments/{id}/media`가 inline으로 보내고, 허용 목록 밖 형식은 415입니다. `/original`은 그대로 내려받기입니다. 실제 Edge에서 m4a·`#t=` 재생은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)이 확인합니다.
-- **Fork into a Note**는 노트를 내 Note로 복사합니다. 각주 `[^n]`마다 근거가 Note의 refs에 들어가고, 이후 편집은 그 Note에만 합니다. AI 노트가 새로 만들어지면 Note 화면이 "새 버전 있음"과 링크를 보이고, 내 Note는 바뀌지 않습니다.
+- **Fork into a Note**는 노트를 내 Note로 복사합니다. 각주 `[^n]`마다 근거가 Note의 refs에 들어가고, 이후 편집은 그 Note에만 합니다. Note 화면의 **Cited** 절이 각주마다 그 근거(재생·사진·발췌)를 보입니다. AI 노트가 새로 만들어지면 Note 화면이 "새 버전 있음"과 링크를 보이고, 내 Note는 바뀌지 않습니다.
 - **다시 만들기**는 노트 job만 다시 돌려 새 노트를 만듭니다. 전사와 사진 읽기는 다시 하지 않지만 노트 전송의 비용은 다시 듭니다. 노트 job이 아직 끝나지 않았거나 막혀 있으면 버튼 대신 그 상태와 할 일(승인, Retry)을 보입니다.
-- **Held back:** 정책이 provider에 맞지 않는 녹음·사진이 있거나, 세션에 막힌 job이 있을 때 나옵니다. 아래 허용 버튼과 "still held back"은 job이 아직 막히기 전(대기 중)에도 보이고, **Providers** 안내는 실제로 막힌 job이 있을 때만 보입니다.
+- **Held back:** 다음 중 하나가 있을 때 나옵니다. 정책 때문에 provider로 가지 않는 녹음·사진(허용 버튼, 또는 과목 정책이 더 엄격하면 "still held back"), provider 설정이 없어(`not_set_up`) 막힌 job, allow-list 밖 provider라서 `policy_blocked`로 막힌 job(이 둘은 **Providers** 안내). 허용 버튼과 "still held back"은 job이 막히기 전(대기 중)에도 보입니다. `needs_conversion`·`confirmation_required`·`budget_blocked`로 막힌 job은 이 절에 나오지 않습니다(Jobs와 Approvals에서 봄).
   - **이 녹음 클라우드 처리 허용**: 녹음·사진이 정책 때문에 provider로 가지 못할 때 Capture마다 나옵니다. provider가 route되어 있고 Hub에 그 adapter가 있는데 실효 정책을 받지 않을 때입니다. 누르면 그 Capture의 녹음·사진 `cloud_policy`를 `cloud_allowed`로 바꾸고(화면이 보인 값과 다르면 바꾸지 않고 **Conflicts**로 안내), 정책에 막혀 있던 job과 노트를 다시 돌립니다. 필요하면 새 노트도 계획합니다. **허용한 녹음은 Hub 밖 provider로 가고 비용이 듭니다.** 다른 Capture나 열린 충돌이 같은 파일을 더 엄격하게 쥐고 있으면 "still held back"과 이유를 보이고 그 파일은 다시 돌리지 않습니다. 중간에 Hub가 멈췄으면 버튼을 다시 누릅니다.
   - provider가 없거나 adapter·키가 없어 막혔으면 버튼 대신 **Providers**로 안내합니다. 정책을 풀어도 보낼 곳이 없기 때문입니다. allow-list 밖 provider도 **Providers**로 안내합니다.
-- **Android·iPad에서 바꾼 정책은 자동으로 다시 돌지 않습니다.** 정책을 느슨하게 바꿨으면 **Jobs**에서 막힌(`policy_blocked`) job을 Retry합니다. 노트가 옛 판이면 세션 화면의 **다시 만들기**를 누릅니다.
+- **Hub 밖에서 바뀐 정책은 자동으로 다시 돌지 않습니다.** 지금은 기존 녹음·사진의 정책을 바꾸는 화면이 Android·iPad에 없습니다(Capture를 만들 때만 정함, D36). 다른 경로로 정책이 느슨해졌으면 **Jobs**에서 막힌(`policy_blocked`) job을 Retry합니다. 노트가 옛 판이면 세션 화면의 **다시 만들기**를 누릅니다.
 
 **승인과 비용**
 - **Approvals**(nav에 기다리는 수)는 확인(`confirmation_required`)이나 예산 초과(`budget_blocked`)로 멈춘 job마다 provider, 모델, 보낼 크기, 추정 금액과 승인할 금액을 보입니다. 승인할 금액은 그 job의 지금까지 지출 + 이번 추정입니다. 승인하면 그 job이 곧 다시 돕니다. 화면을 연 뒤 기다리는 금액이 바뀌었으면 아무것도 기록하지 않으므로, 목록을 다시 열어 새 금액으로 승인합니다. 입력이 purge된 job은 목록에 나오지 않습니다.
