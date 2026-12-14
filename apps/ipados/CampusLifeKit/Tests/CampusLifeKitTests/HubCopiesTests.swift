@@ -126,6 +126,18 @@ struct HubCopiesTests {
         #expect(rig.copies().isKept(a))
     }
 
+    @Test func theKeptBlobsAreThoseKeptWhetherOrNotTheirCopyIsHere() throws {
+        let (a, b, c) = three()
+        let copies = rig.copies()
+        let materials = rig.materials(copies)
+        try copies.keep(a)
+        try open(materials, a)
+        try copies.keep(b)
+        try open(materials, c)
+
+        #expect(copies.keptBlobs() == [a, b])
+    }
+
     @Test func aCopyNoLongerKeptGoesAsAnyOtherDoes() throws {
         let (a, b, _) = three()
         let copies = rig.copies(mostBytes: 1_000)

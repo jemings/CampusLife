@@ -160,9 +160,9 @@ struct ShelfModelTests {
         #expect(rig.names().isEmpty)
     }
 
-    // MARK: a reload that ends after a clear or a keep
+    // MARK: a reload that reads the keeps while the user acts
 
-    /// count shelved PDFs, each its own Blob, the one with the lowest id first on the shelf.
+    /// count shelved PDFs, each its own Blob.
     func shelved(_ count: Int) throws -> (rows: [CachedRow], blobs: [String]) {
         var rows: [CachedRow] = []
         var blobs: [String] = []
@@ -183,49 +183,110 @@ struct ShelfModelTests {
         String(repeating: "0", count: length - text.count) + text
     }
 
-    /// The reload reads the keeps of many files one by one; the user acts once it has begun. Each round is a race the
-    /// old code lost when the user's act landed between the reload's reading of the keeps and its writing of them, so a
-    /// few rounds show it; the state must match the disk whichever came first. Files that are no copy make each read of the
-    /// keeps slow, so the reading lasts well past the moment the user acts.
-    func raced(rounds: Int, _ act: (ShelfModel, [String]) throws -> Void, expect: (ShelfModel, HubCopies, [String]) -> Void) throws {
-        let (rows, blobs) = try shelved(60)
-        for _ in 0..<rounds {
-            let copies = rig.copies()
-            try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
-            for index in 0..<200 {
-                try Data().write(to: rig.copiesDir.appending(path: "other-\(index)"))
+    /// The keeps as copies holds them. The first read, once it has read the disk, waits until the test lets it go, so the
+    /// test acts between a reload's read of the keeps and its showing of them.
+    final class HeldKeeps: @unchecked Sendable {
+        let read = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        private let copies: HubCopies
+        private let lock = NSLock()
+        private var reads = 0
+
+        init(_ copies: HubCopies) {
+            self.copies = copies
+        }
+
+        func kept() -> Set<String> {
+            let kept = copies.keptBlobs()
+            lock.lock()
+            reads += 1
+            let first = reads == 1
+            lock.unlock()
+            if first {
+                read.signal()
+                _ = release.wait(timeout: .now() + 30)
             }
-            let begun = DispatchSemaphore(value: 0)
-            let threads = Threads()
-            let shelf = ShelfModel(
-                rows: { begun.signal(); return rows }, files: rig.materials(copies), exports: exports, run: threads.run
-            )
-            for blob in blobs.dropFirst() {
-                try copies.keep(blob)
-            }
-            shelf.reload()
-            #expect(begun.wait(timeout: .now() + 30) == .success)
-            Thread.sleep(forTimeInterval: 0.02)
-            try act(shelf, blobs)
-            #expect(threads.ended())
-            expect(shelf, copies, blobs)
+            return kept
+        }
+    }
+
+    struct Reloading {
+        let shelf: ShelfModel
+        let copies: HubCopies
+        let keeps: HeldKeeps
+        let threads: Threads
+        let blobs: [String]
+    }
+
+    /// A shelf of three PDFs, the Blobs kept chooses kept, whose reload has read the keeps and waits for the test.
+    func reloadHeld(keeping kept: ([String]) -> [String]) throws -> Reloading {
+        let (rows, blobs) = try shelved(3)
+        let copies = rig.copies()
+        for blob in kept(blobs) {
+            try copies.keep(blob)
+        }
+        let keeps = HeldKeeps(copies)
+        let threads = Threads()
+        let shelf = ShelfModel(
+            rows: { rows }, files: rig.materials(copies), exports: exports, run: threads.run, keptBlobs: { keeps.kept() }
+        )
+        shelf.reload()
+        try #require(keeps.read.wait(timeout: .now() + 30) == .success)
+        return Reloading(shelf: shelf, copies: copies, keeps: keeps, threads: threads, blobs: blobs)
+    }
+
+    /// Runs act on a thread of its own while the reload waits, and tells whether act ended within five seconds; then
+    /// lets the reload go. The test's own thread stays free, so an act that waits for the reload cannot hold it forever.
+    func endedWhileHeld(_ reloading: Reloading, _ act: @escaping @Sendable () -> Void) -> Bool {
+        let ended = DispatchSemaphore(value: 0)
+        reloading.threads.run {
+            act()
+            ended.signal()
+        }
+        let inTime = ended.wait(timeout: .now() + 5) == .success
+        reloading.keeps.release.signal()
+        return inTime
+    }
+
+    @Test func theStateAndTheUsersActsWaitForNoReloadReadingTheKeeps() throws {
+        let reloading = try reloadHeld { Array($0.dropFirst()) }
+        let shelf = reloading.shelf
+        let first = try entry(reloading.blobs[0])
+        let other = reloading.blobs[1]
+
+        let ended = endedWhileHeld(reloading) {
+            _ = shelf.state
+            shelf.readText(of: other)
+            shelf.dropText()
+            try? shelf.keep(first, true)
             shelf.clear()
         }
+
+        #expect(ended)
+        #expect(reloading.threads.ended())
     }
 
     @Test func aClearDuringAReloadLeavesNoFileShownAsKept() throws {
-        try raced(rounds: 2, { shelf, _ in shelf.clear() }) { shelf, _, _ in
-            #expect(shelf.state.kept.isEmpty)
-        }
+        let reloading = try reloadHeld { $0 }
+        let shelf = reloading.shelf
+
+        _ = endedWhileHeld(reloading) { shelf.clear() }
+
+        #expect(reloading.threads.ended())
+        #expect(shelf.state.kept.isEmpty)
+        #expect(shelf.state.shelf.unfiled.count == 3)
     }
 
     @Test func aKeepDuringAReloadStaysShownAsKept() throws {
-        try raced(rounds: 2, { shelf, blobs in
-            try shelf.keep(try entry(blobs[0]), true)
-        }) { shelf, copies, blobs in
-            #expect(copies.isKept(blobs[0]))
-            #expect(shelf.state.kept.contains(blobs[0]))
-        }
+        let reloading = try reloadHeld { Array($0.dropFirst()) }
+        let shelf = reloading.shelf
+        let first = try entry(reloading.blobs[0])
+
+        _ = endedWhileHeld(reloading) { try? shelf.keep(first, true) }
+
+        #expect(reloading.threads.ended())
+        #expect(reloading.copies.isKept(reloading.blobs[0]))
+        #expect(shelf.state.kept == Set(reloading.blobs))
     }
 
     // MARK: the text of the file open
