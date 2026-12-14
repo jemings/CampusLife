@@ -43,7 +43,7 @@ final class CampusLifeUITests: XCTestCase {
         address.typeText("fake-hub.invalid")
         let code = element(app, "pairing.code")
         code.tap()
-        code.typeText("0123-4567-89AB-CDEF-0123-4567-89ab-cdef")
+        code.typeText("0000-0000-0000-0000-0000-0000-0000-0000")
         element(app, "pairing.connect").tap()
 
         XCTAssertTrue(showing(app, "https://fake-hub.invalid").waitForExistence(timeout: Self.wait))

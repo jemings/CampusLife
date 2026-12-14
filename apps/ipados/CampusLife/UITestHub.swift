@@ -18,7 +18,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let url = URL(string: "https://fake-hub.invalid")!
     static let hubID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
     static let epoch = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
-    static let secret = "0123456789abcdef0123456789abcdef"
+    static let secret = "00000000000000000000000000000000"
     static let deviceID = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
     static let token = "ui-test-token"
     static let course = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
