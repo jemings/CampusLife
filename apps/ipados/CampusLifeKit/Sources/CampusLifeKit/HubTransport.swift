@@ -227,7 +227,7 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
             heldBytes -= taken.count
             if suspended, heldBytes < Self.lowWater {
                 suspended = false
-                task?.resume()
+
             }
             return taken
         }
