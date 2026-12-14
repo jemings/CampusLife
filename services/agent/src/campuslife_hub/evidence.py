@@ -9,8 +9,9 @@ of those the Hub still holds, plus one; with a segment purged the timeline no lo
 falls in the one gone, and the place cannot be played.
 
 quotes() finds, for each Locator, the blocks of the current extraction, transcript and photo description of its file
-that rest on a place meeting it: the same place, a span of the same recording that overlaps it, or a part of the same
-picture that overlaps it.
+that rest on it. An extraction block rests on the very place it names (#10 decision 7). A transcript or photo
+description block rests on a place it meets (#8 decision 22): the same place, a span of the same recording that
+overlaps it, or a part of the same picture that overlaps it.
 """
 
 from __future__ import annotations
@@ -33,8 +34,11 @@ from .store import Entity, EntityRef
 if TYPE_CHECKING:
     from .core import Core
 
-QUOTED_TYPES = ("extraction", "transcript", "image_description")
-"""The Artifacts whose blocks are quoted beside evidence on their file."""
+EXACT = "extraction"
+MET = ("transcript", "image_description")
+QUOTED_TYPES = (EXACT, *MET)
+"""The Artifacts whose blocks are quoted beside evidence on their file: an extraction's for the very place, the others
+for a place they meet."""
 WHOLE = (0, 0, 1, 1)
 
 
@@ -266,6 +270,7 @@ def _boxes_meet(box: Sequence[float], other: Sequence[float]) -> bool:
 
 
 def _meets(ref: Mapping, place: Mapping) -> bool:
+    """Whether a transcript's or photo description's ref meets the place (decision 22)."""
     if ref.get("blob") != place.get("blob") or ref.get("kind") != place.get("kind"):
         return False
     match place["kind"]:
@@ -281,15 +286,17 @@ async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[str]]:
     """For each Locator, the text of each block of its file's current extraction, transcript or photo description
     resting on a place that meets it (#10 decision 7, #8 decision 22); a Locator no block meets has none, and the page
     shows where it points and the file."""
-    def found(snap: Snapshot) -> tuple[list[tuple[str, dict]], list[str]]:
+    def found(snap: Snapshot) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
         places = [(said(locator), on_blob) for locator in locators if (on_blob := _on_blob(snap, locator)) is not None]
         subjects = sorted({f"blob:{on_blob['blob']}" for _, on_blob in places if isinstance(on_blob.get("blob"), str)})
-        bodies = [made["content_blob"] for artifact_type in QUOTED_TYPES for made in artifacts.current_of(snap, subjects, artifact_type).values()]
+        bodies = [(artifact_type, made["content_blob"]) for artifact_type in QUOTED_TYPES
+                  for made in artifacts.current_of(snap, subjects, artifact_type).values()]
         return places, bodies
 
     places, bodies = await core.db.read(found)
     quoted: dict[str, list[str]] = {}
-    for content in bodies:
+    for artifact_type, content in bodies:
+        rests = _meets if artifact_type in MET else lambda ref, place: said(ref) == said(place)
         try:
             body = json.loads(await asyncio.to_thread(core.blobs.path_of(content).read_bytes))
         except (OSError, ValueError):
@@ -297,7 +304,7 @@ async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[str]]:
         for block in body.get("blocks", []):
             if not isinstance(block.get("text"), str):
                 continue
-            met = {key for key, on_blob in places for ref in block.get("refs", []) if isinstance(ref, Mapping) and _meets(ref, on_blob)}
+            met = {key for key, on_blob in places for ref in block.get("refs", []) if isinstance(ref, Mapping) and rests(ref, on_blob)}
             for key in sorted(met):
                 quoted.setdefault(key, []).append(block["text"])
     return quoted
