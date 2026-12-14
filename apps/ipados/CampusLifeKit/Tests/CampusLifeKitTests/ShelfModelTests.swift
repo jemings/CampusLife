@@ -191,6 +191,7 @@ struct ShelfModelTests {
         private let copies: HubCopies
         private let lock = NSLock()
         private var reads = 0
+        private var holdingAll = false
 
         init(_ copies: HubCopies) {
             self.copies = copies
@@ -200,13 +201,44 @@ struct ShelfModelTests {
             let kept = copies.keptBlobs()
             lock.lock()
             reads += 1
-            let first = reads == 1
+            let held = reads == 1 || holdingAll
             lock.unlock()
-            if first {
+            if held {
                 read.signal()
                 _ = release.wait(timeout: .now() + 30)
             }
             return kept
+        }
+
+        /// Every read from now on waits as the first did, so a reload that never ends stops spinning once its test is
+        /// over.
+        func holdEveryRead() {
+            lock.lock()
+            holdingAll = true
+            lock.unlock()
+        }
+    }
+
+    /// The rows the cache holds, as the test sets them between reads.
+    final class CacheRows: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [CachedRow]
+
+        init(_ rows: [CachedRow]) {
+            self.rows = rows
+        }
+
+        var now: [CachedRow] {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return rows
+            }
+            set {
+                lock.lock()
+                rows = newValue
+                lock.unlock()
+            }
         }
     }
 
@@ -287,6 +319,57 @@ struct ShelfModelTests {
         #expect(reloading.threads.ended())
         #expect(reloading.copies.isKept(reloading.blobs[0]))
         #expect(shelf.state.kept == Set(reloading.blobs))
+    }
+
+    /// The earlier reload is held in its read of the keeps, inside its loop, while a later one reads more rows and
+    /// ends.
+    @Test func anEarlierReloadThatEndsLastShowsNothingAndEnds() throws {
+        let (rows, blobs) = try shelved(2)
+        let copies = rig.copies()
+        try copies.keep(blobs[0])
+        let cache = CacheRows(Array(rows.prefix(1)))
+        let keeps = HeldKeeps(copies)
+        let later = Later()
+        let shelf = ShelfModel(
+            rows: { cache.now }, files: rig.materials(copies), exports: exports, run: later.run,
+            keptBlobs: { keeps.kept() }
+        )
+        shelf.reload()
+        try #require(later.count == 1)
+        let earlier = later[0]
+        let earlierEnded = DispatchSemaphore(value: 0)
+        Thread {
+            earlier()
+            earlierEnded.signal()
+        }.start()
+        try #require(keeps.read.wait(timeout: .now() + 30) == .success)
+        cache.now = rows
+        shelf.reload()
+        try #require(later.count == 2)
+        later[1]()
+
+        keeps.release.signal()
+        let ended = earlierEnded.wait(timeout: .now() + 5) == .success
+        keeps.holdEveryRead()
+
+        #expect(ended)
+        #expect(shelf.state.shelf.unfiled.count == 2)
+        #expect(shelf.state.kept == [blobs[0]])
+    }
+
+    /// As the app makes the shelf: the keeps come from the copies folder itself.
+    @Test func aFileKeptStaysShownAsKeptAfterAReload() throws {
+        let (rows, blobs) = try shelved(2)
+        let later = Later()
+        let shelf = shelf(rig.materials(rig.copies()), rows: rows, run: later.run)
+        try shelf.keep(try entry(blobs[0]), true)
+        shelf.reload()
+        try #require(later.count == 2)
+
+        later[1]()
+
+        #expect(shelf.state.shelf.unfiled.count == 2)
+        #expect(shelf.state.kept == [blobs[0]])
     }
 
     // MARK: the text of the file open
