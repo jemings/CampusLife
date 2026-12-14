@@ -320,7 +320,7 @@ public final class HubCopies: @unchecked Sendable {
     private func free() -> Int64 {
         room() - writing.reduce(0) { sum, entry in
             guard let size = entry.value.size else { return sum }
-            return sum + size
+            return sum + max(0, size - length(partFile(entry.key)))
         }
     }
 
