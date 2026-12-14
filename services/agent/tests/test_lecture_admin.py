@@ -380,13 +380,14 @@ async def test_regenerating_writes_a_new_note_under_a_new_job_key_from_the_same_
             after_page = (await client.get(f"/lectures/{session}")).text
         notes = await hub.jobs(NOTE)
         after = await current_note(hub, session)
+        transcribing = await hub.jobs(TRANSCRIBE)
 
     assert "다시 만들기" in shown.text
     assert sent.status_code == 303 and again.status_code == 303
     assert [job.state for job in notes] == [JobState.SUCCEEDED] * 2
     assert notes[1].params["reprocess"] == form["nonce"] and "reprocess" not in notes[0].params
     assert notes[1].job_key != notes[0].job_key
-    assert [job.state for job in await hub.jobs(TRANSCRIBE)] == [JobState.SUCCEEDED]
+    assert [job.state for job in transcribing] == [JobState.SUCCEEDED]
     assert len(hub.sent(Capability.TRANSCRIBE)) == 2 and len(hub.sent(Capability.GENERATE)) == 2
     assert after["id"] != before["id"] and after["job_key"] == notes[1].job_key
     assert f"?version={before['id']}" in after_page
@@ -408,11 +409,12 @@ async def test_a_note_still_being_written_or_waiting_is_not_regenerated(tmp_path
             await hub.settle()
             blocked = await client.get(f"/lectures/{session}")
             refused_blocked = await client.post(f"/lectures/{session}/regenerate", data={**stale, "nonce": new_id()}, headers=ORIGIN)
+        states = [job.state for job in await hub.jobs(NOTE)]
 
     assert f'action="/lectures/{session}/regenerate"' not in waiting.text and "pending" in waiting.text
     assert refused.status_code == 409 and refused_blocked.status_code == 409
     assert len(notes) == 2
-    assert [job.state for job in await hub.jobs(NOTE)] == [JobState.SUCCEEDED, JobState.BLOCKED]
+    assert states == [JobState.SUCCEEDED, JobState.BLOCKED]
     assert f'action="/lectures/{session}/regenerate"' not in blocked.text
     assert "blocked" in blocked.text and 'href="/jobs"' in blocked.text
 
