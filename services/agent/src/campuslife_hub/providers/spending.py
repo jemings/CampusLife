@@ -6,6 +6,7 @@ is missing (the Hub stopped during the call) may have been billed; one with neit
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from decimal import Decimal
 
 from ..audit import AuditEvent
@@ -40,3 +41,27 @@ def spent(runner: Tx | Snapshot, *, since: str | None = None, job_key: str | Non
         each = cost(json.loads(sent), None if result is None else json.loads(result))
         total += each if each is not None else 0
     return total
+
+
+SENT_BETWEEN = (
+    "SELECT sent.at, sent.details_json, (SELECT result.details_json FROM audit_log AS result"
+    f" WHERE result.event = '{AuditEvent.PROVIDER_RESULT.value}'"
+    "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
+    f" FROM audit_log AS sent WHERE sent.event = '{AuditEvent.PROVIDER_SEND.value}' AND sent.at >= ? AND sent.at < ? ORDER BY sent.at DESC, sent.seq DESC"
+)
+
+
+@dataclass(frozen=True)
+class Send:
+    at: str
+    sent: dict
+    result: dict | None
+
+    @property
+    def cost(self) -> Decimal | None:
+        return cost(self.sent, self.result)
+
+
+def sends_between(runner: Tx | Snapshot, since: str, until: str) -> list[Send]:
+    """The sends from since up to until, the latest first, each with its result."""
+    return [Send(at, json.loads(sent), None if result is None else json.loads(result)) for at, sent, result in runner.execute(SENT_BETWEEN, (since, until))]
