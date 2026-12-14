@@ -127,7 +127,7 @@ class Denied:
 
     def blocked(self) -> Blocked:
         """What a job that got this denial finishes as, to wait for the user or a setting and then for retry."""
-        return Blocked(OUTCOMES[self.reason], self.detail)
+        return Blocked(OUTCOMES[self.reason], self.detail, self.estimate.to_json())
 
 
 @dataclass(frozen=True)
@@ -196,6 +196,14 @@ class ProviderGateway:
         self._key_store = keys
         self._redactor = redactor
         self._clock = clock
+
+    def providers(self) -> tuple[tuple[str, bool], ...]:
+        """The providers this Hub can send to, by name, each with whether it runs on this computer."""
+        return tuple(sorted((name, provider.local) for name, provider in self._adapters.items()))
+
+    def key_stored(self, provider: str) -> bool:
+        """Whether a key file is stored for provider; it is not read, so whether it can be used is the call's to judge."""
+        return self._key_store.path(provider).exists()
 
     async def takes(self, capability: Capability) -> frozenset[str]:
         """The policies the provider set for capability takes now: local_only and cloud_allowed inside the Hub, only
