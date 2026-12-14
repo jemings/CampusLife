@@ -9,7 +9,7 @@ from lecture_harness import SEGMENT_1, STT, admin_client, form_of, lecture_hub
 from test_admin import ORIGIN
 
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import TRANSCRIBE, TRANSCRIPT
+from campuslife_hub.lectures import NOTE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 
@@ -40,6 +40,7 @@ async def test_a_job_waiting_for_a_provider_is_sent_once_the_page_sets_one_up_an
             after = await client.get("/providers")
         made = await hub.artifacts(TRANSCRIPT)
         [heard] = await hub.jobs(TRANSCRIBE)
+        [note] = await hub.jobs(NOTE)
         chosen = await settings(hub)
 
     assert (waiting.state, waiting.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
@@ -49,7 +50,8 @@ async def test_a_job_waiting_for_a_provider_is_sent_once_the_page_sets_one_up_an
     assert chosen.price(STT, "audio_seconds") == Decimal("0.0001") and chosen.monthly_budget_usd == Decimal("100") and chosen.job_cap_usd is None
     assert retried.status_code == 303 and (heard.id, heard.state) == (waiting.id, JobState.SUCCEEDED)
     assert hub.sent(Capability.TRANSCRIBE) and made
-    assert "설정을 기다리는" not in after.text
+    assert (note.state, note.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
+    assert "설정을 기다리는 job 1개 다시 시도" in after.text
 
 
 async def test_a_setting_the_page_cannot_hold_is_refused_and_nothing_is_set(tmp_path):
