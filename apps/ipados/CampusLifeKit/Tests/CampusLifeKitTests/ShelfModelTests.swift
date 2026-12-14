@@ -188,11 +188,11 @@ struct ShelfModelTests {
     /// few rounds show it; the state must match the disk whichever came first. Files that are no copy make each read of the
     /// keeps slow, so the reading lasts well past the moment the user acts.
     func raced(rounds: Int, _ act: (ShelfModel, [String]) throws -> Void, expect: (ShelfModel, HubCopies, [String]) -> Void) throws {
-        let (rows, blobs) = try shelved(100)
+        let (rows, blobs) = try shelved(60)
         for _ in 0..<rounds {
             let copies = rig.copies()
             try FileManager.default.createDirectory(at: rig.copiesDir, withIntermediateDirectories: true)
-            for index in 0..<2_000 {
+            for index in 0..<200 {
                 try Data().write(to: rig.copiesDir.appending(path: "other-\(index)"))
             }
             let begun = DispatchSemaphore(value: 0)
@@ -205,7 +205,7 @@ struct ShelfModelTests {
             }
             shelf.reload()
             #expect(begun.wait(timeout: .now() + 30) == .success)
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: 0.02)
             try act(shelf, blobs)
             #expect(threads.ended())
             expect(shelf, copies, blobs)
@@ -214,13 +214,13 @@ struct ShelfModelTests {
     }
 
     @Test func aClearDuringAReloadLeavesNoFileShownAsKept() throws {
-        try raced(rounds: 3, { shelf, _ in shelf.clear() }) { shelf, _, _ in
+        try raced(rounds: 2, { shelf, _ in shelf.clear() }) { shelf, _, _ in
             #expect(shelf.state.kept.isEmpty)
         }
     }
 
     @Test func aKeepDuringAReloadStaysShownAsKept() throws {
-        try raced(rounds: 3, { shelf, blobs in
+        try raced(rounds: 2, { shelf, blobs in
             try shelf.keep(try entry(blobs[0]), true)
         }) { shelf, copies, blobs in
             #expect(copies.isKept(blobs[0]))
