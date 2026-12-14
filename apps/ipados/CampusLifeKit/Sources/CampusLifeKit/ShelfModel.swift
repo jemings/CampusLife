@@ -155,7 +155,6 @@ public final class ShelfModel: @unchecked Sendable {
     /// The save sheet ended, saved or cancelled: the copy made for it goes.
     public func exported(_ copy: URL) {
         let folder = copy.deletingLastPathComponent()
-        guard folder.deletingLastPathComponent().standardizedFileURL.path == exports.standardizedFileURL.path else { return }
         try? FileManager.default.removeItem(at: folder)
     }
 
