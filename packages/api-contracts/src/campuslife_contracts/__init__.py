@@ -12,7 +12,7 @@ from .material import material
 from .policy import effective_cloud_policy, resolve_cloud_policy
 from .text_hash import text_hash
 from .time_rule import expand_time_rule
-from .timeline import capture_ms, position_at, segment_starts
+from .timeline import capture_ms, position_at, segment_at, segment_starts
 from .violations import Rule, RuleViolation, SchemaViolation, Violation
 
 CONTRACT_VERSION = 1
@@ -69,6 +69,7 @@ __all__ = [
     "material",
     "position_at",
     "resolve_cloud_policy",
+    "segment_at",
     "segment_starts",
     "text_hash",
     "validate",
