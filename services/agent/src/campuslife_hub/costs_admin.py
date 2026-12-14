@@ -3,7 +3,8 @@
 GET /costs?month=YYYY-MM: the sends of that month in the display zone (D11), this month by default, read by the time
 index of the audit log and added up by the rule the gateway judges the budget by (providers.spending): a send costs
 its result's cost, else its estimate. Grouped by model; by lecture session, through the job a send was for (a note is
-about its session, a recording's or photo's job about the sessions its Blob is about, under each of them); questions
+about its session, a recording's or photo's job about the sessions its Blob is about, under each of them), one row per
+session named by its title and course; questions
 (qa: keys); and the inputs since purged, whose job no longer goes by the key the send named. Then the latest sends,
 each with its estimate, what its result cost, what the provider said it used, and a failure.
 """
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -27,6 +28,7 @@ from .admin_page import page
 from .clock import DISPLAY_ZONE, instant
 from .db import Snapshot
 from .item_form import in_display_zone
+from .listing import lecture_session
 from .providers.spending import Send, sends_between
 from .review_admin import refused
 from .store import Entity, EntityRef
@@ -41,6 +43,10 @@ RECENT_SENDS = 200
 QUESTIONS = "Questions"
 PURGED = "Inputs since purged"
 OTHER = "Other"
+SESSION = "session:"
+"""The prefix of a session's key among the groups, so a session titled like a fixed group stays its own row."""
+FIRST_YEAR, LAST_YEAR = 1, 9998
+"""The years whose months, and the month after, a date in the display zone can hold."""
 UNITS_NOTE = (
     "<p><small>An estimate counts the most a send may use: its whole output limit, and its input bytes as tokens. What "
     "the provider reports as used is in its own units and is usually less, so a send's estimate and its usage are not "
@@ -83,8 +89,8 @@ def _summed(sends: Iterable[Send], labels: Callable[[Send], Iterable[str]]) -> d
     return sums
 
 
-def _session_titles(snap: Snapshot, subject_ref: str) -> list[str]:
-    """The lecture sessions a job's subject is about, by title: the session itself, or those its Blob is about."""
+def _sessions_of(snap: Snapshot, subject_ref: str) -> list[str]:
+    """The lecture sessions a job's subject is about, by id: the session itself, or those its Blob is about."""
     kind, _, identifier = subject_ref.partition(":")
     if kind == Entity.ITEM.value:
         session_ids = [identifier]
@@ -93,16 +99,39 @@ def _session_titles(snap: Snapshot, subject_ref: str) -> list[str]:
         session_ids = lectures.sessions_about(snap, held)
     else:
         return []
-    found = [store.get(snap, EntityRef(Entity.ITEM, session_id)) for session_id in session_ids]
-    return [item["title"] for item in found if item is not None and item.get("kind") == lectures.LECTURE_SESSION]
+    found = [(session_id, store.get(snap, EntityRef(Entity.ITEM, session_id))) for session_id in session_ids]
+    return [session_id for session_id, item in found if item is not None and item.get("kind") == lectures.LECTURE_SESSION]
 
 
-def _by_whom(snap: Snapshot, sends: list[Send]) -> Callable[[Send], list[str]]:
+def _session_names(snap: Snapshot, session_ids: Iterable[str]) -> dict[str, str]:
+    """Each session's row name: its title and course, its date too where two still read alike, and its id where even
+    that does not tell them apart."""
+    names = {}
+    for session_id in session_ids:
+        summary = lecture_session(snap, session_id)
+        if summary is None:
+            item = store.get(snap, EntityRef(Entity.ITEM, session_id)) or {}
+            names[session_id] = (f"{item.get('title', session_id)} (in the trash)", "")
+        else:
+            names[session_id] = (" · ".join(part for part in (summary.title, summary.course) if part), summary.date)
+    shown = {}
+    for session_id, (name, day) in names.items():
+        alike = [other for other, (other_name, _) in names.items() if other_name == name]
+        if len(alike) > 1:
+            name = " · ".join(part for part in (name, day) if part)
+            if [other for other in alike if " · ".join(part for part in names[other] if part) == name] != [session_id]:
+                name = f"{name} · {session_id[:8]}"
+        shown[session_id] = name
+    return shown
+
+
+def _by_whom(snap: Snapshot, sends: list[Send]) -> tuple[Callable[[Send], list[str]], dict[str, str]]:
     keys = sorted({send.sent.get("job_key") for send in sends if isinstance(send.sent.get("job_key"), str)})
     subjects = dict(snap.execute(
         "SELECT job_key, subject_ref FROM processing_jobs WHERE job_key IN (SELECT value FROM json_each(?))", (json.dumps(keys),),
     ).fetchall())
-    titles = {key: _session_titles(snap, subject) for key, subject in subjects.items()}
+    sessions = {key: [SESSION + session_id for session_id in _sessions_of(snap, subject)] for key, subject in subjects.items()}
+    named = _session_names(snap, {session.removeprefix(SESSION) for found in sessions.values() for session in found})
 
     def labels(send: Send) -> list[str]:
         key = send.sent.get("job_key")
@@ -112,14 +141,15 @@ def _by_whom(snap: Snapshot, sends: list[Send]) -> Callable[[Send], list[str]]:
             return [QUESTIONS]
         if key not in subjects:
             return [PURGED]
-        return titles[key] or [OTHER]
+        return sessions[key] or [OTHER]
 
-    return labels
+    return labels, {SESSION + session_id: name for session_id, name in named.items()}
 
 
-def _table(title: str, sums: dict[str, _Sum], order: Iterable[str] | None = None) -> str:
+def _table(title: str, sums: dict[str, _Sum], order: Iterable[str] | None = None, names: Mapping[str, str] | None = None) -> str:
     labels = list(order) if order is not None else sorted(sums)
-    rows = "".join(f"<tr><td>{escape(label)}</td><td>{sums[label].sends}</td><td>{sums[label].usd}</td></tr>" for label in labels if label in sums)
+    named = names or {}
+    rows = "".join(f"<tr><td>{escape(named.get(label, label))}</td><td>{sums[label].sends}</td><td>{sums[label].usd}</td></tr>" for label in labels if label in sums)
     return f"<h2>{escape(title)}</h2><table><tr><th></th><th>Sends</th><th>USD</th></tr>{rows}</table>" if rows else ""
 
 
@@ -148,26 +178,26 @@ async def costs_page(request: Request) -> Response:
         year, month = now.year, now.month
     else:
         matched = MONTH.fullmatch(asked)
-        if matched is None or not 1 <= int(matched[2]) <= 12:
+        if matched is None or not 1 <= int(matched[2]) <= 12 or not FIRST_YEAR <= int(matched[1]) <= LAST_YEAR:
             return refused("Name a month as YYYY-MM.")
         year, month = int(matched[1]), int(matched[2])
     since, until = instant(_month_start(year, month)), instant(_month_start(*_next(year, month)))
 
-    def read(snap: Snapshot) -> tuple[list[Send], Callable[[Send], list[str]]]:
+    def read(snap: Snapshot) -> tuple[list[Send], Callable[[Send], list[str]], dict[str, str]]:
         sends = sends_between(snap, since, until)
-        return sends, _by_whom(snap, sends)
+        return sends, *_by_whom(snap, sends)
 
-    sends, labels = await admin.core.db.read(read)
+    sends, labels, names = await admin.core.db.read(read)
     total = _summed(sends, lambda send: ["all"]).get("all", _Sum())
     models = _summed(sends, lambda send: [f"{send.sent.get('provider', '')} {send.sent.get('model', '')}"])
     whom = _summed(sends, labels)
-    sessions = sorted(label for label in whom if label not in (QUESTIONS, PURGED, OTHER))
+    sessions = sorted((label for label in whom if label.startswith(SESSION)), key=lambda label: (names[label], label))
     before, after = _previous(year, month), _next(year, month)
     return page(f"Costs {year:04d}-{month:02d}", (
         f'<p><a href="/costs?month={before[0]:04d}-{before[1]:02d}">Earlier month</a> · '
         f'<a href="/costs?month={after[0]:04d}-{after[1]:02d}">Later month</a></p>'
         f"<p>Total: {total.usd} USD in {total.sends} send{'s' if total.sends != 1 else ''}</p>"
         + _table("By model", models)
-        + _table("By session, question and purged input", whom, [*sessions, QUESTIONS, PURGED, OTHER])
+        + _table("By session, question and purged input", whom, [*sessions, QUESTIONS, PURGED, OTHER], names)
         + UNITS_NOTE + (_recent(sends) if sends else "<p>No sends this month.</p>")
     ))
