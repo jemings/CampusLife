@@ -141,7 +141,8 @@ async def test_a_policy_changed_since_the_page_was_drawn_is_a_conflict_and_nothi
         [held] = await hub.jobs(TRANSCRIBE)
 
     assert sent.status_code == 409 and 'href="/conflicts"' in sent.text.split("<main>")[1]
-    assert [result["result"] for result in done.results] == ["conflict"] and done.retried == () and done.regenerated == ()
+    assert [result["result"] for result in done.results] == ["conflict"]
+    assert (done.retried, done.regenerated, done.still_blocked) == ((), (), ())
     assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
 
 
@@ -180,7 +181,7 @@ async def test_a_recording_held_back_by_the_allow_list_has_no_button_and_points_
 
     assert {(job.job_type, job.state, job.outcome_code) for job in held} == {
         (TRANSCRIBE, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED), (SEE, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)}
-    assert "allow-cloud" not in page and "이 녹음 클라우드 처리 허용" not in page
+    assert "allow-cloud" not in page and "이 녹음 클라우드 처리 허용" not in page and "still held back" not in page
     assert 'href="/providers"' in page.split("<main>")[1] and "allow-list" in page
 
 
