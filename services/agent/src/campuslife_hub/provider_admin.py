@@ -6,7 +6,8 @@
   budget, the cap of one job and asking before each send; and a retry of the jobs waiting for a setting.
 - POST /providers/route, /allow, /price, /budget, /confirm: one setting each, checked here and written to the Hub's
   own provider tables; a value the page cannot hold is refused and nothing is written.
-- POST /providers/retry: every job blocked as not_set_up runs again (jobs.retry), and the runner is woken.
+- POST /providers/retry: every job that waits as not_set_up (jobs.waits: not one whose input was purged) runs again,
+  and the runner is woken.
 
 A setting is not audited (D8 audits sends) and changes no job already planned: a job keeps the route it was planned
 with until its Capture is reprocessed.
@@ -25,7 +26,7 @@ from . import jobs
 from .admin_page import page
 from .db import Snapshot, Tx
 from .item_form import hidden, normalized
-from .jobs import JobState, OutcomeCode
+from .jobs import OutcomeCode
 from .providers import UNITS, Capability, Route
 from .providers import settings as provider_settings
 from .review_admin import refused
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
 router = APIRouter()
 
 MODEL_CHARS = 200
-_NOT_SET_UP = f"FROM processing_jobs WHERE state = '{JobState.BLOCKED.value}' AND outcome_code = '{OutcomeCode.NOT_SET_UP.value}'"
 NO_GATEWAY = '<p class="warning">This Hub runs without a provider gateway; nothing is sent to a provider.</p>'
 
 
@@ -47,7 +47,7 @@ def _admin(request: Request) -> Admin:
 
 
 def _waiting(runner: Tx | Snapshot) -> list[str]:
-    return [job_id for (job_id,) in runner.execute(f"SELECT id {_NOT_SET_UP} ORDER BY rowid")]
+    return jobs.blocked_for(runner, [OutcomeCode.NOT_SET_UP])
 
 
 def _usd(value: object) -> str:

@@ -3,7 +3,8 @@
 - GET /approvals: the jobs blocked waiting for the user to confirm a cloud send (confirmation_required) or to let it
   pass the budget (budget_blocked), the latest first, each with the Estimate it was denied with and what approving it
   approves, Estimate.approve_usd: the job's sends so far and this one. A job blocked before the Hub kept estimates
-  shows none and is retried from the Jobs page to be asked again.
+  shows none and is retried from the Jobs page to be asked again. A job whose input was purged waits for nothing
+  (jobs.waits) and is not listed or counted.
 - POST /approvals/{job_id}: in one transaction, approves only when the job is still blocked, for the kind the form
   names, with the very approve_usd the form shows (None only as None), then retries the job and wakes the runner.
   Anything else records nothing and shows what waits now.
@@ -27,7 +28,7 @@ from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import WAITING_APPROVALS, page
 from .db import Snapshot, Tx
 from .item_form import hidden
-from .jobs import Job, JobState, OutcomeCode
+from .jobs import Job, OutcomeCode
 from .providers.approvals import ApprovalKind, approve
 from .providers.settings import amount
 from .review_admin import UUID, refused
@@ -42,10 +43,6 @@ APPROVAL_ROWS = 200
 ERROR_CHARS = 300
 KIND_OF = {OutcomeCode.CONFIRMATION_REQUIRED: ApprovalKind.CONFIRMATION, OutcomeCode.BUDGET_BLOCKED: ApprovalKind.BUDGET}
 """The outcomes a job waits for an approval under, and the approval each takes."""
-_WAITING = (
-    f"FROM processing_jobs WHERE state = '{JobState.BLOCKED.value}'"
-    f" AND outcome_code IN ({', '.join(repr(code.value) for code in KIND_OF)})"
-)
 
 
 def _admin(request: Request) -> Admin:
@@ -53,12 +50,11 @@ def _admin(request: Request) -> Admin:
 
 
 def waiting_count(runner: Tx | Snapshot) -> int:
-    (count,) = runner.execute(f"SELECT count(*) {_WAITING}").fetchone()
-    return count
+    return jobs.count_blocked_for(runner, KIND_OF)
 
 
 def _waiting(snap: Snapshot) -> list[Job]:
-    return [jobs.get(snap, job_id) for (job_id,) in snap.execute(f"SELECT id {_WAITING} ORDER BY rowid DESC LIMIT ?", (APPROVAL_ROWS,))]
+    return [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, KIND_OF, limit=APPROVAL_ROWS)]
 
 
 def counting(app: ASGIApp, admin: Admin) -> ASGIApp:
@@ -127,7 +123,7 @@ async def approval_sent(request: Request, job_id: str) -> Response:
         except jobs.NoSuchJob:
             return None
         shown: dict | None = job.estimate
-        if job.state is not JobState.BLOCKED or KIND_OF.get(job.outcome_code) is not kind or shown is None:
+        if not jobs.waits(job, KIND_OF) or KIND_OF[job.outcome_code] is not kind or shown is None:
             return False
         if _approve_usd(shown) != approve_usd:
             return False

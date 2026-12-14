@@ -374,6 +374,30 @@ def is_released(job: Job) -> bool:
     return job.job_key.startswith(RELEASED)
 
 
+def waits(job: Job, outcome_codes: Iterable[OutcomeCode]) -> bool:
+    """Whether the job is blocked with one of outcome_codes and a retry can still run it: a released job is history
+    and waits for nothing (blocked_for reads the same rule)."""
+    return job.state is JobState.BLOCKED and job.outcome_code in set(outcome_codes) and not is_released(job)
+
+
+def _blocked_for(outcome_codes: Iterable[OutcomeCode]) -> tuple[str, tuple]:
+    codes = sorted(OutcomeCode(code).value for code in outcome_codes)
+    return (f"FROM processing_jobs WHERE state = ? AND outcome_code IN ({_placeholders(codes)}) AND NOT job_key GLOB ?",
+            (JobState.BLOCKED.value, *codes, RELEASED + "*"))
+
+
+def blocked_for(runner: Tx | Snapshot, outcome_codes: Iterable[OutcomeCode], *, limit: int = -1) -> list[str]:
+    """The ids of the jobs that wait (waits) with one of outcome_codes, the latest first, at most limit of them."""
+    where, values = _blocked_for(outcome_codes)
+    return [job_id for (job_id,) in runner.execute(f"SELECT id {where} ORDER BY rowid DESC LIMIT ?", (*values, limit))]
+
+
+def count_blocked_for(runner: Tx | Snapshot, outcome_codes: Iterable[OutcomeCode]) -> int:
+    where, values = _blocked_for(outcome_codes)
+    (count,) = runner.execute(f"SELECT count(*) {where}", values).fetchone()
+    return count
+
+
 def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     """The same row, pending again as if new (E12): only a failed or blocked job, and not one whose Blob went."""
     job = get(tx, job_id)
