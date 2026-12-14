@@ -7,9 +7,10 @@
   page then gives each one's answer.
 - GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, accepted with edits (#9 decision 3); a
   create_item one also opens the new Item form of another kind (item_admin, #10 decision 9).
-- GET /items/{id}: an Item with its evidence, each place it points to quoted from the current extraction of its file
-  when a block of it is that place (#10 decision 7), and its Tags; POST /items/{id}/tags adds a Tag, a new one or one of
-  the same name, and POST /items/{id}/tags/{tag_id}/remove takes it off. Editing and the trash are item_admin's.
+- GET /items/{id}: an Item with its evidence and, for a Note, the places its refs cite, each quoted from the blocks of
+  its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; a Note forked from a note that was written
+  again since says 새 버전 있음 (D9). POST /items/{id}/tags adds a Tag, a new one or one of the same name, and
+  POST /items/{id}/tags/{tag_id}/remove takes it off. Editing and the trash are item_admin's.
 - POST /captures/{id}/item: makes an Item of an unclassified Capture, with an evidence Relation to it.
 
 Every write is a Mutation through the applier, sent as the Hub's own Device. Each mutation_id, and the id of an Item or
@@ -32,7 +33,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import evidence, inbox, item_form, mutations, store
+from . import artifacts, evidence, inbox, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
@@ -63,9 +64,33 @@ def _admin(request: Request) -> Admin:
     return request.app.state.admin
 
 
-def _evidence_locators(snap: Snapshot, item_id: str) -> list[dict]:
-    return [locator for relation in _relations(snap, f"item:{item_id}")
-            if relation["type"] == "evidence" and relation["from"] == f"item:{item_id}" for locator in relation.get("locators", [])]
+def _evidence_locators(snap: Snapshot, item: dict) -> list[dict]:
+    """The Locators an Item's evidence Relations hold, and those of a Note's refs."""
+    item_ref = f"item:{item['id']}"
+    held = [locator for relation in _relations(snap, item_ref) if relation["type"] == "evidence" and relation["from"] == item_ref
+            for locator in relation.get("locators", [])]
+    return held + [locator for ref in _refs(item) for locator in ref["locators"]]
+
+
+def _refs(item: dict) -> list[dict]:
+    """A Note's refs (#8 decision 5), as the contract shaped them when it was written."""
+    refs = item["fields"].get("refs") if item["kind"] == "note" else None
+    return refs if isinstance(refs, list) else []
+
+
+def _newer_version(snap: Snapshot, item: dict) -> str:
+    """D9: a Note forked from an Artifact that is no longer its subject's current one says so, with a link to the
+    lecture session whose note it was."""
+    forked_from = item["fields"].get("forked_from_artifact") if item["kind"] == "note" else None
+    source = store.get(snap, EntityRef(Entity.ARTIFACT, forked_from)) if isinstance(forked_from, str) else None
+    if source is None:
+        return ""
+    current = artifacts.current(snap, source["subject_ref"], source["artifact_type"])
+    if current is None or current["id"] == source["id"]:
+        return ""
+    kind, _, subject_id = source["subject_ref"].partition(":")
+    link = f' <a href="/lectures/{escape(subject_id)}">Open the current note</a>.' if kind == "item" and source["artifact_type"] == "lecture_note" else ""
+    return f'<p class="warning">새 버전 있음: the note this was forked from has been written again since.{link}</p>'
 
 
 def _item_title(snap: Snapshot, item_id: str) -> str:
@@ -386,6 +411,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
     parts.append(f'<p>{edit}<form method="post" action="{path}/{trash}">{hidden("mutation_id", new_id())}'
                  f'<button>{"Restore it" if trash == "restore" else "Move it to the trash"}</button></form></p>')
     parts.append(item_form.late_line(item))
+    parts.append(_newer_version(snap, item))
     if "deleted_at" in item:
         parts.append(
             f'<p class="warning">This Item is in the trash since {escape(in_display_zone(item["deleted_at"]))}. Its Relations stay, so the Captures '
@@ -410,6 +436,11 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
         )
         or "<p><small>No evidence.</small></p>"
     )
+    refs = _refs(item)
+    if refs:
+        parts.append("<h2>Cited</h2><ul>" + "".join(
+            f"<li><code>[^{escape(ref['key'])}]</code>{evidence.html(snap, ref['locators'], quotes)}</li>" for ref in refs
+        ) + "</ul>")
     others = [relation for relation in relations if relation["type"] not in ("evidence", "tagged")]
     if others:
         parts.append("<h2>Relations</h2><ul>" + "".join(
@@ -440,7 +471,7 @@ async def item_page(request: Request, item_id: str) -> Response:
     item = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, item_id)))
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
-    quotes = await evidence.quotes(admin.core, await admin.core.db.read(lambda snap: _evidence_locators(snap, item_id)))
+    quotes = await evidence.quotes(admin.core, await admin.core.db.read(lambda snap: _evidence_locators(snap, item)))
     return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
 
 

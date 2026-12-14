@@ -245,9 +245,11 @@ def note_refs(answer: Answer) -> list[dict]:
     return [{"key": str(cited.number), "locators": [dict(locator) for locator in cited.locators]} for cited in answer.cited if cited.locators]
 
 
-def note_create(seed: str, title: str, body: str, refs: list) -> dict:
-    """The create of a note named from seed, so the form sent again is a duplicate."""
-    data: dict = {"kind": "note", "title": normalized(title).strip(), "fields": {"refs": refs} if refs else {}}
+def note_create(seed: str, title: str, body: str, refs: list, *, forked_from: str | None = None) -> dict:
+    """The create of a note named from seed, so the form sent again is a duplicate; forked_from is the Artifact it is a
+    fork of (D9)."""
+    fields = {**({"forked_from_artifact": forked_from} if forked_from else {}), **({"refs": refs} if refs else {})}
+    data: dict = {"kind": "note", "title": normalized(title).strip(), "fields": fields}
     if body:
         data["body"] = normalized(body)
     return {"mutation_id": derived(seed, "mutation", 0), "op": "create", "entity": "item", "id": derived(seed, "item", 0), "data": data}
