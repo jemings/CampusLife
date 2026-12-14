@@ -1,0 +1,279 @@
+{
+  "devices": [
+    {
+      "architecture": "arm64",
+      "deviceId": "766C11E0-B3A0-4752-A89C-13EB6F38825C",
+      "deviceName": "iPad Pro 13-inch (M5)",
+      "modelName": "iPad Pro 13-inch (M5)",
+      "osBuildNumber": "23F77",
+      "osVersion": "26.5",
+      "platform": "iOS Simulator"
+    }
+  ],
+  "testNodes": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "0.026s",
+                  "durationInSeconds": 0.026086091995239258,
+                  "name": "aNoteMadeOnTheScreenShowsInItsListAndTheScreenSaysItWent()",
+                  "nodeIdentifier": "UserDataScreensTests/aNoteMadeOnTheScreenShowsInItsListAndTheScreenSaysItWent()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests/aNoteMadeOnTheScreenShowsInItsListAndTheScreenSaysItWent()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.0095s",
+                  "durationInSeconds": 0.009546995162963867,
+                  "name": "aNoteWithNoTitleIsNotMadeAndTheScreenSaysWhy()",
+                  "nodeIdentifier": "UserDataScreensTests/aNoteWithNoTitleIsNotMadeAndTheScreenSaysWhy()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests/aNoteWithNoTitleIsNotMadeAndTheScreenSaysWhy()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.053s",
+                  "durationInSeconds": 0.05279898643493652,
+                  "name": "aResolveThatQueuedClosesAndOneThatWouldBreakSaysWhichRule()",
+                  "nodeIdentifier": "UserDataScreensTests/aResolveThatQueuedClosesAndOneThatWouldBreakSaysWhichRule()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests/aResolveThatQueuedClosesAndOneThatWouldBreakSaysWhichRule()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.011s",
+                  "durationInSeconds": 0.011337041854858398,
+                  "name": "aRefusedWriteIsListedAndDroppedFromTheScreen()",
+                  "nodeIdentifier": "UserDataScreensTests/aRefusedWriteIsListedAndDroppedFromTheScreen()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests/aRefusedWriteIsListedAndDroppedFromTheScreen()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.0038s",
+                  "durationInSeconds": 0.0037920475006103516,
+                  "name": "storeWorkRunsBetweenPassesOffTheMainThreadAndAnswersOnIt()",
+                  "nodeIdentifier": "UserDataScreensTests/storeWorkRunsBetweenPassesOffTheMainThreadAndAnswersOnIt()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests/storeWorkRunsBetweenPassesOffTheMainThreadAndAnswersOnIt()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "UserDataScreensTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests/UserDataScreensTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "CampusLifeTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "50s",
+                  "durationInSeconds": 50.30656099319458,
+                  "name": "testACoursesPDFOpensAtItsFirstPage()",
+                  "nodeIdentifier": "CampusLifeUITests/testACoursesPDFOpensAtItsFirstPage()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeUITests/CampusLifeUITests/testACoursesPDFOpensAtItsFirstPage",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "1m 38s",
+                  "durationInSeconds": 98.91029894351959,
+                  "name": "testPairingWithTheAddressAndTheTypedCode()",
+                  "nodeIdentifier": "CampusLifeUITests/testPairingWithTheAddressAndTheTypedCode()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeUITests/CampusLifeUITests/testPairingWithTheAddressAndTheTypedCode",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "3m 13s",
+                  "durationInSeconds": 193.21204900741577,
+                  "name": "testTakingTheKeptValueResolvesTheConflict()",
+                  "nodeIdentifier": "CampusLifeUITests/testTakingTheKeptValueResolvesTheConflict()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeUITests/CampusLifeUITests/testTakingTheKeptValueResolvesTheConflict",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "CampusLifeUITests",
+              "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeUITests/CampusLifeUITests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "CampusLifeUITests",
+          "nodeIdentifierURL": "test://com.apple.xcode/CampusLife/CampusLifeUITests",
+          "nodeType": "UI test bundle",
+          "result": "Passed"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "0.072s",
+                  "durationInSeconds": 0.07243704795837402,
+                  "name": "aSealedCaptureGoesOutAsOneCommitOfItsFilesInTheOrderTheyCame()",
+                  "nodeIdentifier": "CaptureOutboxTests/aSealedCaptureGoesOutAsOneCommitOfItsFilesInTheOrderTheyCame()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests/aSealedCaptureGoesOutAsOneCommitOfItsFilesInTheOrderTheyCame()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.025s",
+                  "durationInSeconds": 0.024744033813476562,
+                  "name": "aCaptureWithNoFileURLOrNoteIsRefusedAndCanBeDiscarded()",
+                  "nodeIdentifier": "CaptureOutboxTests/aCaptureWithNoFileURLOrNoteIsRefusedAndCanBeDiscarded()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests/aCaptureWithNoFileURLOrNoteIsRefusedAndCanBeDiscarded()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.85s",
+                  "durationInSeconds": 0.8523910045623779,
+                  "name": "aCaptureThatHoldsAFileIsNotDiscardedAndASealedOneTakesNoFile()",
+                  "nodeIdentifier": "CaptureOutboxTests/aCaptureThatHoldsAFileIsNotDiscardedAndASealedOneTakesNoFile()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests/aCaptureThatHoldsAFileIsNotDiscardedAndASealedOneTakesNoFile()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.012s",
+                  "durationInSeconds": 0.01218104362487793,
+                  "name": "aLinkNamesAnItem()",
+                  "nodeIdentifier": "CaptureOutboxTests/aLinkNamesAnItem()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests/aLinkNamesAnItem()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.015s",
+                  "durationInSeconds": 0.014811992645263672,
+                  "name": "aFilenameGoesOutNFCWithTheNameAsReceivedBesideIt()",
+                  "nodeIdentifier": "CaptureOutboxTests/aFilenameGoesOutNFCWithTheNameAsReceivedBesideIt()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests/aFilenameGoesOutNFCWithTheNameAsReceivedBesideIt()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "CaptureOutboxTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests/CaptureOutboxTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "CampusLifeKitTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/CampusLifeKitTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "0.0015s",
+                  "durationInSeconds": 0.0015358924865722656,
+                  "name": "theOrderIsFromTheMostRestrictive()",
+                  "nodeIdentifier": "CloudPolicyTests/theOrderIsFromTheMostRestrictive()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/WireTests/CloudPolicyTests/theOrderIsFromTheMostRestrictive()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.0047s",
+                  "durationInSeconds": 0.00465083122253418,
+                  "name": "aProviderCallWithoutInputsHasNoEffectivePolicy()",
+                  "nodeIdentifier": "CloudPolicyTests/aProviderCallWithoutInputsHasNoEffectivePolicy()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/WireTests/CloudPolicyTests/aProviderCallWithoutInputsHasNoEffectivePolicy()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "CloudPolicyTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/WireTests/CloudPolicyTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "WireTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/WireTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "0.8s",
+                  "durationInSeconds": 0.802030086517334,
+                  "name": "everyFixtureDecodesEveryValidOneEncodesAndEveryVectorAgrees()",
+                  "nodeIdentifier": "ContractHarnessTests/everyFixtureDecodesEveryValidOneEncodesAndEveryVectorAgrees()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests/ContractHarnessTests/everyFixtureDecodesEveryValidOneEncodesAndEveryVectorAgrees()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.52s",
+                  "durationInSeconds": 0.5184431076049805,
+                  "name": "everyVectorFileOfTheContractIsRunTheLocalTimeRuleExpansionOnesAmongThem()",
+                  "nodeIdentifier": "ContractHarnessTests/everyVectorFileOfTheContractIsRunTheLocalTimeRuleExpansionOnesAmongThem()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests/ContractHarnessTests/everyVectorFileOfTheContractIsRunTheLocalTimeRuleExpansionOnesAmongThem()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.016s",
+                  "durationInSeconds": 0.01558995246887207,
+                  "name": "aFixtureTheModelsCannotReadIsAProblemAndWritesNoOutput()",
+                  "nodeIdentifier": "ContractHarnessTests/aFixtureTheModelsCannotReadIsAProblemAndWritesNoOutput()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests/ContractHarnessTests/aFixtureTheModelsCannotReadIsAProblemAndWritesNoOutput()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.0074s",
+                  "durationInSeconds": 0.007426023483276367,
+                  "name": "theOutputIsTheModelsEncodingNotTheFixtureBytes()",
+                  "nodeIdentifier": "ContractHarnessTests/theOutputIsTheModelsEncodingNotTheFixtureBytes()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests/ContractHarnessTests/theOutputIsTheModelsEncodingNotTheFixtureBytes()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "ContractHarnessTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests/ContractHarnessTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "HarnessTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/CampusLifeKit/HarnessTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        }
+      ],
+      "name": "CampusLife",
+      "nodeType": "Test Plan",
+      "result": "Passed"
+    }
+  ],
+  "testPlanConfigurations": [
+    {
+      "configurationId": "1",
+      "configurationName": "Test Scheme Action"
+    }
+  ]
+}
