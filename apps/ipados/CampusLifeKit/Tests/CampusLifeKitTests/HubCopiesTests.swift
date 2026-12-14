@@ -276,6 +276,19 @@ struct HubCopiesTests {
         #expect(try sync.standing()?.cursor == 4)
     }
 
+    @Test func aCopiesFolderThatCannotBeListedDoesNotFailTheLastPage() throws {
+        let store = try StoreFixture()
+        let copies = store.copies
+        try? FileManager.default.removeItem(at: copies.directory)
+        try Data("not a folder".utf8).write(to: copies.directory)
+        let sync = store.sync
+        try sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
+
+        try sync.applyPage(store.lastPage(cursor: 4))
+
+        #expect(try sync.standing()?.cursor == 4)
+    }
+
     // MARK: fetches of two Blobs at once
 
     /// The Hub sends sha256's body 64 bytes a read and waits before read number at until release is signalled.
