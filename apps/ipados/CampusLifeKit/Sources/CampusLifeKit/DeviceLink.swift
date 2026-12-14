@@ -120,6 +120,14 @@ public final class DeviceLink: @unchecked Sendable {
         return linked
     }
 
+    /// The cached rows of entities as the Hub last sent them, read between passes: the store's connection is the
+    /// pass's while one runs.
+    public func cached(_ entities: [String]) throws -> [CachedRow] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try store.cached(entities)
+    }
+
     /// The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again.
     public func wrote() {
         if linked() != nil {

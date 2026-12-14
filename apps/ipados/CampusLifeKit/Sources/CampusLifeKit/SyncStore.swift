@@ -87,7 +87,8 @@ public final class SyncStore {
     /// The user confirmed pairing with a Hub other than the one this store synced with: the meta and the cache go,
     /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent. A
     /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
-    /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one.
+    /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one. The copies
+    /// fetched from the previous Hub go too, the kept ones with them.
     public func changeHub() throws {
         try db.inTransaction {
             try db.clearMeta()
@@ -101,6 +102,7 @@ public final class SyncStore {
             }
             try db.forgetAnswers()
         }
+        copies.clear()
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
@@ -130,6 +132,11 @@ public final class SyncStore {
     @discardableResult
     public func forgetSent() throws -> Int {
         try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
+    }
+
+    /// The cached rows of entities, one read.
+    public func cached(_ entities: [String]) throws -> [CachedRow] {
+        try db.inTransaction { try entities.flatMap { try db.cachedRows(entity: $0) } }
     }
 
     public func backlog() throws -> Backlog {
@@ -181,7 +188,9 @@ public final class SyncStore {
 
     /// Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull. Rows of every
     /// entity are kept, so a later version reads the ones this version does not without a since=0. A row is kept as
-    /// the text the Hub sent (client.sql).
+    /// the text the Hub sent (client.sql). Once the cache holds the whole feed again, the copies of Blobs no row opens
+    /// go, unless the user kept them: that is how a purge reaches them. Before that, as after an epoch change, the cache
+    /// does not tell.
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
         try db.inTransaction {
@@ -199,6 +208,46 @@ public final class SyncStore {
                 try moveAll(.pulling, .pullDone)
             }
         }
+        if !page.hasMore {
+            try copies.prune { try self.opened() }
+        }
+    }
+
+    /// The Blobs a screen may open: each cached Attachment's, and each cached Artifact's body. A row this build cannot
+    /// read names every sha256 its text holds, so their copies stay.
+    private func opened() throws -> Set<String> {
+        var named: Set<String> = []
+        for row in try db.cachedRows(entity: EntityName.attachment.rawValue) {
+            if let attachment = try? jsonValue(Attachment.self, from: row.data) {
+                named.insert(attachment.blobSHA256)
+            } else {
+                named.formUnion(Self.sha256s(in: row.data))
+            }
+        }
+        for row in try db.cachedRows(entity: EntityName.artifact.rawValue) {
+            if let artifact = try? jsonValue([String: JSONValue].self, from: row.data), case .string(let blob)? = artifact["content_blob"] {
+                named.insert(blob)
+            } else {
+                named.formUnion(Self.sha256s(in: row.data))
+            }
+        }
+        return named
+    }
+
+    /// Every run of 64 lowercase hex characters in text.
+    static func sha256s(in text: String) -> Set<String> {
+        var found: Set<String> = []
+        var run: [UInt8] = []
+        for byte in text.utf8 {
+            if (48...57).contains(byte) || (97...102).contains(byte) {
+                run.append(byte)
+                continue
+            }
+            if run.count == 64 { found.insert(String(decoding: run, as: UTF8.self)) }
+            run = []
+        }
+        if run.count == 64 { found.insert(String(decoding: run, as: UTF8.self)) }
+        return found
     }
 
     private func answer(_ result: MutationResult) throws {

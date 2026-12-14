@@ -102,6 +102,26 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
     }
 
     public func send(_ request: HubRequest) throws -> HubResponse {
+        let answered = Answered()
+        session.dataTask(with: Self.call(request)) { data, response, error in
+            answered.finish(data, response, error)
+        }.resume()
+        return try answered.wait()
+    }
+
+    /// The answer comes on a session of its own whose delegate hands the bytes over as they arrive; the session is
+    /// cancelled once take returns.
+    public func stream<T>(_ request: HubRequest, _ take: (HubResponse, any BodyReader) throws -> T) throws -> T {
+        let incoming = Incoming()
+        let streaming = URLSession(configuration: session.configuration, delegate: incoming, delegateQueue: nil)
+        defer { streaming.invalidateAndCancel() }
+        let task = streaming.dataTask(with: Self.call(request))
+        incoming.task = task
+        task.resume()
+        return try take(try incoming.head(), incoming)
+    }
+
+    private static func call(_ request: HubRequest) -> URLRequest {
         var call = URLRequest(url: request.url)
         call.httpMethod = request.method
         for (name, value) in request.headers {
@@ -111,11 +131,106 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
         if let timeout = request.timeout {
             call.timeoutInterval = timeout
         }
-        let answered = Answered()
-        session.dataTask(with: call) { data, response, error in
-            answered.finish(data, response, error)
-        }.resume()
-        return try answered.wait()
+        return call
+    }
+
+    static func head(_ http: HTTPURLResponse) -> HubResponse {
+        var headers: [String: String] = [:]
+        for (name, value) in http.allHeaderFields {
+            if let name = name as? String, let value = value as? String {
+                headers[name] = value
+            }
+        }
+        return HubResponse(status: http.statusCode, headers: headers)
+    }
+
+    /// The bytes of one answer as the session delivers them, held until read. Past highWater bytes held, the task is
+    /// suspended until reads bring them under lowWater, so a slow disk does not fill the memory.
+    private final class Incoming: NSObject, URLSessionDataDelegate, BodyReader, @unchecked Sendable {
+        static let highWater = 8 << 20
+        static let lowWater = 1 << 20
+
+        private let condition = NSCondition()
+        private var response: HTTPURLResponse?
+        private var held: [Data] = []
+        private var heldBytes = 0
+        private var ended = false
+        private var failure: (any Error)?
+        private var suspended = false
+        var task: URLSessionDataTask?
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            condition.lock()
+            if response == nil {
+                response = dataTask.response as? HTTPURLResponse
+            }
+            if !data.isEmpty {
+                held.append(data)
+                heldBytes += data.count
+            }
+            if heldBytes > Self.highWater, !suspended {
+                suspended = true
+                dataTask.suspend()
+            }
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+            condition.lock()
+            if response == nil {
+                response = task.response as? HTTPURLResponse
+            }
+            ended = true
+            failure = error
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+
+        /// The answer's status and headers, once its first bytes or its end came.
+        func head() throws -> HubResponse {
+            condition.lock()
+            defer { condition.unlock() }
+            while response == nil, !ended {
+                condition.wait()
+            }
+            guard let response else { throw failure ?? URLError(.badServerResponse) }
+            return URLSessionTransport.head(response)
+        }
+
+        func read(max: Int) throws -> Data {
+            condition.lock()
+            defer { condition.unlock() }
+            while held.isEmpty, !ended {
+                condition.wait()
+            }
+            if held.isEmpty {
+                if let failure { throw failure }
+                return Data()
+            }
+            let first = held[0]
+            let taken: Data
+            if first.count <= max {
+                taken = first
+                held.removeFirst()
+            } else {
+                taken = Data(first.prefix(max))
+                held[0] = Data(first.dropFirst(max))
+            }
+            heldBytes -= taken.count
+            if suspended, heldBytes < Self.lowWater {
+                suspended = false
+                task?.resume()
+            }
+            return taken
+        }
     }
 
     private final class Answered: @unchecked Sendable {
@@ -126,13 +241,8 @@ public final class URLSessionTransport: HubTransport, @unchecked Sendable {
             if let error {
                 outcome = .failure(error)
             } else if let http = response as? HTTPURLResponse {
-                var headers: [String: String] = [:]
-                for (name, value) in http.allHeaderFields {
-                    if let name = name as? String, let value = value as? String {
-                        headers[name] = value
-                    }
-                }
-                outcome = .success(HubResponse(status: http.statusCode, headers: headers, body: data ?? Data()))
+                let head = URLSessionTransport.head(http)
+                outcome = .success(HubResponse(status: head.status, headers: head.headers, body: data ?? Data()))
             } else {
                 outcome = .failure(URLError(.badServerResponse))
             }
