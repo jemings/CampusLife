@@ -65,10 +65,10 @@ public final class ShelfModel: @unchecked Sendable {
         run { [self] in
             let shelf = MaterialShelf.of((try? rows()) ?? [])
             let entries = shelf.courses.flatMap(\.entries) + shelf.unfiled
-            let kept = Set(entries.compactMap(\.viewedBlob).filter { copies.isKept($0) })
+            // The keeps are read under the lock clear and keep write the state under, so neither's result is undone.
             update(if: \.shelfReads, is: mine) { state in
                 state.shelf = shelf
-                state.kept = kept
+                state.kept = Set(entries.compactMap(\.viewedBlob).filter { copies.isKept($0) })
             }
         }
     }
