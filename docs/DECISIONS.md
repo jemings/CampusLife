@@ -1135,7 +1135,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 삭제 뒤 `'optimize'`로 색인 전체를 다시 쓰면 0이 됩니다. 분석문을 저장하는 표와 contentless 표(`content=''`, `contentless_delete=1`) 둘 다 그렇습니다.
 
 **측정:** `services/agent/tools/search_purge_bench.py`가 **로컬 합성** 코퍼스(`search_bench.py`와 같은 100,000블록, 15.9M자)로 쟀습니다.
-- 두 모양 모두 WAL, `secure_delete=ON`, FTS5 `secure-delete` 옵션을 켜고(contentless 표의 옵션은 효과가 없었고 3.55부터 거부됨, 아래 #158), 색인처럼 원문과 `fold_original`을 거친 원문을 함께 담는 docs 표를 곁에 둡니다. 색인은 follower처럼 256블록씩 넣습니다.
+- 두 모양 모두 WAL, `secure_delete=ON`을 켜고, 색인처럼 원문과 `fold_original`을 거친 원문을 함께 담는 docs 표를 곁에 둡니다. stored는 FTS5 `secure-delete` 옵션을 켜고, contentless는 켜지 않습니다(#158). 위 수치는 두 모양 모두 옵션을 켠 2026-11-28 실행입니다. 색인은 follower처럼 256블록씩 넣습니다.
 - 블록 300개 끝에 코퍼스가 쓰지 않는 음절로만 된 표식 단어를 붙입니다. 그래서 표식의 bigram이 코퍼스의 항 사이에 끼어 여러 leaf에 흩어집니다.
 - purge는 표식 블록 300개를 한 트랜잭션에 지우고, `'optimize'`를 하고, WAL을 `TRUNCATE`로 비우는 데까지입니다(`forget`과 같음). 남은 표식은 DB·WAL 파일 바이트의 bigram 수와, `fts_idx` 항 가운데 표식 음절을 가진 수로 셉니다.
 - 크기는 purge 전 파일 크기이고, FTS 표와 docs 표(원문 + 접은 원문)를 더한 것입니다. 실제 cache 파일(`SearchIndex`)에는 출처 표, docs의 refs·block_id 열과 그 색인이 더해집니다. 같은 코퍼스를 실제 색인에 넣으면(PR #78 리뷰의 측정 스크립트) 파일 124.9 MB, 그 가운데 docs 표 88.9 MB이고, 300블록 forget은 0.363 s / 0.313 s입니다(로컬 합성, SQLite 3.45.1 / 3.50.4).
