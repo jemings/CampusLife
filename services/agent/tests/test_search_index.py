@@ -274,6 +274,26 @@ async def test_an_index_built_by_another_index_version_is_built_again(db, device
     assert await held_sources(index) == expected
 
 
+async def test_an_index_made_with_fts5_s_secure_delete_option_by_schema_1_is_built_again_without_it(db, device, blob_store, index):
+    expected = await built_with_a_stray(db, device, blob_store, index)
+    index.close()
+    schema_1 = f"1:{search_index.ANALYZER.id}:{','.join(search_index.INDEXED_ARTIFACT_TYPES)}"
+    old = sqlite3.connect(index._path, isolation_level=None)
+    old.execute("INSERT INTO fts_config (k, v) VALUES ('secure-delete', 1)")
+    old.execute("UPDATE meta SET value = ? WHERE key = 'index_version'", (schema_1,))
+    old.close()
+
+    assert await index.catch_up(db, blob_store) > 0
+
+    assert await held_sources(index) == expected
+    rebuilt = sqlite3.connect(index._path)
+    try:
+        assert rebuilt.execute("SELECT v FROM fts_config WHERE k = 'secure-delete'").fetchall() == []
+        assert rebuilt.execute("SELECT value FROM meta WHERE key = 'index_version'").fetchone() == (search_index.INDEX_VERSION,)
+    finally:
+        rebuilt.close()
+
+
 @pytest.mark.parametrize("column", ["epoch", "hub_id"])
 async def test_an_index_built_for_another_epoch_or_hub_is_built_again(db, device, blob_store, index, column):
     expected = await built_with_a_stray(db, device, blob_store, index)
