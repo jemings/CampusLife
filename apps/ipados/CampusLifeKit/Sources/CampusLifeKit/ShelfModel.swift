@@ -30,6 +30,7 @@ public final class ShelfModel: @unchecked Sendable {
     public var changed: (@Sendable (State) -> Void)?
 
     private let rows: @Sendable () throws -> [CachedRow]
+    private let keptBlobs: @Sendable () -> Set<String>
     private let files: MaterialFiles
     private let exports: URL
     private let run: (@escaping @Sendable () -> Void) -> Void
@@ -41,12 +42,14 @@ public final class ShelfModel: @unchecked Sendable {
 
     /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheet's copies go in, and
     /// what a sheet left there when the app quit goes now; run starts work off the caller's thread, none of it waiting
-    /// for another.
+    /// for another; keptBlobs reads which Blobs the user keeps offline, by default from the copies of files.
     public init(
         rows: @escaping @Sendable () throws -> [CachedRow], files: MaterialFiles, exports: URL,
-        run: @escaping (@escaping @Sendable () -> Void) -> Void
+        run: @escaping (@escaping @Sendable () -> Void) -> Void, keptBlobs: (@Sendable () -> Set<String>)? = nil
     ) {
         self.rows = rows
+        let copies = files.copies
+        self.keptBlobs = keptBlobs ?? { copies.keptBlobs() }
         self.files = files
         self.exports = exports
         self.run = run
@@ -63,14 +66,14 @@ public final class ShelfModel: @unchecked Sendable {
     public func reload() {
         let mine = bump(\.shelfReads)
         let rows = rows
-        let copies = files.copies
+        let keptBlobs = keptBlobs
         run { [self] in
             let shelf = MaterialShelf.of((try? rows()) ?? [])
             let entries = shelf.courses.flatMap(\.entries) + shelf.unfiled
             // The keeps are read under the lock clear and keep write the state under, so neither's result is undone.
             update(if: \.shelfReads, is: mine) { state in
                 state.shelf = shelf
-                state.kept = Set(entries.compactMap(\.viewedBlob).filter { copies.isKept($0) })
+                state.kept = keptBlobs().intersection(entries.compactMap(\.viewedBlob))
             }
         }
     }

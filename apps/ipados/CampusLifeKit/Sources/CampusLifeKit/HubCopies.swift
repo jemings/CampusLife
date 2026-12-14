@@ -285,8 +285,13 @@ public final class HubCopies: @unchecked Sendable {
         }
     }
 
+    /// The Blobs the user keeps offline now, from one listing of the folder.
+    public func keptBlobs() -> Set<String> {
+        locked { keptNow() }
+    }
+
     public func isKept(_ sha256: String) -> Bool {
-        isSHA256(sha256) && locked { keptNow().contains(sha256) }
+        isSHA256(sha256) && keptBlobs().contains(sha256)
     }
 
     // MARK: the folder
