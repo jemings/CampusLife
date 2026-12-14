@@ -199,7 +199,7 @@ public final class MaterialFiles: @unchecked Sendable {
         progress: (Opened) -> Void
     ) throws -> Step {
         try fetch.check()
-        if bytes.start != from && bytes.start != 0 { return .elsewhere }
+        if bytes.start != from { return .elsewhere }
         let toCome = bytes.size - bytes.start
         if !large && toCome > largeBytes && metered() { return .large(toCome) }
         if try !fetch.makeRoom(from: bytes.start, size: bytes.size) { return .noRoom }
