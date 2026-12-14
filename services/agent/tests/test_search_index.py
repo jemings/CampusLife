@@ -406,7 +406,6 @@ async def test_a_connection_deleting_with_secure_delete_off_leaves_the_marker_in
     index.close()
     control = sqlite3.connect(index._path, isolation_level=None)
     control.execute("PRAGMA secure_delete = OFF")
-    control.execute("INSERT INTO fts (fts, rank) VALUES ('secure-delete', 0)")
     control.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM docs WHERE original LIKE '%ZQXJ7731%')")
     control.execute("DELETE FROM docs WHERE original LIKE '%ZQXJ7731%'")
     control.execute("PRAGMA wal_checkpoint(TRUNCATE)")

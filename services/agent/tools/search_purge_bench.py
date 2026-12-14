@@ -5,9 +5,9 @@
 Every number comes from local synthetic text (tools/search_bench.py's corpus), never from real data.
 
 Shapes, both under hangul-bigram@1 with a docs table beside them holding each text as stored and folded, as the
-search index does, PRAGMA secure_delete on, WAL, and FTS5's own secure-delete option on:
-  stored       the FTS5 table keeps the analyzed text it indexed
-  contentless  content='' with contentless_delete=1
+search index does, PRAGMA secure_delete on, and WAL:
+  stored       the FTS5 table keeps the analyzed text it indexed, with FTS5's own secure-delete option on
+  contentless  content='' with contentless_delete=1, which takes no secure-delete option (SQLite 3.55 refuses it)
 
 `--marked` blocks spread over the corpus each end in a marker word made only of Hangul syllables the corpus does not
 use, so its bigrams fall between the corpus's terms across many leaves. A purge deletes those blocks in one
@@ -31,12 +31,18 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from campuslife_hub.search.analyzer import HANGUL_BIGRAM
 
+class Shape(NamedTuple):
+    options: str
+    configuration: tuple[str, ...]
+
+
 SHAPES = {
-    "stored": "",
-    "contentless": ", content='', contentless_delete=1",
+    "stored": Shape("", ("INSERT INTO fts(fts, rank) VALUES ('secure-delete', 1)",)),
+    "contentless": Shape(", content='', contentless_delete=1", ()),
 }
 SEED = 29
 MARKER_SYLLABLES = 6
@@ -85,8 +91,9 @@ def measure(shape: str, texts: list[str], markers: dict[int, str], directory: Pa
     con = sqlite3.connect(path, isolation_level=None)
     con.execute("PRAGMA journal_mode = WAL")
     con.execute("PRAGMA secure_delete = ON")
-    con.execute(f"CREATE VIRTUAL TABLE fts USING fts5(body{SHAPES[shape]}, tokenize='{HANGUL_BIGRAM.fts5_tokenize}')")
-    con.execute("INSERT INTO fts(fts, rank) VALUES ('secure-delete', 1)")
+    con.execute(f"CREATE VIRTUAL TABLE fts USING fts5(body{SHAPES[shape].options}, tokenize='{HANGUL_BIGRAM.fts5_tokenize}')")
+    for statement in SHAPES[shape].configuration:
+        con.execute(statement)
     con.execute("CREATE TABLE docs(id INTEGER PRIMARY KEY, original TEXT NOT NULL, folded TEXT NOT NULL)")
     for start in range(0, len(texts), BATCH):
         con.execute("BEGIN")
