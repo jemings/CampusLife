@@ -15,11 +15,13 @@ final class AppServices {
     let pairing: PairingScreen
     let status: SyncStatus
     let schedule: ForegroundSchedule
+    let materials: MaterialsScreen
 
-    private init(pairing: PairingScreen, status: SyncStatus, schedule: ForegroundSchedule) {
+    private init(pairing: PairingScreen, status: SyncStatus, schedule: ForegroundSchedule, materials: MaterialsScreen) {
         self.pairing = pairing
         self.status = status
         self.schedule = schedule
+        self.materials = materials
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
@@ -27,10 +29,16 @@ final class AppServices {
             let parts = try Parts(at: try Parts.dataDirectory(), deviceName: UIDevice.current.name)
             let status = SyncStatus(schedule: parts.schedule)
             let link = parts.link
+            let materials = MaterialsScreen(link: link, files: parts.materials)
             parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
-                Task { @MainActor in status.ended(outcome) }
+                Task { @MainActor in
+                    status.ended(outcome)
+                    materials.reload()
+                }
             }
-            return .success(AppServices(pairing: PairingScreen(model: parts.pairing), status: status, schedule: parts.schedule))
+            return .success(AppServices(
+                pairing: PairingScreen(model: parts.pairing), status: status, schedule: parts.schedule, materials: materials
+            ))
         } catch {
             return .failure(OpenFailure(description: "\(error)"))
         }
@@ -44,13 +52,17 @@ struct Parts {
     let schedule = ForegroundSchedule(timer: QueueTimer())
     let link: DeviceLink
     let pairing: PairingModel
+    let materials: MaterialFiles
+    let cost = NetworkCost()
 
     init(at directory: URL, deviceName: String) throws {
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
-        let copies = HubCopies(directory: try Self.copiesDirectory(in: directory), now: { Instant.current().millisecondsSinceEpoch })
+        let copiesDirectory = try Self.copiesDirectory(in: directory)
+        try Self.protect(copiesDirectory)
+        let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let store = SyncStore(db: db, files: files, copies: copies, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         link = DeviceLink(
@@ -59,6 +71,13 @@ struct Parts {
             client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: URLSessionTransport()) },
             engine: { SyncEngine(store: store, hub: $0, appVersion: version, now: now) },
             appVersion: version
+        )
+        let paired = link
+        let network = cost
+        materials = MaterialFiles(
+            originals: files, copies: copies,
+            hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: URLSessionTransport()) } },
+            metered: { network.isExpensive }
         )
         pairing = PairingModel(
             link: link,
@@ -80,8 +99,14 @@ struct Parts {
         return directory
     }
 
+    /// The copies fetched from the Hub sit apart from the store, left out of backups as it is: the Hub keeps the Blobs.
     static func copiesDirectory(in directory: URL) throws -> URL {
-        directory.appending(path: "hub-copies", directoryHint: .isDirectory)
+        var copies = directory.appending(path: "hub-copies", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try copies.setResourceValues(values)
+        return copies
     }
 
     /// Decision 13: the store opens from the first unlock after a start, so a locked iPad syncs in the background. Files
