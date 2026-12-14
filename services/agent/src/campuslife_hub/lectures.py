@@ -245,13 +245,14 @@ def _keyed(runner: Tx | Snapshot, job_key: str) -> Job | None:
 
 def plan_session(
     runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], reprocess: str | None = None,
-    captures: Collection[str] = frozenset(),
+    captures: Collection[str] = frozenset(), regenerate: str | None = None,
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
     of captures; and once every input's job has ended, the note of what they made that the note's provider takes
     (its policies are takes), counting in its params the inputs it may not take (decision 7) and those whose job ended
     without an Artifact, which the note warns of rather than passing over. An input's job is planned
-    whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10)."""
+    whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10).
+    Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no input's job is."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
         return []
@@ -289,8 +290,46 @@ def plan_session(
         return planned
     params = {
         "session": session_id, "inputs": read, "excluded": excluded, "unprocessed": unprocessed, "route": _route(routes, Capability.GENERATE),
+        **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
     return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
+
+
+WRITING = frozenset({JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, JobState.BLOCKED})
+"""A note job in these states has yet to write its note or to be let go on (an approval, a retry), so another one is
+not started beside it."""
+
+
+def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
+    """The session's latest note job."""
+    return _latest(runner, NOTE, f"{Entity.ITEM}:{session_id}")
+
+
+@dataclass(frozen=True)
+class Regenerated:
+    job: Job
+
+
+@dataclass(frozen=True)
+class NotRegenerated:
+    reason: str
+
+
+def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str]) -> Regenerated | NotRegenerated:
+    """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
+    recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
+    started. Nothing is started while the session's note job is WRITING, or while an input is still being read."""
+    specs = plan_session(tx, registry, session_id, takes=takes, regenerate=nonce)
+    note = next((spec for spec in specs if spec.job_type == NOTE), None)
+    if note is None:
+        return NotRegenerated("its recordings and photos are still being read, or none of what was made of them may go to the note's provider")
+    started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
+    if started is not None:
+        return Regenerated(started)
+    standing = note_job(tx, session_id)
+    if standing is not None and standing.state in WRITING:
+        return NotRegenerated(f"its note job is {standing.state}")
+    return Regenerated(registry.enqueue(tx, note))
 
 
 @dataclass(frozen=True)
