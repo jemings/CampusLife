@@ -101,7 +101,9 @@ final class AlarmsScreen: ObservableObject {
     }
 
     /// The screen came up: it reads whether the alarms may ring.
-    func appeared() async {}
+    func appeared() async {
+        permission = await permissionNow()
+    }
 
     func setEnabled(_ enabled: Bool) {
         keep(ClassAlarms.kept(enabled: enabled, leadMinutes: classAlarms.leadMinutes))
@@ -146,14 +148,25 @@ struct AlarmsView: View {
             Section {
                 Button("알림 허용") { Task { await screen.allow() } }
                     .accessibilityIdentifier("alarms.allow")
-                if let permission = screen.permission {
-                    Text(permission == .allowed ? "알림이 허용되었습니다." : "알림이 허용되지 않았습니다. 설정 앱에서 바꿀 수 있습니다.")
-                        .foregroundStyle(.secondary)
-                }
+                permissionNote
             } footer: {
                 Text("마감·일정의 알림 시각과 수업 전 알림 가운데 30일 안의 가까운 64개를 이 기기에 예약합니다. 앱을 열 때 다시 맞춥니다.")
             }
         }
         .navigationTitle("알림")
+        .task { await screen.appeared() }
+    }
+
+    @ViewBuilder private var permissionNote: some View {
+        switch screen.permission {
+        case .allowed?:
+            Text("알림이 허용되어 있습니다.").foregroundStyle(.secondary)
+        case .notAsked?:
+            Text("알림을 아직 허용하지 않아 이 기기에서 알림이 울리지 않습니다. \"알림 허용\"을 누르세요.").foregroundStyle(.red)
+        case .refused?:
+            Text("알림이 허용되지 않아 이 기기에서 알림이 울리지 않습니다. 설정 앱에서 CampusLife의 알림을 켜세요.").foregroundStyle(.red)
+        case nil:
+            EmptyView()
+        }
     }
 }
