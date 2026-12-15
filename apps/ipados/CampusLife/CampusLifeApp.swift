@@ -79,6 +79,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     /// The count a section's row shows: what waits on the user in the Inbox, the open conflicts, the refused writes.
     func badge(inbox: Int, conflicts: Int, rejected: Int) -> Int {
         switch self {
+        case .inbox: inbox
         case .conflicts: conflicts
         case .rejected: rejected
         default: 0

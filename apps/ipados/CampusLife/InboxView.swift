@@ -286,6 +286,7 @@ struct AcceptSheet: View {
             }
         }
         // Held on the sheet's root, around its NavigationStack.
+        .interactiveDismissDisabled(editor.isChanged)
     }
 
     private var asking: Binding<Bool> {
