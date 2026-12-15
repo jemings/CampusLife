@@ -55,7 +55,7 @@ final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.list]
+        [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {}
@@ -157,6 +157,7 @@ struct AlarmsView: View {
             }
         }
         .navigationTitle("알림")
+        .task { await screen.appeared() }
     }
 
     @ViewBuilder private var permissionNote: some View {
