@@ -60,9 +60,11 @@ final class AppServices {
         }
     }
 
-    /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed.
+    /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed, and the
+    /// alarm screen reads the permission again, as the user may have changed it in Settings.
     func becameActive() async {
         scheduler.replanSoon()
+        await alarms.appeared()
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
