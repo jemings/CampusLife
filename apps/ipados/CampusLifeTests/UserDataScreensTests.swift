@@ -64,7 +64,7 @@ final class UserDataScreensTests {
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
         var made: Bool?
 
-        screen.create(title: "트리 정리", body: "본문") { made = $0 }
+        screen.create(NewNote(title: "트리 정리", body: "본문")) { made = $0 }
 
         #expect(made == true)
         #expect(screen.notes.map(\.title) == ["트리 정리"])
@@ -75,7 +75,7 @@ final class UserDataScreensTests {
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
         var made: Bool?
 
-        screen.create(title: "", body: "본문") { made = $0 }
+        screen.create(NewNote(title: "", body: "본문")) { made = $0 }
 
         #expect(made == false)
         #expect(screen.failure != nil)

@@ -60,10 +60,10 @@ final class NotesScreen: ObservableObject {
         })
     }
 
-    /// Makes a note; done hears whether it was queued.
-    func create(title: String, body: String, done: @escaping @MainActor (Bool) -> Void) {
+    /// Makes a note; done hears whether it was queued. The same new note saved again makes nothing more.
+    func create(_ new: NewNote, done: @escaping @MainActor (Bool) -> Void) {
         let model = model
-        work.perform({ try model.create(title: title, body: body) }, then: { [weak self] result in
+        work.perform({ try model.create(new) }, then: { [weak self] result in
             self?.ended(result.map { _ in () }, done)
         })
     }

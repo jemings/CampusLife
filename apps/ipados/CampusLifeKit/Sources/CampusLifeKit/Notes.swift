@@ -38,15 +38,20 @@ public struct Notes: Sendable {
         return Array(made) + read
     }
 
-    /// Makes the note new holds and returns its id.
+    /// Makes the note new holds and returns its id; saving the same new note again makes nothing more.
     public func create(_ new: NewNote) throws -> String {
-        try create(title: new.title, body: new.body)
+        try data.create(Self.data(title: new.title, body: new.body), id: new.id, mutationID: new.mutationID)
     }
 
-    /// Makes a note and returns its id; an empty body is left out.
+    /// Makes a note and returns its id.
     public func create(title: String, body: String) throws -> String {
+        try data.create(Self.data(title: title, body: body))
+    }
+
+    /// A note's data: its body with line feeds, an empty one left out.
+    private static func data(title: String, body: String) -> ItemData {
         let text = lineEnds(body)
-        return try data.create(ItemData(kind: .note, title: title, body: text.isEmpty ? nil : text, fields: [:]))
+        return ItemData(kind: .note, title: title, body: text.isEmpty ? nil : text, fields: [:])
     }
 
     /// Sends what the user changed in draft: one patch of those keys, each from what the user saw when the edit began.
@@ -84,7 +89,7 @@ public struct Notes: Sendable {
     }
 }
 
-/// A note being written, before it exists.
+/// A note being written, before it exists: its ids are made with it, so saving it twice makes one note.
 public struct NewNote: Sendable, Hashable {
     public let id: String
     public let mutationID: String

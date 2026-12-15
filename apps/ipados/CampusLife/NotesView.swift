@@ -88,21 +88,20 @@ struct NotesView: View {
 struct NewNoteSheet: View {
     @ObservedObject var screen: NotesScreen
     let close: () -> Void
-    @State private var title = ""
-    @State private var text = ""
+    @State private var new = NewNote()
     @State private var asking = false
 
-    private var changed: Bool { !title.isEmpty || !text.isEmpty }
+    private var changed: Bool { !new.title.isEmpty || !new.body.isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("제목") {
-                    TextField("제목", text: $title)
+                    TextField("제목", text: $new.title)
                         .accessibilityIdentifier("note.title")
                 }
                 Section("본문") {
-                    TextEditor(text: $text)
+                    TextEditor(text: $new.body)
                         .frame(minHeight: 280)
                         .accessibilityIdentifier("note.body")
                 }
@@ -114,8 +113,8 @@ struct NewNoteSheet: View {
                     Button("닫기") { if changed { asking = true } else { close() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") { screen.create(title: title, body: text) { made in if made { close() } } }
-                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("저장") { screen.create(new) { made in if made { close() } } }
+                        .disabled(new.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .confirmationDialog("저장하지 않은 내용을 버릴까요?", isPresented: $asking, titleVisibility: .visible) {

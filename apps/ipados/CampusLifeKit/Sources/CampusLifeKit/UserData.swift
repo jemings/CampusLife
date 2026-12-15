@@ -43,16 +43,22 @@ public final class UserData: @unchecked Sendable {
 
     /// Creates an Item and returns its id.
     public func create(_ data: ItemData) throws -> String {
+        try create(data, id: newID(), mutationID: newID())
+    }
+
+    /// Makes the Item id by the Mutation mutationID; once that Mutation is queued, making it again queues nothing.
+    func create(_ data: ItemData, id: String, mutationID: String) throws -> String {
         guard !data.title.isEmpty else { throw StoreError.refused("an Item has a title") }
         var canonical = data
         canonical.title = nfc(data.title)
         canonical.body = data.body.map(nfc)
         canonical.fields = try data.fields.mapValues { try $0.canonical() }
-        let id = newID()
-        try db.inTransaction {
-            try db.enqueue(.createItem(CreateItem(mutationID: newID(), id: id, data: canonical)), state: .pending)
+        let queued = try db.inTransaction { () throws -> Bool in
+            if try db.outbox(mutationID: mutationID) != nil { return false }
+            try db.enqueue(.createItem(CreateItem(mutationID: mutationID, id: id, data: canonical)), state: .pending)
+            return true
         }
-        wrote()
+        if queued { wrote() }
         return id
     }
 
