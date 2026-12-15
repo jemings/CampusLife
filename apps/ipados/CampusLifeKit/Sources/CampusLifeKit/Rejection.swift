@@ -32,7 +32,7 @@ public enum Rejection: Sendable, Hashable {
         case .reason(.schema): "Hub의 형식 검사를 통과하지 못했습니다."
         case .reason(.deleted): "대상이 지워졌거나 휴지통에 있습니다."
         case .reason(.idReuse): "같은 ID로 다른 내용을 보냈습니다."
-        case .reason(.notCanonical): "글자가 NFC로 정규화되지 않았습니다."
+        case .reason(.notCanonical): "글자 정규화(NFC) 또는 줄바꿈(LF)이 Hub 규칙과 맞지 않습니다."
         case .reason(.linkTargetMissing): "이어 줄 대상이 Hub에 없습니다."
         case .reason(.unsupportedEntity): "Hub가 이 종류의 변경을 받지 않습니다."
         case .other(let reason): "Hub가 받지 않았습니다: \(reason)"
