@@ -52,7 +52,7 @@ final class AlarmWiringTests {
     @Test func comingToTheFrontPlansTheAlarmsAgain() async throws {
         let services = AppServices(parts: parts)
 
-        services.becameActive()
+        await services.becameActive()
         await parts.alarms.idle()
 
         #expect(await center.replans == 1)

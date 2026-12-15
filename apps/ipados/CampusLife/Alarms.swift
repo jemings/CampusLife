@@ -52,12 +52,10 @@ struct DefaultsStore: SettingsStore, @unchecked Sendable {
 final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
     static let shared = AlarmPresenter()
 
-    let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
-
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        shown
+        [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {}
@@ -69,13 +67,18 @@ enum AlarmPermission: Sendable, Equatable {
     case notAsked
     case refused
 
+    init(_ status: UNAuthorizationStatus) {
+        switch status {
+        case .notDetermined: self = .notAsked
+        case .denied: self = .refused
+        case .authorized, .provisional, .ephemeral: self = .allowed
+        @unknown default: self = .allowed
+        }
+    }
+
     /// Reads the device's answer without asking.
     static func current() async -> AlarmPermission {
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-        case .notDetermined: .notAsked
-        case .denied: .refused
-        default: .allowed
-        }
+        AlarmPermission(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
     }
 }
 

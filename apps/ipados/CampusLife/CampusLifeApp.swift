@@ -29,7 +29,7 @@ struct CampusLifeApp: App {
             switch phase {
             case .active:
                 services.schedule.becameActive()
-                services.becameActive()
+                Task { await services.becameActive() }
             case .background: services.schedule.wentToBackground()
             default: break
             }

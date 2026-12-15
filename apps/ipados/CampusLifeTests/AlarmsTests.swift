@@ -82,12 +82,24 @@ final class AlarmsScreenTests {
 }
 
 /// An alarm due while the app is in front is shown and sounds, as it does with the app away.
-@MainActor
 struct AlarmPresenterTests {
-    @Test func theAppShowsAnAlarmDueWhileItIsInFrontWithItsSound() throws {
-        let presenter = try #require(UNUserNotificationCenter.current().delegate as? AlarmPresenter)
+    @Test func theAppShowsAnAlarmDueWhileItIsInFrontWithItsSound() async throws {
+        let presenter = try #require(await MainActor.run { UNUserNotificationCenter.current().delegate as? AlarmPresenter })
+        let notification = try #require(Self.blankNotification())
 
-        #expect(presenter.shown == [.banner, .list, .sound])
+        let options = await presenter.userNotificationCenter(.current(), willPresent: notification)
+
+        #expect(options == [.banner, .list, .sound])
+    }
+
+    /// UNNotification has no public initializer; willPresent reads nothing of it, so one decoded from an empty archive
+    /// serves.
+    static func blankNotification() throws -> UNNotification? {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.finishEncoding()
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archiver.encodedData)
+        unarchiver.requiresSecureCoding = false
+        return UNNotification(coder: unarchiver)
     }
 }
 

@@ -26,8 +26,9 @@ final class AppServices {
     private var zoneChanges: NSObjectProtocol?
     private let work: StoreWork
 
-    /// Builds the screens on parts, and runs each pass of parts' schedule against the link.
-    init(parts: Parts) {
+    /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
+    /// the device lets the alarms ring.
+    init(parts: Parts, permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }) {
         let link = parts.link
         let status = SyncStatus(schedule: parts.schedule)
         let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
@@ -42,7 +43,7 @@ final class AppServices {
         alarms = AlarmsScreen(
             settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
             authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false },
-            permission: { await AlarmPermission.current() }
+            permission: permission
         )
         self.scheduler = scheduler
         self.link = link
@@ -60,7 +61,7 @@ final class AppServices {
     }
 
     /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed.
-    func becameActive() {
+    func becameActive() async {
         scheduler.replanSoon()
     }
 
