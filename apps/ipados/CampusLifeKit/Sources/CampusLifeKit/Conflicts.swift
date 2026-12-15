@@ -121,6 +121,7 @@ public final class Conflicts: @unchecked Sendable {
             let ref = EntityRef(entity: open.entity, id: open.entityID)
             let set = try taken(open, choices: choices, seen: seen)
             guard let target = try data.shown(ref) else {
+                if !set.isEmpty { return .gone }
                 try enqueue(open, set: [:])
                 return .queued
             }

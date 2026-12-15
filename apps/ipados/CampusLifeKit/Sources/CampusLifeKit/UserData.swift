@@ -184,7 +184,7 @@ public final class UserData: @unchecked Sendable {
             case .resolveConflict(let resolve):
                 if let set = resolve.set {
                     let conflicted = try conflictedKeys(of: layer)
-                    row = row.map { Self.overlaid($0, set) }
+                    row = row.map { Self.overlaid($0, set.filter { !conflicted.contains($0.key) }) }
                 }
             case .delete:
                 deleted = true

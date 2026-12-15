@@ -40,7 +40,7 @@ public struct Notes: Sendable {
 
     /// Makes the note new holds and returns its id; saving the same new note again makes nothing more.
     public func create(_ new: NewNote) throws -> String {
-        try data.create(Self.data(title: new.title, body: new.body))
+        try data.create(Self.data(title: new.title, body: new.body), id: new.id, mutationID: new.mutationID)
     }
 
     /// Makes a note and returns its id.
