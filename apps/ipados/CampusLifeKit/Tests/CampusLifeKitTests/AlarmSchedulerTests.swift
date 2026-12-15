@@ -176,18 +176,23 @@ final class AlarmSchedulerTests {
         let fixture = try StoreFixture(clock: "2026-03-02T01:00:00.000Z")
         try fixture.sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
         let reader = UserData(db: fixture.db)
+        // One connection: the replan's read and the writes take turns, as DeviceLink.betweenPasses makes them in the app.
+        let store = Turns()
         let alarms = AlarmScheduler(
-            center: center, items: { try reader.items() }, settings: settings, now: { Self.now }, zone: { TimeZone(identifier: "Asia/Seoul")! }
+            center: center, items: { try store.take { try reader.items() } }, settings: settings, now: { Self.now },
+            zone: { TimeZone(identifier: "Asia/Seoul")! }
         )
         let data = UserData(db: fixture.db, wrote: { alarms.replanSoon() })
         let conflicts = Conflicts(db: fixture.db, wrote: { alarms.replanSoon() })
 
-        let id = try data.create(ItemData(
-            kind: .task, title: "보고서",
-            fields: ["progress": .string("inbox"), "reminders": .array([.string("2026-03-03T00:00:00.000Z")])]
-        ))
-        try data.patch(EntityRef(entity: .item, id: id), ["title": .string("보고서")])
-        _ = try conflicts.resolve(UUID().uuidString.lowercased(), choices: [:], seen: [:])
+        let id = try store.take {
+            try data.create(ItemData(
+                kind: .task, title: "보고서",
+                fields: ["progress": .string("inbox"), "reminders": .array([.string("2026-03-03T00:00:00.000Z")])]
+            ))
+        }
+        try store.take { try data.patch(EntityRef(entity: .item, id: id), ["title": .string("보고서")]) }
+        _ = try store.take { try conflicts.resolve(UUID().uuidString.lowercased(), choices: [:], seen: [:]) }
         await alarms.idle()
 
         #expect(alarms.requests == 1)
@@ -205,5 +210,16 @@ final class AlarmSchedulerTests {
         let fields: [String: JSONValue] = ["room": .string("공학관 301"), "schedule_slots": .array([AlarmPlannerTests.slot])]
         let row: [String: JSONValue] = ["id": .string(id), "kind": .string("course"), "title": .string("자료구조"), "fields": .object(fields)]
         return UserData.ItemView(id: id, kind: .course, row: row, pending: false)
+    }
+}
+
+/// Runs each body alone, as DeviceLink.betweenPasses does.
+final class Turns: @unchecked Sendable {
+    private let lock = NSLock()
+
+    func take<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
     }
 }
