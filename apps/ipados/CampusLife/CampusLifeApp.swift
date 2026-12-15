@@ -75,6 +75,16 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .sync: "arrow.triangle.2.circlepath"
         }
     }
+
+    /// The count a section's row shows: what waits on the user in the Inbox, the open conflicts, the refused writes.
+    func badge(inbox: Int, conflicts: Int, rejected: Int) -> Int {
+        switch self {
+        case .inbox: inbox
+        case .conflicts: conflicts
+        case .rejected: rejected
+        default: 0
+        }
+    }
 }
 
 struct RootView: View {
@@ -100,7 +110,7 @@ struct RootView: View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
-                    .badge(count(section))
+                    .badge(section.badge(inbox: inbox.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")
@@ -150,15 +160,6 @@ struct RootView: View {
         .task {
             services.pairing.load()
             services.reload()
-        }
-    }
-
-    private func count(_ section: SidebarSection) -> Int {
-        switch section {
-        case .inbox: inbox.waiting
-        case .conflicts: conflicts.records.count
-        case .rejected: rejected.entries.count
-        default: 0
         }
     }
 

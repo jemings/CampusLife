@@ -101,6 +101,13 @@ final class ExcerptsTests {
         #expect(try excerpt(head) == .shown(text: String(long.prefix(Excerpts.chars)), cut: true, missed: false))
     }
 
+    /// #16 PR8c review: a text of exactly the cap is shown whole, as Android's `text.length <= CHARS` keeps it.
+    @Test func aTextOfExactlyTheCapIsNotCut() throws {
+        extracted(body(block(String(repeating: "가", count: Excerpts.chars), [], 0)))
+
+        #expect(try excerpt(head) == .shown(text: String(repeating: "가", count: Excerpts.chars), cut: false, missed: false))
+    }
+
     @Test func aCitedBlockLongerThanTheCapShowsOnlyUpToTheCap() throws {
         let long = String(repeating: "제출 서류 안내 ", count: Excerpts.chars)
         extracted(body(block("머리", [], 0), block(long, ["서류"], 0)))

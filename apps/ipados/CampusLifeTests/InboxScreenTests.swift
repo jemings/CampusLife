@@ -189,7 +189,7 @@ final class InboxScreenTests {
         _ = try suggestion(Self.note("시험 3월 27일"), id: second, conflictsWith: [first])
         let screen = screen()
         screen.reload()
-        #expect(CardRow.pairLine(try card(screen, first)) == nil)
+        #expect(CardRow.pairLine(try card(screen, first)) == "이 제안과 맞지 않는 제안이 함께 있습니다. 하나씩 결정하세요.")
 
         screen.accept(try card(screen, second))
 
@@ -252,6 +252,286 @@ final class InboxScreenTests {
         #expect(editor.value(.startsAt) == .when(try CalendarDate(parsing: "2026-03-09"), try WallTime(parsing: "10:00")))
         editor.changes[.url] = .text("example.com")
         #expect(editor.judged == .invalid(.url, .url))
+    }
+
+    /// #16 PR8c review: a card with no pair says nothing of one.
+    @Test func aCardWithoutAPairSaysNothingOfOne() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+
+        #expect(CardRow.pairLine(try card(screen, id)) == nil)
+    }
+
+    /// #16 PR8c review: a refused card offers "다시 결정" first, as on Android, and its decisions after it; a decision
+    /// queued again asks for it again at the next refusal.
+    @Test func aRefusedCardOffersDecidingAgainBeforeItsDecisions() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        #expect(screen.offersDecisions(try card(screen, id)))
+        #expect(!screen.offersAgain(try card(screen, id)))
+
+        screen.accept(try card(screen, id))
+        try refuseAll()
+        screen.reload()
+
+        let refused = try card(screen, id)
+        #expect(screen.offersAgain(refused))
+        #expect(!screen.offersDecisions(refused))
+        screen.decideAgain(refused)
+        #expect(!screen.offersAgain(refused))
+        #expect(screen.offersDecisions(refused))
+
+        screen.dismiss(refused)
+        try refuseAll()
+        screen.reload()
+        #expect(screen.offersAgain(try card(screen, id)))
+        #expect(!screen.offersDecisions(try card(screen, id)))
+    }
+
+    func refuseAll() throws {
+        let batch = try sync.nextBatch()
+        try sync.onResults(batch.map { MutationResult(mutationID: $0.mutationID, result: .rejected, reason: .schema) })
+    }
+
+    /// #16 PR8c review: the sidebar's Inbox row counts what waits in the Inbox; the other rows count their own.
+    @Test func theInboxRowsBadgeIsWhatWaitsInTheInbox() throws {
+        _ = try suggestion(Self.note("메모 1"))
+        _ = try suggestion(Self.note("메모 2"))
+        let screen = screen()
+        screen.reload()
+
+        #expect(SidebarSection.inbox.badge(inbox: screen.waiting, conflicts: 5, rejected: 7) == 2)
+        #expect(SidebarSection.conflicts.badge(inbox: screen.waiting, conflicts: 5, rejected: 7) == 5)
+        #expect(SidebarSection.rejected.badge(inbox: screen.waiting, conflicts: 5, rejected: 7) == 7)
+        #expect(SidebarSection.materials.badge(inbox: screen.waiting, conflicts: 5, rejected: 7) == 0)
+    }
+
+    // MARK: the accept editor
+
+    /// #16 PR8c review, counterexample 1: a date the proposal lacks is not taken as typed text, and a change its cell
+    /// does not take is not swallowed as no change.
+    @Test func aDateTheProposalLacksIsNotTakenAsTypedText() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: {}))
+        #expect(editor.form.cells.contains(.dueAt))
+        #expect(editor.value(.dueAt) == .empty)
+
+        editor.changes[.dueAt] = .text("3월 16일")
+
+        #expect(throws: AcceptFormMisuse.self) { try editor.form.edits(editor.changes) }
+        #expect(editor.judged != .ok(nil))
+        #expect(editor.isChanged)
+        #expect(!editor.sends)
+    }
+
+    /// #16 PR8c review: each cell is drawn by what it is, so a date the proposal left out is given by picking a day,
+    /// and taken back.
+    @Test func aDateCellIsADatePickedAndOneTheProposalLacksCanBeGiven() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: {}))
+        #expect(AcceptEditor.input(.dueAt) == .when)
+        #expect(AcceptEditor.input(.startsAt) == .when)
+        #expect(AcceptEditor.input(.endsAt) == .when)
+        #expect(AcceptEditor.input(.allDay) == .flag)
+        #expect(AcceptEditor.input(.progress) == .progress)
+        #expect(AcceptEditor.input(.priority) == .priority)
+        #expect(AcceptEditor.input(.body) == .longText)
+        #expect(AcceptEditor.input(.title) == .text)
+
+        let day = try CalendarDate(parsing: "2026-03-16")
+        editor.pick(.dueAt, on: day)
+
+        #expect(editor.value(.dueAt) == .when(day, .midnight))
+        #expect(editor.sends)
+        guard case .ok(let edits?)? = editor.judged else {
+            Issue.record("judged \(String(describing: editor.judged))")
+            return
+        }
+        #expect(edits["due_at"] != nil)
+
+        editor.undo(.dueAt)
+        #expect(editor.value(.dueAt) == .empty)
+        #expect(!editor.isChanged)
+    }
+
+    /// #16 PR8c review: a value typed in that the contract refuses turns accepting off until it is mended.
+    @Test func aTypedValueTheContractRefusesTurnsAcceptingOff() throws {
+        let id = try suggestion([
+            "kind": .string("event"), "title": .string("박람회"), "starts_at": .string("2026-03-09T01:00:00.000Z"), "fields": .object([:]),
+        ])
+        let screen = screen()
+        screen.reload()
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: {}))
+        #expect(editor.sends)
+
+        editor.changes[.url] = .text("example.com")
+        #expect(!editor.sends)
+        #expect(editor.isChanged)
+
+        editor.changes[.url] = .text("https://example.com/")
+        #expect(editor.sends)
+    }
+
+    /// #16 PR8c review: the editor shows the card as the Inbox shows it now, and goes once that card takes no decision.
+    @Test func theEditorGoesOnceItsCardTakesNoDecision() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        screen.edit(try card(screen, id))
+        #expect(screen.edited?.id == id)
+
+        _ = try review.dismiss(id)
+        screen.reload()
+
+        #expect(screen.edited == nil)
+    }
+
+    /// #16 PR8c review: an edited accept the Outbox does not take is told in the editor, which stays with its changes;
+    /// the Inbox's own notice says nothing under it.
+    @Test func anEditedAcceptNotTakenIsToldInTheEditor() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        screen.edit(try card(screen, id))
+        _ = try review.dismiss(id)
+
+        screen.acceptEdited([.title: .text("메모 (고침)")])
+
+        #expect(screen.notSent == id)
+        #expect(screen.edited?.id == id)
+        #expect(screen.notice == nil)
+        #expect(!screen.busy)
+    }
+
+    @Test func anEditedAcceptTakenClosesTheEditor() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        screen.edit(try card(screen, id))
+
+        screen.acceptEdited([.title: .text("메모 (고침)")])
+
+        #expect(screen.edited == nil)
+        #expect(screen.editing == nil)
+        #expect(screen.notSent == nil)
+        #expect(try queued() == 1)
+    }
+
+    struct Locked: StoreGate {
+        func betweenPasses<T>(_ body: () throws -> T) throws -> T {
+            throw StoreError.refused("잠김")
+        }
+    }
+
+    /// #16 PR8c review: an Inbox that cannot be read says so, not that something was not sent.
+    @Test func aReadThatFailsIsNotToldAsASendThatFailed() {
+        let screen = screen(StoreWork(gate: Locked(), run: { $0() }))
+        screen.reload()
+
+        guard case .unread? = screen.notice else {
+            Issue.record("notice \(String(describing: screen.notice))")
+            return
+        }
+    }
+
+    // MARK: excerpts
+
+    final class Clears: @unchecked Sendable {
+        var value: Int64 = 0
+    }
+
+    final class Opens: @unchecked Sendable {
+        var count = 0
+        var offlineFirst: Int
+        init(offlineFirst: Int) { self.offlineFirst = offlineFirst }
+    }
+
+    /// An extraction body with one block, written where an open finds it.
+    func extraction(_ text: String) throws -> URL {
+        let file = root.appending(path: "body-\(UUID().uuidString).json")
+        let id = String(repeating: "0", count: 64)
+        try Data(#"{"blob":"\#(Self.sha)","blocks":[{"block_type":"paragraph","id":"\#(id)","refs":[],"text":"\#(text)"}],"extractor":{"id":"html","params":{},"version":"1"},"v":1}"#.utf8)
+            .write(to: file)
+        return file
+    }
+
+    func ask(_ extraction: String = "e") -> Excerpts.Ask {
+        Excerpts.Ask(snapshot: Self.sha, extraction: Excerpts.Extraction(id: extraction, body: Self.sha), at: nil)
+    }
+
+    /// #16 PR8c review, counterexample 2 (decision 12, the clears): what a cleared copy said is not shown after the
+    /// clear; the screen keeps none of it.
+    @Test func anExcerptReadBeforeAClearIsNotShownAfterIt() throws {
+        let file = try extraction("본문")
+        let clears = Clears()
+        let screen = InboxScreen(
+            review: review, excerpts: Excerpts(open: { _, _, _ in .ready(file) }, clears: { clears.value }), work: now, fetch: now
+        )
+        let ask = ask()
+        screen.appeared(ask)
+        #expect(screen.excerpt(of: ask) == .shown(text: "본문", cut: false, missed: false))
+
+        clears.value += 1
+
+        #expect(screen.excerpt(of: ask) == nil)
+        screen.appeared(ask)
+        #expect(screen.excerpt(of: ask) == .shown(text: "본문", cut: false, missed: false))
+    }
+
+    /// #16 PR8c review: an excerpt that did not come is asked again when its evidence comes into view again, and one
+    /// that came is not read again.
+    @Test func anExcerptThatDidNotComeIsAskedAgainWhenItsEvidenceAppearsAgain() throws {
+        let file = try extraction("본문")
+        let opens = Opens(offlineFirst: 1)
+        let screen = InboxScreen(
+            review: review,
+            excerpts: Excerpts(open: { _, _, _ in
+                opens.count += 1
+                return opens.count <= opens.offlineFirst ? .unavailable(.offline) : .ready(file)
+            }, clears: { 0 }),
+            work: now, fetch: now
+        )
+        let ask = ask()
+
+        screen.appeared(ask)
+        #expect(screen.excerpt(of: ask) == .unavailable(.offline))
+        #expect(InboxScreen.asksAgain(screen.excerpt(of: ask)))
+
+        screen.appeared(ask)
+        #expect(screen.excerpt(of: ask) == .shown(text: "본문", cut: false, missed: false))
+        screen.appeared(ask)
+        #expect(opens.count == 2)
+    }
+
+    @Test func onlyTheReasonsARetryMendsAreAskedAgain() {
+        #expect(MaterialFiles.Reason.allCases.filter(InboxScreen.retries) == [.offline, .damaged, .cleared])
+        #expect(!InboxScreen.asksAgain(.unavailable(.notOnHub)))
+        #expect(!InboxScreen.asksAgain(.large(bytes: 1)))
+        #expect(!InboxScreen.asksAgain(.coming))
+    }
+
+    /// #16 PR8c review: the screen shows no more of the asks than Excerpts keeps, its last 256.
+    @Test func theScreenShowsNoMoreExcerptsThanExcerptsKeeps() throws {
+        let file = try extraction("본문")
+        let screen = InboxScreen(
+            review: review, excerpts: Excerpts(open: { _, _, _ in .ready(file) }, clears: { 0 }), work: now, fetch: now
+        )
+        let first = ask("e-0")
+        screen.appeared(first)
+        #expect(screen.excerpt(of: first) != nil)
+
+        for index in 1...Excerpts.kept {
+            screen.appeared(ask("e-\(index)"))
+        }
+
+        #expect(screen.excerpt(of: first) == nil)
+        #expect(screen.excerpt(of: ask("e-\(Excerpts.kept)")) != nil)
     }
 
     /// #16 PR8 decision 12: evidence opens a page in "Hub의 자료" only for a pdf_page, as on Android.

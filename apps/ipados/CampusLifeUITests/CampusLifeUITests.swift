@@ -2,7 +2,8 @@ import XCTest
 
 /// Walks through the app against UITestHub, the Debug build's Hub inside the app (#16 PR8 decision 8): pairing with a
 /// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
-/// saying alarms cannot ring before permission is asked, and a Suggestion accepted from the Inbox.
+/// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, and the accept editor
+/// and evidence of one.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -95,6 +96,38 @@ final class CampusLifeUITests: XCTestCase {
 
         XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
         XCTAssertFalse(element(app, "inbox.accept").exists)
+    }
+
+    /// #16 PR8c review: the accept editor with a change is not swiped away, its close asks first, and a pdf_page
+    /// evidence opens that page in "Hub의 자료".
+    func testAnEditedSuggestionIsNotSwipedAwayAndItsEvidenceOpensItsPage() {
+        let app = launch("seeded")
+        open(app, section: "inbox")
+        XCTAssertTrue(showing(app, "새 항목: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+
+        let edit = element(app, "inbox.edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: Self.wait))
+        edit.tap()
+        let title = element(app, "accept.title")
+        XCTAssertTrue(title.waitForExistence(timeout: Self.wait))
+        title.tap()
+        title.typeText(" 2")
+
+        element(app, "accept.send").swipeDown(velocity: .fast)
+        let close = app.buttons["닫기"]
+        XCTAssertTrue(close.waitForExistence(timeout: Self.wait))
+        close.tap()
+        let discard = app.buttons["버리기"]
+        XCTAssertTrue(discard.waitForExistence(timeout: Self.wait))
+        discard.tap()
+        XCTAssertFalse(element(app, "accept.send").waitForExistence(timeout: 2))
+
+        let evidence = element(app, "inbox.evidence")
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+        let page = element(app, "pdf-page")
+        XCTAssertTrue(page.waitForExistence(timeout: Self.wait))
+        XCTAssertEqual(page.label, "2 / 3쪽")
     }
 
     /// The UI test runner never answers the permission dialog, so this simulator has not been asked.
