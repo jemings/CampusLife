@@ -223,8 +223,8 @@ extension StoreDatabase {
     /// The last row of op made for entity's row entityID before seq, whatever its state.
     func lastOutbox(op: String, entity: String, entityID: String, before seq: Int64) throws -> OutboxRow? {
         try connection.rows(
-            "SELECT * FROM mutation_outbox WHERE op = ? AND entity = ? AND entity_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1",
-            [.text(op), .text(entity), .text(entityID), .integer(seq)]
+            "SELECT * FROM mutation_outbox WHERE op = ? AND seq < ? ORDER BY seq DESC LIMIT 1",
+            [.text(op), .integer(seq)]
         ).first.map(outboxRow)
     }
 
