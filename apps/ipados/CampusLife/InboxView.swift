@@ -350,7 +350,7 @@ struct AcceptSheet: View {
                     Text(Self.name(cell))
                     Spacer()
                     Text("없음").foregroundStyle(.secondary)
-                    Button("날짜 고르기") { }
+                    Button("날짜 고르기") { editor.pick(cell, on: Self.today()) }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("accept.\(cell.key).pick")
                 }
