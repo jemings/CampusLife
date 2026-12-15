@@ -160,7 +160,7 @@ public final class Excerpts: @unchecked Sendable {
 
     /// text up to chars UTF-16 units, cut where a grapheme ends.
     static func shown(_ text: String, missed: Bool) -> Excerpt {
-        guard text.utf16.count > chars else { return .shown(text: text, cut: false, missed: missed) }
+        guard text.utf16.count >= chars else { return .shown(text: text, cut: false, missed: missed) }
         var end = text.startIndex
         var units = 0
         for index in text.indices {

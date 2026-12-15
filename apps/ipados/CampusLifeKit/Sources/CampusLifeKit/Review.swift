@@ -272,7 +272,6 @@ public final class Review: @unchecked Sendable {
     }
 
     private func decision(_ suggestion: Suggestion, last: OutboxRow?, item: (String) -> MadeItem?) -> Decision {
-        if let last, overlaidStates.map(\.column).contains(last.state) { return .sending }
         switch suggestion.state {
         case .accepted: return .accepted(suggestion.createdItemID.flatMap(item))
         case .dismissed: return .dismissed

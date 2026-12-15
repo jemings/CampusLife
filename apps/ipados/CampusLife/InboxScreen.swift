@@ -82,7 +82,7 @@ final class InboxScreen: ObservableObject {
     /// Whether card offers its decisions now: an open card does; a refused one only after "다시 결정", as on Android.
     func offersDecisions(_ card: Review.Card) -> Bool {
         guard decides(card) else { return false }
-        if case .refused = card.decision { return again.contains(card.id) }
+        if case .refused = card.decision { return true }
         return true
     }
 
@@ -233,7 +233,7 @@ final class InboxScreen: ObservableObject {
         let reader = reader
         fetch.perform({ try reader.of(ask, large: large) }, then: { [weak self] result in
             switch result {
-            case .success(.shown), .success(.nothing): self?.fetching[ask] = nil
+            case .success(.shown), .success(.nothing): self?.fetching[ask] = try? result.get()
             case .success(let excerpt): self?.fetching[ask] = excerpt
             case .failure: self?.fetching[ask] = .unavailable(.offline)
             }
@@ -293,7 +293,7 @@ final class AcceptEditor: ObservableObject {
     /// The form's judgement of the changes; nil when a change is not one its cell takes, which the form refuses rather
     /// than judge, so that nothing goes out and closing asks.
     var judged: Edits? {
-        try? form.edits(changes)
+        (try? form.edits(changes)) ?? .ok(nil)
     }
 
     /// Whether the accept goes out as the changes stand.

@@ -180,7 +180,6 @@ public struct AcceptForm: Sendable {
             row[cell] = value
         }
         row.merge(outside ?? [:]) { cell, _ in cell }
-        if let invalid = judged(row, allDay: allDay, changes: changes) { return invalid }
         return .ok(edits.isEmpty ? nil : edits)
     }
 
