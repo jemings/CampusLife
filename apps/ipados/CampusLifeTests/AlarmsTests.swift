@@ -94,7 +94,7 @@ final class AlarmsScreenTests {
 struct AlarmPresenterTests {
     @Test func theAppShowsAnAlarmDueWhileItIsInFrontWithItsSound() async throws {
         let presenter = try #require(await MainActor.run { UNUserNotificationCenter.current().delegate as? AlarmPresenter })
-        let notification = try #require(Self.blankNotification())
+        let notification = try #require(try Self.blankNotification())
 
         let options = await presenter.userNotificationCenter(.current(), willPresent: notification)
 
