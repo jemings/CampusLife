@@ -7,8 +7,10 @@ import Wire
 /// The Hub the UI tests talk to (#16 PR8 decision 8): a transport inside the app, on only when a Debug build is launched
 /// with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
 /// https://fake-hub.invalid, with a data folder and a Keychain service of the launch's own. "pairing" starts unpaired;
-/// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, and an open conflict on that note's
-/// body. A conflict.resolve it takes resolves the record in its feed, as the Hub does.
+/// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, an open conflict on that note's body,
+/// and an open Suggestion of a note citing the PDF's second page. A conflict.resolve it takes resolves the record in its
+/// feed, and a suggestion.accept or dismiss decides the Suggestion, an accept of a create_item making its Item, as the
+/// Hub does.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -26,6 +28,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let attachment = "7d444840-9dc0-41c2-8a1b-5f0b6e8f3a21"
     static let note = "9b2f6c1e-4a3d-4e8b-9c7a-2d1e0f3a4b5c"
     static let record = "3e5a7c9d-1b2f-4d6e-8a0c-4f6b8d0e2a1c"
+    static let suggestion = "5c7e9a1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b"
+    static let artifact = "8e0a2c4d-6f8b-4d0e-a2c4-6e8a0c2e4a6c"
 
     private struct Row {
         let entity: String
@@ -119,6 +123,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             if case .string(let entity)? = mutation["entity"], case .string(let rowID)? = mutation["id"], case .object(let set)? = mutation["set"] {
                 written(entity, rowID, set)
             }
+        case .string("suggestion.accept")?, .string("suggestion.dismiss")?:
+            if case .string(let suggestionID)? = mutation["suggestion_id"] {
+                decide(suggestionID, accepting: mutation["op"] == .string("suggestion.accept"), edits: mutation["edits"])
+            }
         case .string("conflict.resolve")?:
             if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
                case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
@@ -136,6 +144,33 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("applied")])
         results[id] = result
         return result
+    }
+
+    /// As the Hub's suggestions.py: an open Suggestion moves once, and accepting a create_item makes the Item with the
+    /// edits over the proposal, recorded as created_item_id.
+    private func decide(_ id: String, accepting: Bool, edits: JSONValue?) {
+        guard var row = rows["suggestion/\(id)"]?.data, row["state"] == .string("open") else { return }
+        row["state"] = .string(accepting ? "accepted" : "dismissed")
+        if accepting, row["action"] == .string("create_item"), case .object(var item)? = row["proposed"] {
+            if case .object(let changed)? = edits {
+                for (key, value) in changed {
+                    if key.hasPrefix("fields.") {
+                        var fields: [String: JSONValue] = [:]
+                        if case .object(let members)? = item["fields"] { fields = members }
+                        fields[String(key.dropFirst("fields.".count))] = value
+                        item["fields"] = .object(fields)
+                    } else {
+                        item[key] = value
+                    }
+                }
+            }
+            let made = UUID().uuidString.lowercased()
+            item["id"] = .string(made)
+            item["schema_version"] = .integer(1)
+            write("item", made, item)
+            row["created_item_id"] = .string(made)
+        }
+        write("suggestion", id, row)
     }
 
     private func written(_ entity: String, _ id: String, _ set: [String: JSONValue]) {
@@ -227,6 +262,17 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "set": .object(["body": .object([
                 "from_hash": .string(textHash("트리는 계층 구조다.")), "to": .string("트리는 계층을 이루는 비선형 구조다."),
             ])]),
+        ])
+        suggest(citing: sha)
+    }
+
+    /// An open Suggestion of a note, citing the second page of the course's PDF.
+    private func suggest(citing sha: String) {
+        write("suggestion", Self.suggestion, [
+            "id": .string(Self.suggestion), "source_artifact_id": .string(Self.artifact), "action": .string("create_item"),
+            "proposed": .object(["kind": .string("note"), "title": .string("트리 순회 정리"), "fields": .object([:])]),
+            "evidence": .array([.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])]),
+            "fingerprint": .string(sha), "state": .string("open"),
         ])
     }
 

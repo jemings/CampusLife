@@ -59,6 +59,25 @@ final class AlarmWiringTests {
         #expect(await center.replans == 1)
     }
 
+    /// Decision 7 through the review seam (#16 8c): a decision from the Inbox that queued something plans the alarms
+    /// again, and one that queued nothing does not.
+    @Test func aDecisionFromTheInboxThatQueuedSomethingPlansTheAlarmsAgain() async throws {
+        let suggestion = UUID().uuidString.lowercased()
+        try pull([Change(entity: .suggestion, id: suggestion, rev: 1, deleted: false, data: [
+            "id": .string(suggestion), "source_artifact_id": .string(UUID().uuidString.lowercased()), "action": .string("create_item"),
+            "proposed": .object(["kind": .string("note"), "title": .string("메모"), "fields": .object([:])]), "evidence": .array([]),
+            "fingerprint": .string(String(repeating: "ab", count: 32)), "state": .string("open"),
+        ])])
+
+        #expect(try !parts.review.dismiss(UUID().uuidString.lowercased()))
+        await parts.alarms.idle()
+        #expect(await center.replans == 0)
+
+        #expect(try parts.review.accept(suggestion))
+        await parts.alarms.idle()
+        #expect(await center.replans == 1)
+    }
+
     @Test func aPassPlansTheAlarmsAgain() async throws {
         let services = AppServices(parts: parts)
 
@@ -124,13 +143,6 @@ final class AlarmWiringTests {
 
     /// Pulls an Event and an open conflict record on it into the store these Parts opened, on a connection of its own.
     func pullConflict() throws {
-        let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
-        let sync = SyncStore(
-            db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
-            copies: HubCopies(directory: directory.appending(path: "hub-copies", directoryHint: .isDirectory), now: { 0 }),
-            now: { Instant.current() }
-        )
-        try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)
         let item = UUID().uuidString.lowercased()
         let record = UUID().uuidString.lowercased()
         let event: [String: JSONValue] = [
@@ -142,15 +154,23 @@ final class AlarmWiringTests {
             "id": .string(record), "entity_ref": .string("item:\(item)"),
             "set": .object(["starts_at": .object(["from": .string("2026-03-02T01:00:00.000Z"), "to": .null])]),
         ]
-        try sync.beginPull()
-        let page = ChangesPage(
-            hubID: Self.hub, epoch: Self.epoch,
-            changes: [
-                Change(entity: .item, id: item, rev: 1, deleted: false, data: event),
-                Change(entity: .conflictRecord, id: record, rev: 2, deleted: false, data: conflict),
-            ],
-            nextSince: 2, hasMore: false
+        try pull([
+            Change(entity: .item, id: item, rev: 1, deleted: false, data: event),
+            Change(entity: .conflictRecord, id: record, rev: 2, deleted: false, data: conflict),
+        ])
+    }
+
+    /// Pulls changes into the store these Parts opened, on a connection of its own.
+    func pull(_ changes: [Change]) throws {
+        let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
+        let sync = SyncStore(
+            db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
+            copies: HubCopies(directory: directory.appending(path: "hub-copies", directoryHint: .isDirectory), now: { 0 }),
+            now: { Instant.current() }
         )
+        try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)
+        try sync.beginPull()
+        let page = ChangesPage(hubID: Self.hub, epoch: Self.epoch, changes: changes, nextSince: changes.last?.rev ?? 0, hasMore: false)
         try sync.applyPage(try ReceivedPage(try WireJSON.encode(page)))
     }
 }

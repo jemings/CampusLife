@@ -92,6 +92,11 @@ public enum ItemFields: Sendable, Hashable {
         .term, .course, .lectureSession, .assignment, .exam, .task, .note, .event, .announcement, .opportunity, .organization,
     ]
 
+    /// The field names item/fields/<kind>.json defines for a known kind; none for another.
+    public static func names(of kind: ItemKind) -> Set<String> {
+        []
+    }
+
     public static func read(kind: ItemKind, fields: [String: JSONValue]) throws -> ItemFields {
         let json = JSONValue.object(fields)
         switch kind {

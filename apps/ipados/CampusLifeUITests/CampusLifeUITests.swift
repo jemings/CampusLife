@@ -1,8 +1,8 @@
 import XCTest
 
 /// Walks through the app against UITestHub, the Debug build's Hub inside the app (#16 PR8 decision 8): pairing with a
-/// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, and the alarm screen
-/// saying alarms cannot ring before permission is asked.
+/// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
+/// saying alarms cannot ring before permission is asked, and a Suggestion accepted from the Inbox.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -82,6 +82,19 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "notes")
         let body = showing(app, "트리는 계층을 이루는 비선형 구조다.")
         XCTAssertTrue(body.waitForExistence(timeout: Self.wait))
+    }
+
+    func testAcceptingASuggestionFromTheInboxMakesItsItem() {
+        let app = launch("seeded")
+        open(app, section: "inbox")
+        XCTAssertTrue(showing(app, "새 항목: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+
+        let accept = element(app, "inbox.accept")
+        XCTAssertTrue(accept.waitForExistence(timeout: Self.wait))
+        accept.tap()
+
+        XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+        XCTAssertFalse(element(app, "inbox.accept").exists)
     }
 
     /// The UI test runner never answers the permission dialog, so this simulator has not been asked.

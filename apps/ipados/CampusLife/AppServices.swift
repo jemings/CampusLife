@@ -17,6 +17,7 @@ final class AppServices {
     let status: SyncStatus
     let schedule: ForegroundSchedule
     let materials: MaterialsScreen
+    let inbox: InboxScreen
     let notes: NotesScreen
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
@@ -36,6 +37,10 @@ final class AppServices {
         self.status = status
         schedule = parts.schedule
         materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+        inbox = InboxScreen(
+            review: parts.review, excerpts: parts.excerpts, work: work,
+            fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
+        )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
@@ -85,6 +90,7 @@ final class AppServices {
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
+        inbox.reload()
         notes.reload()
         conflicts.reload()
         rejected.reload()
@@ -152,6 +158,8 @@ struct Parts {
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     let conflicts: Conflicts
+    let review: Review
+    let excerpts: Excerpts
     let rejected: Rejected
     let alarmSettings: AlarmSettings
     let alarms: AlarmScheduler
@@ -201,6 +209,9 @@ struct Parts {
         }
         items = UserData(db: db, wrote: wrote)
         conflicts = Conflicts(db: db, wrote: wrote)
+        review = Review(db: db, wrote: wrote)
+        let fetched = materials
+        excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,
