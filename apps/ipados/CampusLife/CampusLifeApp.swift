@@ -117,7 +117,8 @@ struct RootView: View {
         } detail: {
             switch SidebarSection(rawValue: chosen) ?? .link {
             case .inbox:
-                InboxView(screen: services.inbox, jump: { _ in
+                InboxView(screen: services.inbox, jump: { locator in
+                    services.open(locator)
                     go(.materials)
                 })
             case .materials:

@@ -132,6 +132,7 @@ final class InboxScreen: ObservableObject {
     /// its way or was not taken (Android's InboxList).
     var edited: Review.Card? {
         guard let id = editing, let card = shown?.card(id), card.form != nil else { return nil }
+        guard card.decision.isOpen || id == accepting || id == notSent else { return nil }
         return card
     }
 
