@@ -9,7 +9,9 @@ import Wire
 /// with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
 /// https://fake-hub.invalid, with a data folder and a Keychain service of the launch's own. "pairing" starts unpaired;
 /// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, an open conflict on that note's body,
-/// and an open Suggestion of a note citing the PDF's second page. A conflict.resolve it takes resolves the record in its
+/// and an open Suggestion of a note citing the PDF's second page; a lecture session of that course with a recording of
+/// one segment and its transcript, an earlier and a current AI note citing the recording and the PDF, and a note forked
+/// from the earlier one, citing the PDF's second page (#16 PR8d). A conflict.resolve it takes resolves the record in its
 /// feed, and a suggestion.accept or dismiss decides the Suggestion, an accept of a create_item making its Item, as the
 /// Hub does; the app shows the edits of the last accept it took (uitest.took). With -UITestHubTrouble it makes one
 /// trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to the
@@ -38,6 +40,13 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let record = "3e5a7c9d-1b2f-4d6e-8a0c-4f6b8d0e2a1c"
     static let suggestion = "5c7e9a1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b"
     static let artifact = "8e0a2c4d-6f8b-4d0e-a2c4-6e8a0c2e4a6c"
+    static let session = "2c4e6a8b-0d1f-4a3c-8e5a-7b9d1f3a5c7e"
+    static let recording = "4e6a8c0d-2f4b-4c6e-9a8c-0e2a4c6e8a0c"
+    static let segment = "6a8c0e2f-4b6d-4e8a-8c0e-2a4c6e8a0c2e"
+    static let earlierNote = "a1c3e5f7-9b1d-4f3a-8c5e-7a9b1c3d5e7f"
+    static let currentNote = "b2d4f6a8-0c2e-4a4c-9e6a-8c0e2a4c6e8a"
+    static let transcript = "c3e5a7c9-1d3f-4b5d-8f7b-9d1f3b5d7f9b"
+    static let fork = "d4f6b8d0-2e4a-4c6e-a8c0-e2a4c6e8a0c2"
 
     private struct Row {
         let entity: String
@@ -304,6 +313,79 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         var evidence: [JSONValue] = [.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])]
         if trouble == .dropsFirstExcerpt { evidence.append(page()) }
         suggest(citing: sha, evidence: evidence)
+        lecture(pdf: sha)
+    }
+
+    /// The lecture session, its recording of one three-second segment and that segment's transcript, an earlier and a
+    /// current AI note, and a note forked from the earlier one citing the PDF's second page.
+    private func lecture(pdf sha: String) {
+        write("item", Self.session, [
+            "id": .string(Self.session), "kind": .string("lecture_session"), "schema_version": .integer(1), "title": .string("3주차 트리 순회"),
+            "fields": .object([
+                "course_id": .string(Self.course),
+                "date": .object(["date": .string("2026-03-16"), "tz": .string("Asia/Seoul")]),
+            ]),
+        ])
+        let start: Int64 = 1_000_000_000_000
+        func event(_ type: String, _ ms: Int64) -> JSONValue {
+            .object(["type": .string(type), "mono_ns": .integer(start + ms * 1_000_000), "media_pos_ms": .integer(ms)])
+        }
+        write("capture", Self.recording, [
+            "id": .string(Self.recording), "device_id": .string(Self.deviceID), "created_at": .string("2026-03-16T00:30:00.000Z"),
+            "origin": .object(["type": .string("record")]),
+            "timeline": .object([
+                "boot_id": .string("b"), "anchors": .array([.object(["wall_ms": .integer(1_773_621_000_000), "mono_ns": .integer(start)])]),
+                "events": .array([event("start", 0), event("segment_close", 3000), event("stop", 3000)]),
+            ]),
+        ])
+        let audio = Self.recordingData(seconds: 3)
+        let segment = Self.digest(audio)
+        blobs[segment] = audio
+        write("attachment", Self.segment, [
+            "id": .string(Self.segment), "capture_id": .string(Self.recording), "blob_sha256": .string(segment),
+            "role": .string("audio_segment"), "seq": .integer(0), "detected_mime": .string("audio/mp4"),
+            "cloud_policy": .string("local_only"),
+        ])
+        let about = "capture:\(Self.recording)|about|item:\(Self.session)"
+        write("relation", about, [
+            "id": .string(about), "from": .string("capture:\(Self.recording)"), "type": .string("about"), "to": .string("item:\(Self.session)"),
+        ])
+        let heard = #"{"blob":"\#(segment)","blocks":["#
+            + #"{"block_type":"paragraph","id":"t1","refs":[{"blob":"\#(segment)","end_ms":1500,"kind":"media_time","start_ms":0,"v":1}],"text":"오늘은 트리 순회를 봅니다."},"#
+            + #"{"block_type":"paragraph","id":"t2","refs":[{"blob":"\#(segment)","end_ms":3000,"kind":"media_time","start_ms":1500,"v":1}],"text":"전위 순회부터 시작합니다."}"#
+            + #"],"v":1}"#
+        artifact(Self.transcript, type: "transcript", subject: "blob:\(segment)", body: heard, at: "2026-03-16T01:00:00.000Z")
+        let recorded = #"{"capture":"\#(Self.recording)","end_ms":2500,"kind":"media_time","start_ms":1000,"v":1}"#
+        let page2 = #"{"blob":"\#(sha)","kind":"pdf_page","page":2,"v":1}"#
+        let earlier = #"{"blocks":[{"block_type":"paragraph","id":"e1","refs":[\#(page2)],"text":"트리는 계층 구조다."}],"v":1,"warnings":[]}"#
+        artifact(Self.earlierNote, type: "lecture_note", subject: "item:\(Self.session)", body: earlier, at: "2026-03-16T01:10:00.000Z")
+        let current = #"{"blocks":["#
+            + #"{"block_type":"heading","id":"n1","refs":[],"text":"트리 순회"},"#
+            + #"{"block_type":"paragraph","id":"n2","refs":[\#(recorded)],"text":"전위 순회는 **뿌리**를 먼저 방문한다."},"#
+            + #"{"block_type":"quiz","id":"n3","payload":{"answer":1,"choices":["처음","마지막"],"explanation":"자식을 모두 방문한 뒤입니다."},"refs":[\#(page2)],"text":"후위 순회에서 뿌리는 언제 방문하나?"}"#
+            + #"],"v":1,"warnings":[{"code":"inputs_excluded","payload":{"count":1}}]}"#
+        artifact(Self.currentNote, type: "lecture_note", subject: "item:\(Self.session)", body: current, at: "2026-03-16T01:20:00.000Z")
+        write("item", Self.fork, [
+            "id": .string(Self.fork), "kind": .string("note"), "schema_version": .integer(1), "title": .string("가져온 트리 노트"),
+            "body": .string("트리는 계층 구조다.[^1]"),
+            "fields": .object([
+                "forked_from_artifact": .string(Self.earlierNote),
+                "refs": .array([.object(["key": .string("1"), "locators": .array([
+                    .object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)]),
+                ])])]),
+            ]),
+        ])
+    }
+
+    /// An Artifact of type about subject, its body JSON a Blob of its own.
+    private func artifact(_ id: String, type: String, subject: String, body: String, at created: String) {
+        let data = Data(body.utf8)
+        let content = Self.digest(data)
+        blobs[content] = data
+        write("artifact", id, [
+            "id": .string(id), "artifact_type": .string(type), "subject_ref": .string(subject), "job_key": .string("\(type):\(id)"),
+            "pipeline_version": .string("1"), "input_hashes": .array([]), "content_blob": .string(content), "created_at": .string(created),
+        ])
     }
 
     /// An AAC recording in an MPEG-4 file of a 440 Hz tone, seconds long, made as it runs: no media file is committed.
