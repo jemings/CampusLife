@@ -1,6 +1,7 @@
 import CampusLifeKit
 import Foundation
 import UIKit
+import UserNotifications
 import Wire
 
 /// Why the app could not open its store.
@@ -19,19 +20,51 @@ final class AppServices {
     let notes: NotesScreen
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
+    let alarms: AlarmsScreen
     private let link: DeviceLink
+    private let scheduler: AlarmScheduler
+    private var zoneChanges: NSObjectProtocol?
     private let work: StoreWork
 
-    private init(parts: Parts, status: SyncStatus, materials: MaterialsScreen, work: StoreWork) {
+    /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
+    /// the device lets the alarms ring.
+    init(parts: Parts, permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }) {
+        let link = parts.link
+        let status = SyncStatus(schedule: parts.schedule)
+        let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
         pairing = PairingScreen(model: parts.pairing)
         self.status = status
         schedule = parts.schedule
-        self.materials = materials
+        materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
-        link = parts.link
+        let scheduler = parts.alarms
+        alarms = AlarmsScreen(
+            settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
+            authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false },
+            permission: permission
+        )
+        self.scheduler = scheduler
+        self.link = link
         self.work = work
+        zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
+            scheduler.replanSoon()
+        }
+        parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
+            scheduler.replanSoon()
+            Task { @MainActor in
+                status.ended(outcome)
+                self.reload()
+            }
+        }
+    }
+
+    /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed, and the
+    /// alarm screen reads the permission again, as the user may have changed it in Settings.
+    func becameActive() async {
+        scheduler.replanSoon()
+        await alarms.readPermission()
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
@@ -41,17 +74,7 @@ final class AppServices {
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
                 transports: launch.transports
             )
-            let status = SyncStatus(schedule: parts.schedule)
-            let link = parts.link
-            let materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
-            let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
-            let services = AppServices(parts: parts, status: status, materials: materials, work: work)
-            parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
-                Task { @MainActor in
-                    status.ended(outcome)
-                    services.reload()
-                }
-            }
+            let services = AppServices(parts: parts)
             launch.started(parts)
             return .success(services)
         } catch {
@@ -126,15 +149,21 @@ struct Parts {
     let link: DeviceLink
     let pairing: PairingModel
     let materials: MaterialFiles
-    /// The write seams of user data; each write starts the passes again.
+    /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     let conflicts: Conflicts
     let rejected: Rejected
+    let alarmSettings: AlarmSettings
+    let alarms: AlarmScheduler
     let cost = NetworkCost()
     /// Where the save sheet's copies are linked, on the volume of the copies; ShelfModel empties it as it starts.
     let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
-    init(at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live) throws {
+    init(
+        at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live,
+        notifications: any NotificationCenterPort = UserNotificationCenterPort(center: .current()),
+        settings: any SettingsStore = DefaultsStore(defaults: .standard)
+    ) throws {
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
@@ -159,8 +188,19 @@ struct Parts {
             hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) } },
             metered: { network.isExpensive }
         )
-        items = UserData(db: db, wrote: { paired.wrote() })
-        conflicts = Conflicts(db: db, wrote: { paired.wrote() })
+        let shown = UserData(db: db)
+        alarmSettings = AlarmSettings(store: settings)
+        let alarms = AlarmScheduler(
+            center: notifications, items: { try await Self.betweenPasses(paired) { try shown.items() } }, settings: alarmSettings,
+            now: { Instant.current() }, zone: { TimeZone.current }
+        )
+        self.alarms = alarms
+        let wrote: @Sendable () -> Void = {
+            paired.wrote()
+            alarms.replanSoon()
+        }
+        items = UserData(db: db, wrote: wrote)
+        conflicts = Conflicts(db: db, wrote: wrote)
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,
@@ -168,6 +208,18 @@ struct Parts {
             deviceName: PairingInput.deviceName(deviceName),
             sent: SentSecrets(file: directory.appending(path: "sent-secrets"))
         )
+    }
+
+    /// Runs read between passes on a queue of its own: a pass holds the store for as long as the Hub takes, and the
+    /// wait must not hold a thread of the concurrency pool.
+    static func betweenPasses<T: Sendable>(
+        _ link: DeviceLink, _ read: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                done.resume(with: Result { try link.betweenPasses(read) })
+            }
+        }
     }
 
     /// The store lives in Application Support, left out of backups (decision 13): a restored iPad pairs again and pulls.

@@ -29,7 +29,10 @@
 - Windows/Android용 PDF overlay는 Hub가 `strokes.v1.json`으로 렌더링합니다. iPad는 overlay를 만들지 않습니다.
 - Hub ACK 전 pending changes와 원본 파일을 자동 삭제하지 않습니다.
 - 충돌이 발생하면 last-write-wins로 덮어쓰지 않습니다. 레이어 rev 불일치는 형제 레이어로, Note 본문 충돌은 ConflictRecord로 보존합니다.
-- 마감·일정 알림은 동기화된 Item의 `fields.reminders[]`로 `UNUserNotificationCenter`에 로컬 예약합니다.
+- 마감·일정 알림은 동기화된 Item의 `fields.reminders[]`로 `UNUserNotificationCenter`에 로컬 예약합니다. 모든 kind의 리마인더와(진행 상태로 거르지 않음), 켜 두었으면 과목 `schedule_slots`의 수업 시작 리드 전 알림을 30일 안에서 가까운 64개까지 둡니다(iOS 대기 알림 상한).
+- 수업 전 알림은 이 기기만의 설정이고 처음에는 꺼져 있습니다(휴대폰이 울림). 리드는 0–120분, 기본 10분이며 UserDefaults에 둡니다. 알림 권한은 "알림" 화면의 "알림 허용"에서만 묻습니다. 앱이 앞으로 올 때마다(실행할 때 포함) 권한 상태를 묻지 않고 읽고, 권한이 없어 알림이 울리지 않으면 이 화면이 그렇게 알립니다.
+- 예약은 쓰기(무언가 넣었을 때), 동기화 pass 뒤, 앱이 앞으로 올 때, 알림 설정을 바꿀 때, 시스템 시간대가 바뀔 때 다시 맞춥니다. 계획에 없는 대기 알림은 지웁니다. 백그라운드 재계획은 없어서 앱을 열지 않으면 늦게 바뀐 일정이 반영되지 않습니다(D19).
+- 앱이 앞에 있을 때 울릴 시각이 된 알림도 배너·소리로 보이고 알림 목록에 남습니다. 알림을 누르면 앱이 열릴 뿐 Item 화면으로 가지 않습니다.
 
 ## 구현 순서
 0. 배포·서명 방식 확정 (무료 계정의 App Group·Background Modes·Share Extension 가능 여부, DECISIONS O7)
