@@ -28,7 +28,7 @@ final class CampusLifeUITests: XCTestCase {
     }
 
     /// Asks check until it holds or timeout passes.
-    func eventually(_ timeout: TimeInterval = CampusLifeUITests.wait, _ check: () -> Bool) -> Bool {
+    func eventually(within timeout: TimeInterval = CampusLifeUITests.wait, _ check: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if check() { return true }
