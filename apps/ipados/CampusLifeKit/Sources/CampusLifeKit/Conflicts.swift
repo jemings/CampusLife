@@ -107,7 +107,8 @@ public final class Conflicts: @unchecked Sendable {
     /// Queues the resolve of record id that choices make, a unit not chosen keeping the Hub's values. seen holds the
     /// Hub values the user saw, which each value taken carries as its from, x-text as its from_hash (D18). With every
     /// value kept the resolve has no set. Taking a value for an Item in the trash restores it first, in the same
-    /// transaction, once the Item with the values taken keeps ItemRules; a target that is gone takes nothing.
+    /// transaction, once the Item with the values taken keeps ItemRules. A target that is gone takes no value: the
+    /// record only closes, and a value taken for it queues nothing.
     public func resolve(_ id: String, choices: [Unit: Choice], seen: [String: JSONValue]) throws -> Resolved {
         let resolved = try db.inTransaction { () throws -> Resolved in
             guard let row = try db.cached(entity: EntityName.conflictRecord.rawValue, id: id), let open = OpenRecord(row) else {
@@ -118,11 +119,12 @@ public final class Conflicts: @unchecked Sendable {
             case .sending: return .notOpen
             }
             let ref = EntityRef(entity: open.entity, id: open.entityID)
+            let set = try taken(open, choices: choices, seen: seen)
             guard let target = try data.shown(ref) else {
+                if !set.isEmpty { return .gone }
                 try enqueue(open, set: [:])
                 return .queued
             }
-            let set = try taken(open, choices: choices, seen: seen)
             if target.deleted, !set.isEmpty {
                 if open.entity == .item {
                     let broken = ItemRules.violations(UserData.overlaid(target.row, set))

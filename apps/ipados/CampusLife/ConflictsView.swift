@@ -147,6 +147,7 @@ struct ConflictSheet: View {
         }
     }
 
+        case .gone?: "그 사이 대상이 사라져 아무것도 보내지 않았습니다. 닫고 다시 열면 기록 닫기만 할 수 있습니다."
     private var noticed: Binding<Bool> {
         Binding(get: { screen.notice != nil }, set: { if !$0 { screen.notice = nil } })
     }

@@ -95,6 +95,7 @@ final class ConflictsScreen: ObservableObject {
     enum Notice: Equatable {
         case wouldBreak([ItemRule])
         case notOpen
+        case gone
         case failed(String)
     }
 
@@ -136,8 +137,11 @@ final class ConflictsScreen: ObservableObject {
             case .success(.wouldBreak(let rules)):
                 notice = .wouldBreak(rules)
                 done(false)
-            case .success(.notOpen), .success(.gone):
+            case .success(.notOpen):
                 notice = .notOpen
+                done(false)
+            case .success(.gone):
+                notice = .gone
                 done(false)
             case .failure(let error):
                 notice = .failed("\(error)")
