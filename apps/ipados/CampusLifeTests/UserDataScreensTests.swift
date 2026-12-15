@@ -186,7 +186,7 @@ final class UserDataScreensTests {
         #expect(editor.asking == .close)
     }
 
-    @Test func theAnswerTimeShowsInTheDisplayZoneWhateverTheDevicesZone() {
+    @Test func theAnswerTimeShowsInTheDisplayZoneWhateverTheDevicesZone() throws {
         let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
 
         let when = RejectedView.when(answeredAtMs: 1_772_413_200_000, device: losAngeles)
