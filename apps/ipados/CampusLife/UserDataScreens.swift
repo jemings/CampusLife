@@ -206,7 +206,7 @@ final class NoteEditor: ObservableObject {
 
     /// Leaves by exit at once when nothing changed; otherwise asks first.
     func request(_ exit: Exit) {
-        if draft.isChanged { asking = exit } else { leave(exit) }
+        leave(exit)
     }
 
     /// The answer "저장 안 함": the draft goes and the editor leaves the way it was asked to.

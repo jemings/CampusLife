@@ -32,7 +32,7 @@ public final class Rejected: @unchecked Sendable {
     /// The rejected rows, the latest answer first; one never answered, set aside by this device, after every answered one.
     public func shown() throws -> [Entry] {
         try db.outboxRows(in: [.rejected])
-            .sorted { ($0.answeredAtMs ?? Int64.min, $0.seq) > ($1.answeredAtMs ?? Int64.min, $1.seq) }
+            .sorted { $0.seq > $1.seq }
             .map { row in
                 Entry(
                     seq: row.seq, mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID,
