@@ -240,7 +240,7 @@ public final class Review: @unchecked Sendable {
                 continue
             }
             guard case .createRelation(let create) = try jsonValue(Mutation.self, from: row.body) else { continue }
-            rows.append(CachedEntity(entity: .relation, id: create.id, rev: 0, data: [
+            _ = (CachedEntity(entity: .relation, id: create.id, rev: 0, data: [
                 "id": .string(create.id), "from": .string(create.data.from), "type": .string(create.data.type.rawValue),
                 "to": .string(create.data.to),
             ]))
