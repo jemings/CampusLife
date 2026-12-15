@@ -49,9 +49,6 @@ public final class Rejected: @unchecked Sendable {
             guard let row = try db.outbox(seq: seq), row.state == TransferState.rejected.column, row.op != captureCommit else {
                 return false
             }
-            if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
-                try db.removeOutbox(seq: restore.seq)
-            }
             try db.removeOutbox(seq: seq)
             return true
         }
@@ -59,4 +56,3 @@ public final class Rejected: @unchecked Sendable {
 }
 
 private let captureCommit = "capture.commit"
-private let conflictResolve = "conflict.resolve"

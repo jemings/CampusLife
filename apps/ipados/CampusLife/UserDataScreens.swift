@@ -141,7 +141,7 @@ final class ConflictsScreen: ObservableObject {
                 notice = .notOpen
                 done(false)
             case .success(.gone):
-                notice = .gone
+                notice = .notOpen
                 done(false)
             case .failure(let error):
                 notice = .failed("\(error)")
@@ -206,7 +206,7 @@ final class NoteEditor: ObservableObject {
 
     /// Leaves by exit at once when nothing changed; otherwise asks first.
     func request(_ exit: Exit) {
-        if draft.isChanged { asking = exit } else { leave(exit) }
+        if draft.canSave { asking = exit } else { leave(exit) }
     }
 
     /// The answer "저장 안 함" to the question about exit: the draft goes and the editor leaves by exit.

@@ -58,7 +58,7 @@ public final class UserData: @unchecked Sendable {
             try db.enqueue(.createItem(CreateItem(mutationID: mutationID, id: id, data: canonical)), state: .pending)
             return true
         }
-        if queued { wrote() }
+        wrote()
         return id
     }
 

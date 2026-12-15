@@ -231,8 +231,8 @@ extension StoreDatabase {
     /// Whether a row between seqs low and high, neither counted, is of op or made for entity's row entityID.
     func outboxBetween(_ low: Int64, _ high: Int64, op: String, orEntity entity: String, entityID: String) throws -> Bool {
         try !connection.rows(
-            "SELECT seq FROM mutation_outbox WHERE seq > ? AND seq < ? AND (op = ? OR (entity = ? AND entity_id = ?)) LIMIT 1",
-            [.integer(low), .integer(high), .text(op), .text(entity), .text(entityID)]
+            "SELECT seq FROM mutation_outbox WHERE seq > ? AND seq < ? AND op = ? LIMIT 1",
+            [.integer(low), .integer(high), .text(op)]
         ).isEmpty
     }
 
