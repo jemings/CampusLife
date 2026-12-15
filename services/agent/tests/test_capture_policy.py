@@ -18,6 +18,8 @@ from campuslife_hub.store import Entity, EntityRef
 
 SENT = "회 전송됨"
 GONE = "(회수 불가)"
+CONFLICTS_PAGE = '<a href="/conflicts">Conflicts page</a>'
+"""The answer's pointer to the Conflicts page; the nav's own link to it is not this."""
 
 
 async def n_of(hub, sha):
@@ -157,7 +159,7 @@ async def test_a_restrict_that_lost_its_compare_and_set_points_to_the_conflicts_
 
         kept = await policy_of(hub, segment)
 
-    assert 'href="/conflicts"' in lost.text
+    assert CONFLICTS_PAGE in lost.text
     assert kept == "blocked"
 
 
@@ -199,7 +201,7 @@ async def test_a_file_loosened_after_the_page_was_drawn_is_sent_to_the_conflicts
         denied = await hub.gateway.transcribe([f"blob:{segment['blob_sha256']}"], Audio(b"RIFF....WAVE", "audio/wav", duration_ms=1000))
 
     assert "nothing changed" not in answer.text
-    assert 'href="/conflicts"' in answer.text
+    assert CONFLICTS_PAGE in answer.text
     assert isinstance(denied, Denied) and denied.reason == DenyReason.POLICY_BLOCKED
 
 
@@ -217,7 +219,7 @@ async def test_the_same_form_sent_again_with_a_stricter_choice_does_not_claim_it
 
     assert policies == {"local_only"}
     assert "Made local_only" in first.text
-    assert "Made blocked" not in second.text and 'href="/conflicts"' in second.text
+    assert "Made blocked" not in second.text and CONFLICTS_PAGE in second.text
 
 
 async def test_a_lost_restrict_sent_again_still_points_to_the_conflicts_page(tmp_path):
@@ -237,7 +239,7 @@ async def test_a_lost_restrict_sent_again_still_points_to_the_conflicts_page(tmp
 
     assert kept == "local_only"
     for answer in (lost, again, reloaded):
-        assert 'href="/conflicts"' in answer.text and "Made blocked" in answer.text
+        assert CONFLICTS_PAGE in answer.text and "Made blocked" in answer.text
     assert again.text == lost.text == reloaded.text
 
 
@@ -255,7 +257,7 @@ async def test_a_partly_lost_restrict_says_which_files_it_did_make_stricter_and_
         policies = [await policy_of(hub, each["id"]) for each in others]
 
     assert policies == ["blocked"] * len(others)
-    assert 'href="/conflicts"' in answer.text
+    assert CONFLICTS_PAGE in answer.text
     assert n > 0 and f"이미 {n}{SENT}{GONE}" in answer.text
 
 
