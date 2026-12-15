@@ -318,6 +318,13 @@ final class AcceptEditor: ObservableObject {
         }
     }
 
+    /// Whether a choice cell offers "고르지 않음": only while the proposal gives it no value, where picking it takes the
+    /// choice back to none. Where the proposal gives one, picking it would only snap back to the proposal, so the cell
+    /// offers its choices alone, as Android's Choices does.
+    func offersNone(_ cell: Cell) -> Bool {
+        ((try? form.proposed(cell)) ?? .empty) == .empty
+    }
+
     /// Takes back the change of cell ("되돌리기").
     func undo(_ cell: Cell) {
         changes[cell] = nil

@@ -311,7 +311,7 @@ struct AcceptSheet: View {
                 get: { if case .progress(let progress) = editor.value(cell) { progress } else { nil } },
                 set: { chosen in if let chosen { editor.changes[cell] = .progress(chosen) } else { editor.undo(cell) } }
             )) {
-                Text("고르지 않음").tag(ItemProgress?.none)
+                if editor.offersNone(cell) { Text("고르지 않음").tag(ItemProgress?.none) }
                 ForEach(ItemProgress.allCases, id: \.self) { Text($0.rawValue).tag(ItemProgress?.some($0)) }
             }
             .accessibilityIdentifier("accept.\(cell.key)")
@@ -320,7 +320,7 @@ struct AcceptSheet: View {
                 get: { if case .priority(let priority) = editor.value(cell) { priority } else { nil } },
                 set: { chosen in if let chosen { editor.changes[cell] = .priority(chosen) } else { editor.undo(cell) } }
             )) {
-                Text("고르지 않음").tag(Priority?.none)
+                if editor.offersNone(cell) { Text("고르지 않음").tag(Priority?.none) }
                 ForEach(Priority.allCases, id: \.self) { Text($0.rawValue).tag(Priority?.some($0)) }
             }
             .accessibilityIdentifier("accept.\(cell.key)")

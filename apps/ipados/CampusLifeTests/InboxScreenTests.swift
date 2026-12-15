@@ -330,6 +330,20 @@ final class InboxScreenTests {
 
     /// #16 PR8c review: each cell is drawn by what it is, so a date the proposal left out is given by picking a day,
     /// and taken back.
+    /// #16 PR8c re-review: "고르지 않음" is offered only on a choice the proposal leaves empty, where it does something;
+    /// on one the proposal gives, picking it would only snap back to the proposal.
+    @Test func noChoiceIsOfferedOnlyWhereTheProposalGivesNone() throws {
+        let id = try suggestion([
+            "kind": .string("task"), "title": .string("과제 내기"), "fields": .object(["progress": .string("planned")]),
+        ])
+        let screen = screen()
+        screen.reload()
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: {}))
+
+        #expect(!editor.offersNone(.progress))
+        #expect(editor.offersNone(.priority))
+    }
+
     @Test func aDateCellIsADatePickedAndOneTheProposalLacksCanBeGiven() throws {
         let id = try suggestion(Self.note("메모"))
         let screen = screen()
