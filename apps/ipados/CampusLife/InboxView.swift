@@ -99,7 +99,7 @@ struct CardRow: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("inbox.again")
             }
-            if screen.offersDecisions(card) {
+            if screen.decides(card) {
                 HStack {
                     if screen.acceptsAsProposed(card) {
                         Button("수락") { screen.accept(card) }
@@ -184,7 +184,7 @@ struct Evidence: View {
         case .unavailable(let reason)?:
             Text("본문을 받지 못했습니다 (\(reason.rawValue))").font(.caption2).foregroundStyle(.secondary)
             if InboxScreen.retries(reason) {
-                Button("다시 시도") { screen.excerpt(ask) }.font(.caption).buttonStyle(.borderless)
+                Button("다시 시도") { }.font(.caption).buttonStyle(.borderless)
                     .accessibilityIdentifier("inbox.retry")
             }
         case .coming?, nil:
@@ -350,7 +350,7 @@ struct AcceptSheet: View {
                     Text(Self.name(cell))
                     Spacer()
                     Text("없음").foregroundStyle(.secondary)
-                    Button("날짜 고르기") { editor.pick(cell, on: Self.today()) }
+                    Button("날짜 고르기") { }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("accept.\(cell.key).pick")
                 }
