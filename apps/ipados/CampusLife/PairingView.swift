@@ -50,12 +50,15 @@ struct PairingView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                    .accessibilityIdentifier("pairing.url")
                 TextField("코드 (4자 8묶음)", text: $code)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
+                    .accessibilityIdentifier("pairing.code")
                 Button("연결") { screen.typed(hubURL: hubURL, code: code) }
                     .disabled(screen.state.busy)
+                    .accessibilityIdentifier("pairing.connect")
             }
             if screen.state.busy {
                 ProgressView()

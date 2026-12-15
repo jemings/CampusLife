@@ -117,6 +117,12 @@ public struct CreateRelation: Sendable, Hashable, Codable {
     public var id: String
     public var data: RelationData
 
+    public init(mutationID: String, id: String, data: RelationData) {
+        self.mutationID = mutationID
+        self.id = id
+        self.data = data
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, data
         case mutationID = "mutation_id"
@@ -195,6 +201,12 @@ public struct AcceptSuggestion: Sendable, Hashable, Codable {
     public var suggestionID: String
     public var edits: [String: JSONValue]?
 
+    public init(mutationID: String, suggestionID: String, edits: [String: JSONValue]? = nil) {
+        self.mutationID = mutationID
+        self.suggestionID = suggestionID
+        self.edits = edits
+    }
+
     enum CodingKeys: String, CodingKey {
         case edits
         case mutationID = "mutation_id"
@@ -205,6 +217,11 @@ public struct AcceptSuggestion: Sendable, Hashable, Codable {
 public struct DismissSuggestion: Sendable, Hashable, Codable {
     public var mutationID: String
     public var suggestionID: String
+
+    public init(mutationID: String, suggestionID: String) {
+        self.mutationID = mutationID
+        self.suggestionID = suggestionID
+    }
 
     enum CodingKeys: String, CodingKey {
         case mutationID = "mutation_id"
@@ -219,6 +236,13 @@ public struct ResolveConflict: Sendable, Hashable, Codable {
     public var conflictRecordID: String
     public var entity: MutableEntity
     public var set: [String: SetEntry]?
+
+    public init(mutationID: String, conflictRecordID: String, entity: MutableEntity, set: [String: SetEntry]? = nil) {
+        self.mutationID = mutationID
+        self.conflictRecordID = conflictRecordID
+        self.entity = entity
+        self.set = set
+    }
 
     enum CodingKeys: String, CodingKey {
         case entity, set

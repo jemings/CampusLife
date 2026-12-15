@@ -7,6 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import ipados_ci
 
 from ipados_ci import (
     HarnessCounts,
@@ -19,6 +22,7 @@ from ipados_ci import (
     count_xunit,
     find_simulator,
     judge_harness_output,
+    passed_in_bundle,
     require_a_passing_run,
 )
 
@@ -474,3 +478,72 @@ class SimulatorSigningTest(unittest.TestCase):
         ):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, self.text, re.M))
+
+
+XCRESULT_TESTS = Path(__file__).with_name("fixtures") / "xcresult_tests.json"
+
+
+def xcresult_tests() -> dict:
+    """xcresulttool's test-results tests tree of a run of the iPad app job, cut down to a suite per bundle."""
+    return json.loads(XCRESULT_TESTS.read_text(encoding="utf-8"))
+
+
+def bundle_node(tree: dict, name: str) -> dict:
+    plan = tree["testNodes"][0]
+    return next(node for node in plan["children"] if node["name"] == name)
+
+
+def set_results(node: dict, result: str) -> None:
+    if node.get("nodeType") == "Test Case":
+        node["result"] = result
+    for child in node.get("children", []):
+        set_results(child, result)
+
+
+class RequireBundleTest(unittest.TestCase):
+    def test_counts_the_passed_test_cases_of_the_named_bundle(self):
+        self.assertEqual(passed_in_bundle(xcresult_tests(), "CampusLifeUITests"), 3)
+
+    def test_counts_each_bundle_apart(self):
+        tree = xcresult_tests()
+        self.assertEqual(passed_in_bundle(tree, "CampusLifeTests"), 5)
+
+    def test_a_bundle_whose_tests_all_failed_is_rejected(self):
+        tree = xcresult_tests()
+        set_results(bundle_node(tree, "CampusLifeUITests"), "Failed")
+        with self.assertRaisesRegex(RunRejected, "CampusLifeUITests"):
+            passed_in_bundle(tree, "CampusLifeUITests")
+
+    def test_a_bundle_whose_tests_were_skipped_is_rejected(self):
+        tree = xcresult_tests()
+        set_results(bundle_node(tree, "CampusLifeUITests"), "Skipped")
+        with self.assertRaises(RunRejected):
+            passed_in_bundle(tree, "CampusLifeUITests")
+
+    def test_a_bundle_that_did_not_run_is_rejected(self):
+        tree = xcresult_tests()
+        plan = tree["testNodes"][0]
+        plan["children"] = [node for node in plan["children"] if node["name"] != "CampusLifeUITests"]
+        with self.assertRaisesRegex(RunRejected, "CampusLifeUITests"):
+            passed_in_bundle(tree, "CampusLifeUITests")
+
+    def test_passes_of_another_bundle_do_not_count(self):
+        tree = xcresult_tests()
+        bundle_node(tree, "CampusLifeUITests")["children"] = []
+        with self.assertRaises(RunRejected):
+            passed_in_bundle(tree, "CampusLifeUITests")
+
+    def test_the_command_judges_each_bundle_named(self):
+        tree = xcresult_tests()
+        with mock.patch.object(ipados_ci, "_read_xcresult_summary", return_value=summary(passed=4)), \
+                mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
+            self.assertEqual(ipados_ci.main(["xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests"]), 0)
+            self.assertEqual(ipados_ci.main(["xcresult", "run.xcresult", "--require-bundle", "Missing"]), 1)
+        set_results(bundle_node(tree, "CampusLifeUITests"), "Failed")
+        with mock.patch.object(ipados_ci, "_read_xcresult_summary", return_value=summary(passed=4)), \
+                mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
+            self.assertEqual(ipados_ci.main(["xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests"]), 1)
+
+    def test_the_app_job_requires_the_ui_test_bundle(self):
+        text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
+        self.assertRegex(text, r"ipados_ci\.py xcresult \S+ --require-bundle CampusLifeUITests")

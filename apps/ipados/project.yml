@@ -10,6 +10,10 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+  configs:
+    # UITestHub and its launch argument exist under DEBUG only (#16 PR8 decision 8).
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 targets:
   CampusLife:
     type: application
@@ -20,6 +24,7 @@ targets:
     scheme:
       testTargets:
         - CampusLifeTests
+        - CampusLifeUITests
         - package: CampusLifeKit/CampusLifeKitTests
         - package: CampusLifeKit/WireTests
         - package: CampusLifeKit/HarnessTests
@@ -47,5 +52,16 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados.tests
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: YES
+  CampusLifeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [CampusLifeUITests]
+    dependencies:
+      - target: CampusLife
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados.uitests
         TARGETED_DEVICE_FAMILY: "2"
         GENERATE_INFOPLIST_FILE: YES

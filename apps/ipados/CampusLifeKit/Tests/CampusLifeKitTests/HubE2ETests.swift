@@ -82,6 +82,51 @@ struct HubE2ETests {
             return
         }
         #expect(old.code == .unauthorized)
+
+        try aNoteEditedFromAStaleViewMeetsAConflictThatAdoptingResolves(store, hub: renewed)
+    }
+
+    /// #16 PR8a: a note saved from what an earlier edit saw meets the Hub's conflict; the record comes with the pull,
+    /// and taking the value it kept resolves it.
+    func aNoteEditedFromAStaleViewMeetsAConflictThatAdoptingResolves(_ store: StoreFixture, hub: HubClient) throws {
+        let clock = store.clock
+        let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion) { clock.now }
+        let notes = Notes(data: store.items)
+        let conflicts = Conflicts(db: store.db)
+        let id = try notes.create(title: "트리 정리", body: "트리는 비선형 구조다.")
+        #expect(try engine.run(allowLarge: false) == .synced())
+        let opened = NoteDraft(try #require(try notes.list().first { $0.id == id && $0.rev != nil }))
+
+        var first = opened
+        first.body = "트리는 계층 구조다."
+        try notes.save(first)
+        #expect(try engine.run(allowLarge: false) == .synced())
+        var stale = opened
+        stale.body = "트리는 계층을 이루는 비선형 구조다."
+        try notes.save(stale)
+        let patch = try #require(try store.db.outboxRows(in: TransferState.allCases).last)
+        #expect(try engine.run(allowLarge: false) == .synced())
+
+        let answered = try #require(try store.db.outbox(mutationID: patch.mutationID))
+        #expect(try MutationResult.decoded(answered.result)?.result == .conflict)
+        let record = try #require(try conflicts.shown().first { $0.entityID == id })
+        #expect(record.units.map(\.unit.keys) == [["body"]])
+        #expect(record.units.first?.hub == ["body": .string("트리는 계층 구조다.")])
+        #expect(record.units.first?.submitted == ["body": .string("트리는 계층을 이루는 비선형 구조다.")])
+
+        let unit = try #require(record.units.first).unit
+        #expect(try conflicts.resolve(record.id, choices: [unit: .submitted], seen: record.seen) == .queued)
+        let resolve = try #require(try store.db.outboxRows(in: TransferState.allCases).last)
+        #expect(try engine.run(allowLarge: false) == .synced())
+
+        let resolved = try #require(try store.db.outbox(mutationID: resolve.mutationID))
+        #expect(try MutationResult.decoded(resolved.result)?.result == .applied)
+        #expect(try conflicts.shown().allSatisfy { $0.id != record.id })
+        let kept = try #require(try store.db.cached(entity: "conflict_record", id: record.id))
+        let members = try WireJSON.decode([String: JSONValue].self, from: Data(kept.data.utf8))
+        #expect(members["set"] == nil)
+        #expect(members["resolved"] != nil)
+        #expect(try notes.list().first { $0.id == id }?.body == "트리는 계층을 이루는 비선형 구조다.")
     }
 
     /// The cache holds what the feed holds, each row as the text the Hub sent. The Hub's processing may write rows
@@ -143,5 +188,12 @@ struct HubE2ETests {
             puts = []
             return taken
         }
+    }
+}
+
+extension MutationResult {
+    /// The answer an Outbox row keeps, read back.
+    static func decoded(_ text: String?) throws -> MutationResult? {
+        try text.map { try WireJSON.decode(MutationResult.self, from: Data($0.utf8)) }
     }
 }

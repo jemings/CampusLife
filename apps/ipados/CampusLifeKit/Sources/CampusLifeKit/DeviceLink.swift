@@ -128,6 +128,14 @@ public final class DeviceLink: @unchecked Sendable {
         return try store.cached(entities)
     }
 
+    /// Runs body while no pass runs, as a screen's reads and writes of the store do: the store's connection is the
+    /// pass's while one runs.
+    public func betweenPasses<T>(_ body: () throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     /// The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again.
     public func wrote() {
         if linked() != nil {

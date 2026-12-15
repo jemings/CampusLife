@@ -29,9 +29,12 @@ struct CampusLifeApp: App {
     }
 }
 
-/// The sidebar sections of the shell; each scene keeps the one chosen.
+/// The sidebar sections of the shell; each scene keeps the one chosen. The Inbox joins them with its screen (#16 8c).
 enum SidebarSection: String, CaseIterable, Identifiable {
     case materials
+    case notes
+    case conflicts
+    case rejected
     case link
     case sync
 
@@ -40,6 +43,9 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .materials: "Hub의 자료"
+        case .notes: "노트"
+        case .conflicts: "충돌"
+        case .rejected: "확인 필요"
         case .link: "Hub 연결"
         case .sync: "동기화"
         }
@@ -48,6 +54,9 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .materials: "folder"
+        case .notes: "note.text"
+        case .conflicts: "exclamationmark.2"
+        case .rejected: "tray.full"
         case .link: "qrcode.viewfinder"
         case .sync: "arrow.triangle.2.circlepath"
         }
@@ -56,18 +65,59 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     let services: AppServices
+    @ObservedObject var conflicts: ConflictsScreen
+    @ObservedObject var rejected: RejectedScreen
+    @ObservedObject var notes: NotesScreen
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
+    /// The note or the record another screen asked to open.
+    @State private var noteFocus: String?
+    @State private var conflictFocus: String?
+
+    init(services: AppServices) {
+        self.services = services
+        conflicts = services.conflicts
+        rejected = services.rejected
+        notes = services.notes
+    }
 
     var body: some View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
+                    .badge(count(section))
+                    .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")
         } detail: {
             switch SidebarSection(rawValue: chosen) ?? .link {
             case .materials:
-                MaterialsView(screen: services.materials, toPairing: { chosen = SidebarSection.link.rawValue })
+                MaterialsView(screen: services.materials, toPairing: { go(.link) })
+            case .notes:
+                NotesView(
+                    screen: services.notes, conflicts: services.conflicts, focus: $noteFocus,
+                    toConflict: { id in
+                        conflictFocus = id
+                        go(.conflicts)
+                    },
+                    jump: { locator in
+                        services.open(locator)
+                        go(.materials)
+                    }
+                )
+            case .conflicts:
+                ConflictsView(screen: services.conflicts, focus: $conflictFocus)
+            case .rejected:
+                RejectedView(
+                    screen: services.rejected, notes: Set(notes.notes.map(\.id)), records: Set(conflicts.records.map(\.id)),
+                    toConflict: { id in
+                        conflictFocus = id
+                        go(.conflicts)
+                    },
+                    toNote: { id in
+                        noteFocus = id
+                        go(.notes)
+                    }
+                )
             case .link:
                 PairingView(screen: services.pairing)
             case .sync:
@@ -76,8 +126,20 @@ struct RootView: View {
         }
         .task {
             services.pairing.load()
-            services.materials.reload()
+            services.reload()
         }
+    }
+
+    private func count(_ section: SidebarSection) -> Int {
+        switch section {
+        case .conflicts: conflicts.records.count
+        case .rejected: rejected.entries.count
+        default: 0
+        }
+    }
+
+    private func go(_ section: SidebarSection) {
+        chosen = section.rawValue
     }
 
     private var selection: Binding<String?> {
