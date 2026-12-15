@@ -73,7 +73,7 @@ public enum AlarmPlanner {
         }
         let starts = (fields.scheduleSlots ?? []).flatMap { meetings($0, from: now, until: until + lead) }
             .map(\.start.millisecondsSinceEpoch)
-            .filter { $0 - lead > now && $0 - lead <= until }
+            .filter { $0 - lead >= now && $0 - lead <= until }
         return starts.compactMap { start in
             guard let at = try? Instant(millisecondsSinceEpoch: start - lead), let begins = try? Instant(millisecondsSinceEpoch: start) else {
                 return nil
