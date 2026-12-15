@@ -7,6 +7,8 @@ import Wire
 struct RejectedView: View {
     @ObservedObject var screen: RejectedScreen
     let notes: Set<String>
+    /// The open records, the only ones "충돌로 가기" leads to.
+    let records: Set<String>
     let toConflict: (String) -> Void
     let toNote: (String) -> Void
     @State private var viewing: Rejected.Entry?
@@ -54,7 +56,7 @@ struct RejectedView: View {
                         Button("닫기") { viewing = nil }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        switch Self.way(entity: entry.entity, entityID: entry.entityID, notes: notes, records: []) {
+                        switch Self.way(entity: entry.entity, entityID: entry.entityID, notes: notes, records: records) {
                         case .conflict(let id):
                             Button("충돌로 가기") {
                                 viewing = nil
@@ -113,13 +115,15 @@ struct RejectedView: View {
     }
 
     static func way(entity: String, entityID: String, notes: Set<String>, records: Set<String>) -> Way? {
-        if entity == "conflict_record" { return .conflict(entityID) }
+        if entity == "conflict_record" { return records.contains(entityID) ? .conflict(entityID) : nil }
         if entity == "item", notes.contains(entityID) { return .note(entityID) }
         return nil
     }
 
+    /// The answer time in the display zone (D11), whatever zone the device is in.
     static func when(answeredAtMs milliseconds: Int64) -> String {
-        Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(date: .abbreviated, time: .shortened)
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: TimeZone(identifier: displayZone) ?? .current)
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(style)
     }
 
     /// The Mutation as sent, its JSON indented.

@@ -108,7 +108,7 @@ struct RootView: View {
                 ConflictsView(screen: services.conflicts, focus: $conflictFocus)
             case .rejected:
                 RejectedView(
-                    screen: services.rejected, notes: Set(notes.notes.map(\.id)),
+                    screen: services.rejected, notes: Set(notes.notes.map(\.id)), records: Set(conflicts.records.map(\.id)),
                     toConflict: { id in
                         conflictFocus = id
                         go(.conflicts)

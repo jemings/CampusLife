@@ -40,9 +40,13 @@ struct ConflictsView: View {
             take()
         }
         .onChange(of: focus) { take() }
-        .onChange(of: screen.records) { take() }
+        .onChange(of: screen.records) {
+            take()
+            focus = nil
+        }
     }
 
+    /// Opens the record asked for; once the records are read anew, one not among them is not asked for any more.
     private func take() {
         guard let id = focus, let record = screen.records.first(where: { $0.id == id }) else { return }
         focus = nil
@@ -143,11 +147,11 @@ struct ConflictSheet: View {
         case nil: nil
         case .wouldBreak(let rules)?: "값을 채택하면 휴지통의 항목이 규칙을 어기게 되어 아무것도 보내지 않았습니다. " + rules.map(\.text).joined(separator: " ")
         case .notOpen?: "이 기록은 이미 해소했거나 해소를 보내는 중입니다."
+        case .gone?: "그 사이 대상이 사라져 아무것도 보내지 않았습니다. 닫고 다시 열면 기록 닫기만 할 수 있습니다."
         case .failed(let text)?: "보내지 못했습니다: \(text)"
         }
     }
 
-        case .gone?: "그 사이 대상이 사라져 아무것도 보내지 않았습니다. 닫고 다시 열면 기록 닫기만 할 수 있습니다."
     private var noticed: Binding<Bool> {
         Binding(get: { screen.notice != nil }, set: { if !$0 { screen.notice = nil } })
     }
