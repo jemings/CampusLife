@@ -33,6 +33,7 @@ public struct Notes: Sendable {
         let notes = try data.items().filter { $0.kind == .note }.map(Self.note)
         let made = notes.filter { $0.rev == nil }.reversed()
         let read = notes.compactMap { note in note.rev.map { (rev: $0, note: note) } }
+            .sorted { ($0.rev, $0.note.id) > ($1.rev, $1.note.id) }
             .map(\.note)
         return Array(made) + read
     }

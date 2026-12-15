@@ -123,7 +123,7 @@ struct RejectedView: View {
     /// The answer time in the display zone (D11), whatever zone the device is in; the device's only if the display
     /// zone were unknown.
     static func when(answeredAtMs milliseconds: Int64, device: TimeZone = .current) -> String {
-        let style = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: device)
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: TimeZone(identifier: displayZone) ?? device)
         return Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(style)
     }
 

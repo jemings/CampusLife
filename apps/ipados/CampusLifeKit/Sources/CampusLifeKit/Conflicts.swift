@@ -100,7 +100,7 @@ public final class Conflicts: @unchecked Sendable {
         try db.inTransaction {
             let rows = try db.cachedRows(entity: EntityName.conflictRecord.rawValue)
             let open = rows.compactMap { row in OpenRecord(row).map { (rev: row.rev, record: $0) } }
-            return try open.map { try record($0.record) }
+            return try open.sorted { ($0.rev, $0.record.id) > ($1.rev, $1.record.id) }.map { try record($0.record) }
         }
     }
 
