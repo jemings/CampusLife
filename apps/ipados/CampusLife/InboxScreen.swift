@@ -75,10 +75,8 @@ final class InboxScreen: ObservableObject {
 
     /// Whether a piece of evidence opens in "Hub의 자료": a pdf_page only, as on Android.
     static func opens(_ locator: Locator) -> Bool {
-        switch locator {
-        case .pdfPage, .docPath: return true
-        default: return false
-        }
+        if case .pdfPage = locator { return true }
+        return false
     }
 
     /// Accepts card with the edits changes make; done hears whether it was queued.

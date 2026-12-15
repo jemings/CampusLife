@@ -122,7 +122,7 @@ public final class Excerpts: @unchecked Sendable {
         known[ask] = read
         order.removeAll { $0 == ask }
         order.append(ask)
-        while order.count > Self.kept + 1 {
+        while order.count > Self.kept {
             known[order.removeFirst()] = nil
         }
     }
@@ -163,13 +163,13 @@ public final class Excerpts: @unchecked Sendable {
         guard text.utf16.count > chars else { return .shown(text: text, cut: false, missed: missed) }
         var end = text.startIndex
         var units = 0
-        for index in text.unicodeScalars.indices {
-            let next = text.unicodeScalars.index(after: index)
+        for index in text.indices {
+            let next = text.index(after: index)
             let width = text.utf16.distance(from: index, to: next)
             if units + width > chars { break }
             units += width
             end = next
         }
-        return .shown(text: String(text.unicodeScalars[..<end]), cut: true, missed: missed)
+        return .shown(text: String(text[..<end]), cut: true, missed: missed)
     }
 }
