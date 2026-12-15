@@ -143,51 +143,63 @@ struct NoteEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let conflicted {
-                    Section {
-                        Button("이 노트에 열린 충돌이 있습니다. 눌러서 비교하세요.") { editor.request(.conflict(conflicted)) }
+            form
+                .navigationTitle(note.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { editor.request(.close) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("저장") { screen.save(editor.draft) { saved in if saved { leave(.close) } } }
+                            .disabled(!editor.draft.canSave)
                     }
                 }
-                Section("제목") {
-                    TextField("제목", text: $editor.draft.title)
-                        .accessibilityIdentifier("note.title")
+                .confirmationDialog(
+                    "저장하지 않은 내용을 버릴까요?", isPresented: asked, titleVisibility: .visible, presenting: editor.asking
+                ) { exit in
+                    Button("저장 안 함", role: .destructive) { editor.discard(exit) }
+                    Button("취소", role: .cancel) { editor.keepEditing() }
                 }
-                Section("본문") {
-                    TextEditor(text: $editor.draft.body)
-                        .frame(minHeight: 280)
-                        .accessibilityIdentifier("note.body")
-                }
-                if !note.refs.isEmpty {
-                    Section("근거") {
-                        ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
-                            ForEach(Array(ref.locators.enumerated()), id: \.offset) { _, locator in
-                                Button("[^\(ref.key)] \(locator.text(.korean))") { editor.request(.evidence(locator)) }
-                                    .disabled(locator.blob == nil && !Self.isRecording(locator))
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle(note.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { editor.request(.close) }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") { screen.save(editor.draft) { saved in if saved { leave(.close) } } }
-                        .disabled(!editor.draft.canSave)
-                }
-            }
-            .confirmationDialog(
-                "저장하지 않은 내용을 버릴까요?", isPresented: asked, titleVisibility: .visible, presenting: editor.asking
-            ) { exit in
-                Button("저장 안 함", role: .destructive) { editor.discard(exit) }
-                Button("취소", role: .cancel) { editor.keepEditing() }
-            }
-            .interactiveDismissDisabled(editor.draft.isChanged)
+                .interactiveDismissDisabled(editor.draft.isChanged)
         }
+    }
+
+    private var form: some View {
+        Form {
+            if let conflicted {
+                Section {
+                    Button("이 노트에 열린 충돌이 있습니다. 눌러서 비교하세요.") { editor.request(.conflict(conflicted)) }
+                }
+            }
+            Section("제목") {
+                TextField("제목", text: $editor.draft.title)
+                    .accessibilityIdentifier("note.title")
+            }
+            Section("본문") {
+                TextEditor(text: $editor.draft.body)
+                    .frame(minHeight: 280)
+                    .accessibilityIdentifier("note.body")
+            }
+            evidence
+        }
+    }
+
+    @ViewBuilder private var evidence: some View {
+        if !note.refs.isEmpty {
+            Section("근거") {
+                ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
+                    ForEach(Array(ref.locators.enumerated()), id: \.offset) { _, locator in
+                        evidenceButton(ref.key, locator)
+                    }
+                }
+            }
+        }
+    }
+
+    private func evidenceButton(_ key: String, _ locator: Locator) -> some View {
+        Button("[^\(key)] \(locator.text(.korean))") { editor.request(.evidence(locator)) }
+            .disabled(locator.blob == nil && !Self.isRecording(locator))
     }
 
     private var asked: Binding<Bool> {
