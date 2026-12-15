@@ -269,7 +269,6 @@ struct AcceptSheet: View {
             }
             .navigationTitle(CardRow.title(card))
             .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(editor.isChanged)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { editor.requestClose() }
@@ -286,6 +285,8 @@ struct AcceptSheet: View {
                 Button("취소", role: .cancel) { editor.keepEditing() }
             }
         }
+        // Held on the sheet's root, around its NavigationStack.
+        .interactiveDismissDisabled(editor.isChanged)
     }
 
     private var asking: Binding<Bool> {
