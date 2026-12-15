@@ -50,7 +50,7 @@ public actor AlarmScheduler {
     @discardableResult
     public func replan() async throws -> [Alarm] {
         let plan = AlarmPlanner.plan(items: try items(), classAlarms: settings.classAlarms(), now: now())
-        let stale = await center.pendingIDs().subtracting(plan.map(\.key))
+        let stale = await center.pendingIDs()
         if !stale.isEmpty { await center.remove(stale) }
         let zone = zone()
         for alarm in plan {
