@@ -5,7 +5,9 @@ is packages/api-contracts, and nothing here describes the admin surface to whoev
 are read as they come; no request model stands beside validate() (D17).
 
 The local UI is server-rendered HTML: Captures and their Attachments, each original as a download with
-where its processing stands (S13), and a reprocess of one Capture or of all; the import form files are dropped on,
+where its processing stands (S13) and how many times its bytes went out to a provider outside the Hub (D8, #8
+decision 31), a reprocess of one Capture or of all, and 클라우드 전송 막기 that makes one Capture's files stricter
+(capture_policy); the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
 with the overdue warning (U3); and the purge of one Blob, after a page that shows what goes, asks
 about the fork Notes and says the backup generations still hold it (U2). An original is sent as an
@@ -30,21 +32,25 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin
+from . import approvals_admin, backup, capture_policy, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
+from .capture_policy import NotRestrictable, RESTRICTED_TO
 from .core import Core
 from .db import Snapshot
 from .devices import DeviceSettings
 from .ingest import FileStatus, NoSuchCapture
+from .item_form import hidden, new_id
 from .job_runner import JobRegistry, JobRunner
 from .jobs import Job, JobState, NoSuchJob, NotRetryable
 from .listing import CaptureSummary, latest_captures, lecture_session, lecture_sessions
 from .local_import import UnimportableFile, import_files
 from .providers.gateway import ProviderGateway
+from .providers.sent import Sent, of_blobs
 from .purge import PurgePlan, PurgeRefused
 from .redaction import Redactor
+from .review_admin import UUID
 from .staged_form import FormRefused, stage_form
 from .trash import DEFAULT_TRASH_AFTER
 
@@ -54,6 +60,8 @@ CLOUD_POLICIES = ("blocked", "local_only", "cloud_allowed")
 RETRYABLE = frozenset({JobState.FAILED, JobState.BLOCKED})
 CANCELLABLE = frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING})
 SHA256 = re.compile(r"[0-9a-f]{64}")
+FROM = "from:"
+"""The prefix of a restrict form's fields: from:<attachment id> holds the policy the page showed (D18)."""
 BACKUP_FAILURES = (BackupRefused, OSError, sqlite3.Error)
 NO_TELEMETRY = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
 """Request paths carry login codes; nothing about a request leaves the Hub but its redacted log."""
@@ -136,8 +144,8 @@ def _missing_tools(registry: JobRegistry) -> str:
     return "".join(f'<p class="fact">{escape(tool.said)}</p>' for tool in registry.tools.values() if not tool.ready)
 
 
-def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]]]:
-    """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id."""
+def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]], dict[str, Sent]]:
+    """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id; and N of their Blobs."""
     captures = latest_captures(snap, PAGE_ROWS)
     statuses = {
         attachment.id: [found for _, status in registry.statuses if (found := status(snap, attachment.id)) is not None]
@@ -148,7 +156,29 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[
         capture.id: [found for _, status in registry.capture_statuses if (found := status(snap, capture.id)) is not None]
         for capture in captures
     }
-    return captures, statuses
+    return captures, statuses, of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
+
+
+def sent_times(sent: Sent | None) -> str:
+    """N beside a file's policy (D8, #8 decision 31): nothing when its bytes never went out."""
+    return "" if sent is None else f" · {sent.count}회 전송됨"
+
+
+def already_sent(sent: Sent | None) -> str:
+    """What a restrict, a purge or an import cannot undo: the times the bytes already went out, or nothing."""
+    return "" if sent is None else f"이미 {sent.count}회 전송됨(회수 불가)"
+
+
+def _restrict_form(capture: CaptureSummary) -> str:
+    """클라우드 전송 막기 for one Capture, when one of its files is looser than blocked."""
+    if all(attachment.cloud_policy == "blocked" for attachment in capture.attachments):
+        return ""
+    fields = "".join(hidden(f"{FROM}{attachment.id}", attachment.cloud_policy) for attachment in capture.attachments)
+    choices = "".join(f"<option>{choice}</option>" for choice in RESTRICTED_TO)
+    return (
+        f'<form method="post" action="/captures/{escape(capture.id)}/restrict">{hidden("seed", new_id())}{fields}'
+        f'<select name="to" aria-label="Make its files">{choices}</select> <button>클라우드 전송 막기</button></form>'
+    )
 
 
 def _job_status(job: Job, redactor: Redactor) -> str:
@@ -178,21 +208,31 @@ def _file_status(statuses: Sequence[FileStatus], redactor: Redactor, unknown: Ca
 async def captures_page(request: Request) -> Response:
     admin = _admin(request)
     registry = admin.runner.context.registry
-    captures, statuses = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry))
+    captures, statuses, sent = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry))
     imported, reprocessed = request.query_params.get("imported"), request.query_params.get("reprocessed")
     rows = []
     for capture in captures:
         files = "<br>".join(
             f'<a href="/attachments/{escape(attachment.id)}/original">{escape(attachment.original_filename or attachment.blob_sha256[:12])}</a>'
-            f' <small>{escape(attachment.cloud_policy)}</small> <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
+            f' <small>{escape(attachment.cloud_policy)}{sent_times(sent.get(attachment.blob_sha256))}</small>'
+            f' <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
             + _file_status(statuses[attachment.id], admin.redactor)
             for attachment in capture.attachments
         )
         link = _file_status(statuses[capture.id], admin.redactor, unknown=lambda _: "page")
         files = f"{files}{link}" if files else link.removeprefix("<br>")
-        again = f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
+        again = f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>' + (
+            _restrict_form(capture) if capture.attachments else ""
+        )
         rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
     notice = f'<p class="notice">Imported as Capture <code>{escape(imported)}</code>.</p>' if imported else ""
+    for capture in captures:
+        if capture.id == imported:
+            notice += "".join(
+                f'<p class="warning">{escape(attachment.original_filename or attachment.blob_sha256[:12])}: {already_sent(sent[attachment.blob_sha256])}. '
+                "These bytes went to a provider outside this computer before; making the new file stricter does not take that back.</p>"
+                for attachment in capture.attachments if attachment.blob_sha256 in sent
+            )
     if reprocessed:
         notice += f'<p class="notice">Reprocessing {escape(reprocessed)} Captures; the jobs page shows them.</p>'
     table = (
@@ -224,6 +264,77 @@ async def reprocess_form(request: Request, capture_id: str) -> Response:
     except NoSuchCapture:
         return page("Not found", "<p>No such Capture.</p>", status=404)
     return RedirectResponse(f"/?reprocessed={len(done.captures)}", status_code=303)
+
+
+@router.post("/captures/{capture_id}/restrict")
+async def restrict_form(request: Request, capture_id: str) -> Response:
+    """클라우드 전송 막기 (#8 decision 28): the Capture's files looser than the choice patched to it, then 303 to what it
+    did (Post/Redirect/Get), so reloading the answer sends nothing again."""
+    admin = _admin(request)
+    form = await request.form()
+    to, seed = str(form.get("to") or ""), str(form.get("seed") or "")
+    seen = {str(name).removeprefix(FROM): str(value) for name, value in form.multi_items() if str(name).startswith(FROM)}
+    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or not seen or not all(UUID.fullmatch(each) for each in seen):
+        return _refused("Not restricted", "Restrict from the Captures page: it names the Capture, its files and what each is now.")
+    if not await admin.core.db.read(lambda snap: capture_policy.files_of(snap, capture_id)):
+        return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
+    try:
+        restricted = await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
+    except NotRestrictable as error:
+        return _refused("Not restricted", str(error))
+    gone = "".join(f"&gone={each}" for each in restricted.gone)
+    return RedirectResponse(f"/captures/{capture_id}/restricted?to={to}&seed={seed}{gone}", status_code=303)
+
+
+def _outcome_row(each: capture_policy.FileOutcome, to: str) -> str:
+    attachment = each.attachment
+    if each.change is capture_policy.Change.GONE:
+        return f"<li>file {escape(attachment['id'][:8])}: 사라짐 (purged after the page was drawn)</li>"
+    name = escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])
+    now = escape(attachment["cloud_policy"])
+    if each.change is capture_policy.Change.MADE:
+        went = already_sent(each.sent)
+        return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + "</li>"
+    if each.change is capture_policy.Change.LOST and each.open_records:
+        records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
+        return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}</li>"
+    if each.change is capture_policy.Change.LOST:
+        return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}</li>"
+    if each.change is capture_policy.Change.NO_RECORD:
+        return f"<li>{name}: 기록 없음 (no restrict of this page is on record for it); it is {now}</li>"
+    return f"<li>{name}: already {now}</li>"
+
+
+@router.get("/captures/{capture_id}/restricted")
+async def restricted_page(request: Request, capture_id: str) -> Response:
+    """What a 클라우드 전송 막기 did, read back from what the applier recorded for its patches and from the files as
+    they are: made stricter (with 이미 N회 전송됨(회수 불가)), lost to a change since the page was drawn (its conflict
+    open or settled), gone to a purge, already as strict, or with no record (another page's seed, or older than
+    mutations.RESULT_RETENTION)."""
+    admin = _admin(request)
+    to, seed = request.query_params.get("to", ""), request.query_params.get("seed", "")
+    gone = tuple(each for each in request.query_params.getlist("gone") if UUID.fullmatch(each))
+    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in RESTRICTED_TO:
+        return _refused("Not restricted", "Restrict from the Captures page.")
+    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to, gone))
+    if not found:
+        return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
+    changes = {each.change for each in found}
+    said = []
+    if any(each.open_records for each in found):
+        said.append('<p class="warning">Files of the Capture changed since the page was drawn, so the Hub kept what they have; their patches '
+                    'wait as conflicts: see the <a href="/conflicts">Conflicts page</a>.</p>')
+    if capture_policy.Change.NO_RECORD in changes:
+        said.append(f'<p class="warning">기록 없음: no restrict of this page is on record for files still looser than {escape(to)} (the link is another '
+                    "page's, or older than the time results are kept). Restrict them from the <a href=\"/\">Captures page</a>.</p>")
+    if capture_policy.Change.GONE in changes:
+        said.append("<p>Files purged after the page was drawn are gone; the others were restricted.</p>")
+    if capture_policy.Change.MADE in changes:
+        said.append(f"<p>Made {escape(to)}: the next send of these files, or of anything made of them, is refused; the jobs are left as they are.</p>")
+    if changes == {capture_policy.Change.UNCHANGED}:
+        said.append(f"<p>No file of the Capture was looser than {escape(to)}; nothing changed.</p>")
+    rows = "".join(_outcome_row(each, to) for each in found)
+    return page("Restricted", "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
 
 
 ORIGINAL_HEADERS = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}
@@ -412,7 +523,7 @@ async def backup_form(request: Request) -> Response:
     return page("Backed up", _generation_report(made))
 
 
-def _purge_plan_page(plan: PurgePlan, keep: int) -> Response:
+def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
     target = plan.target
     files = escape(", ".join(plan.filenames)) or "no file names"
     gone = (
@@ -434,7 +545,8 @@ def _purge_plan_page(plan: PurgePlan, keep: int) -> Response:
     return page(
         "Purge",
         f"<p>Purging removes this file at once, without the trash, with everything made from it:</p><ul>{gone}</ul>"
-        f'<form method="post" action="/blobs/{escape(plan.blob)}/purge">{notes}'
+        + (f'<p class="warning">{already_sent(sent)}: the purge removes it from this computer, not from the providers it went to.</p>' if sent else "")
+        + f'<form method="post" action="/blobs/{escape(plan.blob)}/purge">{notes}'
         '<p class="notice">Backup generations on the backup drive still hold it and what was made from it; they leave the drive '
         f"as newer backups replace them (the newest {keep} are kept).</p><p><button>Purge now</button></p></form>",
     )
@@ -455,7 +567,8 @@ async def purge_page(request: Request, blob: str) -> Response:
     plan = await _plan(admin, blob)
     if plan is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    return _purge_plan_page(plan, admin.backup_settings.keep)
+    sent = await admin.core.db.read(lambda snap: of_blobs(snap, [blob]))
+    return _purge_plan_page(plan, admin.backup_settings.keep, sent.get(blob))
 
 
 @router.post("/blobs/{blob}/purge")

@@ -309,3 +309,74 @@ def test_migration_0014_makes_the_hub_local_provider_tables_with_nothing_allowed
     assert [row[1] for row in conn.execute("PRAGMA table_info(provider_approvals)")] == ["job_key", "kind", "estimate", "approved_at"]
     assert conn.execute("SELECT confirm_each_send, monthly_budget_usd, job_cap_usd FROM provider_settings").fetchall() == [(0, None, None)]
     assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("provider_allowed", "provider_routes", "provider_prices", "provider_approvals")] == [0, 0, 0, 0]
+
+
+def a_send(call_id, inputs, *, local=False):
+    details = {"call_id": call_id, "job_key": None, "capability": "generate", "provider": "local" if local else "fake", "model": "m",
+               "local": local, "inputs": inputs, "bytes": 1, "policy": "cloud_allowed", "confirmed": False, "budget_approved": False,
+               "estimate_usd": None}
+    return ("2026-03-02T01:00:00Z", "provider_send", None, json.dumps(details))
+
+
+SHA_A, SHA_B, SHA_C = "a" * 64, "b" * 64, "c" * 64
+NOTE_ID = "6f1e8a52-3b7c-4d2e-9a10-5c4b3a291899"
+
+
+def sends_reached(conn):
+    return sorted(conn.execute("SELECT call_id, sha256 FROM provider_send_blobs").fetchall())
+
+
+def test_migration_0017_records_the_blobs_every_earlier_external_send_reached():
+    """#8 decision 30: 0017 backfills what the sends before it reached, once, in SQL: a blob: input is its Blob, an
+    artifact: input the Blobs it was made of (input_hashes); a send to a provider on this computer is not counted, and
+    an artifact the Hub no longer holds reaches nothing."""
+    conn = connect()
+    migrate(conn, MIGRATIONS[:16])
+    conn.execute("INSERT INTO artifacts (id, data) VALUES (?, ?)", (NOTE_ID, json.dumps({"id": NOTE_ID, "input_hashes": [SHA_A, SHA_B]})))
+    conn.executemany("INSERT INTO audit_log (at, event, subject, details_json) VALUES (?, ?, ?, ?)", [
+        a_send("s1", [f"blob:{SHA_A}"]),
+        a_send("s2", [f"artifact:{NOTE_ID}", f"blob:{SHA_C}"]),
+        a_send("s3", [f"blob:{SHA_B}"], local=True),
+        a_send("s4", ["artifact:00000000-0000-4000-8000-000000000000"]),
+        ("2026-03-02T01:00:01Z", "provider_result", None, json.dumps({"call_id": "s1", "failed": "ProviderFailed"})),
+    ])
+
+    migrate(conn)
+
+    assert sends_reached(conn) == [("s1", SHA_A), ("s2", SHA_A), ("s2", SHA_B), ("s2", SHA_C)]
+
+
+def test_migration_0017_gives_a_new_database_an_empty_append_only_record_found_by_blob():
+    old, new = connect(), connect()
+    migrate(old, MIGRATIONS[:16])
+
+    migrate(old)
+    migrate(new)
+
+    for conn in (old, new):
+        assert user_version(conn) == len(MIGRATIONS) and sends_reached(conn) == []
+        assert [row[1] for row in conn.execute("PRAGMA table_info(provider_send_blobs)")] == ["call_id", "sha256"]
+        assert "provider_send_blobs_by_blob" in {row[1] for row in conn.execute("PRAGMA index_list(provider_send_blobs)")}
+        conn.execute("INSERT INTO provider_send_blobs (call_id, sha256) VALUES ('s1', ?)", (SHA_A,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO provider_send_blobs (call_id, sha256) VALUES ('s1', ?)", (SHA_A,))
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE provider_send_blobs SET sha256 = ?", (SHA_B,))
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM provider_send_blobs")
+
+
+def test_migration_0017_records_a_blob_an_earlier_send_reached_twice_once():
+    """Review #6: an Ask that sent a transcript and the AI note made of it, and named the segment too, reached the
+    segment three ways; the backfill writes it once, so the migration does not stop on the primary key."""
+    segment, transcript, note = "d" * 64, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    conn = connect()
+    migrate(conn, MIGRATIONS[:16])
+    for artifact_id in (transcript, note):
+        conn.execute("INSERT INTO artifacts (id, data) VALUES (?, ?)", (artifact_id, json.dumps({"id": artifact_id, "input_hashes": [segment]})))
+    conn.execute("INSERT INTO audit_log (at, event, subject, details_json) VALUES (?, ?, ?, ?)",
+                 a_send("q1", [f"artifact:{transcript}", f"artifact:{note}", f"blob:{segment}", f"blob:{segment}"]))
+
+    migrate(conn)
+
+    assert sends_reached(conn) == [("q1", segment)]
