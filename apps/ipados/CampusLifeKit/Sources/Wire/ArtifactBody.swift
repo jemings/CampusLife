@@ -47,6 +47,55 @@ public struct ArtifactBody: Sendable, Hashable {
 
     /// The body data holds; it throws for one past maxBytes or one that is not an artifact/body.
     public static func read(_ data: Data) throws -> ArtifactBody {
-        throw WireFormatError("not read yet")
+        guard data.count <= maxBytes else {
+            throw WireFormatError("an Artifact body of \(data.count) bytes, past \(maxBytes)")
+        }
+        let json = try WireJSON.decode([String: JSONValue].self, from: data)
+        guard case .array(let blocks)? = json["blocks"] else { throw WireFormatError("an Artifact body without blocks") }
+        var warnings: [Warning] = []
+        switch json["warnings"] {
+        case nil:
+            break
+        case .array(let values)?:
+            warnings = try values.map(warning)
+        default:
+            throw WireFormatError("an Artifact body whose warnings are not an array")
+        }
+        return ArtifactBody(blocks: try blocks.map(block), warnings: warnings)
+    }
+
+    private static func block(_ value: JSONValue) throws -> Block {
+        guard case .object(let members) = value else { throw WireFormatError("a block that is not an object") }
+        guard case .string(let id)? = members["id"] else { throw WireFormatError("a block without its id") }
+        guard case .string(let type)? = members["block_type"] else { throw WireFormatError("a block without its block_type") }
+        guard case .array(let refs)? = members["refs"] else { throw WireFormatError("a block without its refs") }
+        var text: String?
+        switch members["text"] {
+        case nil: break
+        case .string(let written)?: text = written
+        default: throw WireFormatError("a block whose text is not a string")
+        }
+        var payload: [String: JSONValue]?
+        switch members["payload"] {
+        case nil: break
+        case .object(let object)?: payload = object
+        default: throw WireFormatError("a block whose payload is not an object")
+        }
+        let locators = try refs.map { ref -> Locator in
+            guard case .object(let locator) = ref else { throw WireFormatError("a ref that is not an object") }
+            return try Locator.read(locator)
+        }
+        return Block(id: id, type: type, text: text, payload: payload, refs: locators)
+    }
+
+    private static func warning(_ value: JSONValue) throws -> Warning {
+        guard case .object(let members) = value, case .string(let code)? = members["code"] else {
+            throw WireFormatError("a warning without its code")
+        }
+        var count: Int64?
+        if case .object(let payload)? = members["payload"], case .integer(let number)? = payload["count"] {
+            count = number
+        }
+        return Warning(code: code, count: count)
     }
 }
