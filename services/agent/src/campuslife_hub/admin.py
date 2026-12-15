@@ -268,7 +268,8 @@ async def reprocess_form(request: Request, capture_id: str) -> Response:
 
 @router.post("/captures/{capture_id}/restrict")
 async def restrict_form(request: Request, capture_id: str) -> Response:
-    """클라우드 전송 막기 (#8 decision 28): the Capture's files looser than the choice made it, then what already went out."""
+    """클라우드 전송 막기 (#8 decision 28): the Capture's files looser than the choice patched to it, then 303 to what it
+    did (Post/Redirect/Get), so reloading the answer sends nothing again."""
     admin = _admin(request)
     form = await request.form()
     to, seed = str(form.get("to") or ""), str(form.get("seed") or "")
@@ -278,30 +279,50 @@ async def restrict_form(request: Request, capture_id: str) -> Response:
     if not await admin.core.db.read(lambda snap: capture_policy.files_of(snap, capture_id)):
         return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
     try:
-        done = await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
+        await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
     except NotRestrictable as error:
         return _refused("Not restricted", str(error))
-    files = {each["id"]: each for each in await admin.core.db.read(lambda snap: capture_policy.files_of(snap, capture_id))}
-    back = '<p><a href="/">Back to the Captures</a></p>'
-    lost = [attachment_id for attachment_id, result in zip(capture_policy.patched(seen, to), done.results) if result["result"] == "conflict"]
-    if lost:
-        return page("Not restricted", (
-            f'<p class="warning">{len(lost)} of its files changed since the page was drawn, so the Hub kept what was there: '
-            'see the <a href="/conflicts">Conflicts page</a>.</p>' + back
-        ), status=409)
-    rows = []
-    for attachment_id, result in zip(capture_policy.patched(seen, to), done.results):
-        attachment = files[attachment_id]
-        name = escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])
-        went = already_sent(done.sent.get(attachment["blob_sha256"]))
-        refused_why = "" if result["result"] in ("applied", "duplicate") else f" (not changed: {escape(result['result'])})"
-        rows.append(f"<li>{name}: {escape(seen[attachment_id])} → {escape(attachment['cloud_policy'])}{refused_why}"
-                    + (f" <strong>{went}</strong>" if went else "") + "</li>")
-    said = (
-        f"<p>Made {escape(to)}. The next send of these files, or of anything made of them, is refused; the jobs are left as they are.</p><ul>{''.join(rows)}</ul>"
-        if rows else f"<p>No file of the Capture was looser than {escape(to)}; nothing changed.</p>"
-    )
-    return page("Restricted", said + back)
+    return RedirectResponse(f"/captures/{capture_id}/restricted?to={to}&seed={seed}", status_code=303)
+
+
+def _outcome_row(each: capture_policy.FileOutcome, to: str) -> str:
+    attachment = each.attachment
+    name = escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])
+    now = escape(attachment["cloud_policy"])
+    if each.change is capture_policy.Change.MADE:
+        went = already_sent(each.sent)
+        return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + "</li>"
+    if each.change is capture_policy.Change.LOST:
+        records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.result.get("conflict_record_ids", []))
+        return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}</li>"
+    if each.change is capture_policy.Change.REFUSED:
+        return f"<li>{name}: not changed ({escape(each.result.get('reason') or each.result['result'])}); it is {now}</li>"
+    return f"<li>{name}: already {now}</li>"
+
+
+@router.get("/captures/{capture_id}/restricted")
+async def restricted_page(request: Request, capture_id: str) -> Response:
+    """What a 클라우드 전송 막기 did, read back from what the applier recorded for its patches and from the files as
+    they are: made stricter (with 이미 N회 전송됨(회수 불가)), lost to a change since the page was drawn, or already as
+    strict."""
+    admin = _admin(request)
+    to, seed = request.query_params.get("to", ""), request.query_params.get("seed", "")
+    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in RESTRICTED_TO:
+        return _refused("Not restricted", "Restrict from the Captures page.")
+    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to))
+    if not found:
+        return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
+    changes = {each.change for each in found}
+    said = []
+    if capture_policy.Change.LOST in changes:
+        said.append('<p class="warning">Files of the Capture changed since the page was drawn, so the Hub kept what they have; their patches '
+                    'wait as conflicts: see the <a href="/conflicts">Conflicts page</a>.</p>')
+    if capture_policy.Change.MADE in changes:
+        said.append(f"<p>Made {escape(to)}: the next send of these files, or of anything made of them, is refused; the jobs are left as they are.</p>")
+    if changes == {capture_policy.Change.UNCHANGED}:
+        said.append(f"<p>No file of the Capture was looser than {escape(to)}; nothing changed.</p>")
+    rows = "".join(_outcome_row(each, to) for each in found)
+    return page("Restricted", "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
 
 
 ORIGINAL_HEADERS = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}
