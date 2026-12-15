@@ -64,7 +64,6 @@ final class AppServices {
     /// alarm screen reads the permission again, as the user may have changed it in Settings.
     func becameActive() async {
         scheduler.replanSoon()
-        await alarms.readPermission()
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
