@@ -10,6 +10,8 @@ public struct ExtractionText: Sendable, Hashable {
         public let id: String
         public let type: String
         public let text: String
+        /// The doc_path Locators among the block's refs: the places of the original it came from (#16 PR8 decision 12).
+        public let docPaths: [Locator]
     }
 
     public let blocks: [Block]
@@ -42,13 +44,17 @@ public struct ExtractionText: Sendable, Hashable {
         var lastSlide: Int64?
         for (index, slice) in found.slices.enumerated() {
             guard let block = try? JSONDecoder().decode(WireBlock.self, from: Data(slice)) else { break }
+            var docPaths: [Locator] = []
             for case .object(let ref) in block.refs ?? [] {
                 if case .string("slide")? = ref["kind"], case .integer(let slide)? = ref["slide"] {
                     lastSlide = max(lastSlide ?? slide, slide)
                 }
+                if case .string("doc_path")? = ref["kind"], let path = try? Locator.read(ref) {
+                    docPaths.append(path)
+                }
             }
             if let text = block.text {
-                blocks.append(Block(id: block.id ?? String(index), type: block.blockType ?? "paragraph", text: text))
+                blocks.append(Block(id: block.id ?? String(index), type: block.blockType ?? "paragraph", text: text, docPaths: docPaths))
             }
         }
         let whole = !cut && found.ended

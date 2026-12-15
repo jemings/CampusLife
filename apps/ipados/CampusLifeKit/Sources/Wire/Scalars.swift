@@ -93,6 +93,13 @@ public struct CalendarDate: Sendable, Hashable, Comparable, CustomStringConverti
 public struct WallTime: Sendable, Hashable, Comparable, CustomStringConvertible {
     public let minutesSinceMidnight: Int
 
+    public static let midnight = WallTime(minutesSinceMidnight: 0)
+
+    /// The time minutes after midnight, taken within a day.
+    public init(minutesSinceMidnight minutes: Int) {
+        minutesSinceMidnight = (minutes % 1440 + 1440) % 1440
+    }
+
     public init(parsing text: String) throws {
         guard let runs = digitRuns(of: text, shaped: "dd:dd"), runs[0] < 24, runs[1] < 60 else {
             throw WireFormatError("\(text) is not a wall time HH:MM")

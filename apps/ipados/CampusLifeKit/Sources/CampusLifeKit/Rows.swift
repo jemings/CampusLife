@@ -503,4 +503,68 @@ extension StoreDatabase {
             """
         ).first?.integer("n") ?? 0
     }
+
+    // MARK: review (Android's REVIEW_LAYERS, reaches, holding, rowsIn)
+
+    /// The cached rows the Inbox reads: Suggestions, Captures, Attachments, Relations, and the Artifacts that may be web
+    /// snapshots or extractions.
+    func reviewCached() throws -> [CachedRow] {
+        try connection.rows(
+            """
+            SELECT * FROM entity_cache WHERE entity IN ('suggestion', 'capture', 'attachment', 'relation')
+                OR (entity = 'artifact' AND (instr(data, '"web_snapshot"') > 0 OR instr(data, '"extraction"') > 0))
+            """
+        ).map(cachedRow)
+    }
+
+    /// The outbox rows the Inbox reads: every decision on a Suggestion, and the unfinished creates of Relations.
+    func reviewOutbox() throws -> [OutboxRow] {
+        try connection.rows(
+            """
+            SELECT * FROM mutation_outbox WHERE entity = 'suggestion'
+                OR (entity = 'relation' AND state IN (\(placeholders(overlaidStates.count))))
+            ORDER BY seq
+            """,
+            columns(overlaidStates)
+        ).map(outboxRow)
+    }
+
+    /// Whether a cached Relation, or one this device's unfinished create makes, has anchor at either end. A Relation's
+    /// id is from|type|to, and neither end holds | (relation/relation.json id), so its ends are read from the id.
+    func reaches(_ anchor: String) throws -> Bool {
+        try connection.rows(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM entity_cache WHERE entity = 'relation'
+                    AND (substr(id, 1, length(?1) + 1) = ?1 || '|' OR substr(id, -length(?1) - 1) = '|' || ?1)
+                UNION ALL
+                SELECT 1 FROM mutation_outbox WHERE entity = 'relation' AND op = 'create'
+                    AND state IN ('held', 'pending', 'acked', 'pulling')
+                    AND (substr(entity_id, 1, length(?1) + 1) = ?1 || '|' OR substr(entity_id, -length(?1) - 1) = '|' || ?1)
+            ) AS reached
+            """,
+            [.text(anchor)]
+        ).first?.integer("reached") == 1
+    }
+
+    /// The cached rows of entity whose JSON holds text somewhere: a narrowing a caller checks on the decoded rows.
+    func cached(entity: String, holding text: String) throws -> [CachedRow] {
+        try connection.rows("SELECT * FROM entity_cache WHERE entity = ? AND instr(data, ?) > 0", [.text(entity), .text(text)])
+            .map(cachedRow)
+    }
+
+    /// The cached rows of entity among ids, at most 500 ids a query, under SQLite's least limit of bound variables.
+    func cached(entity: String, ids: [String]) throws -> [CachedRow] {
+        var rows: [CachedRow] = []
+        var rest = ids[...]
+        while !rest.isEmpty {
+            let chunk = rest.prefix(500)
+            rest = rest.dropFirst(chunk.count)
+            rows += try connection.rows(
+                "SELECT * FROM entity_cache WHERE entity = ? AND id IN (\(placeholders(chunk.count)))",
+                [.text(entity)] + chunk.map { .text($0) }
+            ).map(cachedRow)
+        }
+        return rows
+    }
 }

@@ -7,12 +7,21 @@ import Wire
 /// The Hub the UI tests talk to (#16 PR8 decision 8): a transport inside the app, on only when a Debug build is launched
 /// with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
 /// https://fake-hub.invalid, with a data folder and a Keychain service of the launch's own. "pairing" starts unpaired;
-/// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, and an open conflict on that note's
-/// body. A conflict.resolve it takes resolves the record in its feed, as the Hub does.
+/// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, an open conflict on that note's body,
+/// and an open Suggestion of a note citing the PDF's second page. A conflict.resolve it takes resolves the record in its
+/// feed, and a suggestion.accept or dismiss decides the Suggestion, an accept of a create_item making its Item, as the
+/// Hub does; the app shows the edits of the last accept it took (uitest.took). With -UITestHubTrouble it makes one
+/// trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to the
+/// Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body 503.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
         case seeded
+    }
+
+    enum Trouble: String {
+        case refusesDecisions = "refuses-decisions"
+        case dropsFirstExcerpt = "drops-first-excerpt"
     }
 
     static let url = URL(string: "https://fake-hub.invalid")!
@@ -26,6 +35,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let attachment = "7d444840-9dc0-41c2-8a1b-5f0b6e8f3a21"
     static let note = "9b2f6c1e-4a3d-4e8b-9c7a-2d1e0f3a4b5c"
     static let record = "3e5a7c9d-1b2f-4d6e-8a0c-4f6b8d0e2a1c"
+    static let suggestion = "5c7e9a1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b"
+    static let artifact = "8e0a2c4d-6f8b-4d0e-a2c4-6e8a0c2e4a6c"
 
     private struct Row {
         let entity: String
@@ -39,18 +50,35 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private var seq: Int64 = 0
     private var results: [String: JSONValue] = [:]
     private var blobs: [String: Data] = [:]
+    private let trouble: Trouble?
+    /// The edits of the last suggestion.accept taken, as JSON; empty before one.
+    private var took = ""
+    /// The extraction body whose first fetch is dropped, until it is.
+    private var dropping: String?
 
-    init(_ scenario: Scenario) {
+    init(_ scenario: Scenario, trouble: Trouble? = nil) {
+        self.trouble = trouble
         if scenario == .seeded { seed() }
+    }
+
+    /// The edits of the last suggestion.accept taken, as JSON; empty before one.
+    func tookEdits() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return took
     }
 
     /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
     /// transport, and for "seeded" a pairing as soon as the passes can run.
-    static func launch(_ name: String) throws -> Launch {
+    static func launch(_ name: String, trouble named: String?) throws -> Launch {
         guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
+        let trouble = try named.map { named in
+            guard let trouble = Trouble(rawValue: named) else { throw OpenFailure(description: "no UI test trouble \(named)") }
+            return trouble
+        }
         let directory = FileManager.default.temporaryDirectory.appending(path: "uitest-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let hub = UITestHub(scenario)
+        let hub = UITestHub(scenario, trouble: trouble)
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
@@ -58,7 +86,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             started: { parts in
                 guard scenario == .seeded else { return }
                 _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
-            }
+            },
+            took: { hub.tookEdits() }
         )
     }
 
@@ -119,6 +148,18 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             if case .string(let entity)? = mutation["entity"], case .string(let rowID)? = mutation["id"], case .object(let set)? = mutation["set"] {
                 written(entity, rowID, set)
             }
+        case .string("suggestion.accept")?, .string("suggestion.dismiss")?:
+            if trouble == .refusesDecisions {
+                let refused: JSONValue = .object(["mutation_id": .string(id), "result": .string("rejected"), "reason": .string("schema")])
+                results[id] = refused
+                return refused
+            }
+            if mutation["op"] == .string("suggestion.accept") {
+                took = mutation["edits"].flatMap { try? WireJSON.encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            }
+            if case .string(let suggestionID)? = mutation["suggestion_id"] {
+                decide(suggestionID, accepting: mutation["op"] == .string("suggestion.accept"), edits: mutation["edits"])
+            }
         case .string("conflict.resolve")?:
             if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
                case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
@@ -136,6 +177,33 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("applied")])
         results[id] = result
         return result
+    }
+
+    /// As the Hub's suggestions.py: an open Suggestion moves once, and accepting a create_item makes the Item with the
+    /// edits over the proposal, recorded as created_item_id.
+    private func decide(_ id: String, accepting: Bool, edits: JSONValue?) {
+        guard var row = rows["suggestion/\(id)"]?.data, row["state"] == .string("open") else { return }
+        row["state"] = .string(accepting ? "accepted" : "dismissed")
+        if accepting, row["action"] == .string("create_item"), case .object(var item)? = row["proposed"] {
+            if case .object(let changed)? = edits {
+                for (key, value) in changed {
+                    if key.hasPrefix("fields.") {
+                        var fields: [String: JSONValue] = [:]
+                        if case .object(let members)? = item["fields"] { fields = members }
+                        fields[String(key.dropFirst("fields.".count))] = value
+                        item["fields"] = .object(fields)
+                    } else {
+                        item[key] = value
+                    }
+                }
+            }
+            let made = UUID().uuidString.lowercased()
+            item["id"] = .string(made)
+            item["schema_version"] = .integer(1)
+            write("item", made, item)
+            row["created_item_id"] = .string(made)
+        }
+        write("suggestion", id, row)
     }
 
     private func written(_ entity: String, _ id: String, _ set: [String: JSONValue]) {
@@ -179,6 +247,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     /// GET /v1/blobs/{sha256} as sync_blobs.py answers it: the whole Blob, or with Range bytes=N- the rest from N.
     private func blob(_ sha256: String, range: String?) -> HubResponse {
         guard let bytes = blobs[sha256] else { return refusal(404, "not_found") }
+        if sha256 == dropping {
+            dropping = nil
+            return refusal(503, "unavailable")
+        }
         let size = bytes.count
         var headers = ["Content-Type": "application/octet-stream", "ETag": "\"\(sha256)\""]
         guard let range, range.hasPrefix("bytes="), range.hasSuffix("-"), let from = Int(range.dropFirst("bytes=".count).dropLast()) else {
@@ -228,6 +300,54 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 "from_hash": .string(textHash("트리는 계층 구조다.")), "to": .string("트리는 계층을 이루는 비선형 구조다."),
             ])]),
         ])
+        var evidence: [JSONValue] = [.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])]
+        if trouble == .dropsFirstExcerpt { evidence.append(page()) }
+        suggest(citing: sha, evidence: evidence)
+    }
+
+    /// An open Suggestion of a note, citing evidence, the second page of the course's PDF first.
+    private func suggest(citing sha: String, evidence: [JSONValue]) {
+        write("suggestion", Self.suggestion, [
+            "id": .string(Self.suggestion), "source_artifact_id": .string(Self.artifact), "action": .string("create_item"),
+            "proposed": .object(["kind": .string("note"), "title": .string("트리 순회 정리"), "fields": .object([:])]),
+            "evidence": .array(evidence), "fingerprint": .string(sha), "state": .string("open"),
+        ])
+    }
+
+    static let snapshotArtifact = "4b6d8f0a-2c4e-4a6b-8d0f-2a4c6e8a0b2d"
+    static let extractionArtifact = "6d8f0a2c-4e6a-4b8d-9f2a-4c6e8a0b2d4f"
+
+    /// A web page the Hub fetched, its extraction and the body of that extraction, whose first fetch is dropped: the
+    /// web_snapshot evidence citing it.
+    private func page() -> JSONValue {
+        let html = Data("<html><body><p>순회 과제는 3월 16일까지입니다.</p></body></html>".utf8)
+        let snapshot = Self.digest(html)
+        blobs[snapshot] = html
+        let ref = #"{"block_index":0,"blob":"\#(snapshot)","heading_path":[],"kind":"doc_path","v":1}"#
+        let block = #"{"block_type":"paragraph","id":"\#(String(repeating: "0", count: 63))1","refs":[\#(ref)],"text":"순회 과제는 3월 16일까지입니다."}"#
+        let extracted = Data(#"{"blob":"\#(snapshot)","blocks":[\#(block)],"extractor":{"id":"html","params":{},"version":"1"},"v":1}"#.utf8)
+        let body = Self.digest(extracted)
+        blobs[body] = extracted
+        dropping = body
+        let url = "https://dept.example.invalid/notice"
+        write("artifact", Self.snapshotArtifact, [
+            "id": .string(Self.snapshotArtifact), "artifact_type": .string("web_snapshot"), "subject_ref": .string("capture:\(Self.capture)"),
+            "job_key": .string("web_snapshot:\(snapshot)"), "pipeline_version": .string("1"), "input_hashes": .array([]),
+            "content_blob": .string(snapshot), "created_at": .string("2026-03-02T00:40:00.000Z"),
+            "fetched": .object(["final_url": .string(url), "media_type": .string("text/html")]),
+        ])
+        write("artifact", Self.extractionArtifact, [
+            "id": .string(Self.extractionArtifact), "artifact_type": .string("extraction"), "subject_ref": .string("blob:\(snapshot)"),
+            "job_key": .string("extraction:\(snapshot)"), "pipeline_version": .string("1"), "input_hashes": .array([.string(snapshot)]),
+            "content_blob": .string(body), "created_at": .string("2026-03-02T00:41:00.000Z"),
+        ])
+        return .object(["v": .integer(1), "kind": .string("web_snapshot"), "blob": .string(snapshot), "url": .string(url)])
+    }
+
+    private static func digest(_ data: Data) -> String {
+        var digest = SHA256()
+        digest.update(data)
+        return digest.hex()
     }
 
     /// A PDF of count pages, each saying its number.

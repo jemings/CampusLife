@@ -92,6 +92,25 @@ public enum ItemFields: Sendable, Hashable {
         .term, .course, .lectureSession, .assignment, .exam, .task, .note, .event, .announcement, .opportunity, .organization,
     ]
 
+    /// The field names item/fields/<kind>.json defines for a known kind; none for another.
+    public static func names(of kind: ItemKind) -> Set<String> {
+        switch kind {
+        case ItemKind.term: ["year", "semester", "starts_on", "ends_on"]
+        case ItemKind.course: ["term_id", "instructor", "room", "credits", "schedule_slots", "default_cloud_policy", "confirm_each_send"]
+        case ItemKind.lectureSession: ["course_id", "date"]
+        case ItemKind.assignment: ["course_id", "due_text", "submission", "progress", "priority", "reminders"]
+        case ItemKind.exam: ["course_id", "scope_text", "priority", "reminders"]
+        case ItemKind.task: ["progress", "priority", "reminders"]
+        case ItemKind.note: ["forked_from_artifact", "refs"]
+        case ItemKind.event: ["category", "place_text", "organization_id", "url", "reminders"]
+        case ItemKind.announcement: ["category", "organization_id", "url", "reminders"]
+        case ItemKind.opportunity:
+            ["category", "eligibility_text", "due_text", "organization_id", "url", "documents_text", "progress", "priority", "reminders"]
+        case ItemKind.organization: ["category", "url"]
+        default: []
+        }
+    }
+
     public static func read(kind: ItemKind, fields: [String: JSONValue]) throws -> ItemFields {
         let json = JSONValue.object(fields)
         switch kind {

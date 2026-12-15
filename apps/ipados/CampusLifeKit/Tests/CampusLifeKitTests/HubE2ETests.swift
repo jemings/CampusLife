@@ -84,6 +84,41 @@ struct HubE2ETests {
         #expect(old.code == .unauthorized)
 
         try aNoteEditedFromAStaleViewMeetsAConflictThatAdoptingResolves(store, hub: renewed)
+        try theSeededSuggestionIsAcceptedWithAnEdit(store, hub: renewed)
+    }
+
+    /// The title of the note the Suggestion hub_session.py seeds proposes, the one this accept edits it to, and the
+    /// synthetic Capture its one Locator rests on.
+    static let seededTitle = "e2e 검토 메모"
+    static let editedTitle = "e2e 검토 메모 (고침)"
+    static let seededCapture = "9b2e4c1a-7d3f-4e8b-a6c5-1f0d2e3c4b5a"
+
+    /// #16 PR8c, as Android's HubE2eTest: the Suggestion hub_session.py seeds is accepted with an edit, and the Hub's own
+    /// suggestion.accept makes the Item and its evidence Relation, which takes the Capture out of the Inbox.
+    func theSeededSuggestionIsAcceptedWithAnEdit(_ store: StoreFixture, hub: HubClient) throws {
+        let clock = store.clock
+        let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion) { clock.now }
+        let review = Review(db: store.db)
+        #expect(try engine.run(allowLarge: false) == .synced())
+        let before = try review.shown()
+        let card = try #require(before.cards.first { card in
+            if case .newItem(let item) = card.suggestion.proposal() { return item.title == Self.seededTitle }
+            return false
+        })
+        #expect(card.suggestion.locators() == [.mediaTime(anchor: .capture(Self.seededCapture), startMs: 1_930_000, endMs: 1_985_000)])
+        #expect(before.captures.map(\.id).contains(Self.seededCapture))
+
+        #expect(try review.accept(card.id, changes: [.title: .text(Self.editedTitle)]))
+        #expect(try engine.run(allowLarge: false) == .synced())
+
+        let accept = try #require(try store.db.outboxRows(in: TransferState.allCases).last { $0.entityID == card.id })
+        #expect(try MutationResult.decoded(accept.result)?.result == .applied)
+        let after = try review.shown()
+        #expect(after.card(card.id)?.decision == .accepted(Review.MadeItem(title: Self.editedTitle, kind: .note)))
+        let row = try #require(try store.db.cached(entity: "suggestion", id: card.id))
+        let made = try #require(try Suggestion.read(WireJSON.decode([String: JSONValue].self, from: Data(row.data.utf8))).createdItemID)
+        #expect(try store.db.cached(entity: "relation", id: "item:\(made)|evidence|capture:\(Self.seededCapture)") != nil)
+        #expect(!after.captures.map(\.id).contains(Self.seededCapture))
     }
 
     /// #16 PR8a: a note saved from what an earlier edit saw meets the Hub's conflict; the record comes with the pull,

@@ -17,10 +17,13 @@ final class AppServices {
     let status: SyncStatus
     let schedule: ForegroundSchedule
     let materials: MaterialsScreen
+    let inbox: InboxScreen
     let notes: NotesScreen
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
+    /// What a UI test's Hub took in the last accept's edits; nil outside a UI test launch.
+    private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
     private let scheduler: AlarmScheduler
     private var zoneChanges: NSObjectProtocol?
@@ -36,6 +39,10 @@ final class AppServices {
         self.status = status
         schedule = parts.schedule
         materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+        inbox = InboxScreen(
+            review: parts.review, excerpts: parts.excerpts, work: work,
+            fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
+        )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
@@ -75,6 +82,7 @@ final class AppServices {
                 transports: launch.transports
             )
             let services = AppServices(parts: parts)
+            services.took = launch.took
             launch.started(parts)
             return .success(services)
         } catch {
@@ -85,6 +93,7 @@ final class AppServices {
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
+        inbox.reload()
         notes.reload()
         conflicts.reload()
         rejected.reload()
@@ -119,11 +128,13 @@ struct Launch {
     let transports: Transports
     /// Runs once the passes can run.
     let started: (Parts) -> Void
+    /// What the UI test's Hub took in the last accept's edits.
+    var took: (@Sendable () -> String)? = nil
 
     static func current() throws -> Launch {
         #if DEBUG
         if let scenario = UserDefaults.standard.string(forKey: "UITestHub") {
-            return try UITestHub.launch(scenario)
+            return try UITestHub.launch(scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"))
         }
         #endif
         return Launch(directory: try Parts.dataDirectory(), keychainService: Parts.keychainService, transports: .live, started: { _ in })
@@ -152,6 +163,8 @@ struct Parts {
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     let conflicts: Conflicts
+    let review: Review
+    let excerpts: Excerpts
     let rejected: Rejected
     let alarmSettings: AlarmSettings
     let alarms: AlarmScheduler
@@ -201,6 +214,9 @@ struct Parts {
         }
         items = UserData(db: db, wrote: wrote)
         conflicts = Conflicts(db: db, wrote: wrote)
+        review = Review(db: db, wrote: wrote)
+        let fetched = materials
+        excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,

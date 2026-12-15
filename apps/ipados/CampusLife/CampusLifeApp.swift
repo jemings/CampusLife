@@ -37,8 +37,9 @@ struct CampusLifeApp: App {
     }
 }
 
-/// The sidebar sections of the shell; each scene keeps the one chosen. The Inbox joins them with its screen (#16 8c).
+/// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
+    case inbox
     case materials
     case notes
     case conflicts
@@ -51,6 +52,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .inbox: "Inbox"
         case .materials: "Hub의 자료"
         case .notes: "노트"
         case .conflicts: "충돌"
@@ -63,6 +65,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .inbox: "tray"
         case .materials: "folder"
         case .notes: "note.text"
         case .conflicts: "exclamationmark.2"
@@ -72,6 +75,16 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .sync: "arrow.triangle.2.circlepath"
         }
     }
+
+    /// The count a section's row shows: what waits on the user in the Inbox, the open conflicts, the refused writes.
+    func badge(inbox: Int, conflicts: Int, rejected: Int) -> Int {
+        switch self {
+        case .inbox: inbox
+        case .conflicts: conflicts
+        case .rejected: rejected
+        default: 0
+        }
+    }
 }
 
 struct RootView: View {
@@ -79,6 +92,7 @@ struct RootView: View {
     @ObservedObject var conflicts: ConflictsScreen
     @ObservedObject var rejected: RejectedScreen
     @ObservedObject var notes: NotesScreen
+    @ObservedObject var inbox: InboxScreen
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
@@ -89,18 +103,24 @@ struct RootView: View {
         conflicts = services.conflicts
         rejected = services.rejected
         notes = services.notes
+        inbox = services.inbox
     }
 
     var body: some View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
-                    .badge(count(section))
+                    .badge(section.badge(inbox: inbox.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")
         } detail: {
             switch SidebarSection(rawValue: chosen) ?? .link {
+            case .inbox:
+                InboxView(screen: services.inbox, jump: { locator in
+                    services.open(locator)
+                    go(.materials)
+                })
             case .materials:
                 MaterialsView(screen: services.materials, toPairing: { go(.link) })
             case .notes:
@@ -137,17 +157,15 @@ struct RootView: View {
                 SyncView(status: services.status)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // Read as RootView draws again, which it does as the Inbox reads again after a pass.
+            if let took = services.took?(), !took.isEmpty {
+                Text(took).font(.caption2).padding(4).allowsHitTesting(false).accessibilityIdentifier("uitest.took")
+            }
+        }
         .task {
             services.pairing.load()
             services.reload()
-        }
-    }
-
-    private func count(_ section: SidebarSection) -> Int {
-        switch section {
-        case .conflicts: conflicts.records.count
-        case .rejected: rejected.entries.count
-        default: 0
         }
     }
 
