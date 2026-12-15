@@ -92,7 +92,20 @@ public enum Proposal: Sendable, Hashable {
     case unknown(action: String, json: [String: JSONValue])
 
     public static func read(action: String, proposed: [String: JSONValue]) -> Proposal {
-        .unknown(action: action, json: proposed)
+        let json = JSONValue.object(proposed)
+        switch action {
+        case "create_item":
+            if let item = try? json.decoded(as: ItemData.self) { return .newItem(item) }
+        case "patch_item":
+            if case .string(let id)? = proposed["id"], let set = try? proposed["set"]?.decoded(as: [String: SetEntry].self) {
+                return .itemPatch(id: id, set: set)
+            }
+        case "add_relation":
+            if let relation = try? json.decoded(as: Relation.self) { return .newRelation(relation) }
+        default:
+            break
+        }
+        return .unknown(action: action, json: proposed)
     }
 }
 
@@ -112,7 +125,19 @@ public struct Snapshot: Sendable, Hashable {
     /// as, by sha256: the Blob a web_snapshot Locator anchors (D13). Of two Artifacts of one Blob, the one whose
     /// (created_at, id) is greatest tells, as currentArtifact picks (Android's snapshotsOf).
     public static func of(_ artifacts: [[String: JSONValue]]) -> [String: Snapshot] {
-        [:]
+        var current: [String: [String: JSONValue]] = [:]
+        for artifact in artifacts where text(artifact["artifact_type"]) == "web_snapshot" {
+            guard let blob = text(artifact["content_blob"]) else { continue }
+            if let kept = current[blob], order(kept) >= order(artifact) { continue }
+            current[blob] = artifact
+        }
+        return current.compactMapValues { artifact in
+            guard case .object(let fetched)? = artifact["fetched"], let finalURL = text(fetched["final_url"]),
+                  let mediaType = text(fetched["media_type"]), let created = text(artifact["created_at"]),
+                  let at = try? Instant(parsing: created)
+            else { return nil }
+            return Snapshot(finalURL: finalURL, mediaType: mediaType, fetchedAt: at)
+        }
     }
 
     private static func order(_ artifact: [String: JSONValue]) -> (String, String) {

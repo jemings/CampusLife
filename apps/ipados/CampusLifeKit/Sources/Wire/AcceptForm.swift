@@ -111,7 +111,34 @@ public struct AcceptForm: Sendable {
     /// Item a patch_item changes, or nil when it is not cached; other actions take none, and a row of another Item is
     /// not used.
     public static func of(_ suggestion: Suggestion, zone: TimeZone, item: [String: JSONValue]? = nil) -> AcceptForm? {
-        nil
+        guard suggestion.acceptable else { return nil }
+        let proposed = suggestion.proposed
+        switch suggestion.proposal() {
+        case .newItem(let data):
+            let names = ItemFields.names(of: data.kind)
+            let cells = Cell.allCases.filter { cell in cell.field.map(names.contains) ?? true }
+            var fields: [String: JSONValue] = [:]
+            if case .object(let members)? = proposed["fields"] { fields = members }
+            let proposals = present(cells) { cell in cell.field.map { fields[$0] } ?? proposed[cell.key] }
+            return AcceptForm(cells: cells, proposals: proposals, befores: [:], outside: [:], zone: zone)
+        case .itemPatch:
+            guard case .object(let set)? = proposed["set"] else { return nil }
+            let cells = Cell.allCases.filter { set[$0.key] != nil }
+            func entry(_ cell: Cell, _ side: String) -> JSONValue? {
+                guard case .object(let members)? = set[cell.key] else { return nil }
+                return members[side]
+            }
+            let row = item.flatMap { $0["id"] == proposed["id"] ? $0 : nil }
+            let outside = row.map { row in present(Cell.dates.filter { !cells.contains($0) }) { row[$0.key] } }
+            return AcceptForm(
+                cells: cells, proposals: present(cells) { entry($0, "to") }, befores: present(cells) { entry($0, "from") },
+                outside: outside, zone: zone
+            )
+        case .newRelation:
+            return AcceptForm(cells: [], proposals: [:], befores: [:], outside: [:], zone: zone)
+        case .unknown:
+            return nil
+        }
     }
 
     /// What cell holds before the user changes it.
@@ -134,7 +161,27 @@ public struct AcceptForm: Sendable {
     /// off sends the dates not changed too, in the form all-day takes. A cell not among cells, or a value of another
     /// type than its cell holds, is the caller's mistake and throws.
     public func edits(_ changes: [Cell: CellValue]) throws -> Edits {
-        .ok(nil)
+        for (cell, value) in changes {
+            try own(cell)
+            guard cell.takes(value) else { throw AcceptFormMisuse(description: "\(cell.key) does not take \(value)") }
+        }
+        var allDay = self.allDay
+        if case .flag(let on)? = changes[.allDay] { allDay = on }
+        var row: [Cell: JSONValue] = [:]
+        var edits: [String: JSONValue] = [:]
+        if allDay != self.allDay { edits[Cell.allDay.key] = .bool(allDay) }
+        for cell in cells where cell != .allDay {
+            let proposed = proposals[cell].map { normal(cell, $0) }
+            guard let value = changes[cell].flatMap({ written(cell, $0, allDay: allDay) }) ?? kept(cell, allDay: allDay) else { continue }
+            if value != proposed {
+                if let rule = broken(cell, value) { return .invalid(cell, rule) }
+                edits[cell.key] = value
+            }
+            row[cell] = value
+        }
+        row.merge(outside ?? [:]) { cell, _ in cell }
+        if let invalid = judged(row, allDay: allDay, changes: changes) { return invalid }
+        return .ok(edits.isEmpty ? nil : edits)
     }
 
     private func own(_ cell: Cell) throws {
