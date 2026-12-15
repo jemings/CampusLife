@@ -84,6 +84,57 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertEqual(page.label, "1 / 3쪽")
     }
 
+    /// #16 PR8a review #11: a note's evidence opens the cited page, not the first, through AppServices.open; the note
+    /// forked from an earlier AI note says a newer one came (PR8d decision 11).
+    func testANotesEvidenceOpensItsPageAndAForkSaysANewerNoteCame() {
+        let app = launch("seeded")
+        open(app, section: "notes")
+        let note = showing(app, "가져온 트리 노트")
+        XCTAssertTrue(note.waitForExistence(timeout: Self.wait))
+        note.tap()
+
+        XCTAssertTrue(element(app, "note.newer").waitForExistence(timeout: Self.wait), "no 새 버전 있음 banner")
+        let evidence = element(app, "note.evidence.1.0")
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+
+        let page = element(app, "pdf-page")
+        if !page.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the evidence opened no PDF")
+        }
+        XCTAssertEqual(page.label, "2 / 3쪽")
+    }
+
+    /// #16 PR8d: 강의 → the session → its AI note, the model's text as written → a citation of the recording plays it
+    /// beside its transcript, the line heard there marked, and a tap on another line plays from it.
+    func testALectureNotesEvidencePlaysTheRecordingBesideItsTranscript() {
+        let app = launch("seeded")
+        open(app, section: "lectures")
+        let session = showing(app, "3주차 트리 순회")
+        XCTAssertTrue(session.waitForExistence(timeout: Self.wait))
+        session.tap()
+
+        XCTAssertTrue(showing(app, "전위 순회는 **뿌리**를 먼저 방문한다.").waitForExistence(timeout: Self.wait), "the note's text is not shown as written")
+        XCTAssertTrue(showing(app, "1개 제외").exists, "the note's warning is not shown")
+        let evidence = element(app, "lecture.evidence.1.0")
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+
+        let first = element(app, "transcript.line.0")
+        if !first.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the recording opened without its transcript")
+        }
+        XCTAssertTrue(element(app, "media-pane").exists, "no player")
+        XCTAssertTrue(eventually { first.value as? String == "지금" }, "the line heard at 0:01 is not marked: \(String(describing: first.value))")
+
+        let second = element(app, "transcript.line.1")
+        second.tap()
+        XCTAssertTrue(eventually { second.value as? String == "지금" }, "a tap on a line did not play from it")
+        XCTAssertNotEqual(first.value as? String, "지금")
+    }
+
     func testTakingTheKeptValueResolvesTheConflict() {
         let app = launch("seeded")
         open(app, section: "conflicts")
