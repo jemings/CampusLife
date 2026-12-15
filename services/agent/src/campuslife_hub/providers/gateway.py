@@ -3,10 +3,11 @@
 call(capability, inputs, payload) answers, or says why it did not with Denied(reason, estimate); the caller decides
 what a denial becomes (a job: Denied.blocked(); a request in the local UI: a confirmation page, from the estimate).
 In one write transaction it judges the call and, when the call may go, appends provider_send to the audit log, so
-the send is on disk before the network is touched and a Hub that stops during the call still knows it sent; the
-answer appends provider_result with what was used and what it cost. Judging, in order:
+the send is on disk before the network is touched and a Hub that stops during the call still knows it sent; an
+external send also records there the Blobs its inputs reached, from the trace that judged it (providers.sent, #8
+decision 30). The answer appends provider_result with what was used and what it cost. Judging, in order:
 1. A job_key that already made an Artifact calls nothing (AlreadyMade): what a job made is not bought twice (D4).
-2. The effective policy of the inputs (policy.effective_policy; no input is a ValueError). blocked goes nowhere, so
+2. The effective policy of the inputs (policy.traced; no input is a ValueError). blocked goes nowhere, so
    it is policy_blocked before anything else is looked at; a provider inside the Hub takes local_only; an external one
    takes only cloud_allowed and only when allowed.
 3. Something to send to: a route, an adapter and, for an external provider, a key it can use (not_set_up otherwise).
@@ -42,6 +43,7 @@ from . import settings as provider_settings
 from .approvals import ApprovalKind, approval
 from .keys import KeyStore, KeyUnusable
 from .openai import OpenAI
+from . import sent
 from .spending import spent
 
 CLOUD = "cloud_allowed"
@@ -158,6 +160,8 @@ class _Allowed:
     key: str | None = field(repr=False)
     confirmed: bool
     budget_approved: bool
+    reached: frozenset[str]
+    """The Blobs the inputs reached in the trace that judged them: what the send records it went out of (#8 decision 30)."""
 
 
 def adapters() -> dict[str, Provider]:
@@ -315,6 +319,8 @@ class ProviderGateway:
             "local": decided.estimate.local, "inputs": list(inputs), "bytes": payload.size, "policy": decided.estimate.policy,
             "confirmed": decided.confirmed, "budget_approved": decided.budget_approved, "estimate_usd": _usd(decided.estimate.cost_usd),
         })
+        if not decided.estimate.local:
+            sent.record(tx, call_id, decided.reached)
         return _Send(call_id, decided.key)
 
     def _judge(
@@ -325,7 +331,8 @@ class ProviderGateway:
             made = tuple(artifact_id for (artifact_id,) in tx.execute("SELECT id FROM artifacts WHERE job_key = ? ORDER BY id", (job_key,)))
             if made:
                 return AlreadyMade(job_key, made)
-        effective = policy.effective_policy(tx, inputs)
+        traced = policy.traced(tx, inputs)
+        effective = traced.policy
         settings = provider_settings.read(tx)
         local = provider is not None and provider.local
         cost = Decimal(0) if local else None if route is None else _cost(settings, route, units)
@@ -371,4 +378,4 @@ class ProviderGateway:
                 if approved is None or not approved.covers(job_total):
                     return Denied(DenyReason.BUDGET_BLOCKED, estimate, f"a send of {cost} USD would pass the budget")
                 budget_approved = True
-        return _Allowed(estimate, key, confirmed, budget_approved)
+        return _Allowed(estimate, key, confirmed, budget_approved, traced.blobs)

@@ -8,13 +8,15 @@ back to where a policy is kept, at the call, so a policy made stricter stops the
 - a Capture takes its Attachments', and a link Capture without one takes D8's resolution: the default of the courses
   it is about, else GLOBAL_DEFAULT_CLOUD_POLICY (#63).
 The effective policy is the strictest of everything reached. No input, or an input that reaches no policy, is a
-ValueError: the closed side.
+ValueError: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
+(#8 decision 30), so judging a send and recording it read the one trace.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from campuslife_contracts import effective_cloud_policy
 
@@ -129,9 +131,33 @@ def _reach(runner: Tx | Snapshot, inputs: Iterable[str]) -> _Reached:
     return reached
 
 
+@dataclass(frozen=True)
+class Traced:
+    """What a call's inputs trace back to, read once: the effective policy, and what a send of them reaches (#8 decision
+    30), the Blobs and the Captures. The gateway judges a send by the one and records it by the other, so what was sent
+    is what was judged."""
+
+    policy: str
+    blobs: frozenset[str]
+    """Every Blob on the way: a blob: input, the Blobs an Artifact was made of, those of an Attachment or a Capture."""
+    captures: frozenset[str]
+
+
+def traced(runner: Tx | Snapshot, inputs: Iterable[str]) -> Traced:
+    """The strictest cloud_policy over everything the inputs trace back to, read now, with the Blobs and Captures reached."""
+    reached = _reach(runner, inputs)
+    blobs = {ref.removeprefix("blob:") for ref in reached.traced if ref.startswith("blob:")}
+    blobs |= {attachment["blob_sha256"] for attachment in reached.attachments.values()}
+    captures = {attachment["capture_id"] for attachment in reached.attachments.values()} | reached.bare_captures
+    return Traced(_strictest(runner, reached), frozenset(blobs), frozenset(captures))
+
+
 def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
     """The strictest cloud_policy over everything the inputs trace back to, read now."""
-    reached = _reach(runner, inputs)
+    return traced(runner, inputs).policy
+
+
+def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
     policies = []
     for attachment_id, attachment in reached.attachments.items():
         policies.append(attachment["cloud_policy"])
