@@ -22,9 +22,10 @@ final class NotesTests {
     }
 
     @Test func theListHoldsNotesOnlyThoseMadeHereFirstThenTheHubsNewestFirst() throws {
-        let older = try cached(title: "옛 노트")
+        // The cache reads rows by id: the older note's id sorts last, so only the rev order puts the newer first.
+        let older = try cached(title: "옛 노트", id: "ffffffff-ffff-4fff-bfff-ffffffffffff")
         try pull(row(UUID().uuidString.lowercased(), kind: "course", title: "자료구조"))
-        let newer = try cached(title: "새 노트")
+        let newer = try cached(title: "새 노트", id: "00000000-0000-4000-8000-000000000000")
         let made = try notes.create(title: "여기서 쓴 노트", body: "")
 
         let listed = try notes.list()
@@ -177,8 +178,9 @@ final class NotesTests {
         try #require(try notes.list().first { $0.id == id })
     }
 
-    func cached(title: String, body: String? = nil, fields: [String: JSONValue] = [:]) throws -> String {
-        let id = UUID().uuidString.lowercased()
+    func cached(
+        title: String, body: String? = nil, fields: [String: JSONValue] = [:], id: String = UUID().uuidString.lowercased()
+    ) throws -> String {
         try pull(row(id, kind: "note", title: title, body: body, fields: fields))
         return id
     }

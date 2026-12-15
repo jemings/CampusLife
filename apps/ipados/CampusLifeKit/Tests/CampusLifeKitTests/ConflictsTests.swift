@@ -246,8 +246,9 @@ final class ConflictsTests {
 
     @Test func twoOpenRecordsShowTheOneTheHubChangedLastFirst() throws {
         let id = try cached(["title": .string("A"), "body": .string("본문")])
-        let older = try pullRecord(id, ["title": .string("B")])
-        let newer = try pullRecord(id, ["body": .string("C")])
+        // The cache reads rows by id: the older record's id sorts last, so only the rev order puts the newer first.
+        let older = try pullRecord(id, ["title": .string("B")], record: "ffffffff-ffff-4fff-bfff-ffffffffffff")
+        let newer = try pullRecord(id, ["body": .string("C")], record: "00000000-0000-4000-8000-000000000000")
 
         #expect(try conflicts.shown().map(\.id) == [newer, older])
     }
@@ -370,6 +371,45 @@ final class ConflictsTests {
         #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
     }
 
+    @Test func aRefusedResolveOfAnotherRecordAfterTheEarlierRefusedResolveWasDroppedSaysNothingWasRestored() throws {
+        let rejected = Rejected(db: store.db)
+        let id = try cached(["title": .string("A"), "deleted_at": .string("2026-03-01T00:00:00.000Z")])
+        let earlier = try pullRecord(id, ["title": .string("B")])
+        let first = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(earlier, choices: [first.units[0].unit: .submitted], seen: first.seen)
+        let batch = try store.sync.nextBatch()
+        try #require(batch.count == 2)
+        try store.sync.onResults([
+            MutationResult(mutationID: batch[0].mutationID, result: .applied),
+            MutationResult(mutationID: batch[1].mutationID, result: .rejected, reason: .schema),
+        ])
+        let refused = try #require(try rejected.shown().first { $0.entityID == earlier })
+        #expect(try rejected.discard(refused.seq))
+        // Another device closes the earlier record; the target is out of the trash.
+        try pull(item(id, ["title": .string("A")]), recordChange(earlier, id, ["title": .string("B")], resolved: true))
+        let later = try pullRecord(id, ["title": .string("C")])
+        let second = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(later, choices: [second.units[0].unit: .submitted], seen: second.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
+    @Test func aRestoreFollowedByAWriteOfItsTargetIsNotTheRestoreOfALaterRefusedResolve() throws {
+        let id = try cached(["title": .string("A"), "deleted_at": .string("2026-03-01T00:00:00.000Z")])
+        try store.db.enqueue(.restore(Restore(mutationID: UUID().uuidString.lowercased(), entity: .item, id: id)), state: .pending)
+        try answer(.applied)
+        try pull(item(id, ["title": .string("A")]))
+        try store.items.patch(EntityRef(entity: .item, id: id), ["body": .string("고친 본문")])
+        try answer(.applied)
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
     @Test func aResolveTheHubAnsweredConflictShowsTheHubsValueForTheKeyItLost() throws {
         let id = try cached(["title": .string("A"), "body": .string("허브 본문")])
         let record = try pullRecord(id, ["title": .string("보낸 제목"), "body": .string("보낸 본문")])
@@ -449,8 +489,9 @@ final class ConflictsTests {
     }
 
     /// A record of a patch to item id that set each key to its value, from a value another device saw.
-    func pullRecord(_ id: String, _ to: [String: JSONValue], resolved: Bool = false) throws -> String {
-        let record = UUID().uuidString.lowercased()
+    func pullRecord(
+        _ id: String, _ to: [String: JSONValue], resolved: Bool = false, record: String = UUID().uuidString.lowercased()
+    ) throws -> String {
         try pull(recordChange(record, id, to, resolved: resolved))
         return record
     }

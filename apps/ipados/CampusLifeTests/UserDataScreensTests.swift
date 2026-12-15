@@ -103,6 +103,24 @@ final class UserDataScreensTests {
         #expect(screen.records.map(\.state).sorted { "\($0)" < "\($1)" } == [.open, .sending])
     }
 
+    @Test func takingAValueForATargetGoneSinceTheSheetOpenedSaysTheTargetIsGone() throws {
+        let screen = ConflictsScreen(conflicts: Conflicts(db: db), work: work)
+        let id = try cachedEvent(trashed: false)
+        try pullRecord(id)
+        screen.reload()
+        let record = try #require(screen.records.first)
+        rev += 1
+        try pull(Change(entity: .item, id: id, rev: rev, deleted: true))
+
+        var queued: [Bool] = []
+        let choices = Dictionary(uniqueKeysWithValues: record.units.map { ($0.unit, Conflicts.Choice.submitted) })
+        screen.resolve(record, choices: choices) { queued.append($0) }
+
+        #expect(queued == [false])
+        #expect(screen.notice == .gone)
+        #expect(try sync.nextBatch().isEmpty)
+    }
+
     @Test func aRefusedWriteIsListedAndDroppedFromTheScreen() throws {
         let data = UserData(db: db)
         _ = try data.create(ItemData(kind: .course, title: "자료구조", fields: [:]))
@@ -169,9 +187,12 @@ final class UserDataScreensTests {
     }
 
     @Test func theAnswerTimeShowsInTheDisplayZoneWhateverTheDevicesZone() {
-        let when = RejectedView.when(answeredAtMs: 1_772_413_200_000)
+        let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
+
+        let when = RejectedView.when(answeredAtMs: 1_772_413_200_000, device: losAngeles)
 
         #expect(when.contains("10:00"))
+        #expect(when.contains("Mar 2"))
     }
 
     @Test func aRefusedResolveLeadsToItsRecordOnlyWhileItIsOpen() {
@@ -179,6 +200,22 @@ final class UserDataScreensTests {
         #expect(RejectedView.way(entity: "conflict_record", entityID: "r", notes: [], records: ["other"]) == nil)
         #expect(RejectedView.way(entity: "item", entityID: "n", notes: ["n"], records: []) == .note("n"))
         #expect(RejectedView.way(entity: "item", entityID: "n", notes: [], records: []) == nil)
+    }
+
+    @Test func aNoteWhoseTitleWasEmptiedStillAsksBeforeAnEvidenceOrTheBannerTakesItAway() throws {
+        var left: [NoteEditor.Exit] = []
+        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
+        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
+        editor.draft.title = ""
+        #expect(!editor.draft.canSave)
+
+        editor.request(.evidence(place))
+        #expect(editor.asking == .evidence(place))
+        editor.keepEditing()
+        editor.request(.conflict("record"))
+
+        #expect(editor.asking == .conflict("record"))
+        #expect(left.isEmpty)
     }
 
     // MARK: helpers

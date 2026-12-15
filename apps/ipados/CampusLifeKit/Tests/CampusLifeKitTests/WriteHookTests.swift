@@ -40,6 +40,17 @@ final class WriteHookTests {
         #expect(try store.sync.nextBatch().count == 1)
     }
 
+    @Test func aNewNoteSavedAgainQueuesNothingAndStartsNoPass() throws {
+        let notes = Notes(data: items)
+        let new = NewNote(title: "트리 정리", body: "")
+
+        _ = try notes.create(new)
+        _ = try notes.create(new)
+
+        #expect(counter.count == 1)
+        #expect(try store.sync.nextBatch().count == 1)
+    }
+
     @Test func aRefusedWriteStartsNoPass() throws {
         #expect(throws: StoreError.self) { try self.items.create(self.store.course("")) }
         #expect(throws: StoreError.self) {
