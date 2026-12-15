@@ -114,8 +114,8 @@ struct NewNoteSheet: View {
                 }
             }
             .confirmationDialog("저장하지 않은 내용을 버릴까요?", isPresented: $asking, titleVisibility: .visible) {
-                Button("버리기", role: .destructive, action: close)
-                Button("계속 쓰기", role: .cancel) {}
+                Button("저장 안 함", role: .destructive, action: close)
+                Button("취소", role: .cancel) {}
             }
             .interactiveDismissDisabled(changed)
         }
