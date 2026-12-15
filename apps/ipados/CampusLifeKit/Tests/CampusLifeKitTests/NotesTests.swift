@@ -22,10 +22,10 @@ final class NotesTests {
     }
 
     @Test func theListHoldsNotesOnlyThoseMadeHereFirstThenTheHubsNewestFirst() throws {
-        // The cache reads rows by id: the older note's id sorts last, so only the rev order puts the newer first.
-        let older = try cached(title: "옛 노트", id: "ffffffff-ffff-4fff-bfff-ffffffffffff")
+        // The cache reads rows by id: the older note's id sorts first, so only the rev order puts the newer first.
+        let older = try cached(title: "옛 노트", id: "00000000-0000-4000-8000-000000000000")
         try pull(row(UUID().uuidString.lowercased(), kind: "course", title: "자료구조"))
-        let newer = try cached(title: "새 노트", id: "00000000-0000-4000-8000-000000000000")
+        let newer = try cached(title: "새 노트", id: "ffffffff-ffff-4fff-bfff-ffffffffffff")
         let made = try notes.create(title: "여기서 쓴 노트", body: "")
 
         let listed = try notes.list()

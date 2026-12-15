@@ -246,9 +246,9 @@ final class ConflictsTests {
 
     @Test func twoOpenRecordsShowTheOneTheHubChangedLastFirst() throws {
         let id = try cached(["title": .string("A"), "body": .string("본문")])
-        // The cache reads rows by id: the older record's id sorts last, so only the rev order puts the newer first.
-        let older = try pullRecord(id, ["title": .string("B")], record: "ffffffff-ffff-4fff-bfff-ffffffffffff")
-        let newer = try pullRecord(id, ["body": .string("C")], record: "00000000-0000-4000-8000-000000000000")
+        // The cache reads rows by id: the older record's id sorts first, so only the rev order puts the newer first.
+        let older = try pullRecord(id, ["title": .string("B")], record: "00000000-0000-4000-8000-000000000000")
+        let newer = try pullRecord(id, ["body": .string("C")], record: "ffffffff-ffff-4fff-bfff-ffffffffffff")
 
         #expect(try conflicts.shown().map(\.id) == [newer, older])
     }
