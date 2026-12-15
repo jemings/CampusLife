@@ -279,44 +279,56 @@ async def restrict_form(request: Request, capture_id: str) -> Response:
     if not await admin.core.db.read(lambda snap: capture_policy.files_of(snap, capture_id)):
         return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
     try:
-        await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
+        restricted = await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
     except NotRestrictable as error:
         return _refused("Not restricted", str(error))
-    return RedirectResponse(f"/captures/{capture_id}/restricted?to={to}&seed={seed}", status_code=303)
+    gone = "".join(f"&gone={each}" for each in restricted.gone)
+    return RedirectResponse(f"/captures/{capture_id}/restricted?to={to}&seed={seed}{gone}", status_code=303)
 
 
 def _outcome_row(each: capture_policy.FileOutcome, to: str) -> str:
     attachment = each.attachment
+    if each.change is capture_policy.Change.GONE:
+        return f"<li>file {escape(attachment['id'][:8])}: 사라짐 (purged after the page was drawn)</li>"
     name = escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])
     now = escape(attachment["cloud_policy"])
     if each.change is capture_policy.Change.MADE:
         went = already_sent(each.sent)
         return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + "</li>"
-    if each.change is capture_policy.Change.LOST:
-        records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.result.get("conflict_record_ids", []))
+    if each.change is capture_policy.Change.LOST and each.open_records:
+        records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
         return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}</li>"
-    if each.change is capture_policy.Change.REFUSED:
-        return f"<li>{name}: not changed ({escape(each.result.get('reason') or each.result['result'])}); it is {now}</li>"
+    if each.change is capture_policy.Change.LOST:
+        return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}</li>"
+    if each.change is capture_policy.Change.NO_RECORD:
+        return f"<li>{name}: 기록 없음 (no restrict of this page is on record for it); it is {now}</li>"
     return f"<li>{name}: already {now}</li>"
 
 
 @router.get("/captures/{capture_id}/restricted")
 async def restricted_page(request: Request, capture_id: str) -> Response:
     """What a 클라우드 전송 막기 did, read back from what the applier recorded for its patches and from the files as
-    they are: made stricter (with 이미 N회 전송됨(회수 불가)), lost to a change since the page was drawn, or already as
-    strict."""
+    they are: made stricter (with 이미 N회 전송됨(회수 불가)), lost to a change since the page was drawn (its conflict
+    open or settled), gone to a purge, already as strict, or with no record (another page's seed, or older than
+    mutations.RESULT_RETENTION)."""
     admin = _admin(request)
     to, seed = request.query_params.get("to", ""), request.query_params.get("seed", "")
+    gone = tuple(each for each in request.query_params.getlist("gone") if UUID.fullmatch(each))
     if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in RESTRICTED_TO:
         return _refused("Not restricted", "Restrict from the Captures page.")
-    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to))
+    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to, gone))
     if not found:
         return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
     changes = {each.change for each in found}
     said = []
-    if capture_policy.Change.LOST in changes:
+    if any(each.open_records for each in found):
         said.append('<p class="warning">Files of the Capture changed since the page was drawn, so the Hub kept what they have; their patches '
                     'wait as conflicts: see the <a href="/conflicts">Conflicts page</a>.</p>')
+    if capture_policy.Change.NO_RECORD in changes:
+        said.append(f'<p class="warning">기록 없음: no restrict of this page is on record for files still looser than {escape(to)} (the link is another '
+                    "page's, or older than the time results are kept). Restrict them from the <a href=\"/\">Captures page</a>.</p>")
+    if capture_policy.Change.GONE in changes:
+        said.append("<p>Files purged after the page was drawn are gone; the others were restricted.</p>")
     if capture_policy.Change.MADE in changes:
         said.append(f"<p>Made {escape(to)}: the next send of these files, or of anything made of them, is refused; the jobs are left as they are.</p>")
     if changes == {capture_policy.Change.UNCHANGED}:
