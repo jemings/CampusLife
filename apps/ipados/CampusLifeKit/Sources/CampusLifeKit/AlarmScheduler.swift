@@ -29,14 +29,14 @@ public protocol NotificationCenterPort: Sendable {
 /// The same replan twice takes nothing away. Each fires at its instant, named in the device's zone at that replan.
 public actor AlarmScheduler {
     private let center: any NotificationCenterPort
-    private let items: @Sendable () throws -> [UserData.ItemView]
+    private let items: @Sendable () async throws -> [UserData.ItemView]
     private let settings: AlarmSettings
     private let now: @Sendable () -> Instant
     private let zone: @Sendable () -> TimeZone
     private let chain = Chain()
 
     public init(
-        center: any NotificationCenterPort, items: @escaping @Sendable () throws -> [UserData.ItemView], settings: AlarmSettings,
+        center: any NotificationCenterPort, items: @escaping @Sendable () async throws -> [UserData.ItemView], settings: AlarmSettings,
         now: @escaping @Sendable () -> Instant, zone: @escaping @Sendable () -> TimeZone
     ) {
         self.center = center
@@ -49,7 +49,7 @@ public actor AlarmScheduler {
     /// Plans from the Items shown now and leaves the center holding that plan.
     @discardableResult
     public func replan() async throws -> [Alarm] {
-        let plan = AlarmPlanner.plan(items: try items(), classAlarms: settings.classAlarms(), now: now())
+        let plan = AlarmPlanner.plan(items: try await items(), classAlarms: settings.classAlarms(), now: now())
         let stale = await center.pendingIDs().subtracting(plan.map(\.key))
         if !stale.isEmpty { await center.remove(stale) }
         let zone = zone()

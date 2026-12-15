@@ -188,7 +188,7 @@ struct Parts {
         let shown = UserData(db: db)
         alarmSettings = AlarmSettings(store: settings)
         let alarms = AlarmScheduler(
-            center: notifications, items: { try paired.betweenPasses { try shown.items() } }, settings: alarmSettings,
+            center: notifications, items: { try await Self.betweenPasses(paired) { try shown.items() } }, settings: alarmSettings,
             now: { Instant.current() }, zone: { TimeZone.current }
         )
         self.alarms = alarms
@@ -205,6 +205,18 @@ struct Parts {
             deviceName: PairingInput.deviceName(deviceName),
             sent: SentSecrets(file: directory.appending(path: "sent-secrets"))
         )
+    }
+
+    /// Runs read between passes on a queue of its own: a pass holds the store for as long as the Hub takes, and the
+    /// wait must not hold a thread of the concurrency pool.
+    static func betweenPasses<T: Sendable>(
+        _ link: DeviceLink, _ read: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                done.resume(with: Result { try link.betweenPasses(read) })
+            }
+        }
     }
 
     /// The store lives in Application Support, left out of backups (decision 13): a restored iPad pairs again and pulls.
