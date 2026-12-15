@@ -19,7 +19,7 @@ public struct ClassAlarms: Sendable, Hashable {
     }
 
     /// enabled with leadMinutes, or with the default lead when leadMinutes is out of range.
-    static func kept(enabled: Bool, leadMinutes: Int) -> ClassAlarms {
+    public static func kept(enabled: Bool, leadMinutes: Int) -> ClassAlarms {
         ClassAlarms(enabled: enabled, inRange: (0...maxLeadMinutes).contains(leadMinutes) ? leadMinutes : defaultLeadMinutes)
     }
 

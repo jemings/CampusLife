@@ -1,6 +1,7 @@
 import CampusLifeKit
 import Combine
 import Foundation
+import SwiftUI
 import UserNotifications
 
 /// The device's notification center behind the kit's port; a notification fires at its calendar fields.
@@ -8,12 +9,21 @@ struct UserNotificationCenterPort: NotificationCenterPort, @unchecked Sendable {
     let center: UNUserNotificationCenter
 
     func pendingIDs() async -> Set<String> {
-        []
+        Set(await center.pendingNotificationRequests().map(\.identifier))
     }
 
-    func add(_ notification: LocalNotification) async throws {}
+    func add(_ notification: LocalNotification) async throws {
+        let content = UNMutableNotificationContent()
+        content.title = notification.title
+        if let body = notification.body { content.body = body }
+        content.sound = .default
+        let trigger = UNCalendarNotificationTrigger(dateMatching: notification.fire, repeats: false)
+        try await center.add(UNNotificationRequest(identifier: notification.id, content: content, trigger: trigger))
+    }
 
-    func remove(_ ids: Set<String>) async {}
+    func remove(_ ids: Set<String>) async {
+        center.removePendingNotificationRequests(withIdentifiers: Array(ids))
+    }
 }
 
 /// This device's settings in UserDefaults.
@@ -53,9 +63,57 @@ final class AlarmsScreen: ObservableObject {
         classAlarms = settings.classAlarms()
     }
 
-    func setEnabled(_ enabled: Bool) {}
+    func setEnabled(_ enabled: Bool) {
+        keep(ClassAlarms.kept(enabled: enabled, leadMinutes: classAlarms.leadMinutes))
+    }
 
-    func setLead(_ minutes: Int) {}
+    /// Keeps minutes as the lead, held to 0–120.
+    func setLead(_ minutes: Int) {
+        keep(ClassAlarms.kept(enabled: classAlarms.enabled, leadMinutes: min(max(minutes, 0), ClassAlarms.maxLeadMinutes)))
+    }
 
-    func allow() async {}
+    /// "알림 허용": the one place that asks for permission; a plan follows, as one made before it may have been dropped.
+    func allow() async {
+        allowed = await authorize()
+        replan()
+    }
+
+    private func keep(_ value: ClassAlarms) {
+        settings.setClassAlarms(value)
+        classAlarms = value
+        replan()
+    }
+}
+
+/// "알림": the pre-class alarm, its lead, and "알림 허용".
+struct AlarmsView: View {
+    @ObservedObject var screen: AlarmsScreen
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("수업 전 알림", isOn: Binding(get: { screen.classAlarms.enabled }, set: { screen.setEnabled($0) }))
+                    .accessibilityIdentifier("alarms.class")
+                Stepper(
+                    "수업 \(screen.classAlarms.leadMinutes)분 전",
+                    value: Binding(get: { screen.classAlarms.leadMinutes }, set: { screen.setLead($0) }),
+                    in: 0...ClassAlarms.maxLeadMinutes, step: 5
+                )
+                .disabled(!screen.classAlarms.enabled)
+            } footer: {
+                Text("iPad에서는 처음에 꺼져 있습니다. 수업 전 알림은 휴대폰에서 울리고, 녹음도 휴대폰에서 하기 때문입니다.")
+            }
+            Section {
+                Button("알림 허용") { Task { await screen.allow() } }
+                    .accessibilityIdentifier("alarms.allow")
+                if let allowed = screen.allowed {
+                    Text(allowed ? "알림이 허용되었습니다." : "알림이 허용되지 않았습니다. 설정 앱에서 바꿀 수 있습니다.")
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("마감·일정의 알림 시각과 수업 전 알림 가운데 30일 안의 가까운 64개를 이 기기에 예약합니다. 앱을 열 때 다시 맞춥니다.")
+            }
+        }
+        .navigationTitle("알림")
+    }
 }
