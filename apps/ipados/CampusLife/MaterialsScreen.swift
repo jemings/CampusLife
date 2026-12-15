@@ -39,7 +39,8 @@ final class NetworkCost: @unchecked Sendable {
 final class MaterialsScreen: ObservableObject {
     typealias Reading = ShelfModel.Reading
 
-    /// What the file open shows besides its page: a slide waiting for the deck's slide count, or a time in a recording.
+    /// What the file open shows besides its page: a slide waiting for the deck's slide count, a time in a recording of
+    /// a media type, or a photo.
     enum Place: Equatable {
         case slide(Int64)
         case time(ms: Int64, mediaType: String?)
@@ -50,8 +51,11 @@ final class MaterialsScreen: ObservableObject {
     @Published private(set) var session: MaterialsModel.Session?
     @Published private(set) var kept: Set<String> = []
     @Published private(set) var text = Reading.none
+    /// The transcript of the recording segment open (#16 PR8d decision 7).
+    @Published private(set) var transcript = ShelfModel.TranscriptReading.none
     @Published private(set) var place: Place?
     @Published private(set) var cleared = false
+    /// Why the last citation asked opened nothing, until the user reads it.
     @Published private(set) var missed: String?
 
     private let model: MaterialsModel
@@ -88,13 +92,16 @@ final class MaterialsScreen: ObservableObject {
 
     func view(_ entry: MaterialShelf.Entry, page: Int = 0) {
         place = nil
+        desk.dropTranscript()
         model.view(entry, page: page)
         desk.readText(of: entry.attachment.blobSHA256)
     }
 
-    /// Where a citation opens (#16 decision 12): the entry point the evidence cards call.
+    /// Where a citation opens (#16 decision 12): the entry point the evidence cards call. mediaType is what the cache
+    /// says the cited Blob is, so a recording plays from a copy named without an extension (#16 PR8d decision 10).
     func open(_ jump: Jump, name: String?, mediaType: String? = nil) {
         place = nil
+        desk.dropTranscript()
         switch jump {
         case .page(let blob, let page):
             model.cite(blob: blob, name: name, page: page)
@@ -110,10 +117,12 @@ final class MaterialsScreen: ObservableObject {
             }
         case .media(let blob, let offsetMs):
             model.cite(blob: blob, name: name, page: 0)
-            place = .time(ms: offsetMs, mediaType: nil)
+            place = .time(ms: offsetMs, mediaType: mediaType)
             desk.dropText()
+            desk.readTranscript(of: blob)
         case .picture(let blob):
             model.cite(blob: blob, name: name, page: 0)
+            place = .picture
             desk.dropText()
         case .document(let blob):
             if let shelved = entry(blob: blob) {
@@ -159,6 +168,7 @@ final class MaterialsScreen: ObservableObject {
     func close() {
         place = nil
         desk.dropText()
+        desk.dropTranscript()
         model.close()
     }
 
@@ -184,12 +194,20 @@ final class MaterialsScreen: ObservableObject {
         cleared = false
     }
 
-    func miss(_ words: String) {}
+    /// A citation that opens nothing here: words says why.
+    func miss(_ words: String) {
+        missed = words
+    }
+
+    func missedSeen() {
+        missed = nil
+    }
 
     private func take(_ state: ShelfModel.State) {
         shelf = state.shelf
         kept = state.kept
         text = state.text
+        transcript = state.transcript
         if state.clears != clearsSeen {
             clearsSeen = state.clears
             cleared = true
