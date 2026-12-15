@@ -233,7 +233,8 @@ final class InboxScreen: ObservableObject {
         let reader = reader
         fetch.perform({ try reader.of(ask, large: large) }, then: { [weak self] result in
             switch result {
-            case .success(.shown), .success(.nothing): self?.fetching[ask] = nil
+            // Kept by Excerpts, unless the copies were cleared while it was read: then it is as gone as they are.
+            case .success(.shown), .success(.nothing): self?.fetching[ask] = reader.kept(ask) == nil ? .unavailable(.cleared) : nil
             case .success(let excerpt): self?.fetching[ask] = excerpt
             case .failure: self?.fetching[ask] = .unavailable(.offline)
             }
