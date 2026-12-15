@@ -2,8 +2,9 @@ import XCTest
 
 /// Walks through the app against UITestHub, the Debug build's Hub inside the app (#16 PR8 decision 8): pairing with a
 /// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
-/// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, and the accept editor
-/// and evidence of one.
+/// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
+/// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again and an excerpt
+/// asked again.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -12,11 +13,28 @@ final class CampusLifeUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
     }
 
-    func launch(_ scenario: String) -> XCUIApplication {
+    /// The app against UITestHub's scenario, with the trouble its Hub makes if any.
+    func launch(_ scenario: String, trouble: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestHub", scenario]
+        app.launchArguments = ["-UITestHub", scenario] + (trouble.map { ["-UITestHubTrouble", $0] } ?? [])
         app.launch()
         return app
+    }
+
+    /// The count the sidebar row of section shows as its badge; a row without one shows 0.
+    func badge(_ app: XCUIApplication, _ section: String) -> Int {
+        let row = app.staticTexts.matching(identifier: "sidebar.\(section)").firstMatch
+        return (row.value as? String).flatMap { Int($0) } ?? 0
+    }
+
+    /// Asks check until it holds or timeout passes.
+    func eventually(_ timeout: TimeInterval = CampusLifeUITests.wait, _ check: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if check() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return check()
     }
 
     func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
@@ -137,6 +155,81 @@ final class CampusLifeUITests: XCTestCase {
         let page = element(app, "pdf-page")
         XCTAssertTrue(page.waitForExistence(timeout: Self.wait))
         XCTAssertEqual(page.label, "2 / 3쪽")
+    }
+
+    /// #16 PR8c re-review: the Inbox row's badge is what RootView hands it of the Inbox, and drops once a card is decided.
+    func testTheInboxRowsBadgeCountsWhatWaitsAndDropsOnceACardIsDecided() {
+        let app = launch("seeded")
+        open(app, section: "inbox")
+        let accept = element(app, "inbox.accept")
+        XCTAssertTrue(accept.waitForExistence(timeout: Self.wait))
+        var before = 0
+        if !eventually({ before = badge(app, "inbox"); return before >= 1 }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Inbox row shows no badge while a card waits")
+        }
+
+        accept.tap()
+
+        XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(eventually { badge(app, "inbox") == before - 1 }, "the badge is \(badge(app, "inbox")), from \(before)")
+    }
+
+    /// #16 PR8c re-review: a date the proposal lacks is given by "날짜 고르기", and the Hub takes it in the accept's edits.
+    func testADateTheProposalLacksIsPickedAndTheHubTakesItInTheEdits() {
+        let app = launch("seeded")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: Self.wait))
+        edit.tap()
+        let pick = element(app, "accept.due_at.pick")
+        XCTAssertTrue(pick.waitForExistence(timeout: Self.wait))
+
+        pick.tap()
+
+        XCTAssertTrue(element(app, "accept.due_at").waitForExistence(timeout: Self.wait), "no date after 날짜 고르기")
+        let send = element(app, "accept.send")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+        let took = element(app, "uitest.took")
+        XCTAssertTrue(took.waitForExistence(timeout: Self.wait), "the Hub shows no edits it took")
+        XCTAssertTrue(took.label.contains("\"due_at\""), took.label)
+    }
+
+    /// #16 PR8c re-review: a card whose decision the Hub refused offers "다시 결정" and no decision; that brings the
+    /// decisions back.
+    func testARefusedCardOffersDecidingAgainAndThenItsDecisions() {
+        let app = launch("seeded", trouble: "refuses-decisions")
+        open(app, section: "inbox")
+        let accept = element(app, "inbox.accept")
+        XCTAssertTrue(accept.waitForExistence(timeout: Self.wait))
+
+        accept.tap()
+
+        let again = element(app, "inbox.again")
+        XCTAssertTrue(again.waitForExistence(timeout: Self.wait), "no 다시 결정 on the refused card")
+        XCTAssertFalse(element(app, "inbox.accept").exists)
+        XCTAssertFalse(element(app, "inbox.edit").exists)
+        XCTAssertFalse(element(app, "inbox.dismiss").exists)
+        again.tap()
+        XCTAssertTrue(element(app, "inbox.accept").waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(element(app, "inbox.dismiss").exists)
+        XCTAssertFalse(element(app, "inbox.again").exists)
+    }
+
+    /// #16 PR8c re-review: an excerpt whose body did not come offers "다시 시도", and that brings it.
+    func testAnExcerptThatDidNotComeComesOnRetry() {
+        let app = launch("seeded", trouble: "drops-first-excerpt")
+        open(app, section: "inbox")
+        let retry = element(app, "inbox.retry")
+        XCTAssertTrue(retry.waitForExistence(timeout: Self.wait), "no 다시 시도 on the excerpt that did not come")
+        XCTAssertFalse(showing(app, "3월 16일까지").exists)
+
+        retry.tap()
+
+        XCTAssertTrue(showing(app, "3월 16일까지").waitForExistence(timeout: Self.wait), "the excerpt did not come on 다시 시도")
+        XCTAssertFalse(element(app, "inbox.retry").exists)
     }
 
     /// The UI test runner never answers the permission dialog, so this simulator has not been asked.

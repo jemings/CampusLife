@@ -284,6 +284,21 @@ final class ExcerptsTests {
         #expect(try excerpt(head, of) == .shown(text: "본문", cut: false, missed: false))
     }
 
+    /// #16 PR8 decision 12 (clear 세대), the store side: what was read while the copies were cleared is not kept.
+    @Test func whatWasReadWhileTheCopiesWereClearedIsNotKept() throws {
+        extracted(body(block("본문", [], 0)))
+        let materials = rig.materials()
+        let clears = clears
+        let of = Excerpts(open: { sha, large, progress in
+            let opened = try materials.open(sha, large: large, progress: progress)
+            clears.value += 1                      // "내려받은 자료 지우기" lands while the body is read
+            return opened
+        }, clears: { [clears] in clears.value })
+
+        #expect(try excerpt(head, of) == .shown(text: "본문", cut: false, missed: false))
+        #expect(of.kept(head) == nil)
+    }
+
     @Test func anExcerptThatDidNotComeIsAskedAgainAndComesOnceTheHubAnswers() throws {
         extracted(body(block("본문", [], 0)))
         rig.hub.once({ _ in true }, FakeHub.cut)

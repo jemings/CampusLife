@@ -484,6 +484,35 @@ final class InboxScreenTests {
         #expect(screen.excerpt(of: ask) == .shown(text: "본문", cut: false, missed: false))
     }
 
+    /// #16 PR8c re-review: a clear that lands while an excerpt is read (another window's "내려받은 자료 지우기") must not
+    /// leave the evidence in view drawn as coming, with nothing asking again: Evidence asks only on appear.
+    @Test func anExcerptReadAcrossAClearDoesNotStayComing() throws {
+        let file = try extraction("본문")
+        let clears = Clears()
+        final class Count: @unchecked Sendable { var opened = 0 }
+        let count = Count()
+        let screen = InboxScreen(
+            review: review,
+            excerpts: Excerpts(open: { _, _, _ in
+                count.opened += 1
+                if count.opened == 1 { clears.value += 1 }   // the copies are cleared while this body is on its way
+                return .ready(file)
+            }, clears: { clears.value }),
+            work: now, fetch: now
+        )
+        let ask = ask()
+
+        screen.appeared(ask)
+
+        #expect(screen.excerpt(of: ask) != nil)
+        // As gone as the copies it was read from, and asked again by "다시 시도" or the next appearance.
+        #expect(screen.excerpt(of: ask) == .unavailable(.cleared))
+        #expect(InboxScreen.retries(.cleared))
+        screen.appeared(ask)
+        #expect(count.opened == 2)
+        #expect(screen.excerpt(of: ask) == .shown(text: "본문", cut: false, missed: false))
+    }
+
     /// #16 PR8c review: an excerpt that did not come is asked again when its evidence comes into view again, and one
     /// that came is not read again.
     @Test func anExcerptThatDidNotComeIsAskedAgainWhenItsEvidenceAppearsAgain() throws {
