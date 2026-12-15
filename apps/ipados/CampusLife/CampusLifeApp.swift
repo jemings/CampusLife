@@ -1,10 +1,16 @@
 import CampusLifeKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct CampusLifeApp: App {
     @State private var opened = AppServices.open()
     @Environment(\.scenePhase) private var phase
+
+    /// The delegate is set before the launch ends, so an alarm tapped while the app was closed reaches it.
+    init() {
+        UNUserNotificationCenter.current().delegate = AlarmPresenter.shared
+    }
 
     var body: some Scene {
         WindowGroup {

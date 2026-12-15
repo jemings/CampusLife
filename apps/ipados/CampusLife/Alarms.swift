@@ -47,11 +47,20 @@ struct DefaultsStore: SettingsStore, @unchecked Sendable {
     }
 }
 
-/// The app's answer to the device's notification center while it is in front, and to a tap on an alarm.
+/// The app's answer to the device's notification center: an alarm due while the app is in front is shown and sounds,
+/// and a tap on one opens the app, nothing more (#117). The center holds its delegate weakly, so shared keeps it.
 final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
     static let shared = AlarmPresenter()
 
-    let shown: UNNotificationPresentationOptions = []
+    let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        shown
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {}
 }
 
 /// Whether this device lets the alarms ring.
