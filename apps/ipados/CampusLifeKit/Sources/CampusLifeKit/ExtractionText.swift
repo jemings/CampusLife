@@ -49,7 +49,7 @@ public struct ExtractionText: Sendable, Hashable {
                 if case .string("slide")? = ref["kind"], case .integer(let slide)? = ref["slide"] {
                     lastSlide = max(lastSlide ?? slide, slide)
                 }
-                if case .string("no_doc_path")? = ref["kind"], let path = try? Locator.read(ref) {
+                if case .string("doc_path")? = ref["kind"], let path = try? Locator.read(ref) {
                     docPaths.append(path)
                 }
             }

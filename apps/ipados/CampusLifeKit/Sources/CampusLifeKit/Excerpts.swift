@@ -77,14 +77,23 @@ public final class Excerpts: @unchecked Sendable {
 
     /// What ask showed when it was last read, so a card drawn again shows it at once; nil when it was not read.
     public func kept(_ ask: Ask) -> Excerpt? {
-        nil
+        lock.lock()
+        defer { lock.unlock() }
+        guard let read = known[ask] else { return nil }
+        guard read.clears == clears() else {
+            known[ask] = nil
+            order.removeAll { $0 == ask }
+            return nil
+        }
+        order.removeAll { $0 == ask }
+        order.append(ask)
+        return read.excerpt
     }
 
     /// Reads the body once: an ask kept shows what it showed. A copy gone before it was read is fetched again once, as
     /// MaterialFiles' ready says, then told as cleared. Only what the body says is kept, not why it did not come. Runs on
     /// the caller's thread; progress hears coming while the body is on its way.
     public func of(_ ask: Ask, large: Bool = false, progress: (Excerpt) -> Void = { _ in }) throws -> Excerpt {
-        if true { return .nothing }
         if let kept = kept(ask) { return kept }
         let clearsBefore = clears()
         var fetchedAgain = false
@@ -130,7 +139,11 @@ public final class Excerpts: @unchecked Sendable {
     /// snapshot among snapshots; no other kind or document has one, nor a snapshot without an extraction among
     /// extractions, by the Blob it is of.
     public static func ask(_ locator: Locator, snapshots: [String: Snapshot], extractions: [String: Extraction]) -> Ask? {
-        nil
+        guard let blob = pageOf(locator) else { return nil }
+        if case .docPath = locator, snapshots[blob] == nil { return nil }
+        guard let extraction = extractions[blob] else { return nil }
+        if case .docPath = locator { return Ask(snapshot: blob, extraction: extraction, at: locator) }
+        return Ask(snapshot: blob, extraction: extraction, at: nil)
     }
 
     /// An extraction body as an excerpt: the text of the block whose refs hold at, or the head, the blocks' texts joined

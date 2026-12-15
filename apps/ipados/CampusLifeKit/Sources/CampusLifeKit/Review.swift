@@ -96,25 +96,118 @@ public final class Review: @unchecked Sendable {
     /// judges invalid: the screen shows the form's judgement before an accept.
     @discardableResult
     public func accept(_ suggestionID: String, changes: [Cell: CellValue] = [:]) throws -> Bool {
-        false
+        try decide(suggestionID) { suggestion in
+            var item: [String: JSONValue]?
+            if case .itemPatch(let id, _) = suggestion.proposal(), let row = try db.cached(entity: "item", id: id) {
+                item = try jsonValue([String: JSONValue].self, from: row.data)
+            }
+            guard let form = AcceptForm.of(suggestion, zone: zone, item: item) else {
+                throw StoreError.refused("suggestion \(suggestion.id) is only dismissed")
+            }
+            guard case .ok(let edits) = try form.edits(changes) else {
+                throw StoreError.refused("the form judged the changes invalid; it is shown before an accept")
+            }
+            return .acceptSuggestion(AcceptSuggestion(mutationID: newID(), suggestionID: suggestion.id, edits: edits))
+        }
     }
 
     /// Dismisses an open Suggestion, or one whose last decision was refused; false when it takes no decision now.
     @discardableResult
     public func dismiss(_ suggestionID: String) throws -> Bool {
-        false
+        try decide(suggestionID) { .dismissSuggestion(DismissSuggestion(mutationID: newID(), suggestionID: $0.id)) }
     }
 
     /// Makes an Item of kind titled title from an unclassified Capture: the Item and an evidence Relation from it to the
     /// Capture, which leaves the Inbox at once. Returns the Item's id, or nil when the Capture is not unclassified, as
     /// after the first of two presses: that is checked again in the transaction that queues them.
     public func makeItem(captureID: String, title: String, kind: ItemKind) throws -> String? {
-        nil
+        guard Self.madeKinds.contains(kind) else { throw StoreError.refused("a Capture is not made a \(kind.rawValue)") }
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StoreError.refused("an Item has a title") }
+        let made = try db.inTransaction { () throws -> String? in
+            guard try unclassified(captureID) else { return nil }
+            let item = newID()
+            let data = ItemData(kind: kind, title: nfc(title), fields: [:])
+            try db.enqueue(.createItem(CreateItem(mutationID: newID(), id: item, data: data)), state: .pending)
+            let relation = RelationData(from: "item:\(item)", type: .evidence, to: "capture:\(captureID)")
+            let id = "\(relation.from)|\(relation.type.rawValue)|\(relation.to)"
+            try db.enqueue(.createRelation(CreateRelation(mutationID: newID(), id: id, data: relation)), state: .pending)
+            return item
+        }
+        if made != nil { wrote() }
+        return made
     }
 
     /// The Inbox as it stands now.
     public func shown() throws -> Shown {
-        Shown(cards: [], captures: [], decided: [], seqs: [:], others: [:])
+        let layers = try read()
+        var decoded: [String: Suggestion] = [:]
+        for row in layers.inbox.suggestions {
+            if let suggestion = try? Suggestion.read(row) { decoded[suggestion.id] = suggestion }
+        }
+        func suggestion(_ id: String) -> Suggestion? {
+            if let known = decoded[id] { return known }
+            let read = layers.suggestions[id].flatMap { try? Suggestion.read($0) }
+            decoded[id] = read
+            return read
+        }
+        let open = layers.inbox.suggestions.compactMap { row -> Suggestion? in
+            guard case .string(let id)? = row["id"] else { return nil }
+            return suggestion(id)
+        }
+        let openIDs = Set(open.map(\.id))
+        var decided: [Suggestion] = []
+        for row in layers.last.values.sorted(by: { $0.seq > $1.seq }) where decided.count < Inbox.shownRows {
+            guard !openIDs.contains(row.entityID), row.state != TransferState.rejected.column else { continue }
+            if let shown = suggestion(row.entityID) { decided.append(shown) }
+        }
+        let others = layers.last.keys.compactMap(suggestion)
+        var wanted: [String] = []
+        for shown in open + decided + others {
+            if case .itemPatch(let id, _) = shown.proposal() { wanted.append(id) }
+            if shown.state == .accepted, let made = shown.createdItemID { wanted.append(made) }
+        }
+        var items: [String: [String: JSONValue]] = [:]
+        for row in try db.cached(entity: "item", ids: Array(Set(wanted))) {
+            items[row.id] = try? jsonValue([String: JSONValue].self, from: row.data)
+        }
+
+        func sending(_ id: String) -> Bool {
+            layers.last[id].map { overlaidStates.map(\.column).contains($0.state) } ?? false
+        }
+        func accepted(_ id: String) -> Bool {
+            suggestion(id)?.state == .accepted || (sending(id) && layers.last[id]?.op == "suggestion.accept")
+        }
+        func card(_ suggestion: Suggestion) -> Card {
+            let locators = suggestion.locators()
+            var patched: [String: JSONValue]?
+            if case .itemPatch(let id, _) = suggestion.proposal() { patched = items[id] }
+            var snapshots: [String: Snapshot] = [:]
+            var extractions: [String: Excerpts.Extraction] = [:]
+            for blob in locators.compactMap(Excerpts.pageOf) {
+                snapshots[blob] = layers.snapshots[blob]
+                extractions[blob] = layers.extractions[blob]
+            }
+            var title: String?
+            if case .string(let text)? = patched?["title"] { title = text }
+            return Card(
+                suggestion: suggestion,
+                decision: decision(suggestion, last: layers.last[suggestion.id]) { items[$0].flatMap(Self.madeItem) },
+                pairAccepted: suggestion.conflictsWith.contains(where: accepted),
+                form: AcceptForm.of(suggestion, zone: zone, item: patched),
+                snapshots: snapshots, extractions: extractions, patchedTitle: title
+            )
+        }
+        var seqs = layers.captureSeqs
+        for (id, row) in layers.last {
+            seqs[id] = row.seq
+        }
+        var otherCards: [String: Card] = [:]
+        for other in others {
+            otherCards[other.id] = card(other)
+        }
+        return Shown(
+            cards: open.map(card), captures: layers.inbox.captures, decided: decided.map(card), seqs: seqs, others: otherCards
+        )
     }
 
     private struct Layers {
