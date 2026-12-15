@@ -91,7 +91,7 @@ final class AlarmWiringTests {
     @Test func theAlarmScreenReadsTheDevicesPermission() async throws {
         let services = AppServices(parts: parts)
 
-        await services.alarms.appeared()
+        await services.alarms.readPermission()
 
         let status = await Self.deviceStatus()
         #expect(services.alarms.permission == AlarmPermission(status))
@@ -100,7 +100,7 @@ final class AlarmWiringTests {
     /// The user may turn alarms on or off in Settings and come back: the screen says what holds now.
     @Test func comingToTheFrontReadsThePermissionAgain() async throws {
         let services = AppServices(parts: parts, permission: { self.answer })
-        await services.alarms.appeared()
+        await services.alarms.readPermission()
         #expect(services.alarms.permission == .refused)
 
         answer = .allowed

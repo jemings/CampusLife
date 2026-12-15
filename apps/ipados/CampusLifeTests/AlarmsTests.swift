@@ -69,12 +69,12 @@ final class AlarmsScreenTests {
         #expect(replans == 3)
     }
 
-    /// Until "알림 허용" is answered the device drops every alarm without a word, so the screen says so as it comes up.
-    @Test func theScreenReadsThePermissionAsItAppearsWithoutAsking() async throws {
+    /// Until "알림 허용" is answered the device drops every alarm without a word, so the screen reads and says so.
+    @Test func theScreenReadsThePermissionWithoutAsking() async throws {
         let screen = screen(permission: .notAsked)
         #expect(screen.permission == nil)
 
-        await screen.appeared()
+        await screen.readPermission()
 
         #expect(screen.permission == .notAsked)
         #expect(asked == 0)

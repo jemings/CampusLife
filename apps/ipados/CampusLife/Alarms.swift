@@ -103,8 +103,9 @@ final class AlarmsScreen: ObservableObject {
         classAlarms = settings.classAlarms()
     }
 
-    /// The screen came up: it reads whether the alarms may ring.
-    func appeared() async {
+    /// Reads whether the alarms may ring, without asking; the app does so each time it becomes active, its launch
+    /// included.
+    func readPermission() async {
         permission = await permissionNow()
     }
 
@@ -157,7 +158,6 @@ struct AlarmsView: View {
             }
         }
         .navigationTitle("알림")
-        .task { await screen.appeared() }
     }
 
     @ViewBuilder private var permissionNote: some View {
