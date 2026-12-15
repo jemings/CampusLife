@@ -28,7 +28,7 @@ final class AppServices {
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
-    init(parts: Parts, permission: @escaping @MainActor () async -> AlarmPermission = { .allowed }) {
+    init(parts: Parts, permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }) {
         let link = parts.link
         let status = SyncStatus(schedule: parts.schedule)
         let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
@@ -64,6 +64,7 @@ final class AppServices {
     /// alarm screen reads the permission again, as the user may have changed it in Settings.
     func becameActive() async {
         scheduler.replanSoon()
+        await alarms.appeared()
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
@@ -199,7 +200,7 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
-        conflicts = Conflicts(db: db)
+        conflicts = Conflicts(db: db, wrote: wrote)
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,

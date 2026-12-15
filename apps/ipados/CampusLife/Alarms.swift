@@ -55,7 +55,7 @@ final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        []
+        [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {}
@@ -70,9 +70,8 @@ enum AlarmPermission: Sendable, Equatable {
     init(_ status: UNAuthorizationStatus) {
         switch status {
         case .notDetermined: self = .notAsked
-        case .denied: self = .allowed
-        case .authorized, .ephemeral: self = .allowed
-        case .provisional: self = .refused
+        case .denied: self = .refused
+        case .authorized, .provisional, .ephemeral: self = .allowed
         @unknown default: self = .allowed
         }
     }
