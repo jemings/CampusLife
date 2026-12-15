@@ -20,11 +20,15 @@ final class AlarmsScreenTests {
         settings = AlarmSettings(store: DefaultsStore(defaults: defaults))
     }
 
-    func screen(allowing: Bool = true) -> AlarmsScreen {
-        AlarmsScreen(settings: settings, replan: { self.replans += 1 }, authorize: {
-            self.asked += 1
-            return allowing
-        })
+    func screen(allowing: Bool = true, permission: AlarmPermission = .allowed) -> AlarmsScreen {
+        AlarmsScreen(
+            settings: settings, replan: { self.replans += 1 },
+            authorize: {
+                self.asked += 1
+                return allowing
+            },
+            permission: { permission }
+        )
     }
 
     @Test func theClassAlarmStartsOffAndTurningItOnIsKeptAndPlansAgain() throws {
@@ -61,8 +65,29 @@ final class AlarmsScreenTests {
         await screen.allow()
 
         #expect(asked == 1)
-        #expect(screen.allowed == false)
+        #expect(screen.permission == .refused)
         #expect(replans == 3)
+    }
+
+    /// Until "알림 허용" is answered the device drops every alarm without a word, so the screen says so as it comes up.
+    @Test func theScreenReadsThePermissionAsItAppearsWithoutAsking() async throws {
+        let screen = screen(permission: .notAsked)
+        #expect(screen.permission == nil)
+
+        await screen.appeared()
+
+        #expect(screen.permission == .notAsked)
+        #expect(asked == 0)
+    }
+}
+
+/// An alarm due while the app is in front is shown and sounds, as it does with the app away.
+@MainActor
+struct AlarmPresenterTests {
+    @Test func theAppShowsAnAlarmDueWhileItIsInFrontWithItsSound() throws {
+        let presenter = try #require(UNUserNotificationCenter.current().delegate as? AlarmPresenter)
+
+        #expect(presenter.shown == [.banner, .list, .sound])
     }
 }
 
@@ -70,6 +95,7 @@ final class AlarmsScreenTests {
 final class UserNotificationCenterPortTests: XCTestCase {
     func testTheRealCenterKeepsWhatThePortAddsAndForgetsWhatItRemoves() async throws {
         let center = UNUserNotificationCenter.current()
+        let status = await center.notificationSettings().authorizationStatus
         let probe = "probe:\(UUID().uuidString)"
         let request = UNNotificationRequest(
             identifier: probe, content: UNMutableNotificationContent(),
@@ -78,12 +104,13 @@ final class UserNotificationCenterPortTests: XCTestCase {
         do {
             try await center.add(request)
         } catch {
-            throw XCTSkip("이 시뮬레이터의 알림 센터가 권한 없이 예약을 받지 않습니다: \(error)")
+            guard status == .authorized else { throw XCTSkip("이 시뮬레이터의 알림 센터가 권한 없이 예약을 받지 않습니다: \(error)") }
+            throw error
         }
         let held = await center.pendingNotificationRequests().map(\.identifier)
         center.removePendingNotificationRequests(withIdentifiers: [probe])
         guard held.contains(probe) else {
-            throw XCTSkip("이 시뮬레이터의 알림 센터는 권한 없이 대기 알림을 남기지 않아 add·pending·remove를 볼 수 없습니다")
+            return try Self.probeDropped(under: status)
         }
 
         let port = UserNotificationCenterPort(center: center)
@@ -104,5 +131,27 @@ final class UserNotificationCenterPortTests: XCTestCase {
         XCTAssertEqual(request2?.content.title, "보고서")
         XCTAssertEqual((request2?.trigger as? UNCalendarNotificationTrigger)?.dateComponents.hour, fire.hour)
         XCTAssertFalse(after.contains(id))
+    }
+
+    /// A center that keeps no probe is a defect once permission is given; only without it is the check
+    /// out of reach on this simulator.
+    static func probeDropped(under status: UNAuthorizationStatus, file: StaticString = #filePath, line: UInt = #line) throws {
+        guard status == .authorized else {
+            throw XCTSkip("이 시뮬레이터의 알림 센터는 권한 없이 대기 알림을 남기지 않아 add·pending·remove를 볼 수 없습니다")
+        }
+        XCTFail("알림 권한이 있는데 알림 센터가 대기 알림을 남기지 않았습니다", file: file, line: line)
+    }
+
+    @MainActor
+    func testAnAuthorizedCenterThatKeepsNoProbeFails() {
+        XCTExpectFailure("권한이 있는데 남지 않은 대기 알림은 결함입니다") {
+            _ = try? Self.probeDropped(under: .authorized)
+        }
+    }
+
+    func testACenterWithoutPermissionThatKeepsNoProbeSkips() {
+        for status in [UNAuthorizationStatus.notDetermined, .denied] {
+            XCTAssertThrowsError(try Self.probeDropped(under: status)) { XCTAssertTrue($0 is XCTSkip) }
+        }
     }
 }
