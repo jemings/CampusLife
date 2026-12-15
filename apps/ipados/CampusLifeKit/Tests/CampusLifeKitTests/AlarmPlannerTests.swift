@@ -61,6 +61,25 @@ struct AlarmPlannerTests {
         #expect(alarms.first?.at == instant("2026-03-03T23:50:00.000Z"))
     }
 
+    @Test func aClassAlarmAtNowIsLeftOut() throws {
+        let course = view(.course, "자료구조", ["schedule_slots": .array([Self.slot])])
+
+        let alarms = AlarmPlanner.plan(items: [course], classAlarms: try ClassAlarms(enabled: true), now: instant("2026-03-01T23:50:00.000Z"))
+
+        #expect(alarms.first?.at == instant("2026-03-03T23:50:00.000Z"))
+    }
+
+    /// The horizon cuts by the alarm's moment: the class of 2026-04-01 begins past it and its alarm, 120 minutes
+    /// before, falls by it.
+    @Test func aClassWhoseAlarmFallsByTheHorizonRingsThoughItsStartIsBeyondIt() throws {
+        let course = view(.course, "자료구조", ["schedule_slots": .array([Self.slot])])
+
+        let alarms = AlarmPlanner.plan(items: [course], classAlarms: try ClassAlarms(enabled: true, leadMinutes: 120), now: now)
+
+        #expect(alarms.last?.at == instant("2026-03-31T22:00:00.000Z"))
+        #expect(alarms.last?.startsAt == instant("2026-04-01T00:00:00.000Z"))
+    }
+
     @Test func theRemindersOfEveryKindRingTheSixThatCarryThemAndAKindThisBuildDoesNotKnow() throws {
         let at = "2026-03-03T00:00:00.000Z"
         let reminders: [String: JSONValue] = ["reminders": .array([.string(at)])]
@@ -104,6 +123,17 @@ struct AlarmPlannerTests {
 
         #expect(alarms.count == 64)
         #expect(alarms.map(\.at) == Array(many.prefix(64)))
+    }
+
+    /// reminders may hold a moment twice (no uniqueItems in the schema); the copy takes no place under the cap.
+    @Test func duplicatesDoNotTakeTheCapsPlaces() throws {
+        let many = try (0..<64).map { try Instant(millisecondsSinceEpoch: now.millisecondsSinceEpoch + 60_000 * Int64($0 + 1)) }
+        let twice = many.flatMap { [JSONValue.string($0.text), .string($0.text)] }
+        let task = view(.task, "많음", ["progress": .string("inbox"), "reminders": .array(twice)])
+
+        let alarms = AlarmPlanner.plan(items: [task], classAlarms: try ClassAlarms(), now: now)
+
+        #expect(alarms.map(\.at) == many)
     }
 
     @Test func oneMeetingRingsOnceAndASlotOrACourseThatCannotBeReadLeavesTheRestPlanned() throws {
