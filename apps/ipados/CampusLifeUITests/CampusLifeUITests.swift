@@ -114,7 +114,10 @@ final class CampusLifeUITests: XCTestCase {
         title.typeText(" 2")
 
         element(app, "accept.send").swipeDown(velocity: .fast)
-        XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the editor with a change was swiped away")
+        if !title.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the editor with a change was swiped away")
+        }
         let close = element(app, "accept.close")
         XCTAssertTrue(close.waitForExistence(timeout: Self.wait))
         close.tap()
