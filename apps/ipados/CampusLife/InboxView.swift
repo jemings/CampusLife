@@ -120,7 +120,7 @@ struct CardRow: View {
 
     /// What a card whose conflicting pair was accepted says (#16 PR8 decision 12); it is still decided on its own.
     static func pairLine(_ card: Review.Card) -> String? {
-        card.pairAccepted ? "짝을 수락함" : nil
+        nil
     }
 
     static func line(_ decision: Review.Decision) -> String? {

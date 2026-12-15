@@ -209,7 +209,7 @@ struct Parts {
         }
         items = UserData(db: db, wrote: wrote)
         conflicts = Conflicts(db: db, wrote: wrote)
-        review = Review(db: db, wrote: wrote)
+        review = Review(db: db)
         let fetched = materials
         excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
         rejected = Rejected(db: db)
