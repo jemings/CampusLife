@@ -68,7 +68,7 @@ final class InboxScreen: ObservableObject {
             guard let self else { return }
             switch result {
             case .success(let shown): self.shown = shown
-            case .failure(let error): notice = .failed("\(error)")
+            case .failure(let error): notice = .unread("\(error)")
             }
             then()
         })
@@ -81,12 +81,15 @@ final class InboxScreen: ObservableObject {
 
     /// Whether card offers its decisions now: an open card does; a refused one only after "다시 결정", as on Android.
     func offersDecisions(_ card: Review.Card) -> Bool {
-        decides(card)
+        guard decides(card) else { return false }
+        if case .refused = card.decision { return again.contains(card.id) }
+        return true
     }
 
     /// Whether card offers "다시 결정": refused, and not pressed yet.
     func offersAgain(_ card: Review.Card) -> Bool {
-        false
+        guard case .refused = card.decision, !pressed.contains(card.id) else { return false }
+        return !again.contains(card.id)
     }
 
     func decideAgain(_ card: Review.Card) {
@@ -129,6 +132,7 @@ final class InboxScreen: ObservableObject {
     /// its way or was not taken (Android's InboxList).
     var edited: Review.Card? {
         guard let id = editing, let card = shown?.card(id), card.form != nil else { return nil }
+        guard card.decision.isOpen || id == accepting || id == notSent else { return nil }
         return card
     }
 
@@ -151,10 +155,10 @@ final class InboxScreen: ObservableObject {
         let id = card.id
         notSent = nil
         accepting = id
-        press(id, tells: true, { try review.accept(id, changes: changes) }, { [weak self] queued in
+        press(id, tells: false, { try review.accept(id, changes: changes) }, { [weak self] queued in
             guard let self else { return }
             accepting = nil
-            if queued { closeEditor() }
+            if queued { closeEditor() } else { notSent = id }
         })
     }
 
@@ -195,12 +199,12 @@ final class InboxScreen: ObservableObject {
 
     /// What ask shows now: what Excerpts keeps of it, else the state of its fetch; nil when it is to be asked.
     func excerpt(of ask: Excerpts.Ask) -> Excerpt? {
-        fetching[ask] ?? reader.kept(ask)
+        reader.kept(ask) ?? fetching[ask]
     }
 
     /// Evidence came into view: ask is asked when nothing shows of it or it did not come for a reason a retry mends.
     func appeared(_ ask: Excerpts.Ask) {
-        if excerpt(of: ask) == nil { excerpt(ask) }
+        if Self.asksAgain(excerpt(of: ask)) { excerpt(ask) }
     }
 
     static func asksAgain(_ excerpt: Excerpt?) -> Bool {
@@ -214,20 +218,22 @@ final class InboxScreen: ObservableObject {
     /// The reasons "다시 시도" mends, as on Android; the others are mended elsewhere or not at all.
     static func retries(_ reason: MaterialFiles.Reason) -> Bool {
         switch reason {
+        case .offline, .damaged, .cleared: true
         default: false
         }
     }
 
     /// Reads ask off the main thread; large is the user's yes. What is read is kept by Excerpts, not here.
     func excerpt(_ ask: Excerpts.Ask, large: Bool = false) {
-        if !large, let kept = reader.kept(ask) {
-            fetching[ask] = kept
+        if !large, reader.kept(ask) != nil {
+            fetching[ask] = nil
             return
         }
         fetching[ask] = .coming
         let reader = reader
         fetch.perform({ try reader.of(ask, large: large) }, then: { [weak self] result in
             switch result {
+            case .success(.shown), .success(.nothing): self?.fetching[ask] = nil
             case .success(let excerpt): self?.fetching[ask] = excerpt
             case .failure: self?.fetching[ask] = .unavailable(.offline)
             }
@@ -274,13 +280,20 @@ final class AcceptEditor: ObservableObject {
     }
 
     static func input(_ cell: Cell) -> Input {
-        .text
+        switch cell {
+        case .body: .longText
+        case .startsAt, .dueAt, .endsAt: .when
+        case .allDay: .flag
+        case .progress: .progress
+        case .priority: .priority
+        case .title, .category, .placeText, .url, .dueText, .eligibilityText, .documentsText, .scopeText, .submission: .text
+        }
     }
 
     /// The form's judgement of the changes; nil when a change is not one its cell takes, which the form refuses rather
     /// than judge, so that nothing goes out and closing asks.
     var judged: Edits? {
-        (try? form.edits(changes)) ?? .ok(nil)
+        try? form.edits(changes)
     }
 
     /// Whether the accept goes out as the changes stand.
@@ -297,7 +310,11 @@ final class AcceptEditor: ObservableObject {
 
     /// Gives a date cell date, at the time it shows, or at midnight when it shows none ("날짜 고르기").
     func pick(_ cell: Cell, on date: CalendarDate) {
-        changes[cell] = .text(date.text)
+        if case .when(_, let time) = value(cell) {
+            changes[cell] = .when(date, time)
+        } else {
+            changes[cell] = .when(date, .midnight)
+        }
     }
 
     /// Takes back the change of cell ("되돌리기").
