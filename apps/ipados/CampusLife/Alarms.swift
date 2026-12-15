@@ -47,21 +47,52 @@ struct DefaultsStore: SettingsStore, @unchecked Sendable {
     }
 }
 
+/// The app's answer to the device's notification center while it is in front, and to a tap on an alarm.
+final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    static let shared = AlarmPresenter()
+
+    let shown: UNNotificationPresentationOptions = []
+}
+
+/// Whether this device lets the alarms ring.
+enum AlarmPermission: Sendable, Equatable {
+    case allowed
+    case notAsked
+    case refused
+
+    /// Reads the device's answer without asking.
+    static func current() async -> AlarmPermission {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .notDetermined: .notAsked
+        case .denied: .refused
+        default: .allowed
+        }
+    }
+}
+
 /// "알림": the pre-class alarm and its lead, and the one place that asks for permission (#16 decision 11).
 @MainActor
 final class AlarmsScreen: ObservableObject {
     @Published private(set) var classAlarms: ClassAlarms
-    @Published private(set) var allowed: Bool?
+    @Published private(set) var permission: AlarmPermission?
     private let settings: AlarmSettings
     private let replan: @MainActor () -> Void
     private let authorize: @MainActor () async -> Bool
+    private let permissionNow: @MainActor () async -> AlarmPermission
 
-    init(settings: AlarmSettings, replan: @escaping @MainActor () -> Void, authorize: @escaping @MainActor () async -> Bool) {
+    init(
+        settings: AlarmSettings, replan: @escaping @MainActor () -> Void, authorize: @escaping @MainActor () async -> Bool,
+        permission: @escaping @MainActor () async -> AlarmPermission
+    ) {
         self.settings = settings
         self.replan = replan
         self.authorize = authorize
+        permissionNow = permission
         classAlarms = settings.classAlarms()
     }
+
+    /// The screen came up: it reads whether the alarms may ring.
+    func appeared() async {}
 
     func setEnabled(_ enabled: Bool) {
         keep(ClassAlarms.kept(enabled: enabled, leadMinutes: classAlarms.leadMinutes))
@@ -74,7 +105,7 @@ final class AlarmsScreen: ObservableObject {
 
     /// "알림 허용": the one place that asks for permission; a plan follows, as one made before it may have been dropped.
     func allow() async {
-        allowed = await authorize()
+        permission = await authorize() ? .allowed : .refused
         replan()
     }
 
@@ -106,8 +137,8 @@ struct AlarmsView: View {
             Section {
                 Button("알림 허용") { Task { await screen.allow() } }
                     .accessibilityIdentifier("alarms.allow")
-                if let allowed = screen.allowed {
-                    Text(allowed ? "알림이 허용되었습니다." : "알림이 허용되지 않았습니다. 설정 앱에서 바꿀 수 있습니다.")
+                if let permission = screen.permission {
+                    Text(permission == .allowed ? "알림이 허용되었습니다." : "알림이 허용되지 않았습니다. 설정 앱에서 바꿀 수 있습니다.")
                         .foregroundStyle(.secondary)
                 }
             } footer: {

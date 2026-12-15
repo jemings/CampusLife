@@ -41,7 +41,8 @@ final class AppServices {
         let scheduler = parts.alarms
         alarms = AlarmsScreen(
             settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
-            authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false }
+            authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false },
+            permission: { await AlarmPermission.current() }
         )
         self.scheduler = scheduler
         self.link = link
