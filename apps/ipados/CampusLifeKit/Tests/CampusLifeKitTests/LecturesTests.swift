@@ -53,6 +53,7 @@ struct LecturesTests {
         ])
 
         #expect(courses.map(\.title) == ["알고리즘", "자료구조"])
+        try #require(courses.count == 2)
         #expect(courses[1].sessions.map(\.title) == ["3주차", "2주차", "날짜 모름"])
         #expect(courses[1].sessions.map(\.date) == ["2026-03-16", "2026-03-09", nil])
     }
@@ -65,6 +66,7 @@ struct LecturesTests {
         ])
 
         #expect(courses.map(\.title) == ["자료구조", nil])
+        try #require(courses.count == 2)
         #expect(courses[1].sessions.map(\.id) == [Self.s2])
     }
 

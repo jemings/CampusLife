@@ -55,6 +55,7 @@ struct ArtifactBodyTests {
         let body = try ArtifactBody.read(stored)
 
         #expect(body.blocks.map(\.type) == ["heading", "paragraph", "paragraph", "question", "quiz"])
+        try #require(body.blocks.count == 5)
         #expect(body.blocks[0].text == "연결 리스트: 삽입과 삭제")
         #expect(body.blocks[0].payload == ["level": .integer(1)])
         #expect(body.blocks[0].refs == [.slide(blob: "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34", slide: 3, shape: nil)])
@@ -88,6 +89,7 @@ struct ArtifactBodyTests {
         #expect(type.blocks.first?.text == "요약")
 
         let kind = try ArtifactBody.read(Self.fixture("forward/artifact/body/unknown_locator_kind.json"))
+        try #require(kind.blocks.count == 3)
         guard case .unknown(let name, _)? = kind.blocks[1].refs.last else {
             Issue.record("the annotation Locator was not kept: \(kind.blocks[1].refs)")
             return

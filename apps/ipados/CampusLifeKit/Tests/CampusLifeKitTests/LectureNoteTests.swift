@@ -184,6 +184,7 @@ struct LectureNoteTests {
         let transcript = Transcript(try ArtifactBody.read(data), segment: "1b0df538e72bcb5f9e75a2860fa21a53a39307e35f01dacd5781e63f99f17dc1")
 
         #expect(transcript.lines.map(\.startMs) == [0, 6200, 14800])
-        #expect(transcript.line(at: 15_000) == transcript.lines[2].id)
+        #expect(transcript.line(at: 15_000) == transcript.lines.last?.id)
+        #expect(transcript.line(at: 15_000) != nil)
     }
 }
