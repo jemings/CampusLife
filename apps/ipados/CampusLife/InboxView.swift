@@ -185,6 +185,7 @@ struct Evidence: View {
             Text("본문을 받지 못했습니다 (\(reason.rawValue))").font(.caption2).foregroundStyle(.secondary)
             if InboxScreen.retries(reason) {
                 Button("다시 시도") { screen.excerpt(ask) }.font(.caption).buttonStyle(.borderless)
+                    .accessibilityIdentifier("inbox.retry")
             }
         case .coming?, nil:
             ProgressView().controlSize(.small)

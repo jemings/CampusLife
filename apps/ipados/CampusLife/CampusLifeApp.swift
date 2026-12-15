@@ -157,6 +157,12 @@ struct RootView: View {
                 SyncView(status: services.status)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // Read as RootView draws again, which it does as the Inbox reads again after a pass.
+            if let took = services.took?(), !took.isEmpty {
+                Text(took).font(.caption2).padding(4).allowsHitTesting(false).accessibilityIdentifier("uitest.took")
+            }
+        }
         .task {
             services.pairing.load()
             services.reload()

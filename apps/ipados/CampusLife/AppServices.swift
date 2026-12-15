@@ -22,6 +22,8 @@ final class AppServices {
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
+    /// What a UI test's Hub took in the last accept's edits; nil outside a UI test launch.
+    private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
     private let scheduler: AlarmScheduler
     private var zoneChanges: NSObjectProtocol?
@@ -80,6 +82,7 @@ final class AppServices {
                 transports: launch.transports
             )
             let services = AppServices(parts: parts)
+            services.took = launch.took
             launch.started(parts)
             return .success(services)
         } catch {
@@ -125,11 +128,13 @@ struct Launch {
     let transports: Transports
     /// Runs once the passes can run.
     let started: (Parts) -> Void
+    /// What the UI test's Hub took in the last accept's edits.
+    var took: (@Sendable () -> String)? = nil
 
     static func current() throws -> Launch {
         #if DEBUG
         if let scenario = UserDefaults.standard.string(forKey: "UITestHub") {
-            return try UITestHub.launch(scenario)
+            return try UITestHub.launch(scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"))
         }
         #endif
         return Launch(directory: try Parts.dataDirectory(), keychainService: Parts.keychainService, transports: .live, started: { _ in })
