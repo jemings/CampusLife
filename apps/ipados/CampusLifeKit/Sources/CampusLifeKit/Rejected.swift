@@ -41,12 +41,16 @@ public final class Rejected: @unchecked Sendable {
             }
     }
 
-    /// Drops the rejected row seq from the Outbox; false when it is no longer rejected, or is a capture.commit.
+    /// Drops the rejected row seq from the Outbox, a conflict.resolve with the restore queued with it; false when it is no
+    /// longer rejected, or is a capture.commit.
     @discardableResult
     public func discard(_ seq: Int64) throws -> Bool {
         try db.inTransaction {
             guard let row = try db.outbox(seq: seq), row.state == TransferState.rejected.column, row.op != captureCommit else {
                 return false
+            }
+            if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
+                try db.removeOutbox(seq: restore.seq)
             }
             try db.removeOutbox(seq: seq)
             return true
@@ -55,3 +59,4 @@ public final class Rejected: @unchecked Sendable {
 }
 
 private let captureCommit = "capture.commit"
+private let conflictResolve = "conflict.resolve"

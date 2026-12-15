@@ -189,26 +189,14 @@ public final class Conflicts: @unchecked Sendable {
         guard let last = try db.lastOutbox(entity: EntityName.conflictRecord.rawValue, entityID: recordID) else { return .open }
         let state = try TransferState.of(last.state)
         if overlaidStates.contains(state) { return .sending }
-        if state == .rejected {
-            guard let row = try db.cached(entity: EntityName.conflictRecord.rawValue, id: recordID), let open = OpenRecord(row) else {
-                return .refused(Rejection.of(result: last.result), restored: false)
-            }
-            return .refused(Rejection.of(result: last.result), restored: try restored(open, before: last))
-        }
+        if state == .rejected { return .refused(Rejection.of(result: last.result), restored: try restored(last)) }
         if decidedResult(last.result)?["result"] == .string(MutationOutcome.conflict.rawValue) { return .sending }
         return .open
     }
 
-    /// Whether the restore of open's target queued with resolve was applied. The Outbox keeps no mark of the rows one
-    /// transaction queued, so that restore is the target's last one before resolve with no conflict.resolve and no other
-    /// row of the target between them: resolve queues it right before itself, and an epoch change that sends the
-    /// restore again in place while it queues the unsent resolve anew puts only rows queued before both between them.
-    /// A restore forgotten 60 days after its answer is taken as none.
-    private func restored(_ open: OpenRecord, before resolve: OutboxRow) throws -> Bool {
-        let entity = open.entity.rawValue
-        guard let restore = try db.lastOutbox(op: "restore", entity: entity, entityID: open.entityID, before: resolve.seq),
-              try !db.outboxBetween(restore.seq, resolve.seq, op: "conflict.resolve", orEntity: entity, entityID: open.entityID)
-        else { return false }
+    /// Whether the restore queued with resolve was applied.
+    private func restored(_ resolve: OutboxRow) throws -> Bool {
+        guard let restore = try db.restore(queuedWith: resolve) else { return false }
         return decidedResult(restore.result)?["result"] == .string(MutationOutcome.applied.rawValue)
     }
 
@@ -264,6 +252,27 @@ public final class Conflicts: @unchecked Sendable {
 
 /// An open ConflictRecord as the cache holds it (conflict_record.json): set present, entity_ref naming an entity a
 /// resolve can name. nil for any other row, a resolved one among them.
+extension StoreDatabase {
+    /// The restore of its target that conflict.resolve row resolve was queued with. The Outbox keeps no mark of the rows
+    /// one transaction queued, so that restore is the target's last one before resolve with no conflict.resolve and no
+    /// other row of the target between them: resolve queues it right before itself, and an epoch change that sends the
+    /// restore again in place while it queues the unsent resolve anew puts only rows queued before both between them.
+    /// Dropping a refused resolve drops this restore with it. A restore forgotten 60 days after its answer, or a record
+    /// no longer cached, is taken as none.
+    func restore(queuedWith resolve: OutboxRow) throws -> OutboxRow? {
+        guard let row = try cached(entity: EntityName.conflictRecord.rawValue, id: resolve.entityID),
+              case .object(let members)? = try? jsonValue(JSONValue.self, from: row.data),
+              case .string(let target)? = members["entity_ref"], let colon = target.firstIndex(of: ":")
+        else { return nil }
+        let entity = String(target[..<colon])
+        let entityID = String(target[target.index(after: colon)...])
+        guard let restore = try lastOutbox(op: "restore", entity: entity, entityID: entityID, before: resolve.seq),
+              try !outboxBetween(restore.seq, resolve.seq, op: "conflict.resolve", orEntity: entity, entityID: entityID)
+        else { return nil }
+        return restore
+    }
+}
+
 private struct OpenRecord {
     let id: String
     let entity: MutableEntity
