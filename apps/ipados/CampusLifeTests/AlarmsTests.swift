@@ -79,6 +79,15 @@ final class AlarmsScreenTests {
         #expect(screen.permission == .notAsked)
         #expect(asked == 0)
     }
+
+    /// Provisional and ephemeral permission keep the notifications this app adds (the real-center test counts on it).
+    @Test func eachStatusSaysWhetherAlarmsRing() {
+        #expect(AlarmPermission(.notDetermined) == .notAsked)
+        #expect(AlarmPermission(.denied) == .refused)
+        #expect(AlarmPermission(.authorized) == .allowed)
+        #expect(AlarmPermission(.provisional) == .allowed)
+        #expect(AlarmPermission(.ephemeral) == .allowed)
+    }
 }
 
 /// An alarm due while the app is in front is shown and sounds, as it does with the app away.
@@ -116,7 +125,7 @@ final class UserNotificationCenterPortTests: XCTestCase {
         do {
             try await center.add(request)
         } catch {
-            guard status == .authorized else { throw XCTSkip("이 시뮬레이터의 알림 센터가 권한 없이 예약을 받지 않습니다: \(error)") }
+            guard AlarmPermission(status) == .allowed else { throw XCTSkip("이 시뮬레이터의 알림 센터가 권한 없이 예약을 받지 않습니다: \(error)") }
             throw error
         }
         let held = await center.pendingNotificationRequests().map(\.identifier)
@@ -148,16 +157,18 @@ final class UserNotificationCenterPortTests: XCTestCase {
     /// A center that keeps no probe is a defect once permission is given; only without it is the check
     /// out of reach on this simulator.
     static func probeDropped(under status: UNAuthorizationStatus, file: StaticString = #filePath, line: UInt = #line) throws {
-        guard status == .authorized else {
+        guard AlarmPermission(status) == .allowed else {
             throw XCTSkip("이 시뮬레이터의 알림 센터는 권한 없이 대기 알림을 남기지 않아 add·pending·remove를 볼 수 없습니다")
         }
         XCTFail("알림 권한이 있는데 알림 센터가 대기 알림을 남기지 않았습니다", file: file, line: line)
     }
 
     @MainActor
-    func testAnAuthorizedCenterThatKeepsNoProbeFails() {
-        XCTExpectFailure("권한이 있는데 남지 않은 대기 알림은 결함입니다") {
-            _ = try? Self.probeDropped(under: .authorized)
+    func testACenterWithPermissionThatKeepsNoProbeFails() {
+        for status in [UNAuthorizationStatus.authorized, .provisional, .ephemeral] {
+            XCTExpectFailure("권한(\(status.rawValue))이 있는데 남지 않은 대기 알림은 결함입니다") {
+                _ = try? Self.probeDropped(under: status)
+            }
         }
     }
 
