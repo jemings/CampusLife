@@ -315,7 +315,10 @@ final class ReviewTests {
         #expect(relate.data == RelationData(from: "item:\(item)", type: .evidence, to: "capture:\(capture)"))
 
         try answerAll(.applied)
-        try pull([])
+        try pull([
+            change(.item, #"{"id":"\#(item)","kind":"announcement","schema_version":1,"title":"학생회 공지","fields":{},"rev":1}"#),
+            change(.relation, #"{"id":"item:\#(item)|evidence|capture:\#(capture)","from":"item:\#(item)","type":"evidence","to":"capture:\#(capture)"}"#),
+        ])
         #expect(try review.shown().captures.isEmpty)
     }
 
