@@ -113,7 +113,10 @@ final class CampusLifeUITests: XCTestCase {
         title.tap()
         title.typeText(" 2")
 
-        element(app, "accept.send").swipeDown(velocity: .fast)
+        // From the sheet's title: a swipe that starts on its "수락" button is taken as a tap on it.
+        let bar = app.navigationBars["새 항목: 트리 순회 정리"]
+        XCTAssertTrue(bar.waitForExistence(timeout: Self.wait))
+        bar.staticTexts["새 항목: 트리 순회 정리"].swipeDown(velocity: .fast)
         if !title.waitForExistence(timeout: Self.wait) {
             print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
             XCTFail("the editor with a change was swiped away")
