@@ -224,9 +224,32 @@ final class ConflictsTests {
         let shown = try #require(try conflicts.shown().first)
         #expect(shown.target == .gone)
 
-        #expect(try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen) == .queued)
+        #expect(try conflicts.resolve(record, choices: [:], seen: shown.seen) == .queued)
 
         #expect(try resolve(of: try sent().last).set == nil)
+    }
+
+    @Test func aValueTakenForATargetGoneSinceTheSheetOpenedQueuesNothing() throws {
+        let id = try cached(["title": .string("A")])
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        rev += 1
+        try pull(Change(entity: .item, id: id, rev: rev, deleted: true))
+
+        let resolved = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+
+        #expect(resolved == .gone)
+        #expect(try sent().isEmpty)
+        #expect(counter.count == 0)
+        #expect(try conflicts.shown().first?.target == .gone)
+    }
+
+    @Test func twoOpenRecordsShowTheOneTheHubChangedLastFirst() throws {
+        let id = try cached(["title": .string("A"), "body": .string("본문")])
+        let older = try pullRecord(id, ["title": .string("B")])
+        let newer = try pullRecord(id, ["body": .string("C")])
+
+        #expect(try conflicts.shown().map(\.id) == [newer, older])
     }
 
     @Test func aResolveOnItsWayShowsAsSendingUntilThePullBringsTheRecordResolved() throws {
@@ -270,6 +293,97 @@ final class ConflictsTests {
         ])
 
         #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: true))
+    }
+
+    @Test func aRefusedResolveRightAfterAnAppliedPatchOfAnotherItemSaysNothingWasRestored() throws {
+        let other = try cached(["title": .string("X")])
+        let id = try cached(["title": .string("A")])
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        try store.items.patch(EntityRef(entity: .item, id: other), ["title": .string("Y")])
+        try answer(.applied)
+        _ = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
+    @Test func aRefusedResolveAfterAnAppliedPatchOfItsOwnTargetSaysNothingWasRestored() throws {
+        let id = try cached(["title": .string("A"), "body": .string("본문")])
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        try store.items.patch(EntityRef(entity: .item, id: id), ["body": .string("고친 본문")])
+        try answer(.applied)
+        _ = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
+    @Test func aRestoreOfAnotherItemRightBeforeARefusedResolveIsNotItsRestore() throws {
+        let other = try cached(["title": .string("X"), "deleted_at": .string("2026-03-01T00:00:00.000Z")])
+        let id = try cached(["title": .string("A")])
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        try store.db.enqueue(.restore(Restore(mutationID: UUID().uuidString.lowercased(), entity: .item, id: other)), state: .pending)
+        try answer(.applied)
+        _ = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
+    @Test func aRestoreSentAgainAfterAnEpochChangeStillCountsForItsResolve() throws {
+        let trashed: [String: JSONValue] = ["title": .string("A"), "deleted_at": .string("2026-03-01T00:00:00.000Z")]
+        let id = try cached(trashed)
+        let record = try pullRecord(id, ["title": .string("B")])
+        let shown = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen)
+        let first = try store.sync.nextBatch().map(\.mutationID)
+        try #require(first.count == 2)
+        try store.sync.onResults([MutationResult(mutationID: first[0], result: .applied)])
+
+        try store.sync.epochChanged(StoreFixture.epoch2)
+        try pull(item(id, trashed), recordChange(record, id, ["title": .string("B")], resolved: false), epoch: StoreFixture.epoch2)
+        let again = try store.sync.nextBatch().map(\.mutationID)
+        #expect(again == first)
+        try store.sync.onResults([
+            MutationResult(mutationID: first[0], result: .applied),
+            MutationResult(mutationID: first[1], result: .rejected, reason: .schema),
+        ])
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: true))
+    }
+
+    @Test func aRefusedResolveLongAfterAnEarlierRestoreOfItsTargetSaysNothingWasRestored() throws {
+        let id = try cached(["title": .string("A"), "deleted_at": .string("2026-03-01T00:00:00.000Z")])
+        let earlier = try pullRecord(id, ["title": .string("B")])
+        let first = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(earlier, choices: [first.units[0].unit: .submitted], seen: first.seen)
+        try store.sync.onResults(try store.sync.nextBatch().map { MutationResult(mutationID: $0.mutationID, result: .applied) })
+        try pull(item(id, ["title": .string("B")]), recordChange(earlier, id, ["title": .string("B")], resolved: true))
+        let later = try pullRecord(id, ["title": .string("C")])
+        let second = try #require(try conflicts.shown().first)
+        _ = try conflicts.resolve(later, choices: [second.units[0].unit: .submitted], seen: second.seen)
+        try answer(.rejected, reason: .schema)
+
+        #expect(try conflicts.shown().first?.state == .refused(.reason(.schema), restored: false))
+    }
+
+    @Test func aResolveTheHubAnsweredConflictShowsTheHubsValueForTheKeyItLost() throws {
+        let id = try cached(["title": .string("A"), "body": .string("허브 본문")])
+        let record = try pullRecord(id, ["title": .string("보낸 제목"), "body": .string("보낸 본문")])
+        let shown = try #require(try conflicts.shown().first)
+        let choices = Dictionary(uniqueKeysWithValues: shown.units.map { ($0.unit, Conflicts.Choice.submitted) })
+        _ = try conflicts.resolve(record, choices: choices, seen: shown.seen)
+        let mutationID = try #require(try store.sync.nextBatch().last).mutationID
+        try store.sync.onResults([
+            MutationResult(mutationID: mutationID, result: .conflict, appliedFields: ["title"], conflictedFields: ["body"]),
+        ])
+
+        let item = try #require(try store.items.items().first { $0.id == id })
+        #expect(item.row["title"] == .string("보낸 제목"))
+        #expect(item.row["body"] == .string("허브 본문"))
     }
 
     @Test func aQueuedResolveShowsItsValuesOverTheHubsRowAndALaterEditStartsFromThem() throws {
@@ -357,9 +471,9 @@ final class ConflictsTests {
         return Change(entity: .conflictRecord, id: record, rev: rev, deleted: false, data: data)
     }
 
-    func pull(_ changes: Change...) throws {
+    func pull(_ changes: Change..., epoch: String = ConflictsTests.epoch) throws {
         try store.sync.beginPull()
-        try store.sync.applyPage(ChangesPage(hubID: Self.hub, epoch: Self.epoch, changes: changes, nextSince: rev, hasMore: false))
+        try store.sync.applyPage(ChangesPage(hubID: Self.hub, epoch: epoch, changes: changes, nextSince: rev, hasMore: false))
     }
 
     func sent() throws -> [Mutation] {

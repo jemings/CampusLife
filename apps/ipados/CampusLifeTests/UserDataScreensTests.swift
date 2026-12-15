@@ -132,7 +132,62 @@ final class UserDataScreensTests {
         #expect(gate.passes == 1)
     }
 
+    @Test func anUnchangedNoteLeavesByEveryWayAtOnce() throws {
+        var left: [NoteEditor.Exit] = []
+        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
+        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
+
+        editor.request(.close)
+        editor.request(.conflict("record"))
+        editor.request(.evidence(place))
+
+        #expect(left == [.close, .conflict("record"), .evidence(place)])
+        #expect(editor.asking == nil)
+    }
+
+    @Test func aChangedNoteAsksBeforeTheBannerOrAnEvidenceTakesItAway() throws {
+        var left: [NoteEditor.Exit] = []
+        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
+        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
+        editor.draft.body = "고친 본문"
+
+        editor.request(.conflict("record"))
+        #expect(left.isEmpty)
+        #expect(editor.asking == .conflict("record"))
+        editor.keepEditing()
+        #expect(editor.asking == nil)
+        #expect(editor.draft.body == "고친 본문")
+
+        editor.request(.evidence(place))
+        #expect(editor.asking == .evidence(place))
+        editor.discardAndLeave()
+        #expect(left == [.evidence(place)])
+        #expect(editor.asking == nil)
+
+        editor.request(.close)
+        #expect(editor.asking == .close)
+    }
+
+    @Test func theAnswerTimeShowsInTheDisplayZoneWhateverTheDevicesZone() {
+        let when = RejectedView.when(answeredAtMs: 1_772_413_200_000)
+
+        #expect(when.contains("10:00"))
+    }
+
+    @Test func aRefusedResolveLeadsToItsRecordOnlyWhileItIsOpen() {
+        #expect(RejectedView.way(entity: "conflict_record", entityID: "r", notes: [], records: ["r"]) == .conflict("r"))
+        #expect(RejectedView.way(entity: "conflict_record", entityID: "r", notes: [], records: ["other"]) == nil)
+        #expect(RejectedView.way(entity: "item", entityID: "n", notes: ["n"], records: []) == .note("n"))
+        #expect(RejectedView.way(entity: "item", entityID: "n", notes: [], records: []) == nil)
+    }
+
     // MARK: helpers
+
+    func note() throws -> Notes.Note {
+        let notes = Notes(data: UserData(db: db))
+        let id = try notes.create(title: "트리 정리", body: "본문")
+        return try #require(try notes.list().first { $0.id == id })
+    }
 
     func cachedEvent(trashed: Bool) throws -> String {
         let id = UUID().uuidString.lowercased()

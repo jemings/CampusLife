@@ -35,6 +35,25 @@ final class NotesTests {
         #expect(listed[0].rev == nil)
     }
 
+    @Test func aNewNoteSavedTwiceIsMadeOnce() throws {
+        let new = NewNote(title: "트리 정리", body: "본문")
+
+        let first = try notes.create(new)
+        let second = try notes.create(new)
+
+        #expect(first == second)
+        #expect(first == new.id)
+        #expect(try sent().count == 1)
+        #expect(try notes.list().map(\.id) == [new.id])
+    }
+
+    @Test func twoNotesMadeHereShowTheLastMadeFirst() throws {
+        let first = try notes.create(title: "먼저", body: "")
+        let second = try notes.create(title: "나중", body: "")
+
+        #expect(try notes.list().map(\.id) == [second, first])
+    }
+
     @Test func aNewNoteGoesOutWithLineFeedsAndWithoutAnEmptyBody() throws {
         _ = try notes.create(title: "첫 노트", body: "한 줄\r\n두 줄\r세 줄")
         _ = try notes.create(title: "빈 노트", body: "")

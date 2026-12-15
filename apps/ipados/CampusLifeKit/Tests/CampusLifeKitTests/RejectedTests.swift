@@ -34,6 +34,18 @@ final class RejectedTests {
         #expect(try store.state(of: pending) == .pending)
     }
 
+    @Test func aWriteAnsweredLaterIsListedFirstThoughItWasMadeEarlierAndOneSetAsideComesLast() throws {
+        let early = try store.create("A")
+        let late = try store.create("B")
+        try store.answer(late, .rejected)
+        try store.clock.advance(milliseconds: 5000)
+        try store.answer(early, .rejected)
+        let setAside = try store.create("C")
+        try store.sync.refuse(mutationID: setAside)
+
+        #expect(try rejected.shown().map(\.mutationID) == [early, late, setAside])
+    }
+
     @Test func droppingARefusedWriteTakesItOutOfTheOutboxAndNothingElse() throws {
         let refused = try store.create("A")
         try store.answer(refused, .rejected)
@@ -92,5 +104,12 @@ final class RejectedTests {
         #expect(Rejection.of(result: #"{"mutation_id":"m","result":"retry","missing_blobs":["ab"]}"#) == .blobs)
         #expect(Rejection.of(result: nil) == .unanswered)
         #expect(Rejection.of(result: "not json") == .unanswered)
+    }
+
+    @Test func notCanonicalNamesLineEndsAsWellAsNFC() {
+        let text = Rejection.reason(.notCanonical).text
+
+        #expect(text.contains("NFC"))
+        #expect(text.contains("줄바꿈"))
     }
 }
