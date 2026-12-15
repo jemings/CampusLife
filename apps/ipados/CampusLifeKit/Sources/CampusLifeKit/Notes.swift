@@ -38,6 +38,11 @@ public struct Notes: Sendable {
         return Array(made) + read
     }
 
+    /// Makes the note new holds and returns its id.
+    public func create(_ new: NewNote) throws -> String {
+        try create(title: new.title, body: new.body)
+    }
+
     /// Makes a note and returns its id; an empty body is left out.
     public func create(title: String, body: String) throws -> String {
         let text = lineEnds(body)
@@ -76,6 +81,21 @@ public struct Notes: Sendable {
         if let read = try? Locator.read(members) { return read }
         if case .string(let kind)? = members["kind"] { return .unknown(kind: kind, members: members) }
         return .unknown(kind: "", members: members)
+    }
+}
+
+/// A note being written, before it exists.
+public struct NewNote: Sendable, Hashable {
+    public let id: String
+    public let mutationID: String
+    public var title: String
+    public var body: String
+
+    public init(title: String = "", body: String = "") {
+        id = newID()
+        mutationID = newID()
+        self.title = title
+        self.body = body
     }
 }
 

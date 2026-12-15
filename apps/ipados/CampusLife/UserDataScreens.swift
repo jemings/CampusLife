@@ -136,7 +136,7 @@ final class ConflictsScreen: ObservableObject {
             case .success(.wouldBreak(let rules)):
                 notice = .wouldBreak(rules)
                 done(false)
-            case .success(.notOpen):
+            case .success(.notOpen), .success(.gone):
                 notice = .notOpen
                 done(false)
             case .failure(let error):
@@ -179,4 +179,31 @@ final class RejectedScreen: ObservableObject {
             self?.reload()
         })
     }
+}
+
+/// A note open in the editor and the ways out of it.
+@MainActor
+final class NoteEditor: ObservableObject {
+    enum Exit: Equatable {
+        case close
+        case conflict(String)
+        case evidence(Locator)
+    }
+
+    @Published var draft: NoteDraft
+    @Published private(set) var asking: Exit?
+    private let leave: (Exit) -> Void
+
+    init(note: Notes.Note, leave: @escaping (Exit) -> Void) {
+        draft = NoteDraft(note)
+        self.leave = leave
+    }
+
+    func request(_ exit: Exit) {
+        leave(exit)
+    }
+
+    func discardAndLeave() {}
+
+    func keepEditing() {}
 }

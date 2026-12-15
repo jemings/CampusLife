@@ -25,8 +25,8 @@ struct RejectedView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Self.what(entry))
                         Text(entry.refusal.text).font(.caption).foregroundStyle(.secondary)
-                        if let when = Self.when(entry) {
-                            Text(when).font(.caption2).foregroundStyle(.secondary)
+                        if let milliseconds = entry.answeredAtMs {
+                            Text(Self.when(answeredAtMs: milliseconds)).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -54,16 +54,19 @@ struct RejectedView: View {
                         Button("닫기") { viewing = nil }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        if entry.entity == "conflict_record" {
+                        switch Self.way(entity: entry.entity, entityID: entry.entityID, notes: notes, records: []) {
+                        case .conflict(let id):
                             Button("충돌로 가기") {
                                 viewing = nil
-                                toConflict(entry.entityID)
+                                toConflict(id)
                             }
-                        } else if entry.entity == "item", notes.contains(entry.entityID) {
+                        case .note(let id):
                             Button("노트로 가기") {
                                 viewing = nil
-                                toNote(entry.entityID)
+                                toNote(id)
                             }
+                        case nil:
+                            EmptyView()
                         }
                         if entry.discardable {
                             Button("버리기", role: .destructive) {
@@ -103,10 +106,20 @@ struct RejectedView: View {
         }
     }
 
-    static func when(_ entry: Rejected.Entry) -> String? {
-        entry.answeredAtMs.map { milliseconds in
-            Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(date: .abbreviated, time: .shortened)
-        }
+    /// Where a refused write leads: its conflict record, or its note.
+    enum Way: Equatable {
+        case conflict(String)
+        case note(String)
+    }
+
+    static func way(entity: String, entityID: String, notes: Set<String>, records: Set<String>) -> Way? {
+        if entity == "conflict_record" { return .conflict(entityID) }
+        if entity == "item", notes.contains(entityID) { return .note(entityID) }
+        return nil
+    }
+
+    static func when(answeredAtMs milliseconds: Int64) -> String {
+        Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(date: .abbreviated, time: .shortened)
     }
 
     /// The Mutation as sent, its JSON indented.

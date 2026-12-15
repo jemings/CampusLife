@@ -72,6 +72,8 @@ public final class Conflicts: @unchecked Sendable {
         case wouldBreak([ItemRule])
         /// The record is not open, or a resolve of it is on its way; nothing was queued.
         case notOpen
+        /// Values were taken for a target that is gone; nothing was queued, and the record can only be closed.
+        case gone
     }
 
     private let db: StoreDatabase
