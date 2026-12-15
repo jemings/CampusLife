@@ -10,7 +10,7 @@ from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, admin_client, form_of, lecture_hub, new_id
 from test_admin import ORIGIN, multipart
 
-from campuslife_hub import capture_policy, mutations, store
+from campuslife_hub import capture_policy, mutations, purge, store
 from campuslife_hub.providers import Audio
 from campuslife_hub.providers.gateway import Denied, DenyReason
 from campuslife_hub.providers.sent import of_blobs
@@ -48,6 +48,19 @@ async def restricted_from(client, page, capture, to, form=None):
     posted = await client.post(f"/captures/{capture['id']}/restrict", headers=ORIGIN, data={**form, "to": to})
     shown = await client.get(posted.headers["location"]) if posted.status_code == 303 else posted
     return posted, shown
+
+
+def rows_of(answer):
+    """The result page's rows, one per file."""
+    return re.findall(r"<li>(.*?)</li>", answer.text)
+
+
+async def open_record_of(hub, attachment_id):
+    rows = await hub.core.db.read(lambda snap: snap.execute(
+        "SELECT id FROM conflict_records WHERE json_extract(data, '$.entity_ref') = ? AND json_type(data, '$.set') IS NOT NULL",
+        (f"attachment:{attachment_id}",)).fetchall())
+    [(record,)] = rows
+    return record
 
 
 async def lecture(hub, *, settled=True):
@@ -103,6 +116,7 @@ async def test_a_form_that_names_another_captures_file_or_a_looser_choice_is_ref
             (recording["id"], seen_of(recording), "cloud_allowed"),
             (recording["id"], {}, "blocked"),
             (recording["id"], {recording["attachments"][0]["id"]: "anything"}, "blocked"),
+            (recording["id"], {str(uuid.uuid4()): "cloud_allowed"}, "blocked"),
         ]:
             try:
                 await capture_policy.restrict(hub.core, capture_id, seen, to, new_id())
@@ -142,6 +156,7 @@ async def test_restricting_from_the_captures_page_says_what_already_went_and_can
 
     assert posted.status_code == 303
     assert restricted.status_code == 200 and f"이미 {n}{SENT}{GONE}" in restricted.text
+    assert all(": made blocked" in row for row in rows_of(restricted))
     assert reloaded.text == restricted.text
     assert quiet.status_code == 200 and SENT not in quiet.text
     assert policies == ["blocked"] * len(sent_one["attachments"]) + ["local_only"] * len(unsent["attachments"])
@@ -255,10 +270,15 @@ async def test_a_partly_lost_restrict_says_which_files_it_did_make_stricter_and_
             await patch_policy(hub, segment, "cloud_allowed", "local_only")
             _, answer = await restricted_from(client, page, recording, "blocked")
         policies = [await policy_of(hub, each["id"]) for each in others]
+        record = await open_record_of(hub, segment)
+
+    [lost_row] = [row for row in rows_of(answer) if "changed since the page was drawn" in row]
 
     assert policies == ["blocked"] * len(others)
     assert CONFLICTS_PAGE in answer.text
     assert n > 0 and f"이미 {n}{SENT}{GONE}" in answer.text
+    assert GONE not in lost_row and SENT not in lost_row
+    assert f'href="/conflicts/{record}"' in lost_row
 
 
 async def test_each_file_shows_the_n_of_its_own_bytes(tmp_path):
@@ -285,3 +305,99 @@ async def test_a_capture_whose_files_are_all_blocked_offers_no_restrict(tmp_path
 
     assert f'action="/captures/{loose["id"]}/restrict"' in page
     assert f'action="/captures/{blocked["id"]}/restrict"' not in page
+
+
+async def test_a_file_let_go_after_a_restrict_is_restricted_again_from_a_new_page(tmp_path):
+    """Fix 2 item 1 (re-review #1): a patch's id holds the page's seed, so a later page's restrict to the same choice is
+    a new patch, not a duplicate of the first, and the file let go in between is made stricter again."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        segment = recording["attachments"][0]["id"]
+        async with admin_client(hub) as client:
+            _, first = await restricted_from(client, await client.get("/"), recording, "local_only")
+            await patch_policy(hub, segment, "local_only", "cloud_allowed")
+            _, second = await restricted_from(client, await client.get("/"), recording, "local_only")
+        kept = await policy_of(hub, segment)
+
+    assert "Made local_only" in first.text
+    assert kept == "local_only"
+    assert "Made local_only" in second.text
+
+
+async def test_a_result_page_with_no_record_of_a_file_does_not_call_a_loose_file_already_strict(tmp_path):
+    """Fix 2 item 2 (re-review #2): a seed no restrict used (another page's, mistyped, or older than RESULT_RETENTION)
+    left no record; the page reads the files as they are and says 기록 없음 with each one's policy, never "already" or
+    "nothing changed" for a file looser than the choice."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/captures/{recording['id']}/restricted?to=blocked&seed={uuid.uuid4()}")
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert policies == {"cloud_allowed"}
+    assert shown.status_code == 200
+    assert "already" not in shown.text and "nothing changed" not in shown.text
+    assert rows_of(shown) and all("기록 없음" in row and "cloud_allowed" in row for row in rows_of(shown))
+
+
+async def test_a_conflict_resolved_after_the_restrict_is_not_said_to_wait(tmp_path):
+    """Fix 2 item 3 (re-review #3): the warning reads whether the ConflictRecord is open now; once it is settled the row
+    says so and shows the file's policy as it is."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        segment = recording["attachments"][0]["id"]
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            await patch_policy(hub, segment, "cloud_allowed", "local_only")
+            posted, lost = await restricted_from(client, page, recording, "blocked")
+            record = await open_record_of(hub, segment)
+            closed = await client.post(f"/conflicts/{record}/resolve", headers=ORIGIN, data={"mutation_id": str(uuid.uuid4())})
+            reloaded = await client.get(posted.headers["location"])
+    [settled_row] = [row for row in rows_of(reloaded) if "changed since the page was drawn" in row]
+
+    assert closed.status_code in (200, 303), closed.text
+    assert "wait as conflicts" in lost.text and CONFLICTS_PAGE in lost.text
+    assert "wait as conflicts" not in reloaded.text and CONFLICTS_PAGE not in reloaded.text
+    assert "settled" in settled_row and "local_only" in settled_row
+
+
+async def test_a_file_purged_after_the_page_was_drawn_does_not_stop_the_others_from_being_restricted(tmp_path):
+    """Fix 2 item 4 (re-review #4): the files still held are restricted and the purged one reads as 사라짐."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        segment, photo = recording["attachments"][0], recording["attachments"][-1]
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            await purge.purge_blob(hub.core.db, hub.core.blobs, photo["blob_sha256"], hooks=hub.core.purge_hooks)
+            posted, shown = await restricted_from(client, page, recording, "blocked")
+            reloaded = await client.get(posted.headers["location"])
+        kept = [await policy_of(hub, each["id"]) for each in recording["attachments"][:-1]]
+    [gone_row] = [row for row in rows_of(shown) if "사라짐" in row]
+
+    assert posted.status_code == 303
+    assert kept == ["blocked"] * len(kept) and segment["id"] != photo["id"]
+    assert photo["id"][:8] in gone_row
+    assert reloaded.text == shown.text
+
+
+async def test_a_restrict_where_nothing_was_looser_says_nothing_changed(tmp_path):
+    """Review #5 (r6): every file as strict as the choice already: no patch, and the page says nothing changed."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        for each in recording["attachments"]:
+            await patch_policy(hub, each["id"], "cloud_allowed", "local_only")
+        async with admin_client(hub) as client:
+            _, shown = await restricted_from(client, await client.get("/"), recording, "local_only")
+
+    assert "No file of the Capture was looser than local_only; nothing changed." in shown.text
+    assert all("already local_only" in row for row in rows_of(shown))
+
+
+async def test_a_result_page_for_a_choice_that_is_not_stricter_is_refused(tmp_path):
+    """Review #5 (r13): the result page takes only local_only or blocked."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/captures/{recording['id']}/restricted?to=cloud_allowed&seed={uuid.uuid4()}")
+
+    assert shown.status_code == 400
