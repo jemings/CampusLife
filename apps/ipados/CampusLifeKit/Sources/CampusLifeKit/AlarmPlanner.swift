@@ -59,11 +59,11 @@ public enum AlarmPlanner {
         let beforeClass = classAlarms.enabled ? items.flatMap { classes($0, lead: lead, now: now.millisecondsSinceEpoch, until: until) } : []
         var keys = Set<String>()
         let unique = (beforeClass + items.flatMap { reminders($0, now: now.millisecondsSinceEpoch, until: until) })
+            .filter { keys.insert($0.key).inserted }
         return unique.enumerated()
             .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }
             .prefix(maxAlarms)
             .map(\.element)
-            .filter { keys.insert($0.key).inserted }
     }
 
     /// The meetings of a course's slots whose alarm, lead before, falls after now and by until.
@@ -73,7 +73,7 @@ public enum AlarmPlanner {
         }
         let starts = (fields.scheduleSlots ?? []).flatMap { meetings($0, from: now, until: until + lead) }
             .map(\.start.millisecondsSinceEpoch)
-            .filter { $0 - lead > now && $0 <= until }
+            .filter { $0 - lead > now && $0 - lead <= until }
         return starts.compactMap { start in
             guard let at = try? Instant(millisecondsSinceEpoch: start - lead), let begins = try? Instant(millisecondsSinceEpoch: start) else {
                 return nil

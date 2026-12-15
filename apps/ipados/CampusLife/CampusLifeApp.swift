@@ -9,6 +9,7 @@ struct CampusLifeApp: App {
 
     /// The delegate is set before the launch ends, so an alarm tapped while the app was closed reaches it.
     init() {
+        UNUserNotificationCenter.current().delegate = AlarmPresenter.shared
     }
 
     var body: some Scene {

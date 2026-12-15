@@ -136,7 +136,7 @@ final class UserNotificationCenterPortTests: XCTestCase {
     /// A center that keeps no probe is a defect once permission is given; only without it is the check
     /// out of reach on this simulator.
     static func probeDropped(under status: UNAuthorizationStatus, file: StaticString = #filePath, line: UInt = #line) throws {
-        guard false else {
+        guard status == .authorized else {
             throw XCTSkip("이 시뮬레이터의 알림 센터는 권한 없이 대기 알림을 남기지 않아 add·pending·remove를 볼 수 없습니다")
         }
         XCTFail("알림 권한이 있는데 알림 센터가 대기 알림을 남기지 않았습니다", file: file, line: line)

@@ -40,14 +40,18 @@ final class AppServices {
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         let scheduler = parts.alarms
         alarms = AlarmsScreen(
-            settings: parts.alarmSettings, replan: {},
+            settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
             authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false },
             permission: { await AlarmPermission.current() }
         )
         self.scheduler = scheduler
         self.link = link
         self.work = work
+        zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
+            scheduler.replanSoon()
+        }
         parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
+            scheduler.replanSoon()
             Task { @MainActor in
                 status.ended(outcome)
                 self.reload()
@@ -56,7 +60,9 @@ final class AppServices {
     }
 
     /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed.
-    func becameActive() {}
+    func becameActive() {
+        scheduler.replanSoon()
+    }
 
     static func open() -> Result<AppServices, OpenFailure> {
         do {
@@ -188,6 +194,7 @@ struct Parts {
         self.alarms = alarms
         let wrote: @Sendable () -> Void = {
             paired.wrote()
+            alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
         conflicts = Conflicts(db: db, wrote: wrote)
