@@ -178,7 +178,7 @@ final class UserDataScreensTests {
 
         editor.request(.evidence(place))
         #expect(editor.asking == .evidence(place))
-        editor.discardAndLeave()
+        editor.discard(.evidence(place))
         #expect(left == [.evidence(place)])
         #expect(editor.asking == nil)
 

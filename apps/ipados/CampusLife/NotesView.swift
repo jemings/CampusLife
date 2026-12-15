@@ -180,8 +180,10 @@ struct NoteEditorSheet: View {
                         .disabled(!editor.draft.canSave)
                 }
             }
-            .confirmationDialog("저장하지 않은 내용을 버릴까요?", isPresented: asked, titleVisibility: .visible) {
-                Button("저장 안 함", role: .destructive) { editor.discardAndLeave() }
+            .confirmationDialog(
+                "저장하지 않은 내용을 버릴까요?", isPresented: asked, titleVisibility: .visible, presenting: editor.asking
+            ) { exit in
+                Button("저장 안 함", role: .destructive) { editor.discard(exit) }
                 Button("취소", role: .cancel) { editor.keepEditing() }
             }
             .interactiveDismissDisabled(editor.draft.isChanged)

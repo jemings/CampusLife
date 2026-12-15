@@ -209,9 +209,8 @@ final class NoteEditor: ObservableObject {
         if draft.isChanged { asking = exit } else { leave(exit) }
     }
 
-    /// The answer "저장 안 함": the draft goes and the editor leaves the way it was asked to.
-    func discardAndLeave() {
-        guard let exit = asking else { return }
+    /// The answer "저장 안 함" to the question about exit: the draft goes and the editor leaves by exit.
+    func discard(_ exit: Exit) {
         asking = nil
         leave(exit)
     }
