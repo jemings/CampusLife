@@ -80,6 +80,15 @@ struct AlarmPlannerTests {
         #expect(alarms.last?.startsAt == instant("2026-04-01T00:00:00.000Z"))
     }
 
+    /// 60 minutes before the class of 2026-04-01 09:00 in Seoul is the horizon's last moment, which is in it.
+    @Test func aClassAlarmExactlyAtTheHorizonRings() throws {
+        let course = view(.course, "자료구조", ["schedule_slots": .array([Self.slot])])
+
+        let alarms = AlarmPlanner.plan(items: [course], classAlarms: try ClassAlarms(enabled: true, leadMinutes: 60), now: now)
+
+        #expect(alarms.last?.at == instant("2026-03-31T23:00:00.000Z"))
+    }
+
     @Test func theRemindersOfEveryKindRingTheSixThatCarryThemAndAKindThisBuildDoesNotKnow() throws {
         let at = "2026-03-03T00:00:00.000Z"
         let reminders: [String: JSONValue] = ["reminders": .array([.string(at)])]
