@@ -53,6 +53,7 @@ public final class ShelfModel: @unchecked Sendable {
     /// Which read of the shelf and of the text is the latest: an earlier one that ends later shows nothing.
     private var shelfReads = 0
     private var textReads = 0
+    private var transcriptReads = 0
     /// How many times the user's clear or keep changed the keeps on the disk: a reload that read the keeps before one
     /// of them reads them again.
     private var keepWrites = 0
@@ -156,9 +157,33 @@ public final class ShelfModel: @unchecked Sendable {
         }
     }
 
-    public func readTranscript(of blob: String) {}
+    /// Reads the current transcript of the audio segment blob, fetching it when no copy is here.
+    public func readTranscript(of blob: String) {
+        let mine = bump(\.transcriptReads)
+        update { $0.transcript = .reading }
+        let rows = rows
+        let files = files
+        run { [self] in
+            let read: TranscriptReading
+            if let content = Lectures.transcript(of: blob, in: (try? rows()) ?? []) {
+                if case .ready(let file)? = try? files.open(content, large: true), let data = try? Data(contentsOf: file),
+                   let body = try? ArtifactBody.read(data) {
+                    read = .read(Transcript(body, segment: blob))
+                } else {
+                    read = .unreadable
+                }
+            } else {
+                read = .missing
+            }
+            update(if: { self.transcriptReads == mine }) { $0.transcript = read }
+        }
+    }
 
-    public func dropTranscript() {}
+    /// The recording closed: a read of its transcript still running shows nothing.
+    public func dropTranscript() {
+        _ = bump(\.transcriptReads)
+        update { $0.transcript = .none }
+    }
 
     /// The file closed: a read still running shows nothing.
     public func dropText() {
