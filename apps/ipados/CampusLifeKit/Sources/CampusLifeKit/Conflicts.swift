@@ -187,14 +187,26 @@ public final class Conflicts: @unchecked Sendable {
         guard let last = try db.lastOutbox(entity: EntityName.conflictRecord.rawValue, entityID: recordID) else { return .open }
         let state = try TransferState.of(last.state)
         if overlaidStates.contains(state) { return .sending }
-        if state == .rejected { return .refused(Rejection.of(result: last.result), restored: try restored(before: last)) }
+        if state == .rejected {
+            guard let row = try db.cached(entity: EntityName.conflictRecord.rawValue, id: recordID), let open = OpenRecord(row) else {
+                return .refused(Rejection.of(result: last.result), restored: false)
+            }
+            return .refused(Rejection.of(result: last.result), restored: try restored(open, before: last))
+        }
         if decidedResult(last.result)?["result"] == .string(MutationOutcome.conflict.rawValue) { return .sending }
         return .open
     }
 
-    /// Whether the restore queued with resolve, just before it, was applied.
-    private func restored(before resolve: OutboxRow) throws -> Bool {
-        guard let restore = try db.outbox(seq: resolve.seq - 1), restore.op == "restore" else { return false }
+    /// Whether the restore of open's target queued with resolve was applied. The Outbox keeps no mark of the rows one
+    /// transaction queued, so that restore is the target's last one before resolve with no conflict.resolve and no other
+    /// row of the target between them: resolve queues it right before itself, and an epoch change that sends the
+    /// restore again in place while it queues the unsent resolve anew puts only rows queued before both between them.
+    /// A restore forgotten 60 days after its answer is taken as none.
+    private func restored(_ open: OpenRecord, before resolve: OutboxRow) throws -> Bool {
+        let entity = open.entity.rawValue
+        guard let restore = try db.lastOutbox(op: "restore", entity: entity, entityID: open.entityID, before: resolve.seq),
+              try !db.outboxBetween(restore.seq, resolve.seq, op: "conflict.resolve", orEntity: entity, entityID: open.entityID)
+        else { return false }
         return decidedResult(restore.result)?["result"] == .string(MutationOutcome.applied.rawValue)
     }
 

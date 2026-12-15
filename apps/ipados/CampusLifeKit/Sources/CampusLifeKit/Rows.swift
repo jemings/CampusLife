@@ -220,6 +220,22 @@ extension StoreDatabase {
         try connection.rows("SELECT * FROM mutation_outbox WHERE seq = ?", [.integer(seq)]).first.map(outboxRow)
     }
 
+    /// The last row of op made for entity's row entityID before seq, whatever its state.
+    func lastOutbox(op: String, entity: String, entityID: String, before seq: Int64) throws -> OutboxRow? {
+        try connection.rows(
+            "SELECT * FROM mutation_outbox WHERE op = ? AND entity = ? AND entity_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1",
+            [.text(op), .text(entity), .text(entityID), .integer(seq)]
+        ).first.map(outboxRow)
+    }
+
+    /// Whether a row between seqs low and high, neither counted, is of op or made for entity's row entityID.
+    func outboxBetween(_ low: Int64, _ high: Int64, op: String, orEntity entity: String, entityID: String) throws -> Bool {
+        try !connection.rows(
+            "SELECT seq FROM mutation_outbox WHERE seq > ? AND seq < ? AND (op = ? OR (entity = ? AND entity_id = ?)) LIMIT 1",
+            [.integer(low), .integer(high), .text(op), .text(entity), .text(entityID)]
+        ).isEmpty
+    }
+
     /// The last row made for entity's row entityID, whatever its state.
     func lastOutbox(entity: String, entityID: String) throws -> OutboxRow? {
         try connection.rows(
