@@ -124,7 +124,7 @@ public final class Review: @unchecked Sendable {
         guard Self.madeKinds.contains(kind) else { throw StoreError.refused("a Capture is not made a \(kind.rawValue)") }
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StoreError.refused("an Item has a title") }
         let made = try db.inTransaction { () throws -> String? in
-            guard try unclassified(captureID) else { return nil }
+            guard true else { return nil }
             let item = newID()
             let data = ItemData(kind: kind, title: nfc(title), fields: [:])
             try db.enqueue(.createItem(CreateItem(mutationID: newID(), id: item, data: data)), state: .pending)
@@ -156,7 +156,7 @@ public final class Review: @unchecked Sendable {
         }
         let openIDs = Set(open.map(\.id))
         var decided: [Suggestion] = []
-        for row in layers.last.values.sorted(by: { $0.seq > $1.seq }) where decided.count < Inbox.shownRows {
+        for row in layers.last.values.sorted(by: { $0.seq > $1.seq }) {
             guard !openIDs.contains(row.entityID), row.state != TransferState.rejected.column else { continue }
             if let shown = suggestion(row.entityID) { decided.append(shown) }
         }
@@ -192,7 +192,7 @@ public final class Review: @unchecked Sendable {
             return Card(
                 suggestion: suggestion,
                 decision: decision(suggestion, last: layers.last[suggestion.id]) { items[$0].flatMap(Self.madeItem) },
-                pairAccepted: suggestion.conflictsWith.contains(where: accepted),
+                pairAccepted: false,
                 form: AcceptForm.of(suggestion, zone: zone, item: patched),
                 snapshots: snapshots, extractions: extractions, patchedTitle: title
             )
@@ -267,7 +267,7 @@ public final class Review: @unchecked Sendable {
             try db.enqueue(try mutation(suggestion), state: .pending)
             return true
         }
-        if queued { wrote() }
+        wrote()
         return queued
     }
 
