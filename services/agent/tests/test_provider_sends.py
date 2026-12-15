@@ -2,15 +2,19 @@
 as it is written, the Blobs its inputs reached through the trace that judged it; N is read from that record, so it
 never shrinks when what the send read is purged. Synthetic files, the fake provider."""
 
+from datetime import timedelta
+
 import pytest
-from fake_provider import FAKE, PROMPT, SUMMARY, FakeProvider, imported, set_up
+from fake_provider import FAKE, PROMPT, SUMMARY, T0, Clock, FakeProvider, imported, set_up
 from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, lecture_hub, new_id
 from test_provider_gateway import Planned, gateway_on
 
-from campuslife_hub import artifacts, jobs, purge
+from campuslife_hub import artifacts, audit, jobs, purge
+from campuslife_hub.audit import AuditEvent
+from campuslife_hub.clock import instant
 from campuslife_hub.jobs import JobSpec
-from campuslife_hub.providers import Capability, Prompt, ProviderFailed, Route
+from campuslife_hub.providers import Capability, Prompt, ProviderFailed, Route, sent
 from campuslife_hub.providers.gateway import Answered
 from campuslife_hub.providers.sent import of_blobs
 
@@ -147,3 +151,31 @@ async def test_n_is_read_through_indexes_not_by_scanning_the_audit_log(tmp_path)
     assert counts(found) == {handout.removeprefix("blob:"): 1}
     steps = [step for plan in plans for step in plan]
     assert steps and not [step for step in steps if step.startswith("SCAN")], steps
+
+
+async def test_n_of_more_blobs_than_one_query_reads_is_read_whole(tmp_path):
+    """Review #5: of_blobs reads CHUNK Blobs per query; a page with more files than that loses none at the edges."""
+    shas = [f"{index:064x}" for index in range(sent.CHUNK * 2 + 1)]
+    async with gateway_on(tmp_path) as (core, _, _):
+        def one_send(tx):
+            audit.record(tx, AuditEvent.PROVIDER_SEND, at=T0, details={"call_id": "c1", "provider": FAKE, "local": False, "inputs": []})
+            sent.record(tx, "c1", shas)
+
+        await core.db.write(one_send)
+        found = await core.db.read(lambda snap: sent.of_blobs(snap, shas))
+
+    assert sorted(found) == shas and {each.count for each in found.values()} == {1}
+
+
+async def test_the_last_send_of_a_blob_is_the_latest_one(tmp_path):
+    """Review #7: last_at is when the Blob last went out, not when it first did."""
+    clock = Clock()
+    async with gateway_on(tmp_path, clock=clock) as (core, gateway, _):
+        await core.db.write(set_up)
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+        await gateway.call(Capability.GENERATE, [handout], PROMPT)
+        later = clock.advance(timedelta(days=2))
+        await gateway.call(Capability.GENERATE, [handout], PROMPT)
+        [found] = (await sent_to(core, handout)).values()
+
+    assert (found.count, found.last_at) == (2, instant(later))

@@ -3,6 +3,7 @@ external sends that already reached each file's bytes, shown beside its policy, 
 after an import. Synthetic recordings and photos, the fake provider."""
 
 import hashlib
+import re
 import uuid
 
 from jpeg_files import camera_photo
@@ -30,6 +31,21 @@ async def policy_of(hub, attachment_id):
 
 def seen_of(capture):
     return {each["id"]: each["cloud_policy"] for each in capture["attachments"]}
+
+
+async def patch_policy(hub, attachment_id, old, new):
+    """Another device's patch of a file's policy, as the applier takes it."""
+    [done] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": attachment_id,
+                                                  "set": {"cloud_policy": {"from": old, "to": new}}}], hub.core.hub_device)
+    assert done["result"] == "applied", done
+
+
+async def restricted_from(client, page, capture, to, form=None):
+    """클라우드 전송 막기 sent from page (or as form): the POST's answer, and the result page it redirects to."""
+    form = form or form_of(page, f"/captures/{capture['id']}/restrict")
+    posted = await client.post(f"/captures/{capture['id']}/restrict", headers=ORIGIN, data={**form, "to": to})
+    shown = await client.get(posted.headers["location"]) if posted.status_code == 303 else posted
+    return posted, shown
 
 
 async def lecture(hub, *, settled=True):
@@ -116,14 +132,15 @@ async def test_restricting_from_the_captures_page_says_what_already_went_and_can
         n = await n_of(hub, sent_one["attachments"][0]["blob_sha256"])
         async with admin_client(hub) as client:
             page = await client.get("/")
-            restricted = await client.post(f"/captures/{sent_one['id']}/restrict", headers=ORIGIN,
-                                           data={**form_of(page, f"/captures/{sent_one['id']}/restrict"), "to": "blocked"})
-            quiet = await client.post(f"/captures/{unsent['id']}/restrict", headers=ORIGIN,
-                                      data={**form_of(page, f"/captures/{unsent['id']}/restrict"), "to": "local_only"})
+            posted, restricted = await restricted_from(client, page, sent_one, "blocked")
+            _, quiet = await restricted_from(client, page, unsent, "local_only")
+            reloaded = await client.get(posted.headers["location"])
 
         policies = [await policy_of(hub, each["id"]) for each in (*sent_one["attachments"], *unsent["attachments"])]
 
+    assert posted.status_code == 303
     assert restricted.status_code == 200 and f"이미 {n}{SENT}{GONE}" in restricted.text
+    assert reloaded.text == restricted.text
     assert quiet.status_code == 200 and SENT not in quiet.text
     assert policies == ["blocked"] * len(sent_one["attachments"]) + ["local_only"] * len(unsent["attachments"])
 
@@ -135,14 +152,12 @@ async def test_a_restrict_that_lost_its_compare_and_set_points_to_the_conflicts_
         segment = recording["attachments"][0]["id"]
         async with admin_client(hub) as client:
             page = await client.get("/")
-            form = {**form_of(page, f"/captures/{recording['id']}/restrict"), "to": "local_only"}
-            await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": segment,
-                                                 "set": {"cloud_policy": {"from": "cloud_allowed", "to": "blocked"}}}], hub.core.hub_device)
-            lost = await client.post(f"/captures/{recording['id']}/restrict", headers=ORIGIN, data=form)
+            await patch_policy(hub, segment, "cloud_allowed", "blocked")
+            _, lost = await restricted_from(client, page, recording, "local_only")
 
         kept = await policy_of(hub, segment)
 
-    assert lost.status_code == 409 and 'href="/conflicts"' in lost.text
+    assert 'href="/conflicts"' in lost.text
     assert kept == "blocked"
 
 
@@ -165,3 +180,106 @@ async def test_the_purge_page_and_an_import_of_bytes_that_went_out_say_so(tmp_pa
     assert again.status_code == 303 and f"이미 {n}{SENT}{GONE}" in imported
     assert SENT not in fresh_page.split("<table>")[0] and SENT not in fresh_purge
 
+
+
+async def test_a_file_loosened_after_the_page_was_drawn_is_sent_to_the_conflicts_page_not_left_cloud_allowed(tmp_path):
+    """Orchestrator decision 1 (review #1): the page showed local_only and the file was let go since; restricting to
+    local_only patches it from what the page showed, so its compare-and-set is lost and kept as a ConflictRecord, whose
+    stricter value the gateway reads (#18 decision 11), and the answer names the Conflicts page, never "nothing
+    changed"."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        segment = recording["attachments"][0]
+        for each in recording["attachments"]:
+            await patch_policy(hub, each["id"], "cloud_allowed", "local_only")
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            await patch_policy(hub, segment["id"], "local_only", "cloud_allowed")
+            _, answer = await restricted_from(client, page, recording, "local_only")
+        denied = await hub.gateway.transcribe([f"blob:{segment['blob_sha256']}"], Audio(b"RIFF....WAVE", "audio/wav", duration_ms=1000))
+
+    assert "nothing changed" not in answer.text
+    assert 'href="/conflicts"' in answer.text
+    assert isinstance(denied, Denied) and denied.reason == DenyReason.POLICY_BLOCKED
+
+
+async def test_the_same_form_sent_again_with_a_stricter_choice_does_not_claim_it_was_made(tmp_path):
+    """Orchestrator decision 2 (review #2a): a patch's id is the page's seed, the file and the choice, so the form sent
+    again with blocked makes new patches; from what the page showed they lose to the first, and the answer says so."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            form = form_of(page, f"/captures/{recording['id']}/restrict")
+            _, first = await restricted_from(client, page, recording, "local_only", form)
+            _, second = await restricted_from(client, page, recording, "blocked", form)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert policies == {"local_only"}
+    assert "Made local_only" in first.text
+    assert "Made blocked" not in second.text and 'href="/conflicts"' in second.text
+
+
+async def test_a_lost_restrict_sent_again_still_points_to_the_conflicts_page(tmp_path):
+    """Orchestrator decision 3 (review #2b): the outcome is rebuilt from what the applier recorded, so a repeat of the
+    POST, or a reload of its answer, still says the file kept what it had."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub, settled=False)
+        segment = recording["attachments"][0]["id"]
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            form = form_of(page, f"/captures/{recording['id']}/restrict")
+            await patch_policy(hub, segment, "cloud_allowed", "local_only")
+            posted, lost = await restricted_from(client, page, recording, "blocked", form)
+            _, again = await restricted_from(client, page, recording, "blocked", form)
+            reloaded = await client.get(posted.headers["location"]) if posted.status_code == 303 else posted
+        kept = await policy_of(hub, segment)
+
+    assert kept == "local_only"
+    for answer in (lost, again, reloaded):
+        assert 'href="/conflicts"' in answer.text and "Made blocked" in answer.text
+    assert again.text == lost.text == reloaded.text
+
+
+async def test_a_partly_lost_restrict_says_which_files_it_did_make_stricter_and_their_n(tmp_path):
+    """Orchestrator decision 3 (review #3): one file lost, the others were made stricter; the answer says both, with N
+    of each file made stricter."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub)
+        segment, others = recording["attachments"][0]["id"], recording["attachments"][1:]
+        n = await n_of(hub, others[0]["blob_sha256"])
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            await patch_policy(hub, segment, "cloud_allowed", "local_only")
+            _, answer = await restricted_from(client, page, recording, "blocked")
+        policies = [await policy_of(hub, each["id"]) for each in others]
+
+    assert policies == ["blocked"] * len(others)
+    assert 'href="/conflicts"' in answer.text
+    assert n > 0 and f"이미 {n}{SENT}{GONE}" in answer.text
+
+
+async def test_each_file_shows_the_n_of_its_own_bytes(tmp_path):
+    """Orchestrator decision 4 (review #4): two files of one Capture whose bytes went out a different number of times
+    each show their own N."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await lecture(hub)
+        ns = {each["id"]: await n_of(hub, each["blob_sha256"]) for each in recording["attachments"]}
+        async with admin_client(hub) as client:
+            page = (await client.get("/")).text
+
+    assert len(set(ns.values())) > 1 and min(ns.values()) > 0
+    for attachment_id, n in ns.items():
+        assert re.search(rf'href="/attachments/{attachment_id}/original">[^<]*</a> <small>cloud_allowed · {n}{SENT}</small>', page), (attachment_id, n)
+
+
+async def test_a_capture_whose_files_are_all_blocked_offers_no_restrict(tmp_path):
+    """Review #7: nothing of it is looser than blocked, so 클라우드 전송 막기 is not drawn."""
+    async with lecture_hub(tmp_path) as hub:
+        loose = await lecture(hub, settled=False)
+        blocked = await hub.recording(await hub.session(await hub.course("운영체제")), segments=([(20_000, True)],), policy="blocked")
+        async with admin_client(hub) as client:
+            page = (await client.get("/")).text
+
+    assert f'action="/captures/{loose["id"]}/restrict"' in page
+    assert f'action="/captures/{blocked["id"]}/restrict"' not in page

@@ -364,3 +364,19 @@ def test_migration_0017_gives_a_new_database_an_empty_append_only_record_found_b
             conn.execute("UPDATE provider_send_blobs SET sha256 = ?", (SHA_B,))
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute("DELETE FROM provider_send_blobs")
+
+
+def test_migration_0017_records_a_blob_an_earlier_send_reached_twice_once():
+    """Review #6: an Ask that sent a transcript and the AI note made of it, and named the segment too, reached the
+    segment three ways; the backfill writes it once, so the migration does not stop on the primary key."""
+    segment, transcript, note = "d" * 64, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    conn = connect()
+    migrate(conn, MIGRATIONS[:16])
+    for artifact_id in (transcript, note):
+        conn.execute("INSERT INTO artifacts (id, data) VALUES (?, ?)", (artifact_id, json.dumps({"id": artifact_id, "input_hashes": [segment]})))
+    conn.execute("INSERT INTO audit_log (at, event, subject, details_json) VALUES (?, ?, ?, ?)",
+                 a_send("q1", [f"artifact:{transcript}", f"artifact:{note}", f"blob:{segment}", f"blob:{segment}"]))
+
+    migrate(conn)
+
+    assert sends_reached(conn) == [("q1", segment)]
