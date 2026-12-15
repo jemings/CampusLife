@@ -206,7 +206,8 @@ public final class Conflicts: @unchecked Sendable {
     /// A restore forgotten 60 days after its answer is taken as none.
     private func restored(_ open: OpenRecord, before resolve: OutboxRow) throws -> Bool {
         let entity = open.entity.rawValue
-        guard let restore = try db.lastOutbox(op: "restore", entity: entity, entityID: open.entityID, before: resolve.seq)
+        guard let restore = try db.lastOutbox(op: "restore", entity: entity, entityID: open.entityID, before: resolve.seq),
+              try !db.outboxBetween(restore.seq, resolve.seq, op: "conflict.resolve", orEntity: entity, entityID: open.entityID)
         else { return false }
         return decidedResult(restore.result)?["result"] == .string(MutationOutcome.applied.rawValue)
     }
