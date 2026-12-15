@@ -51,7 +51,6 @@ public actor AlarmScheduler {
     public func replan() async throws -> [Alarm] {
         let plan = AlarmPlanner.plan(items: try items(), classAlarms: settings.classAlarms(), now: now())
         let stale = await center.pendingIDs().subtracting(plan.map(\.key))
-        if !stale.isEmpty { await center.remove(stale) }
         let zone = zone()
         for alarm in plan {
             try await center.add(Self.notification(alarm, in: zone))
