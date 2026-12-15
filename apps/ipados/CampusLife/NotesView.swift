@@ -55,18 +55,14 @@ struct NotesView: View {
             case .new:
                 NewNoteSheet(screen: screen, close: { self.editing = nil })
             case .note(let note):
-                NoteEditorSheet(
-                    screen: screen, note: note, conflicted: conflicts.open(for: note.id).first?.id,
-                    toConflict: { id in
-                        self.editing = nil
-                        toConflict(id)
-                    },
-                    jump: { locator in
-                        self.editing = nil
-                        jump(locator)
-                    },
-                    close: { self.editing = nil }
-                )
+                NoteEditorSheet(screen: screen, note: note, conflicted: conflicts.open(for: note.id).first?.id) { exit in
+                    self.editing = nil
+                    switch exit {
+                    case .close: break
+                    case .conflict(let id): toConflict(id)
+                    case .evidence(let locator): jump(locator)
+                    }
+                }
             }
         }
         .onAppear {
@@ -133,23 +129,16 @@ struct NoteEditorSheet: View {
     let note: Notes.Note
     /// The open record of this note, if any: the editor says so and still edits.
     let conflicted: String?
-    let toConflict: (String) -> Void
-    let jump: (Locator) -> Void
-    let close: () -> Void
-    @State private var draft: NoteDraft
-    @State private var asking = false
+    /// Leaves the editor without asking: after a save, or once the editor asked.
+    let leave: (NoteEditor.Exit) -> Void
+    @StateObject private var editor: NoteEditor
 
-    init(
-        screen: NotesScreen, note: Notes.Note, conflicted: String?, toConflict: @escaping (String) -> Void,
-        jump: @escaping (Locator) -> Void, close: @escaping () -> Void
-    ) {
+    init(screen: NotesScreen, note: Notes.Note, conflicted: String?, leave: @escaping (NoteEditor.Exit) -> Void) {
         self.screen = screen
         self.note = note
         self.conflicted = conflicted
-        self.toConflict = toConflict
-        self.jump = jump
-        self.close = close
-        _draft = State(initialValue: NoteDraft(note))
+        self.leave = leave
+        _editor = StateObject(wrappedValue: NoteEditor(note: note, leave: leave))
     }
 
     var body: some View {
@@ -157,15 +146,15 @@ struct NoteEditorSheet: View {
             Form {
                 if let conflicted {
                     Section {
-                        Button("이 노트에 열린 충돌이 있습니다. 눌러서 비교하세요.") { toConflict(conflicted) }
+                        Button("이 노트에 열린 충돌이 있습니다. 눌러서 비교하세요.") { editor.request(.conflict(conflicted)) }
                     }
                 }
                 Section("제목") {
-                    TextField("제목", text: $draft.title)
+                    TextField("제목", text: $editor.draft.title)
                         .accessibilityIdentifier("note.title")
                 }
                 Section("본문") {
-                    TextEditor(text: $draft.body)
+                    TextEditor(text: $editor.draft.body)
                         .frame(minHeight: 280)
                         .accessibilityIdentifier("note.body")
                 }
@@ -173,7 +162,7 @@ struct NoteEditorSheet: View {
                     Section("근거") {
                         ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
                             ForEach(Array(ref.locators.enumerated()), id: \.offset) { _, locator in
-                                Button("[^\(ref.key)] \(locator.text(.korean))") { jump(locator) }
+                                Button("[^\(ref.key)] \(locator.text(.korean))") { editor.request(.evidence(locator)) }
                                     .disabled(locator.blob == nil && !Self.isRecording(locator))
                             }
                         }
@@ -184,19 +173,23 @@ struct NoteEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { if draft.isChanged { asking = true } else { close() } }
+                    Button("닫기") { editor.request(.close) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") { screen.save(draft) { saved in if saved { close() } } }
-                        .disabled(!draft.canSave)
+                    Button("저장") { screen.save(editor.draft) { saved in if saved { leave(.close) } } }
+                        .disabled(!editor.draft.canSave)
                 }
             }
-            .confirmationDialog("저장하지 않은 내용을 버릴까요?", isPresented: $asking, titleVisibility: .visible) {
-                Button("버리기", role: .destructive, action: close)
-                Button("계속 편집", role: .cancel) {}
+            .confirmationDialog("저장하지 않은 내용을 버릴까요?", isPresented: asked, titleVisibility: .visible) {
+                Button("저장 안 함", role: .destructive) { editor.discardAndLeave() }
+                Button("취소", role: .cancel) { editor.keepEditing() }
             }
-            .interactiveDismissDisabled(draft.isChanged)
+            .interactiveDismissDisabled(editor.draft.isChanged)
         }
+    }
+
+    private var asked: Binding<Bool> {
+        Binding(get: { editor.asking != nil }, set: { if !$0 { editor.keepEditing() } })
     }
 
     private static func isRecording(_ locator: Locator) -> Bool {

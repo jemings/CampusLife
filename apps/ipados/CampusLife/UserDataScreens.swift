@@ -185,7 +185,8 @@ final class RejectedScreen: ObservableObject {
     }
 }
 
-/// A note open in the editor and the ways out of it.
+/// A note open in the editor and the ways out of it: closing, the open conflict and each evidence all ask before an
+/// unsaved change goes (#16 PR8 decision 6).
 @MainActor
 final class NoteEditor: ObservableObject {
     enum Exit: Equatable {
@@ -203,11 +204,20 @@ final class NoteEditor: ObservableObject {
         self.leave = leave
     }
 
+    /// Leaves by exit at once when nothing changed; otherwise asks first.
     func request(_ exit: Exit) {
+        if draft.isChanged { asking = exit } else { leave(exit) }
+    }
+
+    /// The answer "저장 안 함": the draft goes and the editor leaves the way it was asked to.
+    func discardAndLeave() {
+        guard let exit = asking else { return }
+        asking = nil
         leave(exit)
     }
 
-    func discardAndLeave() {}
-
-    func keepEditing() {}
+    /// The answer "취소": the editor stays with the draft as it is.
+    func keepEditing() {
+        asking = nil
+    }
 }
