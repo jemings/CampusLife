@@ -19,12 +19,16 @@ public final class AlarmSettings: Sendable {
         self.store = store
     }
 
+    /// The setting kept; one never set is off, and a lead out of range reads as the default.
     public func classAlarms() -> ClassAlarms {
-        (try? ClassAlarms(
-            enabled: store.bool(forKey: Self.enabledKey) ?? true,
+        ClassAlarms.kept(
+            enabled: store.bool(forKey: Self.enabledKey) ?? false,
             leadMinutes: store.integer(forKey: Self.leadMinutesKey) ?? ClassAlarms.defaultLeadMinutes
-        )) ?? (try! ClassAlarms())
+        )
     }
 
-    public func setClassAlarms(_ value: ClassAlarms) {}
+    public func setClassAlarms(_ value: ClassAlarms) {
+        store.set(value.enabled, forKey: Self.enabledKey)
+        store.set(value.leadMinutes, forKey: Self.leadMinutesKey)
+    }
 }
