@@ -39,8 +39,6 @@ struct CampusLifeApp: App {
 
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
-    static let allCases: [SidebarSection] = [.inbox, .materials, .notes, .conflicts, .rejected, .alarms, .link, .sync]
-
     case inbox
     case lectures
     case materials
@@ -98,10 +96,13 @@ struct RootView: View {
     @ObservedObject var rejected: RejectedScreen
     @ObservedObject var notes: NotesScreen
     @ObservedObject var inbox: InboxScreen
+    @ObservedObject var lectures: LecturesScreen
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
     @State private var conflictFocus: String?
+    /// The lecture session another screen asked to open.
+    @State private var lectureFocus: String?
 
     init(services: AppServices) {
         self.services = services
@@ -109,6 +110,7 @@ struct RootView: View {
         rejected = services.rejected
         notes = services.notes
         inbox = services.inbox
+        lectures = services.lectures
     }
 
     var body: some View {
@@ -127,12 +129,30 @@ struct RootView: View {
                     go(.materials)
                 })
             case .lectures:
-                EmptyView()
+                LecturesView(
+                    screen: services.lectures, focus: $lectureFocus,
+                    jump: { locator in
+                        services.open(locator)
+                        go(.materials)
+                    },
+                    toNote: { id in
+                        noteFocus = id
+                        go(.notes)
+                    },
+                    toMaterial: { entry in
+                        services.materials.view(entry)
+                        go(.materials)
+                    },
+                    play: { segment in
+                        services.play(segment)
+                        go(.materials)
+                    }
+                )
             case .materials:
                 MaterialsView(screen: services.materials, toPairing: { go(.link) })
             case .notes:
                 NotesView(
-                    screen: services.notes, conflicts: services.conflicts, focus: $noteFocus,
+                    screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
                     toConflict: { id in
                         conflictFocus = id
                         go(.conflicts)
@@ -140,6 +160,10 @@ struct RootView: View {
                     jump: { locator in
                         services.open(locator)
                         go(.materials)
+                    },
+                    toLecture: { session in
+                        lectureFocus = session
+                        go(.lectures)
                     }
                 )
             case .conflicts:

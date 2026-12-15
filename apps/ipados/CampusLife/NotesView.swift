@@ -20,8 +20,11 @@ struct NotesView: View {
     @ObservedObject var conflicts: ConflictsScreen
     /// The note another screen asked to open.
     @Binding var focus: String?
+    /// The notes forked from a lecture note, by note id.
+    let forks: [String: Lectures.ForkOf]
     let toConflict: (String) -> Void
     let jump: (Locator) -> Void
+    let toLecture: (String) -> Void
     @State private var editing: Editing?
 
     var body: some View {
@@ -55,12 +58,15 @@ struct NotesView: View {
             case .new:
                 NewNoteSheet(screen: screen, close: { self.editing = nil })
             case .note(let note):
-                NoteEditorSheet(screen: screen, note: note, conflicted: conflicts.open(for: note.id).first?.id) { exit in
+                NoteEditorSheet(
+                    screen: screen, note: note, conflicted: conflicts.open(for: note.id).first?.id, forkOf: forks[note.id]
+                ) { exit in
                     self.editing = nil
                     switch exit {
                     case .close: break
                     case .conflict(let id): toConflict(id)
                     case .evidence(let locator): jump(locator)
+                    case .lecture(let session): toLecture(session)
                     }
                 }
             }
@@ -129,14 +135,20 @@ struct NoteEditorSheet: View {
     let note: Notes.Note
     /// The open record of this note, if any: the editor says so and still edits.
     let conflicted: String?
+    /// The lecture note this one was forked from, when it was (#16 PR8d decision 11).
+    let forkOf: Lectures.ForkOf?
     /// Leaves the editor without asking: after a save, or once the editor asked.
     let leave: (NoteEditor.Exit) -> Void
     @StateObject private var editor: NoteEditor
 
-    init(screen: NotesScreen, note: Notes.Note, conflicted: String?, leave: @escaping (NoteEditor.Exit) -> Void) {
+    init(
+        screen: NotesScreen, note: Notes.Note, conflicted: String?, forkOf: Lectures.ForkOf? = nil,
+        leave: @escaping (NoteEditor.Exit) -> Void
+    ) {
         self.screen = screen
         self.note = note
         self.conflicted = conflicted
+        self.forkOf = forkOf
         self.leave = leave
         _editor = StateObject(wrappedValue: NoteEditor(note: note, leave: leave))
     }
@@ -172,6 +184,16 @@ struct NoteEditorSheet: View {
                     Button("이 노트에 열린 충돌이 있습니다. 눌러서 비교하세요.") { editor.request(.conflict(conflicted)) }
                 }
             }
+            if let forkOf {
+                Section {
+                    if forkOf.newer {
+                        Text("새 버전 있음: 이 노트를 가져온 AI 노트보다 새 노트가 있습니다.")
+                            .accessibilityIdentifier("note.newer")
+                    }
+                    Button("강의 상세 열기") { editor.request(.lecture(forkOf.session)) }
+                        .accessibilityIdentifier("note.lecture")
+                }
+            }
             Section("제목") {
                 TextField("제목", text: $editor.draft.title)
                     .accessibilityIdentifier("note.title")
@@ -189,8 +211,9 @@ struct NoteEditorSheet: View {
         if !note.refs.isEmpty {
             Section("근거") {
                 ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
-                    ForEach(Array(ref.locators.enumerated()), id: \.offset) { _, locator in
+                    ForEach(Array(ref.locators.enumerated()), id: \.offset) { index, locator in
                         evidenceButton(ref.key, locator)
+                            .accessibilityIdentifier("note.evidence.\(ref.key).\(index)")
                     }
                 }
             }

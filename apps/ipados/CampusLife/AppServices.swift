@@ -95,32 +95,49 @@ final class AppServices {
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
+        lectures.reload()
         inbox.reload()
         notes.reload()
         conflicts.reload()
         rejected.reload()
     }
 
-    /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does.
+    /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does; a place in a recording
+    /// the cache cannot find says so (#16 PR8d decision 4).
     func open(_ locator: Locator) {
         let link = link
         let materials = materials
         work.perform({ () -> Cited in
             let rows = try link.cached(MaterialShelf.entities)
             let jump = Jump.of(locator, recording: { MaterialShelf.recording($0, in: rows) })
-            return Cited(jump: jump, name: locator.blob.flatMap { MaterialShelf.named($0, in: rows).name })
+            let named = jump.map { MaterialShelf.named($0.blob, in: rows) }
+            return Cited(jump: jump, name: named?.name, mediaType: named?.mediaType)
         }, then: { result in
-            if case .success(let cited) = result, let jump = cited.jump {
-                materials.open(jump, name: cited.name)
+            guard case .success(let cited) = result else { return }
+            if let jump = cited.jump {
+                materials.open(jump, name: cited.name, mediaType: cited.mediaType)
+            } else if case .mediaTime(.capture, _, _) = locator {
+                materials.miss("녹음에서 이 자리를 찾지 못함")
+            } else {
+                materials.miss("이 근거를 이 iPad에서 열지 못함")
             }
         })
     }
 }
 
-/// Where a citation opens, and the name of the file it names.
+extension AppServices {
+    /// Plays a recording's segment from its start, beside its transcript.
+    func play(_ segment: Lectures.Segment) {
+        let name = segment.seq.map { "녹음 \($0 + 1)" } ?? "녹음"
+        materials.open(.media(blob: segment.blob, offsetMs: 0), name: name, mediaType: segment.mediaType)
+    }
+}
+
+/// Where a citation opens, and the name and media type of the file it opens.
 private struct Cited: Sendable {
     let jump: Jump?
     let name: String?
+    let mediaType: String?
 }
 
 /// How the app was started: as itself, or in a Debug build for a UI test against UITestHub (#16 PR8 decision 8).
