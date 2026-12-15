@@ -63,18 +63,20 @@ final class InboxScreen: ObservableObject {
 
     /// Whether card takes a decision now: open or refused, and not pressed while the Inbox does not show it yet.
     func decides(_ card: Review.Card) -> Bool {
-        false
+        card.decision.isOpen && !pressed.contains(card.id)
     }
 
     /// Whether card is accepted as it was proposed from the card itself: only when the proposal as it stands keeps the
     /// contract's rules. Otherwise the editor says why.
     func acceptsAsProposed(_ card: Review.Card) -> Bool {
-        false
+        guard let form = card.form, case .ok? = try? form.edits([:]) else { return false }
+        return true
     }
 
     /// Whether a piece of evidence opens in "Hub의 자료": a pdf_page only, as on Android.
     static func opens(_ locator: Locator) -> Bool {
-        false
+        if case .pdfPage = locator { return true }
+        return false
     }
 
     /// Accepts card with the edits changes make; done hears whether it was queued.
@@ -177,7 +179,7 @@ final class AcceptEditor: ObservableObject {
 
     /// Leaves at once when nothing changed; otherwise asks first.
     func requestClose() {
-
+        if isChanged { asking = true } else { leave() }
     }
 
     /// The answer "버리기": the changes go and the editor closes.
