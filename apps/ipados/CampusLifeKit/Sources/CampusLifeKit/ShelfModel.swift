@@ -19,11 +19,23 @@ public final class ShelfModel: @unchecked Sendable {
         case read(ExtractionText)
     }
 
+    /// The current transcript of the audio segment open (#16 PR8d decision 7).
+    public enum TranscriptReading: Sendable, Hashable {
+        case none
+        case reading
+        /// The Hub has no transcript of this segment yet.
+        case missing
+        /// The transcript did not open, or is no body this build reads.
+        case unreadable
+        case read(Transcript)
+    }
+
     public struct State: Sendable, Hashable {
         public var shelf = MaterialShelf.Shelf.empty
         /// The Blobs of shelf entries kept offline.
         public var kept: Set<String> = []
         public var text = Reading.none
+        public var transcript = TranscriptReading.none
         /// How many clears ran, so the screen can say so after each.
         public var clears = 0
     }
@@ -143,6 +155,10 @@ public final class ShelfModel: @unchecked Sendable {
             update(if: { self.textReads == mine }) { $0.text = read }
         }
     }
+
+    public func readTranscript(of blob: String) {}
+
+    public func dropTranscript() {}
 
     /// The file closed: a read still running shows nothing.
     public func dropText() {

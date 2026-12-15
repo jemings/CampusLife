@@ -19,6 +19,7 @@ final class AppServices {
     let materials: MaterialsScreen
     let inbox: InboxScreen
     let notes: NotesScreen
+    let lectures: LecturesScreen
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
@@ -44,6 +45,7 @@ final class AppServices {
             fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
         )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
+        lectures = LecturesScreen(link: link, files: parts.materials)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         let scheduler = parts.alarms

@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import CampusLifeKit
 import Foundation
 import UIKit
@@ -303,6 +304,30 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         var evidence: [JSONValue] = [.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])]
         if trouble == .dropsFirstExcerpt { evidence.append(page()) }
         suggest(citing: sha, evidence: evidence)
+    }
+
+    /// An AAC recording in an MPEG-4 file of a 440 Hz tone, seconds long, made as it runs: no media file is committed.
+    static func recordingData(seconds: Int) -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "tone-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rate = 44_100.0
+        do {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1]
+            let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let frames = AVAudioFrameCount(rate * Double(seconds))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
+                  let samples = buffer.floatChannelData?[0]
+            else { return Data() }
+            buffer.frameLength = frames
+            for frame in 0..<Int(frames) {
+                samples[frame] = Float(sin(2 * Double.pi * 440 * Double(frame) / rate) * 0.2)
+            }
+            try file.write(from: buffer)
+            file.close()
+        } catch {
+            return Data()
+        }
+        return (try? Data(contentsOf: url)) ?? Data()
     }
 
     /// An open Suggestion of a note, citing evidence, the second page of the course's PDF first.

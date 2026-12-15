@@ -213,7 +213,7 @@ struct MaterialViewer: View {
         case .showing(let file, let attempt):
             if showsText {
                 ExtractionPane(reading: screen.text)
-            } else if case .time(let ms)? = screen.place {
+            } else if case .time(let ms, _)? = screen.place {
                 MediaPane(file: file, offsetMs: ms)
             } else {
                 DocumentPane(screen: screen, file: file, attempt: attempt, page: session.page, slides: screen.slides, turned: turned)
@@ -363,11 +363,29 @@ struct MediaPane: View {
     var body: some View {
         VideoPlayer(player: player)
             .task(id: file) {
-                let next = AVPlayer(url: file)
+                let next = Self.player(file: file, mediaType: nil)
                 next.seek(to: CMTime(value: offsetMs, timescale: 1000))
                 player = next
             }
     }
+}
+
+extension MediaPane {
+    static func player(file: URL, mediaType: String?) -> AVPlayer {
+        AVPlayer(url: file)
+    }
+}
+
+@MainActor
+final class Playback: ObservableObject {
+    @Published private(set) var player: AVPlayer?
+    @Published private(set) var shownMs: Int64 = 0
+
+    func load(file: URL, mediaType: String?, at ms: Int64) {}
+
+    func seek(_ ms: Int64) {}
+
+    func follow() {}
 }
 
 /// The system's save sheet for a copy of file under name. The copies are named by sha256, so the sheet gets a link

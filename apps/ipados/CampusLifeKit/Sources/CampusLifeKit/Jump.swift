@@ -1,12 +1,12 @@
 import Foundation
 import Wire
 
-/// A recording a Capture holds: its timeline, and the Blobs of its audio segments in seq order.
+/// A recording a Capture holds: its timeline, and the Blobs of the audio segments the cache holds, by seq.
 public struct Recording: Sendable, Hashable {
     public let timeline: Timeline?
-    public let segments: [String]
+    public let segments: [Int64: String]
 
-    public init(timeline: Timeline?, segments: [String]) {
+    public init(timeline: Timeline?, segments: [Int64: String]) {
         self.timeline = timeline
         self.segments = segments
     }
@@ -22,8 +22,17 @@ public enum Jump: Sendable, Hashable {
     case slide(blob: String, slide: Int64)
     /// The audio segment blob at offsetMs into it.
     case media(blob: String, offsetMs: Int64)
+    /// A photo, whole: an image_region's box is not drawn (#16 PR8d decision 5).
+    case picture(blob: String)
     /// The whole of blob: no rule places this kind in what opens.
     case document(blob: String)
+
+    /// The Blob that opens.
+    public var blob: String {
+        switch self {
+        case .page(let blob, _), .slide(let blob, _), .media(let blob, _), .picture(let blob), .document(let blob): blob
+        }
+    }
 
     /// Where locator opens; recording gives a Capture's recording. Nil when it names nothing this device can open: a
     /// kind it does not know without a Blob, or a Capture whose recording it does not hold.
@@ -53,18 +62,17 @@ public enum Jump: Sendable, Hashable {
 }
 
 extension Recording {
-    /// The segment ms falls in on the recording, and where in it: by the timeline's segment starts, or the one segment
-    /// there is. A recording the timeline cannot place opens at its start.
-    func place(_ ms: Int64) -> Jump? {
-        guard let first = segments.first else { return nil }
-        if segments.count == 1 {
+    public func place(_ ms: Int64) -> Jump? {
+        let ordered = segments.sorted { $0.key < $1.key }.map(\.value)
+        guard let first = ordered.first else { return nil }
+        if ordered.count == 1 {
             return .media(blob: first, offsetMs: max(0, ms))
         }
-        guard ms >= 0, let starts = timeline?.segmentStarts(segments: Int64(segments.count)),
+        guard ms >= 0, let starts = timeline?.segmentStarts(segments: Int64(ordered.count)),
               let index = starts.lastIndex(where: { $0 <= ms })
         else {
             return .media(blob: first, offsetMs: 0)
         }
-        return .media(blob: segments[index], offsetMs: ms - starts[index])
+        return .media(blob: ordered[index], offsetMs: ms - starts[index])
     }
 }

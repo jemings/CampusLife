@@ -110,14 +110,16 @@ public struct MaterialShelf {
         return current.flatMap { string($0["content_blob"]) }
     }
 
-    /// The recording Capture captureID holds: its timeline and its audio segments in seq order.
+    /// The recording Capture captureID holds: its timeline and the Blobs of its audio segments cached, by seq; a
+    /// segment without a seq has no place on it.
     public static func recording(_ captureID: String, in rows: [CachedRow]) -> Recording? {
         let read = Rows(rows)
         guard let capture = read.captures[captureID] else { return nil }
-        let segments = read.attachments
-            .filter { $0.captureID == captureID && $0.role == .audioSegment }
-            .sorted { ($0.seq ?? 0, $0.id) < ($1.seq ?? 0, $1.id) }
-            .map(\.blobSHA256)
+        var segments: [Int64: String] = [:]
+        for attachment in read.attachments.sorted(by: { $0.id < $1.id })
+        where attachment.captureID == captureID && attachment.role == .audioSegment {
+            if let seq = attachment.seq, segments[seq] == nil { segments[seq] = attachment.blobSHA256 }
+        }
         return Recording(timeline: capture.timeline, segments: segments)
     }
 

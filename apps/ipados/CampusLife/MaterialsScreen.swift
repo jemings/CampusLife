@@ -42,7 +42,8 @@ final class MaterialsScreen: ObservableObject {
     /// What the file open shows besides its page: a slide waiting for the deck's slide count, or a time in a recording.
     enum Place: Equatable {
         case slide(Int64)
-        case time(ms: Int64)
+        case time(ms: Int64, mediaType: String?)
+        case picture
     }
 
     @Published private(set) var shelf = MaterialShelf.Shelf.empty
@@ -51,6 +52,7 @@ final class MaterialsScreen: ObservableObject {
     @Published private(set) var text = Reading.none
     @Published private(set) var place: Place?
     @Published private(set) var cleared = false
+    @Published private(set) var missed: String?
 
     private let model: MaterialsModel
     private let desk: ShelfModel
@@ -91,7 +93,7 @@ final class MaterialsScreen: ObservableObject {
     }
 
     /// Where a citation opens (#16 decision 12): the entry point the evidence cards call.
-    func open(_ jump: Jump, name: String?) {
+    func open(_ jump: Jump, name: String?, mediaType: String? = nil) {
         place = nil
         switch jump {
         case .page(let blob, let page):
@@ -108,7 +110,10 @@ final class MaterialsScreen: ObservableObject {
             }
         case .media(let blob, let offsetMs):
             model.cite(blob: blob, name: name, page: 0)
-            place = .time(ms: offsetMs)
+            place = .time(ms: offsetMs, mediaType: nil)
+            desk.dropText()
+        case .picture(let blob):
+            model.cite(blob: blob, name: name, page: 0)
             desk.dropText()
         case .document(let blob):
             if let shelved = entry(blob: blob) {
@@ -178,6 +183,8 @@ final class MaterialsScreen: ObservableObject {
     func clearedSeen() {
         cleared = false
     }
+
+    func miss(_ words: String) {}
 
     private func take(_ state: ShelfModel.State) {
         shelf = state.shelf

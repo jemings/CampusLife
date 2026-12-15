@@ -39,7 +39,10 @@ struct CampusLifeApp: App {
 
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
+    static let allCases: [SidebarSection] = [.inbox, .materials, .notes, .conflicts, .rejected, .alarms, .link, .sync]
+
     case inbox
+    case lectures
     case materials
     case notes
     case conflicts
@@ -53,6 +56,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .inbox: "Inbox"
+        case .lectures: "강의"
         case .materials: "Hub의 자료"
         case .notes: "노트"
         case .conflicts: "충돌"
@@ -66,6 +70,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .inbox: "tray"
+        case .lectures: "graduationcap"
         case .materials: "folder"
         case .notes: "note.text"
         case .conflicts: "exclamationmark.2"
@@ -121,6 +126,8 @@ struct RootView: View {
                     services.open(locator)
                     go(.materials)
                 })
+            case .lectures:
+                EmptyView()
             case .materials:
                 MaterialsView(screen: services.materials, toPairing: { go(.link) })
             case .notes:
