@@ -57,7 +57,7 @@ public struct ArtifactBody: Sendable, Hashable {
         case nil:
             break
         case .array(let values)?:
-            warnings = try values.map(warning)
+            _ = values
         default:
             throw WireFormatError("an Artifact body whose warnings are not an array")
         }

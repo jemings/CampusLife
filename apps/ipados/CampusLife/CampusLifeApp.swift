@@ -39,6 +39,8 @@ struct CampusLifeApp: App {
 
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
+    static let allCases: [SidebarSection] = [.inbox, .materials, .notes, .conflicts, .rejected, .alarms, .link, .sync]
+
     case inbox
     case lectures
     case materials
