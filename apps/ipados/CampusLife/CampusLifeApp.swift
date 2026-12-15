@@ -110,7 +110,7 @@ struct RootView: View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
-                    .badge(section.badge(inbox: 0, conflicts: conflicts.records.count, rejected: rejected.entries.count))
+                    .badge(section.badge(inbox: inbox.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")

@@ -107,7 +107,7 @@ public final class Excerpts: @unchecked Sendable {
             case .large(let bytes): return .large(bytes: bytes)
             case .ready(let file):
                 if FileManager.default.fileExists(atPath: file.path), let excerpt = try? Self.read(file, at: ask.at) {
-                    keep(ask, Read(excerpt: excerpt, clears: clears()))
+                    keep(ask, Read(excerpt: excerpt, clears: clearsBefore))
                     return excerpt
                 }
                 if fetchedAgain { return .unavailable(.cleared) }
