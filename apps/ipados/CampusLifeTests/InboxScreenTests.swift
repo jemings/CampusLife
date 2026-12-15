@@ -111,8 +111,8 @@ final class InboxScreenTests {
         ])
     }
 
-    func queued() throws -> [OutboxRow] {
-        try db.outboxRows(in: TransferState.allCases)
+    func queued() throws -> Int64 {
+        try sync.backlog().pendingMutations
     }
 
     func card(_ screen: InboxScreen, _ id: String) throws -> Review.Card {
@@ -135,7 +135,8 @@ final class InboxScreenTests {
         #expect(held.count == 1)
         #expect(!screen.decides(shown))
         held.runAll()
-        #expect(try queued().map(\.op) == ["suggestion.accept"])
+        #expect(try queued() == 1)
+        #expect(try review.shown().card(shown.id)?.decision == .sending)
     }
 
     @Test func aCardWaitingToBeSentIsLockedAndARefusedOneIsDecidedAgain() throws {
