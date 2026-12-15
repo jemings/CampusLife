@@ -8,6 +8,13 @@ public struct LocalNotification: Sendable, Hashable {
     public let body: String?
     /// When it fires, as calendar fields in a zone.
     public let fire: DateComponents
+
+    public init(id: String, title: String, body: String?, fire: DateComponents) {
+        self.id = id
+        self.title = title
+        self.body = body
+        self.fire = fire
+    }
 }
 
 /// The device's notification center: what is pending, adding one, taking some away.
