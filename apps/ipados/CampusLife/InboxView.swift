@@ -273,6 +273,7 @@ struct AcceptSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { editor.requestClose() }
+                        .accessibilityIdentifier("accept.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("수락") { screen.acceptEdited(editor.changes) }

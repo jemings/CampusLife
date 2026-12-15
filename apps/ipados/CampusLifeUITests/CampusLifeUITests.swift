@@ -114,10 +114,11 @@ final class CampusLifeUITests: XCTestCase {
         title.typeText(" 2")
 
         element(app, "accept.send").swipeDown(velocity: .fast)
-        let close = app.buttons["닫기"]
+        XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the editor with a change was swiped away")
+        let close = element(app, "accept.close")
         XCTAssertTrue(close.waitForExistence(timeout: Self.wait))
         close.tap()
-        let discard = app.buttons["버리기"]
+        let discard = showing(app, "버리기")
         XCTAssertTrue(discard.waitForExistence(timeout: Self.wait))
         discard.tap()
         XCTAssertFalse(element(app, "accept.send").waitForExistence(timeout: 2))
