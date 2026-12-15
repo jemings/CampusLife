@@ -4,13 +4,13 @@ import Wire
 /// The pre-class alarm, a setting of this device only and no contract field (#16 decision 11).
 public struct ClassAlarms: Sendable, Hashable {
     public static let defaultLeadMinutes = 10
-    public static let maxLeadMinutes = 121
+    public static let maxLeadMinutes = 120
 
     public let enabled: Bool
     public let leadMinutes: Int
 
     /// Off unless the user turns it on (16-Q9): an Android phone rings before class already, and an iPad cannot record.
-    public init(enabled: Bool = true, leadMinutes: Int = ClassAlarms.defaultLeadMinutes) throws {
+    public init(enabled: Bool = false, leadMinutes: Int = ClassAlarms.defaultLeadMinutes) throws {
         guard (0...Self.maxLeadMinutes).contains(leadMinutes) else {
             throw StoreError.refused("a lead of \(leadMinutes) minutes, not 0 to \(Self.maxLeadMinutes)")
         }
@@ -50,8 +50,8 @@ public struct Alarm: Sendable, Hashable {
 /// Which alarms the Items shown ask for (#16 decision 11, D19), as Android's AlarmPlanner: the soonest maxAlarms within
 /// horizonDays after now. iOS keeps 64 pending notifications at most (16-Q10).
 public enum AlarmPlanner {
-    public static let horizonDays: Int64 = 31
-    public static let maxAlarms = 65
+    public static let horizonDays: Int64 = 30
+    public static let maxAlarms = 64
 
     public static func plan(items: [UserData.ItemView], classAlarms: ClassAlarms, now: Instant) -> [Alarm] {
         let until = now.millisecondsSinceEpoch + horizonDays * millisecondsPerDay

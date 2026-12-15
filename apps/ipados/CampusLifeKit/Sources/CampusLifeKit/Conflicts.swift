@@ -135,7 +135,7 @@ public final class Conflicts: @unchecked Sendable {
             try enqueue(open, set: set)
             return .queued
         }
-        wrote()
+        if resolved == .queued { wrote() }
         return resolved
     }
 
