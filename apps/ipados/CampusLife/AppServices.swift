@@ -200,7 +200,7 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
-        conflicts = Conflicts(db: db, wrote: wrote)
+        conflicts = Conflicts(db: db, wrote: { paired.wrote() })
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,
