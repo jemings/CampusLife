@@ -26,11 +26,15 @@ final class AppServices {
     private var zoneChanges: NSObjectProtocol?
     private let work: StoreWork
 
-    private init(parts: Parts, status: SyncStatus, materials: MaterialsScreen, work: StoreWork) {
+    /// Builds the screens on parts, and runs each pass of parts' schedule against the link.
+    init(parts: Parts) {
+        let link = parts.link
+        let status = SyncStatus(schedule: parts.schedule)
+        let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
         pairing = PairingScreen(model: parts.pairing)
         self.status = status
         schedule = parts.schedule
-        self.materials = materials
+        materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
@@ -40,10 +44,17 @@ final class AppServices {
             authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false }
         )
         self.scheduler = scheduler
-        link = parts.link
+        self.link = link
         self.work = work
         zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
             scheduler.replanSoon()
+        }
+        parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
+            scheduler.replanSoon()
+            Task { @MainActor in
+                status.ended(outcome)
+                self.reload()
+            }
         }
     }
 
@@ -59,19 +70,7 @@ final class AppServices {
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
                 transports: launch.transports
             )
-            let status = SyncStatus(schedule: parts.schedule)
-            let link = parts.link
-            let materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
-            let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
-            let services = AppServices(parts: parts, status: status, materials: materials, work: work)
-            let alarms = parts.alarms
-            parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
-                alarms.replanSoon()
-                Task { @MainActor in
-                    status.ended(outcome)
-                    services.reload()
-                }
-            }
+            let services = AppServices(parts: parts)
             launch.started(parts)
             return .success(services)
         } catch {
