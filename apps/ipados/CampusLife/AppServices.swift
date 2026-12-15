@@ -1,6 +1,7 @@
 import CampusLifeKit
 import Foundation
 import UIKit
+import UserNotifications
 import Wire
 
 /// Why the app could not open its store.
@@ -19,7 +20,10 @@ final class AppServices {
     let notes: NotesScreen
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
+    let alarms: AlarmsScreen
     private let link: DeviceLink
+    private let scheduler: AlarmScheduler
+    private var zoneChanges: NSObjectProtocol?
     private let work: StoreWork
 
     private init(parts: Parts, status: SyncStatus, materials: MaterialsScreen, work: StoreWork) {
@@ -30,8 +34,22 @@ final class AppServices {
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
+        let scheduler = parts.alarms
+        alarms = AlarmsScreen(
+            settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
+            authorize: { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false }
+        )
+        self.scheduler = scheduler
         link = parts.link
         self.work = work
+        zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
+            scheduler.replanSoon()
+        }
+    }
+
+    /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed.
+    func becameActive() {
+        scheduler.replanSoon()
     }
 
     static func open() -> Result<AppServices, OpenFailure> {
@@ -46,7 +64,9 @@ final class AppServices {
             let materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
             let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
             let services = AppServices(parts: parts, status: status, materials: materials, work: work)
+            let alarms = parts.alarms
             parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
+                alarms.replanSoon()
                 Task { @MainActor in
                     status.ended(outcome)
                     services.reload()
@@ -126,15 +146,21 @@ struct Parts {
     let link: DeviceLink
     let pairing: PairingModel
     let materials: MaterialFiles
-    /// The write seams of user data; each write starts the passes again.
+    /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     let conflicts: Conflicts
     let rejected: Rejected
+    let alarmSettings: AlarmSettings
+    let alarms: AlarmScheduler
     let cost = NetworkCost()
     /// Where the save sheet's copies are linked, on the volume of the copies; ShelfModel empties it as it starts.
     let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
-    init(at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live) throws {
+    init(
+        at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live,
+        notifications: any NotificationCenterPort = UserNotificationCenterPort(center: .current()),
+        settings: any SettingsStore = DefaultsStore(defaults: .standard)
+    ) throws {
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
@@ -159,8 +185,19 @@ struct Parts {
             hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) } },
             metered: { network.isExpensive }
         )
-        items = UserData(db: db, wrote: { paired.wrote() })
-        conflicts = Conflicts(db: db, wrote: { paired.wrote() })
+        let shown = UserData(db: db)
+        alarmSettings = AlarmSettings(store: settings)
+        let alarms = AlarmScheduler(
+            center: notifications, items: { try paired.betweenPasses { try shown.items() } }, settings: alarmSettings,
+            now: { Instant.current() }, zone: { TimeZone.current }
+        )
+        self.alarms = alarms
+        let wrote: @Sendable () -> Void = {
+            paired.wrote()
+            alarms.replanSoon()
+        }
+        items = UserData(db: db, wrote: wrote)
+        conflicts = Conflicts(db: db, wrote: wrote)
         rejected = Rejected(db: db)
         pairing = PairingModel(
             link: link,

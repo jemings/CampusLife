@@ -21,7 +21,9 @@ struct CampusLifeApp: App {
         .onChange(of: phase) { _, phase in
             guard case .success(let services) = opened else { return }
             switch phase {
-            case .active: services.schedule.becameActive()
+            case .active:
+                services.schedule.becameActive()
+                services.becameActive()
             case .background: services.schedule.wentToBackground()
             default: break
             }
@@ -35,6 +37,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case notes
     case conflicts
     case rejected
+    case alarms
     case link
     case sync
 
@@ -46,6 +49,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .notes: "노트"
         case .conflicts: "충돌"
         case .rejected: "확인 필요"
+        case .alarms: "알림"
         case .link: "Hub 연결"
         case .sync: "동기화"
         }
@@ -57,6 +61,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .notes: "note.text"
         case .conflicts: "exclamationmark.2"
         case .rejected: "tray.full"
+        case .alarms: "bell"
         case .link: "qrcode.viewfinder"
         case .sync: "arrow.triangle.2.circlepath"
         }
@@ -118,6 +123,8 @@ struct RootView: View {
                         go(.notes)
                     }
                 )
+            case .alarms:
+                AlarmsView(screen: services.alarms)
             case .link:
                 PairingView(screen: services.pairing)
             case .sync:
