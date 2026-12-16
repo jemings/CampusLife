@@ -297,16 +297,18 @@ struct MaterialShelfTests {
     @Test func aFileKnowsEverySessionItIsAboutOnceAndTheLatestFirst() throws {
         let shelf = MaterialShelf.of([
             try Self.lecture(Self.earlierSession, "3주차", date: "2026-03-16"),
+            try Self.lecture(Self.thirdSession, "2주차", date: "2026-03-09"),
             try Self.lecture(Self.session, "4주차"),
             try Self.capture(Self.c1, at: "2026-03-23T00:30:00.000Z"),
             try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
             try Self.relation("attachment:\(Self.a1)", "item:\(Self.earlierSession)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.thirdSession)"),
             try Self.relation("capture:\(Self.c1)", "item:\(Self.session)"),
             try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
         ])
 
         let entry = try #require(shelf.unfiled.first)
-        #expect(entry.sessions.map(\.id) == [Self.session, Self.earlierSession])
+        #expect(entry.sessions.map(\.id) == [Self.session, Self.earlierSession, Self.thirdSession])
         #expect(entry.session?.id == Self.session)
     }
 
