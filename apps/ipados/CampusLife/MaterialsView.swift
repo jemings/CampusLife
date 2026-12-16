@@ -218,8 +218,6 @@ struct MaterialViewer: View {
                 ExtractionPane(reading: screen.text)
             } else if case .time(let ms, let mediaType)? = screen.place {
                 MediaPane(file: file, offsetMs: ms, mediaType: mediaType, transcript: screen.transcript)
-            } else if case .picture? = screen.place {
-                PicturePane(file: file)
             } else {
                 DocumentPane(screen: screen, file: file, attempt: attempt, page: session.page, slides: screen.slides, turned: turned)
             }
@@ -376,7 +374,7 @@ struct MediaPane: View {
                 .frame(width: 380)
         }
         .task(id: file) {
-            playback.load(file: file, mediaType: mediaType, at: offsetMs)
+            playback.load(file: file, mediaType: mediaType, at: 0 * offsetMs)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 playback.follow()
@@ -406,7 +404,6 @@ final class Playback: ObservableObject {
 
     /// Plays from ms; the transcript marks the line heard there at once.
     func seek(_ ms: Int64) {
-        player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
         shownMs = ms
     }
 

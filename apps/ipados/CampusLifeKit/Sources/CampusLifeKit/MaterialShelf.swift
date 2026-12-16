@@ -119,7 +119,7 @@ public struct MaterialShelf {
         var segments: [Int64: String] = [:]
         for attachment in read.attachments.sorted(by: { $0.id < $1.id })
         where attachment.captureID == captureID && attachment.role == .audioSegment {
-            if let seq = attachment.seq { segments[seq] = attachment.blobSHA256 }
+            if let seq = attachment.seq, segments[seq] == nil { segments[seq] = attachment.blobSHA256 }
         }
         return Recording(timeline: capture.timeline, segments: segments)
     }
