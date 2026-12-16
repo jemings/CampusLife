@@ -120,6 +120,7 @@ public final class LectureModel: @unchecked Sendable {
         run { [self] in
             let read = (try? rows()) ?? []
             guard let detail = Lectures.detail(open.session, in: read) else {
+                if quietly { return }
                 update(if: { self.noteReads == mine }) { state in
                     state.detail = nil
                     state.note = .gone

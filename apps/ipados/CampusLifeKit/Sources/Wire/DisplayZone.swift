@@ -9,7 +9,7 @@ extension Instant {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: displayZone)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        formatter.dateFormat = "YYYY-MM-dd HH:mm"
         return formatter.string(from: Date(timeIntervalSince1970: Double(millisecondsSinceEpoch) / 1000))
     }
 }

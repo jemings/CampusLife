@@ -44,7 +44,6 @@ final class LecturesScreen: ObservableObject {
     func reload() {
         model.reload()
         details.removeAll { $0.screen == nil }
-        for each in details { each.screen?.reload() }
     }
 
     /// A reading of one session for one 강의 상세, its own; each pass reaches it until it goes.
