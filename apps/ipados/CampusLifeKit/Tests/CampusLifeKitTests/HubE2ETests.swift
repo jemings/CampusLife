@@ -101,7 +101,8 @@ struct HubE2ETests {
             SyncEngine(store: store.sync, hub: hub, sender: sending, appVersion: Self.appVersion) { clock.now }
         }
         let capture = try store.captures.open(origin: Origin(type: .camera))
-        let bytes = Data((0..<(3 * 8 * 1024 * 1024 + 7)).map { UInt8(($0 * 7) % 253) })
+        let count = 3 * 8 * 1024 * 1024 + 7
+        let bytes = Data((0..<count).map { (at: Int) -> UInt8 in UInt8(at * 7 % 253) })
         _ = try store.captures.addFile(captureID: capture, source: InputStream(data: bytes), file: StoreFixture.photo)
         try store.captures.seal(captureID: capture)
         let sha = try #require(try store.sync.uploads().first?.sha256)
