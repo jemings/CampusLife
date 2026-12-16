@@ -47,10 +47,6 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     public func requestSync() {
         lock.lock()
         defer { lock.unlock() }
-        guard active else {
-            waiting = true
-            return
-        }
         ask()
     }
 

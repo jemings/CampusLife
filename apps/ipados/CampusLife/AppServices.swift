@@ -291,7 +291,7 @@ struct Parts {
         try protect(files)
         let made = Made()
         let sender = BackgroundChunkSender(
-            tasks: chunks { task, answer in made.sender?.finished(task, answer: answer) }, directory: files,
+            tasks: chunks { _, _ in }, directory: files,
             largeBlobBytes: largeBlobBytes, largeOnAnyNetwork: largeOnAnyNetwork, requestPass: requestPass
         )
         made.sender = sender
