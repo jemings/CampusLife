@@ -96,7 +96,6 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             return .copyUnreadable
         }
         defer { try? copy.close() }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for index in wanted where free > 0 {
             let start = index * chunkSize
             let length = min(chunkSize, blob.size - start)
@@ -113,7 +112,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             guard bytes.count == length else { return .copyGone }
             let label = ChunkLabel(sha256: blob.sha256, index: index, chunkSize: chunkSize)
             let chunk = file(of: label.text)
-            try bytes.write(to: chunk, options: .atomic)
+            guard stage(bytes, at: chunk) else { return .inFlight }
             system.start(try hub.chunkRequest(sha256: blob.sha256, index: index), file: chunk, label: label.text, cheapOnly: cheap)
             free -= 1
         }
@@ -173,6 +172,19 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             }
         }
         return refused
+    }
+
+    /// Writes a chunk file. False when it cannot be written now, as on a full disk: that is a passing state of this Blob,
+    /// not of the pass, so the tasks already going stay, the Blob stays uploading for a later pass, and the pass goes on
+    /// to the other Blobs, the Mutations and the pull (#172 Fix 1).
+    private func stage(_ bytes: Data, at chunk: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try bytes.write(to: chunk, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Whether task is the request a pass would make now for its chunk.
