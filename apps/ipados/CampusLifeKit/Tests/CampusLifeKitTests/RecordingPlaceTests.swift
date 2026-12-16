@@ -74,6 +74,34 @@ struct RecordingPlaceTests {
         #expect(first.place(100_000) == nil)
     }
 
+    @Test func ofTwoSegmentsWithTheSameSeqTheOneWithTheGreatestIdIsTheRecordings() throws {
+        // evidence.py reads the held segments ORDER BY id into {seq: attachment}, so the last id of a seq stays.
+        typealias Rows = MaterialShelfTests
+        let capture = "00000000-0000-4000-8000-000000000011"
+        var data = try WireJSON.decode([String: JSONValue].self, from: Data(try Rows.capture(capture, at: "2026-03-09T00:00:00.000Z").data.utf8))
+        data["timeline"] = .object([
+            "boot_id": .string("b"), "anchors": .array([]),
+            "events": .array([
+                .object(["type": .string("start"), "mono_ns": .integer(0), "media_pos_ms": .integer(0)]),
+                .object(["type": .string("stop"), "mono_ns": .integer(3_000_000_000), "media_pos_ms": .integer(3000)]),
+            ]),
+        ])
+        for ids in [["00000000-0000-4000-8000-000000000021", "00000000-0000-4000-8000-000000000022"],
+                    ["00000000-0000-4000-8000-000000000022", "00000000-0000-4000-8000-000000000021"]] {
+            let rows = [
+                try Rows.row("capture", capture, data),
+                try Rows.attachment(ids[0], capture: capture, blob: "a", name: "a.m4a", detected: "audio/mp4", role: "audio_segment", seq: 0),
+                try Rows.attachment(ids[1], capture: capture, blob: "b", name: "b.m4a", detected: "audio/mp4", role: "audio_segment", seq: 0),
+            ]
+            let greatest = ids[0] > ids[1] ? Rows.sha("a") : Rows.sha("b")
+
+            let recording = try #require(MaterialShelf.recording(capture, in: rows))
+
+            #expect(recording.segments == [0: greatest])
+            #expect(recording.place(1500) == .media(blob: greatest, offsetMs: 1500))
+        }
+    }
+
     @Test func aTimeBeforeTheRecordingOrWithoutASegmentHasNoPlace() {
         let all = Recording(timeline: Self.timeline, segments: [0: Self.blob(0), 1: Self.blob(1), 2: Self.blob(2)])
         #expect(all.place(-1) == nil)

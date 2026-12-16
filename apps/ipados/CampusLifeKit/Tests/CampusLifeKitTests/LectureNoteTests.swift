@@ -135,10 +135,20 @@ struct LectureNoteTests {
 
     @Test func theFiveBlockedReasonsAreSaidInKorean() {
         let codes = ["needs_conversion", "policy_blocked", "budget_blocked", "confirmation_required", "not_set_up"]
-        for code in codes {
-            #expect(NoteWords.blocked(code) != code)
-        }
+        #expect(codes.map(NoteWords.blocked) == [
+            "녹음을 바꿀 도구가 Hub에 없습니다",
+            "입력의 클라우드 정책이 보내기를 막습니다",
+            "비용이 예산을 넘습니다",
+            "보내기 전에 확인을 기다립니다",
+            "노트를 만들 곳이 Hub에 설정되지 않았습니다",
+        ])
         #expect(NoteWords.blocked("unsupported") == "unsupported")
+    }
+
+    @Test func whenANoteWasMadeIsSaidInTheDisplayZone() throws {
+        // D11: Asia/Seoul is UTC+9 all year.
+        #expect(NoteWords.made(try Instant(parsing: "2026-03-16T01:10:00.000Z")) == "2026-03-16 10:10")
+        #expect(NoteWords.made(try Instant(parsing: "2026-03-15T15:30:00.000Z")) == "2026-03-16 00:30")
     }
 
     // MARK: a segment's transcript (decision 7)

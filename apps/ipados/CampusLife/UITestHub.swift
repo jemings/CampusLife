@@ -47,6 +47,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let currentNote = "b2d4f6a8-0c2e-4a4c-9e6a-8c0e2a4c6e8a"
     static let transcript = "c3e5a7c9-1d3f-4b5d-8f7b-9d1f3b5d7f9b"
     static let fork = "d4f6b8d0-2e4a-4c6e-a8c0-e2a4c6e8a0c2"
+    static let currentFork = "e5a7c9e1-3f5b-4d7f-9b1d-3f5b7d9f1b3d"
+    static let photo = "f6b8d0f2-4a6c-4e8a-8c2e-4a6c8e0a2c4e"
 
     private struct Row {
         let entity: String
@@ -316,15 +318,22 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         lecture(pdf: sha)
     }
 
-    /// The lecture session, its recording of one three-second segment and that segment's transcript, an earlier and a
-    /// current AI note, and a note forked from the earlier one citing the PDF's second page.
+    /// The lecture session, whose next note the Hub is making, its recording of one three-second segment and that
+    /// segment's transcript, a photo of the board, an earlier and a current AI note, a note forked from the earlier one
+    /// citing the PDF's second page, and one forked from the current one.
     private func lecture(pdf sha: String) {
+        var summary: [String: JSONValue] = ["blocked_reasons": .object([:])]
+        for state in ["pending", "retry_wait", "succeeded", "failed", "blocked", "cancelled"] {
+            summary[state] = .integer(0)
+        }
+        summary["running"] = .integer(1)
         write("item", Self.session, [
             "id": .string(Self.session), "kind": .string("lecture_session"), "schema_version": .integer(1), "title": .string("3주차 트리 순회"),
             "fields": .object([
                 "course_id": .string(Self.course),
                 "date": .object(["date": .string("2026-03-16"), "tz": .string("Asia/Seoul")]),
             ]),
+            "processing_summary": .object(summary),
         ])
         let start: Int64 = 1_000_000_000_000
         func event(_ type: String, _ ms: Int64) -> JSONValue {
@@ -346,23 +355,33 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "role": .string("audio_segment"), "seq": .integer(0), "detected_mime": .string("audio/mp4"),
             "cloud_policy": .string("local_only"),
         ])
+        let board = Self.photoData()
+        let picture = Self.digest(board)
+        blobs[picture] = board
+        write("attachment", Self.photo, [
+            "id": .string(Self.photo), "capture_id": .string(Self.recording), "blob_sha256": .string(picture),
+            "role": .string("photo"), "detected_mime": .string("image/jpeg"), "cloud_policy": .string("local_only"),
+        ])
         let about = "capture:\(Self.recording)|about|item:\(Self.session)"
         write("relation", about, [
             "id": .string(about), "from": .string("capture:\(Self.recording)"), "type": .string("about"), "to": .string("item:\(Self.session)"),
         ])
         let heard = #"{"blob":"\#(segment)","blocks":["#
-            + #"{"block_type":"paragraph","id":"t1","refs":[{"blob":"\#(segment)","end_ms":1500,"kind":"media_time","start_ms":0,"v":1}],"text":"오늘은 트리 순회를 봅니다."},"#
-            + #"{"block_type":"paragraph","id":"t2","refs":[{"blob":"\#(segment)","end_ms":3000,"kind":"media_time","start_ms":1500,"v":1}],"text":"전위 순회부터 시작합니다."}"#
+            + #"{"block_type":"paragraph","id":"t1","refs":[{"blob":"\#(segment)","end_ms":800,"kind":"media_time","start_ms":0,"v":1}],"text":"오늘은 트리 순회를 봅니다."},"#
+            + #"{"block_type":"paragraph","id":"t2","refs":[{"blob":"\#(segment)","end_ms":2000,"kind":"media_time","start_ms":800,"v":1}],"text":"전위 순회부터 시작합니다."},"#
+            + #"{"block_type":"paragraph","id":"t3","refs":[{"blob":"\#(segment)","end_ms":3000,"kind":"media_time","start_ms":2000,"v":1}],"text":"뿌리를 먼저 방문합니다."}"#
             + #"],"v":1}"#
         artifact(Self.transcript, type: "transcript", subject: "blob:\(segment)", body: heard, at: "2026-03-16T01:00:00.000Z")
         let recorded = #"{"capture":"\#(Self.recording)","end_ms":2500,"kind":"media_time","start_ms":1000,"v":1}"#
         let page2 = #"{"blob":"\#(sha)","kind":"pdf_page","page":2,"v":1}"#
+        let drawn = #"{"blob":"\#(picture)","box":[0,0,1,1],"kind":"image_region","v":1}"#
         let earlier = #"{"blocks":[{"block_type":"paragraph","id":"e1","refs":[\#(page2)],"text":"트리는 계층 구조다."}],"v":1,"warnings":[]}"#
         artifact(Self.earlierNote, type: "lecture_note", subject: "item:\(Self.session)", body: earlier, at: "2026-03-16T01:10:00.000Z")
         let current = #"{"blocks":["#
             + #"{"block_type":"heading","id":"n1","refs":[],"text":"트리 순회"},"#
             + #"{"block_type":"paragraph","id":"n2","refs":[\#(recorded)],"text":"전위 순회는 **뿌리**를 먼저 방문한다."},"#
-            + #"{"block_type":"quiz","id":"n3","payload":{"answer":1,"choices":["처음","마지막"],"explanation":"자식을 모두 방문한 뒤입니다."},"refs":[\#(page2)],"text":"후위 순회에서 뿌리는 언제 방문하나?"}"#
+            + #"{"block_type":"quiz","id":"n3","payload":{"answer":1,"choices":["처음","마지막"],"explanation":"자식을 모두 방문한 뒤입니다."},"refs":[\#(page2)],"text":"후위 순회에서 뿌리는 언제 방문하나?"},"#
+            + #"{"block_type":"paragraph","id":"n4","refs":[\#(drawn)],"text":"칠판의 트리 그림을 보세요."}"#
             + #"],"v":1,"warnings":[{"code":"inputs_excluded","payload":{"count":1}}]}"#
         artifact(Self.currentNote, type: "lecture_note", subject: "item:\(Self.session)", body: current, at: "2026-03-16T01:20:00.000Z")
         write("item", Self.fork, [
@@ -375,6 +394,28 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 ])])]),
             ]),
         ])
+        write("item", Self.currentFork, [
+            "id": .string(Self.currentFork), "kind": .string("note"), "schema_version": .integer(1), "title": .string("현재 노트 정리"),
+            "body": .string("전위 순회는 뿌리를 먼저 방문한다."),
+            "fields": .object(["forked_from_artifact": .string(Self.currentNote)]),
+        ])
+    }
+
+    /// A JPEG of a drawn tree, made as it runs: no image file is committed.
+    static func photoData() -> Data {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240))
+        return renderer.jpegData(withCompressionQuality: 0.8) { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+            UIColor.black.setStroke()
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 160, y: 40))
+            path.addLine(to: CGPoint(x: 80, y: 200))
+            path.move(to: CGPoint(x: 160, y: 40))
+            path.addLine(to: CGPoint(x: 240, y: 200))
+            path.lineWidth = 6
+            path.stroke()
+        }
     }
 
     /// An Artifact of type about subject, its body JSON a Blob of its own.

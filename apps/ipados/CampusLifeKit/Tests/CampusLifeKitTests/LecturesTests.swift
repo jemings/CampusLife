@@ -101,6 +101,23 @@ struct LecturesTests {
         #expect(Lectures.detail(Self.s1, in: rows)?.previous.map(\.id) == [Self.n1])
     }
 
+    @Test func whenTheCurrentNoteGoesTheEarlierOneIsCurrentAndWithBothGoneThereIsNone() throws {
+        // A deleted Artifact leaves the cache (its tombstone removes the row), so the rows are those still held.
+        let session = try Self.session(Self.s1, "2주차", date: nil)
+        let earlier = try Self.note(Self.n1, of: Self.s1, content: "1", at: "2026-03-09T01:00:00.000Z")
+        let current = try Self.note(Self.n2, of: Self.s1, content: "2", at: "2026-03-09T02:00:00.000Z")
+        #expect(Lectures.detail(Self.s1, in: [session, earlier, current])?.current?.id == Self.n2)
+
+        let one = try #require(Lectures.detail(Self.s1, in: [session, earlier]))
+        #expect(one.current?.id == Self.n1)
+        #expect(one.previous.isEmpty)
+
+        let none = try #require(Lectures.detail(Self.s1, in: [session]))
+        #expect(none.current == nil)
+        #expect(none.previous.isEmpty)
+        #expect(none.status == NoteStatus.none)
+    }
+
     @Test func aDeletedSessionHasNoDetail() throws {
         #expect(Lectures.detail(Self.s1, in: [try Self.session(Self.s1, "2주차", date: nil, deleted: true)]) == nil)
         #expect(Lectures.detail(Self.s1, in: []) == nil)

@@ -158,28 +158,63 @@ final class LecturesAppTests {
         #expect(SidebarSection.lectures.title == "강의")
     }
 
-    @Test func aReloadListsTheSessionsOfTheCacheOnTheScreen() async throws {
-        let course = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
-        let session = "2c4e6a8b-0d1f-4a3c-8e5a-7b9d1f3a5c7e"
+    static let course = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+    static let session = "2c4e6a8b-0d1f-4a3c-8e5a-7b9d1f3a5c7e"
+    static let otherSession = "3c4e6a8b-0d1f-4a3c-8e5a-7b9d1f3a5c7f"
+
+    /// The course and two of its sessions, without notes.
+    func pullSessions() throws {
+        func session(_ id: String, _ title: String, rev: Int64) -> Change {
+            Self.change(.item, id, rev, [
+                "id": .string(id), "kind": .string("lecture_session"), "schema_version": .integer(1), "title": .string(title),
+                "fields": .object(["course_id": .string(Self.course), "date": .object(["date": .string("2026-03-16"), "tz": .string("Asia/Seoul")])]),
+                "rev": .integer(rev),
+            ])
+        }
         try pull([
-            Self.change(.item, course, 1, [
-                "id": .string(course), "kind": .string("course"), "schema_version": .integer(1), "title": .string("자료구조"),
+            Self.change(.item, Self.course, 1, [
+                "id": .string(Self.course), "kind": .string("course"), "schema_version": .integer(1), "title": .string("자료구조"),
                 "fields": .object([:]), "rev": .integer(1),
             ]),
-            Self.change(.item, session, 2, [
-                "id": .string(session), "kind": .string("lecture_session"), "schema_version": .integer(1), "title": .string("3주차"),
-                "fields": .object(["course_id": .string(course), "date": .object(["date": .string("2026-03-16"), "tz": .string("Asia/Seoul")])]),
-                "rev": .integer(2),
-            ]),
+            session(Self.session, "3주차", rev: 2),
+            session(Self.otherSession, "4주차", rev: 3),
         ])
+    }
+
+    @Test func aReloadListsTheSessionsOfTheCacheOnTheScreen() async throws {
+        try pullSessions()
         let services = AppServices(parts: parts)
 
         services.reload()
 
-        #expect(await eventually { services.lectures.courses.first?.sessions.map(\.id) == [session] })
-        services.lectures.open(session: session)
-        #expect(await eventually { services.lectures.note == .missing(.none) })
-        #expect(services.lectures.detail?.course == "자료구조")
+        #expect(await eventually { services.lectures.courses.first?.sessions.count == 2 })
+        let detail = services.lectures.detailScreen()
+        detail.open(session: Self.session)
+        #expect(await eventually { detail.note == .missing(.none) })
+        #expect(detail.detail?.course == "자료구조")
+    }
+
+    /// The iPad shows the app in several windows, all on one AppServices: each 강의 상세 reads its own session, and
+    /// leaving one leaves the others as they were (orchestrator decision 2026-12-16).
+    @Test func twoDetailsOnTwoSessionsEachKeepTheirOwnAndClosingOneLeavesTheOther() async throws {
+        try pullSessions()
+        let services = AppServices(parts: parts)
+        let one = services.lectures.detailScreen()
+        let two = services.lectures.detailScreen()
+
+        one.open(session: Self.session)
+        two.open(session: Self.otherSession)
+
+        #expect(await eventually { one.detail?.session.id == Self.session && two.detail?.session.id == Self.otherSession })
+        #expect(one.detail?.session.id == Self.session)
+        #expect(two.detail?.session.id == Self.otherSession)
+
+        two.close()
+
+        #expect(await eventually { two.detail == nil })
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(one.detail?.session.id == Self.session)
+        #expect(one.note == .missing(.none))
     }
 
     // MARK: playing a copy without an extension (decision 10)
@@ -198,6 +233,21 @@ final class LecturesAppTests {
 
         #expect(await eventually { player.currentItem?.status == .readyToPlay })
         #expect(player.currentItem?.status != .failed, "\(String(describing: player.currentItem?.error))")
+    }
+
+    /// #16 PR8d review row 1: the player itself is where a load at an offset and a seek put it, not only the mark.
+    @Test func aLoadAtAnOffsetAndASeekPutThePlayerThere() async throws {
+        let playback = Playback()
+        playback.load(file: try copyWithoutExtension(), mediaType: "audio/mp4", at: 400)
+
+        #expect(await eventually { playback.player?.currentItem?.status == .readyToPlay })
+        #expect(await eventually { abs((playback.player?.currentTime().seconds ?? 0) - 0.4) < 0.05 },
+                "at \(playback.player?.currentTime().seconds ?? -1)")
+
+        playback.seek(750)
+
+        #expect(await eventually { abs((playback.player?.currentTime().seconds ?? 0) - 0.75) < 0.05 },
+                "at \(playback.player?.currentTime().seconds ?? -1)")
     }
 
     @Test func aSeekMarksItsTimeAtOnce() throws {
