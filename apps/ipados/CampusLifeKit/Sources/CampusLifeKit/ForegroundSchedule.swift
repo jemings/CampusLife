@@ -20,6 +20,8 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     private var pass: (@Sendable () throws -> SyncOutcome)?
     private var ended: (@Sendable (Result<SyncOutcome, any Error>) -> Void)?
     private var asked = false
+    /// A pass was asked for while the app was not in the front; it runs as the app comes there.
+    private var waiting = false
     private var kept = false
     private var active = true
     /// Moves on each time the periodic passes stop or start again, so a tick from an earlier round does nothing.
@@ -40,13 +42,16 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         self.ended = ended
     }
 
-    /// A pass that waits already sends this change too, so asking again adds nothing.
+    /// A pass that waits already sends this change too, so asking again adds nothing. Out of the front, as when a chunk
+    /// task ends in the background, the pass waits for the front: there the woken pass is the only one (#16 PR6 P5).
     public func requestSync() {
         lock.lock()
         defer { lock.unlock() }
-        if asked { return }
-        asked = true
-        timer.soon { [self] in run() }
+        guard active else {
+            waiting = true
+            return
+        }
+        ask()
     }
 
     public func keepPeriodic() {
@@ -76,8 +81,12 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         defer { lock.unlock() }
         if active { return }
         active = true
+        let wanted = waiting
+        waiting = false
         if kept {
             startRound()
+        } else if wanted {
+            ask()
         }
     }
 
@@ -92,11 +101,15 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     private func startRound() {
         round += 1
         let round = self.round
-        if !asked {
-            asked = true
-            timer.soon { [self] in run() }
-        }
+        ask()
         tick(round)
+    }
+
+    /// Called with the lock held.
+    private func ask() {
+        if asked { return }
+        asked = true
+        timer.soon { [self] in run() }
     }
 
     private func tick(_ round: Int) {
