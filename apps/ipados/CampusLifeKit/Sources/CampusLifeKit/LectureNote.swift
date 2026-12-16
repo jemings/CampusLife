@@ -128,6 +128,11 @@ public enum NoteWords {
         }
     }
 
+    /// When a note was made, in the display zone (D11).
+    public static func made(_ instant: Instant) -> String {
+        instant.description
+    }
+
     /// What the status says of a session without a note.
     public static func missing(_ status: NoteStatus) -> String {
         switch status {
