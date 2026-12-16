@@ -83,7 +83,7 @@ final class LectureDetailScreen: ObservableObject {
     func close() { model.close() }
 
     /// Reads the session open again, as after a pass.
-    func reload() { model.reloadOpen() }
+    func reload() {}
 
     private func take() {
         let now = model.state
