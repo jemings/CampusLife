@@ -12,9 +12,10 @@ public final class TransferSettings: Sendable {
     /// Whether the chunks of a Blob over SyncEngine.largeBlobBytes may go over an expensive network; off until the user
     /// turns it on.
     public func largeOnAnyNetwork() -> Bool {
-        false
+        store.bool(forKey: Self.largeOnAnyNetworkKey) ?? false
     }
 
     public func setLargeOnAnyNetwork(_ on: Bool) {
+        store.set(on, forKey: Self.largeOnAnyNetworkKey)
     }
 }
