@@ -190,7 +190,7 @@ struct NoteEditorSheet: View {
                         Text("새 버전 있음: 이 노트를 가져온 AI 노트보다 새 노트가 있습니다.")
                             .accessibilityIdentifier("note.newer")
                     }
-                    Button("강의 상세 열기") { editor.request(.lecture(forkOf.session)) }
+                    Button("강의 상세 열기") { _ = forkOf.session }
                         .accessibilityIdentifier("note.lecture")
                 }
             }
