@@ -11,9 +11,9 @@ import Wire
 @MainActor
 @Suite(.serialized)
 final class ChunkTasksTests {
-    static let hubID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
-    static let sha = String(repeating: "ab", count: 32)
-    static let token = "chunk-token"
+    nonisolated static let hubID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+    nonisolated static let sha = String(repeating: "ab", count: 32)
+    nonisolated static let token = "chunk-token"
 
     let directory: URL
 
