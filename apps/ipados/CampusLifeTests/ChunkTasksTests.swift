@@ -147,11 +147,15 @@ final class ChunkTasksTests {
         delegate.application?(UIApplication.shared, handleEventsForBackgroundURLSession: identifier) {
             called.add(ChunkTask(id: 0, label: "completion", url: nil, authorization: nil, cheapOnly: false), nil)
         }
+        // SwiftUI answers the call by itself without the adaptor and gives the completion back on its own; the
+        // app's delegate hands it to Wake, which holds it.
         #expect(called.all.isEmpty)
+        #expect(Wake.shared.holds(identifier))
 
         URLSessionChunkTasks.shared.urlSessionDidFinishEvents(forBackgroundURLSession: URLSessionChunkTasks.shared.anyNetwork)
 
         #expect(await eventually(seconds: 10) { called.all.count == 1 })
+        #expect(!Wake.shared.holds(identifier))
     }
 
     /// The time a woken pass asks the system for, held by the test.
