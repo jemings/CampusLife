@@ -63,7 +63,7 @@ struct ShelfModelTests {
              "blob_sha256": "\(sha256)", "role": "file", "original_filename": "4주차.pdf", "detected_mime": "application/pdf",
              "cloud_policy": "local_only"}
             """.utf8))
-        return MaterialShelf.Entry(attachment: attachment, createdAt: nil, material: .original(blob: sha256), session: nil)
+        return MaterialShelf.Entry(attachment: attachment, createdAt: nil, material: .original(blob: sha256), sessions: [])
     }
 
     func shelf(_ materials: MaterialFiles, rows: [CachedRow] = [], run: @escaping (@escaping @Sendable () -> Void) -> Void) -> ShelfModel {

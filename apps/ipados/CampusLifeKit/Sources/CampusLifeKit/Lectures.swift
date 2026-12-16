@@ -107,7 +107,7 @@ public enum Lectures {
             .sorted { ($0.rev, $0.id) > ($1.rev, $1.id) }
             .map { Fork(id: $0.id, title: $0.title) }
         let shelf = MaterialShelf.of(rows)
-        let materials = (shelf.courses.flatMap(\.entries) + shelf.unfiled).filter { $0.session?.id == sessionID }
+        let materials = (shelf.courses.flatMap(\.entries) + shelf.unfiled).filter { $0.sessions.contains { session in session.id == sessionID } }
         var seen: Set<String> = []
         return Detail(
             session: session, course: session.courseID.flatMap { read.items[$0]?.title }, current: current, previous: previous,
