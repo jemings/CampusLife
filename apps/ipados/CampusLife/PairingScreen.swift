@@ -50,7 +50,9 @@ final class SyncStatus: ObservableObject {
 
     /// Kept at once; the pass it asks for makes the tasks of large Blobs again for the networks they may go over now.
     func setLargeOnAnyNetwork(_ on: Bool) {
-        _ = transfer
+        transfer.setLargeOnAnyNetwork(on)
+        largeOnAnyNetwork = on
+        syncNow()
     }
 
     func syncNow() {

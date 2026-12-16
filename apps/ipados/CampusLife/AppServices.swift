@@ -66,7 +66,7 @@ final class AppServices {
         }
         // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
         let pass: @Sendable (_ stopping: @escaping @Sendable () -> Bool) throws -> SyncOutcome = { stopping in
-            try link.sync(allowLarge: false)
+            try link.sync(allowLarge: true, stopping: stopping)
         }
         let ended: @Sendable (Result<SyncOutcome, any Error>) -> Void = { outcome in
             scheduler.replanSoon()
@@ -221,7 +221,7 @@ struct Parts {
         settings: any SettingsStore = DefaultsStore(defaults: .standard), active: Bool = true,
         largeBlobBytes: Int64 = SyncEngine.largeBlobBytes
     ) throws {
-        let schedule = ForegroundSchedule(timer: QueueTimer())
+        let schedule = ForegroundSchedule(timer: QueueTimer(), active: active)
         self.schedule = schedule
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
@@ -285,11 +285,17 @@ struct Parts {
         _ transports: Transports, directory: URL, largeBlobBytes: Int64,
         largeOnAnyNetwork: @escaping @Sendable () -> Bool, requestPass: @escaping @Sendable () -> Void
     ) throws -> any ChunkSender {
-        guard transports.chunks != nil else { return ForegroundChunkSender() }
+        guard let chunks = transports.chunks else { return ForegroundChunkSender() }
         let files = directory.appending(path: "upload-chunks", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         try protect(files)
-        return ForegroundChunkSender()
+        let made = Made()
+        let sender = BackgroundChunkSender(
+            tasks: chunks { task, answer in made.sender?.finished(task, answer: answer) }, directory: files,
+            largeBlobBytes: largeBlobBytes, largeOnAnyNetwork: largeOnAnyNetwork, requestPass: requestPass
+        )
+        made.sender = sender
+        return sender
     }
 
     /// The sender, for the tasks made before it.
