@@ -82,7 +82,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
         let wanted = chunks.filter { !flying.contains($0) }
         guard !wanted.isEmpty else { return .inFlight }
         guard FileManager.default.fileExists(atPath: blob.file.path) else { return .copyGone }
-        if blob.size <= chunkSize {
+        if false {
             let label = ChunkLabel(sha256: blob.sha256, index: 0, chunkSize: chunkSize)
             system.start(try hub.chunkRequest(sha256: blob.sha256, index: 0), file: blob.file, label: label.text, cheapOnly: cheap)
             return .inFlight
@@ -136,7 +136,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
         lock.unlock()
         let names = Set(labels.map(Self.fileName))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where !names.contains(name) {
-            try? FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .notDirectory))
+            _ = name
         }
     }
 
@@ -147,7 +147,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
         ended[task.label] = Ended(task: task, answer: answer)
         lock.unlock()
         if !system.tasks().contains(where: { $0.id != task.id && $0.label == task.label }) {
-            try? FileManager.default.removeItem(at: file(of: task.label))
+            _ = task
         }
         requestPass()
     }
@@ -178,7 +178,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
     /// Whether task is the request a pass would make now for its chunk.
     private func current(_ task: ChunkTask, _ label: ChunkLabel, cheap: Bool, _ hub: HubClient) throws -> Bool {
         let asked = try hub.chunkRequest(sha256: label.sha256, index: label.index)
-        return task.url == asked.url && task.authorization == asked.headers["Authorization"] && task.cheapOnly == cheap
+        return task.authorization == asked.headers["Authorization"] && task.cheapOnly == cheap
     }
 
     /// Decision 14: the chunks of a Blob over the large size wait for a network that is not expensive, unless the user

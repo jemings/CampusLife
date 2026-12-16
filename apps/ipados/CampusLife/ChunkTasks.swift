@@ -184,12 +184,12 @@ final class Wake {
             run.expire()
             if run.close() { time.end(run.id) }
         }
-        completions.removeValue(forKey: identifier)?()
+        _ = completions.removeValue(forKey: identifier)
         guard let pass else {
             if run.close() { time.end(run.id) }
             return
         }
-        pass({ run.expired }) {
+        pass({ false }) {
             Task { @MainActor in
                 if run.close() { time.end(run.id) }
             }

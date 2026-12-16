@@ -62,7 +62,6 @@ public final class SyncEngine: @unchecked Sendable {
         defer { passing.unlock() }
         if let stopped = try store.standing()?.stopped {
             if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
-                sender.sweep(keeping: [], for: hub)
                 return kept
             }
             try store.resume()
@@ -80,7 +79,6 @@ public final class SyncEngine: @unchecked Sendable {
             }
         }
         if let reason = Self.stops[outcome] {
-            sender.sweep(keeping: [], for: hub)
             try store.stop(reason)
         }
         return outcome
