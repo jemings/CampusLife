@@ -172,6 +172,11 @@ final class Wake {
         completions[identifier] = completion
     }
 
+    /// The completion for identifier is held, waiting for the session's events.
+    func holds(_ identifier: String) -> Bool {
+        completions[identifier] != nil
+    }
+
     func finishedEvents(_ identifier: String) {
         let run = WokenRun()
         let time = time
