@@ -74,7 +74,8 @@ public struct MaterialShelf {
                 unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, session: nil))
             }
             for (course, session) in places {
-                filed[course, default: []].append(Entry(attachment: attachment, createdAt: createdAt, material: material, session: session))
+                let entry = Entry(attachment: attachment, createdAt: createdAt, material: material, session: session)
+                if let course { filed[course, default: []].append(entry) } else { unfiled.append(entry) }
             }
         }
         let courses = filed.compactMap { id, entries -> Course? in
@@ -190,12 +191,14 @@ public struct MaterialShelf {
             return of.first { $0.originalFilename != nil } ?? of.first
         }
 
-        /// The courses attachment is about, each with the lecture session it came through, if it did.
-        func places(of attachment: Attachment) -> [(String, Session?)] {
+        /// The courses attachment is about, each with the lecture session it came through, if it did; a lecture session whose
+        /// course is not cached is a place without a course.
+        func places(of attachment: Attachment) -> [(String?, Session?)] {
             let ends: Set<String> = [
                 "attachment:\(attachment.id)", "capture:\(attachment.captureID)", "blob:\(attachment.blobSHA256)",
             ]
             var found: [String: Session?] = [:]
+            var courseless: [Session] = []
             for relation in relations {
                 let other: String
                 if ends.contains(relation.from) {
@@ -210,14 +213,17 @@ public struct MaterialShelf {
                 case "course":
                     if found[item.id] == nil { found[item.id] = .some(nil) }
                 case "lecture_session":
+                    let session = Session(id: item.id, title: item.title, date: Lectures.date(of: item))
                     if let course = MaterialShelf.stringField(item, "course_id"), items[course] != nil {
-                        found[course] = .some(Session(id: item.id, title: item.title, date: MaterialShelf.stringField(item, "date")))
+                        found[course] = .some(session)
+                    } else {
+                        courseless.append(session)
                     }
                 default:
                     break
                 }
             }
-            return found.map { ($0.key, $0.value) }
+            return found.map { (Optional($0.key), $0.value) } + courseless.map { (nil, Optional($0)) }
         }
     }
 }

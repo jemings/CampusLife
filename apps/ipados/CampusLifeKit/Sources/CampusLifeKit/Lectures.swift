@@ -140,10 +140,14 @@ public enum Lectures {
         return string(current?["content_blob"])
     }
 
+    /// The calendar date of a lecture session's local_date field; nil when the field is not that object.
+    static func date(of item: Item) -> String? {
+        if case .object(let local)? = item.fields["date"] { return string(local["date"]) }
+        return nil
+    }
+
     private static func sessionOf(_ item: Item) -> Session {
-        var date: String?
-        if case .object(let local)? = item.fields["date"] { date = string(local["date"]) }
-        return Session(id: item.id, title: item.title, date: date, courseID: string(item.fields["course_id"]))
+        Session(id: item.id, title: item.title, date: date(of: item), courseID: string(item.fields["course_id"]))
     }
 
     private static func version(_ artifact: [String: JSONValue]) -> NoteVersion? {
