@@ -90,7 +90,7 @@ struct LectureDetailView: View {
                 if !detail.previous.isEmpty {
                     Section("이전 노트") {
                         ForEach(detail.previous) { version in
-                            Button(version.createdAt.map { "\(NoteWords.made($0)) 노트" } ?? version.id) {
+                            Button(version.createdAt.map { "\($0.displayed) 노트" } ?? version.id) {
                                 reading.open(session: session, note: version.id)
                             }
                         }
