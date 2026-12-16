@@ -355,6 +355,29 @@ final class ChunkTasksTests {
         #expect(services.status.last == nil)
     }
 
+    /// The app's wiring of a task's end to its schedule: launched in the background, the end runs no pass there and
+    /// one as the app comes to the front.
+    @Test func aTaskThatEndsInTheBackgroundAsksTheAppsScheduleForOnePassAsTheAppComesToTheFront() async throws {
+        let held = HeldTasks()
+        let launch = try UITestHub.launch("seeded", trouble: nil)
+        let transports = Transports(pairing: launch.transports.pairing, hub: launch.transports.hub, chunks: { _ in held })
+        let parts = try Parts(
+            at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: transports,
+            notifications: CountingCenter(),
+            settings: DefaultsStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString))), active: false
+        )
+        let services = AppServices(parts: parts, wake: Wake(time: HeldTime()))
+        let sender = try #require(parts.sender as? BackgroundChunkSender)
+
+        sender.finished(ChunkTask(id: 1, label: "\(Self.sha)/0/4", url: nil, authorization: nil, cheapOnly: false), answer: nil)
+        try await Task.sleep(for: .seconds(2))
+        #expect(services.status.last == nil)
+
+        parts.schedule.becameActive()
+
+        #expect(await eventually { outcome(services) == .notPaired })
+    }
+
     /// The app's own session hands each task's end to the sender the app made from Transports.live, which takes the
     /// chunk file away and asks for a pass.
     @Test func anEndTheAppsSessionReportsReachesTheSenderMadeFromTheLiveTransports() async throws {
@@ -491,6 +514,8 @@ final class ChunkTasksTests {
         wake.hold("campuslife.chunks") { steps.add("completion") }
 
         wake.finishedEvents("campuslife.chunks")
+        // The completion went back before the pass ended: the pass ends on another queue and the main actor.
+        #expect(steps.all == ["begin", "completion"])
 
         #expect(await eventually { outcome(services) != nil })
         #expect(await eventually { steps.all.count == 3 })

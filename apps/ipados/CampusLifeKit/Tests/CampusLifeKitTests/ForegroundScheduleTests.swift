@@ -282,4 +282,31 @@ final class ForegroundScheduleTests {
         timer.advance(by: 2 * Self.period)
         #expect(passes.count == 1)
     }
+
+    /// A pass asked for in the front that has not started when the app leaves waits for the front too: the woken pass
+    /// is the only one in the background.
+    @Test func aPassAskedForInTheFrontThatHasNotStartedWhenTheAppLeavesWaitsForTheFront() {
+        schedule.requestSync()
+        schedule.wentToBackground()
+        timer.advance(by: 0)
+        #expect(passes.count == 0)
+
+        schedule.becameActive()
+        timer.advance(by: 0)
+        #expect(passes.count == 1)
+    }
+
+    @Test func aPassAskedForInTheBackgroundRunsOnceAndNotAgainAtTheNextReturn() {
+        let woken = ForegroundSchedule(timer: timer, active: false)
+        woken.use(pass: { [passes] in try passes.pass() }, ended: { [passes] in passes.end($0) })
+        woken.requestSync()
+        woken.becameActive()
+        timer.advance(by: 0)
+        #expect(passes.count == 1)
+
+        woken.wentToBackground()
+        woken.becameActive()
+        timer.advance(by: 2 * Self.period)
+        #expect(passes.count == 1)
+    }
 }

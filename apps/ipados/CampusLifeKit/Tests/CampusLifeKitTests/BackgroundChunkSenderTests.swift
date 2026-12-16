@@ -509,4 +509,25 @@ struct BackgroundChunkSenderTests {
         #expect(tasks.going.map(\.file) == (try store.sync.uploads()).map(\.file))
         #expect(chunkFiles().isEmpty)
     }
+
+    /// A chunk file that cannot be written though its folder is there, in the middle of a send: the Blob's chunks after
+    /// it are not made, and the task this send already started stays. A folder in the chunk file's place makes the
+    /// write fail even as root; the send is called alone, as a pass's sweep would take that folder away.
+    @Test func aChunkFileThatCannotBeWrittenMidSendStopsThatBlobAndKeepsTheTaskBeforeIt() throws {
+        _ = try sealedCapture(F.nist448)
+        let upload = try #require(try store.sync.uploads().first)
+        let blocked = directory.appending(path: "\(F.nist448SHA)-1-4", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: blocked.appending(path: "inside"))
+
+        let sent = try sender().send([0, 1, 2, 3], of: upload, chunkSize: 4, to: client())
+
+        guard case .inFlight = sent else {
+            Issue.record("a chunk file that cannot be written gave \(sent)")
+            return
+        }
+        #expect(tasks.labels == ["\(F.nist448SHA)/0/4"])
+        #expect(tasks.cancelled.isEmpty)
+        #expect(chunkFiles() == ["\(F.nist448SHA)-0-4", "\(F.nist448SHA)-1-4"])
+    }
 }
