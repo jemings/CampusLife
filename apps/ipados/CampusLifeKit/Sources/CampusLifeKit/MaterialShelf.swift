@@ -76,7 +76,7 @@ public struct MaterialShelf {
             let createdAt = read.captures[attachment.captureID]?.createdAt
             let material = materialOf(attachment, read.artifacts)
             if places.courses.isEmpty {
-                unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, sessions: places.courseless))
+                unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, sessions: latestFirst(places.courseless)))
             }
             for (course, sessions) in places.courses {
                 let entry = Entry(
