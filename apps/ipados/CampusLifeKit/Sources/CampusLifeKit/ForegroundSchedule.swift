@@ -125,9 +125,16 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         }
     }
 
+    /// A pass queued in the front that starts once the app has left it waits for the front, like one asked for there;
+    /// a pass already running when the app leaves goes on (#172 Fix 2).
     private func run() {
         lock.lock()
         asked = false
+        guard active else {
+            waiting = true
+            lock.unlock()
+            return
+        }
         let pass = self.pass
         let ended = self.ended
         lock.unlock()
