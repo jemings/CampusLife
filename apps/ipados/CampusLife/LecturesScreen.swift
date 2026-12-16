@@ -51,6 +51,7 @@ final class LecturesScreen: ObservableObject {
     func detailScreen() -> LectureDetailScreen {
         let screen = LectureDetailScreen(model: make())
         details.removeAll { $0.screen == nil }
+        details.append(Weak(screen: screen))
         return screen
     }
 
