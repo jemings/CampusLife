@@ -76,7 +76,7 @@ final class AppServices {
             }
         }
         parts.schedule.use(pass: { try pass({ false }) }, ended: ended)
-        let _: Wake.Pass = { stopping, done in
+        wake.use { stopping, done in
             DispatchQueue.global(qos: .utility).async {
                 ended(Result { try pass(stopping) })
                 done()

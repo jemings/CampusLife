@@ -124,7 +124,9 @@ final class URLSessionChunkTasks: NSObject, ChunkTasks, URLSessionDataDelegate, 
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        _ = session
+        if let identifier = session.configuration.identifier {
+            finishedEvents(identifier)
+        }
     }
 }
 

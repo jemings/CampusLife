@@ -36,7 +36,7 @@ public protocol ChunkTasks: Sendable {
 /// chunk is sent from its own file and takes no place among them. The Hub's received list says what came; an answer
 /// is only remembered here, as the delegate hands it over, and judged by HubClient.judge at the Blob's next send.
 public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
-    public static let window = 5
+    public static let window = 4
 
     private let system: any ChunkTasks
     private let directory: URL
