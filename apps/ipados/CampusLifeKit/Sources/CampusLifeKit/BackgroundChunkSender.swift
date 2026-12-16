@@ -184,7 +184,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
     /// Decision 14: the chunks of a Blob over the large size wait for a network that is not expensive, unless the user
     /// lets them go over any.
     private func cheapOnly(_ blob: SyncStore.Upload) -> Bool {
-        !largeOnAnyNetwork()
+        blob.size > largeBlobBytes && !largeOnAnyNetwork()
     }
 
     private func file(of label: String) -> URL {
