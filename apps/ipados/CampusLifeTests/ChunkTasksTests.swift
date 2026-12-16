@@ -494,6 +494,7 @@ final class ChunkTasksTests {
 
         #expect(await eventually { outcome(services) != nil })
         #expect(await eventually { steps.all.count == 3 })
-        #expect(steps.all == ["begin", "completion", "end 7"])
+        #expect(steps.all.prefix(2) == ["begin", "completion"])
+        #expect(steps.all.last == "end 7")
     }
 }
