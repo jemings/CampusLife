@@ -14,6 +14,7 @@ from lecture_harness import PHOTO_AT_NS, STT, admin_client, answering, form_of, 
 from test_admin import ORIGIN, multipart
 
 from campuslife_hub import capture_policy, mutations, purge, store
+from campuslife_hub.db import Snapshot
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import TRANSCRIBE
 from campuslife_hub.providers import Capability, Route
@@ -625,3 +626,68 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
     assert every == {each["id"] for each in lectures} and few == {ids[0], ids[1]}
     assert every_queries == few_queries
+
+
+async def test_the_captures_page_asks_the_relations_the_same_number_of_times_however_many_captures_it_shows(tmp_path, monkeypatch):
+    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures."""
+    asked, counting = [], [False]
+    execute = Snapshot.execute
+
+    def counted(self, sql, params=()):
+        if counting[0] and "FROM relations" in sql:
+            asked.append(sql)
+        return execute(self, sql, params)
+
+    monkeypatch.setattr(Snapshot, "execute", counted)
+
+    async def relations_asked(client):
+        asked.clear()
+        counting[0] = True
+        await client.get("/")
+        counting[0] = False
+        return len(asked)
+
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        await hub.recording(session, segments=([(20_000, True)],))
+        await outside_a_lecture(hub, "local_only", segments=([(30_000, True)],))
+        async with admin_client(hub) as client:
+            few = await relations_asked(client)
+            for index in range(1, 4):
+                await hub.recording(session, segments=([(20_000 + index, True)],))
+                await outside_a_lecture(hub, "local_only", segments=([(30_000 + index, True)],))
+            more = await relations_asked(client)
+
+    assert few > 0 and more == few
+
+
+async def test_a_capture_about_a_course_not_a_session_is_loosened_from_the_captures_page(tmp_path):
+    """Fix 2 item 3: only a lecture session holds a Capture to its page; a Capture about a course is outside a lecture."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.course(), policy="local_only")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            posted, _ = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert posted.status_code == 303 and policies == {"cloud_allowed"}
+
+
+async def test_a_capture_tied_to_a_session_by_a_relation_other_than_about_is_loosened_from_the_captures_page(tmp_path):
+    """Fix 2 item 3: only about puts a Capture in a lecture (capture.commit makes it; the lecture planner reads it). The
+    contract lets a client tie a file to an Item by evidence too (only tagged is held to item → tag), and that does not."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        recording = await outside_a_lecture(hub, "local_only")
+        hub_session = session
+        await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                             "id": f"attachment:{each['id']}|evidence|item:{hub_session}",
+                                             "data": {"from": f"attachment:{each['id']}", "type": "evidence", "to": f"item:{hub_session}"}}
+                                            for each in recording["attachments"]], hub.core.hub_device)
+        tied = await hub.core.db.read(lambda snap: snap.execute(
+            "SELECT count(*) FROM relations WHERE json_extract(data, '$.type') = 'evidence'").fetchone()[0])
+        async with admin_client(hub) as client:
+            posted, _ = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+
+    assert tied == len(recording["attachments"])
+    assert posted.status_code == 303
