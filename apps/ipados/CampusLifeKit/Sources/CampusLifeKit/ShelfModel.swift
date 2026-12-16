@@ -19,11 +19,23 @@ public final class ShelfModel: @unchecked Sendable {
         case read(ExtractionText)
     }
 
+    /// The current transcript of the audio segment open (#16 PR8d decision 7).
+    public enum TranscriptReading: Sendable, Hashable {
+        case none
+        case reading
+        /// The Hub has no transcript of this segment yet.
+        case missing
+        /// The transcript did not open, or is no body this build reads.
+        case unreadable
+        case read(Transcript)
+    }
+
     public struct State: Sendable, Hashable {
         public var shelf = MaterialShelf.Shelf.empty
         /// The Blobs of shelf entries kept offline.
         public var kept: Set<String> = []
         public var text = Reading.none
+        public var transcript = TranscriptReading.none
         /// How many clears ran, so the screen can say so after each.
         public var clears = 0
     }
@@ -41,6 +53,7 @@ public final class ShelfModel: @unchecked Sendable {
     /// Which read of the shelf and of the text is the latest: an earlier one that ends later shows nothing.
     private var shelfReads = 0
     private var textReads = 0
+    private var transcriptReads = 0
     /// How many times the user's clear or keep changed the keeps on the disk: a reload that read the keeps before one
     /// of them reads them again.
     private var keepWrites = 0
@@ -142,6 +155,34 @@ public final class ShelfModel: @unchecked Sendable {
             }
             update(if: { self.textReads == mine }) { $0.text = read }
         }
+    }
+
+    /// Reads the current transcript of the audio segment blob, fetching it when no copy is here.
+    public func readTranscript(of blob: String) {
+        let mine = bump(\.transcriptReads)
+        update { $0.transcript = .reading }
+        let rows = rows
+        let files = files
+        run { [self] in
+            let read: TranscriptReading
+            if let content = Lectures.transcript(of: blob, in: (try? rows()) ?? []) {
+                if case .ready(let file)? = try? files.open(content, large: true), let data = try? Data(contentsOf: file),
+                   let body = try? ArtifactBody.read(data) {
+                    read = .read(Transcript(body, segment: blob))
+                } else {
+                    read = .unreadable
+                }
+            } else {
+                read = .missing
+            }
+            update(if: { self.transcriptReads == mine }) { $0.transcript = read }
+        }
+    }
+
+    /// The recording closed: a read of its transcript still running shows nothing.
+    public func dropTranscript() {
+        _ = bump(\.transcriptReads)
+        update { $0.transcript = .none }
     }
 
     /// The file closed: a read still running shows nothing.

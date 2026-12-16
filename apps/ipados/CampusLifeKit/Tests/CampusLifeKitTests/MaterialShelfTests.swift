@@ -239,7 +239,7 @@ struct MaterialShelfTests {
 
         let recording = try #require(MaterialShelf.recording(Self.c1, in: rows))
 
-        #expect(recording.segments == [Self.sha("1"), Self.sha("2")])
+        #expect(recording.segments == [0: Self.sha("1"), 1: Self.sha("2")])
         #expect(recording.timeline?.segmentStarts(segments: 2) == [0, 600_000])
     }
 

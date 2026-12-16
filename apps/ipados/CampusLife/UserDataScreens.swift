@@ -193,6 +193,8 @@ final class NoteEditor: ObservableObject {
         case close
         case conflict(String)
         case evidence(Locator)
+        /// "강의 상세" of the session whose note this one was forked from.
+        case lecture(String)
     }
 
     @Published var draft: NoteDraft

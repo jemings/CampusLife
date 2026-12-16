@@ -5,7 +5,8 @@ import Wire
 @testable import CampusLifeKit
 
 /// Where evidence opens (#16 decision 12): pdf_page the cited Blob at its page, slide its rendition's page only when the
-/// rendition has as many pages as the deck has slides, media_time the segment of the recording, the rest the document.
+/// rendition has as many pages as the deck has slides, media_time the segment of the recording as the Hub places it
+/// (#16 PR8d decision 4), image_region the photo, the rest the document.
 struct JumpTests {
     static let blob = String(repeating: "1", count: 64)
     static let segment0 = String(repeating: "a", count: 64)
@@ -47,7 +48,7 @@ struct JumpTests {
     }
 
     @Test func aMediaTimeOnACaptureGoesToTheSegmentOfItsTimelineAndThePlaceInIt() {
-        let recording = Self.recording(Recording(timeline: Self.timeline, segments: [Self.segment0, Self.segment1]))
+        let recording = Self.recording(Recording(timeline: Self.timeline, segments: [0: Self.segment0, 1: Self.segment1]))
 
         #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 700_000, endMs: 710_000), recording: recording)
             == .media(blob: Self.segment1, offsetMs: 100_000))
@@ -57,19 +58,30 @@ struct JumpTests {
             == .media(blob: Self.segment1, offsetMs: 0))
     }
 
-    @Test func aRecordingOfOneSegmentWithoutATimelineIsThatSegment() {
-        let recording = Self.recording(Recording(timeline: nil, segments: [Self.segment0]))
+    @Test func aRecordingOfOneSegmentWithoutATimelineHasNoPlace() {
+        let recording = Self.recording(Recording(timeline: nil, segments: [0: Self.segment0]))
 
-        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 1_500, endMs: 2_000), recording: recording)
-            == .media(blob: Self.segment0, offsetMs: 1_500))
+        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 1_500, endMs: 2_000), recording: recording) == nil)
     }
 
-    @Test func aRecordingItsTimelineCannotPlaceOpensAtItsStart() {
-        let recording = Self.recording(Recording(timeline: nil, segments: [Self.segment0, Self.segment1]))
+    @Test func aRecordingItsTimelineCannotPlaceOpensNothing() {
+        let recording = Self.recording(Recording(timeline: nil, segments: [0: Self.segment0, 1: Self.segment1]))
 
-        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 700_000, endMs: 700_000), recording: recording)
-            == .media(blob: Self.segment0, offsetMs: 0))
+        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 700_000, endMs: 700_000), recording: recording) == nil)
         #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 0, endMs: 0), recording: Self.none) == nil)
+    }
+
+    @Test func aPurgedSegmentHasNoPlaceAndTheOthersKeepTheirs() {
+        let recording = Self.recording(Recording(timeline: Self.timeline, segments: [1: Self.segment1]))
+
+        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 1_500, endMs: 1_500), recording: recording) == nil)
+        #expect(Jump.of(.mediaTime(anchor: .capture(Self.capture), startMs: 700_000, endMs: 700_000), recording: recording)
+            == .media(blob: Self.segment1, offsetMs: 100_000))
+    }
+
+    @Test func anImageRegionOpensItsPhotoWhole() {
+        #expect(Jump.of(.imageRegion(blob: Self.blob, box: [.number(0.1), .number(0.2), .number(0.5), .number(0.5)]), recording: Self.none)
+            == .picture(blob: Self.blob))
     }
 
     @Test func aMediaTimeOnABlobIsThatBlobAtTheCitedTime() {
@@ -81,7 +93,6 @@ struct JumpTests {
         let others: [Locator] = [
             .docPath(blob: Self.blob, headingPath: ["1장"], blockIndex: 0),
             .sheetRange(blob: Self.blob, sheet: "Sheet1", a1: "A1:B2"),
-            .imageRegion(blob: Self.blob, box: []),
             .webSnapshot(blob: Self.blob, url: "https://example.invalid/", anchor: nil),
             .lineRange(blob: Self.blob, startLine: 1, endLine: 2),
             .archiveMember(blob: Self.blob, member: ["a.txt"]),

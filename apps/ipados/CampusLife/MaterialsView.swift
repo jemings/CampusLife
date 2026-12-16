@@ -56,6 +56,9 @@ struct MaterialsView: View {
         .alert("저장했습니다.", isPresented: $saved) {
             Button("확인") {}
         }
+        .alert(screen.missed ?? "", isPresented: Binding(get: { screen.missed != nil }, set: { if !$0 { screen.missedSeen() } })) {
+            Button("확인") {}
+        }
         .fullScreenCover(isPresented: viewing) {
             if let session = screen.session {
                 MaterialViewer(
@@ -213,8 +216,10 @@ struct MaterialViewer: View {
         case .showing(let file, let attempt):
             if showsText {
                 ExtractionPane(reading: screen.text)
-            } else if case .time(let ms)? = screen.place {
-                MediaPane(file: file, offsetMs: ms)
+            } else if case .time(let ms, let mediaType)? = screen.place {
+                MediaPane(file: file, offsetMs: ms, mediaType: mediaType, transcript: screen.transcript)
+            } else if case .picture? = screen.place {
+                PicturePane(file: file)
             } else {
                 DocumentPane(screen: screen, file: file, attempt: attempt, page: session.page, slides: screen.slides, turned: turned)
             }
@@ -354,19 +359,126 @@ struct ExtractionPane: View {
     }
 }
 
-/// A recording segment, started at the time a citation names.
+/// A recording segment, started at the time a citation names, beside the segment's transcript (#16 PR8d decision 7):
+/// the line heard now is marked, and a tap on a line plays from it.
 struct MediaPane: View {
     let file: URL
     let offsetMs: Int64
-    @State private var player: AVPlayer?
+    let mediaType: String?
+    let transcript: ShelfModel.TranscriptReading
+    @StateObject private var playback = Playback()
 
     var body: some View {
-        VideoPlayer(player: player)
-            .task(id: file) {
-                let next = AVPlayer(url: file)
-                next.seek(to: CMTime(value: offsetMs, timescale: 1000))
-                player = next
+        HStack(spacing: 0) {
+            VideoPlayer(player: playback.player)
+                .accessibilityIdentifier("media-pane")
+            TranscriptList(reading: transcript, shownMs: playback.shownMs, seek: playback.seek)
+                .frame(width: 380)
+        }
+        .task(id: file) {
+            playback.load(file: file, mediaType: mediaType, at: offsetMs)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                playback.follow()
             }
+        }
+    }
+
+    /// A player of file as mediaType says it is: the copies are named by sha256, without the extension AVFoundation
+    /// would otherwise go by (#16 PR8d decision 10).
+    static func player(file: URL, mediaType: String?) -> AVPlayer {
+        let options: [String: Any] = mediaType.map { [AVURLAssetOverrideMIMETypeKey: $0] } ?? [:]
+        return AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: file, options: options)))
+    }
+}
+
+/// The player of the recording open and where the transcript marks it: where it was sought, then where it plays.
+@MainActor
+final class Playback: ObservableObject {
+    @Published private(set) var player: AVPlayer?
+    @Published private(set) var shownMs: Int64 = 0
+
+    func load(file: URL, mediaType: String?, at ms: Int64) {
+        let next = MediaPane.player(file: file, mediaType: mediaType)
+        player = next
+        seek(ms)
+    }
+
+    /// Plays from ms; the transcript marks the line heard there at once.
+    func seek(_ ms: Int64) {
+        player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        shownMs = ms
+    }
+
+    /// Where the player is now, while it plays.
+    func follow() {
+        guard let player, player.rate > 0 else { return }
+        shownMs = Int64((player.currentTime().seconds * 1000).rounded(.down))
+    }
+}
+
+/// The lines of a segment's transcript with the time each was heard at; the one heard now is marked "지금".
+struct TranscriptList: View {
+    let reading: ShelfModel.TranscriptReading
+    let shownMs: Int64
+    let seek: (Int64) -> Void
+
+    var body: some View {
+        switch reading {
+        case .none, .reading:
+            ProgressView("전사를 읽는 중…")
+        case .missing:
+            ContentUnavailableView("전사가 아직 없습니다", systemImage: "text.bubble", description: Text("Hub가 이 녹음을 아직 글로 옮기지 않았습니다."))
+        case .unreadable:
+            ContentUnavailableView("전사를 열지 못했습니다", systemImage: "exclamationmark.triangle")
+        case .read(let transcript):
+            let now = transcript.line(at: shownMs)
+            List(Array(transcript.lines.enumerated()), id: \.element.id) { index, line in
+                Button {
+                    if let start = line.startMs { seek(start) }
+                } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(line.startMs.map(Self.clock) ?? "").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(verbatim: line.text)
+                    }
+                }
+                .listRowBackground(line.id == now ? Color.accentColor.opacity(0.18) : nil)
+                .accessibilityIdentifier("transcript.line.\(index)")
+                .accessibilityValue(line.id == now ? "지금" : "")
+            }
+        }
+    }
+
+    /// ms as m:ss.
+    static func clock(_ ms: Int64) -> String {
+        let seconds = ms / 1000
+        return String(format: "%lld:%02lld", seconds / 60, seconds % 60)
+    }
+}
+
+/// A photo a citation names, whole: the box of an image_region is not drawn (#16 PR8d decision 5).
+struct PicturePane: View {
+    let file: URL
+    @State private var image: UIImage?
+    @State private var unreadable = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().accessibilityIdentifier("picture-pane")
+            } else if unreadable {
+                ContentUnavailableView("열지 못했습니다", systemImage: "photo", description: Text("그림으로 읽을 수 없는 파일입니다."))
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: file) {
+            if let read = UIImage(contentsOfFile: file.path) {
+                image = read
+            } else {
+                unreadable = true
+            }
+        }
     }
 }
 

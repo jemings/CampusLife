@@ -1,12 +1,12 @@
 import Foundation
 import Wire
 
-/// A recording a Capture holds: its timeline, and the Blobs of its audio segments in seq order.
+/// A recording a Capture holds: its timeline, and the Blobs of the audio segments the cache holds, by seq.
 public struct Recording: Sendable, Hashable {
     public let timeline: Timeline?
-    public let segments: [String]
+    public let segments: [Int64: String]
 
-    public init(timeline: Timeline?, segments: [String]) {
+    public init(timeline: Timeline?, segments: [Int64: String]) {
         self.timeline = timeline
         self.segments = segments
     }
@@ -22,8 +22,17 @@ public enum Jump: Sendable, Hashable {
     case slide(blob: String, slide: Int64)
     /// The audio segment blob at offsetMs into it.
     case media(blob: String, offsetMs: Int64)
+    /// A photo, whole: an image_region's box is not drawn (#16 PR8d decision 5).
+    case picture(blob: String)
     /// The whole of blob: no rule places this kind in what opens.
     case document(blob: String)
+
+    /// The Blob that opens.
+    public var blob: String {
+        switch self {
+        case .page(let blob, _), .slide(let blob, _), .media(let blob, _), .picture(let blob), .document(let blob): blob
+        }
+    }
 
     /// Where locator opens; recording gives a Capture's recording. Nil when it names nothing this device can open: a
     /// kind it does not know without a Blob, or a Capture whose recording it does not hold.
@@ -38,6 +47,8 @@ public enum Jump: Sendable, Hashable {
         case .mediaTime(.capture(let capture), let startMs, _):
             guard let recording = recording(capture) else { return nil }
             return recording.place(startMs)
+        case .imageRegion(let blob, _):
+            return .picture(blob: blob)
         default:
             return locator.blob.map { .document(blob: $0) }
         }
@@ -53,18 +64,28 @@ public enum Jump: Sendable, Hashable {
 }
 
 extension Recording {
-    /// The segment ms falls in on the recording, and where in it: by the timeline's segment starts, or the one segment
-    /// there is. A recording the timeline cannot place opens at its start.
-    func place(_ ms: Int64) -> Jump? {
-        guard let first = segments.first else { return nil }
-        if segments.count == 1 {
-            return .media(blob: first, offsetMs: max(0, ms))
+    /// The segment ms falls in on the recording, and where in it, as the Hub's evidence._on_segment places it (#8
+    /// decision 22, #16 PR8d decision 4): the recording has max(seq) + 1 segments of those held, the timeline gives their
+    /// starts, and ms is in the last that starts at or before it, so a start is in the segment it starts. Nil, "녹음에서
+    /// 이 자리를 찾지 못함", without a timeline, without a segment held, when the timeline gives no start for each, before
+    /// the recording, or when the segment it falls in is not held (purged).
+    public func place(_ ms: Int64) -> Jump? {
+        guard let timeline, let last = segments.keys.max(), ms >= 0,
+              let starts = timeline.segmentStarts(segments: last + 1)
+        else { return nil }
+        let seq = Self.bisectRight(starts, ms) - 1
+        guard seq >= 0, let blob = segments[Int64(seq)] else { return nil }
+        return .media(blob: blob, offsetMs: ms - starts[seq])
+    }
+
+    /// Python's bisect_right: the index past the last start at or before ms.
+    private static func bisectRight(_ starts: [Int64], _ ms: Int64) -> Int {
+        var low = 0
+        var high = starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if ms < starts[middle] { high = middle } else { low = middle + 1 }
         }
-        guard ms >= 0, let starts = timeline?.segmentStarts(segments: Int64(segments.count)),
-              let index = starts.lastIndex(where: { $0 <= ms })
-        else {
-            return .media(blob: first, offsetMs: 0)
-        }
-        return .media(blob: segments[index], offsetMs: ms - starts[index])
+        return low
     }
 }

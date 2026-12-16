@@ -84,6 +84,148 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertEqual(page.label, "1 / 3쪽")
     }
 
+    /// #16 PR8a review #11: a note's evidence opens the cited page, not the first, through AppServices.open; the note
+    /// forked from an earlier AI note says a newer one came (PR8d decision 11).
+    func testANotesEvidenceOpensItsPageAndAForkSaysANewerNoteCame() {
+        let app = launch("seeded")
+        open(app, section: "notes")
+        let note = showing(app, "가져온 트리 노트")
+        XCTAssertTrue(note.waitForExistence(timeout: Self.wait))
+        note.tap()
+
+        XCTAssertTrue(element(app, "note.newer").waitForExistence(timeout: Self.wait), "no 새 버전 있음 banner")
+        let evidence = element(app, "note.evidence.1.0")
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+
+        let page = element(app, "pdf-page")
+        if !page.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the evidence opened no PDF")
+        }
+        XCTAssertEqual(page.label, "2 / 3쪽")
+    }
+
+    /// #16 PR8d: 강의 → the session → its AI note, the model's text as written → a citation of the recording plays it
+    /// beside its transcript, the line heard there marked, and a tap on another line plays from it.
+    func testALectureNotesEvidencePlaysTheRecordingBesideItsTranscript() {
+        let app = launch("seeded")
+        open(app, section: "lectures")
+        let session = showing(app, "3주차 트리 순회")
+        XCTAssertTrue(session.waitForExistence(timeout: Self.wait))
+        session.tap()
+
+        XCTAssertTrue(showing(app, "전위 순회는 **뿌리**를 먼저 방문한다.").waitForExistence(timeout: Self.wait), "the note's text is not shown as written")
+        XCTAssertTrue(showing(app, "1개 제외").exists, "the note's warning is not shown")
+        let evidence = element(app, "lecture.evidence.1.0")
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+
+        let first = element(app, "transcript.line.0")
+        if !first.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the recording opened without its transcript")
+        }
+        XCTAssertTrue(element(app, "media-pane").exists, "no player")
+        // The citation starts at 0:01, in the second line (0:00.8–0:02); the first (0:00–0:00.8) is what a load at 0 marks.
+        let cited = element(app, "transcript.line.1")
+        XCTAssertTrue(eventually { cited.value as? String == "지금" }, "the line heard at 0:01 is not marked: \(String(describing: cited.value))")
+        XCTAssertNotEqual(first.value as? String, "지금", "the recording opened at its start, not at the citation")
+
+        let third = element(app, "transcript.line.2")
+        third.tap()
+        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on a line did not play from it")
+        XCTAssertNotEqual(cited.value as? String, "지금")
+    }
+
+    /// Opens 강의, its session, and waits for the session's AI note.
+    func openLecture(_ app: XCUIApplication) {
+        open(app, section: "lectures")
+        let session = showing(app, "3주차 트리 순회")
+        XCTAssertTrue(session.waitForExistence(timeout: Self.wait))
+        session.tap()
+        XCTAssertTrue(showing(app, "전위 순회는 **뿌리**를 먼저 방문한다.").waitForExistence(timeout: Self.wait), "the session's note did not open")
+    }
+
+    /// element once it is on screen, scrolling the list up for it at most four times.
+    func reveal(_ app: XCUIApplication, _ element: XCUIElement) -> XCUIElement {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            app.swipeUp()
+        }
+        return element
+    }
+
+    /// #16 PR8d decision 5 (review row 2): a photo's evidence draws the photo, not a PDF it is not.
+    func testALecturePhotosEvidenceShowsThePicture() {
+        let app = launch("seeded")
+        openLecture(app)
+
+        let evidence = reveal(app, element(app, "lecture.evidence.3.0"))
+        XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
+        evidence.tap()
+
+        if !element(app, "picture-pane").waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the photo did not open as a picture")
+        }
+    }
+
+    /// #16 PR8d decisions 3 and 9 (review row 3): the session whose next note the Hub is making says so beside the
+    /// note, and a block without evidence says "근거 없음".
+    func testALectureDetailSaysANewNoteIsBeingMadeAndABlockWithoutEvidence() {
+        let app = launch("seeded")
+        openLecture(app)
+
+        XCTAssertTrue(element(app, "lecture.making").waitForExistence(timeout: Self.wait), "no 새 노트를 만드는 중")
+        XCTAssertTrue(showing(app, "근거 없음").exists, "the heading without refs does not say 근거 없음")
+    }
+
+    /// #16 PR8d decision 7 (review row 3): a recording of the session plays beside its transcript.
+    func testALecturesRecordingPlaysBesideItsTranscript() {
+        let app = launch("seeded")
+        openLecture(app)
+
+        let recording = reveal(app, element(app, "lecture.recording.0"))
+        XCTAssertTrue(recording.waitForExistence(timeout: Self.wait))
+        recording.tap()
+
+        if !element(app, "transcript.line.0").waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the recording did not open beside its transcript")
+        }
+    }
+
+    /// #16 PR8d decision 11 (review row 3): a note forked from the session's note opens in the 8a editor.
+    func testALecturesForkedNoteOpensInTheEditor() {
+        let app = launch("seeded")
+        openLecture(app)
+
+        let fork = reveal(app, showing(app, "가져온 트리 노트"))
+        XCTAssertTrue(fork.waitForExistence(timeout: Self.wait))
+        fork.tap()
+
+        let title = element(app, "note.title")
+        XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the forked note did not open in the editor")
+        XCTAssertEqual(title.value as? String, "가져온 트리 노트")
+    }
+
+    /// #16 PR8d decision 11 (review row 3): a note forked from the current AI note has no "새 버전 있음", and its
+    /// link opens the session's 강의 상세.
+    func testAForkOfTheCurrentNoteSaysNoNewerOneAndOpensItsLecture() {
+        let app = launch("seeded")
+        open(app, section: "notes")
+        let note = showing(app, "현재 노트 정리")
+        XCTAssertTrue(note.waitForExistence(timeout: Self.wait))
+        note.tap()
+
+        let lecture = element(app, "note.lecture")
+        XCTAssertTrue(lecture.waitForExistence(timeout: Self.wait), "no 강의 상세 link")
+        XCTAssertFalse(element(app, "note.newer").exists, "a fork of the current note says a newer one came")
+        lecture.tap()
+
+        XCTAssertTrue(showing(app, "전위 순회는 **뿌리**를 먼저 방문한다.").waitForExistence(timeout: Self.wait), "the link did not open 강의 상세")
+    }
+
     func testTakingTheKeptValueResolvesTheConflict() {
         let app = launch("seeded")
         open(app, section: "conflicts")
@@ -99,8 +241,12 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(showing(app, "열린 충돌이 없습니다.").waitForExistence(timeout: Self.wait))
         XCTAssertFalse(showing(app, "트리 정리").exists)
         open(app, section: "notes")
+        // The kept value reaches the notes list only once the Hub took the resolve and a pull brought the note back.
         let body = showing(app, "트리는 계층을 이루는 비선형 구조다.")
-        XCTAssertTrue(body.waitForExistence(timeout: Self.wait))
+        if !body.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the notes list does not show the kept value")
+        }
     }
 
     func testAcceptingASuggestionFromTheInboxMakesItsItem() {

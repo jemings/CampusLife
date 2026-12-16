@@ -8,6 +8,14 @@ struct InstantTests {
         #expect(try Instant(parsing: text).text == text)
     }
 
+    /// The one way a screen shows an instant to the minute (D11): in the display zone, Asia/Seoul, UTC+9 all year, and
+    /// with the calendar's year, also in the last days of December (#16 PR8d re-review row 2).
+    @Test func anInstantIsShownToTheMinuteInTheDisplayZone() throws {
+        #expect(try Instant(parsing: "2026-03-16T01:10:00.000Z").displayed == "2026-03-16 10:10")
+        #expect(try Instant(parsing: "2026-03-15T15:30:00.000Z").displayed == "2026-03-16 00:30")
+        #expect(try Instant(parsing: "2026-12-27T15:30:00.000Z").displayed == "2026-12-28 00:30")
+    }
+
     @Test func theEpochIsMillisecondZero() throws {
         #expect(try Instant(parsing: "1970-01-01T00:00:00.001Z").millisecondsSinceEpoch == 1)
         #expect(try Instant(parsing: "1969-12-31T23:59:59.999Z").millisecondsSinceEpoch == -1)

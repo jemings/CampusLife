@@ -18,6 +18,12 @@ private let keptGroups: Set<String> = ["artifact", "suggestion", "locator", "con
 /// The model for a schema_id: a typed one, or JSON for the shapes the app does not read; anything else has none.
 func codec(for schemaID: String) throws -> Codec {
     switch schemaID {
+    case "artifact/body", "artifact/lecture_note", "artifact/transcript":
+        // The bodies the app reads go through its reader, then are written as they came (#16 PR8d decision 2).
+        return Codec([String: JSONValue].self) { body in
+            _ = try ArtifactBody.read(WireJSON.encode(body))
+            return body
+        }
     case "blob/stored": return Codec(StoredBlob.self)
     case "blob/upload_request": return Codec(UploadRequest.self)
     case "blob/upload_session": return Codec(UploadSession.self)

@@ -58,6 +58,27 @@ struct ContractHarnessTests {
         #expect(!FileManager.default.fileExists(atPath: out.appending(path: "common/instant/no_millis.json").path))
     }
 
+    @Test(arguments: ["artifact/lecture_note", "artifact/transcript", "artifact/body"])
+    func aNoteOrTranscriptBodyGoesThroughTheAppsReader(_ schemaID: String) throws {
+        // The reader the app opens bodies with (#16 PR8d decision 2) refuses a block without its id; plain JSON would not.
+        let root = scratchDirectory()
+        let out = scratchDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: out)
+        }
+        let bodies = root.appending(path: "valid/\(schemaID)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bodies, withIntermediateDirectories: true)
+        try Data(#"{"v": 1, "blocks": [{"id": "a", "block_type": "paragraph", "refs": []}]}"#.utf8).write(to: bodies.appending(path: "good.json"))
+        try Data(#"{"v": 1, "blocks": [{"block_type": "paragraph", "refs": []}]}"#.utf8).write(to: bodies.appending(path: "no_id.json"))
+
+        let report = try runHarness(fixtureRoot: root, out: out)
+
+        #expect(report.written == 1)
+        #expect(report.validProblems.count == 1)
+        #expect(report.validProblems.first?.hasPrefix("valid/\(schemaID)/no_id.json") == true)
+    }
+
     @Test func theOutputIsTheModelsEncodingNotTheFixtureBytes() throws {
         let root = scratchDirectory()
         let out = scratchDirectory()

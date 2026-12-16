@@ -147,7 +147,7 @@ public final class Conflicts: @unchecked Sendable {
             return "(없음)"
         case .string(let text):
             guard let instant = try? Instant(parsing: text) else { return text }
-            return displayed(instant)
+            return instant.displayed
         case .object(let members):
             if case .string(let date)? = members["date"], case .string? = members["tz"], members.count == 2 { return date }
             return (try? jsonText(value)) ?? "\(value)"
@@ -156,14 +156,6 @@ public final class Conflicts: @unchecked Sendable {
         default:
             return (try? jsonText(value)) ?? "\(value)"
         }
-    }
-
-    private static func displayed(_ instant: Instant) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: displayZone)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: Double(instant.millisecondsSinceEpoch) / 1000))
     }
 
     private func record(_ open: OpenRecord) throws -> Record {
