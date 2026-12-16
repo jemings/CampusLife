@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import enum
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -45,6 +45,8 @@ from .db import Snapshot, Tx
 from .item_form import derived
 from .jobs import Job, JobState, OutcomeCode
 from .providers import Capability
+from .providers import settings as provider_settings
+from .providers.gateway import policy_refusal
 from .providers.sent import Sent, of_blobs
 from .store import Entity, EntityRef
 
@@ -161,9 +163,31 @@ class _Patched:
     gone: list[str]
 
 
+def about_lectures(runner: Tx | Snapshot, capture_ids: Collection[str]) -> set[str]:
+    """The Captures of capture_ids that, or one of whose files, are about a lecture session not in the trash, in three
+    queries however many there are (the Captures page asks for a page of them). A session in the trash has no page to
+    let its Capture go and its planner plans nothing (lectures.plan_session), so it does not count."""
+    wanted = json.dumps(sorted(set(capture_ids)))
+    sources = {f"capture:{capture_id}": capture_id for capture_id in set(capture_ids)}
+    sources |= {f"attachment:{attachment_id}": capture_id for attachment_id, capture_id in runner.execute(
+        "SELECT id, capture_id FROM attachments WHERE capture_id IN (SELECT value FROM json_each(?))", (wanted,))}
+    about = runner.execute(
+        "SELECT json_extract(data, '$.from'), json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.type') = 'about'"
+        " AND json_extract(data, '$.from') IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(sources)),),
+    ).fetchall()
+    items = sorted({target.removeprefix("item:") for _, target in about if target.startswith("item:")})
+    live = {item_id for (item_id,) in runner.execute(
+        "SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.kind') = ?"
+        " AND json_extract(data, '$.deleted_at') IS NULL",
+        (json.dumps(items), lectures.LECTURE_SESSION),
+    )}
+    return {sources[source] for source, target in about if target.removeprefix("item:") in live}
+
+
 def about_a_lecture(runner: Tx | Snapshot, capture_id: str) -> bool:
-    """Whether the Capture, or one of its files, is about a lecture session."""
-    return bool(lectures.sessions_about(runner, files_of(runner, capture_id)))
+    """Whether the Capture, or one of its files, is about a lecture session not in the trash."""
+    return capture_id in about_lectures(runner, [capture_id])
 
 
 async def _patch(core: Core, capture_id: str, seen: Mapping[str, str], to: str, seed: str, way: Way, refused: ValueError) -> _Patched:
@@ -203,17 +227,23 @@ def held_back(runner: Tx | Snapshot, sha256: str) -> list[Job]:
 
 
 def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, sha256: str, capture_id: str, to: str) -> str | None:
-    """Why the job on a file loosened to `to` would be held back again, read now; None when its provider takes the
-    Blob's effective policy, so the job may run again."""
+    """Why the policy would hold the job on a file loosened to `to` back again, read now; None when it would not, so
+    the job may run again. Judged as the gateway judges the call the job makes (gateway.policy_refusal), on the route
+    the job was planned for (its params, else the one set now): a stricter policy on the same bytes, a provider that
+    does not take the policy, or a provider off the allow-list. What is not the policy's (a key, the budget, a
+    confirmation, a provider not set up) is the gateway's to judge when the job runs."""
     effective = policy.effective_policy(runner, [f"blob:{sha256}"])
     if _stricter(effective, to):
         return _held_stricter(runner, sha256, capture_id, to)
-    capability = lectures.CAPABILITY.get(job.job_type, Capability.GENERATE)
-    takes = frozenset() if gateway is None else gateway.takes_in(runner, capability)
-    if effective not in takes:
-        named = ", ".join(sorted(takes, key=CLOUD_POLICIES.index)) or "nothing"
-        return f"the provider set for {capability} takes only {named}"
-    return None
+    settings = provider_settings.read(runner)
+    route = lectures._route_of(job) or settings.routes.get(lectures.CAPABILITY.get(job.job_type, Capability.GENERATE))
+    local = None if gateway is None or route is None else gateway.adapter_local(route.provider)
+    if local is None:
+        return None
+    refused = policy_refusal(effective, route, local, settings.allowed)
+    if refused is None:
+        return None
+    return f"planned for {route.provider}, which needs {refused.needs}" if refused.needs else refused.reason
 
 
 def _held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> str:

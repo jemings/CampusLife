@@ -34,8 +34,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from . import course_policy, evidence, item_form, mutations, store
-from .clock import instant
 from .admin_page import page
+from .clock import instant
 from .db import Snapshot
 from .item_form import FIELDS, ItemForm, Refused, derived, hidden, in_display_zone, new_id, skipped_line
 from .review_admin import UUID, answer, applied_or_refused, apply_as_hub, label, outcome_of, refused, sent_before
@@ -208,9 +208,10 @@ async def create_form(request: Request) -> Response:
     violations = validate("mutation/mutation", batch[0])
     if violations or suggestion and not could_be_created(Entity.ITEM, {"id": batch[0]["id"], **data}, batch[0]["mutation_id"]):
         return refused_lines([violation_line(violation) for violation in violations])
+    confirmed, at = form.get(course_policy.CONFIRM) == "yes", instant(admin.clock())
     try:
-        saves = [course_policy.save_of(create["mutation_id"], create["id"], None, policy, form.get(course_policy.CONFIRM) == "yes", instant(admin.clock()))
-                 for create in batch if kind == "course" and (policy := create["data"]["fields"].get("default_cloud_policy")) is not None]
+        saves = await admin.core.db.read(lambda snap: [save for create in batch
+                                                       if (save := course_policy.judged(snap, create, create["mutation_id"], confirmed, at)) is not None])
     except course_policy.Unconfirmed as why:
         return refused_lines([str(why)])
     if saves:
@@ -389,7 +390,7 @@ async def edit_sent(request: Request, item_id: str) -> Response:
         return refused("Send the form as the Item's edit page drew it.")
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, mutation_id))
     if first is not None and await admin.core.db.read(lambda snap: course_policy.saved(snap, mutation_id)) is not None:
-        return RedirectResponse(f"/items/{item_id}?saved={mutation_id}", status_code=303)
+        return RedirectResponse(f"/items/{item_id}?saved={mutation_id}&again=1", status_code=303)
     if first is not None:
         return sent_before([first], f"/items/{item_id}")
     item = await _item(admin, item_id)
@@ -409,19 +410,19 @@ async def edit_sent(request: Request, item_id: str) -> Response:
     if lines:
         return refused_lines(lines)
     said = [*notes, *(skipped_line(typed, taken) for typed, taken in drawn.skipped(form))]
-    policy = changed.get(course_policy.KEY) if item["kind"] == "course" else None
-    if policy is not None:
-        try:
-            save = course_policy.save_of(mutation_id, item_id, policy.get("from"), policy["to"], form.get(course_policy.CONFIRM) == "yes",
-                                         instant(admin.clock()))
-        except course_policy.Unconfirmed as why:
-            return refused_lines([str(why)])
+    write = {"mutation_id": mutation_id, "op": "patch", "entity": "item", "id": item_id, "set": changed}
+    try:
+        save = await admin.core.db.read(
+            lambda snap: course_policy.judged(snap, write, mutation_id, form.get(course_policy.CONFIRM) == "yes", instant(admin.clock())))
+    except course_policy.Unconfirmed as why:
+        return refused_lines([str(why)])
+    if save is not None:
         await admin.core.db.write(lambda tx: course_policy.record(tx, save))
-    [result] = await apply_as_hub(admin, [{"mutation_id": mutation_id, "op": "patch", "entity": "item", "id": item_id, "set": changed}])
+    [result] = await apply_as_hub(admin, [write])
     link = f'<p><a href="/items/{escape(item_id)}">Open the Item</a></p>'
-    if policy is not None and not said:
+    if save is not None and not said:
         return RedirectResponse(f"/items/{item_id}?saved={mutation_id}", status_code=303)
-    if policy is not None:
+    if save is not None:
         told = await admin.core.db.read(lambda snap: course_policy.lines(snap, _now(snap, item_id), mutation_id))
         return page("Saved", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + told + link)
     match result["result"]:

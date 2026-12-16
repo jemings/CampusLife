@@ -160,7 +160,7 @@ def _captures_and_statuses(
         for capture in captures
     }
     sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
-    lectures = {capture.id for capture in captures if capture.attachments and capture_policy.about_a_lecture(snap, capture.id)}
+    lectures = capture_policy.about_lectures(snap, [capture.id for capture in captures if capture.attachments])
     return captures, statuses, sent, lectures
 
 

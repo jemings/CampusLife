@@ -27,9 +27,10 @@ from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import conflict_records, store
+from . import conflict_records, course_policy, mutations, store
 from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import OPEN_CONFLICTS, page
+from .clock import instant
 from .db import Snapshot
 from .review_admin import UUID, answer, apply_as_hub, displayed, hidden, new_id, normalized, outcome_of, refused, sent_before
 from .store import Entity, EntityRef
@@ -173,9 +174,11 @@ def _record_page(snap: Snapshot, record: dict) -> str:
         parts.append('<p class="warning">The Item is in the trash. Taking a submitted value restores it first; keeping every Hub value leaves it there.</p>')
         restore = hidden("restore_mutation_id", new_id())
     rows = "".join(_unit_rows(target, row, record, unit) for unit in units(record["set"]))
+    box = course_policy.box() if course_policy.asks_for_box(snap, _taking(target, {
+        key: {"from": value_of(row, key), "to": change["to"]} for key, change in record["set"].items() if key == course_policy.KEY})) else ""
     parts.append(
         f'<form method="post" action="{action}">{hidden("mutation_id", new_id())}{restore}'
-        f"<table><tr><th>Key</th><th>The Hub holds</th><th>Submitted</th></tr>{rows}</table>"
+        f"<table><tr><th>Key</th><th>The Hub holds</th><th>Submitted</th></tr>{rows}</table>{box}"
         "<p><button>Resolve</button> <small>Keeping every Hub value closes the record and writes nothing else.</small></p></form>"
     )
     return "".join(parts)
@@ -249,6 +252,15 @@ async def resolve_form(request: Request, record_id: str) -> Response:
     if record is None:
         return page("Not found", "<p>No such conflict.</p>", status=404)
     target = conflict_records.target(record)
+    if taken and await admin.core.db.read(lambda snap: mutations.first_result(snap, mutation_id)) is None:
+        try:
+            save = await admin.core.db.read(lambda snap: course_policy.judged(
+                snap, _taking(target, taken), mutation_id, form.get(course_policy.CONFIRM) == "yes", instant(admin.clock())))
+        except course_policy.Unconfirmed as why:
+            return page("Not resolved", f'<p>{escape(str(why))}</p><p><a href="/conflicts/{escape(record_id)}">Back to the conflict</a></p>',
+                        status=400)
+        if save is not None:
+            await admin.core.db.write(lambda tx: course_policy.record(tx, save))
     resolve = {"mutation_id": mutation_id, "op": "conflict.resolve", "conflict_record_id": record_id, "entity": target.entity.value}
     batch = [{**resolve, "set": taken}] if taken else [resolve]
     trashed = await admin.core.db.read(lambda snap: _in_the_trash(snap, target))
@@ -259,6 +271,11 @@ async def resolve_form(request: Request, record_id: str) -> Response:
                         "Back to the conflict</a></p>", status=409)
         batch.insert(0, {"mutation_id": str(restore_id), "op": "restore", "entity": target.entity.value, "id": target.id})
     return await _answered(admin, batch, record_id)
+
+
+def _taking(target: EntityRef, taken: dict[str, dict]) -> dict:
+    """The patch of the record's entity that taking these values writes, as course_policy judges it."""
+    return {"op": "patch", "entity": target.entity.value, "id": target.id, "set": taken}
 
 
 def _in_the_trash(snap: Snapshot, target: EntityRef) -> dict | None:

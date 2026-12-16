@@ -36,10 +36,11 @@ from starlette.datastructures import FormData
 
 from . import artifacts, course_policy, evidence, inbox, item_form, mutations, store
 from .admin_page import page
+from .clock import instant
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
 from .store import Entity, EntityRef
-from .suggestions import KIND_FIELDS
+from .suggestions import KIND_FIELDS, accepted_write
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -284,11 +285,17 @@ async def decide_form(request: Request) -> Response:
     labels = await admin.core.db.read(
         lambda snap: {sid: label(snap, row) if (row := store.get(snap, EntityRef(Entity.SUGGESTION, sid))) else sid for sid, _, _ in decided}
     )
+    left = await admin.core.db.read(lambda snap: {sid for sid, decision, mid in decided if decision == "accept" and _needs_its_page(snap, sid, mid)})
+    rows = [
+        f'<tr class="result-left"><td>{escape(labels[sid])}</td><td>{decision}</td><td>Not accepted here: it makes a course\u2019s default '
+        f'cloud_allowed, which needs the box {course_policy.CONFIRM_LABEL}: <a href="/suggestions/{escape(sid)}">accept it on its page</a></td></tr>'
+        for sid, decision, _ in decided if sid in left
+    ]
+    decided = [each for each in decided if each[0] not in left]
     results = await apply_as_hub(admin, [
         {"mutation_id": mid, "op": f"suggestion.{decision}", "suggestion_id": sid} for sid, decision, mid in decided
-    ])
+    ]) if decided else []
     went = await admin.core.db.read(lambda snap: {sid: _where_it_went(snap, sid) for sid, _, _ in decided})
-    rows = []
     for (sid, decision, _), result in zip(decided, results, strict=True):
         link = f' <a href="/items/{escape(went[sid])}">Open the Item</a>' if decision == "accept" and went[sid] else ""
         rows.append(
@@ -327,8 +334,9 @@ def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list
         ]
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
+    box = course_policy.box() if course_policy.asks_for_box(snap, accepted_write(snap, suggestion["action"], proposed, {}, new_id())) else ""
     accept = (
-        f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}'
+        f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}{box}'
         f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
         if surface.held or suggestion["action"] == "add_relation"
         else ""
@@ -382,6 +390,15 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     mutation = {"mutation_id": mutation_id, "op": "suggestion.accept", "suggestion_id": suggestion_id}
     surface = await admin.core.db.read(lambda snap: item_form.accept(snap, suggestion))
     edits = surface.typed(form)
+    first = await admin.core.db.read(lambda snap: mutations.first_result(snap, mutation_id))
+    if first is None:
+        try:
+            save = await admin.core.db.read(lambda snap: _course_save(snap, suggestion, edits, mutation_id, form.get(course_policy.CONFIRM) == "yes",
+                                                                      instant(admin.clock())))
+        except course_policy.Unconfirmed as why:
+            return page("Not accepted", f"<p>{escape(str(why))}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>", status=400)
+        if save is not None:
+            await admin.core.db.write(lambda tx: course_policy.record(tx, save))
     [result] = await apply_as_hub(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
     if result["result"] == "duplicate":
@@ -395,6 +412,25 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
     return page("Not accepted as sent", f"<p>{escape(answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
                 status=409)
+
+
+def _course_save(snap: Snapshot, suggestion: dict, edits: dict, mutation_id: str, confirmed: bool, at: str) -> course_policy.Save | None:
+    """What accepting the Suggestion with edits saves of a course's default (course_policy.judged), from the write the
+    accept makes."""
+    write = accepted_write(snap, suggestion["action"], suggestion["proposed"], edits, mutation_id)
+    return None if write is None else course_policy.judged(snap, write, mutation_id, confirmed, at)
+
+
+def _needs_its_page(snap: Snapshot, sid: str, mutation_id: str) -> bool:
+    """Whether accepting the Suggestion makes a course's default cloud_allowed, which the box on its page confirms."""
+    suggestion = store.get(snap, EntityRef(Entity.SUGGESTION, sid))
+    if suggestion is None or suggestion["state"] != "open":
+        return False
+    try:
+        _course_save(snap, suggestion, {}, mutation_id, False, "")
+    except course_policy.Unconfirmed:
+        return True
+    return False
 
 
 def _relations(snap: Snapshot, item_ref: str) -> list[dict]:
@@ -474,8 +510,8 @@ async def item_page(request: Request, item_id: str) -> Response:
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
     quotes = await evidence.quotes(admin.core, await admin.core.db.read(lambda snap: _evidence_locators(snap, item)))
-    saved = request.query_params.get("saved")
-    told = await admin.core.db.read(lambda snap: course_policy.lines(snap, item, saved if saved and UUID.fullmatch(saved) else None)) \
+    saved, again = request.query_params.get("saved"), request.query_params.get("again") == "1"
+    told = await admin.core.db.read(lambda snap: course_policy.lines(snap, item, saved if saved and UUID.fullmatch(saved) else None, again)) \
         if item.get("kind") == "course" else ""
     return page(item["title"], told + await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
 

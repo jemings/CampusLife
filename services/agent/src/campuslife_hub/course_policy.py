@@ -1,7 +1,9 @@
 """A course's default cloud_policy saved from the Hub Item form (#8 decision 32(b), D8).
 
-A save that makes the default cloud_allowed, where it was not, needs the box 이 과목은 녹음 처리 허용을 확인함: the Hub
-refuses it unticked, whatever the form sends. Every save that changes the default is recorded in
+A write that makes the default cloud_allowed, where it was not, needs the box 이 과목은 녹음 처리 허용을 확인함: the Hub
+refuses it unticked, whatever the form sends. Every way the Hub's own pages write a course's default asks the one
+judgment (judged): the Item form (a new course, an edit), a Suggestion accepted on its page, and a conflict taken on
+the Conflicts page; the Inbox's accept of several leaves such a Suggestion to its page. Every save that changes the default is recorded in
 course_default_policy_saves under its Mutation's id before the applier takes it, the confirmation with it, so the record
 holds one row a form however often it is sent, and a default made cloud_allowed through the form always has its
 confirmation. The page after the save reads that row and the applier's result of the same id: what changed, the
@@ -20,15 +22,17 @@ from html import escape
 
 from campuslife_contracts.policy import CLOUD_POLICIES
 
-from . import mutations
+from . import mutations, store
 from .db import Snapshot, Tx
 from .policy import GLOBAL_DEFAULT_CLOUD_POLICY
+from .store import Entity, EntityRef
 
 KEY = "fields.default_cloud_policy"
 CONFIRM = "confirm_cloud"
 """The form's box; its value is yes."""
 CONFIRM_LABEL = "이 과목은 녹음 처리 허용을 확인함"
 NOT_APPLIED = "기존 자료에는 적용되지 않습니다(D8). Captures에서 막으세요"
+SENT_AGAIN = "이 화면은 이미 저장되었습니다. 아래는 그 저장의 결과이고, 이번에 보낸 값은 적용되지 않았습니다. 다른 값을 저장하려면 편집 화면을 새로 여세요"
 CLOUD = "cloud_allowed"
 
 
@@ -61,6 +65,32 @@ def save_of(mutation_id: str, course_id: str, old: str | None, new: str | None, 
     if needs_confirmation(old, new) and not confirmed:
         raise Unconfirmed(f"{KEY}: cloud_allowed is saved only with the box {CONFIRM_LABEL} ticked; nothing was written.")
     return Save(mutation_id, course_id, old, new, needs_confirmation(old, new), at)
+
+
+def default_change(runner: Tx | Snapshot, write: dict) -> tuple[str, str | None, str | None] | None:
+    """(course id, the default before, after) when write, an Item create or patch, sets a course's default; None when
+    it does not. A patch's before is its from, the value the page showed."""
+    if write.get("entity") != Entity.ITEM.value:
+        return None
+    if write.get("op") == "create":
+        data = write["data"]
+        if data.get("kind") == "course" and "default_cloud_policy" in data.get("fields", {}):
+            return write["id"], None, data["fields"]["default_cloud_policy"]
+        return None
+    change = write.get("set", {}).get(KEY) if write.get("op") == "patch" else None
+    if change is None:
+        return None
+    item = store.get(runner, EntityRef(Entity.ITEM, write["id"]))
+    if item is None or item.get("kind") != "course":
+        return None
+    return write["id"], change.get("from"), change["to"]
+
+
+def judged(runner: Tx | Snapshot, write: dict, mutation_id: str, confirmed: bool, at: str) -> Save | None:
+    """The one judgment of every Hub page that writes a course's default: the save to record before the write, None
+    when write sets no course default; Unconfirmed when it makes one cloud_allowed without the box."""
+    change = default_change(runner, write)
+    return None if change is None else save_of(mutation_id, *change, confirmed, at)
 
 
 def record(tx: Tx, save: Save) -> None:
@@ -96,13 +126,16 @@ def _shown(policy: str | None) -> str:
     return policy or f"unset ({GLOBAL_DEFAULT_CLOUD_POLICY})"
 
 
-def lines(runner: Tx | Snapshot, course: dict, mutation_id: str | None) -> str:
+def lines(runner: Tx | Snapshot, course: dict, mutation_id: str | None, again: bool = False) -> str:
     """What the course's page says of its default: the save of mutation_id when it is this course's, read from its row
-    and the applier's result; and for a cloud_allowed default, its last confirmation on this Hub."""
+    and the applier's result, said to be the first when the page's form was sent again; and for a cloud_allowed
+    default, its last confirmation on this Hub."""
     now = course.get("fields", {}).get("default_cloud_policy")
     said = []
     save = saved(runner, mutation_id) if mutation_id else None
     if save is not None and save.course_id == course["id"]:
+        if again:
+            said.append(f'<p class="warning">{SENT_AGAIN}.</p>')
         result = mutations.first_result(runner, save.mutation_id)
         if result is None:
             said.append(f"<p>No result is on record for this save; the default is now {escape(_shown(now))}.</p>")
@@ -120,6 +153,13 @@ def lines(runner: Tx | Snapshot, course: dict, mutation_id: str | None) -> str:
         said.append(f"<p>{CONFIRM_LABEL}: {escape(confirmation.at)}.</p>" if confirmation is not None else
                     "<p>cloud_allowed with no confirmation on this Hub: it was set by another device, or before the Hub asked.</p>")
     return "".join(said)
+
+
+def asks_for_box(runner: Tx | Snapshot, write: dict | None) -> bool:
+    """Whether a page whose form may send write draws the box: write sets a course's default to cloud_allowed where it
+    was not."""
+    change = None if write is None else default_change(runner, write)
+    return change is not None and needs_confirmation(change[1], change[2])
 
 
 def box() -> str:
