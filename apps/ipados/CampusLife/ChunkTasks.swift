@@ -101,7 +101,7 @@ final class URLSessionChunkTasks: NSObject, ChunkTasks, URLSessionDataDelegate, 
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
-        _ = (dataTask, data)
+        bodies[key(dataTask, session), default: Data()].append(data)
         lock.unlock()
     }
 
@@ -178,20 +178,20 @@ final class Wake {
     }
 
     func finishedEvents(_ identifier: String) {
-        completions.removeValue(forKey: identifier)?()
         let run = WokenRun()
         let time = time
         run.id = time.begin {
             run.expire()
             if run.close() { time.end(run.id) }
         }
+        completions.removeValue(forKey: identifier)?()
         guard let pass else {
             if run.close() { time.end(run.id) }
             return
         }
         pass({ run.expired }) {
             Task { @MainActor in
-                if run.close() { time.end(.invalid) }
+                if run.close() { time.end(run.id) }
             }
         }
     }

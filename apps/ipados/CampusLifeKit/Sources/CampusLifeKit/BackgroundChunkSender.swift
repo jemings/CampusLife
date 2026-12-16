@@ -82,7 +82,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
         let wanted = chunks.filter { !flying.contains($0) }
         guard !wanted.isEmpty else { return .inFlight }
         guard FileManager.default.fileExists(atPath: blob.file.path) else { return .copyGone }
-        if blob.size < chunkSize {
+        if blob.size <= chunkSize {
             let label = ChunkLabel(sha256: blob.sha256, index: 0, chunkSize: chunkSize)
             system.start(try hub.chunkRequest(sha256: blob.sha256, index: 0), file: blob.file, label: label.text, cheapOnly: cheap)
             return .inFlight
@@ -112,8 +112,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             guard bytes.count == length else { return .copyGone }
             let label = ChunkLabel(sha256: blob.sha256, index: index, chunkSize: chunkSize)
             let chunk = file(of: label.text)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try bytes.write(to: chunk, options: .atomic)
+            guard stage(bytes, at: chunk) else { return .inFlight }
             system.start(try hub.chunkRequest(sha256: blob.sha256, index: index), file: chunk, label: label.text, cheapOnly: cheap)
             free -= 1
         }
@@ -165,7 +164,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
         for (label, one) in mine.sorted(by: { $0.key < $1.key }) {
             guard let answer = one.answer, let parsed = ChunkLabel(label) else { continue }
             let asked = try hub.chunkRequest(sha256: sha256, index: parsed.index)
-            guard one.task.url == asked.url else { continue }
+            guard one.task.url == asked.url, one.task.authorization == asked.headers["Authorization"] else { continue }
             do {
                 if case .refused(let refusal) = try hub.judge(answer), refused == nil { refused = refusal }
             } catch HubTrouble.notReached {
@@ -197,7 +196,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
     /// Decision 14: the chunks of a Blob over the large size wait for a network that is not expensive, unless the user
     /// lets them go over any.
     private func cheapOnly(_ blob: SyncStore.Upload) -> Bool {
-        blob.size >= largeBlobBytes && !largeOnAnyNetwork()
+        blob.size > largeBlobBytes && !largeOnAnyNetwork()
     }
 
     private func file(of label: String) -> URL {
