@@ -33,7 +33,8 @@ from campuslife_contracts import text_hash, validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import evidence, item_form, mutations, store
+from . import course_policy, evidence, item_form, mutations, store
+from .clock import instant
 from .admin_page import page
 from .db import Snapshot
 from .item_form import FIELDS, ItemForm, Refused, derived, hidden, in_display_zone, new_id, skipped_line
@@ -80,6 +81,7 @@ def new_item_form(snap: Snapshot, kind: str, all_day: bool, suggestion: dict | N
     source = f"&amp;suggestion={escape(suggestion['id'])}" if suggestion else ""
     switch = f'<a href="/items/new?kind={escape(kind)}{"" if all_day else "&amp;all_day=1"}{source}">{other}</a>'
     fields = "".join(f"<p><label>{_label(form, key)} {form.control(key)}</label></p>" for key in form.held)
+    fields += course_policy.box() if kind == "course" else ""
     origin = (f'<p>From the Suggestion <a href="/suggestions/{escape(suggestion["id"])}">{escape(label(snap, suggestion))}</a>, '
               f"dismissed once the Item is made. Its evidence goes with the Item:</p>{evidence.html(snap, suggestion['evidence'])}"
               f"{hidden('suggestion', suggestion['id'])}") if suggestion else ""
@@ -206,6 +208,13 @@ async def create_form(request: Request) -> Response:
     violations = validate("mutation/mutation", batch[0])
     if violations or suggestion and not could_be_created(Entity.ITEM, {"id": batch[0]["id"], **data}, batch[0]["mutation_id"]):
         return refused_lines([violation_line(violation) for violation in violations])
+    try:
+        saves = [course_policy.save_of(create["mutation_id"], create["id"], None, policy, form.get(course_policy.CONFIRM) == "yes", instant(admin.clock()))
+                 for create in batch if kind == "course" and (policy := create["data"]["fields"].get("default_cloud_policy")) is not None]
+    except course_policy.Unconfirmed as why:
+        return refused_lines([str(why)])
+    if saves:
+        await admin.core.db.write(lambda tx: [course_policy.record(tx, save) for save in saves])
     said = [skipped_line(typed, taken) for typed, taken in [*drawn.skipped(form), *moved]]
     if suggestion:
         return await made_of(admin, seed, batch[0]["id"], suggestion, said, create=batch[0])
@@ -257,6 +266,8 @@ def edit_form(snap: Snapshot, item: dict, all_day: bool) -> str:
         clear = (f' <label><input type="checkbox" name="clear" value="{escape(key)}"> clear</label>'
                  if item_form.clearable(kind, item, key) else "")
         rows.append(f"<p><label>{_label(form, key)} {form.control(key)}</label>{clear}</p>")
+        if key == course_policy.KEY and kind == "course":
+            rows.append(course_policy.box())
     move = ""
     if item.get("due_at") is not None and item_form.value_of(item, "fields.reminders"):
         move = '<p><label><input type="checkbox" name="move_reminders" checked> Move the reminders with the due time</label></p>'
@@ -271,6 +282,10 @@ def edit_form(snap: Snapshot, item: dict, all_day: bool) -> str:
         "<p><small>A field left empty or as it is changes nothing; the clear box clears it.</small></p>"
         "<p><button>Save</button></p></form>"
     )
+
+
+def _now(snap: Snapshot, item_id: str) -> dict:
+    return store.get(snap, EntityRef(Entity.ITEM, item_id))
 
 
 async def _item(admin: Admin, item_id: str) -> dict | None:
@@ -373,6 +388,8 @@ async def edit_sent(request: Request, item_id: str) -> Response:
     if not UUID.fullmatch(mutation_id) or form.get("all_day") not in ("true", "false"):
         return refused("Send the form as the Item's edit page drew it.")
     first = await admin.core.db.read(lambda snap: mutations.first_result(snap, mutation_id))
+    if first is not None and await admin.core.db.read(lambda snap: course_policy.saved(snap, mutation_id)) is not None:
+        return RedirectResponse(f"/items/{item_id}?saved={mutation_id}", status_code=303)
     if first is not None:
         return sent_before([first], f"/items/{item_id}")
     item = await _item(admin, item_id)
@@ -392,8 +409,21 @@ async def edit_sent(request: Request, item_id: str) -> Response:
     if lines:
         return refused_lines(lines)
     said = [*notes, *(skipped_line(typed, taken) for typed, taken in drawn.skipped(form))]
+    policy = changed.get(course_policy.KEY) if item["kind"] == "course" else None
+    if policy is not None:
+        try:
+            save = course_policy.save_of(mutation_id, item_id, policy.get("from"), policy["to"], form.get(course_policy.CONFIRM) == "yes",
+                                         instant(admin.clock()))
+        except course_policy.Unconfirmed as why:
+            return refused_lines([str(why)])
+        await admin.core.db.write(lambda tx: course_policy.record(tx, save))
     [result] = await apply_as_hub(admin, [{"mutation_id": mutation_id, "op": "patch", "entity": "item", "id": item_id, "set": changed}])
     link = f'<p><a href="/items/{escape(item_id)}">Open the Item</a></p>'
+    if policy is not None and not said:
+        return RedirectResponse(f"/items/{item_id}?saved={mutation_id}", status_code=303)
+    if policy is not None:
+        told = await admin.core.db.read(lambda snap: course_policy.lines(snap, _now(snap, item_id), mutation_id))
+        return page("Saved", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + told + link)
     match result["result"]:
         case "applied" if not said:
             return RedirectResponse(f"/items/{item_id}", status_code=303)

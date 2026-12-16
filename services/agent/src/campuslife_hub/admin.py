@@ -36,7 +36,7 @@ from . import approvals_admin, backup, capture_policy, conflict_records, conflic
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
-from .capture_policy import NotRestrictable, RESTRICTED_TO
+from .capture_policy import LOOSENED_TO, NotLoosenable, NotRestrictable, RESTRICTED_TO
 from .core import Core
 from .db import Snapshot
 from .devices import DeviceSettings
@@ -144,8 +144,11 @@ def _missing_tools(registry: JobRegistry) -> str:
     return "".join(f'<p class="fact">{escape(tool.said)}</p>' for tool in registry.tools.values() if not tool.ready)
 
 
-def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]], dict[str, Sent]]:
-    """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id; and N of their Blobs."""
+def _captures_and_statuses(
+    snap: Snapshot, registry: JobRegistry,
+) -> tuple[list[CaptureSummary], dict[str, list[FileStatus]], dict[str, Sent], set[str]]:
+    """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id; N of their Blobs; and
+    the Captures about a lecture session, which their session's page lets go."""
     captures = latest_captures(snap, PAGE_ROWS)
     statuses = {
         attachment.id: [found for _, status in registry.statuses if (found := status(snap, attachment.id)) is not None]
@@ -156,7 +159,9 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> tuple[list[
         capture.id: [found for _, status in registry.capture_statuses if (found := status(snap, capture.id)) is not None]
         for capture in captures
     }
-    return captures, statuses, of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
+    sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
+    lectures = {capture.id for capture in captures if capture.attachments and capture_policy.about_a_lecture(snap, capture.id)}
+    return captures, statuses, sent, lectures
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -178,6 +183,20 @@ def _restrict_form(capture: CaptureSummary) -> str:
     return (
         f'<form method="post" action="/captures/{escape(capture.id)}/restrict">{hidden("seed", new_id())}{fields}'
         f'<select name="to" aria-label="Make its files">{choices}</select> <button>클라우드 전송 막기</button></form>'
+    )
+
+
+def _loosen_form(capture: CaptureSummary, lectures: set[str]) -> str:
+    """클라우드 전송 허용 for one Capture about no lecture session, when one of its files is stricter than cloud_allowed."""
+    if capture.id in lectures or all(attachment.cloud_policy == "cloud_allowed" for attachment in capture.attachments):
+        return ""
+    fields = "".join(hidden(f"{FROM}{attachment.id}", attachment.cloud_policy) for attachment in capture.attachments)
+    choices = "".join(f"<option>{choice}</option>" for choice in reversed(LOOSENED_TO))
+    return (
+        f'<form method="post" action="/captures/{escape(capture.id)}/loosen">{hidden("seed", new_id())}{fields}'
+        f'<select name="to" aria-label="Let its files be">{choices}</select> <button>클라우드 전송 허용</button> '
+        "<small>cloud_allowed lets them, and what is made of them, go to the providers outside this computer on the allow-list; "
+        "the jobs their policy held back run again, costing what they cost.</small></form>"
     )
 
 
@@ -208,7 +227,7 @@ def _file_status(statuses: Sequence[FileStatus], redactor: Redactor, unknown: Ca
 async def captures_page(request: Request) -> Response:
     admin = _admin(request)
     registry = admin.runner.context.registry
-    captures, statuses, sent = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry))
+    captures, statuses, sent, lectures = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry))
     imported, reprocessed = request.query_params.get("imported"), request.query_params.get("reprocessed")
     rows = []
     for capture in captures:
@@ -222,7 +241,7 @@ async def captures_page(request: Request) -> Response:
         link = _file_status(statuses[capture.id], admin.redactor, unknown=lambda _: "page")
         files = f"{files}{link}" if files else link.removeprefix("<br>")
         again = f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>' + (
-            _restrict_form(capture) if capture.attachments else ""
+            _restrict_form(capture) + _loosen_form(capture, lectures) if capture.attachments else ""
         )
         rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
     notice = f'<p class="notice">Imported as Capture <code>{escape(imported)}</code>.</p>' if imported else ""
@@ -266,57 +285,89 @@ async def reprocess_form(request: Request, capture_id: str) -> Response:
     return RedirectResponse(f"/?reprocessed={len(done.captures)}", status_code=303)
 
 
-@router.post("/captures/{capture_id}/restrict")
-async def restrict_form(request: Request, capture_id: str) -> Response:
-    """클라우드 전송 막기 (#8 decision 28): the Capture's files looser than the choice patched to it, then 303 to what it
-    did (Post/Redirect/Get), so reloading the answer sends nothing again."""
+@dataclass(frozen=True)
+class _Words:
+    """What the pages of one way say."""
+    done: str
+    refused: str
+    beyond: str
+    made: str
+
+
+WORDS = {
+    capture_policy.RESTRICT: _Words("Restricted", "Not restricted", "looser",
+                                    "the next send of these files, or of anything made of them, is refused; the jobs are left as they are."),
+    capture_policy.LOOSEN: _Words("Loosened", "Not loosened", "stricter",
+                                  "what their policy held back runs again where its provider takes it; each file says what still waits."),
+}
+
+
+async def _changed_form(request: Request, capture_id: str, way: capture_policy.Way) -> Response:
+    """클라우드 전송 막기 (#8 decision 28) or 클라우드 전송 허용 (decision 32(a)): the Capture's files beyond the choice
+    patched to it, then 303 to what it did (Post/Redirect/Get), so reloading the answer sends nothing again."""
     admin = _admin(request)
+    words = WORDS[way]
     form = await request.form()
     to, seed = str(form.get("to") or ""), str(form.get("seed") or "")
     seen = {str(name).removeprefix(FROM): str(value) for name, value in form.multi_items() if str(name).startswith(FROM)}
     if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or not seen or not all(UUID.fullmatch(each) for each in seen):
-        return _refused("Not restricted", "Restrict from the Captures page: it names the Capture, its files and what each is now.")
+        return _refused(words.refused, f"{way.name.capitalize()} from the Captures page: it names the Capture, its files and what each is now.")
     if not await admin.core.db.read(lambda snap: capture_policy.files_of(snap, capture_id)):
         return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
     try:
-        restricted = await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
-    except NotRestrictable as error:
-        return _refused("Not restricted", str(error))
-    gone = "".join(f"&gone={each}" for each in restricted.gone)
-    return RedirectResponse(f"/captures/{capture_id}/restricted?to={to}&seed={seed}{gone}", status_code=303)
+        if way is capture_policy.LOOSEN:
+            done = await capture_policy.loosen(admin.core, admin.gateway, capture_id, seen, to, seed, now=admin.clock())
+            admin.runner.wake()
+        else:
+            done = await capture_policy.restrict(admin.core, capture_id, seen, to, seed)
+    except (NotRestrictable, NotLoosenable) as error:
+        return _refused(words.refused, str(error))
+    gone = "".join(f"&gone={each}" for each in done.gone)
+    return RedirectResponse(f"/captures/{capture_id}/{way.name}ed?to={to}&seed={seed}{gone}", status_code=303)
 
 
-def _outcome_row(each: capture_policy.FileOutcome, to: str) -> str:
+@router.post("/captures/{capture_id}/restrict")
+async def restrict_form(request: Request, capture_id: str) -> Response:
+    return await _changed_form(request, capture_id, capture_policy.RESTRICT)
+
+
+@router.post("/captures/{capture_id}/loosen")
+async def loosen_form(request: Request, capture_id: str) -> Response:
+    return await _changed_form(request, capture_id, capture_policy.LOOSEN)
+
+
+def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way) -> str:
     attachment = each.attachment
     if each.change is capture_policy.Change.GONE:
         return f"<li>file {escape(attachment['id'][:8])}: 사라짐 (purged after the page was drawn)</li>"
     name = escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])
     now = escape(attachment["cloud_policy"])
+    waits = "".join(f"; held back: {escape(why)}" for why in each.held)
     if each.change is capture_policy.Change.MADE:
         went = already_sent(each.sent)
-        return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + "</li>"
+        return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
     if each.change is capture_policy.Change.LOST and each.open_records:
         records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
-        return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}</li>"
+        return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}{waits}</li>"
     if each.change is capture_policy.Change.LOST:
-        return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}</li>"
+        return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}{waits}</li>"
     if each.change is capture_policy.Change.NO_RECORD:
-        return f"<li>{name}: 기록 없음 (no restrict of this page is on record for it); it is {now}</li>"
-    return f"<li>{name}: already {now}</li>"
+        return f"<li>{name}: 기록 없음 (no {way.name} of this page is on record for it); it is {now}{waits}</li>"
+    return f"<li>{name}: already {now}{waits}</li>"
 
 
-@router.get("/captures/{capture_id}/restricted")
-async def restricted_page(request: Request, capture_id: str) -> Response:
-    """What a 클라우드 전송 막기 did, read back from what the applier recorded for its patches and from the files as
-    they are: made stricter (with 이미 N회 전송됨(회수 불가)), lost to a change since the page was drawn (its conflict
-    open or settled), gone to a purge, already as strict, or with no record (another page's seed, or older than
-    mutations.RESULT_RETENTION)."""
+async def _changed_page(request: Request, capture_id: str, way: capture_policy.Way) -> Response:
+    """What a 클라우드 전송 막기 or 클라우드 전송 허용 did, read back from what the applier recorded for its patches and
+    from the files and jobs as they are: made (after a restrict with 이미 N회 전송됨(회수 불가), after a loosen with why
+    a job still waits), lost to a change since the page was drawn (its conflict open or settled), gone to a purge,
+    already as far, or with no record (another page's seed, or older than mutations.RESULT_RETENTION)."""
     admin = _admin(request)
+    words = WORDS[way]
     to, seed = request.query_params.get("to", ""), request.query_params.get("seed", "")
     gone = tuple(each for each in request.query_params.getlist("gone") if UUID.fullmatch(each))
-    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in RESTRICTED_TO:
-        return _refused("Not restricted", "Restrict from the Captures page.")
-    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to, gone))
+    if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in way.choices:
+        return _refused(words.refused, f"{way.name.capitalize()} from the Captures page.")
+    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to, gone, way, admin.gateway))
     if not found:
         return page("Not found", "<p>No such Capture, or it holds no file.</p>", status=404)
     changes = {each.change for each in found}
@@ -325,16 +376,26 @@ async def restricted_page(request: Request, capture_id: str) -> Response:
         said.append('<p class="warning">Files of the Capture changed since the page was drawn, so the Hub kept what they have; their patches '
                     'wait as conflicts: see the <a href="/conflicts">Conflicts page</a>.</p>')
     if capture_policy.Change.NO_RECORD in changes:
-        said.append(f'<p class="warning">기록 없음: no restrict of this page is on record for files still looser than {escape(to)} (the link is another '
-                    "page's, or older than the time results are kept). Restrict them from the <a href=\"/\">Captures page</a>.</p>")
+        said.append(f'<p class="warning">기록 없음: no {way.name} of this page is on record for files still {words.beyond} than {escape(to)} (the link is '
+                    f"another page's, or older than the time results are kept). {way.name.capitalize()} them from the <a href=\"/\">Captures page</a>.</p>")
     if capture_policy.Change.GONE in changes:
-        said.append("<p>Files purged after the page was drawn are gone; the others were restricted.</p>")
+        said.append(f"<p>Files purged after the page was drawn are gone; the others were {words.done.lower()}.</p>")
     if capture_policy.Change.MADE in changes:
-        said.append(f"<p>Made {escape(to)}: the next send of these files, or of anything made of them, is refused; the jobs are left as they are.</p>")
+        said.append(f"<p>Made {escape(to)}: {words.made}</p>")
     if changes == {capture_policy.Change.UNCHANGED}:
-        said.append(f"<p>No file of the Capture was looser than {escape(to)}; nothing changed.</p>")
-    rows = "".join(_outcome_row(each, to) for each in found)
-    return page("Restricted", "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
+        said.append(f"<p>No file of the Capture was {words.beyond} than {escape(to)}; nothing changed.</p>")
+    rows = "".join(_outcome_row(each, to, way) for each in found)
+    return page(words.done, "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
+
+
+@router.get("/captures/{capture_id}/restricted")
+async def restricted_page(request: Request, capture_id: str) -> Response:
+    return await _changed_page(request, capture_id, capture_policy.RESTRICT)
+
+
+@router.get("/captures/{capture_id}/loosened")
+async def loosened_page(request: Request, capture_id: str) -> Response:
+    return await _changed_page(request, capture_id, capture_policy.LOOSEN)
 
 
 ORIGINAL_HEADERS = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}

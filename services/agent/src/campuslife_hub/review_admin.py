@@ -34,7 +34,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import artifacts, evidence, inbox, item_form, mutations, store
+from . import artifacts, course_policy, evidence, inbox, item_form, mutations, store
 from .admin_page import page
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
@@ -474,7 +474,10 @@ async def item_page(request: Request, item_id: str) -> Response:
     if item is None:
         return page("Not found", "<p>No such Item.</p>", status=404)
     quotes = await evidence.quotes(admin.core, await admin.core.db.read(lambda snap: _evidence_locators(snap, item)))
-    return page(item["title"], await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
+    saved = request.query_params.get("saved")
+    told = await admin.core.db.read(lambda snap: course_policy.lines(snap, item, saved if saved and UUID.fullmatch(saved) else None)) \
+        if item.get("kind") == "course" else ""
+    return page(item["title"], told + await admin.core.db.read(lambda snap: _item_page(snap, item, admin.trash_after, quotes)))
 
 
 def _tag_named(snap: Snapshot, name: str) -> dict | None:
