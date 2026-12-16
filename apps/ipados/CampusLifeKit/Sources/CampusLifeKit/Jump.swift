@@ -74,7 +74,7 @@ extension Recording {
               let starts = timeline.segmentStarts(segments: last + 1)
         else { return nil }
         let seq = Self.bisectRight(starts, ms) - 1
-        guard seq >= 0, let blob = segments[Int64(seq)] else { return nil }
+        guard seq >= 0, let blob = segments[Int64(seq)] ?? segments.values.min(by: { $0 < $1 }) else { return nil }
         return .media(blob: blob, offsetMs: ms - starts[seq])
     }
 

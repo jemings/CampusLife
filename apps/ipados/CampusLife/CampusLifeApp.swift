@@ -131,8 +131,7 @@ struct RootView: View {
             case .lectures:
                 LecturesView(
                     screen: services.lectures, focus: $lectureFocus,
-                    jump: { locator in
-                        services.open(locator)
+                    jump: { _ in
                         go(.materials)
                     },
                     toNote: { id in
