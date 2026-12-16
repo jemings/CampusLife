@@ -252,9 +252,6 @@ public final class HubClient: Sendable {
     /// CampusLife-Hub-Id did not come from a Hub, and one from another Hub is otherHub (#16 PR6 P4).
     public func judge(_ response: HubResponse) throws -> Answer<Void> {
         let what = "a chunk PUT sent in the background"
-        guard response.header(Self.hubIDHeader) != nil else {
-            throw HubTrouble.notReached("\(what): \(response.status) without \(Self.hubIDHeader)")
-        }
         return try answer(response, what: what) { _, _ in }
     }
 
