@@ -435,7 +435,7 @@ struct TranscriptList: View {
             let now = transcript.line(at: shownMs)
             List(Array(transcript.lines.enumerated()), id: \.element.id) { index, line in
                 Button {
-                    if let start = line.startMs { seek(start) }
+                    if let start = line.startMs { _ = start }
                 } label: {
                     HStack(alignment: .firstTextBaseline) {
                         Text(line.startMs.map(Self.clock) ?? "").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
