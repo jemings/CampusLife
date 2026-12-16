@@ -112,7 +112,7 @@ public enum Lectures {
         return Detail(
             session: session, course: session.courseID.flatMap { read.items[$0]?.title }, current: current, previous: previous,
             status: NoteStatus.of(item.processingSummary, hasNote: current != nil), forks: forks,
-            materials: materials, recordings: read.segments(about: sessionID)
+            materials: materials.filter { seen.insert($0.id).inserted }, recordings: read.segments(about: sessionID)
         )
     }
 
@@ -142,7 +142,6 @@ public enum Lectures {
 
     /// The calendar date of a lecture session's local_date field; nil when the field is not that object.
     static func date(of item: Item) -> String? {
-        if case .string(let text)? = item.fields["date"] { return text }
         if case .object(let local)? = item.fields["date"] { return string(local["date"]) }
         return nil
     }

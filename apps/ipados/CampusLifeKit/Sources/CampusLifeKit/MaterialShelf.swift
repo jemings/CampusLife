@@ -156,8 +156,8 @@ public struct MaterialShelf {
     }
 
     private static func newestFirst(_ one: Entry, _ other: Entry) -> Bool {
-        let oneDate = one.session?.date ?? "9999-99-99"
-        let otherDate = other.session?.date ?? "9999-99-99"
+        let oneDate = one.session?.date ?? ""
+        let otherDate = other.session?.date ?? ""
         if oneDate != otherDate { return oneDate > otherDate }
         switch (one.createdAt, other.createdAt) {
         case (let a?, let b?) where a != b: return a.millisecondsSinceEpoch > b.millisecondsSinceEpoch
@@ -217,7 +217,7 @@ public struct MaterialShelf {
                 "attachment:\(attachment.id)", "capture:\(attachment.captureID)", "blob:\(attachment.blobSHA256)",
             ]
             var courses: [String: [String: Session]] = [:]
-            var courseless: [Session] = []
+            var courseless: [String: Session] = [:]
             for relation in relations {
                 let other: String
                 if ends.contains(relation.from) {
@@ -236,13 +236,13 @@ public struct MaterialShelf {
                     if let course = MaterialShelf.stringField(item, "course_id"), items[course] != nil {
                         courses[course, default: [:]][session.id] = session
                     } else {
-                        courseless.append(session)
+                        courseless[session.id] = session
                     }
                 default:
                     break
                 }
             }
-            return (courses.mapValues { Array($0.values) }, courseless)
+            return (courses.mapValues { Array($0.values) }, Array(courseless.values))
         }
     }
 }
