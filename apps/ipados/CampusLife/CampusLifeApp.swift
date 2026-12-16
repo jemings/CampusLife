@@ -135,14 +135,16 @@ struct RootView: View {
                         services.open(locator)
                         go(.materials)
                     },
-                    toNote: { _ in
+                    toNote: { id in
+                        noteFocus = id
                         go(.notes)
                     },
                     toMaterial: { entry in
                         services.materials.view(entry)
                         go(.materials)
                     },
-                    play: { _ in
+                    play: { segment in
+                        services.play(segment)
                         go(.materials)
                     }
                 )

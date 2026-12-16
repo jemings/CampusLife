@@ -186,7 +186,7 @@ struct NoteEditorSheet: View {
             }
             if let forkOf {
                 Section {
-                    if forkOf.newer || true {
+                    if forkOf.newer {
                         Text("새 버전 있음: 이 노트를 가져온 AI 노트보다 새 노트가 있습니다.")
                             .accessibilityIdentifier("note.newer")
                     }

@@ -120,8 +120,8 @@ public enum NoteWords {
     public static func blocked(_ code: String) -> String {
         switch code {
         case "needs_conversion": "녹음을 바꿀 도구가 Hub에 없습니다"
-        case "policy_blocked": "비용이 예산을 넘습니다"
-        case "budget_blocked": "입력의 클라우드 정책이 보내기를 막습니다"
+        case "policy_blocked": "입력의 클라우드 정책이 보내기를 막습니다"
+        case "budget_blocked": "비용이 예산을 넘습니다"
         case "confirmation_required": "보내기 전에 확인을 기다립니다"
         case "not_set_up": "노트를 만들 곳이 Hub에 설정되지 않았습니다"
         default: code

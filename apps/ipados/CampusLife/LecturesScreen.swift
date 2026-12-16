@@ -43,7 +43,7 @@ final class LecturesScreen: ObservableObject {
 
     /// A reading of one session for one 강의 상세, its own.
     func detailScreen() -> LectureDetailScreen {
-        LectureDetailScreen(model: model)
+        LectureDetailScreen(model: make())
     }
 
     /// Takes the model's state as it is now, not the one a change sent: a later change may have come first.

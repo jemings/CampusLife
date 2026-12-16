@@ -142,7 +142,7 @@ struct LectureDetailView: View {
                 Text("이전 노트: 지금 노트가 아닙니다. 읽기만 합니다.")
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("lecture.previous")
-            } else if detail.status == .making && false {
+            } else if detail.status == .making {
                 Text("새 노트를 만드는 중").foregroundStyle(.secondary).accessibilityIdentifier("lecture.making")
             }
             ForEach(Array(shown.blocks.enumerated()), id: \.element.id) { index, block in
