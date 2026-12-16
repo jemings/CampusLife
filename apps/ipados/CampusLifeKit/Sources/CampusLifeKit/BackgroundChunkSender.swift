@@ -127,8 +127,6 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             if let label = ChunkLabel(task.label), let blob = kept[label.sha256],
                (try? current(task, label, cheap: cheapOnly(blob), hub)) == true {
                 labels.insert(label.text)
-            } else {
-                system.cancel(task)
             }
         }
         lock.lock()
