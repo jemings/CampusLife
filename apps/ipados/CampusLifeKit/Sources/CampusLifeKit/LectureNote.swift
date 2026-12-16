@@ -130,7 +130,11 @@ public enum NoteWords {
 
     /// When a note was made, in the display zone (D11).
     public static func made(_ instant: Instant) -> String {
-        instant.description
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: displayZone)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(instant.millisecondsSinceEpoch) / 1000))
     }
 
     /// What the status says of a session without a note.
