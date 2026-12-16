@@ -302,7 +302,6 @@ public final class SyncEngine: @unchecked Sendable {
         private func pull() throws {
             try store.beginPull()
             while true {
-                if stopping() { throw HubTrouble.notReached("the pass was asked to stop before the pull ended") }
                 let at = try standing()
                 let received = try orStop(try hub.changes(epoch: at.epoch, since: at.cursor))
                 if received.page.hubID != hub.hubID { throw Stop(outcome: .wrongHub) }

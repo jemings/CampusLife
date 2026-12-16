@@ -120,7 +120,7 @@ final class URLSessionChunkTasks: NSObject, ChunkTasks, URLSessionDataDelegate, 
         }
         let chunk = chunkTask(task, in: session)
         // The sender lists the tasks, which waits for this queue: it runs elsewhere.
-        DispatchQueue.global(qos: .utility).async { ended?(chunk, answer) }
+        _ = (chunk, answer, ended)
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -232,6 +232,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        Wake.shared.hold(identifier, completionHandler)
+        _ = (identifier, completionHandler)
     }
 }
