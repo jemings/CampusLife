@@ -2,14 +2,20 @@
 이 과목은 녹음 처리 허용을 확인함 ticked, which the Hub records once in course_default_policy_saves; made stricter, the
 answer says the files already kept are not changed and points to the Captures page. Synthetic courses."""
 
+import uuid
+
 from test_admin import ORIGIN, hub, log_in
 from test_item_form import edited, made
-from test_review_admin import COURSE, an_item, drawn, items, row
+from test_review_admin import COURSE, TASK, an_item, drawn, grounds, items, proposed, row
 
+from campuslife_hub import mutations
 from campuslife_hub.store import Entity
 
 CONFIRM = "이 과목은 녹음 처리 허용을 확인함"
 NOT_APPLIED = "기존 자료에는 적용되지 않습니다(D8). Captures에서 막으세요"
+ANOTHER_DEVICE = "set by another device, or before the Hub asked"
+SENT_AGAIN = "이 화면은 이미 저장되었습니다. 아래는 그 저장의 결과이고, 이번에 보낸 값은 적용되지 않았습니다. 다른 값을 저장하려면 편집 화면을 새로 여세요"
+CONFLICTS_PAGE = '<a href="/conflicts">Conflicts page</a>'
 POLICY = "edit.fields.default_cloud_policy"
 
 
@@ -46,9 +52,10 @@ async def test_a_course_default_made_cloud_allowed_is_saved_only_with_the_box_ti
         shown = await client.get(confirmed.headers["location"])
         recorded, now = await saves(admin), await policy_of(admin, course)
 
-    assert f'name="confirm_cloud"' in page.text and CONFIRM in page.text
+    assert 'name="confirm_cloud"' in page.text and CONFIRM in page.text
     assert refused.status_code == 400 and kept == "local_only" and none_recorded == []
-    assert confirmed.status_code == 303 and again.status_code == 303 and again.headers["location"] == confirmed.headers["location"]
+    assert confirmed.status_code == 303 and again.status_code == 303
+    assert again.headers["location"] == confirmed.headers["location"] + "&again=1"
     assert now == "cloud_allowed"
     assert recorded == [(form["mutation_id"], course, "local_only", "cloud_allowed", 1)]
     assert CONFIRM in shown.text
@@ -83,8 +90,8 @@ async def test_a_course_default_made_stricter_says_the_files_kept_are_not_change
 
     assert saved.status_code == 303 and now == "local_only"
     assert NOT_APPLIED in told(shown) and '<a href="/">Captures</a>' in told(shown)
-    assert told(reloaded) == told(shown)
-    assert again.status_code == 303 and again.headers["location"] == saved.headers["location"]
+    assert told(reloaded) == told(shown) and SENT_AGAIN not in told(shown)
+    assert again.status_code == 303 and again.headers["location"] == saved.headers["location"] + "&again=1"
 
 
 async def test_a_course_default_loosened_short_of_cloud_allowed_needs_no_box_and_says_nothing_of_captures(tmp_path):
@@ -109,3 +116,132 @@ async def test_another_field_of_a_cloud_allowed_course_is_edited_without_the_box
         title, recorded = (await row(admin, Entity.ITEM, course))["title"], await saves(admin)
 
     assert saved.status_code == 303 and title == "Renamed course" and recorded == []
+
+
+async def course_saves(admin):
+    return [(course_id, old, new, sure) for _, course_id, old, new, sure in await saves(admin)]
+
+
+async def test_the_same_edit_page_sent_again_with_another_choice_says_the_first_save_stands(tmp_path):
+    """Fix 1 item 4: the edit page keeps one id (#10); sent again, the answer is the first save's, and says this send
+    was not applied."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        course = await an_item(admin, a_course("cloud_allowed"))
+        page, saved = await edited(client, course, **{POLICY: "local_only"})
+        form = drawn(page.text, f"/items/{course}/edit")
+        again = await client.post(f"/items/{course}/edit", data={**form, POLICY: "blocked"}, headers=ORIGIN)
+        shown = await client.get(again.headers["location"])
+        first = await client.get(saved.headers["location"])
+        now = await policy_of(admin, course)
+
+    assert now == "local_only"
+    assert again.status_code == 303 and SENT_AGAIN in told(shown) and "local_only" in told(shown)
+    assert SENT_AGAIN not in told(first)
+
+
+async def test_a_course_default_save_that_lost_its_compare_and_set_points_to_the_conflicts_page(tmp_path):
+    """Fix 1 item 7 (m10): the default changed since the page was drawn; the save is kept as a conflict."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        course = await an_item(admin, a_course("local_only"))
+        page = await client.get(f"/items/{course}/edit")
+        await mutations.apply(admin.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "item", "id": course,
+                                               "set": {"fields.default_cloud_policy": {"from": "local_only", "to": "blocked"}}}], admin.core.hub_device)
+        saved = await client.post(f"/items/{course}/edit", headers=ORIGIN,
+                                  data={**drawn(page.text, f"/items/{course}/edit"), POLICY: "cloud_allowed", "confirm_cloud": "yes"})
+        shown = await client.get(saved.headers["location"])
+        now = await policy_of(admin, course)
+
+    assert now == "blocked"
+    assert CONFLICTS_PAGE in told(shown) and "Saved:" not in told(shown)
+
+
+async def accept_page(client, suggestion):
+    path = f"/suggestions/{suggestion['id']}"
+    page = await client.get(path)
+    return page, drawn(page.text, f"{path}/accept")
+
+
+async def test_a_suggested_course_made_cloud_allowed_needs_the_box(tmp_path):
+    """Fix 1 item 1: accepting a Suggestion that makes a course cloud_allowed is the same choice as typing it."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        suggestion = await proposed(admin, artifact_id, a_course("cloud_allowed"))
+        page, form = await accept_page(client, suggestion)
+        refused = await client.post(f"/suggestions/{suggestion['id']}/accept", headers=ORIGIN, data=form)
+        none_made = [item for item in await items(admin) if item["kind"] == "course"]
+        accepted = await client.post(f"/suggestions/{suggestion['id']}/accept", headers=ORIGIN, data={**form, "confirm_cloud": "yes"})
+        [course] = [item for item in await items(admin) if item["kind"] == "course"]
+        shown = await client.get(f"/items/{course['id']}")
+        recorded = await course_saves(admin)
+
+    assert 'name="confirm_cloud"' in page.text
+    assert refused.status_code == 400 and none_made == []
+    assert accepted.status_code == 303 and course["fields"]["default_cloud_policy"] == "cloud_allowed"
+    assert recorded == [(course["id"], None, "cloud_allowed", 1)]
+    assert CONFIRM in shown.text and ANOTHER_DEVICE not in shown.text
+
+
+async def test_a_suggested_patch_making_a_course_cloud_allowed_needs_the_box(tmp_path):
+    """Fix 1 item 1: the same for a patch_item Suggestion."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        course = await an_item(admin, a_course("local_only"))
+        suggestion = await proposed(admin, artifact_id, {"entity": "item", "id": course, "set": {
+            "fields.default_cloud_policy": {"from": "local_only", "to": "cloud_allowed"}}}, action="patch_item")
+        page, form = await accept_page(client, suggestion)
+        refused = await client.post(f"/suggestions/{suggestion['id']}/accept", headers=ORIGIN, data=form)
+        kept = await policy_of(admin, course)
+        accepted = await client.post(f"/suggestions/{suggestion['id']}/accept", headers=ORIGIN, data={**form, "confirm_cloud": "yes"})
+        shown = await client.get(f"/items/{course}")
+        now, recorded = await policy_of(admin, course), await course_saves(admin)
+
+    assert 'name="confirm_cloud"' in page.text
+    assert refused.status_code == 400 and kept == "local_only"
+    assert accepted.status_code == 303 and now == "cloud_allowed"
+    assert recorded == [(course, "local_only", "cloud_allowed", 1)]
+    assert CONFIRM in shown.text and ANOTHER_DEVICE not in shown.text
+
+
+async def test_a_bulk_accept_leaves_a_suggestion_making_a_course_cloud_allowed_to_its_page(tmp_path):
+    """Fix 1 item 1: the Inbox's accept of several does not take the box for any; the others are decided."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        _, _, artifact_id = await grounds(admin, tmp_path)
+        cloud = await proposed(admin, artifact_id, a_course("cloud_allowed"))
+        task = await proposed(admin, artifact_id, TASK)
+        decided = await client.post("/inbox/decide", headers=ORIGIN, data={
+            "decide": "chosen:accept", "chosen": [cloud["id"], task["id"]],
+            f"mutation_id.{cloud['id']}.accept": str(uuid.uuid4()), f"mutation_id.{task['id']}.accept": str(uuid.uuid4())})
+        kinds = sorted(item["kind"] for item in await items(admin))
+        recorded = await saves(admin)
+
+    assert decided.status_code == 200
+    assert kinds == ["task"] and recorded == []
+    assert f'href="/suggestions/{cloud["id"]}"' in decided.text and CONFIRM in decided.text
+
+
+async def test_taking_a_conflicts_cloud_allowed_course_default_needs_the_box(tmp_path):
+    """Fix 1 item 1: a ConflictRecord's submitted cloud_allowed, taken on the Conflicts page, is the same choice."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        course = await an_item(admin, a_course("local_only"))
+        await mutations.apply(admin.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "item", "id": course,
+                                               "set": {"fields.default_cloud_policy": {"from": "blocked", "to": "cloud_allowed"}}}], admin.core.hub_device)
+        [(record,)] = await admin.core.db.read(lambda snap: snap.execute("SELECT id FROM conflict_records").fetchall())
+        page = await client.get(f"/conflicts/{record}")
+        form = {**drawn(page.text, f"/conflicts/{record}/resolve"), f"choice.{POLICY.removeprefix('edit.')}": "submitted"}
+        refused = await client.post(f"/conflicts/{record}/resolve", headers=ORIGIN, data=form)
+        kept = await policy_of(admin, course)
+        taken = await client.post(f"/conflicts/{record}/resolve", headers=ORIGIN, data={**form, "confirm_cloud": "yes"})
+        shown = await client.get(f"/items/{course}")
+        now, recorded = await policy_of(admin, course), await course_saves(admin)
+
+    assert 'name="confirm_cloud"' in page.text
+    assert refused.status_code == 400 and kept == "local_only"
+    assert taken.status_code in (200, 303) and now == "cloud_allowed"
+    assert recorded == [(course, "local_only", "cloud_allowed", 1)]
+    assert CONFIRM in shown.text and ANOTHER_DEVICE not in shown.text

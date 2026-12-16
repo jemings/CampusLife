@@ -403,3 +403,5 @@ def test_migration_0018_gives_a_new_and_an_older_database_an_empty_append_only_r
             conn.execute("UPDATE course_default_policy_saves SET confirmed = 0")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute("DELETE FROM course_default_policy_saves")
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            conn.execute("INSERT INTO course_default_policy_saves VALUES (?, ?, 'local_only', 'cloud_allowed', 0, ?)", (SHA_A, NOTE_ID, row[5]))
