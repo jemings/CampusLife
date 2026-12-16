@@ -6,11 +6,19 @@ import hashlib
 import re
 import uuid
 
+import pytest
+
 from jpeg_files import camera_photo
-from lecture_harness import PHOTO_AT_NS, admin_client, form_of, lecture_hub, new_id
+from fake_provider import FakeProvider
+from lecture_harness import PHOTO_AT_NS, STT, admin_client, answering, form_of, lecture_hub, new_id
 from test_admin import ORIGIN, multipart
 
 from campuslife_hub import capture_policy, mutations, purge, store
+from campuslife_hub.db import Snapshot
+from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub.lectures import TRANSCRIBE
+from campuslife_hub.providers import Capability, Route
+from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers import Audio
 from campuslife_hub.providers.gateway import Denied, DenyReason
 from campuslife_hub.providers.sent import of_blobs
@@ -401,3 +409,285 @@ async def test_a_result_page_for_a_choice_that_is_not_stricter_is_refused(tmp_pa
             shown = await client.get(f"/captures/{recording['id']}/restricted?to=cloud_allowed&seed={uuid.uuid4()}")
 
     assert shown.status_code == 400
+
+
+async def outside_a_lecture(hub, policy, segments=None):
+    """A recording first about a session, whose jobs its policy held back, then taken out of the session: a Capture
+    outside a lecture with BLOCKED policy_blocked jobs."""
+    session = await hub.session(await hub.course())
+    recording = await hub.recording(session, policy=policy, **({"segments": segments} if segments else {}))
+    await hub.settle()
+    await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "delete", "entity": "relation",
+                                         "id": f"attachment:{each['id']}|about|item:{session}"} for each in recording["attachments"]],
+                          hub.core.hub_device)
+    return recording
+
+
+def held_back(found):
+    return [job for job in found if job.state is JobState.BLOCKED and job.outcome_code is OutcomeCode.POLICY_BLOCKED]
+
+
+async def loosened_from(client, page, capture, to):
+    """클라우드 전송 허용 sent from page: the POST's answer, and the result page it redirects to."""
+    form = form_of(page, f"/captures/{capture['id']}/loosen")
+    posted = await client.post(f"/captures/{capture['id']}/loosen", headers=ORIGIN, data={**form, "to": to})
+    shown = await client.get(posted.headers["location"]) if posted.status_code == 303 else posted
+    return posted, shown
+
+
+async def test_loosening_a_capture_outside_a_lecture_runs_again_the_jobs_its_policy_held_back(tmp_path):
+    """Decision 32(a): a Capture outside a lecture is loosened from the Captures page; its files are patched through the
+    applier and the BLOCKED policy_blocked jobs of their bytes are retried, no new job beside them."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        blocked = held_back(await hub.jobs(TRANSCRIBE))
+        async with admin_client(hub) as client:
+            posted, shown = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+            reloaded = await client.get(posted.headers["location"])
+        retried = await hub.jobs(TRANSCRIBE)
+        await hub.settle()
+        ran = await hub.jobs(TRANSCRIBE)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert len(blocked) == len(recording["attachments"])
+    assert posted.status_code == 303 and policies == {"cloud_allowed"}
+    assert all(": made cloud_allowed" in row for row in rows_of(shown)) and reloaded.text == shown.text
+    assert {job.state for job in retried} == {JobState.PENDING}
+    assert [(job.id, job.state) for job in ran] == [(job.id, JobState.SUCCEEDED) for job in blocked]
+
+
+async def test_a_capture_about_a_lecture_is_loosened_from_its_session_page_not_here(tmp_path):
+    """Decision 32(a): a lecture's Capture needs its note planned again, which only lectures.allow_cloud does."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.session(await hub.course()), policy="local_only")
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            form = {**{f"from:{each['id']}": "local_only" for each in recording["attachments"]}, "seed": new_id(), "to": "cloud_allowed"}
+            refused = await client.post(f"/captures/{recording['id']}/loosen", headers=ORIGIN, data=form)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert f'action="/captures/{recording["id"]}/loosen"' not in page.text
+    assert refused.status_code == 400 and policies == {"local_only"}
+
+
+async def test_a_file_loosened_short_of_what_its_provider_takes_keeps_its_jobs_held_back_and_says_so(tmp_path):
+    """Decision 32(a): blocked to local_only, while the provider set takes only cloud_allowed: nothing is retried, and
+    the answer says why the jobs still wait."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "blocked")
+        async with admin_client(hub) as client:
+            _, shown = await loosened_from(client, await client.get("/"), recording, "local_only")
+        after = await hub.jobs(TRANSCRIBE)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert policies == {"local_only"}
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+    assert all(f"held back: planned for {STT.provider}, which needs cloud_allowed" in row for row in rows_of(shown))
+
+
+async def test_a_file_whose_bytes_another_capture_holds_stricter_keeps_its_jobs_held_back_and_says_why(tmp_path):
+    """Decision 32(a): the same bytes in another Capture kept blocked hold the Blob back (D2), so nothing is retried."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        await hub.recording(await hub.session(await hub.course("운영체제")), policy="blocked")
+        async with admin_client(hub) as client:
+            _, shown = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+    assert all("held back: another Capture holds the same file as blocked" in row for row in rows_of(shown))
+
+
+NOTHING_HOLDS = "nothing holds it back now"
+
+
+async def test_a_provider_off_the_allow_list_keeps_the_jobs_held_back_and_says_so(tmp_path):
+    """Fix 1 item 2: the gateway refuses a provider off the allow-list as policy_blocked, so loosening does not retry
+    the job, and the answer names why, by the one judgment the gateway makes."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        await hub.core.db.write(lambda tx: provider_settings.allow(tx, STT.provider, False))
+        async with admin_client(hub) as client:
+            _, shown = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+    assert all(f"held back: {STT.provider} is not on the provider allow-list" in row for row in rows_of(shown))
+    assert not any(NOTHING_HOLDS in row for row in rows_of(shown))
+
+
+def transcribing(capability, payload):
+    return f"synthetic {payload.duration_ms} ms" if capability is Capability.TRANSCRIBE else answering()(capability, payload)
+
+
+async def test_a_job_is_judged_by_the_route_it_was_planned_for_not_the_one_set_since(tmp_path):
+    """Fix 1 item 2: a retried job calls the route in its params; a local provider set since does not let go a job
+    planned for the cloud one."""
+    async with lecture_hub(tmp_path, answer=transcribing, others=[FakeProvider(name="local", local=True, answer=transcribing)]) as hub:
+        recording = await outside_a_lecture(hub, "blocked")
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.TRANSCRIBE, Route("local", "fake-local-stt")))
+        async with admin_client(hub) as client:
+            _, shown = await loosened_from(client, await client.get("/"), recording, "local_only")
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+    assert all(f"held back: planned for {STT.provider}, which needs cloud_allowed" in row for row in rows_of(shown))
+
+
+async def test_a_loosen_that_lost_its_compare_and_set_changes_nothing_and_points_to_the_conflicts_page(tmp_path):
+    """Fix 1 item 3 (m11): the page's policy is the patch's from (D18); a file changed since keeps what it has, its
+    jobs stay held back, and the answer names the Conflicts page."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            for each in recording["attachments"]:
+                await patch_policy(hub, each["id"], "local_only", "blocked")
+            _, shown = await loosened_from(client, page, recording, "cloud_allowed")
+        after = await hub.jobs(TRANSCRIBE)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert policies == {"blocked"}
+    assert CONFLICTS_PAGE in shown.text
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+
+
+@pytest.mark.parametrize("code", ["confirmation_required", "not_set_up", "budget_blocked"])
+async def test_a_job_held_back_by_something_other_than_policy_is_not_retried_by_a_loosen(tmp_path, code):
+    """Fix 1 item 3: decision 32(a) retries the BLOCKED policy_blocked jobs only; a job waiting for a confirmation, a
+    setting or the budget waits for that."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET outcome_code = ? WHERE state = 'blocked'", (code,)))
+        async with admin_client(hub) as client:
+            await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(after) == len(recording["attachments"])
+    assert {(job.state, job.outcome_code) for job in after} == {(JobState.BLOCKED, OutcomeCode(code))}
+
+
+async def test_a_file_an_open_conflict_holds_stricter_keeps_its_jobs_held_back_and_says_why(tmp_path):
+    """Fix 1 item 7 (m8): an open ConflictRecord asks for blocked; the gateway reads it (#18 decision 11), so the job
+    stays held back and the answer points to the conflict."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        for each in recording["attachments"]:
+            await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": each["id"],
+                                                 "set": {"cloud_policy": {"from": "cloud_allowed", "to": "blocked"}}}], hub.core.hub_device)
+        async with admin_client(hub) as client:
+            _, shown = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(held_back(after)) == len(after) == len(recording["attachments"])
+    assert all("held back: an open conflict asks for blocked" in row for row in rows_of(shown))
+
+
+async def test_a_capture_about_a_session_in_the_trash_is_loosened_from_the_captures_page(tmp_path):
+    """Fix 1 item 6: a session in the trash has no page to let its Capture go and its planner plans nothing, so the
+    Capture counts as outside a lecture."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        recording = await hub.recording(session, policy="local_only")
+        await hub.settle()
+        await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "delete", "entity": "item", "id": session}], hub.core.hub_device)
+        async with admin_client(hub) as client:
+            posted, _ = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert posted.status_code == 303 and policies == {"cloud_allowed"}
+
+
+class Counting:
+    """A snapshot that counts its queries."""
+
+    def __init__(self, snap):
+        self.snap, self.queries = snap, 0
+
+    def execute(self, *args):
+        self.queries += 1
+        return self.snap.execute(*args)
+
+
+async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_fixed_number_of_queries(tmp_path):
+    """Fix 1 item 5: the first page asks once for its Captures, not once a Capture (each would read every Relation)."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        lectures = [await hub.recording(session, segments=([(20_000 + index, True)],)) for index in range(3)]
+        outside = [await outside_a_lecture(hub, "local_only", segments=([(30_000 + index, True)],)) for index in range(3)]
+        ids = [each["id"] for each in (*lectures, *outside)]
+
+        def asked(snap, chosen):
+            counting = Counting(snap)
+            return capture_policy.about_lectures(counting, chosen), counting.queries
+
+        few, few_queries = await hub.core.db.read(lambda snap: asked(snap, ids[:2] + ids[3:4]))
+        every, every_queries = await hub.core.db.read(lambda snap: asked(snap, ids))
+
+    assert every == {each["id"] for each in lectures} and few == {ids[0], ids[1]}
+    assert every_queries == few_queries
+
+
+async def test_the_captures_page_asks_the_relations_the_same_number_of_times_however_many_captures_it_shows(tmp_path, monkeypatch):
+    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures."""
+    asked, counting = [], [False]
+    execute = Snapshot.execute
+
+    def counted(self, sql, params=()):
+        if counting[0] and "FROM relations" in sql:
+            asked.append(sql)
+        return execute(self, sql, params)
+
+    monkeypatch.setattr(Snapshot, "execute", counted)
+
+    async def relations_asked(client):
+        asked.clear()
+        counting[0] = True
+        await client.get("/")
+        counting[0] = False
+        return len(asked)
+
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        await hub.recording(session, segments=([(20_000, True)],))
+        await outside_a_lecture(hub, "local_only", segments=([(30_000, True)],))
+        async with admin_client(hub) as client:
+            few = await relations_asked(client)
+            for index in range(1, 4):
+                await hub.recording(session, segments=([(20_000 + index, True)],))
+                await outside_a_lecture(hub, "local_only", segments=([(30_000 + index, True)],))
+            more = await relations_asked(client)
+
+    assert few > 0 and more == few
+
+
+async def test_a_capture_about_a_course_not_a_session_is_loosened_from_the_captures_page(tmp_path):
+    """Fix 2 item 3: only a lecture session holds a Capture to its page; a Capture about a course is outside a lecture."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await hub.recording(await hub.course(), policy="local_only")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            posted, _ = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert posted.status_code == 303 and policies == {"cloud_allowed"}
+
+
+async def test_a_capture_tied_to_a_session_by_a_relation_other_than_about_is_loosened_from_the_captures_page(tmp_path):
+    """Fix 2 item 3: only about puts a Capture in a lecture (capture.commit makes it; the lecture planner reads it). The
+    contract lets a client tie a file to an Item by evidence too (only tagged is held to item → tag), and that does not."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        recording = await outside_a_lecture(hub, "local_only")
+        hub_session = session
+        await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                             "id": f"attachment:{each['id']}|evidence|item:{hub_session}",
+                                             "data": {"from": f"attachment:{each['id']}", "type": "evidence", "to": f"item:{hub_session}"}}
+                                            for each in recording["attachments"]], hub.core.hub_device)
+        tied = await hub.core.db.read(lambda snap: snap.execute(
+            "SELECT count(*) FROM relations WHERE json_extract(data, '$.type') = 'evidence'").fetchone()[0])
+        async with admin_client(hub) as client:
+            posted, _ = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+
+    assert tied == len(recording["attachments"])
+    assert posted.status_code == 303

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -122,6 +122,31 @@ class Estimate:
 
 
 @dataclass(frozen=True)
+class PolicyRefusal:
+    reason: str
+    needs: str | None = None
+    """The policy the provider needs, when the refusal is that it does not take the inputs'."""
+
+
+def policy_refusal(effective: str, route: Route | None, local: bool, allowed: Collection[str]) -> PolicyRefusal | None:
+    """Why the cloud_policy keeps a send of inputs whose effective policy is effective from route, whose provider runs
+    on this computer when local; None when the policy lets it go. The policy part of the gateway's judgment, which
+    a caller that retries a job held back by the policy (capture_policy.why_held) judges by too: blocked goes to no
+    provider, a provider takes local_only and cloud_allowed inside the Hub and only cloud_allowed outside it, and a
+    provider outside it must be on the allow-list."""
+    if effective == BLOCKED:
+        return PolicyRefusal("an input's cloud_policy is blocked; it goes to no provider")
+    if route is None:
+        return None
+    needs = LOCAL if local else CLOUD
+    if effective not in ((LOCAL, CLOUD) if local else (CLOUD,)):
+        return PolicyRefusal(f"an input's cloud_policy is {effective}; {route.provider} needs {needs}", needs)
+    if not local and route.provider not in allowed:
+        return PolicyRefusal(f"{route.provider} is not on the provider allow-list")
+    return None
+
+
+@dataclass(frozen=True)
 class Denied:
     reason: DenyReason
     estimate: Estimate
@@ -204,6 +229,11 @@ class ProviderGateway:
     def providers(self) -> tuple[tuple[str, bool], ...]:
         """The providers this Hub can send to, by name, each with whether it runs on this computer."""
         return tuple(sorted((name, provider.local) for name, provider in self._adapters.items()))
+
+    def adapter_local(self, provider: str) -> bool | None:
+        """Whether this Hub's adapter for provider runs on this computer; None when it has none."""
+        adapter = self._adapters.get(provider)
+        return None if adapter is None else adapter.local
 
     def key_stored(self, provider: str) -> bool:
         """Whether a key file is stored for provider; it is not read, so whether it can be used is the call's to judge."""
@@ -341,16 +371,15 @@ class ProviderGateway:
             capability, route, local, inputs, size, units, cost, effective, job_key, job_spent,
             spent(tx, since=_month_start(now)), settings.monthly_budget_usd, settings.job_cap_usd,
         )
-        if effective == BLOCKED:
-            return Denied(DenyReason.POLICY_BLOCKED, estimate, "an input's cloud_policy is blocked; it goes to no provider")
+        refused = policy_refusal(effective, route, local, settings.allowed)
+        if effective == BLOCKED and refused is not None:
+            return Denied(DenyReason.POLICY_BLOCKED, estimate, refused.reason)
         if route is None:
             return Denied(DenyReason.NOT_SET_UP, estimate, f"no provider is set for {capability}")
         if provider is None:
             return Denied(DenyReason.NOT_SET_UP, estimate, f"this Hub has no adapter for {route.provider}")
-        if effective not in ((LOCAL, CLOUD) if local else (CLOUD,)):
-            return Denied(DenyReason.POLICY_BLOCKED, estimate, f"an input's cloud_policy is {effective}; {route.provider} needs {LOCAL if local else CLOUD}")
-        if not local and route.provider not in settings.allowed:
-            return Denied(DenyReason.POLICY_BLOCKED, estimate, f"{route.provider} is not on the provider allow-list")
+        if refused is not None:
+            return Denied(DenyReason.POLICY_BLOCKED, estimate, refused.reason)
         key = None
         if not local:
             try:

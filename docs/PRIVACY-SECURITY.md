@@ -21,7 +21,7 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 | local_only | Hub 안의 로컬 provider만 사용 |
 | cloud_allowed | 설정의 provider allow-list로 전송 가능 |
 
-순서는 `blocked < local_only < cloud_allowed`입니다. 과목 기본값을 `cloud_allowed`로 바꿀 때는 "이 과목은 녹음 처리 허용을 확인함"을 한 번 받고 기록합니다 *(아직 없습니다. #8 할 일 8이 맡습니다. D36 결과)*. 수업 녹음은 교수자/학교 정책을 확인하고 사용자가 허용한 경우에만 cloud 처리를 합니다.
+순서는 `blocked < local_only < cloud_allowed`입니다. 과목 기본값을 `cloud_allowed`로 바꿀 때는 "이 과목은 녹음 처리 허용을 확인함"을 한 번 받고 기록합니다. Hub 화면에서는 Item 폼, Suggestion 수락, Conflicts 채택이 칸을 받고 기록합니다. Inbox 일괄 수락은 그런 Suggestion을 수락하지 않고 Suggestion 화면으로 보냅니다. 다른 장치가 sync로 바꾼 기본값은 확인 없이 적용되고 과목 화면이 그렇다고 말합니다(DECISIONS.md D36 "D8 나머지"). 수업 녹음은 교수자/학교 정책을 확인하고 사용자가 허용한 경우에만 cloud 처리를 합니다.
 
 - **파생 데이터 상속:** transcript, 요약, Suggestion, 필기(AnnotationLayer), 필기 OCR처럼 다른 자료에서 나온 데이터의 유효 정책은 `min(입력들)`입니다. 같은 Blob을 가리키는 Attachment가 여럿이면 그중 가장 엄격한 값입니다. 계산은 호출 시점에 하므로 정책을 엄격하게 바꾸면 그 뒤 호출부터 막힙니다.
 - **단일 검사 지점:** 모든 provider 호출은 `ProviderGateway.call()`을 거칩니다. adapter를 gateway 밖에서 import할 수 없도록 테스트로 강제합니다.
