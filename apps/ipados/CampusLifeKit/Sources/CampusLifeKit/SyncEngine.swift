@@ -62,6 +62,7 @@ public final class SyncEngine: @unchecked Sendable {
         defer { passing.unlock() }
         if let stopped = try store.standing()?.stopped {
             if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
+                sender.sweep(keeping: [], for: hub)
                 return kept
             }
             try store.resume()
@@ -79,6 +80,7 @@ public final class SyncEngine: @unchecked Sendable {
             }
         }
         if let reason = Self.stops[outcome] {
+            sender.sweep(keeping: [], for: hub)
             try store.stop(reason)
         }
         return outcome
@@ -121,6 +123,7 @@ public final class SyncEngine: @unchecked Sendable {
             } else {
                 try knowHub()
             }
+            engine.sender.sweep(keeping: try store.uploads().filter { $0.state == .uploading }, for: hub)
             for _ in 0..<SyncEngine.epochRounds {
                 do {
                     try upload()
@@ -199,7 +202,7 @@ public final class SyncEngine: @unchecked Sendable {
                 case .sent:
                     break
                 case .inFlight:
-                    break
+                    return .moved
                 case .copyGone:
                     return try copyLost(blob)
                 case .copyUnreadable:
@@ -299,6 +302,7 @@ public final class SyncEngine: @unchecked Sendable {
         private func pull() throws {
             try store.beginPull()
             while true {
+                if stopping() { throw HubTrouble.notReached("the pass was asked to stop before the pull ended") }
                 let at = try standing()
                 let received = try orStop(try hub.changes(epoch: at.epoch, since: at.cursor))
                 if received.page.hubID != hub.hubID { throw Stop(outcome: .wrongHub) }

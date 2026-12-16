@@ -245,13 +245,17 @@ public final class HubClient: Sendable {
     /// The PUT of chunk index of sha256 as a background task sends it, without its body: the task reads that from the
     /// chunk's file (#16 PR6 P4).
     public func chunkRequest(sha256: String, index: Int64) throws -> HubRequest {
-        HubRequest(method: "PUT", url: base)
+        try request("PUT", Self.chunkPath(sha256, index), type: Self.octets)
     }
 
     /// What a chunk PUT that ran outside a pass came to, by the rules every answer to this client meets: one without
     /// CampusLife-Hub-Id did not come from a Hub, and one from another Hub is otherHub (#16 PR6 P4).
     public func judge(_ response: HubResponse) throws -> Answer<Void> {
-        .ok(())
+        let what = "a chunk PUT sent in the background"
+        guard response.header(Self.hubIDHeader) != nil else {
+            throw HubTrouble.notReached("\(what): \(response.status) without \(Self.hubIDHeader)")
+        }
+        return try answer(response, what: what) { _, _ in }
     }
 
     private static func chunkPath(_ sha256: String, _ index: Int64) -> String {
