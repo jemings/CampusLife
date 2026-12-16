@@ -5,7 +5,6 @@ import UserNotifications
 @main
 struct CampusLifeApp: App {
     /// Takes the system's call that hands over ended chunk tasks (#16 PR6 P6).
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var opened = AppServices.open()
     @Environment(\.scenePhase) private var phase
 

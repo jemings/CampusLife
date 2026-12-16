@@ -66,7 +66,7 @@ final class AppServices {
         }
         // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
         let pass: @Sendable (_ stopping: @escaping @Sendable () -> Bool) throws -> SyncOutcome = { stopping in
-            try link.sync(allowLarge: true, stopping: stopping)
+            try link.sync(allowLarge: false, stopping: stopping)
         }
         let ended: @Sendable (Result<SyncOutcome, any Error>) -> Void = { outcome in
             scheduler.replanSoon()

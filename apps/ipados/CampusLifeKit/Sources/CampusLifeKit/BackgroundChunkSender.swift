@@ -178,7 +178,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
     /// Whether task is the request a pass would make now for its chunk.
     private func current(_ task: ChunkTask, _ label: ChunkLabel, cheap: Bool, _ hub: HubClient) throws -> Bool {
         let asked = try hub.chunkRequest(sha256: label.sha256, index: label.index)
-        return task.url == asked.url && task.authorization == asked.headers["Authorization"] && task.cheapOnly == cheap
+        return task.url == asked.url && task.cheapOnly == cheap
     }
 
     /// Decision 14: the chunks of a Blob over the large size wait for a network that is not expensive, unless the user

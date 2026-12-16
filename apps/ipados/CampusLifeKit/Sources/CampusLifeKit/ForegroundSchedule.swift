@@ -29,7 +29,6 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     /// (#16 PR6 P6): the passes that run by themselves wait until the app comes to the front.
     public init(timer: any PassTimer, active: Bool = true) {
         self.timer = timer
-        self.active = active
     }
 
     /// What a pass runs, and what is told of how each one ended.
