@@ -150,6 +150,21 @@ final class ForegroundScheduleTests {
         #expect(passes.count == 3)
     }
 
+    /// #16 PR6 P6: started in the background to take ended chunk tasks, the app plans no pass by itself until it comes
+    /// to the front.
+    @Test func aScheduleStartedInTheBackgroundRunsNoPassByItselfUntilTheAppComesToTheFront() {
+        let woken = ForegroundSchedule(timer: timer, active: false)
+        woken.use(pass: { [passes] in try passes.pass() }, ended: { [passes] in passes.end($0) })
+        woken.keepPeriodic()
+        timer.advance(by: 2 * Self.period)
+        #expect(passes.count == 0)
+
+        woken.becameActive()
+        timer.advance(by: 0)
+
+        #expect(passes.count == 1)
+    }
+
     @Test func passesKeptInTheBackgroundStartAsTheAppComesBack() {
         schedule.wentToBackground()
         schedule.keepPeriodic()

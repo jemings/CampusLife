@@ -7,7 +7,7 @@ import Darwin
 
 /// An HTTP/1.1 server on 127.0.0.1 for what only a real connection shows: reply says, by a request's number among all
 /// the requests it read, whether it gets an answer that keeps the connection open or has its connection closed with
-/// no answer. It counts the connections it took and keeps the body of each request.
+/// no answer. It counts the connections it took and keeps the head and the body of each request.
 final class LoopbackServer: @unchecked Sendable {
     enum Reply: Sendable {
         case answer(status: Int, headers: [String: String], body: String)
@@ -29,6 +29,7 @@ final class LoopbackServer: @unchecked Sendable {
     private let reply: @Sendable (Int) -> Reply
     private let lock = NSLock()
     private var bodies: [String] = []
+    private var heads: [String] = []
     private var accepted = 0
     private let stopping = Stopping()
 
@@ -107,6 +108,13 @@ final class LoopbackServer: @unchecked Sendable {
         return bodies
     }
 
+    /// The request line and headers of every request read so far, in the order they came.
+    var requestHeads: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return heads
+    }
+
     /// Takes connections until the server is stopped, then closes the socket it listened on; took says whether the
     /// server still serves one.
     private static func acceptConnections(_ listener: Int32, _ stopping: Stopping, took: (Int32) -> Bool) {
@@ -139,10 +147,11 @@ final class LoopbackServer: @unchecked Sendable {
     private func serve(_ connection: Int32) {
         defer { close(connection) }
         var buffer: [UInt8] = []
-        while let body = readRequest(connection, &buffer) {
+        while let (head, body) = readRequest(connection, &buffer) {
             lock.lock()
             let number = bodies.count
             bodies.append(body)
+            heads.append(head)
             lock.unlock()
             switch reply(number) {
             case .cut:
@@ -174,8 +183,8 @@ final class LoopbackServer: @unchecked Sendable {
         return Array((head + "\r\n").utf8)
     }
 
-    /// The body of the next request on connection, nil once the client closes it.
-    private func readRequest(_ connection: Int32, _ buffer: inout [UInt8]) -> String? {
+    /// The head and the body of the next request on connection, nil once the client closes it.
+    private func readRequest(_ connection: Int32, _ buffer: inout [UInt8]) -> (String, String)? {
         let end = Array("\r\n\r\n".utf8)
         var headEnd: Int?
         while true {
@@ -183,14 +192,15 @@ final class LoopbackServer: @unchecked Sendable {
                 headEnd = at + end.count
             }
             if let headEnd {
-                let head = String(decoding: buffer[..<headEnd], as: UTF8.self).lowercased()
+                let raw = String(decoding: buffer[..<headEnd], as: UTF8.self)
+                let head = raw.lowercased()
                 let length = head.split(separator: "\r\n")
                     .first { $0.hasPrefix("content-length:") }
                     .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
                 if buffer.count >= headEnd + length {
                     let body = String(decoding: buffer[headEnd..<(headEnd + length)], as: UTF8.self)
                     buffer.removeFirst(headEnd + length)
-                    return body
+                    return (raw, body)
                 }
             }
             var chunk = [UInt8](repeating: 0, count: 4096)

@@ -226,6 +226,29 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(showing(app, "전위 순회는 **뿌리**를 먼저 방문한다.").waitForExistence(timeout: Self.wait), "the link did not open 강의 상세")
     }
 
+    /// #16 PR6 P8: "비싼 망에서도 큰 파일 보내기" is the user's and stays as set across launches.
+    func testTheLargeFileSettingStaysAsSetAcrossLaunches() {
+        var app = launch("seeded")
+        open(app, section: "sync")
+        var toggle = app.switches["sync.large"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: Self.wait), "no large-file setting")
+        let before = toggle.value as? String
+        toggle.switches.firstMatch.tap()
+        XCTAssertNotEqual(toggle.value as? String, before, "the setting did not change")
+
+        app.terminate()
+        app = launch("seeded")
+        open(app, section: "sync")
+        toggle = app.switches["sync.large"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: Self.wait))
+        if toggle.value as? String == before {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the setting went back across a launch")
+        }
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(toggle.value as? String, before)
+    }
+
     func testTakingTheKeptValueResolvesTheConflict() {
         let app = launch("seeded")
         open(app, section: "conflicts")

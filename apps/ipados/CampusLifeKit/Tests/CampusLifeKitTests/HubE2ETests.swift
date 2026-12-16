@@ -85,6 +85,53 @@ struct HubE2ETests {
 
         try aNoteEditedFromAStaleViewMeetsAConflictThatAdoptingResolves(store, hub: renewed)
         try theSeededSuggestionIsAcceptedWithAnEdit(store, hub: renewed)
+        try aCaptureSentByShuffledChunkTasksAcrossAForceQuitIsApplied(store, hub: renewed)
+    }
+
+    /// #16 PR6 6a: the chunks go by tasks the system runs in its own order, two of them lost to a force quit that also
+    /// takes the sender's memory; what the Hub received says what is left, and the commit is applied once it has all.
+    func aCaptureSentByShuffledChunkTasksAcrossAForceQuitIsApplied(_ store: StoreFixture, hub: HubClient) throws {
+        let clock = store.clock
+        let tasks = FakeTasks()
+        let directory = store.root.appending(path: "upload-chunks", directoryHint: .isDirectory)
+        func sender() -> BackgroundChunkSender {
+            BackgroundChunkSender(tasks: tasks, directory: directory, largeOnAnyNetwork: { false }, requestPass: {})
+        }
+        func engine(_ sending: BackgroundChunkSender) -> SyncEngine {
+            SyncEngine(store: store.sync, hub: hub, sender: sending, appVersion: Self.appVersion) { clock.now }
+        }
+        let capture = try store.captures.open(origin: Origin(type: .camera))
+        let bytes = Data((0..<(3 * 8 * 1024 * 1024 + 7)).map { UInt8(($0 * 7) % 253) })
+        _ = try store.captures.addFile(captureID: capture, source: InputStream(data: bytes), file: StoreFixture.photo)
+        try store.captures.seal(captureID: capture)
+        let sha = try #require(try store.sync.uploads().first?.sha256)
+        let transport = URLSessionTransport()
+
+        var sending = sender()
+        #expect(try engine(sending).run(allowLarge: true) == .synced())
+        #expect(tasks.going.count == 4)
+        var shuffled = tasks.going.shuffled()
+        let sent = [shuffled.removeFirst(), shuffled.removeFirst()]
+        tasks.run(sent, through: transport, to: sending)
+        tasks.drop(shuffled)
+        sending = sender()
+
+        guard case .ok(.session(let session)) = try hub.openUpload(sha256: sha, size: Int64(bytes.count)) else {
+            Issue.record("the Hub has no upload session of the Blob sent in part")
+            return
+        }
+        let index = { (one: FakeTasks.Started) in Int64(one.task.label.split(separator: "/")[1])! }
+        #expect(Set(session.received) == Set(sent.map(index)))
+        #expect(try engine(sending).run(allowLarge: true) == .synced())
+        #expect(Set(tasks.going.map(index)) == Set(shuffled.map(index)))
+        tasks.run(tasks.going.shuffled(), through: transport, to: sending)
+        #expect(try engine(sending).run(allowLarge: true) == .synced())
+
+        #expect(try store.sync.uploads().isEmpty)
+        let commit = try #require(try store.db.outboxRows(in: TransferState.allCases).first { $0.entityID == capture })
+        #expect(try MutationResult.decoded(commit.result)?.result == .applied)
+        #expect(try store.db.cached(entity: "capture", id: capture) != nil)
+        #expect(tasks.going.isEmpty)
     }
 
     /// The title of the note the Suggestion hub_session.py seeds proposes, the one this accept edits it to, and the
