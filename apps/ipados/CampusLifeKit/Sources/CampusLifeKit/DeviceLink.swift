@@ -182,16 +182,17 @@ public final class DeviceLink: @unchecked Sendable {
 
     /// One sync pass with the latest link. A token the vault has replaced since the pass began is refused once the
     /// new one is used, so the pass runs once more with the new one; only a refused latest token is unauthorized.
-    public func sync(allowLarge: Bool) throws -> SyncOutcome {
+    /// stopping: as SyncEngine.run takes it.
+    public func sync(allowLarge: Bool, stopping: @escaping () -> Bool = { false }) throws -> SyncOutcome {
         lock.lock()
         defer { lock.unlock() }
         guard let record = vault.read() else { return .notPaired }
         try settle(record)
         var link = HubLink(url: record.hubURL, hubID: record.hubID, token: record.latest)
-        var outcome = try engineFor(link).run(allowLarge: allowLarge)
+        var outcome = try engineFor(link).run(allowLarge: allowLarge, stopping: stopping)
         if outcome == .unauthorized, let latest = current(), latest.token != link.token {
             link = latest
-            outcome = try engineFor(link).run(allowLarge: allowLarge)
+            outcome = try engineFor(link).run(allowLarge: allowLarge, stopping: stopping)
         }
         if case .synced = outcome {
             try vault.worked(link.token)

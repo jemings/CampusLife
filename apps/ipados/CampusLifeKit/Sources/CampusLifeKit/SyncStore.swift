@@ -9,6 +9,13 @@ public final class SyncStore {
         public let size: Int64
         public let state: TransferState
         public let file: URL
+
+        public init(sha256: String, size: Int64, state: TransferState, file: URL) {
+            self.sha256 = sha256
+            self.size = size
+            self.state = state
+            self.file = file
+        }
     }
 
     public struct Outgoing: Sendable, Hashable {

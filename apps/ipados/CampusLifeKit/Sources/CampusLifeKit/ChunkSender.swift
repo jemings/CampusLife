@@ -5,6 +5,9 @@ import Wire
 public enum ChunksSent: Sendable, Hashable {
     /// Every chunk asked for went to the Hub.
     case sent
+    /// The chunks are handed to the system's tasks, which send them without this pass: the Blob stays uploading, and a
+    /// later pass finalizes it once the Hub's received list is whole (#16 PR6 P3).
+    case inFlight
     /// The copy is gone, or ends before a chunk.
     case copyGone
     /// The copy is there but a read of it failed.
@@ -19,6 +22,10 @@ public protocol ChunkSender: Sendable {
     /// Sends chunks of blob; chunk i is bytes [i * chunkSize, min((i + 1) * chunkSize, size)) of its copy. Throws
     /// HubTrouble when an answer does not come.
     func send(_ chunks: [Int64], of blob: SyncStore.Upload, chunkSize: Int64, to hub: HubClient) throws -> ChunksSent
+
+    /// As each pass starts, with the Blobs the Hub holds a session of, and with none once an outcome only the user can
+    /// mend ends one: whatever this sender left going that a pass would not ask for now goes (#16 PR6 P3).
+    func sweep(keeping uploading: [SyncStore.Upload], for hub: HubClient)
 }
 
 /// Sends one chunk after another and waits for each answer, as a pass in the foreground does.
@@ -55,4 +62,7 @@ public struct ForegroundChunkSender: ChunkSender {
         }
         return .sent
     }
+
+    /// Each send ends before it returns, so nothing is left going.
+    public func sweep(keeping uploading: [SyncStore.Upload], for hub: HubClient) {}
 }

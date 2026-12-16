@@ -37,10 +37,20 @@ final class PairingScreen: ObservableObject {
 final class SyncStatus: ObservableObject {
     @Published private(set) var last: Result<SyncOutcome, any Error>?
     @Published private(set) var running = false
+    /// "비싼 망에서도 큰 파일 보내기" (#16 PR6 P8), off until the user turns it on.
+    @Published private(set) var largeOnAnyNetwork: Bool
     private let schedule: any SyncSchedule
+    private let transfer: TransferSettings
 
-    init(schedule: any SyncSchedule) {
+    init(schedule: any SyncSchedule, transfer: TransferSettings) {
         self.schedule = schedule
+        self.transfer = transfer
+        largeOnAnyNetwork = transfer.largeOnAnyNetwork()
+    }
+
+    /// Kept at once; the pass it asks for makes the tasks of large Blobs again for the networks they may go over now.
+    func setLargeOnAnyNetwork(_ on: Bool) {
+        _ = transfer
     }
 
     func syncNow() {

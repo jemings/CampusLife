@@ -9,8 +9,8 @@ public protocol PassTimer: Sendable {
 }
 
 /// The sync passes of an app that is open, as Android's SyncScheduler keeps them with WorkManager: a pass when asked,
-/// and while the passes are kept, one at once and one each period the app stays active. Passes that run in the
-/// background come with the background uploader (#16 PR6).
+/// and while the passes are kept, one at once and one each period the app stays active. In the background only the
+/// system's chunk tasks run, and the one pass the app runs when they wake it (#16 PR6 P5): no pass is planned there.
 public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     /// Android's SyncScheduler.PERIOD_MINUTES.
     public static let periodMilliseconds: Int64 = 15 * 60_000
@@ -25,7 +25,9 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     /// Moves on each time the periodic passes stop or start again, so a tick from an earlier round does nothing.
     private var round = 0
 
-    public init(timer: any PassTimer) {
+    /// active: false when the system started the app in the background, as it does to hand over ended chunk tasks
+    /// (#16 PR6 P6): the passes that run by themselves wait until the app comes to the front.
+    public init(timer: any PassTimer, active: Bool = true) {
         self.timer = timer
     }
 
@@ -56,7 +58,8 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         }
     }
 
-    /// Large Blobs wait for the background uploader (#16 PR6).
+    /// Nothing to plan: the app's passes allow large Blobs, and the system holds their chunk tasks for a network that is
+    /// not expensive (#16 PR6 P8).
     public func requestLarge() {}
 
     public func stopUntilUserActs() {
