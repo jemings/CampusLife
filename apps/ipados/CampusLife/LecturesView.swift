@@ -59,7 +59,6 @@ struct LecturesView: View {
 /// them, its files and its recordings (#16 PR8d decisions 6, 9 and 11). Each reads its own session, so another
 /// window's 강의 상세 never changes it.
 struct LectureDetailView: View {
-    @ObservedObject var screen: LecturesScreen
     let session: String
     let jump: (Locator) -> Void
     let toNote: (String) -> Void
@@ -71,7 +70,6 @@ struct LectureDetailView: View {
         screen: LecturesScreen, session: String, jump: @escaping (Locator) -> Void, toNote: @escaping (String) -> Void,
         toMaterial: @escaping (MaterialShelf.Entry) -> Void, play: @escaping (Lectures.Segment) -> Void
     ) {
-        self.screen = screen
         self.session = session
         self.jump = jump
         self.toNote = toNote
@@ -130,7 +128,6 @@ struct LectureDetailView: View {
         .navigationTitle(reading.detail?.session.title ?? "강의 상세")
         .onAppear { reading.open(session: session) }
         .onDisappear { reading.close() }
-        .onChange(of: screen.passes) { reading.reload() }
     }
 
     @ViewBuilder private func note(_ detail: Lectures.Detail) -> some View {
