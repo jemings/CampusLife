@@ -334,7 +334,7 @@ def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list
         ]
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
-    box = course_policy.box() if course_policy.asks_for_box(snap, accepted_write(snap, suggestion["action"], proposed, {}, new_id())) else ""
+    box = course_policy.box() if course_policy.has_control(surface.kind, surface.held) else ""
     accept = (
         f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}{box}'
         f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
@@ -404,11 +404,13 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     if result["result"] == "duplicate":
         return sent_before([result["original"]], f"/items/{went}" if went else None)
     said = [skipped_line(typed, taken) for typed, taken in surface.skipped(form)]
+    course = await admin.core.db.read(lambda snap: _saved_course(snap, mutation_id, went))
     if result["result"] == "applied" and said:
         link = f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else ""
-        return page("Accepted", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + link)
+        told = await admin.core.db.read(lambda snap: course_policy.lines(snap, course, mutation_id)) if course else ""
+        return page("Accepted", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + told + link)
     if result["result"] == "applied":
-        return RedirectResponse(f"/items/{went}" if went else "/inbox", status_code=303)
+        return RedirectResponse((f"/items/{went}?saved={mutation_id}" if course else f"/items/{went}") if went else "/inbox", status_code=303)
     link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
     return page("Not accepted as sent", f"<p>{escape(answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
                 status=409)
@@ -419,6 +421,12 @@ def _course_save(snap: Snapshot, suggestion: dict, edits: dict, mutation_id: str
     accept makes."""
     write = accepted_write(snap, suggestion["action"], suggestion["proposed"], edits, mutation_id)
     return None if write is None else course_policy.judged(snap, write, mutation_id, confirmed, at)
+
+
+def _saved_course(snap: Snapshot, mutation_id: str, went: str | None) -> dict | None:
+    """The course the accept saved the default of, whose page says what changed (course_policy.lines)."""
+    save = course_policy.saved(snap, mutation_id)
+    return store.get(snap, EntityRef(Entity.ITEM, went)) if went and save is not None and save.course_id == went else None
 
 
 def _needs_its_page(snap: Snapshot, sid: str, mutation_id: str) -> bool:

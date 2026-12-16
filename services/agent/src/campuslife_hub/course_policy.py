@@ -1,12 +1,14 @@
-"""A course's default cloud_policy saved from the Hub Item form (#8 decision 32(b), D8).
+"""A course's default cloud_policy saved from the Hub's pages (#8 decision 32(b), D8).
 
 A write that makes the default cloud_allowed, where it was not, needs the box 이 과목은 녹음 처리 허용을 확인함: the Hub
 refuses it unticked, whatever the form sends. Every way the Hub's own pages write a course's default asks the one
-judgment (judged): the Item form (a new course, an edit), a Suggestion accepted on its page, and a conflict taken on
-the Conflicts page; the Inbox's accept of several leaves such a Suggestion to its page. Every save that changes the default is recorded in
+judgment (judged) on the values it sends: the Item form (a new course, an edit), a Suggestion accepted on its page, and
+a conflict taken on the Conflicts page; the Inbox's accept of several does not accept such a Suggestion and sends it to
+its page. A form that draws the default's control draws the box whatever the value it shows (has_control), since the
+value sent is the user's to choose. Every save that changes the default is recorded in
 course_default_policy_saves under its Mutation's id before the applier takes it, the confirmation with it, so the record
 holds one row a form however often it is sent, and a default made cloud_allowed through the form always has its
-confirmation. The page after the save reads that row and the applier's result of the same id: what changed, the
+confirmation. The course's page after the save, which each of the paths goes to (?saved=), reads that row and the applier's result of the same id: what changed, the
 confirmation, and, when the default was made stricter, that the files already kept are not changed (D8: a course
 default is what a new Attachment resolves to) with the way to the Captures page, where they are restricted.
 
@@ -17,6 +19,7 @@ row; the Item page says so for a cloud_allowed default without one.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from html import escape
 
@@ -139,7 +142,7 @@ def lines(runner: Tx | Snapshot, course: dict, mutation_id: str | None, again: b
         result = mutations.first_result(runner, save.mutation_id)
         if result is None:
             said.append(f"<p>No result is on record for this save; the default is now {escape(_shown(now))}.</p>")
-        elif KEY in result.get("applied_fields", []):
+        elif result["result"] == "applied" and KEY in result.get("applied_fields", [KEY]):
             said.append(f"<p>Saved: default_cloud_policy {escape(_shown(save.from_policy))} → {escape(_shown(save.to_policy))}.</p>")
             if tightened(save.from_policy, save.to_policy):
                 said.append(f'<p class="warning">{NOT_APPLIED}: <a href="/">Captures</a></p>')
@@ -155,6 +158,12 @@ def lines(runner: Tx | Snapshot, course: dict, mutation_id: str | None, again: b
     return "".join(said)
 
 
+def has_control(kind: str | None, keys: Iterable[str]) -> bool:
+    """Whether a form of an Item of kind drawing keys can set a course's default: it draws the box then, whatever the
+    value the control shows, as the user may choose cloud_allowed there."""
+    return kind == "course" and KEY in keys
+
+
 def asks_for_box(runner: Tx | Snapshot, write: dict | None) -> bool:
     """Whether a page whose form may send write draws the box: write sets a course's default to cloud_allowed where it
     was not."""
@@ -165,5 +174,5 @@ def asks_for_box(runner: Tx | Snapshot, write: dict | None) -> bool:
 def box() -> str:
     """The box beside the default on a course's form."""
     return (f'<p><label><input type="checkbox" name="{CONFIRM}" value="yes"> {CONFIRM_LABEL}</label> '
-            "<small>Needed to make the default cloud_allowed: a new file of this course that names no policy is then cloud_allowed, and "
+            "<small>Needed only when the default is made cloud_allowed: a new file of this course that names no policy is then cloud_allowed, and "
             "it and what is made of it may go to the providers outside this computer on the allow-list. Kept on this Hub.</small></p>")

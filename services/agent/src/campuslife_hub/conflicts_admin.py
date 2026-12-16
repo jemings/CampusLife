@@ -270,7 +270,13 @@ async def resolve_form(request: Request, record_id: str) -> Response:
                         f'stays in the trash. Take them together with the values they go with.</p><p><a href="/conflicts/{escape(record_id)}">'
                         "Back to the conflict</a></p>", status=409)
         batch.insert(0, {"mutation_id": str(restore_id), "op": "restore", "entity": target.entity.value, "id": target.id})
-    return await _answered(admin, batch, record_id)
+    course = target.id if await admin.core.db.read(lambda snap: course_policy.saved(snap, mutation_id)) is not None else None
+    return await _answered(admin, batch, record_id, course)
+
+
+def _course_lines(snap: Snapshot, course_id: str, mutation_id: str) -> str:
+    course = store.get(snap, EntityRef(Entity.ITEM, course_id))
+    return "" if course is None else course_policy.lines(snap, course, mutation_id)
 
 
 def _taking(target: EntityRef, taken: dict[str, dict]) -> dict:
@@ -292,24 +298,26 @@ def _could_take(trashed: dict, target: EntityRef, taken: dict[str, dict], mutati
     return could_be_created(target.entity, taking, mutation_id)
 
 
-async def _answered(admin: Admin, batch: list[dict], record_id: str) -> Response:
+async def _answered(admin: Admin, batch: list[dict], record_id: str, course: str | None = None) -> Response:
     """The record is resolved once the resolve is applied, or is a conflict: then what changed since is kept in a record
-    of the resolve's own, which the page links. A refused one resolves nothing."""
+    of the resolve's own, which the page links. A refused one resolves nothing. A resolve that saved course's default
+    goes to the course's page, which says what changed (course_policy.lines)."""
     results = await apply_as_hub(admin, batch)
     outcomes = [outcome_of(result) for result in results]
     if all(result["result"] == "duplicate" for result in results):
         return sent_before(outcomes, None)
     resolved = outcomes[-1]
     if all(outcome["result"] == "applied" for outcome in outcomes):
-        return RedirectResponse("/conflicts", status_code=303)
+        return RedirectResponse(f"/items/{course}?saved={batch[-1]['mutation_id']}" if course else "/conflicts", status_code=303)
     rows = "".join(f"<li>{escape(answer(result))}</li>" for result in results)
     if len(batch) == 2 and outcomes[0]["result"] == "applied" and resolved["result"] == "rejected":
         return page("Restored without the values", "<p>The Item was taken out of the trash, but the values could not be written and the "
                     f'conflict stays open.</p><ul>{rows}</ul><p><a href="/conflicts/{escape(record_id)}">Back to the conflict</a></p>', status=409)
     if resolved["result"] == "conflict":
         kept = "".join(f'<li><a href="/conflicts/{escape(record)}">Compare what changed since</a></li>' for record in resolved["conflict_record_ids"])
+        told = await admin.core.db.read(lambda snap: _course_lines(snap, course, batch[-1]["mutation_id"])) if course else ""
         return page("Resolved in part", f"<p>The conflict is resolved, but some values had changed since its page was drawn; they are kept "
-                    f"as a conflict of their own.</p><ul>{rows}{kept}</ul><p><a href=\"/conflicts\">Back to the conflicts</a></p>")
+                    f"as a conflict of their own.</p><ul>{rows}{kept}</ul>{told}<p><a href=\"/conflicts\">Back to the conflicts</a></p>")
     back = f"/conflicts/{record_id}"
     return page("Not resolved", f"<ul>{rows}</ul><p><a href=\"{escape(back)}\">Back to the conflict</a></p>", status=409)
 
