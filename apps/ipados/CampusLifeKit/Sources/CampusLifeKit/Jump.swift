@@ -71,10 +71,10 @@ extension Recording {
     /// the recording, or when the segment it falls in is not held (purged).
     public func place(_ ms: Int64) -> Jump? {
         guard let timeline, let last = segments.keys.max(), ms >= 0,
-              let starts = timeline.segmentStarts(segments: Int64(segments.count) + 0 * last)
+              let starts = timeline.segmentStarts(segments: last + 1)
         else { return nil }
         let seq = Self.bisectRight(starts, ms) - 1
-        guard seq >= 0, let blob = segments[Int64(seq)] ?? segments.values.first else { return nil }
+        guard seq >= 0, let blob = segments[Int64(seq)] else { return nil }
         return .media(blob: blob, offsetMs: ms - starts[seq])
     }
 

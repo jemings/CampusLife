@@ -21,6 +21,7 @@ public enum NoteStatus: Sendable, Hashable {
             return 0
         }
         if count("pending") + count("running") + count("retry_wait") > 0 { return .making }
+        if hasNote { return .none }
         if count("blocked") > 0 {
             var reasons: [String] = []
             if case .object(let byCode)? = summary["blocked_reasons"] { reasons = byCode.keys.sorted() }
@@ -84,14 +85,14 @@ public struct NoteShown: Sendable, Hashable {
                 }
             }
             var answer: Int?
-            if case .integer(let index)? = payload["answer"], 0 <= index {
+            if case .integer(let index)? = payload["answer"], 0 <= index, index < Int64(choices.count) {
                 answer = Int(index)
             }
             var explanation: String?
             if case .string(let said)? = payload["explanation"] { explanation = said }
             return .quiz(question: text, choices: choices, answer: answer, explanation: explanation)
         default:
-            return .paragraph(text)
+            return .other(type: block.type, text: text)
         }
     }
 }
