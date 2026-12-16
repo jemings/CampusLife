@@ -65,6 +65,10 @@ struct MaterialShelfTests {
         return try row("relation", id, ["id": .string(id), "from": .string(from), "type": .string(type), "to": .string(to)])
     }
 
+    static func day(_ date: String) -> JSONValue {
+        .object(["date": .string(date), "tz": .string("Asia/Seoul")])
+    }
+
     static let c1 = "00000000-0000-4000-8000-000000000011"
     static let c2 = "00000000-0000-4000-8000-000000000012"
     static let c3 = "00000000-0000-4000-8000-000000000013"
@@ -137,7 +141,7 @@ struct MaterialShelfTests {
     @Test func aCaptureAboutALectureSessionShowsItsFilesUnderTheSessionsCourse() throws {
         let shelf = MaterialShelf.of([
             try Self.item(Self.course, kind: "course", title: "자료구조"),
-            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": .string("2026-03-23")]),
+            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-23")]),
             try Self.capture(Self.c1, at: "2026-03-23T00:30:00.000Z"),
             try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "4주차.pdf"),
             try Self.relation("capture:\(Self.c1)", "item:\(Self.session)"),
@@ -146,6 +150,35 @@ struct MaterialShelfTests {
         let entry = try #require(shelf.courses.first?.entries.first)
         #expect(entry.id == Self.a1)
         #expect(entry.session == MaterialShelf.Session(id: Self.session, title: "4주차", date: "2026-03-23"))
+    }
+
+    @Test func withinACourseTheLatestSessionsFilesComeFirstWhateverTheCaptureDates() throws {
+        let earlier = "16fd2706-8baf-433b-82eb-8c7fada847db"
+        let shelf = MaterialShelf.of([
+            try Self.item(Self.course, kind: "course", title: "자료구조"),
+            try Self.item(earlier, kind: "lecture_session", title: "3주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-16")]),
+            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-23")]),
+            try Self.capture(Self.c1, at: "2026-03-30T00:00:00.000Z"),
+            try Self.capture(Self.c2, at: "2026-03-24T00:00:00.000Z"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "3주차.pdf"),
+            try Self.attachment(Self.a2, capture: Self.c2, blob: "2", name: "4주차.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(earlier)"),
+            try Self.relation("attachment:\(Self.a2)", "item:\(Self.session)"),
+        ])
+
+        #expect(shelf.courses.first?.entries.map(\.id) == [Self.a2, Self.a1])
+    }
+
+    @Test func aSessionWhoseCourseIsNotCachedStillHasItsFilesInItsLectureDetail() throws {
+        let rows = [
+            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-23")]),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "4주차.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+        ]
+
+        let detail = try #require(Lectures.detail(Self.session, in: rows))
+        #expect(detail.materials.map(\.id) == [Self.a1])
+        #expect(detail.materials.first?.session?.date == "2026-03-23")
     }
 
     @Test func aFileAboutNoCourseIsUnfiledAndOneAboutTwoShowsUnderEach() throws {
@@ -278,7 +311,7 @@ struct MaterialShelfTests {
         let shelf = MaterialShelf.of([
             try Self.item(Self.course, kind: "course", title: "자료구조"),
             try Self.item(Self.otherCourse, kind: "course", title: "알고리즘"),
-            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": .string("2026-03-23")]),
+            try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-23")]),
             try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
             try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
             try Self.relation("attachment:\(Self.a1)", "item:\(Self.otherCourse)"),
