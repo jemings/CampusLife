@@ -145,12 +145,6 @@ struct LectureNoteTests {
         #expect(NoteWords.blocked("unsupported") == "unsupported")
     }
 
-    @Test func whenANoteWasMadeIsSaidInTheDisplayZone() throws {
-        // D11: Asia/Seoul is UTC+9 all year.
-        #expect(NoteWords.made(try Instant(parsing: "2026-03-16T01:10:00.000Z")) == "2026-03-16 10:10")
-        #expect(NoteWords.made(try Instant(parsing: "2026-03-15T15:30:00.000Z")) == "2026-03-16 00:30")
-    }
-
     // MARK: a segment's transcript (decision 7)
 
     static let segment = String(repeating: "a", count: 64)

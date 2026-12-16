@@ -217,6 +217,51 @@ final class LecturesAppTests {
         #expect(one.note == .missing(.none))
     }
 
+    // MARK: a pass reaches every 강의 상세 open (#16 PR8d re-review row 1)
+
+    static let firstNote = "4d5e6f70-8a9b-4c0d-9e1f-2a3b4c5d6e7f"
+    static let newerNote = "5e6f7081-9a0b-4d1e-8f2a-3b4c5d6e7f80"
+
+    /// A lecture note of the first session; its body is not fetched here.
+    static func note(_ id: String, at createdAt: String, rev: Int64) -> Change {
+        change(.artifact, id, rev, [
+            "id": .string(id), "artifact_type": .string("lecture_note"), "subject_ref": .string("item:\(session)"),
+            "job_key": .string("lecture_note:\(session)"), "pipeline_version": .string("1"), "input_hashes": .array([]),
+            "content_blob": .string(pdf), "created_at": .string(createdAt),
+        ])
+    }
+
+    /// Only AppServices.reload, as after a pass: no view and no reload of the detail by hand.
+    @Test func aPassThatDeletesTheOpenSessionLeavesItsDetailGone() async throws {
+        try pullSessions()
+        let services = AppServices(parts: parts)
+        let detail = services.lectures.detailScreen()
+        detail.open(session: Self.session)
+        #expect(await eventually { detail.note == .missing(.none) })
+
+        try pull([Change(entity: .item, id: Self.session, rev: 4, deleted: true)])
+        services.reload()
+
+        #expect(await eventually { detail.note == .gone }, "\(String(describing: detail.note))")
+        #expect(detail.detail == nil)
+    }
+
+    @Test func aPassThatBringsANewerNoteShowsItInTheOpenDetail() async throws {
+        try pullSessions()
+        try pull([Self.note(Self.firstNote, at: "2026-03-16T01:00:00.000Z", rev: 4)])
+        let services = AppServices(parts: parts)
+        let detail = services.lectures.detailScreen()
+        detail.open(session: Self.session)
+        #expect(await eventually { detail.detail?.current?.id == Self.firstNote })
+
+        try pull([Self.note(Self.newerNote, at: "2026-03-16T05:00:00.000Z", rev: 5)])
+        services.reload()
+
+        #expect(await eventually { detail.detail?.current?.id == Self.newerNote },
+                "\(String(describing: detail.detail?.current?.id))")
+        #expect(detail.detail?.previous.map(\.id) == [Self.firstNote])
+    }
+
     // MARK: playing a copy without an extension (decision 10)
 
     /// A short AAC recording made as the test runs, saved as the copies are: named by its sha256, no extension.

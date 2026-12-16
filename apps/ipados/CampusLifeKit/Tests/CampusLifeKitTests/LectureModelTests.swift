@@ -119,6 +119,21 @@ struct LectureModelTests {
         #expect(lectures.state.detail == nil)
     }
 
+    /// A pass reads the session open again quietly: one the Hub deleted meanwhile is gone, not the note it showed
+    /// (#16 PR8d re-review row 1).
+    @Test func aQuietReloadOfASessionDeletedMeanwhileEndsGone() throws {
+        let rows = Box([try LecturesTests.session(Self.s1, "2주차", date: nil), try noted(Self.s1, LecturesTests.n1, text: "노트")])
+        let lectures = LectureModel(rows: { rows.value }, files: rig.materials(), run: Self.now)
+        lectures.open(session: Self.s1)
+        #expect(Self.texts(lectures.state.note) == ["노트"])
+
+        rows.value = [try LecturesTests.session(Self.s1, "2주차", date: nil, deleted: true)]
+        lectures.reloadOpen()
+
+        #expect(lectures.state.note == .gone)
+        #expect(lectures.state.detail == nil)
+    }
+
     @Test func theNoteOfAnEarlierSessionThatEndsLastDoesNotReplaceTheOneOpenNow() throws {
         let rows = [
             try LecturesTests.session(Self.s1, "2주차", date: nil), try noted(Self.s1, LecturesTests.n1, text: "앞 강의"),

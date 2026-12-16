@@ -241,8 +241,12 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(showing(app, "열린 충돌이 없습니다.").waitForExistence(timeout: Self.wait))
         XCTAssertFalse(showing(app, "트리 정리").exists)
         open(app, section: "notes")
+        // The kept value reaches the notes list only once the Hub took the resolve and a pull brought the note back.
         let body = showing(app, "트리는 계층을 이루는 비선형 구조다.")
-        XCTAssertTrue(body.waitForExistence(timeout: Self.wait))
+        if !body.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the notes list does not show the kept value")
+        }
     }
 
     func testAcceptingASuggestionFromTheInboxMakesItsItem() {
