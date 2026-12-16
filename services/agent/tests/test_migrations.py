@@ -380,3 +380,26 @@ def test_migration_0017_records_a_blob_an_earlier_send_reached_twice_once():
     migrate(conn)
 
     assert sends_reached(conn) == [("q1", segment)]
+
+
+def test_migration_0018_gives_a_new_and_an_older_database_an_empty_append_only_record_of_course_default_saves():
+    """#8 decision 32(b): the Hub's own record of each course default its Item form saved, one row a form."""
+    old, new = connect(), connect()
+    migrate(old, MIGRATIONS[:17])
+
+    migrate(old)
+    migrate(new)
+
+    for conn in (old, new):
+        assert user_version(conn) == len(MIGRATIONS)
+        assert [row[1] for row in conn.execute("PRAGMA table_info(course_default_policy_saves)")] == [
+            "mutation_id", "course_id", "from_policy", "to_policy", "confirmed", "at"]
+        assert conn.execute("SELECT count(*) FROM course_default_policy_saves").fetchone() == (0,)
+        row = (NOTE_ID, NOTE_ID, "local_only", "cloud_allowed", 1, "2026-03-02T01:00:00.000Z")
+        conn.execute("INSERT INTO course_default_policy_saves VALUES (?, ?, ?, ?, ?, ?)", row)
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO course_default_policy_saves VALUES (?, ?, ?, ?, ?, ?)", row)
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE course_default_policy_saves SET confirmed = 0")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM course_default_policy_saves")
