@@ -78,6 +78,12 @@ public final class LectureModel: @unchecked Sendable {
                 state.forks = forks
             }
         }
+        reloadOpen()
+    }
+
+    /// Reads the session open again, as after a pass, without the list: its note is read again only when another one
+    /// is now the one to show.
+    public func reloadOpen() {
         lock.lock()
         let open = opened
         lock.unlock()

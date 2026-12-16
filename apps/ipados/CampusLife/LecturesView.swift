@@ -56,7 +56,8 @@ struct LecturesView: View {
 }
 
 /// "강의 상세": the session's AI note and how the Hub's jobs stand, the notes before it, the user's notes forked from
-/// them, its files and its recordings (#16 PR8d decisions 6, 9 and 11).
+/// them, its files and its recordings (#16 PR8d decisions 6, 9 and 11). Each reads its own session, so another
+/// window's 강의 상세 never changes it.
 struct LectureDetailView: View {
     @ObservedObject var screen: LecturesScreen
     let session: String
@@ -64,10 +65,24 @@ struct LectureDetailView: View {
     let toNote: (String) -> Void
     let toMaterial: (MaterialShelf.Entry) -> Void
     let play: (Lectures.Segment) -> Void
+    @StateObject private var reading: LectureDetailScreen
+
+    init(
+        screen: LecturesScreen, session: String, jump: @escaping (Locator) -> Void, toNote: @escaping (String) -> Void,
+        toMaterial: @escaping (MaterialShelf.Entry) -> Void, play: @escaping (Lectures.Segment) -> Void
+    ) {
+        self.screen = screen
+        self.session = session
+        self.jump = jump
+        self.toNote = toNote
+        self.toMaterial = toMaterial
+        self.play = play
+        _reading = StateObject(wrappedValue: screen.detailScreen())
+    }
 
     var body: some View {
         List {
-            if let detail = screen.detail, detail.session.id == session {
+            if let detail = reading.detail, detail.session.id == session {
                 if let course = detail.course {
                     Text(course + (detail.session.date.map { " · " + $0 } ?? "")).foregroundStyle(.secondary)
                 }
@@ -76,11 +91,11 @@ struct LectureDetailView: View {
                     Section("이전 노트") {
                         ForEach(detail.previous) { version in
                             Button(version.createdAt.map { "\($0)" } ?? version.id) {
-                                screen.open(session: session, note: version.id)
+                                reading.open(session: session, note: version.id)
                             }
                         }
-                        if case .read(let shown)? = screen.note, shown.previous {
-                            Button("최신 노트로") { screen.open(session: session) }
+                        if case .read(let shown)? = reading.note, shown.previous {
+                            Button("최신 노트로") { reading.open(session: session) }
                         }
                     }
                 }
@@ -106,19 +121,20 @@ struct LectureDetailView: View {
                         }
                     }
                 }
-            } else if screen.note == .gone {
+            } else if reading.note == .gone {
                 Text("이 강의가 이 iPad에 더 이상 없습니다.")
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle(screen.detail?.session.title ?? "강의 상세")
-        .onAppear { screen.open(session: session) }
-        .onDisappear { screen.close() }
+        .navigationTitle(reading.detail?.session.title ?? "강의 상세")
+        .onAppear { reading.open(session: session) }
+        .onDisappear { reading.close() }
+        .onChange(of: screen.passes) { reading.reload() }
     }
 
     @ViewBuilder private func note(_ detail: Lectures.Detail) -> some View {
-        switch screen.note {
+        switch reading.note {
         case .reading?, nil:
             ProgressView("노트를 여는 중…")
         case .read(let shown)?:
