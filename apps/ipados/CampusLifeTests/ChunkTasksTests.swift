@@ -192,14 +192,15 @@ final class ChunkTasksTests {
 
     /// The app on UITestHub, which pairs and has no upload endpoint, with a sealed Capture of a Blob over the large size
     /// (here 5 bytes): a pass that allows large Blobs asks the Hub and defers the Blob; one that does not leaves it
-    /// waiting for a cheaper network.
-    func app(wake: Wake, settings: any SettingsStore = DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!))
-        throws -> (services: AppServices, parts: Parts)
-    {
+    /// waiting for a cheaper network. active: false is the app the system started in the background, where the woken
+    /// pass is the only pass.
+    func app(
+        wake: Wake, active: Bool, settings: any SettingsStore = DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    ) throws -> (services: AppServices, parts: Parts) {
         let launch = try UITestHub.launch("seeded", trouble: nil)
         let parts = try Parts(
             at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: launch.transports,
-            notifications: CountingCenter(), settings: settings, largeBlobBytes: 5
+            notifications: CountingCenter(), settings: settings, active: active, largeBlobBytes: 5
         )
         launch.started(parts)
         let db = try StoreDatabase(path: launch.directory.appending(path: "store.db").path)
@@ -223,7 +224,7 @@ final class ChunkTasksTests {
     @Test func aWokenPassGivesTheSystemItsCompletionAndSendsLargeBlobs() async throws {
         let time = HeldTime()
         let wake = Wake(time: time)
-        let (services, _) = try app(wake: wake)
+        let (services, _) = try app(wake: wake, active: false)
         let called = Ends()
         wake.hold("campuslife.chunks") { called.add(ChunkTask(id: 0, label: "", url: nil, authorization: nil, cheapOnly: false), nil) }
 
@@ -237,7 +238,7 @@ final class ChunkTasksTests {
     }
 
     @Test func aPassOfTheAppInTheFrontSendsLargeBlobsToo() async throws {
-        let (services, _) = try app(wake: Wake(time: HeldTime()))
+        let (services, _) = try app(wake: Wake(time: HeldTime()), active: true)
 
         services.status.syncNow()
 
@@ -248,7 +249,7 @@ final class ChunkTasksTests {
     @Test func aWokenPassWhoseTimeRanOutStopsBeforeItsPullAndEndsItsTimeOnce() async throws {
         let time = HeldTime(expireAtOnce: true)
         let wake = Wake(time: time)
-        let (services, _) = try app(wake: wake)
+        let (services, _) = try app(wake: wake, active: false)
 
         wake.finishedEvents("campuslife.chunks")
 
@@ -330,5 +331,169 @@ final class ChunkTasksTests {
         #expect(live is BackgroundChunkSender)
         #expect(tested is ForegroundChunkSender)
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: "upload-chunks").path))
+    }
+
+    // MARK: Fix 1 of #172
+
+    /// #16 PR6 P5: a chunk task that ends while the app is in the background asks for a pass, which waits for the
+    /// front; the woken pass is the only one there.
+    @Test func aTaskThatEndsWhileTheAppIsInTheBackgroundRunsNoPassBesidesTheWokenOne() async throws {
+        let held = HeldTasks()
+        let launch = try UITestHub.launch("seeded", trouble: nil)
+        let transports = Transports(pairing: launch.transports.pairing, hub: launch.transports.hub, chunks: { _ in held })
+        let parts = try Parts(
+            at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: transports,
+            notifications: CountingCenter(),
+            settings: DefaultsStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString))), active: false
+        )
+        let services = AppServices(parts: parts, wake: Wake(time: HeldTime()))
+        let sender = try #require(parts.sender as? BackgroundChunkSender)
+
+        sender.finished(ChunkTask(id: 1, label: "\(Self.sha)/0/4", url: nil, authorization: nil, cheapOnly: false), answer: nil)
+        try await Task.sleep(for: .seconds(2))
+
+        #expect(services.status.last == nil)
+    }
+
+    /// The app's own session hands each task's end to the sender the app made from Transports.live, which takes the
+    /// chunk file away and asks for a pass.
+    @Test func anEndTheAppsSessionReportsReachesTheSenderMadeFromTheLiveTransports() async throws {
+        let asked = Ends()
+        _ = try Parts.sender(.live, directory: directory, largeBlobBytes: 5, largeOnAnyNetwork: { false }, requestPass: {
+            asked.add(ChunkTask(id: 0, label: "pass", url: nil, authorization: nil, cheapOnly: false), nil)
+        })
+        let chunk = directory.appending(path: "upload-chunks/\(Self.sha)-0-4")
+        try Data("0123".utf8).write(to: chunk)
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:9/v1/blobs/uploads/\(Self.sha)/chunks/0")!)
+        request.httpMethod = "PUT"
+        let task = URLSessionChunkTasks.shared.anyNetwork.uploadTask(with: request, fromFile: chunk)
+        task.taskDescription = "\(Self.sha)/0/4"
+        task.resume()
+        task.cancel()
+
+        #expect(await eventually { !asked.all.isEmpty })
+        #expect(await eventually { !FileManager.default.fileExists(atPath: chunk.path) })
+    }
+
+    /// The tasks the system hands back to the app: what Parts.sender gives them as their end.
+    final class Handing: ChunkTasks, @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: Transports.Ended?
+
+        var ended: Transports.Ended? {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return kept
+            }
+            set {
+                lock.lock()
+                kept = newValue
+                lock.unlock()
+            }
+        }
+
+        func tasks() -> [ChunkTask] { [] }
+        func start(_ request: HubRequest, file: URL, label: String, cheapOnly: Bool) {}
+        func cancel(_ task: ChunkTask) {}
+    }
+
+    /// A refusal an ended task carries reaches the Blob's next send in the sender Parts makes, and a pass is asked for.
+    @Test func aRefusalAnEndCarriesReachesTheNextSendOfTheSenderTheAppMakes() throws {
+        let system = Handing()
+        let launch = try UITestHub.launch("seeded", trouble: nil)
+        let transports = Transports(pairing: launch.transports.pairing, hub: launch.transports.hub, chunks: { ended in
+            system.ended = ended
+            return system
+        })
+        let asked = Ends()
+        let sender = try Parts.sender(transports, directory: directory, largeBlobBytes: 5, largeOnAnyNetwork: { false }, requestPass: {
+            asked.add(ChunkTask(id: 0, label: "pass", url: nil, authorization: nil, cheapOnly: false), nil)
+        })
+        let hub = HubClient(base: URL(string: "http://127.0.0.1:9/")!, hubID: Self.hubID, token: Self.token, transport: URLSessionTransport())
+        let request = try hub.chunkRequest(sha256: Self.sha, index: 0)
+        let body = Data(#"{"code":"chunk_mismatch","message":"other bytes"}"#.utf8)
+        let ended = try #require(system.ended)
+
+        ended(
+            ChunkTask(id: 1, label: "\(Self.sha)/0/4", url: request.url, authorization: request.headers["Authorization"], cheapOnly: true),
+            HubResponse(status: 409, headers: [HubClient.hubIDHeader: Self.hubID], body: body)
+        )
+
+        #expect(asked.all.count == 1)
+        let upload = SyncStore.Upload(sha256: Self.sha, size: 10, state: .uploading, file: try blob("0123456789"))
+        guard case .refused(let refused) = try sender.send([0, 1, 2], of: upload, chunkSize: 4, to: hub) else {
+            Issue.record("the refusal did not reach the send")
+            return
+        }
+        #expect(refused.code == .chunkMismatch)
+    }
+
+    /// The body of a refusal comes back through a real session, so its code can be judged.
+    @Test func aRefusalsBodyComesBackThroughARealSession() async throws {
+        let body = #"{"code":"chunk_mismatch","message":"other bytes"}"#
+        let server = try LoopbackServer { _ in
+            .answer(status: 409, headers: [HubClient.hubIDHeader: Self.hubID, "Content-Type": "application/json"], body: body)
+        }
+        let ends = Ends()
+        let tasks = session().ending { ends.add($0, $1) }
+        tasks.start(try hub(server).chunkRequest(sha256: Self.sha, index: 0), file: try blob("0123"), label: "\(Self.sha)/0/4", cheapOnly: false)
+
+        #expect(await eventually { ends.all.count == 1 })
+        let answer = try #require(ends.all.first?.answer)
+        guard case .refused(let refused) = try hub(server).judge(answer) else {
+            Issue.record("a 409 was taken")
+            return
+        }
+        #expect(refused.code == .chunkMismatch)
+    }
+
+    /// What happened, in order.
+    final class Steps: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [String] = []
+
+        var all: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return kept
+        }
+
+        func add(_ step: String) {
+            lock.lock()
+            kept.append(step)
+            lock.unlock()
+        }
+    }
+
+    final class StepTime: BackgroundTime, @unchecked Sendable {
+        let steps: Steps
+
+        init(_ steps: Steps) {
+            self.steps = steps
+        }
+
+        func begin(expired: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier {
+            steps.add("begin")
+            return UIBackgroundTaskIdentifier(rawValue: 7)
+        }
+
+        func end(_ id: UIBackgroundTaskIdentifier) {
+            steps.add("end \(id.rawValue)")
+        }
+    }
+
+    /// #16 PR6 P6: the woken pass holds its time before it gives the completion back, and ends that same time.
+    @Test func theWokenPassHoldsItsTimeBeforeItGivesTheCompletionBackAndEndsThatTime() async throws {
+        let steps = Steps()
+        let wake = Wake(time: StepTime(steps))
+        let (services, _) = try app(wake: wake, active: false)
+        wake.hold("campuslife.chunks") { steps.add("completion") }
+
+        wake.finishedEvents("campuslife.chunks")
+
+        #expect(await eventually { outcome(services) != nil })
+        #expect(await eventually { steps.all.count == 3 })
+        #expect(steps.all == ["begin", "completion", "end 7"])
     }
 }

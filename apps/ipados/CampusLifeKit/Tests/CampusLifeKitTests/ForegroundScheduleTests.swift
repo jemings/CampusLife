@@ -247,4 +247,39 @@ final class ForegroundScheduleTests {
         timer.advance(by: 3 * Self.period)
         #expect(passes.count == 2)
     }
+
+    /// #16 PR6 P5: in the background the woken pass is the only pass; one asked for there, as a chunk task ends,
+    /// waits and runs once as the app comes to the front.
+    @Test func aPassAskedForInTheBackgroundWaitsAndRunsOnceAsTheAppComesToTheFront() {
+        schedule.keepPeriodic()
+        timer.advance(by: 0)
+        #expect(passes.count == 1)
+        schedule.wentToBackground()
+
+        schedule.requestSync()
+        schedule.requestSync()
+        timer.advance(by: 2 * Self.period)
+        #expect(passes.count == 1)
+
+        schedule.becameActive()
+        timer.advance(by: 0)
+        #expect(passes.count == 2)
+        timer.advance(by: Self.period - 1)
+        #expect(passes.count == 2)
+    }
+
+    @Test func aPassAskedForByAnAppStartedInTheBackgroundRunsOnlyOnceItComesToTheFront() {
+        let woken = ForegroundSchedule(timer: timer, active: false)
+        woken.use(pass: { [passes] in try passes.pass() }, ended: { [passes] in passes.end($0) })
+
+        woken.requestSync()
+        timer.advance(by: 2 * Self.period)
+        #expect(passes.count == 0)
+
+        woken.becameActive()
+        timer.advance(by: 0)
+        #expect(passes.count == 1)
+        timer.advance(by: 2 * Self.period)
+        #expect(passes.count == 1)
+    }
 }

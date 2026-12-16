@@ -435,4 +435,78 @@ struct BackgroundChunkSenderTests {
         #expect(hub.asked("GET", "/v1/changes").count == 1)
         #expect(try store.sync.standing()?.cursor == 1)
     }
+
+    // MARK: Fix 1 of #172
+
+    /// A chunk file that cannot be written now, as on a full disk, leaves the Blob uploading for a later pass; the
+    /// pass goes on to the other Blobs and the pull.
+    @Test func aChunkFileThatCannotBeWrittenLeavesTheBlobUploadingAndThePassGoesOn() throws {
+        _ = try sealedCapture(F.nist448)
+        _ = try sealedCapture(F.abc)
+        try Data("not a directory".utf8).write(to: directory)
+
+        let outcome = try engine(sender()).run(allowLarge: true)
+
+        #expect(outcome == .synced())
+        #expect(hub.asked("GET", "/v1/changes").count == 1)
+        #expect(try states() == [F.nist448SHA: .uploading, F.abcSHA: .uploading])
+        #expect(tasks.labels == ["\(F.abcSHA)/0/4"])
+    }
+
+    @Test func theTasksAlreadyGoingStayWhenTheNextChunkFileCannotBeWritten() throws {
+        _ = try sealedCapture(F.nist448)
+        let sending = sender()
+        let engine = engine(sending)
+        #expect(try engine.run(allowLarge: true) == .synced())
+        let first = tasks.going
+        try FileManager.default.removeItem(at: directory)
+        try Data("not a directory".utf8).write(to: directory)
+        tasks.drop(Array(first.prefix(1)))
+
+        #expect(try engine.run(allowLarge: true) == .synced())
+
+        #expect(tasks.labels == Self.labels(F.nist448SHA, 1...3))
+        #expect(tasks.cancelled.isEmpty)
+        #expect(try states() == [F.nist448SHA: .uploading])
+        #expect(hub.asked("GET", "/v1/changes").count == 2)
+    }
+
+    /// A refusal answered to a task made with a token since replaced is not the Hub's word on the new one.
+    @Test func aRefusalOfATokenSinceReplacedIsNotTheHubsWordOnTheNewOne() throws {
+        _ = try sealedCapture(F.nist448)
+        let sending = sender()
+        #expect(try engine(sending).run(allowLarge: true) == .synced())
+        let old = tasks.going
+        tasks.drop(old)
+        hub.token = "newer-token"
+        let refused = Data(#"{"code":"unauthorized","message":"an old token"}"#.utf8)
+        for one in old {
+            sending.finished(one.task, answer: HubResponse(status: 401, headers: [HubClient.hubIDHeader: FakeHub.hubID], body: refused))
+        }
+
+        #expect(try engine(sending, client(token: "newer-token")).run(allowLarge: true) == .synced())
+
+        #expect(tasks.going.map(\.task.authorization) == Array(repeating: "Bearer newer-token", count: 4))
+    }
+
+    /// Decision 14: a Blob over the large size waits; one of exactly that size does not.
+    @Test func aBlobOfExactlyTheLargeSizeGoesOverAnyNetworkAndOneByteOverWaits() throws {
+        _ = try sealedCapture(F.nist448)
+        #expect(try engine(sender(largeBlobBytes: 56), largeBlobBytes: 56).run(allowLarge: true) == .synced())
+        #expect(tasks.going.count == 4)
+        #expect(tasks.going.allSatisfy { !$0.task.cheapOnly })
+
+        #expect(try engine(sender(largeBlobBytes: 55), largeBlobBytes: 55).run(allowLarge: true) == .synced())
+        #expect(tasks.going.count == 4)
+        #expect(tasks.going.allSatisfy { $0.task.cheapOnly })
+    }
+
+    @Test func aBlobOfExactlyOneChunkGoesFromItsOwnFile() throws {
+        _ = try sealedCapture("abcd")
+
+        #expect(try engine(sender()).run(allowLarge: true) == .synced())
+
+        #expect(tasks.going.map(\.file) == (try store.sync.uploads()).map(\.file))
+        #expect(chunkFiles().isEmpty)
+    }
 }
