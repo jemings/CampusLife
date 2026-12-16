@@ -174,7 +174,7 @@ struct NoteBlockView: View {
         VStack(alignment: .leading, spacing: 6) {
             shape
             if block.refs.isEmpty {
-                EmptyView()
+                Text("근거 없음").font(.caption).foregroundStyle(.secondary)
             } else {
                 ForEach(Array(block.refs.enumerated()), id: \.offset) { refIndex, locator in
                     Button(locator.text(.korean)) { jump(locator) }
