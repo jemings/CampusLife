@@ -40,7 +40,7 @@ struct MaterialsModelTests {
             {"id": "00000000-0000-4000-8000-000000000021", "capture_id": "00000000-0000-4000-8000-000000000011",
              "blob_sha256": "\(original)", "role": "file", "original_filename": "\(name)", "cloud_policy": "local_only"}
             """.utf8))
-        return MaterialShelf.Entry(attachment: attachment, createdAt: nil, material: material, session: nil)
+        return MaterialShelf.Entry(attachment: attachment, createdAt: nil, material: material, sessions: [])
     }
 
     let opens = Opens()

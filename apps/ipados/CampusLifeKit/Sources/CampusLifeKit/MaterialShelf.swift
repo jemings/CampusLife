@@ -10,14 +10,17 @@ public struct MaterialShelf {
         public let date: String?
     }
 
-    /// A file Attachment, when its Capture was made, what it opens, and the session it is about.
+    /// A file Attachment, when its Capture was made, what it opens, and the lecture sessions it is about, the latest first.
     public struct Entry: Sendable, Hashable, Identifiable {
         public let attachment: Attachment
         public let createdAt: Instant?
         public let material: Material
-        public let session: Session?
+        public let sessions: [Session]
 
         public var id: String { attachment.id }
+
+        /// The latest session the file is about.
+        public var session: Session? { sessions.first }
 
         /// The Blob a view of this file opens: the original PDF or the current rendition; nil when it opens nothing.
         public var viewedBlob: String? {
@@ -58,10 +61,12 @@ public struct MaterialShelf {
     /// The cache rows the shelf is read from.
     public static let entities: [String] = ["attachment", "capture", "artifact", "item", "relation"]
 
-    /// The file Attachments of rows, each with what Material.of opens for it from the cached Artifacts, under every
+    /// The file Attachments of rows, each with what Material.of opens for it from the cached Artifacts, once under every
     /// course a Relation ties it, its Capture or its Blob to, directly or through a lecture session of that course;
-    /// those tied to none are unfiled. Courses go by title; within one, the latest session first, then the newest
-    /// Capture, a Capture not cached last. A row this build cannot read is left out.
+    /// those tied to no course are unfiled, once. An entry carries the sessions of its course and those whose course is
+    /// not cached, so a lecture detail finds the files about its session whether or not its course is cached. Courses go
+    /// by title; within one, the latest session first, a file about none last, then the newest Capture, a Capture not
+    /// cached last. A row this build cannot read is left out.
     public static func of(_ rows: [CachedRow]) -> Shelf {
         let read = Rows(rows)
         var filed: [String: [Entry]] = [:]
@@ -70,11 +75,15 @@ public struct MaterialShelf {
             let places = read.places(of: attachment)
             let createdAt = read.captures[attachment.captureID]?.createdAt
             let material = materialOf(attachment, read.artifacts)
-            if places.isEmpty {
-                unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, session: nil))
+            if places.courses.isEmpty {
+                unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, sessions: latestFirst(places.courseless)))
             }
-            for (course, session) in places {
-                filed[course, default: []].append(Entry(attachment: attachment, createdAt: createdAt, material: material, session: session))
+            for (course, sessions) in places.courses {
+                let entry = Entry(
+                    attachment: attachment, createdAt: createdAt, material: material,
+                    sessions: latestFirst(sessions + places.courseless)
+                )
+                filed[course, default: []].append(entry)
             }
         }
         let courses = filed.compactMap { id, entries -> Course? in
@@ -135,6 +144,17 @@ public struct MaterialShelf {
         }
     }
 
+    private static func latestFirst(_ sessions: [Session]) -> [Session] {
+        sessions.sorted { one, other in
+            switch (one.date, other.date) {
+            case (let a?, let b?) where a != b: return a > b
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return one.id < other.id
+            }
+        }
+    }
+
     private static func newestFirst(_ one: Entry, _ other: Entry) -> Bool {
         let oneDate = one.session?.date ?? ""
         let otherDate = other.session?.date ?? ""
@@ -190,12 +210,14 @@ public struct MaterialShelf {
             return of.first { $0.originalFilename != nil } ?? of.first
         }
 
-        /// The courses attachment is about, each with the lecture session it came through, if it did.
-        func places(of attachment: Attachment) -> [(String, Session?)] {
+        /// What attachment is about: each course, with its lecture sessions the attachment is about, and the lecture
+        /// sessions whose course is not cached.
+        func places(of attachment: Attachment) -> (courses: [String: [Session]], courseless: [Session]) {
             let ends: Set<String> = [
                 "attachment:\(attachment.id)", "capture:\(attachment.captureID)", "blob:\(attachment.blobSHA256)",
             ]
-            var found: [String: Session?] = [:]
+            var courses: [String: [String: Session]] = [:]
+            var courseless: [String: Session] = [:]
             for relation in relations {
                 let other: String
                 if ends.contains(relation.from) {
@@ -208,16 +230,19 @@ public struct MaterialShelf {
                 guard other.hasPrefix("item:"), let item = items[String(other.dropFirst("item:".count))] else { continue }
                 switch item.kind.rawValue {
                 case "course":
-                    if found[item.id] == nil { found[item.id] = .some(nil) }
+                    if courses[item.id] == nil { courses[item.id] = [:] }
                 case "lecture_session":
+                    let session = Session(id: item.id, title: item.title, date: Lectures.date(of: item))
                     if let course = MaterialShelf.stringField(item, "course_id"), items[course] != nil {
-                        found[course] = .some(Session(id: item.id, title: item.title, date: MaterialShelf.stringField(item, "date")))
+                        courses[course, default: [:]][session.id] = session
+                    } else {
+                        courseless[session.id] = session
                     }
                 default:
                     break
                 }
             }
-            return found.map { ($0.key, $0.value) }
+            return (courses.mapValues { Array($0.values) }, Array(courseless.values))
         }
     }
 }

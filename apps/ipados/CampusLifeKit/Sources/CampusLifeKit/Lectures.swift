@@ -107,7 +107,7 @@ public enum Lectures {
             .sorted { ($0.rev, $0.id) > ($1.rev, $1.id) }
             .map { Fork(id: $0.id, title: $0.title) }
         let shelf = MaterialShelf.of(rows)
-        let materials = (shelf.courses.flatMap(\.entries) + shelf.unfiled).filter { $0.session?.id == sessionID }
+        let materials = (shelf.courses.flatMap(\.entries) + shelf.unfiled).filter { $0.sessions.contains { session in session.id == sessionID } }
         var seen: Set<String> = []
         return Detail(
             session: session, course: session.courseID.flatMap { read.items[$0]?.title }, current: current, previous: previous,
@@ -140,10 +140,14 @@ public enum Lectures {
         return string(current?["content_blob"])
     }
 
+    /// The calendar date of a lecture session's local_date field; nil when the field is not that object.
+    static func date(of item: Item) -> String? {
+        if case .object(let local)? = item.fields["date"] { return string(local["date"]) }
+        return nil
+    }
+
     private static func sessionOf(_ item: Item) -> Session {
-        var date: String?
-        if case .object(let local)? = item.fields["date"] { date = string(local["date"]) }
-        return Session(id: item.id, title: item.title, date: date, courseID: string(item.fields["course_id"]))
+        Session(id: item.id, title: item.title, date: date(of: item), courseID: string(item.fields["course_id"]))
     }
 
     private static func version(_ artifact: [String: JSONValue]) -> NoteVersion? {
