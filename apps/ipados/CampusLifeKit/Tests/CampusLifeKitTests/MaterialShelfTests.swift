@@ -160,13 +160,16 @@ struct MaterialShelfTests {
             try Self.item(Self.session, kind: "lecture_session", title: "4주차", fields: ["course_id": .string(Self.course), "date": Self.day("2026-03-23")]),
             try Self.capture(Self.c1, at: "2026-03-30T00:00:00.000Z"),
             try Self.capture(Self.c2, at: "2026-03-24T00:00:00.000Z"),
+            try Self.capture(Self.c3, at: "2026-04-06T00:00:00.000Z"),
             try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "3주차.pdf"),
             try Self.attachment(Self.a2, capture: Self.c2, blob: "2", name: "4주차.pdf"),
+            try Self.attachment(Self.a3, capture: Self.c3, blob: "3", name: "계획서.pdf"),
             try Self.relation("attachment:\(Self.a1)", "item:\(earlier)"),
             try Self.relation("attachment:\(Self.a2)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a3)", "item:\(Self.course)"),
         ])
 
-        #expect(shelf.courses.first?.entries.map(\.id) == [Self.a2, Self.a1])
+        #expect(shelf.courses.first?.entries.map(\.id) == [Self.a2, Self.a1, Self.a3])
     }
 
     @Test func aSessionWhoseCourseIsNotCachedStillHasItsFilesInItsLectureDetail() throws {
@@ -179,6 +182,116 @@ struct MaterialShelfTests {
         let detail = try #require(Lectures.detail(Self.session, in: rows))
         #expect(detail.materials.map(\.id) == [Self.a1])
         #expect(detail.materials.first?.session?.date == "2026-03-23")
+    }
+
+    static let missingCourse = "8ba7b810-9dad-41d1-80b4-00c04fd430ca"
+    static let earlierSession = "16fd2706-8baf-433b-82eb-8c7fada847db"
+    static let thirdSession = "16fd2706-8baf-433b-82eb-8c7fada847dc"
+
+    static func lecture(_ id: String, _ title: String, course: String = course, date: String = "2026-03-23") throws -> CachedRow {
+        try item(id, kind: "lecture_session", title: title, fields: ["course_id": .string(course), "date": day(date)])
+    }
+
+    func materialIDs(_ session: String, in rows: [CachedRow]) throws -> [String] {
+        try #require(Lectures.detail(session, in: rows)).materials.map(\.id)
+    }
+
+    @Test func aFileAboutTwoSessionsWhoseCourseIsNotCachedIsUnfiledOnceAndInBothLectureDetails() throws {
+        let rows = [
+            try Self.lecture(Self.session, "4주차"),
+            try Self.lecture(Self.earlierSession, "3주차", date: "2026-03-16"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.earlierSession)"),
+        ]
+
+        #expect(MaterialShelf.of(rows).unfiled.map(\.id) == [Self.a1])
+        #expect(try materialIDs(Self.session, in: rows) == [Self.a1])
+        #expect(try materialIDs(Self.earlierSession, in: rows) == [Self.a1])
+    }
+
+    @Test func twoRelationsToOneSessionWhoseCourseIsNotCachedShowTheFileOnce() throws {
+        let shelf = MaterialShelf.of([
+            try Self.lecture(Self.session, "4주차"),
+            try Self.capture(Self.c1, at: "2026-03-23T00:30:00.000Z"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "4주차.pdf"),
+            try Self.relation("capture:\(Self.c1)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+        ])
+
+        #expect(shelf.unfiled.map(\.id) == [Self.a1])
+    }
+
+    @Test func aFileAboutTwoSessionsOfACachedCourseIsInTheCourseOnceAndInBothLectureDetails() throws {
+        let rows = [
+            try Self.item(Self.course, kind: "course", title: "자료구조"),
+            try Self.lecture(Self.session, "4주차"),
+            try Self.lecture(Self.earlierSession, "3주차", date: "2026-03-16"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.earlierSession)"),
+        ]
+
+        let shelf = MaterialShelf.of(rows)
+        #expect(shelf.courses.first?.entries.map(\.id) == [Self.a1])
+        #expect(shelf.unfiled.isEmpty)
+        #expect(try materialIDs(Self.session, in: rows) == [Self.a1])
+        #expect(try materialIDs(Self.earlierSession, in: rows) == [Self.a1])
+    }
+
+    @Test func aFileOfACachedCourseAboutASessionWhoseCourseIsNotCachedStaysInItsCourseAndIsInTheLectureDetail() throws {
+        let rows = [
+            try Self.item(Self.otherCourse, kind: "course", title: "알고리즘"),
+            try Self.lecture(Self.session, "4주차"),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.otherCourse)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+        ]
+
+        let shelf = MaterialShelf.of(rows)
+        #expect(shelf.courses.map(\.id) == [Self.otherCourse])
+        #expect(shelf.courses.first?.entries.map(\.id) == [Self.a1])
+        #expect(shelf.unfiled.isEmpty)
+        #expect(try materialIDs(Self.session, in: rows) == [Self.a1])
+    }
+
+    @Test func aFileInTwoCourseGroupsIsOneRowInTheLectureDetailOfASessionItIsAbout() throws {
+        let rows = [
+            try Self.item(Self.course, kind: "course", title: "자료구조"),
+            try Self.item(Self.otherCourse, kind: "course", title: "알고리즘"),
+            try Self.lecture(Self.session, "4주차", course: Self.missingCourse),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "공통.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.course)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.otherCourse)"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+        ]
+
+        #expect(MaterialShelf.of(rows).courses.map { $0.entries.map(\.id) } == [[Self.a1], [Self.a1]])
+        #expect(try materialIDs(Self.session, in: rows) == [Self.a1])
+    }
+
+    @Test func aSessionDateThatIsNotALocalDateIsNoDateOnTheShelf() throws {
+        func sessionRow(_ id: String, _ date: JSONValue?) throws -> CachedRow {
+            var fields: [String: JSONValue] = ["course_id": .string(Self.course)]
+            if let date { fields["date"] = date }
+            return try Self.item(id, kind: "lecture_session", title: "세션", fields: fields)
+        }
+        let shelf = MaterialShelf.of([
+            try Self.item(Self.course, kind: "course", title: "자료구조"),
+            try sessionRow(Self.session, .string("2026-03-23")),
+            try sessionRow(Self.earlierSession, .null),
+            try sessionRow(Self.thirdSession, nil),
+            try Self.attachment(Self.a1, capture: Self.c1, blob: "1", name: "1.pdf"),
+            try Self.attachment(Self.a2, capture: Self.c2, blob: "2", name: "2.pdf"),
+            try Self.attachment(Self.a3, capture: Self.c3, blob: "3", name: "3.pdf"),
+            try Self.relation("attachment:\(Self.a1)", "item:\(Self.session)"),
+            try Self.relation("attachment:\(Self.a2)", "item:\(Self.earlierSession)"),
+            try Self.relation("attachment:\(Self.a3)", "item:\(Self.thirdSession)"),
+        ])
+
+        let entries = try #require(shelf.courses.first?.entries)
+        #expect(entries.count == 3)
+        #expect(entries.allSatisfy { $0.session != nil && $0.session?.date == nil })
     }
 
     @Test func aFileAboutNoCourseIsUnfiledAndOneAboutTwoShowsUnderEach() throws {
