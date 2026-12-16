@@ -33,7 +33,7 @@ final class URLSessionChunkTasks: NSObject, ChunkTasks, URLSessionDataDelegate, 
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
-        configuration.allowsExpensiveNetworkAccess = true
+        configuration.allowsExpensiveNetworkAccess = !cheapOnly
         configuration.allowsConstrainedNetworkAccess = !cheapOnly
         return configuration
     }

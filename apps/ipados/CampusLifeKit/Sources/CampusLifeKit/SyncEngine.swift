@@ -202,7 +202,7 @@ public final class SyncEngine: @unchecked Sendable {
                 case .sent:
                     break
                 case .inFlight:
-                    break
+                    return .moved
                 case .copyGone:
                     return try copyLost(blob)
                 case .copyUnreadable:

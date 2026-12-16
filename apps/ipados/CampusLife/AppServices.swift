@@ -186,7 +186,7 @@ struct Transports: Sendable {
     var chunks: (@Sendable (_ ended: @escaping Ended) -> any ChunkTasks)? = nil
 
     static var live: Transports {
-        Transports(pairing: PairingTransport(), hub: { URLSessionTransport() }, chunks: nil)
+        Transports(pairing: PairingTransport(), hub: { URLSessionTransport() }, chunks: { URLSessionChunkTasks.shared.ending($0) })
     }
 }
 
