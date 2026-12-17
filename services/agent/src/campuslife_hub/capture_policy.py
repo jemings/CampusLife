@@ -15,7 +15,7 @@ Loosen (decision 32(a)): the same, the other way (local_only or cloud_allowed), 
 then, for the Blob of each file the applier let go, the jobs its policy held back (BLOCKED policy_blocked) are retried,
 each only when nothing still holds the Blob back from that job's provider: a stricter policy on the same bytes
 (another Attachment, D2, or an open conflict) or a provider that does not take the policy. Such a Capture has no note
-planner; a lecture's recordings and photos are let go from their session's page (lectures.allow_cloud), which plans the
+planner; a lecture's recordings, photos and files are let go from their session's page (lectures.allow_cloud), which plans the
 note again.
 
 A patch's id is made of the way, the page's seed, the file and the choice: the form sent again with the same choice
@@ -267,7 +267,7 @@ async def loosen(core: Core, gateway: ProviderGateway | None, capture_id: str, s
     patches are duplicates and a job still held back is retried then."""
     done = await _patch(core, capture_id, seen, to, seed, LOOSEN, NotLoosenable(
         "Loosen from the Captures page a Capture about no lecture session: it names the Capture's files, what each is now, and local_only or "
-        "cloud_allowed. A lecture's recordings and photos are let go from their session's page."))
+        "cloud_allowed. A lecture's recordings, photos and files are let go from their session's page."))
     let_go = [done.held[attachment_id] for attachment_id, result in zip(done.order, done.results) if result["result"] in LET_GO]
 
     def run_again(tx: Tx) -> list[str]:
