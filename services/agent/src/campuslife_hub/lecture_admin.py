@@ -319,10 +319,21 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
 
 
-def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
+def _inexact(snap: Snapshot, images: Sequence[lectures.Input]) -> str:
+    """시각이 부정확 (PR6c decision 8): the images placed on a recording by a time that comes from their EXIF or a clock
+    their device marked low (lectures.placed_inexactly). Only this page says so; the devices do not know."""
+    if not images:
+        return ""
+    names = ", ".join(files_of(snap, each.sha256) for each in images)
+    return (f"<p><small>시각이 부정확: {names}. When each was taken comes from its EXIF or a clock its device does not "
+            "vouch for, so its place on the recording may be off.</small></p>")
+
+
+def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]],
+                  inexact: Sequence[lectures.Input] = ()) -> str:
     session = seen.session
     parts = [f"<p>{escape(' · '.join(part for part in (session.date, session.course) if part))}</p>", "<h2>AI note</h2>",
-             _note_html(snap, seen, body, quotes)]
+             _note_html(snap, seen, body, quotes), _inexact(snap, inexact)]
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
     parts.append(_job_line(admin, session.id, seen.job))
@@ -364,7 +375,10 @@ async def session_page(request: Request, session_id: str) -> Response:
     body = await _body(admin, seen.shown) if seen.shown is not None else None
     locators = [ref for block in (body or {}).get("blocks", []) if isinstance(block, Mapping) for ref in block.get("refs", []) if isinstance(ref, Mapping)]
     quotes = await evidence.quotes(admin.core, locators)
-    return page(seen.session.title, await admin.core.db.read(lambda snap: _session_page(admin, snap, seen, body, quotes)))
+    images, recordings = await admin.core.db.read(
+        lambda snap: (lectures.seen_images(snap, session_id), lectures.recordings_of(lectures.session_inputs(snap, session_id))))
+    inexact = await asyncio.to_thread(lambda: [each for each in images if lectures.placed_inexactly(admin.core.blobs, each, recordings)])
+    return page(seen.session.title, await admin.core.db.read(lambda snap: _session_page(admin, snap, seen, body, quotes, inexact)))
 
 
 def _forked(snap: Snapshot, session_id: str, artifact_id: str) -> tuple[str, dict] | None:

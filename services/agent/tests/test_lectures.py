@@ -32,6 +32,7 @@ from campuslife_hub.search.scope import Filter
 
 HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 32
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 32
 HEX_ID = re.compile(r"\b[0-9a-f]{64}\b")
 REPLY = {"blocks": [block("paragraph", "강의", "B:1")], "suggestions": []}
 OTHER_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=b"\x01\x02\x03\x04")
@@ -149,9 +150,11 @@ async def test_a_photo_goes_to_the_provider_without_its_exif_and_with_its_pictur
 
 @pytest.mark.parametrize(("data", "state", "outcome"), [
     (HEIC, JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION),
-    (PNG, JobState.FAILED, OutcomeCode.UNSUPPORTED),
-], ids=["heic", "png"])
-async def test_a_photo_that_is_not_a_jpeg_is_not_sent(tmp_path, data, state, outcome):
+    (PNG, JobState.FAILED, OutcomeCode.CORRUPT),
+    (WEBP, JobState.FAILED, OutcomeCode.UNSUPPORTED),
+], ids=["heic", "broken png", "webp"])
+async def test_a_photo_that_is_not_a_whole_jpeg_or_png_is_not_sent(tmp_path, data, state, outcome):
+    """A PNG is seen since #8 PR6c (decision 7), once it reads as a whole one; HEIC and WEBP stay as they were."""
     async with lecture_hub(tmp_path) as hub:
         await hub.photos(await hub.session(), data)
         await hub.settle()

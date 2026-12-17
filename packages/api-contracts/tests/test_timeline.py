@@ -3,6 +3,7 @@ import json
 import pytest
 
 from campuslife_contracts import Contract, bundled_contract, capture_ms, contract_root, position_at, segment_at, segment_starts
+from campuslife_contracts.timeline import position_at_wall, wall_at
 from campuslife_contracts.fixtures import layout_problems
 from campuslife_contracts.timeline import discover_timeline_vectors, timeline_vector_problems
 
@@ -204,3 +205,43 @@ def test_timeline_vectors_sit_under_an_operation(tmp_path):
         "fixtures/timeline/position/deeper: vectors sit directly under position",
         "fixtures/timeline/position/notes.txt: not a .json file",
     ]
+
+
+# #8 PR6c decision 8: an image's wall-clock time on a recording (Python only, no vectors, as segment_at).
+
+WALL = 1772411400000
+"""ANDROID's one anchor: its start (mono BOOT) at this wall-clock time."""
+
+
+def test_a_wall_clock_time_is_placed_on_the_recording_through_its_anchor():
+    assert position_at_wall(ANDROID, WALL + 50_040) == 50_000
+    assert position_at_wall(ANDROID, WALL + 130_040) == 100_000
+    assert position_at_wall(ANDROID, WALL + 500_040) == 440_000
+
+
+def test_a_wall_clock_time_outside_the_recording_has_no_place():
+    assert position_at_wall(ANDROID, WALL - 1) is None
+    assert position_at_wall(ANDROID, WALL + 500_051) is None
+    assert position_at_wall(ANDROID, 0) is None
+
+
+def test_the_anchor_nearest_the_time_is_read():
+    """A recording whose clock drifted from the wall clock has a second anchor; a time near it is read through it."""
+    drifted = {**ANDROID, "anchors": [{"wall_ms": WALL, "mono_ns": BOOT}, {"wall_ms": WALL + 400_000, "mono_ns": BOOT + 410_040 * MS}]}
+
+    assert position_at_wall(drifted, WALL + 400_000) == 350_000
+    assert position_at_wall(drifted, WALL + 50_040) == 50_000
+    assert wall_at(drifted, BOOT + 410_040 * MS) == WALL + 400_000
+    assert wall_at(drifted, BOOT + 50_040 * MS) == WALL + 50_040
+
+
+def test_a_monotonic_time_reads_as_the_wall_clock_time_of_its_anchor():
+    assert wall_at(ANDROID, BOOT) == WALL
+    assert wall_at(ANDROID, BOOT + 50_040 * MS + 999_999) == WALL + 50_040
+    assert wall_at(ANDROID, BOOT - 2 * MS) == WALL - 2
+
+
+def test_a_wall_clock_time_and_its_place_turn_into_each_other():
+    for ms in (0, 50_040, 99_000, 360_040, 450_000):
+        mono = BOOT + ms * MS
+        assert position_at_wall(ANDROID, wall_at(ANDROID, mono)) == position_at(ANDROID, mono)

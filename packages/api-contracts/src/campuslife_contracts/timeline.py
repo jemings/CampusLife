@@ -2,7 +2,8 @@
 
 A capture-anchored media_time is a position on the recording a Capture's timeline describes, its audio_segment
 Attachments joined in seq order. These functions turn a segment's own offset and a photo's shutter time into such a
-position, and a position back into its segment and offset (segment_at, which has no vectors: #8 decision 22). The caller makes sure a mono_ns comes from the timeline's boot: the clock restarts with each boot, and the
+position, a position back into its segment and offset (segment_at, which has no vectors: #8 decision 22), and a
+wall-clock time into a position and back (position_at_wall and wall_at, which have none either: #8 PR6c). The caller makes sure a mono_ns comes from the timeline's boot: the clock restarts with each boot, and the
 functions cannot tell. All three read the events in mono_ns order, events of the same mono_ns as listed (a stable
 sort). capture_ms is null past int64, which no language holds.
 
@@ -81,6 +82,22 @@ def segment_at(timeline: dict, segments: int, place_ms: int) -> tuple[int, int] 
         return None
     seq = bisect_right(starts, place_ms) - 1
     return seq, place_ms - starts[seq]
+
+
+def wall_at(timeline: dict, mono_ns: int) -> int:
+    """The wall-clock time (Unix ms) at the monotonic time mono_ns, read through the anchor nearest it in clock
+    order (the first of equals): its wall_ms moved by the monotonic time between them, whole milliseconds down.
+    No vectors (#8 PR6c decision 13)."""
+    anchor = min(timeline["anchors"], key=lambda each: abs(each["mono_ns"] - mono_ns))
+    return anchor["wall_ms"] + (mono_ns - anchor["mono_ns"]) // NS_PER_MS
+
+
+def position_at_wall(timeline: dict, wall_ms: int) -> int | None:
+    """The position on the recording at the wall-clock time wall_ms (Unix ms), position_at of the monotonic time the
+    anchor nearest it (the first of equals) gives; None outside the recording. An image's time, which is a wall
+    clock's, is placed on a recording this way (#8 PR6c decision 8). No vectors (#8 PR6c decision 13)."""
+    anchor = min(timeline["anchors"], key=lambda each: abs(each["wall_ms"] - wall_ms))
+    return position_at(timeline, anchor["mono_ns"] + (wall_ms - anchor["wall_ms"]) * NS_PER_MS)
 
 
 OPERATIONS = {
