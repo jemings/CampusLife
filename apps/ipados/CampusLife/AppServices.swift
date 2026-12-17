@@ -237,7 +237,7 @@ struct Parts {
         self.transfer = transfer
         let sender = try Self.sender(
             transports, directory: directory, largeBlobBytes: largeBlobBytes,
-            largeOnAnyNetwork: { transfer.largeOnAnyNetwork() }, requestPass: { schedule.requestSync() }
+            largeOnAnyNetwork: { transfer.largeOnAnyNetwork() }, requestPass: { }
         )
         self.sender = sender
         link = DeviceLink(

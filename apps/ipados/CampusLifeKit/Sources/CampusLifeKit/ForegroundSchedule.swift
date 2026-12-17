@@ -82,7 +82,6 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
         if active { return }
         active = true
         let wanted = waiting
-        waiting = false
         if kept {
             startRound()
         } else if wanted {
@@ -130,11 +129,6 @@ public final class ForegroundSchedule: SyncSchedule, @unchecked Sendable {
     private func run() {
         lock.lock()
         asked = false
-        guard active else {
-            waiting = true
-            lock.unlock()
-            return
-        }
         let pass = self.pass
         let ended = self.ended
         lock.unlock()
