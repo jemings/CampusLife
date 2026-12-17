@@ -52,6 +52,8 @@ def respond(request: dict) -> dict:
         if op is Op.RENDER:
             _entry(request["entry"])(path, request["params"], limits, Path(request["out"]), tuple(request["tool"]))
             return {"status": Status.OK}
+        if op is Op.PAGES:
+            return _entry(request["entry"])(path, request["params"], limits, Path(request["out"]))
         extracted: Extracted = _entry(request["entry"])(path, request["params"], limits)
     except Refused as refused:
         return {"status": refused.status, "reason": refused.reason}

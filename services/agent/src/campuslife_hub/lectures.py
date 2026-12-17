@@ -21,6 +21,11 @@ A file (role file or text) about the session is an input too (PR6a decision 3): 
 Lectures is given), and the note reads the text blocks of its current extraction, each labelled with the file's name
 and page. The note waits while any file is still being read: its reading state is the file pipeline's own
 (Files.status, which is files.source_status), and the end of identify or of any reader plans the session again.
+A file whose extraction found pages without a text layer (a scanned PDF) has those pages read by a vision model
+(ocr.pdf, decision 6; ocr_spec): the extractor child draws each page as a PNG, the Hub sends it through the gateway as
+SEE, keeping each page read in the job's work directory so a retry or an approval sends only the pages left, and the
+ocr Artifact, subject the PDF's Blob, holds a page block for each page read. The note waits for it too and reads its
+blocks after the file's text.
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
 model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
 whatever is set when it runs; the Artifact records the one the gateway sent to.
@@ -29,11 +34,14 @@ whatever is set when it runs; the Artifact records the one the gateway sent to.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import stat
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -49,8 +57,12 @@ from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
+from .extract import png
 from .extract.framework import IDENTIFY
 from .extract.framework import PLANNER as FILES_PLANNER
+from .extract.limits import Limits
+from .extract.protocol import Op
+from .extract.running import Answer, run_child, unsafe
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
@@ -62,6 +74,7 @@ from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
+    from .blobs import BlobStore
     from .core import Core
     from .extract.framework import Files
     from .job_runner import JobContext, JobRegistry
@@ -70,16 +83,21 @@ log = logging.getLogger(__name__)
 
 TRANSCRIBE = "transcribe.segment"
 SEE = "see.photo"
+OCR = "ocr.pdf"
 NOTE = "lecture.note"
 TRANSCRIPT = "transcript"
 IMAGE_DESCRIPTION = "image_description"
 """What a photo shows, as a model described it: an open artifact_type, its body artifact/body."""
+OCR_TEXT = "ocr"
+"""What a model read off the pages of a PDF that have no text layer (decision 6): its body artifact/body, a page block
+for each page read, citing its pdf_page."""
 LECTURE_NOTE = "lecture_note"
 PLANNER = "lectures"
 LECTURE_SESSION = "lecture_session"
 
 TRANSCRIBE_PIPELINE = Pipeline("transcribe.segment-1")
 SEE_PIPELINE = Pipeline("see.photo-1", prompt_version="see.photo-1")
+OCR_PIPELINE = Pipeline("ocr.pdf-1", prompt_version="ocr.pdf-1")
 NOTE_PIPELINE = Pipeline("lecture.note-2", prompt_version="lecture.note-2")
 
 UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
@@ -89,8 +107,8 @@ FILE_ROLES = frozenset({"file", "text"})
 EXTRACTION = "extraction"
 UNREAD_BLOCK_TYPES = frozenset({"media_info", "archive_listing"})
 """Extraction blocks that say what a file holds rather than what it says, left out of the note."""
-MADE = {TRANSCRIBE: TRANSCRIPT, SEE: IMAGE_DESCRIPTION}
-CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE}
+MADE = {TRANSCRIBE: TRANSCRIPT, SEE: IMAGE_DESCRIPTION, OCR: OCR_TEXT}
+CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE, OCR: Capability.SEE}
 SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobState.CANCELLED})
 
 DECODED = "decoded.wav"
@@ -108,6 +126,28 @@ SEE_PROMPT = (
     "such as those on a board, a slide or a handout, as they are and in the language they are written in, and say "
     "briefly what the rest shows. Do not identify or describe people."
 )
+OCR_MAX_PAGES = 100
+"""Not measured (측정하지 않은 값): the most pages of one PDF read by a model; past it the first are read, the rest are
+counted (left_out) and the job ends partial. [사내] #138 item 9 measures the cost and time of real scanned pages."""
+OCR_MAX_OUTPUT_TOKENS = 4096
+"""Not measured (측정하지 않은 값): a dense page of print is some 1,500 words."""
+OCR_PROMPT = (
+    "This is one page of a document, drawn from a scan. Write out all of its text as it is, in reading order and in the "
+    "language it is written in, with each formula in its text and each table row on a line of its own. Write nothing else."
+)
+OCR_LIMITS = Limits()
+"""The child that draws the pages runs under the extractors' default limits (not measured for drawing): 120 s, 1 GiB."""
+PAGES_ENTRY = "campuslife_hub.extract.page_images:render"
+READ_PAGES = "read"
+"""Where a page reading keeps, between its attempts, what each page was read to say: a page read before a later one
+failed, or before the budget held the rest back, is not sent (and paid for) again. It goes with the job's work
+directory, as HEARD does."""
+DRAWING = "drawing"
+"""The child's directory under the job's, emptied before and after each attempt; the pages are drawn into DRAWN in it."""
+DRAWN = "pages"
+OCR_PAGE_MAX_BYTES = 8 * 1024 * 1024
+"""Not measured (측정하지 않은 값): the most one page image the child drew may hold for the Hub to read and send; a
+gray page of MAX_SIDE_PX a side is some 4 MB before compression. [사내] #138 item 9 measures real scanned pages."""
 NOTE_MAX_OUTPUT_TOKENS = 8192
 """Not measured (측정하지 않음): a note of a 75-minute lecture; #138 measures it against a real provider."""
 BLOCK_CHARS = 4000
@@ -252,6 +292,37 @@ def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[s
     return found
 
 
+@functools.lru_cache(maxsize=1024)
+def _textless(path: Path) -> tuple[int, ...]:
+    """The pages an extraction body found without a text layer (#6: a page block citing its pdf_page, with no text),
+    in order. A body is a Blob and never changes, so a process reads it once."""
+    body = json.loads(path.read_bytes())
+    pages = [
+        ref["page"] for block in body["blocks"] if block.get("block_type") == "page" and "text" not in block
+        for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)
+    ]
+    return tuple(dict.fromkeys(pages))
+
+
+def ocr_spec(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, *, reprocess: str | None = None) -> JobSpec | None:
+    """The page reading a Blob needs (decision 6): an ocr.pdf job of the pages its current extraction found without a
+    text layer, the first OCR_MAX_PAGES of them with the rest counted as left_out, under the SEE route set; None when
+    it has no such page or no extraction yet. plan_session plans it for a session's files; #8 7b plans it the same way
+    for the inputs of its own."""
+    made = artifacts.current(runner, f"blob:{sha256}", EXTRACTION)
+    if made is None:
+        return None
+    pages = _textless(blobs.path_of(made["content_blob"]))
+    if not pages:
+        return None
+    taken = list(pages[:OCR_MAX_PAGES])
+    params = {
+        "pages": taken, **({"left_out": len(pages) - len(taken)} if len(pages) > len(taken) else {}),
+        "route": _route(provider_settings.read(runner).routes, Capability.SEE), **({REPROCESS: reprocess} if reprocess is not None else {}),
+    }
+    return JobSpec(OCR, f"blob:{sha256}", (sha256,), params)
+
+
 def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
     """Whether the file pipeline is done reading the file: every job of its reading (identify and the readers it picks)
     has ended. Its state is the file pipeline's own, read by that pipeline's planner name from the registry
@@ -286,16 +357,18 @@ def _keyed(runner: Tx | Snapshot, job_key: str) -> Job | None:
 
 
 def plan_session(
-    runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], reprocess: str | None = None,
-    captures: Collection[str] = frozenset(), regenerate: str | None = None,
+    runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
+    reprocess: str | None = None, captures: Collection[str] = frozenset(), regenerate: str | None = None,
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
-    of captures; and once every input's job has ended and every file is read (PR6a decision 3), the note of what they
-    made that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then
-    the files' extractions in session order, counting in its params the inputs it may not take (decision 7) and those
-    whose job ended without an Artifact, which the note warns of rather than passing over. An input's job is planned
-    whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10).
-    Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no input's job is."""
+    of captures, a file's page reading among them once it is read (ocr_spec, PR6b decision 6, from its extraction in
+    blobs); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
+    that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then each
+    file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
+    (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
+    input's job is planned whatever its policy, so one the policy blocks says so and can be retried when the policy
+    changes (decision 10). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
+    input's job is."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
         return []
@@ -309,10 +382,23 @@ def plan_session(
     excluded = unprocessed = 0
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
+        nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
         if each.is_file:
             if not _read(runner, registry, each.attachment):
                 settled = False
                 continue
+            reading = ocr_spec(runner, blobs, each.sha256, reprocess=nonce)
+            if reading is not None:
+                job = _latest(runner, OCR, subject) if nonce is None else None
+                if job is None:
+                    job = _keyed(runner, jobs.job_key(reading, registry.pipeline(OCR)))
+                    if job is None:
+                        planned.append(reading)
+                        settled = False
+                        continue
+                if job.state not in SETTLED:
+                    settled = False
+                    continue
             if policy.effective_policy(runner, [subject]) not in takes:
                 excluded += 1
                 continue
@@ -322,8 +408,13 @@ def plan_session(
                 continue
             files_read.append(made["id"])
             files_of.append(each.sha256)
+            if reading is not None:
+                pages_read = artifacts.current(runner, subject, OCR_TEXT)
+                if pages_read is None:
+                    unprocessed += 1
+                else:
+                    files_read.append(pages_read["id"])
             continue
-        nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
         job = _latest(runner, each.job_type, subject) if nonce is None else None
         if job is None:
             params = {"route": _route(routes, CAPABILITY[each.job_type]), **({REPROCESS: nonce} if nonce is not None else {})}
@@ -362,8 +453,9 @@ not started beside it."""
 
 
 def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
-    """The latest job of a recording segment or photo of a session; None for a file, which the file pipeline reads."""
-    return None if each.job_type is None else _latest(runner, each.job_type, f"blob:{each.sha256}")
+    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6),
+    None for a file with none, which the file pipeline alone reads."""
+    return _latest(runner, each.job_type or OCR, f"blob:{each.sha256}")
 
 
 def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
@@ -381,14 +473,35 @@ class NotRegenerated:
     reason: str
 
 
-def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str]) -> Regenerated | NotRegenerated:
+def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | None:
+    """Plan the session and queue every job its inputs need (enqueue lands on a job its job_key names already), such
+    as the page reading of a file that came before the Hub read pages; the note's spec, if one is planned, is returned
+    unqueued. The end hooks, 다시 만들기 and the cloud permission all plan through here, so none of them leaves an
+    input's job unplanned."""
+    note = None
+    for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=regenerate):
+        if spec.job_type == NOTE:
+            note = spec
+        else:
+            registry.enqueue(tx, spec)
+    return note
+
+
+def _being_read(tx: Tx, session_id: str) -> bool:
+    """Whether a job of one of the session's inputs is still to end: queued, running or waiting to try again."""
+    return any(job.state not in SETTLED for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+
+
+def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
     """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
-    started. Nothing is started while the session's note job is WRITING, or while an input is still being read."""
-    specs = plan_session(tx, registry, session_id, takes=takes, regenerate=nonce)
-    note = next((spec for spec in specs if spec.job_type == NOTE), None)
+    started. An input's job the session still needs is queued (queue_plan); nothing is started while the session's
+    note job is WRITING, or while an input is still being read, the job just queued among them."""
+    note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
     if note is None:
-        return NotRegenerated("its recordings, photos and files are still being read, or none of what was made of them may go to the note's provider")
+        if _being_read(tx, session_id):
+            return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+        return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
     if started is not None:
         return Regenerated(started)
@@ -400,7 +513,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
 
 CLOUD = "cloud_allowed"
 LOOSENED_FROM = ("blocked", "local_only")
-"""The policies 이 녹음 클라우드 처리 허용 changes to cloud_allowed."""
+"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session."""
 LET_GO = ("applied", "duplicate")
 
 
@@ -417,13 +530,13 @@ class Allowed:
 
 
 class NotAllowable(ValueError):
-    """The form names an Attachment that is not one of the Capture's recordings and photos, or a policy not below cloud_allowed."""
+    """The form names an Attachment that is not one of the Capture's recordings, photos and files, or a policy not below cloud_allowed."""
 
 
-def recordings_and_photos(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
-    """The audio_segment and photo Attachments of a Capture."""
+def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
+    """The Attachments of a Capture a session reads: its audio_segment, photo and file (role file or text) ones."""
     held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", (capture_id,))]
-    return [attachment for attachment in held if attachment.get("role") in UPSTREAM]
+    return [attachment for attachment in held if attachment.get("role") in UPSTREAM or attachment.get("role") in FILE_ROLES]
 
 
 def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
@@ -443,9 +556,10 @@ def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
 async def allow_cloud(
     core: Core, context: JobContext, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
 ) -> Allowed:
-    """이 녹음 클라우드 처리 허용 (decisions 10 and 23): the Capture's recordings and photos in seen, each patched from the
-    policy the page showed (D18) to cloud_allowed through the applier; then, in one transaction, the jobs that policy
-    held back run again: the BLOCKED policy_blocked jobs of each Blob let go, and those of the notes of the sessions they
+    """클라우드 처리 허용 (decisions 10 and 23, and PR6b for files): the Capture's recordings, photos and files in
+    seen, each patched from the policy the page showed (D18) to cloud_allowed through the applier; then, in one
+    transaction, the jobs that policy held back run again: the BLOCKED policy_blocked jobs of each Blob let go (a file's
+    page reading among them), and those of the notes of the sessions they
     are about (a note planned again lands on its own blocked job_key, fact A). When nothing is retried, a session whose
     planned note is not its current note's job plans the note again under a nonce, since planning converges on an
     earlier note job of the same job_key (fact B). The caller wakes the runner.
@@ -453,9 +567,9 @@ async def allow_cloud(
     A patch that lost its compare-and-set (conflict) retries nothing; a Blob an open conflict or another Capture holds
     stricter stays blocked and is named in still_blocked. The patch and the retry are not one transaction: sent again,
     the same seed makes the patches duplicates and the retry happens."""
-    held = {attachment["id"]: attachment for attachment in await core.db.read(lambda snap: recordings_and_photos(snap, capture_id))}
+    held = {attachment["id"]: attachment for attachment in await core.db.read(lambda snap: inputs_of(snap, capture_id))}
     if not seen or any(attachment_id not in held for attachment_id in seen) or any(policy not in LOOSENED_FROM for policy in seen.values()):
-        raise NotAllowable("Allow from the session's page: it names the recordings and photos of one Capture and what each is now.")
+        raise NotAllowable("Allow from the session's page: it names the recordings, photos and files of one Capture and what each is now.")
     order = sorted(seen)
     patches = [
         {"mutation_id": derived(seed, "allow_cloud", index), "op": "patch", "entity": "attachment", "id": attachment_id,
@@ -484,7 +598,7 @@ async def allow_cloud(
         if not retried and gateway is not None:
             takes = gateway.takes_in(tx, Capability.GENERATE)
             for session_id in sessions:
-                planned = _note_again(tx, registry, session_id, takes, derived(seed, f"note:{session_id}", 0))
+                planned = _note_again(tx, registry, session_id, takes, derived(seed, f"note:{session_id}", 0), core.blobs)
                 if planned is not None:
                     regenerated.append(registry.enqueue(tx, planned).id)
         return Allowed(tuple(results), tuple(retried), tuple(regenerated), tuple(still))
@@ -499,11 +613,12 @@ def _retried(tx: Tx, subject_ref: str, chosen, at: datetime) -> list[str]:
     return [jobs.retry(tx, job.id, now=at).id for job in found]
 
 
-def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collection[str], nonce: str) -> JobSpec | None:
-    """The note to plan for the session now that more may go to its provider: none while its inputs are being read or
+def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collection[str], nonce: str, blobs: BlobStore) -> JobSpec | None:
+    """The note to plan for the session now that more may go to its provider, once the jobs its inputs still need are
+    queued (queue_plan, such as a file's page reading never planned): none while its inputs are being read or
     its note job is WRITING, or when its current note is the one planned; the planned note when it has no job yet; and
     the same note under nonce when its job_key names an earlier job."""
-    planned = next((spec for spec in plan_session(tx, registry, session_id, takes=takes) if spec.job_type == NOTE), None)
+    planned = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
     if planned is None:
         return None
     key = jobs.job_key(planned, registry.pipeline(NOTE))
@@ -515,7 +630,7 @@ def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collectio
         return None
     if _keyed(tx, key) is None:
         return planned
-    again = next(spec for spec in plan_session(tx, registry, session_id, takes=takes, regenerate=nonce) if spec.job_type == NOTE)
+    again = next(spec for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce) if spec.job_type == NOTE)
     return None if _keyed(tx, jobs.job_key(again, registry.pipeline(NOTE))) is not None else again
 
 
@@ -721,6 +836,54 @@ def _keep_heard(kept: Path, index: int, piece: Piece, heard: _Heard) -> None:
     written.replace(kept / f"{index}.json")
 
 
+def _page_image(work: Path, page: int) -> bytes | Failed:
+    """The PNG the child drew of page, checked before the Hub reads it as the rendition path checks the converter's
+    PDF, since a hostile PDF would take over the child: a regular file in the job's DRAWN directory and not a link
+    (nor the directory one), within OCR_PAGE_MAX_BYTES, starting with the PNG signature. Else the job fails (past the
+    bound, as unsafe) and nothing is sent."""
+    drawn = work / DRAWING / DRAWN
+    path = drawn / f"{page}.png"
+    broken = Failed(f"the child's result breaks the contract: page {page} is not a PNG it drew in {DRAWN}")
+    if drawn.resolve() != work.resolve() / DRAWING / DRAWN or path.is_symlink():
+        return broken
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return broken
+    held = os.fstat(fd)
+    if not stat.S_ISREG(held.st_mode):
+        os.close(fd)
+        return broken
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(OCR_PAGE_MAX_BYTES + 1)
+    if len(data) > OCR_PAGE_MAX_BYTES:
+        return unsafe(f"the child's image of page {page} holds more than {OCR_PAGE_MAX_BYTES} bytes")
+    if not data.startswith(png.SIGNATURE):
+        return broken
+    return data
+
+
+def _read_before(kept: Path, pages: list[int], route: Route) -> dict[int, str]:
+    """What earlier attempts read off the pages, by page, through route: a page another route read, or whose file does
+    not read, is sent again, so a reading is one model's."""
+    read = {}
+    for page in pages:
+        try:
+            kept_page = json.loads((kept / f"{page}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(kept_page, dict) and kept_page.get("route") == {"provider": route.provider, "model": route.model} and isinstance(kept_page.get("text"), str):
+            read[page] = kept_page["text"]
+    return read
+
+
+def _keep_read(kept: Path, page: int, text: str, route: Route) -> None:
+    kept.mkdir(parents=True, exist_ok=True)
+    written = kept / f"{page}.json.part"
+    written.write_text(json.dumps({"page": page, "text": text, "route": {"provider": route.provider, "model": route.model}}, ensure_ascii=False), encoding="utf-8")
+    written.replace(kept / f"{page}.json")
+
+
 def _held(context: JobContext, sha256: str) -> Path:
     path = context.blobs.path_of(sha256)
     if not path.is_file():
@@ -753,8 +916,9 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None
         return
     takes = context.gateway.takes_in(tx, Capability.GENERATE)
     for session_id in session_ids:
-        for spec in plan_session(tx, context.registry, session_id, takes=takes):
-            context.registry.enqueue(tx, spec)
+        note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
+        if note is not None:
+            context.registry.enqueue(tx, note)
 
 
 class Lectures:
@@ -768,9 +932,10 @@ class Lectures:
     def register(self, registry: JobRegistry) -> None:
         registry.handle(TRANSCRIBE, TRANSCRIBE_PIPELINE, self.transcribe)
         registry.handle(SEE, SEE_PIPELINE, self.see)
+        registry.handle(OCR, OCR_PIPELINE, self.read_pages)
         registry.handle(NOTE, NOTE_PIPELINE, self.note)
         registry.plan(PLANNER, self.plan)
-        for job_type in (TRANSCRIBE, SEE, IDENTIFY, *self.files.extractors):
+        for job_type in (TRANSCRIBE, SEE, OCR, IDENTIFY, *self.files.extractors):
             registry.on_end(job_type, self.ended)
         registry.on_end(NOTE, self.note_ended)
 
@@ -785,13 +950,13 @@ class Lectures:
             return [
                 spec
                 for session_id in sessions_about(snap, view.attachments)
-                for spec in plan_session(snap, context.registry, session_id, takes=takes, reprocess=view.reprocess, captures={view.capture["id"]})
+                for spec in plan_session(snap, context.registry, session_id, takes=takes, blobs=context.blobs, reprocess=view.reprocess, captures={view.capture["id"]})
             ]
 
         return await context.db.read(planned)
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
-        """A segment's or photo's job ended, or a file's identify or reading, a restart's failure among those (its hook
+        """A segment's or photo's job ended, or a file's identify, reading or page reading, a restart's failure among those (its hook
         runs when the runner starts): plan again each session its Blob is about."""
         held = [json.loads(data) for (data,) in tx.execute("SELECT data FROM attachments WHERE blob_sha256 = ?", (job.subject_ref.removeprefix("blob:"),))]
         _plan_again(tx, sessions_about(tx, held), context)
@@ -881,6 +1046,68 @@ class Lectures:
         text = _text(answered.reply.text)
         blocks = [{"id": block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [_whole(sha256)]}] if text else []
         return await _recorded(context, job, IMAGE_DESCRIPTION, {"v": 1, "blocks": blocks}, "artifact/body", route=answered.route)
+
+    async def read_pages(self, job: Job, context: JobContext) -> Finished:
+        """Read the pages job.params names off the PDF (decision 6) through one route: the job's, or, for a job planned
+        before one was set, the one set as this attempt starts; with neither, it waits as not set up. The child draws
+        each page that route has not read yet (kept in the job's work directory between attempts, READ_PAGES) as a PNG;
+        the user confirms, or the budget turns down, those pages as one send (judge), and each goes as an image. Its
+        ocr Artifact holds a page block for each page read with text, citing its pdf_page; a job that left pages out
+        (left_out) ends partial. A page the child cannot draw fails the job as the child says (corrupt), and so does an
+        image the Hub does not take for a page drawn (_page_image), before anything is sent."""
+        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, OCR_TEXT)) is not None:
+            return Succeeded()
+        gateway = _gateway(context)
+        route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.SEE))
+        if route is None:
+            return Blocked(OutcomeCode.NOT_SET_UP, f"no provider is set for {Capability.SEE}; set one, then retry")
+        sha256 = job.inputs[0]
+        source = _held(context, sha256)
+        if source.stat().st_size > OCR_LIMITS.input_max_bytes:
+            return Failed(f"the PDF holds more than {OCR_LIMITS.input_max_bytes} bytes", OutcomeCode.UNSAFE_INPUT)
+        pages = [int(page) for page in job.params["pages"]]
+        work = context.work_dir(job)
+        read = await asyncio.to_thread(_read_before, work / READ_PAGES, pages, route)
+        left = [page for page in pages if page not in read]
+        inputs = [f"blob:{sha256}"]
+        drawing = work / DRAWING
+        shutil.rmtree(drawing, ignore_errors=True)
+        try:
+            if left:
+                request = {"op": Op.PAGES, "entry": PAGES_ENTRY, "path": str(source), "params": {"pages": left}, "out": str(drawing / DRAWN)}
+                drawn = await run_child(job, request, OCR_LIMITS, drawing)
+                if not isinstance(drawn, Answer):
+                    return drawn
+                if drawn.result.get("pages") != left:
+                    return Failed(f"the child drew pages {drawn.result.get('pages')}, not {left}")
+                images = []
+                for page in left:
+                    image = await asyncio.to_thread(_page_image, work, page)
+                    if isinstance(image, Failed):
+                        return image
+                    images.append((page, Image(image, "image/png", OCR_PROMPT, OCR_MAX_OUTPUT_TOKENS)))
+                judged = await gateway.judge(Capability.SEE, inputs, [image for _, image in images], job_key=job.job_key, route=route)
+                if isinstance(judged, Denied):
+                    return judged.blocked()
+                if isinstance(judged, AlreadyMade):
+                    return Succeeded()
+                for page, image in images:
+                    answered = await gateway.see(inputs, image, job_key=job.job_key, route=route)
+                    if isinstance(answered, Denied):
+                        return answered.blocked()
+                    if isinstance(answered, AlreadyMade):
+                        return Succeeded()
+                    read[page] = _text(answered.reply.text)
+                    await asyncio.to_thread(_keep_read, work / READ_PAGES, page, read[page], route)
+        finally:
+            shutil.rmtree(drawing, ignore_errors=True)
+        blocks = []
+        for page in pages:
+            if read[page]:
+                ref = {"v": 1, "kind": "pdf_page", "blob": sha256, "page": page}
+                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "page", "text": read[page], "refs": [ref]})
+        made = await _recorded(context, job, OCR_TEXT, {"v": 1, "blocks": blocks}, "artifact/body", route=route)
+        return Succeeded(OutcomeCode.PARTIAL) if isinstance(made, Succeeded) and job.params.get("left_out") else made
 
     async def note(self, job: Job, context: JobContext) -> Finished:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, LECTURE_NOTE)) is not None:

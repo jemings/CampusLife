@@ -8,8 +8,9 @@ it, so a place where a segment starts plays in that segment. The Capture's segme
 of those the Hub still holds, plus one; with a segment purged the timeline no longer places the others, or the place
 falls in the one gone, and the place cannot be played.
 
-quotes() finds, for each Locator, the blocks of the current extraction, transcript and photo description of its file
-that rest on it. An extraction block rests on the very place it names (#10 decision 7). A transcript or photo
+quotes() finds, for each Locator, the blocks of the current extraction, page reading (ocr), transcript and photo
+description of its file that rest on it. An extraction or page reading block rests on the very place it names (#10
+decision 7; #8 decision 6). A transcript or photo
 description block rests on a place it meets (#8 decision 22): the same place, a span of the same recording that
 overlaps it, or a part of the same picture that overlaps it.
 """
@@ -34,11 +35,11 @@ from .store import Entity, EntityRef
 if TYPE_CHECKING:
     from .core import Core
 
-EXACT = "extraction"
+EXACT = ("extraction", "ocr")
 MET = ("transcript", "image_description")
-QUOTED_TYPES = (EXACT, *MET)
-"""The Artifacts whose blocks are quoted beside evidence on their file: an extraction's for the very place, the others
-for a place they meet."""
+QUOTED_TYPES = (*EXACT, *MET)
+"""The Artifacts whose blocks are quoted beside evidence on their file: an extraction's, and the pages a model read off
+a scanned PDF (#8 decision 6), for the very place; the others for a place they meet."""
 WHOLE = (0, 0, 1, 1)
 
 
@@ -283,7 +284,7 @@ def _meets(ref: Mapping, place: Mapping) -> bool:
 
 
 async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[str]]:
-    """For each Locator, the text of each block of its file's current extraction, transcript or photo description
+    """For each Locator, the text of each block of its file's current extraction, page reading, transcript or photo description
     resting on a place that meets it (#10 decision 7, #8 decision 22); a Locator no block meets has none, and the page
     shows where it points and the file."""
     def found(snap: Snapshot) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:

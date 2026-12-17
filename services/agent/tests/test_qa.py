@@ -671,8 +671,8 @@ async def test_only_a_hand_made_hit_reaches_the_part_filter_and_what_it_would_se
         await import_files(admin.core, [source(tmp_path, f"{new_id()}.bin", b"%PDF other")], names=[f"{TERM} 이름.pdf"], cloud_policy="cloud_allowed")
         await indexed(admin)
         documents = admin.core.search._documents()
-        kept, excluded = await qa.gather(admin.core, [Hit(f"blob:{sha}", "filename", "x", "b0", None)], frozenset({"cloud_allowed"}))
-        sent, _ = await qa.gather(admin.core, [Hit(f"blob:{sha}", "block", "x", "b0", None)], frozenset({"cloud_allowed"}))
+        kept, excluded = await qa.gather(admin.core, [Hit(f"blob:{sha}", "filename", "x", "b0", None, "extraction")], frozenset({"cloud_allowed"}))
+        sent, _ = await qa.gather(admin.core, [Hit(f"blob:{sha}", "block", "x", "b0", None, "extraction")], frozenset({"cloud_allowed"}))
 
     assert [d for d in documents if d.part != "block" and d.block_id is not None] == []
     assert {d.part for d in documents} >= {"block", "filename"}

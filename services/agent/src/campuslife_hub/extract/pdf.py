@@ -111,6 +111,24 @@ class Pdf:
                     page.close()
             yield Page(number, text, replaced)
 
+    def gray(self, number: int, dpi: float, max_side: int) -> tuple[int, int, int, bytes]:
+        """Page number drawn in grayscale at dpi, smaller when its longer side would pass max_side pixels: its width,
+        height, stride and pixels. No form is drawn (no form environment is started). A page past the last one (PDFium
+        fails to load it, from 1 down to 0 and below too), or one with no area, is corrupt."""
+        with _refused_on_error(f"drawing page {number}"):
+            page = self._document[number - 1]
+            try:
+                width, height = page.get_size()
+                if not width > 0 or not height > 0:
+                    raise Refused(Status.CORRUPT, f"page {number} has no area ({width} by {height} points)")
+                bitmap = page.render(scale=min(dpi / 72, max_side / max(width, height)), grayscale=True, may_draw_forms=False)
+                try:
+                    return bitmap.width, bitmap.height, bitmap.stride, bytes(bitmap.buffer)
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+
 
 @contextmanager
 def open_pdf(path: Path) -> Iterator[Pdf]:

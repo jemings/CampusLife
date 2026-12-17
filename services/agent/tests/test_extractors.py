@@ -33,7 +33,7 @@ def test_the_default_registry_serves_identify_every_extractor_the_web_snapshot_f
     registry = default_registry()
 
     assert registry.job_types == {
-        "capture.ingest", "identify", *(extractor.job_type for extractor in ALL), "fetch.web_snapshot", "transcribe.segment", "see.photo", "lecture.note",
+        "capture.ingest", "identify", *(extractor.job_type for extractor in ALL), "fetch.web_snapshot", "transcribe.segment", "see.photo", "ocr.pdf", "lecture.note",
     }
     assert [name for name, _ in registry.planners] == ["files", "web_snapshots", "lectures"]
     assert registry.pipeline("extract.text").version == f"text-{TEXT.version}+L{DEFAULT_LIMITS.hash8()}"

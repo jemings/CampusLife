@@ -99,13 +99,13 @@ async def test_past_the_prompt_bound_recordings_and_photos_go_first_then_files_a
         first_page = next(index for index, line in enumerate(whole) if "(file " in line)
         monkeypatch.setattr(lectures, "NOTE_PROMPT_CHARS", len("\n\n".join(whole[:first_page + 1])))
         regenerated = await hub.core.db.write(
-            lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE)))
+            lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs))
         await hub.settle()
         bounded = listed(prompts(hub)[-1])
         notes = await hub.artifacts(LECTURE_NOTE)
         body = await hub.body(notes[-1])
         monkeypatch.setattr(lectures, "NOTE_PROMPT_CHARS", len("\n\n".join(whole[:first_page + 1])) - 1)
-        await hub.core.db.write(lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE)))
+        await hub.core.db.write(lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs))
         await hub.settle()
         one_short = listed(prompts(hub)[-1])
         short_body = await hub.body((await hub.artifacts(LECTURE_NOTE))[-1])
@@ -139,7 +139,7 @@ async def test_a_regenerated_note_citing_one_more_input_leaves_one_open_suggesti
         [first] = await hub.suggestions()
         state["reply"] = {**reply, "suggestions": [suggestion("assignment", "과제 3", "2026-03-20", None, "B:4", "B:5")]}
         regenerated = await hub.core.db.write(
-            lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE)))
+            lambda tx: lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs))
         await hub.settle()
         after = await hub.suggestions()
 
@@ -209,7 +209,7 @@ async def test_an_archive_listing_does_not_go_into_the_note(tmp_path):
 
 
 async def test_the_session_page_of_a_session_with_a_file_shows(tmp_path):
-    """Fix 1 row 9: the held-back list reads recordings and photos only; a file is passed over, not looked up."""
+    """Fix 1 row 9: the session page draws with a file among its inputs (PR6b lists a held-back file too)."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         await hub.recording(session, policy="local_only")
@@ -218,7 +218,7 @@ async def test_the_session_page_of_a_session_with_a_file_shows(tmp_path):
         async with admin_client(hub) as client:
             page = await client.get(f"/lectures/{session}")
 
-    assert page.status_code == 200 and "이 녹음 클라우드 처리 허용" in page.text
+    assert page.status_code == 200 and "<button>클라우드 처리 허용</button>" in page.text
 
 
 async def decide(hub, op, suggestion_id):

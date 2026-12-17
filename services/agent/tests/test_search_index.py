@@ -653,3 +653,55 @@ async def test_a_late_retry_of_forget_does_not_drop_what_came_back_since(db, blo
     rebuilt.close()
     assert [document.text for document in held] == ["다시온 문단"]
     assert held == built_once
+
+
+SCHEMA_2_DDL = (
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE sources (source TEXT PRIMARY KEY, artifact_id TEXT, version TEXT NOT NULL)",
+    "CREATE INDEX sources_by_artifact ON sources (artifact_id)",
+    "CREATE TABLE docs (id INTEGER PRIMARY KEY, source TEXT NOT NULL, part TEXT NOT NULL, block_id TEXT, refs TEXT,"
+    " original TEXT NOT NULL, folded TEXT NOT NULL)",
+    "CREATE INDEX docs_by_source ON docs (source)",
+    "CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1, tokenize='unicode61')",
+)
+
+
+def schema_2_index(path) -> None:
+    """An index file as the Hub before #8 PR6b built it (SCHEMA 2: one Artifact a source, no artifact_type)."""
+    conn = sqlite3.connect(path)
+    for statement in SCHEMA_2_DDL:
+        conn.execute(statement)
+    conn.execute("INSERT INTO meta VALUES ('index_version', '2:x:extraction,transcript,lecture_note'), ('cursor', '7')")
+    (doc_id,) = conn.execute("INSERT INTO docs (source, part, original, folded) VALUES ('blob:aa', 'block', 'hello', 'hello') RETURNING id").fetchone()
+    conn.execute("INSERT INTO fts (rowid, body) VALUES (?, 'hello')", (doc_id,))
+    conn.execute("INSERT INTO sources VALUES ('blob:aa', 'art-1', 'v')")
+    conn.commit()
+    conn.close()
+
+
+def test_an_index_of_an_older_schema_is_not_searched_before_the_first_batch_builds_it_again(tmp_path):
+    """#8 PR6b Fix 1 row 4: a Hub upgraded to SCHEMA 3 finds the old file until its follower's first batch."""
+    path = tmp_path / "search.sqlite3"
+    schema_2_index(path)
+    index = SearchIndex(path)
+    try:
+        hits = index._find("hello", 10)
+        documents = index._documents()
+    finally:
+        index.close()
+
+    assert hits == [] and documents == []
+
+
+def test_a_purge_before_the_first_batch_drops_an_index_of_an_older_schema(tmp_path):
+    """forget cannot say which documents of an old file a purge removed, so it drops the file, which the next batch
+    builds again; the purged text leaves the disk at once."""
+    path = tmp_path / "search.sqlite3"
+    schema_2_index(path)
+    index = SearchIndex(path)
+    try:
+        index.forget(purge.PurgeTarget(blobs=("aa",), artifacts=("art-1",)))
+    finally:
+        index.close()
+
+    assert not path.exists() or b"hello" not in path.read_bytes()

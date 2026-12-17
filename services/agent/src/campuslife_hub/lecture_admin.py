@@ -9,11 +9,13 @@
   Mutation applier named from a seed the page drew, so a second send writes nothing. Its body is the blocks in
   order, each block that rests on something ending in a footnote mark [^k] whose ref in fields.refs holds the
   block's Locators (decision 25).
-- POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
-- Held back, on the session's page: the recordings and photos a policy keeps from the routed provider of their job or
-  of the note, whose adapter this Hub has. Those whose own policy is below cloud_allowed get a 이 녹음 클라우드 처리 허용
-  form for their Capture, naming each Attachment with the policy shown; one held stricter elsewhere (an open conflict,
-  another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
+- POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew; the runner is woken either way, for
+  an input's job it may have queued.
+- Held back, on the session's page: the recordings, photos and files a policy keeps from the routed provider of their
+  job (a file's page reading, if it has one) or of the note, whose adapter this Hub has; a file whose page reading
+  waits for a provider is still offered when the note's provider is kept from its text. Those whose own policy is
+  below cloud_allowed get a 클라우드 처리 허용 form for their Capture, naming each Attachment with the policy
+  shown; one held stricter elsewhere (an open conflict, another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
   points to the Providers page instead
   (decision 23).
 - POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
@@ -245,11 +247,12 @@ def _fork_form(session_id: str, note: dict) -> str:
 
 
 def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
-    """What keeps the session's recordings and photos from their provider (decision 23, read by its intent). A file whose
-    policy is not one a routed provider takes, for its job or for the note: by Capture, a 이 녹음 클라우드 처리 허용 form
-    for those whose own policy is below cloud_allowed, and why for those held stricter elsewhere. A job blocked for want
-    of a provider, or by a provider kept off the allow-list, points to the Providers page instead, as no cloud
-    permission would let it go."""
+    """What keeps the session's recordings, photos and files from their provider (decision 23, read by its intent; files
+    since PR6b). An input whose policy is not one a routed provider takes, for its job or for the note: by Capture, a
+    클라우드 처리 허용 form for those whose own policy is below cloud_allowed, and why for those held stricter
+    elsewhere. A job blocked for want of a provider, or by a provider kept off the allow-list, points to the Providers
+    page instead, as no cloud permission would let it go; a file's text goes to the note without its page reading, so
+    the file is still offered for the note's sake."""
     gateway = admin.gateway
     if gateway is None:
         return ""
@@ -269,11 +272,16 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     allowable: dict[str, dict[str, str]] = {}
     stricter = []
     for each in inputs:
-        if each.job_type is None:
-            continue
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
-        own_capability = lectures.CAPABILITY[each.job_type]
-        if not sendable(own_capability) or not kept_by_policy(own_capability, effective) and not kept_by_policy(Capability.GENERATE, effective):
+        if each.is_file:
+            # A file's text goes to the note whether or not a route reads its pages, so a page reading waiting for a
+            # provider (named below) does not hide it.
+            read_pages = lectures.input_job(snap, each) is not None
+            held = kept_by_policy(Capability.GENERATE, effective) or read_pages and kept_by_policy(lectures.CAPABILITY[lectures.OCR], effective)
+        else:
+            own_capability = lectures.CAPABILITY[each.job_type]
+            held = sendable(own_capability) and (kept_by_policy(own_capability, effective) or kept_by_policy(Capability.GENERATE, effective))
+        if not held:
             continue
         own = each.attachment["cloud_policy"]
         if own != lectures.CLOUD:
@@ -286,8 +294,8 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
         policies = ", ".join(sorted(set(seen.values())))
         parts.append(
             f'<form method="post" action="/lectures/{escape(session_id)}/allow-cloud">{hidden("capture", capture_id)}{hidden("seed", new_id())}{fields}'
-            f"<p>{_plural(len(seen), '{n} recording or photo', '{n} recordings and photos')} of a Capture {'is' if len(seen) == 1 else 'are'} "
-            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>이 녹음 클라우드 처리 허용</button> "
+            f"<p>{_plural(len(seen), '{n} recording, photo or file', '{n} recordings, photos and files')} of a Capture {'is' if len(seen) == 1 else 'are'} "
+            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>클라우드 처리 허용</button> "
             "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
             "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
         )
@@ -403,12 +411,12 @@ async def regenerate_form(request: Request, session_id: str) -> Response:
         return page("Not regenerated", '<p class="warning">This Hub runs without a provider gateway; no note can be written.</p>', status=503)
     registry = admin.runner.context.registry
     done = await admin.core.db.write(
-        lambda tx: lectures.regenerate(tx, registry, session_id, nonce, takes=gateway.takes_in(tx, Capability.GENERATE))
+        lambda tx: lectures.regenerate(tx, registry, session_id, nonce, takes=gateway.takes_in(tx, Capability.GENERATE), blobs=admin.core.blobs)
     )
+    admin.runner.wake()
     if isinstance(done, lectures.NotRegenerated):
         return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
                     f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
-    admin.runner.wake()
     return RedirectResponse(f"/lectures/{session_id}", status_code=303)
 
 
@@ -419,8 +427,8 @@ async def allow_cloud_form(request: Request, session_id: str) -> Response:
     capture_id, seed = str(form.get("capture") or ""), str(form.get("seed") or "")
     seen = {str(name).removeprefix(FROM): str(value) for name, value in form.multi_items() if str(name).startswith(FROM)}
     if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or not seen or not all(UUID.fullmatch(each) for each in seen):
-        return refused("Allow from the session's page: it names the Capture, its recordings and photos and what each is now.")
-    about = await admin.core.db.read(lambda snap: lectures.sessions_about(snap, lectures.recordings_and_photos(snap, capture_id)))
+        return refused("Allow from the session's page: it names the Capture, its recordings, photos and files and what each is now.")
+    about = await admin.core.db.read(lambda snap: lectures.sessions_about(snap, lectures.inputs_of(snap, capture_id)))
     if session_id not in about:
         return page("Not found", "<p>No such lecture session, or no such recording of it.</p>", status=404)
     if admin.gateway is None:
@@ -433,7 +441,7 @@ async def allow_cloud_form(request: Request, session_id: str) -> Response:
     lost = [result for result in done.results if result["result"] == "conflict"]
     if lost:
         return page("Not allowed", (
-            f'<p class="warning">{_plural(len(lost), "{n} recording or photo was", "{n} recordings and photos were")} changed since the page '
+            f'<p class="warning">{_plural(len(lost), "{n} recording, photo or file was", "{n} recordings, photos and files were")} changed since the page '
             'was drawn, so the Hub kept what was there and retried nothing for it: see the <a href="/conflicts">Conflicts page</a>.</p>'
             f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>'
         ), status=409)

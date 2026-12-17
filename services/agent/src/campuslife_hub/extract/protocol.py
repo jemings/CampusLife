@@ -1,10 +1,11 @@
 """What a Hub sends an extractor child on stdin and what the child prints on stdout (S3, S4).
 
-The request is JSON: op (identify, extract or render), the input path, the limits table, and for extract and render
-the entry point of the extractor or converter and its params, and for render the out path and the tool, the argv
-prefix of the program the converter starts (#59). The child prints one JSON result and exits 0, or exits without one: EXIT_MEMORY when
+The request is JSON: op (identify, extract, render or pages), the input path, the limits table, and for extract, render
+and pages the entry point of the extractor, converter or page drawer and its params, for render the out path and the
+tool, the argv prefix of the program the converter starts (#59), and for pages the out directory. The child prints one JSON result and exits 0, or exits without one: EXIT_MEMORY when
 it ran out of memory, anything else when it crashed. A result has a status; ok and partial carry the media type
-(identify) or the blocks and warnings (extract); a render's ok carries nothing more, its PDF is the out file. Blocks name places by Locator members other than v and blob, which
+(identify) or the blocks and warnings (extract); a render's ok carries nothing more, its PDF is the out file; a pages
+ok names the pages drawn, each out/<page>.png (#8). Blocks name places by Locator members other than v and blob, which
 the Hub adds.
 """
 
@@ -24,6 +25,8 @@ class Op(enum.StrEnum):
     EXTRACT = "extract"
     RENDER = "render"
     """The request also names out, the file in the work directory the converter writes the PDF to, and tool."""
+    PAGES = "pages"
+    """Pages of a PDF drawn as PNG images, each out/<page>.png, out a directory in the work directory (#8)."""
 
 
 class Status(enum.StrEnum):
