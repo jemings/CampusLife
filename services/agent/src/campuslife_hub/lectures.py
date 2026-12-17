@@ -45,25 +45,26 @@ import stat
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_contracts.timeline import capture_ms, position_at
+from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import artifacts, citations, jobs, mutations, policy, store, suggestions
+from . import artifacts, citations, jobs, mutations, png_meta, policy, store, suggestions
 from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
-from .extract import png
+from .extract import formats, png
 from .extract.framework import IDENTIFY
 from .extract.framework import PLANNER as FILES_PLANNER
 from .extract.limits import Limits
 from .extract.protocol import Op
 from .extract.running import Answer, run_child, unsafe
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
+from .image_time import EPOCH, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
@@ -103,6 +104,9 @@ NOTE_PIPELINE = Pipeline("lecture.note-2", prompt_version="lecture.note-2")
 UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
 """The job each role of an input gets."""
 FILE_ROLES = frozenset({"file", "text"})
+SEEN_IMAGES = frozenset({formats.JPEG, formats.PNG})
+"""The types of a session's file (role file, by identify) that are seen as a photo is (PR6c decision 7); HEIC and WEBP
+are not (needs_conversion, as for a photo)."""
 """The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
 EXTRACTION = "extraction"
 UNREAD_BLOCK_TYPES = frozenset({"media_info", "archive_listing"})
@@ -336,6 +340,16 @@ def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> boo
     return all(job.state in SETTLED for job in found.jobs)
 
 
+def _seen_as_image(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
+    """Whether a session's file is an image the note sees (PR6c decision 7): role file, and a JPEG or a PNG by what
+    identify read of its bytes (the file pipeline's status, as _read reads it). Its SEE job is a photo's: the same
+    spec, so the same bytes are seen once whichever role brought them (D2)."""
+    if attachment.get("role") != "file":
+        return False
+    found = dict(registry.statuses)[FILES_PLANNER](runner, attachment["id"])
+    return found is not None and found.detected_mime in SEEN_IMAGES
+
+
 def _route(routes: Mapping[Capability, Route], capability: Capability) -> dict | None:
     route = routes.get(capability)
     return None if route is None else {"provider": route.provider, "model": route.model}
@@ -362,7 +376,7 @@ def plan_session(
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
     of captures, a file's page reading among them once it is read (ocr_spec, PR6b decision 6, from its extraction in
-    blobs); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
+    blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
     that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then each
     file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
     (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
@@ -383,10 +397,14 @@ def plan_session(
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
         nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
+        job_type = each.job_type
         if each.is_file:
             if not _read(runner, registry, each.attachment):
                 settled = False
                 continue
+            if _seen_as_image(runner, registry, each.attachment):
+                job_type = SEE
+        if job_type is None:
             reading = ocr_spec(runner, blobs, each.sha256, reprocess=nonce)
             if reading is not None:
                 job = _latest(runner, OCR, subject) if nonce is None else None
@@ -415,11 +433,11 @@ def plan_session(
                 else:
                     files_read.append(pages_read["id"])
             continue
-        job = _latest(runner, each.job_type, subject) if nonce is None else None
+        job = _latest(runner, job_type, subject) if nonce is None else None
         if job is None:
-            params = {"route": _route(routes, CAPABILITY[each.job_type]), **({REPROCESS: nonce} if nonce is not None else {})}
-            spec = JobSpec(each.job_type, subject, (each.sha256,), params)
-            job = _keyed(runner, jobs.job_key(spec, registry.pipeline(each.job_type)))
+            params = {"route": _route(routes, CAPABILITY[job_type]), **({REPROCESS: nonce} if nonce is not None else {})}
+            spec = JobSpec(job_type, subject, (each.sha256,), params)
+            job = _keyed(runner, jobs.job_key(spec, registry.pipeline(job_type)))
             if job is None:
                 planned.append(spec)
                 settled = False
@@ -430,12 +448,12 @@ def plan_session(
         if policy.effective_policy(runner, [subject]) not in takes:
             excluded += 1
             continue
-        made = artifacts.current(runner, subject, MADE[each.job_type])
+        made = artifacts.current(runner, subject, MADE[job_type])
         if made is None:
             unprocessed += 1
             continue
-        read.append(made["id"])
-        made_of.append(each.sha256)
+        (files_read if each.is_file else read).append(made["id"])
+        (files_of if each.is_file else made_of).append(each.sha256)
     read += files_read
     made_of += files_of
     if not settled or not read:
@@ -453,9 +471,19 @@ not started beside it."""
 
 
 def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
-    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6),
-    None for a file with none, which the file pipeline alone reads."""
-    return _latest(runner, each.job_type or OCR, f"blob:{each.sha256}")
+    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6)
+    or the seeing of an image file (PR6c decision 7), None for a file with neither, which the file pipeline alone
+    reads."""
+    subject = f"blob:{each.sha256}"
+    if each.job_type is not None:
+        return _latest(runner, each.job_type, subject)
+    return _latest(runner, OCR, subject) or _latest(runner, SEE, subject)
+
+
+def seen_images(runner: Tx | Snapshot, session_id: str) -> list[Input]:
+    """The session's inputs the note sees as images: its photos, and its files a SEE job sees (PR6c decision 7)."""
+    return [each for each in session_inputs(runner, session_id)
+            if each.attachment["role"] == "photo" or each.is_file and (job := input_job(runner, each)) is not None and job.job_type == SEE]
 
 
 def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
@@ -643,13 +671,9 @@ class _Source:
     segments: int
     """How many audio_segment Attachments the Capture has."""
 
-    def refs(self, block: Mapping) -> list[dict]:
+    def refs(self, block: Mapping, places: Iterable[dict] = ()) -> list[dict]:
         """The block's refs as the note cites them: a segment's span on the Capture's recording when its timeline
-        places it, and a photo's place on it when the photo was taken during it.
-
-        A photo's captured_mono_ns is read on its Capture's timeline as if from the same boot (PR1 wire 7: the caller
-        states it). It holds because Android puts a photo only in the recording Capture under way; the timeline's
-        boot_id is not compared, since a photo carries none."""
+        places it, then places, an image's places on the session's recordings (image_places)."""
         timeline = self.input.capture.get("timeline")
         refs = []
         for ref in block.get("refs", ()):
@@ -660,12 +684,44 @@ class _Source:
                 if start is not None and end is not None:
                     ref = {"v": 1, "kind": "media_time", "capture": self.input.capture["id"], "start_ms": start, "end_ms": end}
             refs.append(dict(ref))
-        taken = self.input.attachment.get("captured_mono_ns")
-        if self.input.attachment["role"] == "photo" and timeline is not None and taken is not None:
-            at = position_at(timeline, taken)
-            if at is not None:
-                refs.append({"v": 1, "kind": "media_time", "capture": self.input.capture["id"], "start_ms": at, "end_ms": at})
-        return refs
+        return refs + [dict(place) for place in places]
+
+
+IMAGE_HEAD_BYTES = 1 << 20
+"""What of an image is read for its EXIF time: a JPEG's APP1 is at most 64 KiB and comes before its picture."""
+
+
+def _head(blobs: BlobStore, sha256: str) -> bytes:
+    try:
+        with blobs.path_of(sha256).open("rb") as handle:
+            return handle.read(IMAGE_HEAD_BYTES)
+    except OSError:
+        return b""
+
+
+def when_taken(blobs: BlobStore, each: Input) -> tuple[datetime, str] | None:
+    """When the image of a session input was taken and how exact that is (image_time, PR6c decision 8): worked out
+    each time from the Attachment, its Capture's recording and its bytes, never stored."""
+    return image_time(each.attachment, _head(blobs, each.sha256), each.capture.get("timeline"))
+
+
+def image_places(each: Input, when: tuple[datetime, str] | None, recordings: Iterable[dict]) -> list[dict]:
+    """Where an image is on the session's recordings, as a point (PR6c decision 8): a shutter on its own Capture's
+    recording places it there alone, as the recording's own clock says (position_at); else its time (when) places it
+    on each recording it falls in (position_at_wall). A time outside a recording places it on none.
+
+    A photo's captured_mono_ns is read on its Capture's timeline as if from the same boot (PR1 wire 7: the caller
+    states it). It holds because Android puts a photo only in the recording Capture under way; the timeline's boot_id
+    is not compared, since a photo carries none."""
+    own, taken = each.capture.get("timeline"), each.attachment.get("captured_mono_ns")
+    if own is not None and isinstance(taken, int):
+        found = [(each.capture["id"], position_at(own, taken))]
+    elif when is None:
+        found = []
+    else:
+        wall_ms = (when[0] - EPOCH) // timedelta(milliseconds=1)
+        found = [(capture["id"], position_at_wall(capture["timeline"], wall_ms)) for capture in recordings]
+    return [{"v": 1, "kind": "media_time", "capture": capture_id, "start_ms": at, "end_ms": at} for capture_id, at in found if at is not None]
 
 
 @dataclass(frozen=True)
@@ -674,6 +730,8 @@ class _Session:
     course_id: str
     course_title: str
     sources: tuple[_Source, ...]
+    recordings: tuple[dict, ...]
+    """The Captures of the session's recordings that have a timeline, in session order."""
 
 
 def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
@@ -684,7 +742,10 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
         return f"lecture session {session_id} is not in the Hub"
     course_id = session["fields"]["course_id"]
     course = store.get(snap, EntityRef(Entity.ITEM, course_id)) or {}
-    by_blob = {each.sha256: each for each in session_inputs(snap, session_id)}
+    inputs = session_inputs(snap, session_id)
+    by_blob = {each.sha256: each for each in inputs}
+    recordings = {each.capture["id"]: each.capture for each in inputs
+                  if each.attachment["role"] == "audio_segment" and each.capture.get("timeline") is not None}
     sources = []
     for artifact_id in job.params["inputs"]:
         artifact = store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id))
@@ -697,7 +758,7 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
             "SELECT count(*) FROM attachments WHERE capture_id = ? AND json_extract(data, '$.role') = 'audio_segment'", (made_of.capture["id"],),
         ).fetchone()
         sources.append(_Source(artifact, made_of, segments))
-    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources))
+    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources), tuple(recordings.values()))
 
 
 def _label(each: Input, block: Mapping) -> str:
@@ -1022,6 +1083,9 @@ class Lectures:
         return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
 
     async def see(self, job: Job, context: JobContext) -> Finished:
+        """Describe a photo, or an image file of a session (PR6c decision 7): a JPEG without its APP1 segments, or a
+        PNG with only the chunks that draw it (png_meta), checked whole before it goes; HEIC and its kin wait for a
+        conversion, and anything else is unsupported."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, IMAGE_DESCRIPTION)) is not None:
             return Succeeded()
         gateway = _gateway(context)
@@ -1031,13 +1095,16 @@ class Lectures:
             return Failed(f"the photo is larger than {PHOTO_MAX_BYTES} bytes", OutcomeCode.UNSAFE_INPUT)
         data = await asyncio.to_thread(source.read_bytes)
         if data[4:8] == b"ftyp":
-            return Blocked(OutcomeCode.NEEDS_CONVERSION, "a HEIC, HEIF or AVIF photo is not sent; only a JPEG is, without its EXIF")
-        if not is_jpeg(data):
-            return Failed("the photo is not a JPEG", OutcomeCode.UNSUPPORTED)
+            return Blocked(OutcomeCode.NEEDS_CONVERSION, "a HEIC, HEIF or AVIF photo is not sent; only a JPEG or a PNG is, without its metadata")
         try:
-            image = Image(without_app1(data), "image/jpeg", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
-        except NotJpeg as error:
-            return Failed(f"the photo is not a whole JPEG: {error}", OutcomeCode.CORRUPT)
+            if is_jpeg(data):
+                image = Image(without_app1(data), "image/jpeg", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
+            elif png_meta.is_png(data):
+                image = Image(png_meta.without_metadata(data), "image/png", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
+            else:
+                return Failed("the photo is neither a JPEG nor a PNG", OutcomeCode.UNSUPPORTED)
+        except (NotJpeg, png_meta.NotPng) as error:
+            return Failed(f"the photo is not a whole JPEG or PNG: {error}", OutcomeCode.CORRUPT)
         answered = await gateway.see([f"blob:{sha256}"], image, job_key=job.job_key, route=_route_of(job))
         if isinstance(answered, Denied):
             return answered.blocked()
@@ -1121,7 +1188,10 @@ class Lectures:
             held = []
             for source in session.sources:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
-                held += [(source.artifact["id"], {**block, "refs": source.refs(block)}, _label(source.input, block)) for block in body["blocks"]
+                places = []
+                if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
+                    places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
+                held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block)) for block in body["blocks"]
                          if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
             return held
 
