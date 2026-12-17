@@ -130,13 +130,13 @@ public final class CaptureOutbox: @unchecked Sendable {
         defer {
             for copy in copies { files.discard(copy) }
         }
-        for file in incoming {
-            var made: BlobFiles.Copy?
-            try file.read { source in made = try files.copyIn(source) }
-            guard let made else { throw StoreError.refused("\(file.filename ?? "a file") was not read") }
-            copies.append(made)
-        }
         let id = try gate.betweenPasses {
+            for file in incoming {
+                var made: BlobFiles.Copy?
+                try file.read { source in made = try files.copyIn(source) }
+                guard let made else { throw StoreError.refused("\(file.filename ?? "a file") was not read") }
+                copies.append(made)
+            }
             try files.place(copies)
             return try db.inTransaction {
                 let placement = try place()
@@ -180,7 +180,6 @@ public final class CaptureOutbox: @unchecked Sendable {
                 try db.removeCapture(id: captureID)
                 var unnamed: [String] = []
                 for sha256 in shas.sorted() {
-                    if try db.attachmentNames(sha256: sha256) { continue }
                     try db.removeBlob(sha256: sha256)
                     unnamed.append(sha256)
                 }
