@@ -116,12 +116,14 @@ final class AppServices {
         let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, wake: wake)
         services.took = launch.took
         launch.started(parts)
+        services.capture.takeInbox()
         return services
     }
 
     /// "Open in" while the app runs (#16 PR6 P10): the system put a copy of the file in the Inbox folder, and all of
     /// the folder is taken, as one an earlier launch could not take is there too.
     func opened(_ url: URL) {
+        capture.takeInbox()
     }
 
     /// Reads every screen from the store again, as after a pass.
@@ -365,7 +367,7 @@ struct Parts {
     /// The store lives in Application Support, left out of backups (decision 13): a restored iPad pairs again and pulls.
     /// Documents/Inbox, where the system puts a copy of a file another app opens in this one (#16 PR6 P10).
     static func inboxDirectory() -> URL {
-        URL.documentsDirectory.appending(path: "Incoming", directoryHint: .isDirectory)
+        URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory)
     }
 
     static func dataDirectory() throws -> URL {
