@@ -261,8 +261,8 @@ struct Parts {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
-        // A copy a process left half way is named by nothing; nothing copies yet as the app starts (#16 PR6 P9).
-        // Copies a process left half way; a cleanup that fails is tried again at the next launch, not a reason to stop.
+        // A copy a process left half way is named by nothing; nothing copies yet as the app starts (#16 PR6 P9). A cleanup
+        // that fails is tried again at the next launch, not a reason to stop.
         try? files.dropParts()
         let copiesDirectory = try Self.copiesDirectory(in: directory)
         try Self.protect(copiesDirectory)
