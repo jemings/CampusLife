@@ -137,8 +137,11 @@ protocol BackgroundTime: Sendable {
 }
 
 struct SystemBackgroundTime: BackgroundTime {
+    /// What the system's diagnostics call the work the time is for.
+    var name = "campuslife.woken-pass"
+
     @MainActor func begin(expired: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier {
-        UIApplication.shared.beginBackgroundTask(withName: "campuslife.woken-pass") { MainActor.assumeIsolated { expired() } }
+        UIApplication.shared.beginBackgroundTask(withName: name) { MainActor.assumeIsolated { expired() } }
     }
 
     @MainActor func end(_ id: UIBackgroundTaskIdentifier) {

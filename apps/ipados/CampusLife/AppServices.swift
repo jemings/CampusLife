@@ -23,6 +23,8 @@ final class AppServices {
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
+    /// "수집" (#16 PR6 6b).
+    let capture: CaptureScreen
     /// What a UI test's Hub took in the last accept's edits; nil outside a UI test launch.
     private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
@@ -32,9 +34,10 @@ final class AppServices {
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
-    /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6).
+    /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
+    /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b).
     init(
-        parts: Parts, wake: Wake = .shared,
+        parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -52,6 +55,10 @@ final class AppServices {
         lectures = LecturesScreen(link: link, files: parts.materials)
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
+        capture = CaptureScreen(
+            parts: parts, inbox: opened, picks: picks, firstDay: firstDay,
+            run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+        )
         let scheduler = parts.alarms
         alarms = AlarmsScreen(
             settings: parts.alarmSettings, replan: { scheduler.replanSoon() },
@@ -98,13 +105,26 @@ final class AppServices {
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
                 transports: launch.transports, active: UIApplication.shared.applicationState != .background
             )
-            let services = AppServices(parts: parts)
-            services.took = launch.took
-            launch.started(parts)
-            return .success(services)
+            return .success(started(parts, launch))
         } catch {
             return .failure(OpenFailure(description: "\(error)"))
         }
+    }
+
+    /// The services of a launch on its parts, with its passes started. A file another app opened in this one while it
+    /// was not running, or one a launch that ended left, is taken now.
+    static func started(_ parts: Parts, _ launch: Launch, wake: Wake = .shared) -> AppServices {
+        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake)
+        services.took = launch.took
+        launch.started(parts)
+        services.capture.takeInbox()
+        return services
+    }
+
+    /// "Open in" while the app runs (#16 PR6 P10): the system put a copy of the file in the Inbox folder, and all of
+    /// the folder is taken, as one an earlier launch could not take is there too.
+    func opened(_ url: URL) {
+        capture.takeInbox()
     }
 
     /// Reads every screen from the store again, as after a pass.
@@ -115,6 +135,7 @@ final class AppServices {
         notes.reload()
         conflicts.reload()
         rejected.reload()
+        capture.reload()
     }
 
     /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does; a place in a recording
@@ -164,11 +185,21 @@ struct Launch {
     let started: (Parts) -> Void
     /// What the UI test's Hub took in the last accept's edits.
     var took: (@Sendable () -> String)? = nil
+    /// Where the system puts a file another app opens in this one.
+    var inbox = Parts.inboxDirectory()
+    /// The files a UI test hands the import in place of the system's picker (-UITestHubPicks).
+    var picks: [URL]? = nil
+    /// The day the import sheet starts on in a UI test (-UITestHubDay); nil for today.
+    var firstDay: Date? = nil
 
     static func current() throws -> Launch {
         #if DEBUG
         if let scenario = UserDefaults.standard.string(forKey: "UITestHub") {
-            return try UITestHub.launch(scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"))
+            return try UITestHub.launch(
+                scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"),
+                picks: UserDefaults.standard.string(forKey: "UITestHubPicks"),
+                day: UserDefaults.standard.string(forKey: "UITestHubDay")
+            )
         }
         #endif
         return Launch(directory: try Parts.dataDirectory(), keychainService: Parts.keychainService, transports: .live, started: { _ in })
@@ -203,6 +234,9 @@ struct Parts {
     let materials: MaterialFiles
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
+    /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
+    let captures: CaptureOutbox
+    let shares: Shares
     let conflicts: Conflicts
     let review: Review
     let excerpts: Excerpts
@@ -227,6 +261,9 @@ struct Parts {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
+        // A copy a process left half way is named by nothing; nothing copies yet as the app starts (#16 PR6 P9). A cleanup
+        // that fails is tried again at the next launch, not a reason to stop.
+        try? files.dropParts()
         let copiesDirectory = try Self.copiesDirectory(in: directory)
         try Self.protect(copiesDirectory)
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
@@ -266,6 +303,8 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
+        captures = CaptureOutbox(db: db, files: files, now: now, gate: paired, wrote: wrote)
+        shares = Shares(captures: captures, campus: Campus(data: items))
         conflicts = Conflicts(db: db, wrote: wrote)
         review = Review(db: db, wrote: wrote)
         let fetched = materials
@@ -330,6 +369,11 @@ struct Parts {
     }
 
     /// The store lives in Application Support, left out of backups (decision 13): a restored iPad pairs again and pulls.
+    /// Documents/Inbox, where the system puts a copy of a file another app opens in this one (#16 PR6 P10).
+    static func inboxDirectory() -> URL {
+        URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory)
+    }
+
     static func dataDirectory() throws -> URL {
         var directory = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true

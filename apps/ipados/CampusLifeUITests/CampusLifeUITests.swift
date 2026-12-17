@@ -1,10 +1,11 @@
+import UIKit
 import XCTest
 
 /// Walks through the app against UITestHub, the Debug build's Hub inside the app (#16 PR8 decision 8): pairing with a
 /// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
-/// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again and an excerpt
-/// asked again.
+/// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
+/// asked again, a file imported into a lecture and sent, and pasted text the Hub refused discarded from its row.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -407,5 +408,79 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "alarms")
 
         XCTAssertTrue(showing(app, "알림을 아직 허용하지 않아").waitForExistence(timeout: Self.wait))
+    }
+
+    // MARK: 수집 (#16 PR6 6b)
+
+    /// Today in Asia/Seoul, as the import sheet dates a lecture.
+    static func today() -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
+
+    /// The newest row of the "수집" list.
+    func newestCapture(_ app: XCUIApplication) -> XCUIElement {
+        element(app, "capture.row")
+    }
+
+    /// "가져오기" into the lecture of 자료구조 on a day picked in the sheet: -UITestHubDay starts the sheet on 2026-03-09,
+    /// as if picked there, and -UITestHubPicks hands a synthetic PDF to the import function the file picker's answer goes
+    /// to. The row says 보냄 once UITestHub took the upload and the commit, and "강의" shows that day's session, not today's.
+    func testAFileImportedIntoTheLectureOfThePickedDayIsSentAndMakesThatDaysSession() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubPicks", "pdf", "-UITestHubDay", "2026-03-09"]
+        app.launch()
+        open(app, section: "capture")
+        let importing = element(app, "capture.import")
+        XCTAssertTrue(importing.waitForExistence(timeout: Self.wait), "no 가져오기 on 수집")
+        importing.tap()
+
+        let course = element(app, "capture.course.자료구조")
+        XCTAssertTrue(course.waitForExistence(timeout: Self.wait), "the import sheet offers no 자료구조")
+        course.tap()
+        let pick = element(app, "capture.pick")
+        XCTAssertTrue(pick.waitForExistence(timeout: Self.wait))
+        pick.tap()
+
+        let row = newestCapture(app)
+        XCTAssertTrue(row.waitForExistence(timeout: Self.wait), "no row for the import")
+        XCTAssertTrue(row.label.contains("합성 강의자료.pdf"), row.label)
+        if !eventually({ row.label.contains("보냄") }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the import is not sent: \(row.label)")
+        }
+        open(app, section: "lectures")
+        XCTAssertTrue(showing(app, "자료구조 2026-03-09").waitForExistence(timeout: Self.wait), "no session of the picked day")
+        XCTAssertFalse(showing(app, "자료구조 \(Self.today())").exists, "a session of today")
+    }
+
+    /// "붙여넣기" makes a Capture of the URL pasted; the Hub refuses its commit, the row says 확인 필요, and its
+    /// "버리기" takes it away.
+    func testPastedTextTheHubRefusesIsDiscardedFromItsRow() {
+        UIPasteboard.general.string = "https://example.invalid/refused-notice"
+        let app = launch("seeded", trouble: "refuses-captures")
+        open(app, section: "capture")
+        var paste = element(app, "capture.paste")
+        if !paste.waitForExistence(timeout: Self.wait) {
+            paste = app.buttons.matching(NSPredicate(format: "label IN %@", ["Paste", "붙여넣기"])).firstMatch
+        }
+        XCTAssertTrue(paste.waitForExistence(timeout: Self.wait), "no 붙여넣기 on 수집")
+        paste.tap()
+
+        let row = newestCapture(app)
+        XCTAssertTrue(row.waitForExistence(timeout: Self.wait), "no row for the paste")
+        XCTAssertTrue(row.label.contains("https://example.invalid/refused-notice"), row.label)
+        if !eventually({ row.label.contains("확인 필요") }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the refused paste does not say 확인 필요: \(row.label)")
+        }
+        let discard = element(app, "capture.discard")
+        XCTAssertTrue(discard.waitForExistence(timeout: Self.wait), "no 버리기 on the refused row")
+        discard.tap()
+
+        XCTAssertTrue(eventually { !self.newestCapture(app).exists }, "the discarded row stays")
+        XCTAssertTrue(showing(app, "아직 담은 것이 없습니다").exists)
     }
 }

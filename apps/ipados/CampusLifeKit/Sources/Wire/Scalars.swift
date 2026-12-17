@@ -173,6 +173,11 @@ extension WallTime: Codable {
 public struct LocalDay: Sendable, Hashable, Codable {
     public var date: CalendarDate
     public var tz: String
+
+    public init(date: CalendarDate, tz: String) {
+        self.date = date
+        self.tz = tz
+    }
 }
 
 /// common/local_time_rule: a weekly meeting on ISO weekdays between two dates, in an IANA zone (D11).

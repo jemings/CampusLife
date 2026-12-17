@@ -45,6 +45,18 @@ public struct OutboxRow: Sendable, Hashable {
     public var retries: Int64
 }
 
+/// A local Capture with what its transfer state is read from: the state of its latest capture.commit, how many of its
+/// files wait to retry or are uploading, how many files it holds and the body of its first.
+struct CaptureSummary: Sendable, Hashable {
+    var id: String
+    var draft: String
+    var commitState: String?
+    var retrying: Int64
+    var uploading: Int64
+    var files: Int64
+    var firstFile: String?
+}
+
 /// blob_transfer: one Blob file this device keeps, and how far its upload got.
 public struct BlobRow: Sendable, Hashable {
     public var sha256: String
@@ -474,6 +486,38 @@ extension StoreDatabase {
         try connection.rows(
             "SELECT COUNT(*) AS n FROM local_attachment WHERE capture_id = ?", [.text(captureID)]
         ).first?.integer("n") ?? 0
+    }
+
+    /// The latest limit local Captures, newest first, with what their transfer is read from (Android's CaptureSummary).
+    func recentCaptures(limit: Int) throws -> [CaptureSummary] {
+        try connection.rows(
+            """
+            SELECT c.id AS id, c.draft AS draft,
+                (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = c.id
+                    ORDER BY o.seq DESC LIMIT 1) AS commit_state,
+                (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
+                    WHERE a.capture_id = c.id AND b.state = 'retry_wait') AS retrying,
+                (SELECT COUNT(*) FROM local_attachment a JOIN blob_transfer b ON b.sha256 = a.sha256
+                    WHERE a.capture_id = c.id AND b.state = 'uploading') AS uploading,
+                (SELECT COUNT(*) FROM local_attachment a WHERE a.capture_id = c.id) AS files,
+                (SELECT a.body FROM local_attachment a WHERE a.capture_id = c.id ORDER BY a.position LIMIT 1) AS first_file
+            FROM local_capture c ORDER BY c.rowid DESC LIMIT ?
+            """,
+            [.integer(Int64(limit))]
+        ).map { row in
+            CaptureSummary(
+                id: try row.required("id"), draft: try row.required("draft"), commitState: row.text("commit_state"),
+                retrying: try row.requiredInteger("retrying"), uploading: try row.requiredInteger("uploading"),
+                files: try row.requiredInteger("files"), firstFile: row.text("first_file")
+            )
+        }
+    }
+
+    /// Whether any local Capture holds a file of sha256.
+    func attachmentNames(sha256: String) throws -> Bool {
+        try connection.rows(
+            "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
+        ).first?.integer("named") == 1
     }
 
     /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256.

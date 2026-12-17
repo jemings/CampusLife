@@ -190,14 +190,14 @@ final class ChunkTasksTests {
         }
     }
 
-    /// The app on UITestHub, which pairs and has no upload endpoint, with a sealed Capture of a Blob over the large size
+    /// The app on UITestHub, which pairs and here takes no upload, with a sealed Capture of a Blob over the large size
     /// (here 5 bytes): a pass that allows large Blobs asks the Hub and defers the Blob; one that does not leaves it
     /// waiting for a cheaper network. active: false is the app the system started in the background, where the woken
     /// pass is the only pass.
     func app(
         wake: Wake, active: Bool, settings: any SettingsStore = DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
     ) throws -> (services: AppServices, parts: Parts) {
-        let launch = try UITestHub.launch("seeded", trouble: nil)
+        let launch = try UITestHub.launch("seeded", trouble: "takes-no-uploads")
         let parts = try Parts(
             at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: launch.transports,
             notifications: CountingCenter(), settings: settings, active: active, largeBlobBytes: 5

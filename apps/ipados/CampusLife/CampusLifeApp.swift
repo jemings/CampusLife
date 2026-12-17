@@ -42,6 +42,7 @@ struct CampusLifeApp: App {
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
     case inbox
+    case capture
     case lectures
     case materials
     case notes
@@ -56,6 +57,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .inbox: "Inbox"
+        case .capture: "수집"
         case .lectures: "강의"
         case .materials: "Hub의 자료"
         case .notes: "노트"
@@ -70,6 +72,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .inbox: "tray"
+        case .capture: "square.and.arrow.down"
         case .lectures: "graduationcap"
         case .materials: "folder"
         case .notes: "note.text"
@@ -150,6 +153,8 @@ struct RootView: View {
                         go(.materials)
                     }
                 )
+            case .capture:
+                CaptureView(screen: services.capture)
             case .materials:
                 MaterialsView(screen: services.materials, toPairing: { go(.link) })
             case .notes:
@@ -199,6 +204,11 @@ struct RootView: View {
         .task {
             services.pairing.load()
             services.reload()
+        }
+        // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
+        .onOpenURL { url in
+            services.opened(url)
+            go(.capture)
         }
     }
 

@@ -3,13 +3,6 @@ import Combine
 import Foundation
 import Wire
 
-/// What holds the store's one connection between passes: the DeviceLink in the app.
-protocol StoreGate: Sendable {
-    func betweenPasses<T>(_ body: () throws -> T) throws -> T
-}
-
-extension DeviceLink: StoreGate {}
-
 /// A screen's store work: run off the main thread between passes, as a pass may hold the store for as long as the Hub
 /// takes, and its result handed back on the main actor.
 struct StoreWork: Sendable {
