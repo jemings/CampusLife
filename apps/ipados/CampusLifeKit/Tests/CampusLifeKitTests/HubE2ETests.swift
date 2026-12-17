@@ -86,6 +86,30 @@ struct HubE2ETests {
         try aNoteEditedFromAStaleViewMeetsAConflictThatAdoptingResolves(store, hub: renewed)
         try theSeededSuggestionIsAcceptedWithAnEdit(store, hub: renewed)
         try aCaptureSentByShuffledChunkTasksAcrossAForceQuitIsApplied(store, hub: renewed)
+        try aFileImportedIntoALectureIsAboutItsSessionAtTheHub(store, hub: renewed, course: course)
+    }
+
+    /// #16 PR6 6b P11: a synthetic PDF imported into the course's lecture of a day makes that day's session, and the
+    /// Hub relates the file to it (about).
+    func aFileImportedIntoALectureIsAboutItsSessionAtTheHub(_ store: StoreFixture, hub: HubClient, course: String) throws {
+        let clock = store.clock
+        let shares = Shares(captures: store.captures, campus: Campus(data: store.items))
+        let day = LocalDay(date: CalendarDate(year: 2026, month: 3, day: 9)!, tz: "Asia/Seoul")
+        let pdf = Data("%PDF-1.4\n% e2e synthetic lecture handout\n%%EOF\n".utf8)
+        let lecture = Shares.Lecture(courseID: course, day: day)
+        let capture = try #require(try shares.keep(
+            origin: Origin(type: .import), text: nil, files: [.bytes(pdf, filename: "e2e 강의자료.pdf", mime: "application/pdf")],
+            into: lecture
+        ))
+        let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion) { clock.now }
+
+        #expect(try engine.run(allowLarge: false) == .synced())
+
+        let session = try #require(try store.items.items().first { $0.kind == .lectureSession && $0.fields["course_id"] == .string(course) })
+        #expect(try store.db.cached(entity: "item", id: session.id) != nil)
+        let attachment = try #require(try store.db.attachments(captureID: capture).first)
+        #expect(try store.db.cached(entity: "relation", id: "attachment:\(attachment.id)|about|item:\(session.id)") != nil)
+        #expect(try store.captures.recent().first { $0.id == capture }?.transfer == .committed)
     }
 
     /// #16 PR6 6a: the chunks go by tasks the system runs in its own order, two of them lost to a force quit that also

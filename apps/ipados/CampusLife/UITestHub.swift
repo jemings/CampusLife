@@ -25,6 +25,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     enum Trouble: String {
         case refusesDecisions = "refuses-decisions"
         case dropsFirstExcerpt = "drops-first-excerpt"
+        case refusesCaptures = "refuses-captures"
+        case takesNoUploads = "takes-no-uploads"
     }
 
     static let url = URL(string: "https://fake-hub.invalid")!

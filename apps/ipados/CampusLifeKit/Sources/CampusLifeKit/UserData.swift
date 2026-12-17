@@ -95,6 +95,12 @@ public final class UserData: @unchecked Sendable {
         if queued { wrote() }
     }
 
+    /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
+    /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
+    public func findOrCreate(_ data: ItemData, same: (ItemView) -> Bool) throws -> String {
+        try create(data)
+    }
+
     public func delete(_ ref: EntityRef) throws {
         try db.inTransaction {
             _ = try requireShown(ref)

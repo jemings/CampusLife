@@ -20,10 +20,20 @@ public struct BlobFiles: Sendable {
     }
 
     public let directory: URL
+    /// Deletes a file; a test sees here when a copy goes.
+    private let remove: @Sendable (URL) throws -> Void
 
     public init(directory: URL) {
-        self.directory = directory
+        self.init(directory: directory) { try FileManager.default.removeItem(at: $0) }
     }
+
+    init(directory: URL, remove: @escaping @Sendable (URL) throws -> Void) {
+        self.directory = directory
+        self.remove = remove
+    }
+
+    /// Deletes the copies a process left half way (incoming-*.part), as the app starts and before anything copies.
+    public func dropParts() throws {}
 
     public func file(_ sha256: String) -> URL {
         directory.appending(path: sha256, directoryHint: .notDirectory)

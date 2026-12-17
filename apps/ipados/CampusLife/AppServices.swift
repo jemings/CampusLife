@@ -203,6 +203,9 @@ struct Parts {
     let materials: MaterialFiles
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
+    /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
+    let captures: CaptureOutbox
+    let shares: Shares
     let conflicts: Conflicts
     let review: Review
     let excerpts: Excerpts
@@ -266,6 +269,8 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
+        captures = CaptureOutbox(db: db, files: files, now: now)
+        shares = Shares(captures: captures, campus: Campus(data: items))
         conflicts = Conflicts(db: db, wrote: wrote)
         review = Review(db: db, wrote: wrote)
         let fetched = materials

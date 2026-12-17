@@ -3,7 +3,73 @@ import Wire
 
 /// The write seam for Captures: ids, Blob files and the capture.commit are made in here (Android's
 /// data/CaptureOutbox.kt). A sealed Capture's commit waits held until every Blob of it is stored.
-public final class CaptureOutbox {
+public final class CaptureOutbox: @unchecked Sendable {
+    /// Hands copy the bytes of a file, open for as long as copy runs.
+    public typealias Reader = @Sendable (_ copy: (InputStream) throws -> Void) throws -> Void
+
+    /// A file to copy in: read is called once, as its turn comes.
+    public struct Incoming: Sendable {
+        public let read: Reader
+        public let role: AttachmentRole
+        public let filename: String?
+        public let declaredMime: String?
+
+        public init(read: @escaping Reader, role: AttachmentRole, filename: String? = nil, declaredMime: String? = nil) {
+            self.read = read
+            self.role = role
+            self.filename = filename
+            self.declaredMime = declaredMime
+        }
+
+        public static func bytes(_ data: Data, role: AttachmentRole, filename: String? = nil, declaredMime: String? = nil) -> Incoming {
+            Incoming(read: { copy in try copy(InputStream(data: data)) }, role: role, filename: filename, declaredMime: declaredMime)
+        }
+    }
+
+    /// Where a Capture made in one step goes: what it is about, and the policy of its files.
+    public struct Placement: Sendable, Hashable {
+        public var links: [CaptureLink]
+        public var cloudPolicy: CloudPolicy
+
+        public init(links: [CaptureLink] = [], cloudPolicy: CloudPolicy = .localOnly) {
+            self.links = links
+            self.cloudPolicy = cloudPolicy
+        }
+    }
+
+    /// The transfer state of a Capture (D1), read from its Blobs and its capture.commit.
+    public enum CaptureTransfer: String, Sendable, Hashable {
+        case pending
+        case uploading
+        case retryWait = "retry_wait"
+        case committed
+        case needsAttention = "needs_attention"
+        case previousHub = "previous_hub"
+    }
+
+    /// A Capture as the capture screen lists it: where it came from, when, its transfer state, the name of its first
+    /// file or its url, and how many files it holds.
+    public struct Listed: Sendable, Hashable, Identifiable {
+        public let id: String
+        public let origin: Origin
+        public let createdAt: Instant
+        public let transfer: CaptureTransfer
+        public let name: String?
+        public let files: Int
+
+        public init(id: String, origin: Origin, createdAt: Instant, transfer: CaptureTransfer, name: String?, files: Int) {
+            self.id = id
+            self.origin = origin
+            self.createdAt = createdAt
+            self.transfer = transfer
+            self.name = name
+            self.files = files
+        }
+    }
+
+    /// How many Captures the capture screen lists (Android's tab_capture).
+    public static let recentCount = 50
+
     /// One file of a Capture; filename is the name as received.
     public struct NewFile: Sendable, Hashable {
         public var role: AttachmentRole
@@ -37,11 +103,42 @@ public final class CaptureOutbox {
     private let db: StoreDatabase
     private let files: BlobFiles
     private let now: () -> Instant
+    private let gate: any StoreGate
+    private let wrote: () -> Void
 
-    public init(db: StoreDatabase, files: BlobFiles, now: @escaping () -> Instant) {
+    /// gate: what holds the store between passes; wrote runs after each file added, each seal and each Capture made in
+    /// one step, once what a pass sends for it is stored.
+    public init(
+        db: StoreDatabase, files: BlobFiles, now: @escaping () -> Instant, gate: any StoreGate = Ungated(),
+        wrote: @escaping () -> Void = {}
+    ) {
         self.db = db
         self.files = files
         self.now = now
+        self.gate = gate
+        self.wrote = wrote
+    }
+
+    /// Makes a sealed Capture of files in one step (#16 PR6 P9). Each file is copied into the Blob store and hashed first,
+    /// with the gate free; then, holding the gate, the copies go in place and one transaction runs place and writes the
+    /// Capture, its files and its seal, so a process that dies on the way leaves no Capture.
+    public func capture(
+        origin: Origin, files incoming: [Incoming], url: String? = nil, place: () throws -> Placement = { Placement() }
+    ) throws -> String {
+        throw StoreError.refused("not yet")
+    }
+
+    /// The latest limit Captures, newest first.
+    public func recent(limit: Int = CaptureOutbox.recentCount) throws -> [Listed] {
+        []
+    }
+
+    /// Drops a Capture whose capture.commit the Hub refused (#16 PR6 P12): its Outbox row, the Capture and every Blob
+    /// no other Capture holds go in one transaction, and the files of those Blobs after it. False when the Capture's
+    /// commit is not refused.
+    @discardableResult
+    public func discardRejected(captureID: String) throws -> Bool {
+        false
     }
 
     /// Writes an open Capture; returns its id.
