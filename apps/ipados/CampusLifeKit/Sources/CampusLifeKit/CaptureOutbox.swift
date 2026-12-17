@@ -161,12 +161,12 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// no Attachment names goes again, so no Blob file is left that no row names; one another Capture holds stays (D2).
     /// A process that dies between the two still leaves its files (a sweep at launch is #168's).
     private func placed<T>(_ copies: [BlobFiles.Copy], _ record: () throws -> T) throws -> T {
+        try files.place(copies)
         do {
-            try files.place(copies)
             return try record()
         } catch {
             for copy in copies where files.isPlaced(copy) {
-                guard (try? db.attachmentNames(sha256: copy.kept.sha256)) == false else { continue }
+                guard (try? db.stillNeed(sha256: copy.kept.sha256)) == false else { continue }
                 try? files.drop(copy.kept.sha256)
             }
             throw error
