@@ -90,10 +90,9 @@ def identity(proposed: dict) -> list:
 
 
 def _same_item(tx: Tx, proposed: dict) -> list[dict]:
-    """The open create_item Suggestions of the same item (identity) and the same date, oldest first."""
+    """The create_item Suggestions of the same item (identity) and the same date, open or not, oldest first."""
     rows = tx.execute(
-        "SELECT data FROM suggestions WHERE state = 'open' AND json_extract(data, '$.action') = 'create_item'"
-        " AND json_extract(data, '$.proposed.kind') = ? ORDER BY rowid",
+        "SELECT data FROM suggestions WHERE json_extract(data, '$.action') = 'create_item' AND json_extract(data, '$.proposed.kind') = ? ORDER BY rowid",
         (proposed["kind"],),
     )
     date = proposed.get("due_at", proposed.get("starts_at"))
@@ -135,9 +134,9 @@ def propose(
     too when an Artifact recorded no earlier than this one has it open, so a job run again under an older pipeline does
     not push out a newer proposal. An open one from an older Artifact is superseded by the new one, so reprocessing
     leaves one open per fingerprint. A create_item of the same item (identity) on the same date is held to the same
-    rule whatever evidence it rests on (#8 decision 5): a note written again from more inputs supersedes what the older
-    note proposed rather than opening a second Suggestion beside it; a decided one is left as it is. Repeated evidence
-    is kept once, and x-text with LF line ends.
+    rule whatever evidence it rests on (#8 decision 5): one the user decided is not proposed again, a note written again
+    from more inputs supersedes what the older note proposed rather than opening a second Suggestion beside it, and one
+    Artifact proposing the item twice keeps the first. Repeated evidence is kept once, and x-text with LF line ends.
     """
     draft = {"id": str(uuid.uuid4()), "source_artifact_id": artifact_id, "action": action, "proposed": proposed,
              "evidence": _each_once(evidence), "state": "open"}
@@ -171,7 +170,10 @@ def propose(
         if row["source_artifact_id"] == artifact_id:
             return row
     if action == "create_item":
-        still_open += [row for row in _same_item(tx, proposed) if row["source_artifact_id"] != artifact_id and row not in still_open]
+        same_item = _same_item(tx, proposed)
+        if any(row["state"] in DECIDED for row in same_item):
+            return None
+        still_open += [row for row in same_item if row["state"] == "open" and row not in still_open]
     if any(_recorded_no_earlier(tx, row["source_artifact_id"], _recorded_at(artifact)) for row in still_open):
         return None
     for row in still_open:
