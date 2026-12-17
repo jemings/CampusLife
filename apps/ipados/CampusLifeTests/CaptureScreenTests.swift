@@ -205,7 +205,7 @@ final class CaptureScreenTests {
     }
 
     /// A refused capture.commit, discarded from its row, leaves the list.
-    @Test func aRefusedCaptureIsDiscardedFromItsRow() async throws {
+    @Test func aRefusedCaptureIsDiscardedFromItsRow() throws {
         let refusing = try UITestHub.launch("seeded", trouble: "refuses-captures")
         let parts = try Parts(
             at: refusing.directory, deviceName: "시험 iPad", keychainService: refusing.keychainService, transports: refusing.transports,
@@ -215,10 +215,9 @@ final class CaptureScreenTests {
         let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, run: { $0() })
         screen.paste(["https://example.invalid/refused"])
         let id = try #require(screen.rows.first).id
-        #expect(try await eventually {
-            screen.reload()
-            return screen.rows.first?.transfer == .needsAttention
-        })
+        _ = try parts.link.sync(allowLarge: true)
+        screen.reload()
+        #expect(screen.rows.first?.transfer == .needsAttention)
 
         screen.discard(id)
 
