@@ -127,6 +127,21 @@ async def test_an_imported_image_seen_first_and_the_same_photo_later_share_the_j
     assert len(seen) == 1 and len(hub.sent(Capability.SEE)) == 1
 
 
+async def test_a_photo_of_one_session_and_the_same_bytes_imported_into_another_are_seen_once(tmp_path):
+    """Within a session an input is a Blob once; across sessions the photo's and the file's SEE specs are the same."""
+    async with lecture_hub(tmp_path) as hub:
+        photo = camera_photo()
+        await hub.recording(await hub.session(), photos=[(photo, PHOTO_AT_NS)])
+        await hub.settle()
+        await image(hub, await hub.session(title="4주차", date="2026-03-09"), photo)
+        await hub.settle()
+        seen = await hub.jobs(SEE)
+        notes = await hub.jobs(NOTE)
+
+    assert len(seen) == 1 and len(hub.sent(Capability.SEE)) == 1
+    assert len(notes) == 2 and all(job.state is JobState.SUCCEEDED for job in notes)
+
+
 async def test_a_heic_file_is_not_seen_and_is_counted_as_unread(tmp_path):
     """Decision 7: HEIC and WEBP stay as they were; only a JPEG or a PNG is seen."""
     async with lecture_hub(tmp_path) as hub:
