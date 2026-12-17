@@ -46,7 +46,8 @@ targets:
   CampusLifeTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [CampusLifeTests]
+    # The kit's HTTP server on 127.0.0.1, for the real background sessions (#16 PR6).
+    sources: [CampusLifeTests, CampusLifeKit/Tests/CampusLifeKitTests/LoopbackServer.swift]
     dependencies:
       - target: CampusLife
     settings:

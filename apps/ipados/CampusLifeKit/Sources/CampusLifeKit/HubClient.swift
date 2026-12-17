@@ -119,7 +119,7 @@ public final class HubClient: Sendable {
     }
 
     public func putChunk(sha256: String, index: Int64, bytes: Data) throws -> Answer<Void> {
-        try send("PUT", "v1/blobs/uploads/\(sha256)/chunks/\(index)", body: bytes, type: Self.octets) { _, _ in }
+        try send("PUT", Self.chunkPath(sha256, index), body: bytes, type: Self.octets) { _, _ in }
     }
 
     /// The Hub hashes the whole Blob before it answers, so the wait grows with size.
@@ -242,16 +242,47 @@ public final class HubClient: Sendable {
     static let json = "application/json"
     static let octets = "application/octet-stream"
 
+    /// The PUT of chunk index of sha256 as a background task sends it, without its body: the task reads that from the
+    /// chunk's file (#16 PR6 P4).
+    public func chunkRequest(sha256: String, index: Int64) throws -> HubRequest {
+        try request("PUT", Self.chunkPath(sha256, index), type: Self.octets)
+    }
+
+    /// What a chunk PUT that ran outside a pass came to, by the rules every answer to this client meets: one without
+    /// CampusLife-Hub-Id did not come from a Hub, and one from another Hub is otherHub (#16 PR6 P4).
+    public func judge(_ response: HubResponse) throws -> Answer<Void> {
+        let what = "a chunk PUT sent in the background"
+        guard response.header(Self.hubIDHeader) != nil else {
+            throw HubTrouble.notReached("\(what): \(response.status) without \(Self.hubIDHeader)")
+        }
+        return try answer(response, what: what) { _, _ in }
+    }
+
+    private static func chunkPath(_ sha256: String, _ index: Int64) -> String {
+        "v1/blobs/uploads/\(sha256)/chunks/\(index)"
+    }
+
+    private func request(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], epoch: String? = nil, body: Data? = nil,
+        type: String? = nil, timeout: TimeInterval? = nil
+    ) throws -> HubRequest {
+        var headers = [Self.contractHeader: String(contractVersion), "Authorization": "Bearer \(token)"]
+        headers[Self.epochHeader] = epoch
+        headers["Content-Type"] = type
+        return HubRequest(method: method, url: try Self.url(base, path, query), headers: headers, body: body, timeout: timeout)
+    }
+
     private func send<T>(
         _ method: String, _ path: String, query: [URLQueryItem] = [], epoch: String? = nil, body: Data? = nil,
         type: String? = nil, timeout: TimeInterval? = nil, read: (Int, Data) throws -> T
     ) throws -> Answer<T> {
-        var headers = [Self.contractHeader: String(contractVersion), "Authorization": "Bearer \(token)"]
-        headers[Self.epochHeader] = epoch
-        headers["Content-Type"] = type
         let what = "\(method) /\(path)"
-        let request = HubRequest(method: method, url: try Self.url(base, path, query), headers: headers, body: body, timeout: timeout)
-        let response = try Self.exchange(request, through: transport, what: what)
+        let asked = try request(method, path, query: query, epoch: epoch, body: body, type: type, timeout: timeout)
+        return try answer(try Self.exchange(asked, through: transport, what: what), what: what, read: read)
+    }
+
+    /// An answer that carries CampusLife-Hub-Id, as exchange or judge found it.
+    private func answer<T>(_ response: HubResponse, what: String, read: (Int, Data) throws -> T) throws -> Answer<T> {
         if let from = response.header(Self.hubIDHeader), from != hubID {
             throw HubTrouble.otherHub(from)
         }

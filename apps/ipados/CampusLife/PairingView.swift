@@ -116,6 +116,12 @@ struct SyncView: View {
             }
             Button("지금 동기화") { status.syncNow() }
                 .disabled(status.running)
+            Section {
+                Toggle("비싼 망에서도 큰 파일 보내기", isOn: Binding(get: { status.largeOnAnyNetwork }, set: { status.setLargeOnAnyNetwork($0) }))
+                    .accessibilityIdentifier("sync.large")
+            } footer: {
+                Text("50 MB가 넘는 파일은 Wi-Fi처럼 비싸지 않은 망을 기다려 보냅니다. 켜면 셀룰러에서도 보냅니다.")
+            }
         }
         .navigationTitle("동기화")
     }

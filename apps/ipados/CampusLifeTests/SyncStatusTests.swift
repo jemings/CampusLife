@@ -18,7 +18,9 @@ struct SyncStatusTests {
         var description: String { "the store is broken" }
     }
 
-    let status = SyncStatus(schedule: NoSchedule())
+    let status = SyncStatus(
+        schedule: NoSchedule(), transfer: TransferSettings(store: DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    )
 
     @Test func aPassThatFailedSaysSoAndIsNotShownAsNoPass() {
         let none = status.line

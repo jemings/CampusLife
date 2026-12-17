@@ -32,9 +32,13 @@ final class AppServices {
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
-    init(parts: Parts, permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }) {
+    /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6).
+    init(
+        parts: Parts, wake: Wake = .shared,
+        permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
+    ) {
         let link = parts.link
-        let status = SyncStatus(schedule: parts.schedule)
+        let status = SyncStatus(schedule: parts.schedule, transfer: parts.transfer)
         let work = StoreWork(gate: link, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
         pairing = PairingScreen(model: parts.pairing)
         self.status = status
@@ -60,11 +64,22 @@ final class AppServices {
         zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
             scheduler.replanSoon()
         }
-        parts.schedule.use(pass: { try link.sync(allowLarge: false) }) { outcome in
+        // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
+        let pass: @Sendable (_ stopping: @escaping @Sendable () -> Bool) throws -> SyncOutcome = { stopping in
+            try link.sync(allowLarge: true, stopping: stopping)
+        }
+        let ended: @Sendable (Result<SyncOutcome, any Error>) -> Void = { outcome in
             scheduler.replanSoon()
             Task { @MainActor in
                 status.ended(outcome)
                 self.reload()
+            }
+        }
+        parts.schedule.use(pass: { try pass({ false }) }, ended: ended)
+        wake.use { stopping, done in
+            DispatchQueue.global(qos: .utility).async {
+                ended(Result { try pass(stopping) })
+                done()
             }
         }
     }
@@ -81,7 +96,7 @@ final class AppServices {
             let launch = try Launch.current()
             let parts = try Parts(
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
-                transports: launch.transports
+                transports: launch.transports, active: UIApplication.shared.applicationState != .background
             )
             let services = AppServices(parts: parts)
             services.took = launch.took
@@ -160,14 +175,18 @@ struct Launch {
     }
 }
 
-/// What Parts reaches the Hub through: the pairing's transport, which never reuses a connection or sends twice, and
-/// the one every other call makes a client on.
+/// What Parts reaches the Hub through: the pairing's transport, which never reuses a connection or sends twice, the
+/// one every other call makes a client on, and the system's chunk tasks, which hand each ended one to the function
+/// given (#16 PR6). Without chunk tasks, as with a UI test's Hub, a pass sends each chunk itself.
 struct Transports: Sendable {
+    typealias Ended = @Sendable (ChunkTask, HubResponse?) -> Void
+
     let pairing: any HubTransport
     let hub: @Sendable () -> any HubTransport
+    var chunks: (@Sendable (_ ended: @escaping Ended) -> any ChunkTasks)? = nil
 
     static var live: Transports {
-        Transports(pairing: PairingTransport(), hub: { URLSessionTransport() })
+        Transports(pairing: PairingTransport(), hub: { URLSessionTransport() }, chunks: { URLSessionChunkTasks.shared.ending($0) })
     }
 }
 
@@ -175,8 +194,11 @@ struct Transports: Sendable {
 struct Parts {
     static let keychainService = "campuslife.link"
 
-    let schedule = ForegroundSchedule(timer: QueueTimer())
+    let schedule: ForegroundSchedule
     let link: DeviceLink
+    /// How the chunks go: by the system's tasks, or in the pass (#16 PR6).
+    let sender: any ChunkSender
+    let transfer: TransferSettings
     let pairing: PairingModel
     let materials: MaterialFiles
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
@@ -191,11 +213,16 @@ struct Parts {
     /// Where the save sheet's copies are linked, on the volume of the copies; ShelfModel empties it as it starts.
     let exports = FileManager.default.temporaryDirectory.appending(path: "hub-exports", directoryHint: .isDirectory)
 
+    /// active: false when the system started the app in the background (#16 PR6 P6). largeBlobBytes: the size over
+    /// which a Blob's chunks wait for a network that is not expensive.
     init(
         at directory: URL, deviceName: String, keychainService: String = Parts.keychainService, transports: Transports = .live,
         notifications: any NotificationCenterPort = UserNotificationCenterPort(center: .current()),
-        settings: any SettingsStore = DefaultsStore(defaults: .standard)
+        settings: any SettingsStore = DefaultsStore(defaults: .standard), active: Bool = true,
+        largeBlobBytes: Int64 = SyncEngine.largeBlobBytes
     ) throws {
+        let schedule = ForegroundSchedule(timer: QueueTimer(), active: active)
+        self.schedule = schedule
         let now = { Instant.current() }
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         try Self.protect(directory)
@@ -206,11 +233,18 @@ struct Parts {
         let store = SyncStore(db: db, files: files, copies: copies, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let transport = transports.hub
+        let transfer = TransferSettings(store: settings)
+        self.transfer = transfer
+        let sender = try Self.sender(
+            transports, directory: directory, largeBlobBytes: largeBlobBytes,
+            largeOnAnyNetwork: { transfer.largeOnAnyNetwork() }, requestPass: { schedule.requestSync() }
+        )
+        self.sender = sender
         link = DeviceLink(
             vault: PairingVault(store: KeychainItem(service: keychainService, account: "link")),
             store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
             client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) },
-            engine: { SyncEngine(store: store, hub: $0, appVersion: version, now: now) },
+            engine: { SyncEngine(store: store, hub: $0, sender: sender, appVersion: version, largeBlobBytes: largeBlobBytes, now: now) },
             appVersion: version
         )
         let paired = link
@@ -243,6 +277,44 @@ struct Parts {
             deviceName: PairingInput.deviceName(deviceName),
             sent: SentSecrets(file: directory.appending(path: "sent-secrets"))
         )
+    }
+
+    /// The chunk files wait in upload-chunks, in the store's directory and with its protection (decision 13); the
+    /// sender takes each ended task back from the system's tasks.
+    static func sender(
+        _ transports: Transports, directory: URL, largeBlobBytes: Int64,
+        largeOnAnyNetwork: @escaping @Sendable () -> Bool, requestPass: @escaping @Sendable () -> Void
+    ) throws -> any ChunkSender {
+        guard let chunks = transports.chunks else { return ForegroundChunkSender() }
+        let files = directory.appending(path: "upload-chunks", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try protect(files)
+        let made = Made()
+        let sender = BackgroundChunkSender(
+            tasks: chunks { task, answer in made.sender?.finished(task, answer: answer) }, directory: files,
+            largeBlobBytes: largeBlobBytes, largeOnAnyNetwork: largeOnAnyNetwork, requestPass: requestPass
+        )
+        made.sender = sender
+        return sender
+    }
+
+    /// The sender, for the tasks made before it.
+    private final class Made: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: BackgroundChunkSender?
+
+        var sender: BackgroundChunkSender? {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return made
+            }
+            set {
+                lock.lock()
+                made = newValue
+                lock.unlock()
+            }
+        }
     }
 
     /// Runs read between passes on a queue of its own: a pass holds the store for as long as the Hub takes, and the

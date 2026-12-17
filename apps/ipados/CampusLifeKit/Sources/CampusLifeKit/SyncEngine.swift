@@ -54,19 +54,22 @@ public final class SyncEngine: @unchecked Sendable {
     /// allowLarge: the network is not expensive, or the user lets large Blobs go over any network. An outcome only
     /// the user can mend is kept, and later passes answer with it without asking the Hub until SyncStore.resume. A
     /// kept reason this app does not write, as contract_too_old under another contract version, is dropped instead.
-    /// A failure of the store itself is thrown.
-    public func run(allowLarge: Bool) throws -> SyncOutcome {
+    /// A failure of the store itself is thrown. stopping is asked before each page of the pull: once it says so, the
+    /// pass ends as a Hub not reached, so a pass the system woke the app for ends before its time runs out (#16 PR6 P6).
+    /// An outcome only the user can mend leaves no chunk task going (P7).
+    public func run(allowLarge: Bool, stopping: @escaping () -> Bool = { false }) throws -> SyncOutcome {
         passing.lock()
         defer { passing.unlock() }
         if let stopped = try store.standing()?.stopped {
             if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
+                sender.sweep(keeping: [], for: hub)
                 return kept
             }
             try store.resume()
         }
         let outcome: SyncOutcome
         do {
-            outcome = try Pass(engine: self, allowLarge: allowLarge).run()
+            outcome = try Pass(engine: self, allowLarge: allowLarge, stopping: stopping).run()
         } catch let stop as Stop {
             outcome = stop.outcome
         } catch let trouble as HubTrouble {
@@ -77,6 +80,7 @@ public final class SyncEngine: @unchecked Sendable {
             }
         }
         if let reason = Self.stops[outcome] {
+            sender.sweep(keeping: [], for: hub)
             try store.stop(reason)
         }
         return outcome
@@ -97,13 +101,15 @@ public final class SyncEngine: @unchecked Sendable {
     private final class Pass {
         private let engine: SyncEngine
         private let allowLarge: Bool
+        private let stopping: () -> Bool
         private var largeWaiting = false
         private var deferred = false
         private var lastError: String?
 
-        init(engine: SyncEngine, allowLarge: Bool) {
+        init(engine: SyncEngine, allowLarge: Bool, stopping: @escaping () -> Bool) {
             self.engine = engine
             self.allowLarge = allowLarge
+            self.stopping = stopping
         }
 
         private var store: SyncStore { engine.store }
@@ -117,6 +123,7 @@ public final class SyncEngine: @unchecked Sendable {
             } else {
                 try knowHub()
             }
+            engine.sender.sweep(keeping: try store.uploads().filter { $0.state == .uploading }, for: hub)
             for _ in 0..<SyncEngine.epochRounds {
                 do {
                     try upload()
@@ -194,6 +201,8 @@ public final class SyncEngine: @unchecked Sendable {
                 switch try engine.sender.send(missing, of: blob, chunkSize: session.chunkSize, to: hub) {
                 case .sent:
                     break
+                case .inFlight:
+                    return .moved
                 case .copyGone:
                     return try copyLost(blob)
                 case .copyUnreadable:
@@ -293,6 +302,7 @@ public final class SyncEngine: @unchecked Sendable {
         private func pull() throws {
             try store.beginPull()
             while true {
+                if stopping() { throw HubTrouble.notReached("the pass was asked to stop before the pull ended") }
                 let at = try standing()
                 let received = try orStop(try hub.changes(epoch: at.epoch, since: at.cursor))
                 if received.page.hubID != hub.hubID { throw Stop(outcome: .wrongHub) }
