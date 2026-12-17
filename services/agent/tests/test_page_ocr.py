@@ -2,6 +2,7 @@
 go to the cloud from its page. Synthetic PDFs (pages drawn without a text object stand for scanned ones) and the fake
 provider only."""
 
+import hashlib
 from decimal import Decimal
 
 import pytest
@@ -10,6 +11,7 @@ from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 
 from campuslife_hub import evidence, jobs, lectures, qa
+from campuslife_hub.local_import import import_files
 from campuslife_hub.jobs import JobSpec, JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, OCR_TEXT
 from campuslife_hub.providers import Capability
@@ -99,10 +101,10 @@ async def test_a_scanned_file_that_is_not_about_a_session_is_not_read_by_a_model
     """Decision 6: only a session note's input is read (a scanned PDF outside a session is not searched, the drawback
     the contract names)."""
     async with lecture_hub(tmp_path, answer=reading()) as hub:
-        sha = (await hub.core.blobs.put_bytes(pdf_bytes(MIXED))).sha256
-        attachment = {"id": new_id(), "blob_sha256": sha, "role": "file", "declared_mime": "application/pdf",
-                      "original_filename": "scan.pdf", "cloud_policy": "cloud_allowed"}
-        await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "import"}, "attachments": [attachment]})
+        scan = tmp_path / "scan.pdf"
+        scan.write_bytes(pdf_bytes(MIXED))
+        await import_files(hub.core, [scan], cloud_policy="cloud_allowed")
+        sha = hashlib.sha256(scan.read_bytes()).hexdigest()
         await hub.settle()
         ocr_jobs = await hub.jobs(OCR)
         [extraction] = await hub.artifacts("extraction")
@@ -196,13 +198,14 @@ async def test_the_read_pages_are_found_by_search_quoted_on_their_page_and_given
         page_2 = {"v": 1, "kind": "pdf_page", "blob": pdf, "page": 2}
         page_3 = {"v": 1, "kind": "pdf_page", "blob": pdf, "page": 3}
         quotes = await evidence.quotes(hub.core, [page_2, page_3])
-        gathered, _ = await qa.gather(hub.core, scanned.hits, frozenset({"cloud_allowed"}))
+        gathered, _ = await qa.gather(hub.core, scanned.hits + typed.hits, frozenset({"cloud_allowed"}))
 
-    assert sorted((hit.source, hit.text, hit.artifact_id) for hit in scanned.hits) == sorted(
-        [(f"blob:{pdf}", READ[0], read["id"]), (f"blob:{pdf}", READ[1], read["id"])])
-    assert [(hit.source, hit.text, hit.artifact_id) for hit in typed.hits] == [(f"blob:{pdf}", TYPED[1], extraction["id"])]
+    assert sorted((hit.source, hit.text, hit.artifact_type) for hit in scanned.hits) == sorted(
+        [(f"blob:{pdf}", READ[0], OCR_TEXT), (f"blob:{pdf}", READ[1], OCR_TEXT)])
+    assert [(hit.source, hit.text, hit.artifact_type) for hit in typed.hits] == [(f"blob:{pdf}", TYPED[1], "extraction")]
     assert quotes == {evidence.said(page_2): [READ[0]], evidence.said(page_3): [TYPED[1]]}
-    assert sorted((each.artifact_id, each.block["text"]) for each in gathered) == [(read["id"], READ[0]), (read["id"], READ[1])]
+    assert sorted((each.artifact_id, each.block["text"]) for each in gathered) == sorted(
+        [(read["id"], READ[0]), (read["id"], READ[1]), (extraction["id"], TYPED[1])])
 
 
 async def test_a_session_file_held_back_by_its_policy_is_let_go_from_the_session_page_and_its_pages_read_again(tmp_path):
