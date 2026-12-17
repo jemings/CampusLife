@@ -129,9 +129,6 @@ public final class CaptureOutbox: @unchecked Sendable {
     ) throws -> String {
         var copies: [BlobFiles.Copy] = []
         defer {
-            for copy in copies where files.isPlaced(copy) {
-                if (try? db.attachmentNames(sha256: copy.kept.sha256)) == false { try? files.drop(copy.kept.sha256) }
-            }
             for copy in copies { files.discard(copy) }
         }
         for file in incoming {
@@ -168,6 +165,10 @@ public final class CaptureOutbox: @unchecked Sendable {
             try files.place(copies)
             return try record()
         } catch {
+            for copy in copies where files.isPlaced(copy) {
+                guard (try? db.attachmentNames(sha256: copy.kept.sha256)) == false else { continue }
+                try? files.drop(copy.kept.sha256)
+            }
             throw error
         }
     }
