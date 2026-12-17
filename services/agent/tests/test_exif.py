@@ -8,7 +8,7 @@ import pytest
 from exif_files import (
     ASCII, DATE_TIME_ORIGINAL, EXIF_IFD, IMAGE_DESCRIPTION, LONG, SHORT, ascii_, exif_jpeg, taken, tiff,
 )
-from jpeg_files import APP0, DHT, DQT, EXIF, SOF0, XMP, camera_photo, jpeg
+from jpeg_files import APP0, DHT, DQT, EXIF, SOF0, SOS, XMP, camera_photo, jpeg, segment
 
 from campuslife_hub import exif
 from campuslife_hub.jpeg import exif_of
@@ -47,6 +47,17 @@ def test_a_time_that_does_not_read_as_one_is_none(value):
     assert exif.original_time(at(value)) is None
 
 
+@pytest.mark.parametrize(("value", "offset"), [("0001:01:01 00:00:00", "+09:00"), ("0001:01:01 00:00:00", None), ("9999:12:31 23:59:59", "-05:00")])
+def test_a_time_that_is_no_instant_in_utc_is_none(value, offset):
+    """A calendar time at the edge of what a datetime holds whose offset moves it past that edge is no time."""
+    assert exif.original_time(taken(value, offset)) is None
+
+
+def test_the_edges_of_the_calendar_that_are_instants_are_read():
+    assert exif.original_time(taken("0001:01:01 09:00:00", "+09:00")) == datetime(1, 1, 1, tzinfo=UTC)
+    assert exif.original_time(taken("9999:12:31 18:59:59", "-05:00")) == datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+
+
 def test_no_exif_ifd_or_no_time_in_it_is_none():
     assert exif.original_time(tiff([(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")])) is None
     assert exif.original_time(tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")])) is None
@@ -56,6 +67,19 @@ def test_the_time_must_be_ascii_of_its_length():
     value = ascii_("2026:03:02 09:32:00")
     assert exif.original_time(tiff([], [(DATE_TIME_ORIGINAL, SHORT, len(value), value)])) is None
     assert exif.original_time(tiff([], [(DATE_TIME_ORIGINAL, ASCII, 4, value)])) is None
+    unended = value[:-1] + b"!"
+    assert exif.original_time(tiff([], [(DATE_TIME_ORIGINAL, ASCII, len(unended), unended)])) is None
+
+
+def test_an_ifd_after_the_exif_ifd_is_not_read_as_exif():
+    """The Exif IFD has no next IFD; one it points to holds no EXIF tags."""
+    value = ascii_("2026:03:02 09:32:00")
+    end = len(tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")]))
+    following = struct.pack(">H", 1) + struct.pack(">HHII", DATE_TIME_ORIGINAL, ASCII, len(value), end + 2 + 12 + 4) + struct.pack(">I", 0) + value
+    after = tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")], exif_next=end) + following
+    in_it = tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")], ifd0_next=end) + following
+    assert exif.original_time(after) is None
+    assert exif.original_time(in_it) is None
 
 
 def test_a_value_whose_offset_runs_past_the_tiff_is_none():
@@ -136,6 +160,14 @@ def test_the_exif_of_a_jpeg_is_its_first_app1_that_holds_exif():
     assert exif_of(exif_jpeg(tiff_bytes)) == tiff_bytes
     assert exif_of(jpeg(XMP, APP0, DQT, SOF0, DHT)) is None
     assert exif_of(jpeg(APP0, DQT, SOF0, DHT)) is None
+
+
+def test_an_app1_after_the_picture_starts_is_not_read():
+    """EXIF comes before the first scan; an APP1 between scans or after them is not the photo's EXIF."""
+    tiff_bytes = taken()
+    exif_segment = segment(0xE1, b"Exif\x00\x00" + tiff_bytes)
+    assert exif_of(jpeg(APP0, DQT, SOF0, DHT, SOS, exif_segment)) is None
+    assert exif_of(jpeg(exif_segment, APP0, DQT, SOF0, DHT)) == tiff_bytes
 
 
 def test_a_jpeg_that_does_not_walk_to_its_exif_has_none():

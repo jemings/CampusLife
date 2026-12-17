@@ -173,9 +173,11 @@ class LectureHub:
                  "captured_at": "2026-03-02T00:32:00.000Z", "captured_at_precision": "exact", "cloud_policy": policy}
         return photo if mono_ns is None else {**photo, "captured_mono_ns": mono_ns}
 
-    async def recording(self, session_id: str, segments=(SEGMENT_0, SEGMENT_1), *, with_timeline=True, photos=(), policy="cloud_allowed") -> dict:
+    async def recording(self, session_id: str, segments=(SEGMENT_0, SEGMENT_1), *, with_timeline=True, photos=(), policy="cloud_allowed",
+                        anchors=None) -> dict:
         """A recording Capture about the session: its segments in seq order and the photos taken during it, each
-        (bytes, shutter mono_ns), with its timeline unless with_timeline is false (a journal that could not be read)."""
+        (bytes, shutter mono_ns), with its timeline unless with_timeline is false (a journal that could not be read),
+        whose anchors are the given ones if any."""
         attachments = [
             {"id": new_id(), "blob_sha256": await self._put(wav(spans)), "role": "audio_segment", "seq": seq, "declared_mime": "audio/wav", "cloud_policy": policy}
             for seq, spans in enumerate(segments)
@@ -185,6 +187,8 @@ class LectureHub:
                    "links": [{"type": "about", "to": f"item:{session_id}"}], "attachments": attachments}
         if with_timeline:
             capture["timeline"] = timeline([sum(ms for ms, _ in spans) for spans in segments])
+            if anchors is not None:
+                capture["timeline"]["anchors"] = anchors
         return await self._committed(capture)
 
     async def document(self, session_id: str, data: bytes, *, name="slides.pdf", mime="application/pdf", role="file", policy="cloud_allowed",

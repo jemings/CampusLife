@@ -2,23 +2,26 @@
 and read by its note (decision 7), without its metadata; and an image is placed on the session's recording by when
 it was taken, worked out as the note is written (decision 8). Synthetic JPEGs, PNGs and EXIF, the fake provider."""
 
+import threading
 from decimal import Decimal
 
 import pytest
 from exif_files import GPS_TEXT, exif_jpeg, taken
-from jpeg_files import camera_photo
+from jpeg_files import APP0, DHT, DQT, SOF0, camera_photo, jpeg, segment
 from fake_provider import FakeProvider
-from lecture_harness import BOOT_NS, PHOTO_AT_NS, PHOTO_TEXT, WHOLE_IMAGE, admin_client, answering, form_of, lecture_hub
+from lecture_harness import BOOT_NS, PHOTO_AT_NS, PHOTO_TEXT, WALL_MS, WHOLE_IMAGE, admin_client, answering, form_of, lecture_hub
 from png_files import PLACE, picture, with_metadata
 from test_admin import ORIGIN
 
-from campuslife_hub import jobs
+from campuslife_hub import jobs, lectures
+from campuslife_hub.image_time import image_time
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, SEE
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 
+CITY = b"City Gwanak-gu, Seoul"
 HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 32
 
 
@@ -61,6 +64,46 @@ async def test_an_imported_jpeg_is_seen_without_its_exif_and_read_by_the_note_as
     assert [send["inputs"] for send in sends] == [[f"blob:{sha}"]]
     assert described["subject_ref"] == f"blob:{sha}" and described["id"] in note_job.params["inputs"]
     assert f"(file board.jpg) {PHOTO_TEXT}" in prompt
+
+
+async def test_an_imported_jpeg_goes_without_its_iptc_comments_and_colour_profile(tmp_path):
+    """Row 5 of the PR6c review: of the segments before the picture only JFIF (APP0) and Adobe's colour transform
+    (APP14), which a decoder reads, go; IPTC (APP13) naming a city, a comment, an ICC profile (APP2) and the rest stay."""
+    adobe = segment(0xEE, b"Adobe\x00\x64\x00\x00\x00\x00\x01")
+    data = jpeg(segment(0xE1, b"Exif\x00\x00" + taken()), APP0, segment(0xE2, b"ICC_PROFILE\x00\x01\x01" + bytes(16)),
+                segment(0xED, b"Photoshop 3.0\x00" + CITY), segment(0xFE, b"made by " + CITY), segment(0xEF, b"vendor" + CITY), adobe, DQT, SOF0, DHT)
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session)
+        await image(hub, session, data)
+        await hub.settle()
+        [sent] = hub.sent(Capability.SEE)
+
+    assert sent.data == jpeg(APP0, adobe, DQT, SOF0, DHT)
+
+
+async def test_an_image_is_stripped_off_the_hubs_event_loop(tmp_path, monkeypatch):
+    """Row 3 of the PR6c review: reading a 20 MiB image whole is CPU work, so it runs in a thread, as a drawn page's
+    check does (_page_image)."""
+    threads = []
+
+    def watched(strip):
+        def run(data):
+            threads.append(threading.current_thread() is threading.main_thread())
+            return strip(data)
+        return run
+
+    monkeypatch.setattr(lectures.jpeg, "without_metadata", watched(lectures.jpeg.without_metadata))
+    monkeypatch.setattr(lectures.png_meta, "without_metadata", watched(lectures.png_meta.without_metadata))
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session)
+        await image(hub, session, camera_photo())
+        await image(hub, session, with_metadata(), name="board.png", mime="image/png")
+        await hub.settle()
+        sent = hub.sent(Capability.SEE)
+
+    assert len(sent) == 2 and threads == [False, False]
 
 
 async def test_an_imported_png_is_seen_without_its_text_time_and_exif_chunks(tmp_path):
@@ -308,16 +351,95 @@ async def test_a_photo_taken_without_a_recording_is_placed_by_its_captured_at(tm
 
 async def test_the_session_page_says_when_an_images_time_is_not_exact(tmp_path):
     """Decision 8: the Hub's page alone says a place came from a time that is not exact (EXIF); a photo whose device
-    stated an exact captured_at is not named, though its EXIF holds a time too."""
+    stated an exact captured_at is not named, though its EXIF holds a time too, and neither is an image of a low time
+    that has no place on a recording (row 6 of the PR6c review)."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         await hub.recording(session)
         camera = await hub.photos(session, exif_jpeg(taken("2026:03:02 09:31:30", "+09:00")))
         await image(hub, session, exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), name="exif.jpg")
+        await image(hub, session, exif_jpeg(taken("2026:03:02 09:40:00", "+09:00")), name="after.jpg")
         await image(hub, session, camera_photo(), name="untimed.jpg")
         await hub.settle()
         async with admin_client(hub) as client:
             main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
 
     said = main.split("시각이 부정확", 1)[1].split("</p>", 1)[0]
-    assert "exif.jpg" in said and "untimed.jpg" not in said and sha_of(camera)[:12] not in said
+    assert "exif.jpg" in said and "after.jpg" not in said and "untimed.jpg" not in said and sha_of(camera)[:12] not in said
+
+
+async def test_a_session_without_a_recording_says_nothing_of_inexact_times(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await image(hub, session, exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), name="exif.jpg")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
+
+    assert "시각이 부정확" not in main
+
+
+@pytest.mark.parametrize(("at", "offset"), [("0001:01:01 00:00:00", "+09:00"), ("0001:01:01 00:00:00", None), ("9999:12:31 23:59:59", "-05:00")])
+async def test_an_exif_time_that_is_no_instant_leaves_the_image_untimed_and_the_note_written(tmp_path, at, offset):
+    """Row 1 of the PR6c review (its counterexample): such an image is still seen, has no place, and neither the note
+    nor the session page fails over it."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session)
+        imported = await image(hub, session, exif_jpeg(taken(at, offset)), name="odd.jpg")
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        [made] = await hub.artifacts(LECTURE_NOTE)
+        body = await hub.body(made)
+        async with admin_client(hub) as client:
+            status = (await client.get(f"/lectures/{session}")).status_code
+
+    assert [job.state for job in notes] == [JobState.SUCCEEDED] and status == 200
+    assert body["blocks"][1]["refs"][-1] == whole(sha_of(imported))
+
+
+async def test_a_recording_anchored_past_any_instant_leaves_its_photo_placed_by_the_shutter(tmp_path):
+    """An anchor's wall_ms may be any int64 (the schema's bound); a shutter is placed by the recording's own clock
+    and the page still answers."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, photos=[(camera_photo(), PHOTO_AT_NS)], anchors=[{"wall_ms": 2**62, "mono_ns": BOOT_NS}])
+        await image(hub, session, exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), name="exif.jpg")
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        [made] = await hub.artifacts(LECTURE_NOTE)
+        body = await hub.body(made)
+        async with admin_client(hub) as client:
+            status = (await client.get(f"/lectures/{session}")).status_code
+
+    assert [job.state for job in notes] == [JobState.SUCCEEDED] and status == 200
+    assert media_time(120_000, 120_000, recording["id"]) in body["blocks"][1]["refs"]
+
+
+DRIFTED = {
+    "boot_id": "b-1",
+    "anchors": [{"wall_ms": WALL_MS, "mono_ns": BOOT_NS}, {"wall_ms": WALL_MS + 400_000, "mono_ns": BOOT_NS + 410_040 * 10**6}],
+    "events": [{"type": kind, "mono_ns": BOOT_NS + ms * 10**6, "media_pos_ms": position} for kind, ms, position in (
+        ("start", 0, 0), ("segment_open", 40, 0), ("pause", 100_040, 100_000), ("resume", 160_040, 100_000),
+        ("segment_close", 360_040, 300_000), ("segment_open", 360_040, 300_000), ("interrupted", 400_040, 340_000),
+        ("resume", 410_040, 350_000), ("stop", 500_040, 440_000), ("segment_close", 500_050, 440_000))],
+}
+"""The contracts' ANDROID timeline (test_timeline.py) with its wall clock set back 10.04 s at 410.04 s, as NTP may."""
+
+
+def test_a_shutter_is_placed_by_its_recordings_own_clock_though_the_wall_clock_was_set_back():
+    """Row 2 of the PR6c review: the shutter 210 s in is 149960 ms into the recording (position_at); read as a wall
+    time and back through the anchor nearest that, it would be 139920."""
+    capture = {"id": "capture-1", "timeline": DRIFTED}
+    photo = lectures.Input({"role": "photo", "blob_sha256": "a" * 64, "captured_mono_ns": BOOT_NS + 210_000 * 10**6}, capture)
+
+    assert lectures.image_places(photo, image_time(photo.attachment, b"", DRIFTED), [capture]) == [media_time(149_960, 149_960, "capture-1")]
+
+
+async def test_an_exif_after_a_large_segment_is_still_read(tmp_path):
+    """The head read for an image's time (IMAGE_HEAD_BYTES) holds an APP1 that 60 KB of colour profile come before."""
+    data = jpeg(APP0, segment(0xE2, b"ICC_PROFILE\x00\x01\x01" + bytes(60_000)), segment(0xE1, b"Exif\x00\x00" + taken("2026:03:02 09:31:00", "+09:00")),
+                DQT, SOF0, DHT)
+    refs, _, capture = await placed(tmp_path, data)
+
+    assert media_time(60_000, 60_000, capture) in refs

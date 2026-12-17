@@ -115,6 +115,11 @@ BROKEN = {
     "a palette of a gray picture": built(chunks(picture())[0], (b"PLTE", b"\x00\x00\x00"), *chunks(picture())[1:]),
     "a palette not of whole colours": built((b"IHDR", ihdr(2, 1, 8, 3)), (b"PLTE", b"\x00\x00"), (b"IDAT", zlib.compress(b"\x00\x00\x01")), (b"IEND", b"")),
     "a chunk length past 2^31": SIGNATURE + struct.pack(">I", 2**31) + b"IHDR" + bytes(17),
+    "bytes after the pixels' zlib stream in the IDAT": built(chunks(picture())[0], (b"IDAT", chunks(picture())[1][1] + b"hidden"), chunks(picture())[2]),
+    "a second palette": built((b"IHDR", ihdr(2, 1, 8, 3)), (b"PLTE", b"\x00\x00\x00\xff\xff\xff"), (b"PLTE", b"\x00\x00\x00\xff\xff\xff"),
+                              (b"IDAT", zlib.compress(b"\x00\x00\x01")), (b"IEND", b"")),
+    "a chunk type that is not letters": built(chunks(picture())[0], (b"t3Xt", b"a\x00b"), *chunks(picture())[1:]),
+    "an IHDR after another chunk": built((b"tEXt", ihdr()), *chunks(picture())),
 }
 
 
@@ -130,6 +135,43 @@ def test_a_picture_past_the_raw_bound_is_refused_before_its_pixels_are_read(monk
         without_metadata(picture())
     monkeypatch.setattr(png_meta, "MAX_RAW_BYTES", 15)
     assert without_metadata(picture()) == picture()
+
+
+def test_a_png_of_more_chunks_than_the_bound_is_refused(monkeypatch):
+    """Row 3 of the PR6c review: a 20 MiB PNG may hold a million empty chunks; past MAX_CHUNKS it is not read on."""
+    png = with_metadata()
+    monkeypatch.setattr(png_meta, "MAX_CHUNKS", len(chunks(png)))
+    assert without_metadata(png) == picture()
+    monkeypatch.setattr(png_meta, "MAX_CHUNKS", len(chunks(png)) - 1)
+    with pytest.raises(NotPng):
+        without_metadata(png)
+
+
+def test_pixels_that_inflate_past_the_picture_are_not_inflated_on(monkeypatch):
+    """A few KiB of IDAT may inflate to GiBs (a bomb): inflating goes INFLATE_STEP at a time and stops once past what
+    the rows hold."""
+    produced = []
+    real = zlib.decompressobj
+
+    class Counted:
+        def __init__(self):
+            self.stream = real()
+
+        def decompress(self, data, max_length=0):
+            out = self.stream.decompress(data, max_length)
+            produced.append(len(out))
+            return out
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    monkeypatch.setattr(png_meta.zlib, "decompressobj", Counted)
+    monkeypatch.setattr(png_meta, "INFLATE_STEP", 1024)
+    bomb = built(chunks(picture())[0], (b"IDAT", zlib.compress(bytes(1 << 20), 9)), chunks(picture())[2])
+
+    with pytest.raises(NotPng):
+        without_metadata(bomb)
+    assert produced and max(produced) <= 1024 and sum(produced) <= 2048
 
 
 def test_a_png_is_told_by_its_signature():

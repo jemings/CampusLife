@@ -47,3 +47,15 @@ def test_an_image_with_no_time_has_none():
 
 def test_a_captured_at_that_does_not_read_as_an_instant_is_passed_over():
     assert image_time({"captured_at": "yesterday"}, exif_jpeg(taken("2026:03:02 09:32:00"))) == (EXIF_0932, LOW)
+
+
+def test_a_shutter_on_a_recording_whose_anchor_is_past_any_instant_has_no_time():
+    """The schema lets an anchor's wall_ms be any int64; a shutter read through one past year 9999 is no time."""
+    far = {**RECORDING, "anchors": [{"wall_ms": 2**62, "mono_ns": BOOT_NS}]}
+    photo = {"captured_mono_ns": BOOT_NS + 61 * 10**9, "captured_at": "2026-03-02T05:00:00.000Z", "captured_at_precision": "exact"}
+
+    assert image_time(photo, exif_jpeg(taken("2026:03:02 09:32:00")), far) is None
+
+
+def test_a_captured_at_that_is_no_instant_in_utc_is_passed_over():
+    assert image_time({"captured_at": "0001-01-01T00:00:00+09:00"}, exif_jpeg(taken("2026:03:02 09:32:00"))) == (EXIF_0932, LOW)
