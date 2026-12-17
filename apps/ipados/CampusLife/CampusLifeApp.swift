@@ -120,7 +120,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SidebarSection.allCases.filter { $0 != .capture }, selection: selection) { section in
+            List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
                     .badge(section.badge(inbox: inbox.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
