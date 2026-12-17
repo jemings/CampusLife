@@ -2,19 +2,25 @@
 go to the cloud from its page. Synthetic PDFs (pages drawn without a text object stand for scanned ones) and the fake
 provider only."""
 
+import dataclasses
 import hashlib
+import json
+from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
-from lecture_harness import NOTE_REPLY, admin_client, answering, form_of, lecture_hub, set_up_all
+from fake_provider import FakeProvider
+from lecture_harness import NOTE_REPLY, VISION, admin_client, answering, form_of, lecture_hub, new_id, set_up_all
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 
-from campuslife_hub import evidence, jobs, lectures, qa
+from campuslife_hub import evidence, ingest, jobs, lectures, qa
+from campuslife_hub.extract.running import Answer
 from campuslife_hub.jobs import JobSpec, JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, OCR_TEXT
 from campuslife_hub.local_import import import_files
-from campuslife_hub.providers import Capability
+from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 from campuslife_hub.search.index import Query
 
@@ -291,3 +297,277 @@ async def test_the_note_waits_for_a_files_page_reading_while_another_input_ends(
 
     assert waiting.state is JobState.RETRY_WAIT and notes_meanwhile == []
     assert read["id"] in note_job.params["inputs"] and note_job.state is JobState.SUCCEEDED
+
+
+# Fix 1 of the review of #181.
+
+async def test_a_session_made_before_page_reading_reads_its_scan_on_다시_만들기_and_then_writes_the_note(tmp_path, monkeypatch):
+    """Row 1: a session whose scanned PDF came while the Hub had no page reading (before PR6b, ocr_spec standing in for
+    it) has no page reading job; 다시 만들기 starts it and says the inputs are being read, and once it ends the note
+    is written from what it read."""
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        real = lectures.ocr_spec
+        monkeypatch.setattr(lectures, "ocr_spec", lambda *args, **kwargs: None)
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED))
+        await hub.recording(session, segments=([(30_000, True)],))
+        await hub.settle()
+        monkeypatch.setattr(lectures, "ocr_spec", real)
+
+        def again(tx):
+            return lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs)
+
+        first = await hub.core.db.write(again)
+        started = await hub.jobs(OCR)
+        await hub.settle()
+        second = await hub.core.db.write(again)
+        await hub.settle()
+        [ocr_job] = await hub.jobs(OCR)
+        [read] = await hub.artifacts(OCR_TEXT)
+        note_job = (await hub.jobs(NOTE))[-1]
+
+    assert isinstance(first, lectures.NotRegenerated) and "being read" in first.reason
+    assert [job.state for job in started] == [JobState.PENDING]
+    assert isinstance(second, lectures.Regenerated) and ocr_job.state is JobState.SUCCEEDED
+    assert read["id"] in note_job.params["inputs"] and note_job.state is JobState.SUCCEEDED
+
+
+async def test_다시_만들기_of_a_session_nothing_of_which_may_go_to_the_note_does_not_say_it_is_being_read(tmp_path):
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([Page(text=TYPED[0])]), policy="blocked")
+        await hub.settle()
+        done = await hub.core.db.write(lambda tx: lectures.regenerate(
+            tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs))
+
+    assert isinstance(done, lectures.NotRegenerated) and "being read" not in done.reason
+
+
+async def test_allowing_a_file_of_a_session_made_before_page_reading_reads_its_scan_and_writes_the_note_again(tmp_path, monkeypatch):
+    """Row 1, the allow: the file let go has no page reading job to retry; allowing it starts one, and the note that
+    follows reads the file."""
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        real = lectures.ocr_spec
+        monkeypatch.setattr(lectures, "ocr_spec", lambda *args, **kwargs: None)
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED), policy="local_only")
+        await hub.recording(session, segments=([(30_000, True)],))
+        await hub.settle()
+        monkeypatch.setattr(lectures, "ocr_spec", real)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+            await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+        await hub.settle()
+        [ocr_job] = await hub.jobs(OCR)
+        [read] = await hub.artifacts(OCR_TEXT)
+        note_job = (await hub.jobs(NOTE))[-1]
+
+    assert ocr_job.state is JobState.SUCCEEDED
+    assert read["id"] in note_job.params["inputs"] and note_job.state is JobState.SUCCEEDED
+
+
+def hostile(write):
+    """A run_child standing in for a child a hostile PDF took over: it answers that it drew every page asked for, and
+    write(out, page) leaves whatever it likes where the page's PNG goes."""
+    async def child(job, request, limits, work):
+        out = Path(request["out"])
+        out.mkdir(parents=True, exist_ok=True)
+        for page in request["params"]["pages"]:
+            write(out, page)
+        return Answer({"status": "ok", "pages": request["params"]["pages"]}, False)
+    return child
+
+
+async def read_by(tmp_path, monkeypatch, child, pages=(IMAGE,)):
+    monkeypatch.setattr(lectures, "run_child", child)
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(list(pages)))
+        await hub.settle()
+        [job] = await hub.jobs(OCR)
+        return job, hub.sent(Capability.SEE)
+
+
+SECRET = b"the contents of a file the child should never hand to the cloud"
+
+
+async def test_a_page_image_the_child_left_as_a_link_fails_the_job_and_sends_nothing(tmp_path, monkeypatch):
+    """Row 2, the reviewer's case: the Hub reads no file a link points to, as the rendition path refuses one."""
+    secret = tmp_path / "secret.txt"
+    secret.write_bytes(PNG_SIGNATURE + SECRET)
+    job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").symlink_to(secret)))
+
+    assert job.state is JobState.FAILED and sent == []
+
+
+async def test_a_page_image_that_is_not_a_png_fails_the_job_and_sends_nothing(tmp_path, monkeypatch):
+    job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").write_bytes(SECRET)))
+
+    assert job.state is JobState.FAILED and sent == []
+
+
+async def test_a_page_image_that_is_a_directory_fails_the_job_and_sends_nothing(tmp_path, monkeypatch):
+    job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").mkdir()))
+
+    assert job.state is JobState.FAILED and sent == []
+
+
+async def test_a_page_image_past_its_bound_fails_the_job_as_unsafe_and_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(lectures, "OCR_PAGE_MAX_BYTES", 64)
+    job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").write_bytes(PNG_SIGNATURE + bytes(57))))
+
+    assert (job.state, job.outcome_code) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT) and sent == []
+
+
+async def test_a_page_image_at_its_bound_is_sent(tmp_path, monkeypatch):
+    monkeypatch.setattr(lectures, "OCR_PAGE_MAX_BYTES", 64)
+    image = PNG_SIGNATURE + bytes(56)
+    job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").write_bytes(image)))
+
+    assert job.state is JobState.SUCCEEDED and [each.data for each in sent] == [image]
+
+
+async def test_a_child_that_answers_other_pages_than_it_was_asked_for_fails_the_job_and_sends_nothing(tmp_path, monkeypatch):
+    """Row 6 (M5): the pages the child says it drew are the pages asked for, or nothing it drew is read."""
+    drawn = hostile(lambda out, page: (out / f"{page}.png").write_bytes(PNG_SIGNATURE))
+
+    async def child(job, request, limits, work):
+        answered = await drawn(job, request, limits, work)
+        return Answer({**answered.result, "pages": answered.result["pages"][:-1]}, False)
+
+    job, sent = await read_by(tmp_path, monkeypatch, child, pages=(IMAGE, IMAGE))
+
+    assert job.state is JobState.FAILED and sent == []
+
+
+async def test_a_pdf_past_the_input_bound_fails_as_unsafe_before_any_child_starts(tmp_path, monkeypatch):
+    """Row 6 (M4): the Hub turns down a PDF past the page reading's input bound without starting a child."""
+    started = []
+
+    async def child(job, request, limits, work):
+        started.append(request)
+        raise AssertionError("no child is started for a PDF past the bound")
+
+    monkeypatch.setattr(lectures, "OCR_LIMITS", dataclasses.replace(lectures.OCR_LIMITS, input_max_bytes=64))
+    job, sent = await read_by(tmp_path, monkeypatch, child)
+
+    assert (job.state, job.outcome_code) == (JobState.FAILED, OutcomeCode.UNSAFE_INPUT)
+    assert started == [] and sent == []
+
+
+async def test_a_page_kept_from_another_route_is_read_again_under_the_route_of_this_attempt(tmp_path):
+    """Row 5 (M1), the reviewer's case: a page another model read is not reused."""
+    async with lecture_hub(tmp_path, answer=reading(failing_at=2)) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE, IMAGE]))
+        await hub.settle()
+        [waiting] = await hub.jobs(OCR)
+        work = hub.runner.context.work_dir(waiting) / lectures.READ_PAGES
+        kept = json.loads((work / "1.json").read_text())
+        (work / "1.json").write_text(json.dumps({**kept, "route": {"provider": "other", "model": "m"}}))
+        await hub.settle(retries=1)
+        sent = hub.sent(Capability.SEE)
+
+    assert waiting.state is JobState.RETRY_WAIT
+    assert len(sent) == 2 + 2
+
+
+async def test_a_reprocess_of_the_file_reads_its_pages_again(tmp_path):
+    """Row 5 (M2a, M2b), the reviewer's case: the Reprocess of the file's Capture reaches its page reading too."""
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        session = await hub.session()
+        material = await hub.document(session, pdf_bytes(MIXED))
+        await hub.settle()
+        await hub.core.db.write(lambda tx: ingest.reprocess(tx, [material["id"]]))
+        await hub.settle()
+        ocr_jobs = await hub.jobs(OCR)
+
+    assert len(ocr_jobs) == 2 and all(job.state is JobState.SUCCEEDED for job in ocr_jobs)
+    assert len(hub.sent(Capability.SEE)) == 2 * 2
+
+
+async def test_a_page_reading_planned_before_a_route_was_set_goes_by_the_route_set_for_seeing(tmp_path):
+    """Row 5 (M6): the fallback is the SEE route, not another capability's."""
+    async with lecture_hub(tmp_path, answer=reading(), routes=False) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED))
+        await hub.settle()
+        [waiting] = await hub.jobs(OCR)
+        await hub.core.db.write(set_up_all)
+        await hub.core.db.write(lambda tx: jobs.retry(tx, waiting.id, now=datetime.now(UTC)))
+        await hub.settle()
+        [done] = await hub.jobs(OCR)
+        models = {model for called, model, _, _ in hub.provider.calls if called is Capability.SEE}
+
+    assert "route" not in waiting.params or waiting.params["route"] is None
+    assert (waiting.state, waiting.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
+    assert done.state is JobState.SUCCEEDED and models == {VISION.model}
+
+
+async def test_the_page_reading_is_indexed_when_it_comes_after_the_extraction_was_indexed(tmp_path, monkeypatch):
+    """Row 5 (M9), the reviewer's case: the Hub's follower indexes the file's text before its pages are read; the
+    source's version covers every Artifact of it, so the page reading is indexed when it comes."""
+    real = lectures.ocr_spec
+    monkeypatch.setattr(lectures, "ocr_spec", lambda *args, **kwargs: None)
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        session = await hub.session()
+        material = await hub.document(session, pdf_bytes(MIXED))
+        await hub.settle()
+        await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+        before = await hub.core.search.query(hub.core.db, Query.parse("스캔한", limit=50))
+        monkeypatch.setattr(lectures, "ocr_spec", real)
+        await hub.core.db.write(lambda tx: hub.registry.enqueue(tx, real(tx, hub.core.blobs, pdf_of(material))))
+        await hub.settle()
+        await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+        scanned = await hub.core.search.query(hub.core.db, Query.parse("스캔한", limit=50))
+
+    assert len(before.hits) == 0 and len(scanned.hits) == 2
+
+
+async def test_a_local_only_file_whose_page_reading_has_no_sendable_route_still_gets_the_allow_form(tmp_path):
+    """Row 3, the reviewer's case: the file's typed text may go to the note's provider though no route sees its pages;
+    the form is offered and the page reading is named as waiting for a provider."""
+    async with lecture_hub(tmp_path, answer=reading()) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED), policy="local_only")
+        await hub.recording(session, segments=([(30_000, True)],))
+        await hub.core.db.write(lambda tx: lectures.provider_settings.set_route(tx, Capability.SEE, lectures.Route("missing", "m")))
+        await hub.settle()
+        [note_job] = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+
+    assert note_job.params["excluded"] == 1
+    assert f"/lectures/{session}/allow-cloud" in shown.text
+    assert f"missing cannot be sent to for {Capability.SEE}" in shown.text
+
+
+async def test_a_local_only_scan_whose_note_is_written_on_this_computer_gets_the_allow_form_for_its_pages(tmp_path):
+    """Row 3 (M8): the note's provider takes the file, but the cloud route that reads its pages does not."""
+    async with lecture_hub(tmp_path, answer=reading(), others=[FakeProvider(name="local", local=True, answer=reading())]) as hub:
+        await hub.core.db.write(lambda tx: lectures.provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(OCR)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert f"/lectures/{session}/allow-cloud" in shown.text
+
+
+async def test_a_local_only_typed_file_whose_note_is_written_on_this_computer_gets_no_allow_form(tmp_path):
+    """Row 6 (M7): nothing of a file without scanned pages goes to a cloud provider when the note's provider takes it."""
+    async with lecture_hub(tmp_path, answer=reading(), others=[FakeProvider(name="local", local=True, answer=reading())]) as hub:
+        await hub.core.db.write(lambda tx: lectures.provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([Page(text=TYPED[0])]), policy="local_only")
+        await hub.settle()
+        [note_job] = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
+
+    assert note_job.state is JobState.SUCCEEDED and note_job.params["excluded"] == 0
+    assert "allow-cloud" not in main and "still held back" not in main

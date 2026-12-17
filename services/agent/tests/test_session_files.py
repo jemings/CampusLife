@@ -218,7 +218,7 @@ async def test_the_session_page_of_a_session_with_a_file_shows(tmp_path):
         async with admin_client(hub) as client:
             page = await client.get(f"/lectures/{session}")
 
-    assert page.status_code == 200 and "이 녹음 클라우드 처리 허용" in page.text
+    assert page.status_code == 200 and "<button>클라우드 처리 허용</button>" in page.text
 
 
 async def decide(hub, op, suggestion_id):

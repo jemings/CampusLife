@@ -69,7 +69,7 @@ async def test_a_note_blocked_when_a_photo_became_local_only_is_the_note_written
         body = await hub.body(note)
         policy = (await attachment(hub, photo))["cloud_policy"]
 
-    assert "이 녹음 클라우드 처리 허용" in shown.text
+    assert "<button>클라우드 처리 허용</button>" in shown.text
     assert (form["capture"], form[f"from:{photo}"]) == (recording["id"], "local_only")
     assert f"from:{recording['attachments'][0]['id']}" not in form
     assert sent.status_code == 303 and policy == "cloud_allowed"
@@ -181,7 +181,7 @@ async def test_a_recording_held_back_by_the_allow_list_has_no_button_and_points_
 
     assert {(job.job_type, job.state, job.outcome_code) for job in held} == {
         (TRANSCRIBE, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED), (SEE, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)}
-    assert "allow-cloud" not in page and "이 녹음 클라우드 처리 허용" not in page and "still held back" not in page
+    assert "allow-cloud" not in page and "<button>클라우드 처리 허용</button>" not in page and "still held back" not in page
     assert 'href="/providers"' in page.split("<main>")[1] and "allow-list" in page
 
 
@@ -220,7 +220,7 @@ async def test_a_recording_no_provider_is_set_up_for_points_to_the_provider_sett
             main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
 
     assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
-    assert "이 녹음 클라우드 처리 허용" not in main and "allow-cloud" not in main
+    assert "<button>클라우드 처리 허용</button>" not in main and "allow-cloud" not in main
     assert 'href="/providers"' in main and "No provider is set for transcribe" in main
 
 
@@ -277,7 +277,7 @@ async def test_a_recording_heard_on_this_computer_but_kept_from_the_cloud_note_o
             page = (await client.get(f"/lectures/{session}")).text
 
     assert {job.state for job in heard} == {JobState.SUCCEEDED}
-    assert "이 녹음 클라우드 처리 허용" in page
+    assert "<button>클라우드 처리 허용</button>" in page
 
 
 async def test_a_recording_the_cloud_speech_recognizer_may_not_take_offers_the_permission_though_the_note_is_local(tmp_path):
@@ -291,7 +291,7 @@ async def test_a_recording_the_cloud_speech_recognizer_may_not_take_offers_the_p
             page = (await client.get(f"/lectures/{session}")).text
 
     assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
-    assert "이 녹음 클라우드 처리 허용" in page
+    assert "<button>클라우드 처리 허용</button>" in page
 
 
 async def test_a_file_another_capture_holds_stricter_stays_blocked_and_says_so(tmp_path):
@@ -384,7 +384,7 @@ async def test_a_recording_whose_routed_provider_has_no_adapter_points_to_the_pr
 
     assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
     assert "ghost cannot be sent to for transcribe: its adapter or key is missing" in main
-    assert "이 녹음 클라우드 처리 허용" not in main and "allow-cloud" not in main
+    assert "<button>클라우드 처리 허용</button>" not in main and "allow-cloud" not in main
 
 
 async def test_a_note_waiting_for_a_provider_points_to_the_provider_settings(tmp_path):
@@ -400,4 +400,4 @@ async def test_a_note_waiting_for_a_provider_points_to_the_provider_settings(tmp
 
     assert {job.state for job in heard} == {JobState.SUCCEEDED}
     assert [(job.state, job.outcome_code) for job in notes] == [(JobState.BLOCKED, OutcomeCode.NOT_SET_UP)]
-    assert "No provider is set for generate" in main and "이 녹음 클라우드 처리 허용" not in main
+    assert "No provider is set for generate" in main and "<button>클라우드 처리 허용</button>" not in main
