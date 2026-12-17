@@ -122,7 +122,8 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// Makes a sealed Capture of files in one step (#16 PR6 P9). Each file is copied into the Blob store and hashed first,
     /// with the gate free, as a pass may hold it for as long as the Hub takes; then, holding the gate, the copies go in
     /// place and one transaction runs place and writes the Capture, its files and its seal, so a process that dies on
-    /// the way leaves no Capture. A Capture with no file, url or note is refused, as the Hub would refuse it.
+    /// the way leaves no Capture. A record that fails takes back the files it put in place (placed). A Capture with no
+    /// file, url or note is refused, as the Hub would refuse it.
     public func capture(
         origin: Origin, files incoming: [Incoming], url: String? = nil, place: () throws -> Placement = { Placement() }
     ) throws -> String {
@@ -137,22 +138,39 @@ public final class CaptureOutbox: @unchecked Sendable {
             copies.append(made)
         }
         let id = try gate.betweenPasses {
-            try files.place(copies)
-            return try db.inTransaction {
-                let placement = try place()
-                let id = try add(origin: origin, links: placement.links, categoryHint: nil, userNote: nil, url: url)
-                for (file, copy) in zip(incoming, copies) {
-                    let new = NewFile(
-                        role: file.role, cloudPolicy: placement.cloudPolicy, filename: file.filename, declaredMime: file.declaredMime
-                    )
-                    _ = try keep(id, copy.kept, new)
+            try placed(copies) {
+                try db.inTransaction {
+                    let placement = try place()
+                    let id = try add(origin: origin, links: placement.links, categoryHint: nil, userNote: nil, url: url)
+                    for (file, copy) in zip(incoming, copies) {
+                        let new = NewFile(
+                            role: file.role, cloudPolicy: placement.cloudPolicy, filename: file.filename, declaredMime: file.declaredMime
+                        )
+                        _ = try keep(id, copy.kept, new)
+                    }
+                    _ = try queueSeal(id, timeline: nil)
+                    return id
                 }
-                _ = try queueSeal(id, timeline: nil)
-                return id
             }
         }
         wrote()
         return id
+    }
+
+    /// Puts copies in place and runs record, holding the gate. When either fails, each file put in place whose sha256
+    /// no Attachment names goes again, so no Blob file is left that no row names; one another Capture holds stays (D2).
+    /// A process that dies between the two still leaves its files (a sweep at launch is #168's).
+    private func placed<T>(_ copies: [BlobFiles.Copy], _ record: () throws -> T) throws -> T {
+        do {
+            try files.place(copies)
+            return try record()
+        } catch {
+            for copy in copies where files.isPlaced(copy) {
+                guard (try? db.attachmentNames(sha256: copy.kept.sha256)) == false else { continue }
+                try? files.drop(copy.kept.sha256)
+            }
+            throw error
+        }
     }
 
     /// The latest limit Captures, newest first.
@@ -211,10 +229,11 @@ public final class CaptureOutbox: @unchecked Sendable {
         let copy = try files.copyIn(source)
         defer { files.discard(copy) }
         let id = try gate.betweenPasses {
-            try files.place([copy])
-            return try db.inTransaction {
-                try requireOpen(captureID)
-                return try keep(captureID, copy.kept, file)
+            try placed([copy]) {
+                try db.inTransaction {
+                    try requireOpen(captureID)
+                    return try keep(captureID, copy.kept, file)
+                }
             }
         }
         wrote()

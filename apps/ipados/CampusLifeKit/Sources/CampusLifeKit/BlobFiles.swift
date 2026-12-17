@@ -108,6 +108,11 @@ public struct BlobFiles: Sendable {
         }
     }
 
+    /// Whether place put the copy in place: its part is not there any more.
+    public func isPlaced(_ copy: Copy) -> Bool {
+        !FileManager.default.fileExists(atPath: copy.part.path)
+    }
+
     /// Deletes a copy not put in place; one put in place is not there any more.
     public func discard(_ copy: Copy) {
         try? FileManager.default.removeItem(at: copy.part)
