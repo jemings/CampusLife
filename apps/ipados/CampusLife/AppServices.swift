@@ -287,7 +287,7 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
-        captures = CaptureOutbox(db: db, files: files, now: now, gate: paired, wrote: wrote)
+        captures = CaptureOutbox(db: db, files: files, now: now, wrote: wrote)
         shares = Shares(captures: captures, campus: Campus(data: items))
         conflicts = Conflicts(db: db, wrote: wrote)
         review = Review(db: db, wrote: wrote)
