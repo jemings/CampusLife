@@ -107,6 +107,58 @@ final class CaptureImportTests {
         #expect(wrote.value == 0)
     }
 
+    /// The copies go in place before the record's transaction; one that throws, as for a course deleted while the
+    /// sheet was open, takes back the files it put there, so no Blob file is left that no row names.
+    @Test func aCaptureWhoseRecordFailsLeavesNoBlobFile() throws {
+        #expect(throws: StoreError.self) {
+            try self.captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc)]) {
+                CaptureOutbox.Placement(links: [CaptureLink(type: .about, to: "course:nothing")])
+            }
+        }
+
+        #expect(!store.files.has(F.abcSHA))
+        #expect(try leftInBlobs() == [])
+    }
+
+    /// D2: bytes another Capture already holds are one Blob, so a record that fails leaves that Blob's file.
+    @Test func aCaptureWhoseRecordFailsKeepsTheBlobFileAnotherCaptureHolds() throws {
+        let held = try captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc)])
+
+        #expect(throws: StoreError.self) {
+            try self.captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc), Self.file(F.nist448)]) {
+                throw StoreError.refused("the course went away")
+            }
+        }
+
+        #expect(try captures.recent().map(\.id) == [held])
+        #expect(try store.files.verify(F.abcSHA))
+        #expect(!store.files.has(F.nist448SHA))
+        #expect(try leftInBlobs() == [F.abcSHA])
+    }
+
+    /// A file added to a Capture sealed between the check and the record leaves no Blob file either.
+    @Test func aFileAddedToACaptureSealedOnTheWayLeavesNoBlobFile() throws {
+        let id = try captures.open(origin: Origin(type: .share), url: "https://example.invalid/sealed")
+        let clock = store.clock
+        let other = CaptureOutbox(db: store.db, files: store.files, now: { clock.now })
+        let entries = Count()
+        gate.entered = {
+            entries.value += 1
+            if entries.value == 2 { try other.seal(captureID: id) }
+        }
+
+        #expect(throws: StoreError.self) {
+            try self.captures.addFile(
+                captureID: id, source: InputStream(data: Data(F.abc.utf8)), file: CaptureOutbox.NewFile(role: .file, cloudPolicy: .localOnly)
+            )
+        }
+        gate.entered = nil
+
+        #expect(entries.value == 2)
+        #expect(!store.files.has(F.abcSHA))
+        #expect(try leftInBlobs() == [])
+    }
+
     @Test func aCaptureMadeInOneStepWithNothingInItIsRefusedAsTheHubWouldRefuseIt() throws {
         #expect(throws: StoreError.self) { try self.captures.capture(origin: Origin(type: .share), files: []) }
 

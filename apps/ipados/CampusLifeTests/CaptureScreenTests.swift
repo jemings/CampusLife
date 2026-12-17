@@ -99,7 +99,7 @@ final class CaptureScreenTests {
         #expect(time.counts.ended == 1)
     }
 
-    @Test func aFileImportedIntoACoursesLectureTakesTheCoursesPolicyAndIsAboutTheDaysSession() throws {
+    @Test func aFileImportedIntoALectureOfACourseWithNoPolicyIsLocalOnlyAndAboutTheDaysSession() throws {
         let screen = screen()
         _ = try parts.link.sync(allowLarge: true)
         screen.reload()
@@ -134,6 +134,106 @@ final class CaptureScreenTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
     }
 
+    /// One entry of the Inbox that fails does not hold back the rest: a folder, which can never be taken, leaves the
+    /// folder; any other failure stays for a later launch; the notice says so.
+    @Test func anEntryThatFailsDoesNotHoldBackTheFilesAfterIt() throws {
+        let screen = screen()
+        try FileManager.default.createDirectory(at: inbox.appending(path: "a 폴더", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        try Data("later".utf8).write(to: inbox.appending(path: "b 공지.pdf"))
+        let locked = inbox.appending(path: "c 잠김.pdf")
+        try Data("locked".utf8).write(to: locked)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+
+        screen.takeInbox()
+
+        #expect(screen.rows.compactMap(\.name) == ["b 공지.pdf"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path) == ["c 잠김.pdf"])
+        guard case .failed = screen.notice else {
+            Issue.record("the failure is not noticed: \(String(describing: screen.notice))")
+            return
+        }
+    }
+
+    /// A cold "Open in" runs the launch's take and onOpenURL's at once: the file is still one Capture.
+    @Test func twoTakesAtOnceMakeOneCaptureOfAFile() throws {
+        try Data("opened".utf8).write(to: inbox.appending(path: "공지.pdf"))
+        let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, run: { DispatchQueue.global().async(execute: $0) })
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let link = parts.link
+        DispatchQueue.global().async {
+            try? link.betweenPasses {
+                entered.signal()
+                release.wait()
+            }
+        }
+        entered.wait()
+
+        screen.takeInbox()
+        screen.takeInbox()
+        // Both list and copy, then wait at the gate the pass holds.
+        Thread.sleep(forTimeInterval: 0.4)
+        release.signal()
+        let end = Date().addingTimeInterval(30)
+        while (try? FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty) != true && Date() < end {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        Thread.sleep(forTimeInterval: 0.4)
+
+        #expect(try parts.captures.recent().count == 1)
+    }
+
+    /// "Open in" while the app runs: what onOpenURL hands the services takes the Inbox.
+    @Test func aFileOpenedInThisAppWhileItRunsIsTaken() async throws {
+        let services = AppServices(parts: parts, opened: inbox, wake: Wake(time: ChunkTasksTests.HeldTime()))
+        let file = inbox.appending(path: "열린 공지.pdf")
+        try Data("opened".utf8).write(to: file)
+
+        services.opened(file)
+
+        #expect(await eventually { (try? parts.captures.recent().map(\.name)) == ["열린 공지.pdf"] })
+        #expect(await eventually { (try? FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty) == true })
+    }
+
+    /// A file another app opened in this one while it was not running is taken as the app starts.
+    @Test func aFileLeftInTheInboxIsTakenAsTheAppStarts() async throws {
+        var launch = try UITestHub.launch("seeded", trouble: nil)
+        launch.inbox = inbox
+        try Data("left".utf8).write(to: inbox.appending(path: "남은 공지.pdf"))
+        let parts = try Parts(
+            at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: launch.transports,
+            notifications: CountingCenter(), settings: DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        )
+
+        let services = AppServices.started(parts, launch, wake: Wake(time: ChunkTasksTests.HeldTime()))
+
+        #expect(await eventually { (try? parts.captures.recent().map(\.name)) == ["남은 공지.pdf"] })
+        #expect(await eventually { (try? FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty) == true })
+        _ = services
+    }
+
+    /// The system puts a copy of a file opened in this app in Documents/Inbox, and the app's launch looks there.
+    @Test func theInboxIsTheFolderTheSystemPutsOpenedFilesIn() throws {
+        let inbox = Parts.inboxDirectory()
+        #expect(inbox.lastPathComponent == "Inbox")
+        #expect(inbox.deletingLastPathComponent().standardizedFileURL == URL.documentsDirectory.standardizedFileURL)
+        #expect(try Launch.current().inbox == inbox)
+    }
+
+    // MARK: the import sheet's day (D11)
+
+    @Test func aDayPickedJustAfterMidnightInSeoulIsThatDay() {
+        let instant = Date(timeIntervalSince1970: 1_772_983_800) // 2026-03-08T15:30Z, 03-09 00:30 in Seoul
+        #expect(CaptureScreen.localDay(instant) == LocalDay(date: CalendarDate(year: 2026, month: 3, day: 9)!, tz: "Asia/Seoul"))
+    }
+
+    @Test func theSheetsLectureIsTheChosenCourseOnTheChosenDay() {
+        let instant = Date(timeIntervalSince1970: 1_772_983_800)
+        let day = LocalDay(date: CalendarDate(year: 2026, month: 3, day: 9)!, tz: "Asia/Seoul")
+        #expect(CaptureScreen.lecture(course: UITestHub.course, on: instant) == Shares.Lecture(courseID: UITestHub.course, day: day))
+        #expect(CaptureScreen.lecture(course: "", on: instant) == nil)
+    }
+
     @Test func pastedTextIsAManualCaptureAURLAloneItsURL() throws {
         let screen = screen()
 
@@ -145,6 +245,20 @@ final class CaptureScreenTests {
         #expect(screen.rows.map(\.origin) == [Origin(type: .manual), Origin(type: .manual)])
         #expect(screen.rows.map(\.name) == [nil, "https://example.invalid/notice"])
         #expect(screen.rows.map(\.files) == [1, 0])
+    }
+
+    /// P13 through the screen: 51 Captures show the latest 50, newest first.
+    @Test func theListShowsTheLatestFiftyNewestFirst() throws {
+        let screen = screen()
+        var made: [String] = []
+        for n in 1...51 {
+            made.append(try #require(try parts.shares.keep(origin: Origin(type: .manual), text: "https://example.invalid/\(n)", files: [])))
+        }
+
+        screen.reload()
+
+        #expect(screen.rows.count == 50)
+        #expect(screen.rows.map(\.id) == Array(made.suffix(50).reversed()))
     }
 
     // MARK: the parts
