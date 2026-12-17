@@ -273,8 +273,7 @@ final class LecturesAppTests {
         return file
     }
 
-    /// The first AVPlayer of a process takes up to tens of seconds to be ready on a fresh CI simulator (#173), which the
-    /// ten seconds of each test below must not spend. Every test that waits for a player awaits this, and it runs once.
+    /// The first AVPlayer of a process takes up to tens of seconds to be ready on a fresh CI simulator (#173).
     static let mediaWarmUp: Task<Void, Never> = Task { @MainActor in
         let started = ContinuousClock.now
         let data = UITestHub.recordingData(seconds: 1)
