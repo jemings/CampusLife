@@ -113,10 +113,8 @@ class Pdf:
 
     def gray(self, number: int, dpi: float, max_side: int) -> tuple[int, int, int, bytes]:
         """Page number drawn in grayscale at dpi, smaller when its longer side would pass max_side pixels: its width,
-        height, stride and pixels. No form is drawn (no form environment is started). A page past the last one, or
-        one with no area, is corrupt."""
-        if not 1 <= number <= self.page_count:
-            raise Refused(Status.CORRUPT, f"the PDF has no page {number}; it has {self.page_count}")
+        height, stride and pixels. No form is drawn (no form environment is started). A page past the last one (PDFium
+        fails to load it, from 1 down to 0 and below too), or one with no area, is corrupt."""
         with _refused_on_error(f"drawing page {number}"):
             page = self._document[number - 1]
             try:
