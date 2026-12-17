@@ -231,6 +231,8 @@ def test_the_anchor_nearest_the_time_is_read():
 
     assert position_at_wall(drifted, WALL + 400_000) == 350_000
     assert position_at_wall(drifted, WALL + 50_040) == 50_000
+    assert wall_at(drifted, BOOT + 410_040 * MS) == WALL + 400_000
+    assert wall_at(drifted, BOOT + 50_040 * MS) == WALL + 50_040
 
 
 def test_a_monotonic_time_reads_as_the_wall_clock_time_of_its_anchor():
