@@ -1,13 +1,14 @@
 """What of a PNG leaves the Hub (#8 PR6c decision 7): only the chunks that draw the picture, IHDR, PLTE, tRNS, IDAT
 and IEND, are kept, in their order; text (tEXt, zTXt, iTXt), times (tIME), EXIF (eXIf) and every other ancillary
-chunk stay behind, and nothing after IEND is kept, as jpeg.without_app1 does for a JPEG.
+chunk stay behind, and nothing after IEND is kept, as jpeg.without_metadata does for a JPEG.
 
 The bytes come from outside, so they are read as a whole PNG before anything is sent (boundary): every chunk's
 length is within the bytes and its CRC matches; IHDR comes first and once, with a size, depth and colour type PNG
 has; a palette comes before the pixels, is whole colours and is there exactly when the colour type needs or allows
 one; the IDAT chunks follow one another; IEND ends it empty; an unknown critical chunk, which a decoder could not
 pass over, refuses the file. The pixels are inflated without being kept, and must come to exactly the bytes the
-picture's rows need, interlaced or not, and to no more than MAX_RAW_BYTES. Pure Python (zlib), no decoder.
+picture's rows need, interlaced or not, and to no more than MAX_RAW_BYTES; past MAX_CHUNKS chunks it is not read
+on. Pure Python (zlib), no decoder.
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 """Each Adam7 pass's first column, first row and the steps between them."""
 INFLATE_STEP = 1 << 20
+MAX_CHUNKS = 1 << 16
+"""Not measured (측정하지 않은 값): the most chunks a PNG may have. Encoders write IDAT in 8 to 64 KiB, so a 20 MiB PNG
+has some thousands; a million empty chunks would hold the Hub's memory and time for no picture. [사내] #138."""
 
 
 class NotPng(ValueError):
@@ -57,6 +61,8 @@ def _chunks(data: bytes) -> list[tuple[bytes, bytes, bytes]]:
         found.append((kind, body, data[at:end]))
         if kind == b"IEND":
             return found
+        if len(found) >= MAX_CHUNKS:
+            raise NotPng(f"more than {MAX_CHUNKS} chunks")
         at = end
 
 
