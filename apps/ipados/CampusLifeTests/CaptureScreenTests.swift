@@ -111,7 +111,9 @@ final class CaptureScreenTests {
         let attachments = try sent(try #require(screen.rows.first).id)
         try #require(attachments.count == 1)
         #expect(attachments[0]["cloud_policy"] == .string("local_only"))
-        let session = try #require(try parts.items.items().first { $0.kind == .lectureSession && $0.title == "자료구조 2026-03-09" })
+        // The import started a pass; the store is read between passes, as the screens read it.
+        let items = try parts.link.betweenPasses { try parts.items.items() }
+        let session = try #require(items.first { $0.kind == .lectureSession && $0.title == "자료구조 2026-03-09" })
         guard case .string(let attachment)? = attachments[0]["id"] else {
             Issue.record("no attachment id")
             return
