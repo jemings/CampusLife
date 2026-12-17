@@ -85,13 +85,13 @@ final class CaptureImportTests {
             try self.captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc), failing])
         }
 
+        #expect(gate.taken == 0)
         #expect(try captures.recent() == [])
         #expect(try store.sync.uploads().isEmpty)
         #expect(try store.batch() == [])
         #expect(!store.files.has(F.abcSHA))
         #expect(try leftInBlobs() == [])
         #expect(wrote.value == 0)
-        #expect(gate.taken == 0)
     }
 
     @Test func aCaptureWhoseRecordFailsLeavesNoCaptureAndStartsNoPass() throws {

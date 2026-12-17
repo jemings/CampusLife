@@ -150,7 +150,7 @@ final class CaptureScreenTests {
     // MARK: the parts
 
     /// P9: a Capture is written while no pass holds the store, the app's link being the gate.
-    @Test func aCaptureWaitsForThePassThatHoldsTheStore() async throws {
+    @Test func aCaptureWaitsForThePassThatHoldsTheStore() throws {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let link = parts.link
@@ -168,10 +168,14 @@ final class CaptureScreenTests {
             done.set()
         }
 
-        try? await Task.sleep(for: .milliseconds(400))
+        Thread.sleep(forTimeInterval: 0.4)
         #expect(!done.isSet)
         release.signal()
-        #expect(await eventually { done.isSet })
+        let end = Date().addingTimeInterval(30)
+        while !done.isSet && Date() < end {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        #expect(done.isSet)
     }
 
     @Test func copiesLeftHalfWayGoAsTheAppStarts() throws {
@@ -190,7 +194,6 @@ final class CaptureScreenTests {
     /// Fact 9: UITestHub takes the upload and the commit, and feeds the Capture back, so a Capture the app makes there
     /// shows "보냄".
     @Test func aCaptureMadeThroughTheAppsPartsIsSentToUITestHub() async throws {
-        launch.started(parts)
         let services = AppServices(parts: parts, wake: Wake(time: ChunkTasksTests.HeldTime()))
         let id = try #require(try parts.shares.keep(
             origin: Origin(type: .import), text: nil, files: [.bytes(UITestHub.pages(1), filename: "합성.pdf", mime: "application/pdf")]
