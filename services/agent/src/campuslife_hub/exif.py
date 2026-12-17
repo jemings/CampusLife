@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import re
 import struct
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
-from .clock import DISPLAY_ZONE
+from .clock import DISPLAY_ZONE, in_utc
 
 ASCII = 2
 LONG = 4
@@ -107,7 +107,8 @@ def _offset(tiff: _Tiff, entry: tuple[int, int, int] | None) -> timezone | None:
 
 def original_time(data: bytes) -> datetime | None:
     """When the photo was taken (DateTimeOriginal), as an instant in UTC: read at OffsetTimeOriginal when it has one,
-    else in the display zone (D11, Asia/Seoul); None when the TIFF holds no time that reads as one."""
+    else in the display zone (D11, Asia/Seoul); None when the TIFF holds no time that reads as one, or one that is no
+    instant in UTC (year 1 or 9999 moved past the calendar by its offset)."""
     tiff = _Tiff(data)
     if tiff.order is None:
         return None
@@ -122,4 +123,4 @@ def original_time(data: bytes) -> datetime | None:
     except ValueError:
         return None
     zone = _offset(tiff, found.get(OFFSET_TIME_ORIGINAL)) or DISPLAY_ZONE
-    return local.replace(tzinfo=zone).astimezone(UTC)
+    return in_utc(local.replace(tzinfo=zone))
