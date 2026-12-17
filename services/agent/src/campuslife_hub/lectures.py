@@ -467,14 +467,35 @@ class NotRegenerated:
     reason: str
 
 
+def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | None:
+    """Plan the session and queue every job its inputs need (enqueue lands on a job its job_key names already), such
+    as the page reading of a file that came before the Hub read pages; the note's spec, if one is planned, is returned
+    unqueued. The end hooks, 다시 만들기 and the cloud permission all plan through here, so none of them leaves an
+    input's job unplanned."""
+    note = None
+    for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=regenerate):
+        if spec.job_type == NOTE:
+            note = spec
+        else:
+            registry.enqueue(tx, spec)
+    return note
+
+
+def _being_read(tx: Tx, session_id: str) -> bool:
+    """Whether a job of one of the session's inputs is still to end: queued, running or waiting to try again."""
+    return any(job.state not in SETTLED for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+
+
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
     """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
-    started. Nothing is started while the session's note job is WRITING, or while an input is still being read."""
-    specs = plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
-    note = next((spec for spec in specs if spec.job_type == NOTE), None)
+    started. An input's job the session still needs is queued (queue_plan); nothing is started while the session's
+    note job is WRITING, or while an input is still being read, the job just queued among them."""
+    note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
     if note is None:
-        return NotRegenerated("its recordings, photos and files are still being read, or none of what was made of them may go to the note's provider")
+        if _being_read(tx, session_id):
+            return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+        return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
     if started is not None:
         return Regenerated(started)
@@ -587,10 +608,11 @@ def _retried(tx: Tx, subject_ref: str, chosen, at: datetime) -> list[str]:
 
 
 def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collection[str], nonce: str, blobs: BlobStore) -> JobSpec | None:
-    """The note to plan for the session now that more may go to its provider: none while its inputs are being read or
+    """The note to plan for the session now that more may go to its provider, once the jobs its inputs still need are
+    queued (queue_plan, such as a file's page reading never planned): none while its inputs are being read or
     its note job is WRITING, or when its current note is the one planned; the planned note when it has no job yet; and
     the same note under nonce when its job_key names an earlier job."""
-    planned = next((spec for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs) if spec.job_type == NOTE), None)
+    planned = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
     if planned is None:
         return None
     key = jobs.job_key(planned, registry.pipeline(NOTE))
@@ -861,8 +883,9 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None
         return
     takes = context.gateway.takes_in(tx, Capability.GENERATE)
     for session_id in session_ids:
-        for spec in plan_session(tx, context.registry, session_id, takes=takes, blobs=context.blobs):
-            context.registry.enqueue(tx, spec)
+        note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
+        if note is not None:
+            context.registry.enqueue(tx, note)
 
 
 class Lectures:

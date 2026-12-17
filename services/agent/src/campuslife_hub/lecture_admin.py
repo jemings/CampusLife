@@ -9,7 +9,8 @@
   Mutation applier named from a seed the page drew, so a second send writes nothing. Its body is the blocks in
   order, each block that rests on something ending in a footnote mark [^k] whose ref in fields.refs holds the
   block's Locators (decision 25).
-- POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew.
+- POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew; the runner is woken either way, for
+  an input's job it may have queued.
 - Held back, on the session's page: the recordings, photos and files a policy keeps from the routed provider of their
   job (a file's page reading, if it has one) or of the note, whose adapter this Hub has. Those whose own policy is
   below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming each Attachment with the policy
@@ -408,10 +409,10 @@ async def regenerate_form(request: Request, session_id: str) -> Response:
     done = await admin.core.db.write(
         lambda tx: lectures.regenerate(tx, registry, session_id, nonce, takes=gateway.takes_in(tx, Capability.GENERATE), blobs=admin.core.blobs)
     )
+    admin.runner.wake()
     if isinstance(done, lectures.NotRegenerated):
         return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
                     f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
-    admin.runner.wake()
     return RedirectResponse(f"/lectures/{session_id}", status_code=303)
 
 
