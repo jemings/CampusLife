@@ -143,16 +143,25 @@ final class CaptureScreen: ObservableObject {
     nonisolated private static let taking = NSLock()
 
     /// Each file in inbox made a Capture of its own, then deleted; one at a time across calls, so none is taken twice.
+    /// An entry that fails does not hold back the rest: a folder, which can never be taken, is deleted; any other stays
+    /// for a later launch. The last failure is thrown once every entry has been tried, so the notice says so.
     nonisolated private static func take(_ inbox: URL, into shares: Shares) throws -> String? {
         taking.lock()
         defer { taking.unlock() }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: inbox.path) else { return nil }
         var last: String?
+        var failure: (any Error)?
         for name in names.sorted() where !name.hasPrefix(".") {
             let file = inbox.appending(path: name, directoryHint: .notDirectory)
-            last = try shares.keep(origin: Origin(type: .share), text: nil, files: [shared(file)]) ?? last
-            try? FileManager.default.removeItem(at: file)
+            do {
+                last = try shares.keep(origin: Origin(type: .share), text: nil, files: [shared(file)]) ?? last
+                try? FileManager.default.removeItem(at: file)
+            } catch {
+                if error is Folder { try? FileManager.default.removeItem(at: file) }
+                failure = error
+            }
         }
+        if let failure { throw failure }
         return last
     }
 
