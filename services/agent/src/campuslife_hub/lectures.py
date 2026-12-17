@@ -513,7 +513,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
 
 CLOUD = "cloud_allowed"
 LOOSENED_FROM = ("blocked", "local_only")
-"""The policies 이 녹음 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session."""
+"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session."""
 LET_GO = ("applied", "duplicate")
 
 
@@ -556,7 +556,7 @@ def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
 async def allow_cloud(
     core: Core, context: JobContext, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
 ) -> Allowed:
-    """이 녹음 클라우드 처리 허용 (decisions 10 and 23, and PR6b for files): the Capture's recordings, photos and files in
+    """클라우드 처리 허용 (decisions 10 and 23, and PR6b for files): the Capture's recordings, photos and files in
     seen, each patched from the policy the page showed (D18) to cloud_allowed through the applier; then, in one
     transaction, the jobs that policy held back run again: the BLOCKED policy_blocked jobs of each Blob let go (a file's
     page reading among them), and those of the notes of the sessions they

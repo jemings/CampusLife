@@ -12,8 +12,9 @@
 - POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew; the runner is woken either way, for
   an input's job it may have queued.
 - Held back, on the session's page: the recordings, photos and files a policy keeps from the routed provider of their
-  job (a file's page reading, if it has one) or of the note, whose adapter this Hub has. Those whose own policy is
-  below cloud_allowed get a 이 녹음 클라우드 처리 허용 form for their Capture, naming each Attachment with the policy
+  job (a file's page reading, if it has one) or of the note, whose adapter this Hub has; a file whose page reading
+  waits for a provider is still offered when the note's provider is kept from its text. Those whose own policy is
+  below cloud_allowed get a 클라우드 처리 허용 form for their Capture, naming each Attachment with the policy
   shown; one held stricter elsewhere (an open conflict, another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
   points to the Providers page instead
   (decision 23).
@@ -248,10 +249,10 @@ def _fork_form(session_id: str, note: dict) -> str:
 def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     """What keeps the session's recordings, photos and files from their provider (decision 23, read by its intent; files
     since PR6b). An input whose policy is not one a routed provider takes, for its job or for the note: by Capture, a
-    이 녹음 클라우드 처리 허용 form
-    for those whose own policy is below cloud_allowed, and why for those held stricter elsewhere. A job blocked for want
-    of a provider, or by a provider kept off the allow-list, points to the Providers page instead, as no cloud
-    permission would let it go."""
+    클라우드 처리 허용 form for those whose own policy is below cloud_allowed, and why for those held stricter
+    elsewhere. A job blocked for want of a provider, or by a provider kept off the allow-list, points to the Providers
+    page instead, as no cloud permission would let it go; a file's text goes to the note without its page reading, so
+    the file is still offered for the note's sake."""
     gateway = admin.gateway
     if gateway is None:
         return ""
@@ -272,13 +273,16 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     stricter = []
     for each in inputs:
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
-        if each.is_file and lectures.input_job(snap, each) is None:
-            if not kept_by_policy(Capability.GENERATE, effective):
-                continue
+        if each.is_file:
+            # A file's text goes to the note whether or not a route reads its pages, so a page reading waiting for a
+            # provider (named below) does not hide it.
+            read_pages = lectures.input_job(snap, each) is not None
+            held = kept_by_policy(Capability.GENERATE, effective) or read_pages and kept_by_policy(lectures.CAPABILITY[lectures.OCR], effective)
         else:
-            own_capability = lectures.CAPABILITY[each.job_type or lectures.OCR]
-            if not sendable(own_capability) or not kept_by_policy(own_capability, effective) and not kept_by_policy(Capability.GENERATE, effective):
-                continue
+            own_capability = lectures.CAPABILITY[each.job_type]
+            held = sendable(own_capability) and (kept_by_policy(own_capability, effective) or kept_by_policy(Capability.GENERATE, effective))
+        if not held:
+            continue
         own = each.attachment["cloud_policy"]
         if own != lectures.CLOUD:
             allowable.setdefault(each.capture["id"], {})[each.attachment["id"]] = own
@@ -291,7 +295,7 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
         parts.append(
             f'<form method="post" action="/lectures/{escape(session_id)}/allow-cloud">{hidden("capture", capture_id)}{hidden("seed", new_id())}{fields}'
             f"<p>{_plural(len(seen), '{n} recording, photo or file', '{n} recordings, photos and files')} of a Capture {'is' if len(seen) == 1 else 'are'} "
-            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>이 녹음 클라우드 처리 허용</button> "
+            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>클라우드 처리 허용</button> "
             "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
             "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
         )
