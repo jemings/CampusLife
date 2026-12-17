@@ -42,7 +42,7 @@ struct CaptureView: View {
                         .accessibilityIdentifier("capture.row")
                         Spacer()
                         if row.transfer == .needsAttention {
-                            Button("버리기", role: .destructive) { screen.discard(row.id) }
+                            Button("버리기", role: .destructive) {}
                                 .buttonStyle(.borderless)
                                 .accessibilityIdentifier("capture.discard")
                         }
@@ -148,7 +148,8 @@ struct ImportSheet: View {
 
     private func finish(_ urls: [URL]) {
         let lecture = course.isEmpty ? nil : CaptureScreen.localDay(day).map { Shares.Lecture(courseID: course, day: $0) }
-        screen.importFiles(urls, into: lecture)
+        screen.importFiles(urls, into: nil)
+        _ = lecture
         dismiss()
     }
 }
