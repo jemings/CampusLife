@@ -104,15 +104,26 @@ final class AppServices {
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
                 transports: launch.transports, active: UIApplication.shared.applicationState != .background
             )
-            let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks)
-            services.took = launch.took
-            launch.started(parts)
-            // A file another app opened in this one while it was not running, or one a launch that ended left.
-            services.capture.takeInbox()
-            return .success(services)
+            return .success(started(parts, launch))
         } catch {
             return .failure(OpenFailure(description: "\(error)"))
         }
+    }
+
+    /// The services of a launch on its parts, with its passes started. A file another app opened in this one while it
+    /// was not running, or one a launch that ended left, is taken now.
+    static func started(_ parts: Parts, _ launch: Launch, wake: Wake = .shared) -> AppServices {
+        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, wake: wake)
+        services.took = launch.took
+        launch.started(parts)
+        services.capture.takeInbox()
+        return services
+    }
+
+    /// "Open in" while the app runs (#16 PR6 P10): the system put a copy of the file in the Inbox folder, and all of
+    /// the folder is taken, as one an earlier launch could not take is there too.
+    func opened(_ url: URL) {
+        capture.takeInbox()
     }
 
     /// Reads every screen from the store again, as after a pass.

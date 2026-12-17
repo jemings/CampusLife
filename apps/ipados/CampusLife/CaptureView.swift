@@ -147,8 +147,7 @@ struct ImportSheet: View {
     }
 
     private func finish(_ urls: [URL]) {
-        let lecture = course.isEmpty ? nil : CaptureScreen.localDay(day).map { Shares.Lecture(courseID: course, day: $0) }
-        screen.importFiles(urls, into: lecture)
+        screen.importFiles(urls, into: CaptureScreen.lecture(course: course, on: day))
         dismiss()
     }
 }

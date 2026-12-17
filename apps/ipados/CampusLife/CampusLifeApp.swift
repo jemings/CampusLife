@@ -206,8 +206,8 @@ struct RootView: View {
             services.reload()
         }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
-        .onOpenURL { _ in
-            services.capture.takeInbox()
+        .onOpenURL { url in
+            services.opened(url)
             go(.capture)
         }
     }

@@ -113,6 +113,13 @@ final class CaptureScreen: ObservableObject {
         return LocalDay(date: date, tz: displayZone)
     }
 
+    /// The lecture the import sheet chose: the course's session on the day picked, as that day is in Asia/Seoul; none
+    /// for "Inbox에만" (an empty course).
+    nonisolated static func lecture(course: String, on day: Date) -> Shares.Lecture? {
+        guard !course.isEmpty else { return nil }
+        return localDay(day).map { Shares.Lecture(courseID: course, day: $0) }
+    }
+
     /// The copy runs in time the system gives the app, so leaving the app during a large copy does not cut it.
     private func keep(quietWhenNothing: Bool, _ making: @escaping @Sendable () throws -> String?) {
         let held = Held(time)
