@@ -1,8 +1,10 @@
 """The search index (DOMAIN-MODEL §11, D27): a cache beside the Hub database, built again from it whenever in doubt.
 
 `<root>/cache/search.sqlite3` keeps a document for each text the Hub can show: an Item's title and body, an
-Attachment's file name, each block of the current extraction or transcript of a Blob with its Locators, and each block
-of a lecture session's current note, which the session Item holds beside its own texts. A document holds the
+Attachment's file name, each block of the current extraction, page reading (ocr) and transcript of a Blob with its
+Locators and the type of the Artifact it is a block of, and each block of a lecture session's current note, which the session
+Item holds beside its own texts. A source holds the documents of every Artifact of it the index reads: a scanned PDF's
+extraction and the pages a model read off it are one source (#8 decision 6). A document holds the
 text as stored and the folded text a LIKE scan reads; a contentless FTS5 table indexes the analyzed text.
 
 The index follows the database's changes feed past a cursor (`catch_up`) and writes the cursor in the transaction
@@ -48,11 +50,11 @@ from . import scope
 from .analyzer import HANGUL_BIGRAM, LIKE_ESCAPE, SearchPlan, plan_query, storable
 from .scope import Filter
 
-SCHEMA = 2
+SCHEMA = 3
 ANALYZER = HANGUL_BIGRAM
-INDEXED_ARTIFACT_TYPES = ("extraction", "transcript", "lecture_note")
-"""Their blocks are documents of the Artifact's subject: a Blob's reading, a segment's transcript (#8), and a lecture
-session's note (#8), whose subject is the session Item."""
+INDEXED_ARTIFACT_TYPES = ("extraction", "ocr", "transcript", "lecture_note")
+"""Their blocks are documents of the Artifact's subject: a Blob's reading, the pages a model read off a scanned PDF (#8
+decision 6), a segment's transcript (#8), and a lecture session's note (#8), whose subject is the session Item."""
 ITEM_ARTIFACT_TYPE = "lecture_note"
 INDEX_VERSION = f"{SCHEMA}:{ANALYZER.id}:{','.join(INDEXED_ARTIFACT_TYPES)}"
 BATCH = 256
@@ -64,10 +66,11 @@ tombstones may come after the same bytes came back, with no feed row left to say
 
 _DDL = (
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    "CREATE TABLE sources (source TEXT PRIMARY KEY, artifact_id TEXT, version TEXT NOT NULL)",
-    "CREATE INDEX sources_by_artifact ON sources (artifact_id)",
+    "CREATE TABLE sources (source TEXT PRIMARY KEY, version TEXT NOT NULL)",
+    "CREATE TABLE source_artifacts (source TEXT NOT NULL, artifact_id TEXT NOT NULL)",
+    "CREATE INDEX source_artifacts_by_artifact ON source_artifacts (artifact_id)",
     "CREATE TABLE docs (id INTEGER PRIMARY KEY, source TEXT NOT NULL, part TEXT NOT NULL, block_id TEXT, refs TEXT,"
-    " original TEXT NOT NULL, folded TEXT NOT NULL)",
+    " original TEXT NOT NULL, folded TEXT NOT NULL, artifact_type TEXT)",
     "CREATE INDEX docs_by_source ON docs (source)",
     f"CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1, tokenize='{ANALYZER.fts5_tokenize}')",
 )
@@ -91,6 +94,8 @@ class Document:
     block_id: str | None = None
     refs: str | None = None
     """The block's Locators as canonical JSON."""
+    artifact_type: str | None = None
+    """The type of the Artifact a block is of."""
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,9 @@ class Hit:
     text: str
     block_id: str | None
     refs: list[dict] | None
+    artifact_type: str | None = None
+    """The type of the Artifact a block is of: a source may hold the blocks of more than one, and what a block says now
+    is in the current Artifact of that type of the source (the index is a cache)."""
 
 
 @dataclass(frozen=True)
@@ -128,19 +136,19 @@ class Page:
 
 @dataclass(frozen=True)
 class _Source:
-    """What a source holds at one snapshot: its own texts, and the Artifact whose blocks are documents of it too."""
+    """What a source holds at one snapshot: its own texts, and the Artifacts whose blocks are documents of it too."""
 
     name: str
     documents: tuple[Document, ...] = ()
-    artifact: dict | None = None
+    artifacts: tuple[dict, ...] = ()
 
     @property
     def version(self) -> str:
         """Equal for equal documents: an Artifact never changes, so its id stands for its blocks."""
-        if self.artifact is not None and not self.documents:
-            return self.artifact["id"]
+        if len(self.artifacts) == 1 and not self.documents:
+            return self.artifacts[0]["id"]
         listed = [[document.part, document.text] for document in self.documents]
-        held = listed if self.artifact is None else [listed, self.artifact["id"]]
+        held = listed if not self.artifacts else [listed, [artifact["id"] for artifact in self.artifacts]]
         return hashlib.sha256(canonical_json(held)).hexdigest()
 
 
@@ -150,7 +158,7 @@ def _item(snap: Snapshot, name: str, item_id: str) -> _Source:
         return _Source(name)
     texts = [("title", data["title"]), *([("body", data["body"])] if data.get("body") else [])]
     note = artifacts.current(snap, name, ITEM_ARTIFACT_TYPE)
-    return _Source(name, tuple(Document(name, part, text) for part, text in texts), note)
+    return _Source(name, tuple(Document(name, part, text) for part, text in texts), () if note is None else (note,))
 
 
 def _attachment(snap: Snapshot, name: str, attachment_id: str) -> _Source:
@@ -164,10 +172,12 @@ _READERS = {Entity.ITEM.value: _item, Entity.ATTACHMENT.value: _attachment}
 
 
 def _subjects(snap: Snapshot, names: list[str]) -> dict[str, _Source]:
-    found: dict[str, dict] = {}
-    for artifact_type in reversed([each for each in INDEXED_ARTIFACT_TYPES if each != ITEM_ARTIFACT_TYPE]):
-        found |= artifacts.current_of(snap, names, artifact_type)
-    return {name: _Source(name, artifact=found.get(name)) for name in names}
+    found: dict[str, list[dict]] = {}
+    for artifact_type in INDEXED_ARTIFACT_TYPES:
+        if artifact_type != ITEM_ARTIFACT_TYPE:
+            for name, artifact in artifacts.current_of(snap, names, artifact_type).items():
+                found.setdefault(name, []).append(artifact)
+    return {name: _Source(name, artifacts=tuple(found.get(name, ()))) for name in names}
 
 
 def _changed(snap: Snapshot, entity: str, identifier: str, deleted: bool, indexed_from: Callable[[str], list[str]]) -> list[str]:
@@ -203,15 +213,16 @@ def _expected_meta(snap: Snapshot) -> dict[str, str]:
 
 
 def _documents_of(source: _Source, blobs: BlobStore) -> tuple[Document, ...]:
-    """The documents of source, reading its Artifact's body when it has one; the Hub checked the body when it recorded it."""
-    if source.artifact is None:
-        return source.documents
-    body = json.loads(blobs.path_of(source.artifact["content_blob"]).read_bytes())
-    return source.documents + tuple(
-        Document(source.name, "block", block["text"], block["id"], canonical_json(block["refs"]).decode("utf-8"))
-        for block in body["blocks"]
-        if block.get("text")
-    )
+    """The documents of source, reading the body of each of its Artifacts; the Hub checked a body when it recorded it."""
+    documents = source.documents
+    for artifact in source.artifacts:
+        body = json.loads(blobs.path_of(artifact["content_blob"]).read_bytes())
+        documents += tuple(
+            Document(source.name, "block", block["text"], block["id"], canonical_json(block["refs"]).decode("utf-8"), artifact["artifact_type"])
+            for block in body["blocks"]
+            if block.get("text")
+        )
+    return documents
 
 
 class SearchIndex:
@@ -313,7 +324,7 @@ class SearchIndex:
         return conn, 0
 
     def _indexed_from(self, conn: sqlite3.Connection) -> Callable[[str], list[str]]:
-        return lambda artifact_id: [name for (name,) in conn.execute("SELECT source FROM sources WHERE artifact_id = ?", (artifact_id,))]
+        return lambda artifact_id: [name for (name,) in conn.execute("SELECT DISTINCT source FROM source_artifacts WHERE artifact_id = ?", (artifact_id,))]
 
     @staticmethod
     def _holds(conn: sqlite3.Connection, source: _Source) -> bool:
@@ -328,15 +339,16 @@ class SearchIndex:
     def _replace(cls, conn: sqlite3.Connection, source: _Source, documents: Iterable[Document]) -> None:
         cls._drop_documents(conn, source.name)
         conn.execute("DELETE FROM sources WHERE source = ?", (source.name,))
-        if source.artifact is None and not source.documents:
+        conn.execute("DELETE FROM source_artifacts WHERE source = ?", (source.name,))
+        if not source.artifacts and not source.documents:
             return
-        artifact_id = None if source.artifact is None else source.artifact["id"]
-        conn.execute("INSERT INTO sources (source, artifact_id, version) VALUES (?, ?, ?)", (source.name, artifact_id, source.version))
+        conn.execute("INSERT INTO sources (source, version) VALUES (?, ?)", (source.name, source.version))
+        conn.executemany("INSERT INTO source_artifacts (source, artifact_id) VALUES (?, ?)", [(source.name, artifact["id"]) for artifact in source.artifacts])
         for document in documents:
             text = storable(document.text)
             (doc_id,) = conn.execute(
-                "INSERT INTO docs (source, part, block_id, refs, original, folded) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-                (source.name, document.part, document.block_id, document.refs, text, ANALYZER.fold_original(text)),
+                "INSERT INTO docs (source, part, block_id, refs, original, folded, artifact_type) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                (source.name, document.part, document.block_id, document.refs, text, ANALYZER.fold_original(text), document.artifact_type),
             ).fetchone()
             conn.execute("INSERT INTO fts (rowid, body) VALUES (?, ?)", (doc_id, ANALYZER.analyze(text)))
 
@@ -349,7 +361,7 @@ class SearchIndex:
             changed = [
                 (source, _documents_of(source, blobs))
                 for source in sources
-                if not self._holds(conn, source) and not (source.name in still_gone and source.artifact is None and not source.documents)
+                if not self._holds(conn, source) and not (source.name in still_gone and not source.artifacts and not source.documents)
             ]
             if not changed and last_rev == cursor:
                 return 0
@@ -373,21 +385,24 @@ class SearchIndex:
             scans = "".join(f" AND docs.folded LIKE ? ESCAPE '{LIKE_ESCAPE}'" for _ in plan.like)
             kept = () if within is None else (json.dumps(sorted(within)),)
             if plan.match is None:
-                sql = f"SELECT source, part, original, block_id, refs FROM docs WHERE 1{scans}{narrowed} ORDER BY id LIMIT ? OFFSET ?"
+                sql = f"SELECT source, part, original, block_id, refs, artifact_type FROM docs WHERE 1{scans}{narrowed} ORDER BY id LIMIT ? OFFSET ?"
                 params = (*plan.like, *kept, limit, offset)
             else:
                 sql = (
-                    "SELECT source, part, original, block_id, refs FROM fts JOIN docs ON docs.id = fts.rowid"
+                    "SELECT source, part, original, block_id, refs, artifact_type FROM fts JOIN docs ON docs.id = fts.rowid"
                     f" WHERE fts MATCH ?{scans}{narrowed} ORDER BY rank LIMIT ? OFFSET ?"
                 )
                 params = (plan.match, *plan.like, *kept, limit, offset)
             rows = conn.execute(sql, params).fetchall()
-        return [Hit(source, part, text, block_id, None if refs is None else json.loads(refs)) for source, part, text, block_id, refs in rows]
+        return [
+            Hit(source, part, text, block_id, None if refs is None else json.loads(refs), artifact_type)
+            for source, part, text, block_id, refs, artifact_type in rows
+        ]
 
     def _documents(self) -> list[Document]:
         with self._lock:
             conn = self._held()
-            return [] if conn is None else [Document(*row) for row in conn.execute("SELECT source, part, original, block_id, refs FROM docs ORDER BY source, id")]
+            return [] if conn is None else [Document(*row) for row in conn.execute("SELECT source, part, original, block_id, refs, artifact_type FROM docs ORDER BY source, id")]
 
     def close(self) -> None:
         with self._lock, self._reading:

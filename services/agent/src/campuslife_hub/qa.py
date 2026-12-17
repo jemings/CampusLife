@@ -123,17 +123,16 @@ class Withheld:
     excluded: int
 
 
-def _current(snap: Snapshot, subjects: Sequence[str]) -> dict[str, tuple[dict, str | None]]:
-    """The current Artifact of each subject the index read blocks from, and its policy (None: it traces to none)."""
-    found: dict[str, dict] = {}
-    for artifact_type in reversed(INDEXED_ARTIFACT_TYPES):
-        found |= artifacts.current_of(snap, subjects, artifact_type)
+def _current(snap: Snapshot, subjects: Sequence[str]) -> dict[tuple[str, str], tuple[dict, str | None]]:
+    """The current Artifact of each subject of each type the index reads blocks from, by (subject, type), and its
+    policy (None: it traces to none). A subject may have more than one: a scanned PDF's extraction and its page reading."""
     traced = {}
-    for subject, artifact in found.items():
-        try:
-            traced[subject] = (artifact, policy.effective_policy(snap, [f"{Entity.ARTIFACT}:{artifact['id']}"]))
-        except ValueError:
-            traced[subject] = (artifact, None)
+    for artifact_type in INDEXED_ARTIFACT_TYPES:
+        for subject, artifact in artifacts.current_of(snap, subjects, artifact_type).items():
+            try:
+                traced[subject, artifact_type] = (artifact, policy.effective_policy(snap, [f"{Entity.ARTIFACT}:{artifact['id']}"]))
+            except ValueError:
+                traced[subject, artifact_type] = (artifact, None)
     return traced
 
 
@@ -160,9 +159,9 @@ async def gather(core: Core, hits: Sequence[Hit], takes: frozenset[str]) -> tupl
     traced = await core.db.read(lambda snap: _current(snap, list(dict.fromkeys(hit.source for hit in blocks))))
     chosen, excluded = [], 0
     for hit in blocks:
-        if hit.source not in traced:
+        if (hit.source, hit.artifact_type) not in traced:
             continue
-        artifact, effective = traced[hit.source]
+        artifact, effective = traced[hit.source, hit.artifact_type]
         if effective not in takes:
             excluded += 1
         elif len(chosen) < EVIDENCE:
