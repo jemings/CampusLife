@@ -527,7 +527,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **결정:** 스키마가 규범입니다(E22). 필드를 더하거나 바꾸는 PR은 같은 PR에서 DOMAIN-MODEL을 고칩니다. 아래가 이 정리에서 바뀐 것이며, 앞 항목의 해당 문장에 `D20으로 대체됨`을 달았습니다.
 
-- **U1. 언어별 검증:** Kotlin·Swift 왕복 검사는 각 앱 이슈(#3, #16)가 앱 모델과 함께 만듭니다. #20은 Python 왕복, 하네스 프로토콜(`HARNESS.md`), 비교기를 냅니다. macOS runner는 쓰지 않습니다. *(D37로 대체됨: macOS runner를 쓰지 않는 것은 계약 왕복 검사(Swift는 Linux 툴체인)뿐이고, iPad 앱 빌드와 시뮬레이터 시험은 macOS runner에서 돕니다)*
+- **U1. 언어별 검증:** Kotlin·Swift 왕복 검사는 각 앱 이슈(#3, #16)가 앱 모델과 함께 만듭니다. #20은 Python 왕복, 하네스 프로토콜(`HARNESS.md`), 비교기를 냅니다. macOS runner는 쓰지 않습니다. *(D37로 대체됨: 이 문장은 "계약 왕복 검사가 macOS runner에 기대지 않는다"는 뜻으로만 남습니다. Swift 왕복 검사의 판정은 Linux job이 하고, iPad 앱 job이 같은 하네스를 macOS에서 한 번 더 돌립니다. iPad 앱 빌드와 시뮬레이터 시험은 macOS runner에서 돕니다)*
 - **U2. NFC:** wire의 모든 문자열은 NFC여야 합니다. 아니면 Hub가 `rejected{reason: not_canonical}`으로 거부하고 조용히 고치지 않습니다(조용히 고치면 CAS가 가짜로 충돌합니다). 원문 보존은 파일명만 합니다: Attachment `original_filename_raw`는 받은 원문이 NFC와 다를 때만 둡니다. D11을 대체합니다.
 - **U3. `outcome_code`:** `unsafe_input`(위험한 구조, 상한 초과)을 더합니다. 세부 사유는 동기화하지 않는 job error에 남깁니다. D1을 대체합니다.
 - **U4. Item `status`:** 공통 열에서 뺍니다. task 상태는 `fields.progress` 하나입니다. D10을 대체합니다.
@@ -1868,8 +1868,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **빌드와 CI (#16 결정 1·3, PR1·PR5):**
   - CI는 두 job입니다.
     - Linux job은 SwiftPM 패키지 `CampusLifeKit`(Wire·store·sync)의 시험, Swift 계약 하네스, 127.0.0.1에 띄운 Hub에 붙이는 e2e를 돌립니다.
-    - macOS job은 XcodeGen으로 만든 앱을 빌드해 iPad 시뮬레이터에서 단위·UI 시험을 돌립니다. iPad 경로가 바뀐 PR에서만 돌아, Hub PR에 macOS 러너의 불안정이 옮겨 붙지 않습니다.
-  - **D20 U1의 "macOS runner는 쓰지 않음"은 계약 왕복 검사에만 남습니다.** 앱 빌드와 시뮬레이터 시험에는 macOS runner를 씁니다. 버린 안: Linux만 쓰고 앱은 사람이 Mac에서 컴파일(Mac이 없음).
+    - macOS job은 XcodeGen으로 만든 앱을 빌드해 iPad 시뮬레이터에서 단위·UI 시험을 돌립니다. 같은 계약 하네스도 Apple Foundation 위에서 한 번 돌려 계약 fixture와 비교합니다(#16 결정 1).
+    - macOS job은 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀐 PR에서만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). `services/agent/`만 바뀐 Hub PR에서는 돌지 않아, macOS 러너의 불안정이 옮겨 붙지 않습니다.
+  - **D20 U1의 "macOS runner는 쓰지 않음"은 이제 "계약 왕복 검사가 macOS runner에 기대지 않는다"는 뜻으로만 남습니다.** Swift 왕복 검사의 판정은 Linux job(Swift Linux 툴체인)이 하고, macOS job의 하네스는 그 위에 한 번 더 돕니다. 앱 빌드와 시뮬레이터 시험에는 macOS runner를 씁니다. 버린 안: Linux만 쓰고 앱은 사람이 Mac에서 컴파일(Mac이 없음).
   - Xcode 프로젝트는 `apps/ipados/project.yml`(XcodeGen)에서 CI가 생성합니다. XcodeGen 버전과 sha256, Swift 툴체인, Xcode, 컨테이너 digest는 workflow에 고정합니다. 버린 안: 손으로 쓴 `.pbxproj`(리뷰와 병합이 어려움), Tuist(무거움).
   - 서명 재료(인증서, 팀, 프로비저닝 프로필, secrets)는 CI에 두지 않습니다. 시뮬레이터 빌드만 ad-hoc(`CODE_SIGN_IDENTITY=-`, 팀 없음)으로 서명합니다. 서명하지 않으면 Keychain 호출이 모두 `errSecMissingEntitlement`로 실패해 실제 Keychain 코드를 CI에서 시험할 수 없습니다(PR5, CI run 47542430094에서 풀림을 확인).
   - **최소 버전 iPadOS 18.0:**
@@ -1896,7 +1897,8 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 50 MB 규칙(D7)은 시스템이 지킵니다. 50 MB를 넘는 Blob의 chunk는 `allowsExpensiveNetworkAccess=false`·`allowsConstrainedNetworkAccess=false`인 background session으로 갑니다. 이 기기 설정 "비싼 망에서도 큰 파일 보내기"(기본 꺼짐)를 켜면 일반 session으로 갑니다.
   - **백그라운드에서 도는 것은 둘뿐입니다.** 시스템의 chunk task와, 그 task가 끝나 시스템이 앱을 깨웠을 때의 sync pass 하나입니다.
     - 앱이 앞에 없을 때 요청된 pass는 앱이 앞으로 올 때 한 번 돕니다. 앞에서 줄 섰지만 아직 시작하지 않은 pass도 같습니다.
-    - BGAppRefresh는 두지 않습니다. 근거: MULTI §5의 "백그라운드에는 전송 task만", 그리고 BGTaskScheduler는 시뮬레이터에서 시험할 수 없음.
+    - BGAppRefresh는 두지 않습니다(#16 P5). 근거: 이 PR 전의 MULTI §5가 이미 백그라운드에는 전송 task만 맡긴다고 정했고, BGTaskScheduler는 시뮬레이터에서 시험할 수 없습니다. 지금 범위는 MULTI §5의 "백그라운드에서 도는 것은 … 뿐" 문장이 적습니다.
+  - 앱이 앞에 있는 동안은 열 때, 무언가 쓴 뒤, "지금 동기화"를 누를 때, Android의 주기와 같은 15분마다 pass를 돕니다. 뒤로 가면 주기가 멈춥니다(#16 PR5 리뷰).
     - 단점: 다른 장치가 바꾼 일정은 앱을 열어야 알림에 반영됩니다(D19가 받아들인 한계). [사내] #115의 실기기 결과가 필요를 보이면 다시 엽니다.
 - **수집 (#16 결정 8, P9–P12, PR6b 리뷰):**
   - Share Extension과 App Group은 #167로 옮겼습니다(선행: [사내] #115의 배포·서명).
@@ -1924,13 +1926,16 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - 사진: 사진 전체
     - 나머지: 문서 처음
   - AI 노트와 전사는 읽기 전용이고, iPad에서 fork하지 않습니다. fork 본문 규칙이 두 곳에 생기기 때문입니다.
+  - 강의의 입구는 사이드바 "강의" → 과목별 세션 목록 → 강의 상세(AI 노트, 이 세션의 자료, 녹음)입니다(#16 PR8d 결정 6). 버린 안: 자료 선반에 세션 행 넣기(선반의 뜻이 흐려짐).
+  - 전사는 녹음 세그먼트 단위로 그 세그먼트의 current transcript를 재생 화면 옆에 보입니다(#16 PR8d 결정 7). 버린 안: 세션 전체 전사를 클라이언트가 이어 붙이기(Hub의 순서 규칙을 클라이언트에 복제, D1).
+  - AI 노트와 전사는 열 때 받아 Hub 사본 캐시에 맡기고, 미리 받거나 보관하지 않습니다(#16 PR8d 결정 8). 단점: 열어 본 적 없는 노트·전사는 오프라인에서 열리지 않습니다.
   - 노트의 상태는 Hub의 `processing_summary`만 보고 말합니다(D1).
   - 열람은 `cloud_policy`로 막지 않습니다. D8의 `blocked`는 추론만 막습니다.
 - **Android에 없는 화면 (PR8 계약 결정 2–7):**
   - 충돌 해소는 Hub `/conflicts`를 따르고, 규칙은 kit `Conflicts` 한 곳에 있습니다.
     - 휴지통 대상에 값을 채택할 때만 `[restore, conflict.resolve]`를 보냅니다. 그 전에 채택값이 Item 규칙(`Wire.ItemRules`)을 지키는지 봅니다.
     - 보낼 차례인 resolve는 화면에 낙관적으로 겹쳐 보입니다(D18).
-  - "확인 필요"(rejected 목록)는 행마다 "버리기"를 둡니다. 같은 내용 다시 보내기는 없습니다(MULTI §3.3).
+  - "확인 필요"(rejected 목록)는 거부된 Mutation을 모두 보이고, `capture.commit`이 아닌 행에만 "버리기"를 둡니다. 거부된 `capture.commit`도 이 목록에 보이지만, 버리기는 "수집" 목록의 그 Capture 행에서 합니다(#16 P12). 같은 내용 다시 보내기는 없습니다(MULTI §3.3).
   - Note 편집은 `note` Item의 `title`·`body`만 다루고, 바꾼 키만 patch합니다.
     - 저장은 명시적 "저장"뿐이고 자동 저장은 없습니다. patch 수만큼 CAS 기록이 생길 수 있어서입니다. 단점: 앱이 죽으면 저장하지 않은 글을 잃습니다.
     - 삭제는 없습니다.
@@ -1942,7 +1947,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 앱 잠금은 없습니다.
   - 데이터 폴더(Application Support)는 백업에서 빠지고(`isExcludedFromBackup`), FileProtection은 `completeUntilFirstUserAuthentication`입니다.
   - 장치 토큰은 Keychain에 `AfterFirstUnlockThisDeviceOnly`로 두고 이 앱만 씁니다(access group 없음).
-  - 근거: 잠긴 iPad에서도 백그라운드 전송과 깨어난 pass가 돌아야 합니다.
+  - 근거: 잠긴 iPad에서도 백그라운드 전송과 깨어난 pass가 돌도록 한 설계입니다. 시뮬레이터는 보호 등급을 알려 주지 않아, 실제로 그런지는 [사내] #115가 실기기에서 확인합니다.
 - **화면 배치 (#16 결정 15):** `NavigationSplitView` 사이드바와 `SceneStorage`까지가 #16입니다. 3-pane, 키보드, 포인터, 접근성은 #15입니다. 여러 창은 창마다 자기 선택과 강의 상세를 가집니다.
 
 **결과:**
@@ -1953,7 +1958,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - #167: Share Extension.
   - #168: 원본 사본의 로컬 정리와 주인 없는 사본의 정리.
   - #15: 3-pane과 접근성.
-  - #17: Pencil 필기.
+  - #17: Pencil 필기. #16은 #17을 위해 PDFKit 쪽 overlay 훅(`PDFPane`의 `pageOverlayViewProvider`), 모르는 entity 행의 캐시 보존, 넓힐 수 있는 Mutation op union, 저장된 `device_id`를 남겼습니다(#16 결정 16). 임의 Blob 업로드는 남기지 못했습니다. 업로드할 Blob을 고르는 판정이 Capture 전용이라 #17이 넓힙니다(#16 PR6 범위 밖).
 - 주인 없는 것: 장치 사이 중복 LectureSession 병합(D10), Android의 거부 commit 버리기, iPad에서의 fork, iPad 휴지통 화면.
 
 ## 미결 결정
