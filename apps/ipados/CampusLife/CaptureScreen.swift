@@ -117,7 +117,7 @@ final class CaptureScreen: ObservableObject {
     /// for "Inbox에만" (an empty course).
     nonisolated static func lecture(course: String, on day: Date) -> Shares.Lecture? {
         guard !course.isEmpty else { return nil }
-        return localDay(Date()).map { Shares.Lecture(courseID: course, day: $0) }
+        return localDay(day).map { Shares.Lecture(courseID: course, day: $0) }
     }
 
     /// The copy runs in time the system gives the app, so leaving the app during a large copy does not cut it.
