@@ -83,6 +83,26 @@ def _create_item_key(proposed: dict, evidence: list[dict]) -> list:
     return [proposed["kind"], sorted(_anchors(evidence)), date, _title_key(proposed["title"])]
 
 
+def identity(proposed: dict) -> list:
+    """What makes a proposed Item the same one whatever its evidence (#8 decision 5): its kind, its course and its
+    title key. A note written again from more inputs cites more, so its fingerprint differs while the item does not."""
+    return [proposed["kind"], proposed.get("fields", {}).get("course_id"), _title_key(proposed["title"])]
+
+
+def _same_item(tx: Tx, proposed: dict) -> list[dict]:
+    """The open create_item Suggestions of the same item (identity) and the same date, oldest first."""
+    rows = tx.execute(
+        "SELECT data FROM suggestions WHERE state = 'open' AND json_extract(data, '$.action') = 'create_item'"
+        " AND json_extract(data, '$.proposed.kind') = ? ORDER BY rowid",
+        (proposed["kind"],),
+    )
+    date = proposed.get("due_at", proposed.get("starts_at"))
+    return [
+        row for row in (json.loads(data) for (data,) in rows)
+        if identity(row["proposed"]) == identity(proposed) and row["proposed"].get("due_at", row["proposed"].get("starts_at")) == date
+    ]
+
+
 def _patch_item_key(proposed: dict, evidence: list[dict]) -> list:
     return [proposed["id"], sorted([key, change["to"]] for key, change in proposed["set"].items())]
 
@@ -114,7 +134,10 @@ def propose(
     None when the user already accepted or dismissed that fingerprint, from any Artifact: it does not open again. None
     too when an Artifact recorded no earlier than this one has it open, so a job run again under an older pipeline does
     not push out a newer proposal. An open one from an older Artifact is superseded by the new one, so reprocessing
-    leaves one open per fingerprint. Repeated evidence is kept once, and x-text with LF line ends.
+    leaves one open per fingerprint. A create_item of the same item (identity) on the same date is held to the same
+    rule whatever evidence it rests on (#8 decision 5): a note written again from more inputs supersedes what the older
+    note proposed rather than opening a second Suggestion beside it; a decided one is left as it is. Repeated evidence
+    is kept once, and x-text with LF line ends.
     """
     draft = {"id": str(uuid.uuid4()), "source_artifact_id": artifact_id, "action": action, "proposed": proposed,
              "evidence": _each_once(evidence), "state": "open"}
@@ -147,6 +170,8 @@ def propose(
     for row in still_open:
         if row["source_artifact_id"] == artifact_id:
             return row
+    if action == "create_item":
+        still_open += [row for row in _same_item(tx, proposed) if row["source_artifact_id"] != artifact_id and row not in still_open]
     if any(_recorded_no_earlier(tx, row["source_artifact_id"], _recorded_at(artifact)) for row in still_open):
         return None
     for row in still_open:
