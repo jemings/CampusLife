@@ -185,6 +185,19 @@ async def test_a_photo_of_one_session_and_the_same_bytes_imported_into_another_a
     assert len(notes) == 2 and all(job.state is JobState.SUCCEEDED for job in notes)
 
 
+async def test_the_same_bytes_allowed_as_a_photo_in_one_session_and_blocked_as_a_file_in_another_are_not_sent(tmp_path):
+    """The reviewer's counterexample (PR6c review): one SEE job per Blob takes the strictest policy of its
+    Attachments, so the allowing session does not decide for the blocking one."""
+    async with lecture_hub(tmp_path) as hub:
+        await hub.photos(await hub.session(), camera_photo())
+        await image(hub, await hub.session(title="4주차", date="2026-03-09"), camera_photo(), name="same.jpg", policy="blocked")
+        await hub.settle()
+        [seen] = await hub.jobs(SEE)
+
+    assert (seen.state, seen.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert hub.sent(Capability.SEE) == []
+
+
 async def test_a_heic_file_is_not_seen_and_is_counted_as_unread(tmp_path):
     """Decision 7: HEIC and WEBP stay as they were; only a JPEG or a PNG is seen."""
     async with lecture_hub(tmp_path) as hub:
