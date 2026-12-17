@@ -1,5 +1,5 @@
-"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15): what the Hub makes of the recordings and photos
-about a lecture_session Item.
+"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15, and PR6a): what the Hub makes of the recordings,
+photos and files about a lecture_session Item.
 
 Each audio_segment Blob is transcribed by a job of its own (transcribe.segment): ffmpeg decodes it, audio.pieces cuts
 it into 30-60 s pieces at its pauses, each piece goes to speech recognition, and its transcript Artifact, subject the
@@ -7,7 +7,8 @@ segment's Blob, holds one paragraph block per piece with that piece's span of th
 described by a job of its own (see.photo): a JPEG goes without its APP1 segments, and its image_description Artifact
 holds one block resting on the whole image. Once every one of those jobs about a session has ended, the session's note
 (lecture.note) is written in one call: the prompt holds the blocks of their current Artifacts that the note's
-provider may take, each named by an alias; the model cites aliases, and the Hub turns each it held into Locators, a
+provider may take, each named by an alias, the recordings' and photos' first and then the files' (PR6a decision 4), up
+to NOTE_PROMPT_CHARS; the model cites aliases, and the Hub turns each it held into Locators, a
 place on a recording anchored by its Capture when the Capture has a timeline. Its lecture_note Artifact and the
 assignments and exams it proposes are recorded in one transaction.
 
@@ -16,6 +17,10 @@ otherwise, and plans the note from what those jobs made, so planning again plans
 The note names each Artifact it reads by id, in its params and in its call, never by its content Blob: equal bodies
 (every empty photo description) are one Blob (D2), which would tie sessions together. Its input_hashes are the Blobs
 those Artifacts are about, so its policy and a purge follow the recordings and photos it was made of.
+A file (role file or text) about the session is an input too (PR6a decision 3): the file pipeline reads it (Files, which
+Lectures is given), and the note reads the text blocks of its current extraction, each labelled with the file's name
+and page. The note waits while any file is still being read: its reading state is the file pipeline's own
+(Files.status, which is files.source_status), and the end of identify or of any reader plans the session again.
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
 model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
 whatever is set when it runs; the Artifact records the one the gateway sent to.
@@ -44,6 +49,8 @@ from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
+from .extract.framework import IDENTIFY
+from .extract.framework import PLANNER as FILES_PLANNER
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
@@ -56,6 +63,7 @@ from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
     from .core import Core
+    from .extract.framework import Files
     from .job_runner import JobContext, JobRegistry
 
 log = logging.getLogger(__name__)
@@ -72,10 +80,15 @@ LECTURE_SESSION = "lecture_session"
 
 TRANSCRIBE_PIPELINE = Pipeline("transcribe.segment-1")
 SEE_PIPELINE = Pipeline("see.photo-1", prompt_version="see.photo-1")
-NOTE_PIPELINE = Pipeline("lecture.note-1", prompt_version="lecture.note-1")
+NOTE_PIPELINE = Pipeline("lecture.note-2", prompt_version="lecture.note-2")
 
 UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
 """The job each role of an input gets."""
+FILE_ROLES = frozenset({"file", "text"})
+"""The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
+EXTRACTION = "extraction"
+UNREAD_BLOCK_TYPES = frozenset({"media_info", "archive_listing"})
+"""Extraction blocks that say what a file holds rather than what it says, left out of the note."""
 MADE = {TRANSCRIBE: TRANSCRIPT, SEE: IMAGE_DESCRIPTION}
 CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE}
 SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobState.CANCELLED})
@@ -98,12 +111,19 @@ SEE_PROMPT = (
 NOTE_MAX_OUTPUT_TOKENS = 8192
 """Not measured (측정하지 않음): a note of a 75-minute lecture; #138 measures it against a real provider."""
 BLOCK_CHARS = 4000
+LABEL_NAME_CHARS = 200
+"""The most characters of a file's name its blocks' label holds: the name is the user's and has no bound of its own."""
+NOTE_PROMPT_CHARS = 120_000
+"""Not measured (측정하지 않은 값): the most characters of blocks a note's prompt lists, the recordings' and photos'
+first, then the files' in session order (PR6a decision 4); what is past it is counted as inputs_truncated. A model's
+context differs by route, so it is no ground for the value; [사내] #138 item 10 measures it against real cost and tokens."""
 NOTE_BLOCK_TYPES = ("heading", "paragraph", "question", "quiz")
 SUGGESTED_KINDS = {"assignment": "due_at", "exam": "starts_at"}
 """The Item kinds a note proposes, and the column its date goes in."""
 NOTE_INSTRUCTIONS = (
     "Write a study note of a lecture from the blocks below and from nothing else, in the language of the lecture. "
-    "Each block is given after its mark, such as [B:1]; a block marked (photo) describes a photo taken in the lecture. "
+    "Each block is given after its mark, such as [B:1]; a block marked (photo) describes a photo taken in the lecture, "
+    "and one marked (file NAME p.N) is from page N of a file of the lecture, such as its slides. "
     "Return blocks in reading order: heading, paragraph (write a formula in its text), question (a question to review "
     "the lecture with) and quiz (a multiple-choice question: its choices, the index of the right one from 0, and why "
     "it is right). For each block, cites lists the aliases of the blocks it rests on, such as B:1, one alias to an "
@@ -163,7 +183,7 @@ def _whole(sha256: str) -> dict:
 
 @dataclass(frozen=True)
 class Input:
-    """A recording segment or a photo about a session, and the Capture holding it."""
+    """A recording segment, a photo or a file about a session, and the Capture holding it."""
 
     attachment: dict
     capture: dict
@@ -173,13 +193,19 @@ class Input:
         return self.attachment["blob_sha256"]
 
     @property
-    def job_type(self) -> str:
-        return UPSTREAM[self.attachment["role"]]
+    def is_file(self) -> bool:
+        return self.attachment["role"] in FILE_ROLES
+
+    @property
+    def job_type(self) -> str | None:
+        """The lecture job that reads it; None for a file, which the file pipeline reads."""
+        return UPSTREAM.get(self.attachment["role"])
 
 
 def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
-    """The audio_segment and photo Attachments about the session, linked one by one or by their Capture: by Capture
-    (created_at, id), a Capture's segments in seq order before its photos in the order committed; a Blob once."""
+    """The audio_segment, photo and file Attachments about the session, linked one by one or by their Capture: by
+    Capture (created_at, id), a Capture's segments in seq order before its photos and files in the order committed; a
+    Blob once."""
     sources = runner.execute(
         "SELECT json_extract(data, '$.from') FROM relations WHERE json_extract(data, '$.type') = 'about' AND json_extract(data, '$.to') = ?",
         (f"{Entity.ITEM}:{session_id}",),
@@ -194,7 +220,7 @@ def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
     held = []
     for rowid, data in rows:
         attachment = json.loads(data)
-        if attachment.get("role") not in UPSTREAM:
+        if attachment.get("role") not in UPSTREAM and attachment.get("role") not in FILE_ROLES:
             continue
         capture_id = attachment["capture_id"]
         if capture_id not in captures:
@@ -226,6 +252,19 @@ def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[s
     return found
 
 
+def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
+    """Whether the file pipeline is done reading the file: every job of its reading (identify and the readers it picks)
+    has ended. Its state is the file pipeline's own, read by that pipeline's planner name from the registry
+    (Files.status, which is files.source_status): plan_session is called from the Hub's pages with the registry alone,
+    and the registry is how they reach a pipeline. A file the pipeline does not read has nothing to wait for."""
+    found = dict(registry.statuses)[FILES_PLANNER](runner, attachment["id"])
+    if found is None:
+        return True
+    if found.detected_mime is None and not found.jobs:
+        return False
+    return all(job.state in SETTLED for job in found.jobs)
+
+
 def _route(routes: Mapping[Capability, Route], capability: Capability) -> dict | None:
     route = routes.get(capability)
     return None if route is None else {"provider": route.provider, "model": route.model}
@@ -251,9 +290,10 @@ def plan_session(
     captures: Collection[str] = frozenset(), regenerate: str | None = None,
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
-    of captures; and once every input's job has ended, the note of what they made that the note's provider takes
-    (its policies are takes), counting in its params the inputs it may not take (decision 7) and those whose job ended
-    without an Artifact, which the note warns of rather than passing over. An input's job is planned
+    of captures; and once every input's job has ended and every file is read (PR6a decision 3), the note of what they
+    made that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then
+    the files' extractions in session order, counting in its params the inputs it may not take (decision 7) and those
+    whose job ended without an Artifact, which the note warns of rather than passing over. An input's job is planned
     whatever its policy, so one the policy blocks says so and can be retried when the policy changes (decision 10).
     Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no input's job is."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
@@ -264,9 +304,25 @@ def plan_session(
     settled = True
     read: list[str] = []
     made_of: list[str] = []
+    files_read: list[str] = []
+    files_of: list[str] = []
     excluded = unprocessed = 0
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
+        if each.is_file:
+            if not _read(runner, registry, each.attachment):
+                settled = False
+                continue
+            if policy.effective_policy(runner, [subject]) not in takes:
+                excluded += 1
+                continue
+            made = artifacts.current(runner, subject, EXTRACTION)
+            if made is None:
+                unprocessed += 1
+                continue
+            files_read.append(made["id"])
+            files_of.append(each.sha256)
+            continue
         nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
         job = _latest(runner, each.job_type, subject) if nonce is None else None
         if job is None:
@@ -289,6 +345,8 @@ def plan_session(
             continue
         read.append(made["id"])
         made_of.append(each.sha256)
+    read += files_read
+    made_of += files_of
     if not settled or not read:
         return planned
     params = {
@@ -304,8 +362,8 @@ not started beside it."""
 
 
 def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
-    """The latest job of a recording segment or photo of a session."""
-    return _latest(runner, each.job_type, f"blob:{each.sha256}")
+    """The latest job of a recording segment or photo of a session; None for a file, which the file pipeline reads."""
+    return None if each.job_type is None else _latest(runner, each.job_type, f"blob:{each.sha256}")
 
 
 def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
@@ -330,7 +388,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     specs = plan_session(tx, registry, session_id, takes=takes, regenerate=nonce)
     note = next((spec for spec in specs if spec.job_type == NOTE), None)
     if note is None:
-        return NotRegenerated("its recordings and photos are still being read, or none of what was made of them may go to the note's provider")
+        return NotRegenerated("its recordings, photos and files are still being read, or none of what was made of them may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
     if started is not None:
         return Regenerated(started)
@@ -527,6 +585,32 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
     return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources))
 
 
+def _label(each: Input, block: Mapping) -> str:
+    """How the prompt names where a block comes from: (photo), or (file NAME p.N) with the file's name, which is the
+    user's text and so cannot pass for a mark (citations.unmarked), and the page of a PDF page block."""
+    if each.attachment["role"] == "photo":
+        return "(photo) "
+    if not each.is_file:
+        return ""
+    name = each.attachment.get("original_filename")
+    if name and len(name) > LABEL_NAME_CHARS:
+        name = name[:LABEL_NAME_CHARS] + "…"
+    page = next((ref["page"] for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)), None)
+    parts = ["file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
+    return f"({' '.join(parts)}) "
+
+
+def _bounded(blocks: list[tuple[str, dict, str]]) -> tuple[list[tuple[str, dict, str]], int]:
+    """The blocks a note's prompt lists, in order, while their lines stay within NOTE_PROMPT_CHARS, and how many are left
+    out past it (PR6a decision 4). A line is a block's mark and its labelled text; the lines are joined by a blank line."""
+    total = 0
+    for index, (_, _, text) in enumerate(blocks):
+        total += len(text) + len("[B:] ") + len(str(index + 1)) + (2 if index else 0)
+        if total > NOTE_PROMPT_CHARS:
+            return blocks[:index], len(blocks) - index
+    return blocks, 0
+
+
 def _note_block(written: object) -> tuple[str, str, dict | None] | None:
     """A block the model wrote as (block_type, text, payload), or None when it is not one a note holds."""
     if not isinstance(written, Mapping) or written.get("type") not in NOTE_BLOCK_TYPES:
@@ -674,18 +758,20 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None
 
 
 class Lectures:
-    """The lecture pipeline's handlers, planner and end hooks; decoder is the ffmpeg the probe found, or None."""
+    """The lecture pipeline's handlers, planner and end hooks; decoder is the ffmpeg the probe found, or None, and files
+    the file pipeline that reads a session's files, whose identify and readers end by planning their sessions again."""
 
-    def __init__(self, decoder: Decoder | None) -> None:
+    def __init__(self, decoder: Decoder | None, files: Files) -> None:
         self.decoder = decoder
+        self.files = files
 
     def register(self, registry: JobRegistry) -> None:
         registry.handle(TRANSCRIBE, TRANSCRIBE_PIPELINE, self.transcribe)
         registry.handle(SEE, SEE_PIPELINE, self.see)
         registry.handle(NOTE, NOTE_PIPELINE, self.note)
         registry.plan(PLANNER, self.plan)
-        registry.on_end(TRANSCRIBE, self.ended)
-        registry.on_end(SEE, self.ended)
+        for job_type in (TRANSCRIBE, SEE, IDENTIFY, *self.files.extractors):
+            registry.on_end(job_type, self.ended)
         registry.on_end(NOTE, self.note_ended)
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
@@ -705,8 +791,8 @@ class Lectures:
         return await context.db.read(planned)
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
-        """A segment's or photo's job ended, a restart's failure among those (its hook runs when the runner starts):
-        plan again each session its Blob is about."""
+        """A segment's or photo's job ended, or a file's identify or reading, a restart's failure among those (its hook
+        runs when the runner starts): plan again each session its Blob is about."""
         held = [json.loads(data) for (data,) in tx.execute("SELECT data FROM attachments WHERE blob_sha256 = ?", (job.subject_ref.removeprefix("blob:"),))]
         _plan_again(tx, sessions_about(tx, held), context)
 
@@ -808,20 +894,23 @@ class Lectures:
             held = []
             for source in session.sources:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
-                label = "(photo) " if source.input.attachment["role"] == "photo" else ""
-                held += [(source.artifact["id"], {**block, "refs": source.refs(block)}, label) for block in body["blocks"] if block.get("text")]
+                held += [(source.artifact["id"], {**block, "refs": source.refs(block)}, _label(source.input, block)) for block in body["blocks"]
+                         if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
             return held
 
         blocks = await asyncio.to_thread(read_blocks)
         if not blocks:
-            return Failed("no transcript or photo description of the session holds any text to write a note from")
-        held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
+            return Failed("no transcript, photo description or file of the session holds any text to write a note from")
 
         def shown(block: Mapping) -> str:
             text = block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…"
             return citations.unmarked(text)
 
-        listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {label}{shown(block)}" for artifact_id, block, label in blocks)
+        blocks, truncated = _bounded([(artifact_id, block, f"{label}{shown(block)}") for artifact_id, block, label in blocks])
+        if not blocks:
+            return Failed(f"not even the first block fits the bound of a note's prompt ({NOTE_PROMPT_CHARS} characters), so nothing is sent")
+        held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
+        listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {text}" for artifact_id, block, text in blocks)
         heading = f"Course: {citations.unmarked(session.course_title)}\nLecture: {citations.unmarked(session.title)}"
         prompt = Prompt(NOTE_INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
         read = [f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in job.params["inputs"]]
@@ -855,7 +944,7 @@ class Lectures:
                 proposals.append((proposed, evidence))
         counted = [
             ("inputs_excluded", job.params.get("excluded", 0)), ("inputs_unprocessed", job.params.get("unprocessed", 0)),
-            ("citations_refused", refused_citations), ("blocks_refused", refused_blocks),
+            ("citations_refused", refused_citations), ("blocks_refused", refused_blocks), ("inputs_truncated", truncated),
         ]
         warnings = [{"code": code, "payload": {"count": count}} for code, count in counted if count]
         body = {"v": 1, "blocks": note_blocks, **({"warnings": warnings} if warnings else {})}

@@ -71,8 +71,10 @@ def _plural(count: int, one: str, many: str) -> str:
 
 WARNINGS = {
     "inputs_excluded": lambda n: f"{n}개 제외: " + _plural(
-        n, "{n} recording or photo whose cloud_policy does not let it go to the note's provider is not in this note.",
-        "{n} recordings and photos whose cloud_policy does not let them go to the note's provider are not in this note."),
+        n, "{n} recording, photo or file whose cloud_policy does not let it go to the note's provider is not in this note.",
+        "{n} recordings, photos and files whose cloud_policy does not let them go to the note's provider are not in this note."),
+    "inputs_truncated": lambda n: _plural(
+        n, "{n} block past what one note's prompt holds is not in this note.", "{n} blocks past what one note's prompt holds are not in this note."),
     "inputs_unprocessed": lambda n: _plural(n, "{n} input the Hub could not read is not in this note.", "{n} inputs the Hub could not read are not in this note."),
     "citations_refused": lambda n: _plural(
         n, "{n} citation the Hub could not check was taken out.", "{n} citations the Hub could not check were taken out."),
@@ -267,6 +269,8 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     allowable: dict[str, dict[str, str]] = {}
     stricter = []
     for each in inputs:
+        if each.job_type is None:
+            continue
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
         own_capability = lectures.CAPABILITY[each.job_type]
         if not sendable(own_capability) or not kept_by_policy(own_capability, effective) and not kept_by_policy(Capability.GENERATE, effective):

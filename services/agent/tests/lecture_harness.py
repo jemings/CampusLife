@@ -28,6 +28,8 @@ from campuslife_hub.admin import Admin, create_app
 from campuslife_hub.admin_auth import AdminAuth
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.core import open_core
+from campuslife_hub.extract import extractors
+from campuslife_hub.extract.framework import Files
 from campuslife_hub.job_runner import JobContext, JobRegistry, JobRunner
 from campuslife_hub.lectures import Lectures, plan_session
 from campuslife_hub.providers import Capability, Route
@@ -185,6 +187,15 @@ class LectureHub:
             capture["timeline"] = timeline([sum(ms for ms, _ in spans) for spans in segments])
         return await self._committed(capture)
 
+    async def document(self, session_id: str, data: bytes, *, name="slides.pdf", mime="application/pdf", role="file", policy="cloud_allowed",
+                       created_at="2026-03-02T00:20:00.000Z") -> dict:
+        """An imported file Capture about the session (lecture material), made before the lecture by default."""
+        attachment = {"id": new_id(), "blob_sha256": await self._put(data), "role": role, "declared_mime": mime, "original_filename": name,
+                      "cloud_policy": policy}
+        capture = {"id": new_id(), "created_at": created_at, "origin": {"type": "import"},
+                   "links": [{"type": "about", "to": f"item:{session_id}"}], "attachments": [attachment]}
+        return await self._committed(capture)
+
     async def photos(self, session_id: str, *photos: bytes, policy="cloud_allowed") -> dict:
         """A camera Capture of photos about the session, taken with no recording going on."""
         capture = {"id": new_id(), "created_at": "2026-03-02T00:40:00.000Z", "origin": {"type": "camera"},
@@ -264,7 +275,9 @@ async def lecture_hub(tmp_path, *, answer=None, ffmpeg=True, key=True, routes=Tr
         gateway = ProviderGateway(core.db, providers={each.name: each for each in (provider, *others)}, keys=KeyStore(core.layout.provider_keys), clock=Clock())
         decoder = CopyDecoder() if ffmpeg else None
         registry = JobRegistry()
-        Lectures(decoder).register(registry)
+        files = Files(extractors.ALL)
+        files.register(registry)
+        Lectures(decoder, files).register(registry)
         clock = RunnerClock()
         runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock)
         if routes:
