@@ -82,6 +82,18 @@ def test_an_ifd_after_the_exif_ifd_is_not_read_as_exif():
     assert exif.original_time(in_it) is None
 
 
+def test_an_exif_pointer_in_an_ifd_after_the_exif_ifd_is_not_followed():
+    """Only IFD0 and the IFDs it chains to point to an Exif IFD; the Exif IFD's own chain is not walked."""
+    value = ascii_("2026:03:02 09:32:00")
+    end = len(tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")]))
+    pointing = struct.pack(">H", 1) + struct.pack(">HHII", EXIF_IFD, LONG, 1, end + 18) + struct.pack(">I", 0)
+    holding = struct.pack(">H", 1) + struct.pack(">HHII", DATE_TIME_ORIGINAL, ASCII, len(value), end + 36) + struct.pack(">I", 0) + value
+    via_ifd0 = tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")], ifd0_next=end) + pointing + holding
+    via_exif = tiff([], [(IMAGE_DESCRIPTION, ASCII, 3, b"ab\x00")], exif_next=end) + pointing + holding
+    assert exif.original_time(via_ifd0) == SEOUL_0932
+    assert exif.original_time(via_exif) is None
+
+
 def test_a_value_whose_offset_runs_past_the_tiff_is_none():
     good = at("2026:03:02 09:32:00")
     cut = good[:-4]
