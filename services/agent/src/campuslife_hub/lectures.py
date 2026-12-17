@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
+from campuslife_contracts.timeline import capture_ms, position_at_wall
 
 from . import artifacts, citations, jobs, mutations, png_meta, policy, store, suggestions
 from .audio import NotPcm, Piece, pieces
@@ -705,22 +705,17 @@ def when_taken(blobs: BlobStore, each: Input) -> tuple[datetime, str] | None:
     return image_time(each.attachment, _head(blobs, each.sha256), each.capture.get("timeline"))
 
 
-def image_places(each: Input, when: tuple[datetime, str] | None, recordings: Iterable[dict]) -> list[dict]:
-    """Where an image is on the session's recordings, as a point (PR6c decision 8): a shutter on its own Capture's
-    recording places it there alone, as the recording's own clock says (position_at); else its time (when) places it
-    on each recording it falls in (position_at_wall). A time outside a recording places it on none.
+def image_places(when: tuple[datetime, str] | None, recordings: Iterable[dict]) -> list[dict]:
+    """Where an image is on the session's recordings, as a point on each recording its time (when_taken) falls in
+    (position_at_wall, PR6c decision 8); a time outside a recording places it on none, and no time on none.
 
-    A photo's captured_mono_ns is read on its Capture's timeline as if from the same boot (PR1 wire 7: the caller
-    states it). It holds because Android puts a photo only in the recording Capture under way; the timeline's boot_id
-    is not compared, since a photo carries none."""
-    own, taken = each.capture.get("timeline"), each.attachment.get("captured_mono_ns")
-    if own is not None and isinstance(taken, int):
-        found = [(each.capture["id"], position_at(own, taken))]
-    elif when is None:
-        found = []
-    else:
-        wall_ms = (when[0] - EPOCH) // timedelta(milliseconds=1)
-        found = [(capture["id"], position_at_wall(capture["timeline"], wall_ms)) for capture in recordings]
+    A photo's shutter (captured_mono_ns) is read on its own Capture's timeline as if from the same boot (PR1 wire 7:
+    the caller states it). It holds because Android puts a photo only in the recording Capture under way; the
+    timeline's boot_id is not compared, since a photo carries none."""
+    if when is None:
+        return []
+    wall_ms = (when[0] - EPOCH) // timedelta(milliseconds=1)
+    found = [(capture["id"], position_at_wall(capture["timeline"], wall_ms)) for capture in recordings]
     return [{"v": 1, "kind": "media_time", "capture": capture_id, "start_ms": at, "end_ms": at} for capture_id, at in found if at is not None]
 
 
@@ -1190,7 +1185,7 @@ class Lectures:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
                 places = []
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
-                    places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
+                    places = image_places(when_taken(context.blobs, source.input), session.recordings)
                 held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block)) for block in body["blocks"]
                          if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
             return held

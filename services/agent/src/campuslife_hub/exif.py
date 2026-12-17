@@ -62,10 +62,10 @@ class _Tiff:
 
     def ascii(self, kind: int, count: int, value_at: int, length: int) -> bytes | None:
         """An ASCII value of length characters and its NUL, as the entry says; None when it is not one."""
-        if kind != ASCII or count != length + 1 or value_at + count > len(self.data):
-            return None
         value = self.data[value_at:value_at + count]
-        return value[:-1] if value[-1:] == b"\x00" else None
+        if kind != ASCII or count != length + 1 or len(value) != count or value[-1:] != b"\x00":
+            return None
+        return value[:-1]
 
 
 def _exif_entries(tiff: _Tiff) -> dict[int, tuple[int, int, int]]:

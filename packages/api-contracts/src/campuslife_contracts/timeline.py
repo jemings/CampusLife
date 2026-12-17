@@ -97,8 +97,7 @@ def position_at_wall(timeline: dict, wall_ms: int) -> int | None:
     anchor nearest it (the first of equals) gives; None outside the recording. An image's time, which is a wall
     clock's, is placed on a recording this way (#8 PR6c decision 8). No vectors (#8 PR6c decision 13)."""
     anchor = min(timeline["anchors"], key=lambda each: abs(each["wall_ms"] - wall_ms))
-    mono_ns = anchor["mono_ns"] + (wall_ms - anchor["wall_ms"]) * NS_PER_MS
-    return None if mono_ns < 0 else position_at(timeline, mono_ns)
+    return position_at(timeline, anchor["mono_ns"] + (wall_ms - anchor["wall_ms"]) * NS_PER_MS)
 
 
 OPERATIONS = {
