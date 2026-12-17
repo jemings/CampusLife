@@ -951,7 +951,8 @@ async def test_another_date_course_kind_or_title_is_another_item_and_both_stay_o
 
 @pytest.mark.parametrize("decision", ["accept", "dismiss"])
 async def test_a_decided_suggestion_of_the_same_item_is_left_as_it_is(db, device, blob_store, tmp_path, decision):
-    """#8 decision 5 touches open Suggestions only: what the user decided stays decided, row and all."""
+    """#8 decision 5: what the user decided stays decided, row and all, and the same item on the same date is not
+    proposed again on other evidence (Fix 1 row 1), as one fingerprint is not."""
     older_id, pdf = await grounds(db, blob_store, tmp_path)
     older = await propose(db, older_id, evidence=[page_at(pdf)])
     await decide(db, device, accepting(older) if decision == "accept" else dismissing(older))
@@ -960,8 +961,8 @@ async def test_a_decided_suggestion_of_the_same_item_is_left_as_it_is(db, device
 
     newer = await propose(db, newer_id, evidence=[page_at(pdf), SPOKEN])
 
+    assert newer is None
     assert await db.read(lambda snap: store.get(snap, EntityRef(Entity.SUGGESTION, older["id"]))) == kept
-    assert newer["state"] == "open"
 
 
 async def test_an_older_artifact_proposing_the_same_item_on_other_evidence_leaves_the_newer_one_open(db, blob_store, tmp_path):
@@ -974,3 +975,39 @@ async def test_an_older_artifact_proposing_the_same_item_on_other_evidence_leave
     assert await propose(db, older_id, evidence=[page_at(pdf)]) is None
 
     assert await feed(db) == before and await state_of(db, newer) == "open"
+
+
+async def test_an_exam_on_its_start_date_is_the_same_item_and_on_another_date_another(db, blob_store, tmp_path):
+    """Fix 1 row 3: an exam's date is its starts_at."""
+    exam = {"kind": "exam", "title": "중간고사", "starts_at": "2026-04-20T00:00:00.000Z", "fields": {"course_id": COURSE}}
+    older_id, pdf = await grounds(db, blob_store, tmp_path)
+    older = await propose(db, older_id, proposal=exam, evidence=[page_at(pdf)])
+    moved = await propose(db, older_id, proposal={**exam, "starts_at": "2026-04-27T00:00:00.000Z"}, evidence=[page_at(pdf)])
+    newer_id, _ = await grounds(db, blob_store, tmp_path, pipeline="suggest-2", recorded_at=LATER)
+
+    newer = await propose(db, newer_id, proposal=exam, evidence=[page_at(pdf), SPOKEN])
+
+    assert [await state_of(db, each) for each in (older, moved, newer)] == ["superseded", "open", "open"]
+
+
+@pytest.mark.parametrize("title", ["과제2", "과제 2.", "  과제  2  "])
+async def test_a_title_worded_apart_only_by_spacing_or_punctuation_is_the_same_item(db, blob_store, tmp_path, title):
+    """Fix 1 row 4: the identity holds the title key, not the title as written."""
+    older_id, pdf = await grounds(db, blob_store, tmp_path)
+    older = await propose(db, older_id, evidence=[page_at(pdf)])
+    newer_id, _ = await grounds(db, blob_store, tmp_path, pipeline="suggest-2", recorded_at=LATER)
+
+    newer = await propose(db, newer_id, proposal={**ASSIGNMENT, "title": title}, evidence=[page_at(pdf), SPOKEN])
+
+    assert [await state_of(db, each) for each in (older, newer)] == ["superseded", "open"]
+
+
+async def test_one_artifact_proposing_the_same_item_twice_on_other_evidence_keeps_one_open(db, blob_store, tmp_path):
+    """Fix 1 row 8: one note naming one assignment twice is one proposal; the first stands."""
+    artifact_id, pdf = await grounds(db, blob_store, tmp_path)
+    first = await propose(db, artifact_id, evidence=[page_at(pdf)])
+
+    assert await propose(db, artifact_id, evidence=[page_at(pdf), SPOKEN]) is None
+
+    assert [await state_of(db, first)] == ["open"]
+    assert await db.read(lambda snap: snap.execute("SELECT count(*) FROM suggestions").fetchone()[0]) == 1
