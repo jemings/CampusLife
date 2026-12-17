@@ -57,7 +57,7 @@ public final class Shares: @unchecked Sendable {
             guard let lecture else { return CaptureOutbox.Placement() }
             let course = try campus.course(lecture.courseID)
             let session = try campus.sessionFor(courseID: lecture.courseID, day: lecture.day)
-            return CaptureOutbox.Placement(links: [CaptureLink(type: .about, to: "item:\(session)")], cloudPolicy: .localOnly)
+            return CaptureOutbox.Placement(links: [CaptureLink(type: .about, to: "item:\(session)")], cloudPolicy: course.cloudPolicy)
         }
     }
 

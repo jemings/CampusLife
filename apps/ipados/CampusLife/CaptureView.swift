@@ -13,12 +13,13 @@ struct CaptureView: View {
         List {
             Section {
                 Button {
+                    importing = true
                 } label: {
                     Label("파일 가져오기", systemImage: "doc.badge.plus")
                 }
                 .accessibilityIdentifier("capture.import")
                 PasteButton(payloadType: String.self) { texts in
-                    _ = texts
+                    Task { @MainActor in screen.paste(texts) }
                 }
                 .accessibilityIdentifier("capture.paste")
                 if let notice = screen.notice {
