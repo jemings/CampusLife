@@ -42,7 +42,6 @@ from .admin_page import page
 from .approvals_admin import KIND_OF
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
-from .image_time import LOW
 from .item_form import hidden, in_display_zone, new_id
 from .jobs import Job, JobState, OutcomeCode
 from .listing import LectureSessionSummary, lecture_session, lecture_sessions
@@ -321,8 +320,8 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
 
 
 def _inexact(snap: Snapshot, images: Sequence[lectures.Input]) -> str:
-    """시각이 부정확 (PR6c decision 8): the images whose time, and so their place on a recording, comes from their EXIF
-    or a clock their device marked low. Only this page says so; the devices do not know."""
+    """시각이 부정확 (PR6c decision 8): the images placed on a recording by a time that comes from their EXIF or a clock
+    their device marked low (lectures.placed_inexactly). Only this page says so; the devices do not know."""
     if not images:
         return ""
     names = ", ".join(files_of(snap, each.sha256) for each in images)
@@ -376,8 +375,9 @@ async def session_page(request: Request, session_id: str) -> Response:
     body = await _body(admin, seen.shown) if seen.shown is not None else None
     locators = [ref for block in (body or {}).get("blocks", []) if isinstance(block, Mapping) for ref in block.get("refs", []) if isinstance(ref, Mapping)]
     quotes = await evidence.quotes(admin.core, locators)
-    images = await admin.core.db.read(lambda snap: lectures.seen_images(snap, session_id))
-    inexact = await asyncio.to_thread(lambda: [each for each in images if (when := lectures.when_taken(admin.core.blobs, each)) is not None and when[1] == LOW])
+    images, recordings = await admin.core.db.read(
+        lambda snap: (lectures.seen_images(snap, session_id), lectures.recordings_of(lectures.session_inputs(snap, session_id))))
+    inexact = await asyncio.to_thread(lambda: [each for each in images if lectures.placed_inexactly(admin.core.blobs, each, recordings)])
     return page(seen.session.title, await admin.core.db.read(lambda snap: _session_page(admin, snap, seen, body, quotes, inexact)))
 
 

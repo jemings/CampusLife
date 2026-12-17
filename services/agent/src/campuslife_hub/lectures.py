@@ -50,11 +50,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_contracts.timeline import capture_ms, position_at_wall
+from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import artifacts, citations, jobs, mutations, png_meta, policy, store, suggestions
+from . import artifacts, citations, jobs, jpeg, mutations, png_meta, policy, store, suggestions
 from .audio import NotPcm, Piece, pieces
-from .clock import DISPLAY_ZONE, instant
+from .clock import DISPLAY_ZONE, EPOCH, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
 from .extract import formats, png
@@ -64,11 +64,10 @@ from .extract.limits import Limits
 from .extract.protocol import Op
 from .extract.running import Answer, run_child, unsafe
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
-from .image_time import EPOCH, image_time
+from .image_time import LOW, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
-from .jpeg import NotJpeg, is_jpeg, without_app1
 from .providers import Audio, Capability, Image, Prompt, Route
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied, ProviderGateway
@@ -705,18 +704,37 @@ def when_taken(blobs: BlobStore, each: Input) -> tuple[datetime, str] | None:
     return image_time(each.attachment, _head(blobs, each.sha256), each.capture.get("timeline"))
 
 
-def image_places(when: tuple[datetime, str] | None, recordings: Iterable[dict]) -> list[dict]:
-    """Where an image is on the session's recordings, as a point on each recording its time (when_taken) falls in
-    (position_at_wall, PR6c decision 8); a time outside a recording places it on none, and no time on none.
+def image_places(each: Input, when: tuple[datetime, str] | None, recordings: Iterable[dict]) -> list[dict]:
+    """Where an image is on the session's recordings, as a point (PR6c decision 8): a shutter on its own Capture's
+    recording places it there alone, as the recording's own clock says (position_at), so a wall clock set back while
+    recording does not move it; else its time (when_taken) places it on each recording it falls in
+    (position_at_wall). A time outside a recording places it on none, and no time on none.
 
-    A photo's shutter (captured_mono_ns) is read on its own Capture's timeline as if from the same boot (PR1 wire 7:
-    the caller states it). It holds because Android puts a photo only in the recording Capture under way; the
-    timeline's boot_id is not compared, since a photo carries none."""
-    if when is None:
-        return []
-    wall_ms = (when[0] - EPOCH) // timedelta(milliseconds=1)
-    found = [(capture["id"], position_at_wall(capture["timeline"], wall_ms)) for capture in recordings]
+    A photo's captured_mono_ns is read on its Capture's timeline as if from the same boot (PR1 wire 7: the caller
+    states it). It holds because Android puts a photo only in the recording Capture under way; the timeline's boot_id
+    is not compared, since a photo carries none."""
+    own, taken = each.capture.get("timeline"), each.attachment.get("captured_mono_ns")
+    if own is not None and isinstance(taken, int):
+        found = [(each.capture["id"], position_at(own, taken))]
+    elif when is None:
+        found = []
+    else:
+        wall_ms = (when[0] - EPOCH) // timedelta(milliseconds=1)
+        found = [(capture["id"], position_at_wall(capture["timeline"], wall_ms)) for capture in recordings]
     return [{"v": 1, "kind": "media_time", "capture": capture_id, "start_ms": at, "end_ms": at} for capture_id, at in found if at is not None]
+
+
+def recordings_of(inputs: Iterable[Input]) -> tuple[dict, ...]:
+    """The Captures of a session's recordings that have a timeline, in session order, once each."""
+    return tuple({each.capture["id"]: each.capture for each in inputs
+                  if each.attachment["role"] == "audio_segment" and each.capture.get("timeline") is not None}.values())
+
+
+def placed_inexactly(blobs: BlobStore, each: Input, recordings: Iterable[dict]) -> bool:
+    """Whether an image has a place on a recording that comes from a time that is not exact (EXIF, or a captured_at
+    its device marked low): what the session page's 시각이 부정확 names (PR6c decision 8, review row 6)."""
+    when = when_taken(blobs, each)
+    return when is not None and when[1] == LOW and bool(image_places(each, when, recordings))
 
 
 @dataclass(frozen=True)
@@ -739,8 +757,7 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
     course = store.get(snap, EntityRef(Entity.ITEM, course_id)) or {}
     inputs = session_inputs(snap, session_id)
     by_blob = {each.sha256: each for each in inputs}
-    recordings = {each.capture["id"]: each.capture for each in inputs
-                  if each.attachment["role"] == "audio_segment" and each.capture.get("timeline") is not None}
+    recordings = recordings_of(inputs)
     sources = []
     for artifact_id in job.params["inputs"]:
         artifact = store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id))
@@ -753,7 +770,7 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
             "SELECT count(*) FROM attachments WHERE capture_id = ? AND json_extract(data, '$.role') = 'audio_segment'", (made_of.capture["id"],),
         ).fetchone()
         sources.append(_Source(artifact, made_of, segments))
-    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources), tuple(recordings.values()))
+    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources), recordings)
 
 
 def _label(each: Input, block: Mapping) -> str:
@@ -890,6 +907,20 @@ def _keep_heard(kept: Path, index: int, piece: Piece, heard: _Heard) -> None:
     written = kept / f"{index}.json.part"
     written.write_text(json.dumps({"start_ms": piece.start_ms, "end_ms": piece.end_ms, "text": heard.text, "route": route}, ensure_ascii=False), encoding="utf-8")
     written.replace(kept / f"{index}.json")
+
+
+def _sendable(data: bytes) -> Image | Failed:
+    """What of an image goes to the provider: a JPEG with only the segments a decoder reads (jpeg.without_metadata), or
+    a PNG with only the chunks that draw it (png_meta), each checked whole; a Failed for anything else. CPU work over
+    up to PHOTO_MAX_BYTES, so the caller runs it in a thread (PR6c review row 3)."""
+    try:
+        if jpeg.is_jpeg(data):
+            return Image(jpeg.without_metadata(data), "image/jpeg", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
+        if png_meta.is_png(data):
+            return Image(png_meta.without_metadata(data), "image/png", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
+    except (jpeg.NotJpeg, png_meta.NotPng) as error:
+        return Failed(f"the photo is not a whole JPEG or PNG: {error}", OutcomeCode.CORRUPT)
+    return Failed("the photo is neither a JPEG nor a PNG", OutcomeCode.UNSUPPORTED)
 
 
 def _page_image(work: Path, page: int) -> bytes | Failed:
@@ -1078,9 +1109,9 @@ class Lectures:
         return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
 
     async def see(self, job: Job, context: JobContext) -> Finished:
-        """Describe a photo, or an image file of a session (PR6c decision 7): a JPEG without its APP1 segments, or a
-        PNG with only the chunks that draw it (png_meta), checked whole before it goes; HEIC and its kin wait for a
-        conversion, and anything else is unsupported."""
+        """Describe a photo, or an image file of a session (PR6c decision 7): a JPEG with only the segments a decoder
+        reads, or a PNG with only the chunks that draw it, checked whole before it goes (_sendable); HEIC and its kin
+        wait for a conversion, and anything else is unsupported."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, IMAGE_DESCRIPTION)) is not None:
             return Succeeded()
         gateway = _gateway(context)
@@ -1091,15 +1122,9 @@ class Lectures:
         data = await asyncio.to_thread(source.read_bytes)
         if data[4:8] == b"ftyp":
             return Blocked(OutcomeCode.NEEDS_CONVERSION, "a HEIC, HEIF or AVIF photo is not sent; only a JPEG or a PNG is, without its metadata")
-        try:
-            if is_jpeg(data):
-                image = Image(without_app1(data), "image/jpeg", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
-            elif png_meta.is_png(data):
-                image = Image(png_meta.without_metadata(data), "image/png", SEE_PROMPT, SEE_MAX_OUTPUT_TOKENS)
-            else:
-                return Failed("the photo is neither a JPEG nor a PNG", OutcomeCode.UNSUPPORTED)
-        except (NotJpeg, png_meta.NotPng) as error:
-            return Failed(f"the photo is not a whole JPEG or PNG: {error}", OutcomeCode.CORRUPT)
+        image = await asyncio.to_thread(_sendable, data)
+        if isinstance(image, Failed):
+            return image
         answered = await gateway.see([f"blob:{sha256}"], image, job_key=job.job_key, route=_route_of(job))
         if isinstance(answered, Denied):
             return answered.blocked()
@@ -1185,7 +1210,7 @@ class Lectures:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
                 places = []
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
-                    places = image_places(when_taken(context.blobs, source.input), session.recordings)
+                    places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
                 held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block)) for block in body["blocks"]
                          if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
             return held
