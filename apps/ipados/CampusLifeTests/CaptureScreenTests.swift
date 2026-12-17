@@ -156,6 +156,34 @@ final class CaptureScreenTests {
         }
     }
 
+    /// A file that fails stays to be tried again, so its failure is what the notice says, even with a folder after it.
+    @Test func aFailureBeforeAFolderIsStillNoticed() throws {
+        let screen = screen()
+        let locked = inbox.appending(path: "a 잠김.pdf")
+        try Data("locked".utf8).write(to: locked)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        try FileManager.default.createDirectory(at: inbox.appending(path: "b 폴더", directoryHint: .isDirectory), withIntermediateDirectories: true)
+
+        screen.takeInbox()
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path) == ["a 잠김.pdf"])
+        guard case .failed = screen.notice else {
+            Issue.record("the failure that stays is not noticed: \(String(describing: screen.notice))")
+            return
+        }
+    }
+
+    /// Only folders failing: the notice says a folder cannot be taken.
+    @Test func onlyAFolderFailingIsNoticedAsAFolder() throws {
+        let screen = screen()
+        try FileManager.default.createDirectory(at: inbox.appending(path: "a 폴더", directoryHint: .isDirectory), withIntermediateDirectories: true)
+
+        screen.takeInbox()
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+        #expect(screen.notice == .folder)
+    }
+
     /// A cold "Open in" runs the launch's take and onOpenURL's at once: the file is still one Capture.
     @Test func twoTakesAtOnceMakeOneCaptureOfAFile() throws {
         try Data("opened".utf8).write(to: inbox.appending(path: "공지.pdf"))

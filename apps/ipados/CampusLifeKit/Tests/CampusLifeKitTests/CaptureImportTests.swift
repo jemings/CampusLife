@@ -159,6 +159,52 @@ final class CaptureImportTests {
         #expect(try leftInBlobs() == [])
     }
 
+    /// A move that fails part way, as onto a folder under the second file's sha256, takes back the file it put first.
+    @Test func aMoveThatFailsPartWayTakesBackTheFileItPutInPlace() throws {
+        try FileManager.default.createDirectory(
+            at: store.files.file(F.nist448SHA).appending(path: "x", directoryHint: .isDirectory), withIntermediateDirectories: true
+        )
+
+        #expect(throws: StoreError.self) {
+            try self.captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc), Self.file(F.nist448)])
+        }
+
+        #expect(try captures.recent().isEmpty)
+        #expect(!store.files.has(F.abcSHA))
+    }
+
+    /// The files of a record that fails are taken back holding the gate, so no pass reads or names them meanwhile.
+    @Test func aRecordThatFailsTakesBackItsFilesHoldingTheGate() throws {
+        let gate = self.gate
+        let heldAsRemoved = Count()
+        let files = BlobFiles(directory: store.files.directory) { url in
+            if gate.holding { heldAsRemoved.value += 1 }
+            try FileManager.default.removeItem(at: url)
+        }
+        let clock = store.clock
+        let captures = CaptureOutbox(db: store.db, files: files, now: { clock.now }, gate: gate)
+
+        #expect(throws: StoreError.self) {
+            try captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc)]) { throw StoreError.refused("gone") }
+        }
+
+        #expect(heldAsRemoved.value == 1)
+        #expect(!store.files.has(F.abcSHA))
+    }
+
+    /// D2: a Blob of a Capture the Hub applied is kept after it is sent, so a record that fails keeps its file too.
+    @Test func aRecordThatFailsKeepsTheFileOfACaptureTheHubApplied() throws {
+        let sent = try captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc)])
+        try store.storeBlob(F.abcSHA)
+        try store.answer(try store.commitOf(sent), .applied)
+
+        #expect(throws: StoreError.self) {
+            try self.captures.capture(origin: Origin(type: .share), files: [Self.file(F.abc)]) { throw StoreError.refused("gone") }
+        }
+
+        #expect(try store.files.verify(F.abcSHA))
+    }
+
     @Test func aCaptureMadeInOneStepWithNothingInItIsRefusedAsTheHubWouldRefuseIt() throws {
         #expect(throws: StoreError.self) { try self.captures.capture(origin: Origin(type: .share), files: []) }
 

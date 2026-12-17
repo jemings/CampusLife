@@ -425,12 +425,12 @@ final class CampusLifeUITests: XCTestCase {
         element(app, "capture.row")
     }
 
-    /// "가져오기" into today's lecture of 자료구조: -UITestHubPicks hands a synthetic PDF to the import function the file
-    /// picker's answer goes to. The row says 보냄 once UITestHub took the upload and the commit, and "강의" shows the day's
-    /// session the import made.
-    func testAFileImportedIntoTodaysLectureIsSentAndMakesTheDaysSession() {
+    /// "가져오기" into the lecture of 자료구조 on a day picked in the sheet: -UITestHubDay starts the sheet on 2026-03-09,
+    /// as if picked there, and -UITestHubPicks hands a synthetic PDF to the import function the file picker's answer goes
+    /// to. The row says 보냄 once UITestHub took the upload and the commit, and "강의" shows that day's session, not today's.
+    func testAFileImportedIntoTheLectureOfThePickedDayIsSentAndMakesThatDaysSession() {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubPicks", "pdf"]
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubPicks", "pdf", "-UITestHubDay", "2026-03-09"]
         app.launch()
         open(app, section: "capture")
         let importing = element(app, "capture.import")
@@ -452,7 +452,8 @@ final class CampusLifeUITests: XCTestCase {
             XCTFail("the import is not sent: \(row.label)")
         }
         open(app, section: "lectures")
-        XCTAssertTrue(showing(app, "자료구조 \(Self.today())").waitForExistence(timeout: Self.wait), "no session of today")
+        XCTAssertTrue(showing(app, "자료구조 2026-03-09").waitForExistence(timeout: Self.wait), "no session of the picked day")
+        XCTAssertFalse(showing(app, "자료구조 \(Self.today())").exists, "a session of today")
     }
 
     /// "붙여넣기" makes a Capture of the URL pasted; the Hub refuses its commit, the row says 확인 필요, and its
