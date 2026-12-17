@@ -1,0 +1,258 @@
+"""#8 PR6d (decision 2): an audio file imported about a lecture session (role file, audio by identify) is transcribed
+by the recording segments' own job (transcribe.segment), anchored on its Blob, and read by the session's note under
+a label of its own; the same bytes are heard once. Synthetic WAV, MP3 and MP4, the fake provider."""
+
+from decimal import Decimal
+
+import pytest
+from audio_files import wav
+from fake_provider import FakeProvider
+from lecture_harness import (
+    SEGMENT_0, SEGMENT_1, admin_client, answering, block, form_of, lecture_hub, set_up_all,
+)
+from media_files import LECTURE_MP4, mpeg_frames
+
+from campuslife_hub import jobs
+from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub.lectures import LECTURE_NOTE, NOTE, TRANSCRIBE, TRANSCRIPT
+from campuslife_hub.providers import Capability, Route
+from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.providers.approvals import ApprovalKind, approve
+
+TALK = [(31_000, True)]
+"""31 s with no quiet place: one piece."""
+LONG_TALK = [(40_000, True), (1_000, False), (40_000, True)]
+"""81 s, quiet at 40 s: pieces 0-40.99 s and 40.99-81 s."""
+
+
+def sha_of(capture, index=0):
+    return capture["attachments"][index]["blob_sha256"]
+
+
+def blob_time(sha, start_ms, end_ms):
+    return {"v": 1, "kind": "media_time", "blob": sha, "start_ms": start_ms, "end_ms": end_ms}
+
+
+def note_prompts(hub) -> list[str]:
+    return [payload.text for payload in hub.sent(Capability.GENERATE)]
+
+
+async def audio(hub, session, data, *, name="guest-lecture.wav", mime="audio/wav", policy="cloud_allowed", role="file"):
+    return await hub.document(session, data, name=name, mime=mime, policy=policy, role=role)
+
+
+async def test_an_imported_audio_file_is_transcribed_on_its_blob_and_read_by_the_note_under_its_own_label(tmp_path):
+    """NOTE_REPLY's paragraph cites B:3 (a piece of the recording) and B:5, the imported file's one piece: its place is
+    a span of the file's Blob, not of the session's recording."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session)
+        imported = await audio(hub, session, wav(TALK))
+        await hub.settle()
+        transcribing = await hub.jobs(TRANSCRIBE)
+        sends = await hub.sends(Capability.TRANSCRIBE)
+        transcripts = await hub.artifacts(TRANSCRIPT)
+        [note_job] = await hub.jobs(NOTE)
+        [note] = await hub.artifacts(LECTURE_NOTE)
+        body = await hub.body(note)
+        [prompt] = note_prompts(hub)
+
+    sha = sha_of(imported)
+    [own] = [job for job in transcribing if job.subject_ref == f"blob:{sha}"]
+    [made] = [each for each in transcripts if each["subject_ref"] == f"blob:{sha}"]
+    assert len(transcribing) == 3 and own.state is JobState.SUCCEEDED
+    assert [send["inputs"] for send in sends].count([f"blob:{sha}"]) == 1
+    assert made["id"] in note_job.params["inputs"] and sha in note_job.input_hashes
+    assert "(audio file guest-lecture.wav) 31000 ms 동안 말한 내용" in prompt
+    assert prompt.index("(audio file guest-lecture.wav)") > prompt.index("] 40000 ms 동안 말한 내용")
+    assert body["blocks"][1]["refs"][-1] == blob_time(sha, 0, 31_000)
+    assert all(ref.get("capture") != recording["id"] or "blob" not in ref for ref in body["blocks"][1]["refs"])
+
+
+async def test_a_session_of_imported_audio_alone_has_a_note_whose_citations_the_hub_checks(tmp_path):
+    """D13: the model cites aliases; one the prompt held becomes the block's Locator, one it did not is refused."""
+    note = {"blocks": [block("paragraph", "초청 강연의 요지.", "B:1", "B:7")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note)) as hub:
+        session = await hub.session()
+        imported = await audio(hub, session, wav(TALK))
+        await hub.settle()
+        [made] = await hub.artifacts(LECTURE_NOTE)
+        body = await hub.body(made)
+
+    assert body["blocks"][0]["refs"] == [blob_time(sha_of(imported), 0, 31_000)]
+
+
+@pytest.mark.parametrize("file_first", [False, True])
+async def test_a_recording_segment_and_an_imported_file_of_the_same_bytes_are_heard_once(tmp_path, file_first):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        if file_first:
+            await audio(hub, session, wav(SEGMENT_0))
+            await hub.settle()
+        await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1))
+        if not file_first:
+            await hub.settle()
+            await audio(hub, session, wav(SEGMENT_0))
+        await hub.settle()
+        transcribing = await hub.jobs(TRANSCRIBE)
+        sent = hub.sent(Capability.TRANSCRIBE)
+
+    assert len(transcribing) == 2 and all(job.state is JobState.SUCCEEDED for job in transcribing)
+    assert len(sent) == 4
+
+
+async def test_the_same_bytes_allowed_in_one_session_and_blocked_as_a_file_in_another_are_not_heard(tmp_path):
+    """One job per Blob takes the strictest policy of its Attachments (as PR6c's review checked for images)."""
+    async with lecture_hub(tmp_path) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_0,))
+        await audio(hub, await hub.session(title="4주차", date="2026-03-09"), wav(SEGMENT_0), policy="blocked")
+        await hub.settle()
+        [heard_job] = await hub.jobs(TRANSCRIBE)
+
+    assert (heard_job.state, heard_job.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert hub.sent(Capability.TRANSCRIBE) == []
+
+
+@pytest.mark.parametrize(("data", "name", "mime", "role"), [
+    (LECTURE_MP4, "lecture.mp4", "video/mp4", "file"),
+    (wav(TALK), "notes.wav", "audio/wav", "text"),
+    (b"not audio at all, only text\n" * 4, "fake.wav", "audio/wav", "file"),
+], ids=["a video", "role text", "text named .wav"])
+async def test_what_identify_does_not_read_as_audio_of_role_file_is_not_transcribed(tmp_path, data, name, mime, role):
+    """Decision 2: audio only; a video's frames and sound have no owner (D33)."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await audio(hub, session, data, name=name, mime=mime, role=role)
+        await hub.settle()
+        transcribing = await hub.jobs(TRANSCRIBE)
+        notes = await hub.jobs(NOTE)
+
+    assert len(transcribing) == 1
+    assert [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+async def test_an_audio_file_that_does_not_decode_fails_as_corrupt_and_sends_nothing(tmp_path):
+    """The harness decoder copies, so MP3 frames reach the cutter undecoded, as a decode failure would."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        imported = await audio(hub, session, mpeg_frames(40), name="talk.mp3", mime="audio/mpeg")
+        await hub.settle()
+        [failed] = await hub.jobs(TRANSCRIBE)
+
+    assert failed.subject_ref == f"blob:{sha_of(imported)}"
+    assert (failed.state, failed.outcome_code) == (JobState.FAILED, OutcomeCode.CORRUPT)
+    assert hub.sent(Capability.TRANSCRIBE) == []
+
+
+async def test_an_empty_audio_file_sends_nothing_and_a_silent_one_adds_nothing_to_the_note(tmp_path):
+    def answer(capability, payload):
+        if capability is Capability.TRANSCRIBE and payload.duration_ms == 31_000:
+            return ""
+        return answering()(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer) as hub:
+        session = await hub.session()
+        await hub.recording(session)
+        empty = await audio(hub, session, wav([]), name="empty.wav")
+        silent = await audio(hub, session, wav([(31_000, False)]), name="silent.wav")
+        await hub.settle()
+        transcribing = {job.subject_ref: job for job in await hub.jobs(TRANSCRIBE)}
+        transcripts = {each["subject_ref"]: each for each in await hub.artifacts(TRANSCRIPT)}
+        empty_body = await hub.body(transcripts[f"blob:{sha_of(empty)}"])
+        silent_body = await hub.body(transcripts[f"blob:{sha_of(silent)}"])
+        [prompt] = note_prompts(hub)
+
+    assert transcribing[f"blob:{sha_of(empty)}"].state is transcribing[f"blob:{sha_of(silent)}"].state is JobState.SUCCEEDED
+    assert empty_body["blocks"] == [] and silent_body["blocks"] == []
+    assert len(hub.sent(Capability.TRANSCRIBE)) == 4 + 1
+    assert "empty.wav" not in prompt and "silent.wav" not in prompt
+
+
+async def test_a_blocked_audio_file_is_never_sent_and_the_note_counts_it_out(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session)
+        imported = await audio(hub, session, wav(TALK), policy="blocked")
+        await hub.settle()
+        held = [job for job in await hub.jobs(TRANSCRIBE) if job.subject_ref == f"blob:{sha_of(imported)}"]
+        [note_job] = await hub.jobs(NOTE)
+        sends = await hub.sends(Capability.TRANSCRIBE)
+
+    assert [(job.state, job.outcome_code) for job in held] == [(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)]
+    assert note_job.params["excluded"] == 1
+    assert [f"blob:{sha_of(imported)}"] not in [send["inputs"] for send in sends]
+
+
+def failing_once(at: int):
+    """answering(), but the at-th TRANSCRIBE call (from 1) raises once, as a provider error would."""
+    calls = {"made": 0, "failed": False}
+    other = answering()
+
+    def answer(capability, payload):
+        if capability is Capability.TRANSCRIBE:
+            calls["made"] += 1
+            if calls["made"] == at and not calls["failed"]:
+                calls["failed"] = True
+                raise RuntimeError("the provider failed")
+        return other(capability, payload)
+    return answer
+
+
+async def test_a_long_file_the_budget_holds_back_is_heard_once_approved_and_the_note_follows(tmp_path):
+    """The budget guard (decision 2): the approval covers what the job sent so far and what is left (the PR2 and 6b
+    rule), a piece heard before a provider error is not sent again, and the note is planned once it is heard."""
+    async with lecture_hub(tmp_path, answer=failing_once(2)) as hub:
+        session = await hub.session()
+        imported = await audio(hub, session, wav(LONG_TALK))
+        await hub.settle()
+        [failed_once] = await hub.jobs(TRANSCRIBE)
+        await hub.core.db.write(lambda tx: set_up_all(tx, monthly_usd=Decimal("0")))
+        await hub.settle(retries=1)
+        [blocked] = await hub.jobs(TRANSCRIBE)
+        notes_while_blocked = await hub.jobs(NOTE)
+        await hub.core.db.write(lambda tx: approve(tx, blocked.job_key, ApprovalKind.BUDGET, Decimal(blocked.estimate["approve_usd"]), at=hub.clock()))
+        await hub.core.db.write(lambda tx: jobs.retry(tx, blocked.id, now=hub.clock()))
+        await hub.settle()
+        [done] = await hub.jobs(TRANSCRIBE)
+        [made] = await hub.artifacts(TRANSCRIPT)
+        body = await hub.body(made)
+        notes = await hub.jobs(NOTE)
+        sent = hub.sent(Capability.TRANSCRIBE)
+
+    assert failed_once.state is JobState.RETRY_WAIT
+    assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED)
+    assert blocked.estimate["units"]["audio_seconds"] == 40
+    assert Decimal(blocked.estimate["approve_usd"]) == Decimal(blocked.estimate["job_spent_usd"]) + Decimal(blocked.estimate["cost_usd"])
+    assert notes_while_blocked == []
+    assert done.state is JobState.SUCCEEDED and len(sent) == 1 + 1 + 1
+    assert [ref for each in body["blocks"] for ref in each["refs"]] == [blob_time(sha_of(imported), 0, 40_990), blob_time(sha_of(imported), 40_990, 81_000)]
+    assert [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+async def test_a_budget_too_small_for_the_whole_file_holds_it_back_before_anything_is_sent(tmp_path):
+    async with lecture_hub(tmp_path, monthly_usd=Decimal("0")) as hub:
+        session = await hub.session()
+        await audio(hub, session, wav(LONG_TALK))
+        await hub.settle()
+        [blocked] = await hub.jobs(TRANSCRIBE)
+
+    assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED)
+    assert blocked.estimate["units"]["audio_seconds"] == 81
+    assert hub.sent(Capability.TRANSCRIBE) == []
+
+
+async def test_a_local_only_audio_file_is_offered_for_the_cloud_on_the_session_page(tmp_path):
+    """The note is written on this computer, so only speech recognition, which is in the cloud, holds the file back."""
+    async with lecture_hub(tmp_path, others=[FakeProvider(name="local", local=True, answer=answering())]) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        session = await hub.session()
+        imported = await audio(hub, session, wav(TALK), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert form[f"from:{imported['attachments'][0]['id']}"] == "local_only"
