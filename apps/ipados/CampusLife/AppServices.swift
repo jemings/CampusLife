@@ -34,10 +34,10 @@ final class AppServices {
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
-    /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). inbox: where the system puts a file
+    /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
     /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b).
     init(
-        parts: Parts, inbox: URL = Parts.inboxDirectory(), picks: [URL]? = nil, wake: Wake = .shared,
+        parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, wake: Wake = .shared,
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -56,7 +56,7 @@ final class AppServices {
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(
-            parts: parts, inbox: inbox, picks: picks, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+            parts: parts, inbox: opened, picks: picks, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         let scheduler = parts.alarms
         alarms = AlarmsScreen(
@@ -104,7 +104,7 @@ final class AppServices {
                 at: launch.directory, deviceName: UIDevice.current.name, keychainService: launch.keychainService,
                 transports: launch.transports, active: UIApplication.shared.applicationState != .background
             )
-            let services = AppServices(parts: parts, inbox: launch.inbox, picks: launch.picks)
+            let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks)
             services.took = launch.took
             launch.started(parts)
             // A file another app opened in this one while it was not running, or one a launch that ended left.
