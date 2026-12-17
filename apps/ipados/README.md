@@ -14,7 +14,8 @@ iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를
 - `CampusLifeKit/`에서 `swift test`가 kit 시험을 돌립니다. Linux에서는 `libsqlite3-dev`가 있어야 합니다. Hub e2e(`HubE2ETests`)는 `services/agent/e2e/hub_session.py`가 127.0.0.1에 띄운 Hub가 있을 때만 돌고, 없으면 건너뜁니다.
 - **CI(`.github/workflows/ipados.yml`)는 두 job입니다.**
   - Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. 하네스 출력은 계약 fixture와 비교합니다.
-  - macOS job은 앱을 빌드해 시뮬레이터에서 단위·UI 시험을 돌립니다. iPad 관련 경로가 바뀌었을 때만 돕니다.
+  - macOS job은 앱을 빌드해 시뮬레이터에서 단위·UI 시험을 돌리고, 계약 하네스도 Apple Foundation 위에서 한 번 돌려 fixture와 비교합니다.
+  - macOS job은 PR에서 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀌었을 때만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). 그래서 이 README만 바꿔도 돕니다.
 - **서명:** CI는 시뮬레이터 빌드만 ad-hoc(팀 없음)으로 서명하고, 인증서·프로필·secrets를 두지 않습니다. 실기기에 설치하는 방식(팀, 서명, 배포)은 [사내] #115가 정합니다.
 - store는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`의 내장 사본을 실행합니다. 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D25, D37).
 
@@ -29,6 +30,7 @@ iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를
 | `hub-copies/` | Hub에서 받아 둔 자료·AI 노트·전사의 사본. 받는 중인 것은 `.part`, 보관 표시는 `.keep`입니다. 아래 "Hub에서 받은 자료" |
 | `upload-chunks/` | 보낼 chunk의 임시 파일. 한 번에 4개까지이고, task가 끝나면 지웁니다 |
 | Keychain(service `campuslife.link`, account `link`) | Hub 연결 정보(Hub 주소, hub_id, device_id, 토큰, 재발급 중인 새 토큰). `AfterFirstUnlockThisDeviceOnly`라 이 기기를 떠나지 않습니다 |
+| `sent-secrets` | 이 iPad가 Hub에 보낸 pairing secret의 SHA-256. 한 줄에 하나입니다. 같은 secret이 다시 오면 Hub가 그 secret으로 연결한 장치를 revoke하므로(D23), 보내기 전에 적어 두고 이미 적힌 secret은 보내지 않습니다. 지우는 때는 Hub가 판정하기 전에 미룬 경우(401과 `Retry-After`)의 그 줄 하나뿐입니다. 앱을 다시 실행해도, "Hub 연결"을 새로 해도, 다른 Hub로 옮겨도 남고, 앱을 지우면 사라집니다 |
 | `Documents/Inbox/` | 다른 앱의 "다음으로 열기"로 시스템이 넣은 파일. 담은 뒤 지웁니다 |
 | `tmp/hub-exports/` | 자료를 "저장"으로 내보낼 때 잠깐 쓰는 링크. 자료 화면이 시작할 때 비웁니다 |
 | UserDefaults | 아래 "설정" |
@@ -109,7 +111,9 @@ iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를
   - 녹음은 그 세그먼트의 전사 옆에서 재생됩니다. 지금 들리는 줄이 표시되고, 줄을 누르면 그 시각부터 재생합니다.
 - **충돌:** 열린 ConflictRecord마다 Hub 값과 보낸 값을 나란히 보이고, 키마다 "유지"·"채택"(본문은 "새로 쓰기"도)을 고릅니다.
   - 휴지통에 있는 항목에 값을 채택하면 먼저 휴지통에서 되돌립니다. 되돌리기 전에 그 값이 Item 규칙을 지키는지 봅니다(MULTI-DEVICE §3.3).
-- **확인 필요:** Hub가 받지 않은 편집을 거부 이유와 함께 보입니다. "버리기"로 지웁니다. 같은 내용을 다시 보내는 동작은 없습니다. 고친 내용은 편집 화면에서 새로 보냅니다.
+- **확인 필요:** Hub가 받지 않은 Mutation을 거부 이유와 함께 보입니다. 같은 내용을 다시 보내는 동작은 없습니다. 고친 내용은 편집 화면에서 새로 보냅니다.
+  - 편집, 결정, 해소 행은 여기서 "버리기"로 지웁니다.
+  - 거부된 Capture 올리기(`capture.commit`)도 여기 보이지만 여기서는 버릴 수 없습니다. "수집"의 그 Capture 행에서 "버리기"로 지웁니다(위 "수집").
 - **노트:** `note` Item의 제목과 본문을 고칩니다.
   - 명시적 "저장"뿐이고 자동 저장은 없습니다. 저장하지 않고 떠나면 묻습니다.
   - 삭제는 없습니다.
@@ -132,15 +136,16 @@ iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를
 
 ## 연결과 기기 보호 (D6, D23, D25, D37)
 
-- **연결:** "Hub 연결"에서 Hub 화면의 QR 코드를 읽거나, 주소와 수동 코드를 입력합니다. pair는 자동으로 다시 시도하지 않습니다.
+- **연결:** "Hub 연결"에서 Hub 화면의 QR 코드를 읽거나, 주소와 수동 코드를 입력합니다. pair는 자동으로 다시 시도하지 않습니다. 이미 보낸 코드(`sent-secrets`에 있음)는 다시 보내지 않고 "이 코드는 이미 보냈습니다. Hub에서 새 코드를 받으세요."를 보입니다.
 - **at-rest:** 앱이 따로 암호화하지 않고 iPadOS의 데이터 보호에 맡깁니다.
-  - 데이터 폴더는 FileProtection `completeUntilFirstUserAuthentication`입니다. 기기를 켠 뒤 처음 잠금을 풀 때부터 열려, 잠긴 iPad에서도 백그라운드 전송이 돕니다.
+  - 데이터 폴더는 FileProtection `completeUntilFirstUserAuthentication`입니다. 기기를 켠 뒤 처음 잠금을 풀 때부터 열려, 잠긴 iPad에서도 백그라운드 전송이 돌도록 한 설계입니다. 시뮬레이터는 보호 등급을 알려 주지 않으므로, 실제로 그런지는 [사내] #115가 실기기에서 확인합니다.
   - 앱 잠금은 없습니다.
 - **토큰:** Keychain에 `AfterFirstUnlockThisDeviceOnly`로 두고, 이 앱만 씁니다(access group 없음). "새 토큰 받기"는 새 토큰이 처음 인증에 성공할 때까지 지금 토큰을 지우지 않습니다.
 - **다른 Hub로 옮기기:** 연결한 Hub의 `hub_id`가 이 iPad가 동기화하던 Hub와 다르면 "다른 Hub로 옮길까요?"를 묻습니다. "옮기기"를 고르면 다음과 같습니다.
   - 지움: sync 상태, Hub에서 받은 행, 이전 Hub가 답한 Mutation, 받아 둔 사본(보관한 것 포함).
   - 남김: 이전 Hub가 답한 `capture.commit`은 "이전 Hub에 보냄"으로 남습니다.
   - 새 Hub로 보냄: 보내지 않은 Mutation과 "확인 필요"의 Mutation.
+  - 그대로 둠: 원본 사본, 이 iPad의 Capture, `sent-secrets`.
 
 ## 필기 레이어 (#17에서 만듦)
 
