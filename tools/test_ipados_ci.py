@@ -546,4 +546,29 @@ class RequireBundleTest(unittest.TestCase):
 
     def test_the_app_job_requires_the_ui_test_bundle(self):
         text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
-        self.assertRegex(text, r"ipados_ci\.py xcresult \S+ --require-bundle CampusLifeUITests")
+        self.assertRegex(text, r"ipados_ci\.py xcresult \S+ --require-bundle CampusLifeUITests(?=\s)")
+
+    def test_the_app_job_requires_the_hosted_test_bundle(self):
+        text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
+        self.assertRegex(text, r"ipados_ci\.py xcresult \S+(?: --require-bundle \w+)*? --require-bundle CampusLifeTests(?=\s)")
+
+    def test_a_run_whose_hosted_bundle_never_started_is_rejected(self):
+        tree = xcresult_tests()
+        plan = tree["testNodes"][0]
+        plan["children"] = [node for node in plan["children"] if node["name"] != "CampusLifeTests"]
+        with mock.patch.object(ipados_ci, "_read_xcresult_summary", return_value=summary(passed=4)), \
+                mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
+            self.assertEqual(ipados_ci.main(["xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests"]), 0)
+            self.assertEqual(ipados_ci.main([
+                "xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests", "--require-bundle", "CampusLifeTests",
+            ]), 1)
+
+    def test_a_run_whose_ui_bundle_never_started_is_rejected(self):
+        tree = xcresult_tests()
+        plan = tree["testNodes"][0]
+        plan["children"] = [node for node in plan["children"] if node["name"] != "CampusLifeUITests"]
+        with mock.patch.object(ipados_ci, "_read_xcresult_summary", return_value=summary(passed=4)), \
+                mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
+            self.assertEqual(ipados_ci.main([
+                "xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests", "--require-bundle", "CampusLifeTests",
+            ]), 1)

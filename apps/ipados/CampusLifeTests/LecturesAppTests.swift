@@ -273,7 +273,30 @@ final class LecturesAppTests {
         return file
     }
 
+    /// The first AVPlayer of a process takes up to tens of seconds to be ready on a fresh CI simulator (#173).
+    static let mediaWarmUp: Task<Void, Never> = Task { @MainActor in
+        let started = ContinuousClock.now
+        let data = UITestHub.recordingData(seconds: 1)
+        let file = FileManager.default.temporaryDirectory.appending(path: "warm-up-\(UUID().uuidString)", directoryHint: .notDirectory)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard !data.isEmpty, (try? data.write(to: file)) != nil else {
+            Issue.record("the media warm-up could not write its recording")
+            return
+        }
+        let player = MediaPane.player(file: file, mediaType: "audio/mp4")
+        while player.currentItem?.status == .unknown, ContinuousClock.now - started < .seconds(120) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let elapsed = ContinuousClock.now - started
+        let seconds = String(format: "%.3f", Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
+        print("media warm-up: \(seconds) s")
+        if player.currentItem?.status != .readyToPlay {
+            Issue.record("the media warm-up ended \(String(describing: player.currentItem?.status)) after \(seconds) s: \(String(describing: player.currentItem?.error))")
+        }
+    }
+
     @Test func aRecordingCopyWithoutAnExtensionIsReadyToPlayByItsMediaType() async throws {
+        await Self.mediaWarmUp.value
         let player = MediaPane.player(file: try copyWithoutExtension(), mediaType: "audio/mp4")
 
         #expect(await eventually { player.currentItem?.status == .readyToPlay })
@@ -282,6 +305,7 @@ final class LecturesAppTests {
 
     /// #16 PR8d review row 1: the player itself is where a load at an offset and a seek put it, not only the mark.
     @Test func aLoadAtAnOffsetAndASeekPutThePlayerThere() async throws {
+        await Self.mediaWarmUp.value
         let playback = Playback()
         playback.load(file: try copyWithoutExtension(), mediaType: "audio/mp4", at: 400)
 
