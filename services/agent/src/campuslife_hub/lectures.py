@@ -50,6 +50,7 @@ from .clock import DISPLAY_ZONE, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
 from .extract.framework import IDENTIFY
+from .extract.framework import PLANNER as FILES_PLANNER
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
@@ -82,12 +83,12 @@ SEE_PIPELINE = Pipeline("see.photo-1", prompt_version="see.photo-1")
 NOTE_PIPELINE = Pipeline("lecture.note-2", prompt_version="lecture.note-2")
 
 UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
+"""The job each role of an input gets."""
 FILE_ROLES = frozenset({"file", "text"})
 """The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
 EXTRACTION = "extraction"
 UNREAD_BLOCK_TYPES = frozenset({"media_info", "archive_listing"})
 """Extraction blocks that say what a file holds rather than what it says, left out of the note."""
-"""The job each role of an input gets."""
 MADE = {TRANSCRIBE: TRANSCRIPT, SEE: IMAGE_DESCRIPTION}
 CAPABILITY = {TRANSCRIBE: Capability.TRANSCRIBE, SEE: Capability.SEE}
 SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobState.CANCELLED})
@@ -110,6 +111,8 @@ SEE_PROMPT = (
 NOTE_MAX_OUTPUT_TOKENS = 8192
 """Not measured (측정하지 않음): a note of a 75-minute lecture; #138 measures it against a real provider."""
 BLOCK_CHARS = 4000
+LABEL_NAME_CHARS = 200
+"""The most characters of a file's name its blocks' label holds: the name is the user's and has no bound of its own."""
 NOTE_PROMPT_CHARS = 120_000
 """Not measured (측정하지 않은 값): the most characters of blocks a note's prompt lists, the recordings' and photos'
 first, then the files' in session order (PR6a decision 4); what is past it is counted as inputs_truncated. A model's
@@ -250,9 +253,11 @@ def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[s
 
 
 def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
-    """Whether the file pipeline is done reading the file: every job of its reading (identify and the readers it picks,
-    Files.status, which is files.source_status) has ended. A file no planner reads has nothing to wait for."""
-    found = next((status for _, read in registry.statuses if (status := read(runner, attachment["id"])) is not None), None)
+    """Whether the file pipeline is done reading the file: every job of its reading (identify and the readers it picks)
+    has ended. Its state is the file pipeline's own, read by that pipeline's planner name from the registry
+    (Files.status, which is files.source_status): plan_session is called from the Hub's pages with the registry alone,
+    and the registry is how they reach a pipeline. A file the pipeline does not read has nothing to wait for."""
+    found = dict(registry.statuses)[FILES_PLANNER](runner, attachment["id"])
     if found is None:
         return True
     if found.detected_mime is None and not found.jobs:
@@ -588,6 +593,8 @@ def _label(each: Input, block: Mapping) -> str:
     if not each.is_file:
         return ""
     name = each.attachment.get("original_filename")
+    if name and len(name) > LABEL_NAME_CHARS:
+        name = name[:LABEL_NAME_CHARS] + "…"
     page = next((ref["page"] for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)), None)
     parts = ["file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
     return f"({' '.join(parts)}) "
@@ -900,6 +907,8 @@ class Lectures:
             return citations.unmarked(text)
 
         blocks, truncated = _bounded([(artifact_id, block, f"{label}{shown(block)}") for artifact_id, block, label in blocks])
+        if not blocks:
+            return Failed(f"not even the first block fits the bound of a note's prompt ({NOTE_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
         listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {text}" for artifact_id, block, text in blocks)
         heading = f"Course: {citations.unmarked(session.course_title)}\nLecture: {citations.unmarked(session.title)}"
