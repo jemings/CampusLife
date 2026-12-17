@@ -38,8 +38,10 @@ import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import stat
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -55,11 +57,12 @@ from .audio import NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
+from .extract import png
 from .extract.framework import IDENTIFY
 from .extract.framework import PLANNER as FILES_PLANNER
 from .extract.limits import Limits
 from .extract.protocol import Op
-from .extract.running import Answer, run_child
+from .extract.running import Answer, run_child, unsafe
 from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
@@ -142,6 +145,9 @@ directory, as HEARD does."""
 DRAWING = "drawing"
 """The child's directory under the job's, emptied before and after each attempt; the pages are drawn into DRAWN in it."""
 DRAWN = "pages"
+OCR_PAGE_MAX_BYTES = 8 * 1024 * 1024
+"""Not measured (측정하지 않은 값): the most one page image the child drew may hold for the Hub to read and send; a
+gray page of MAX_SIDE_PX a side is some 4 MB before compression. [사내] #138 item 9 measures real scanned pages."""
 NOTE_MAX_OUTPUT_TOKENS = 8192
 """Not measured (측정하지 않음): a note of a 75-minute lecture; #138 measures it against a real provider."""
 BLOCK_CHARS = 4000
@@ -830,6 +836,35 @@ def _keep_heard(kept: Path, index: int, piece: Piece, heard: _Heard) -> None:
     written.replace(kept / f"{index}.json")
 
 
+def _page_image(work: Path, page: int) -> bytes | Failed:
+    """The PNG the child drew of page, checked before the Hub reads it as the rendition path checks the converter's
+    PDF, since a hostile PDF would take over the child: a regular file in the job's DRAWN directory and not a link
+    (nor the directory one), within OCR_PAGE_MAX_BYTES, starting with the PNG signature. Else the job fails (past the
+    bound, as unsafe) and nothing is sent."""
+    drawn = work / DRAWING / DRAWN
+    path = drawn / f"{page}.png"
+    broken = Failed(f"the child's result breaks the contract: page {page} is not a PNG it drew in {DRAWN}")
+    if drawn.resolve() != work.resolve() / DRAWING / DRAWN or path.is_symlink():
+        return broken
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return broken
+    held = os.fstat(fd)
+    if not stat.S_ISREG(held.st_mode):
+        os.close(fd)
+        return broken
+    with os.fdopen(fd, "rb") as handle:
+        if held.st_size > OCR_PAGE_MAX_BYTES:
+            return unsafe(f"the child's image of page {page} holds {held.st_size} bytes, more than {OCR_PAGE_MAX_BYTES}")
+        data = handle.read(OCR_PAGE_MAX_BYTES + 1)
+    if len(data) > OCR_PAGE_MAX_BYTES:
+        return unsafe(f"the child's image of page {page} holds more than {OCR_PAGE_MAX_BYTES} bytes")
+    if not data.startswith(png.SIGNATURE):
+        return broken
+    return data
+
+
 def _read_before(kept: Path, pages: list[int], route: Route) -> dict[int, str]:
     """What earlier attempts read off the pages, by page, through route: a page another route read, or whose file does
     not read, is sent again, so a reading is one model's."""
@@ -1020,7 +1055,8 @@ class Lectures:
         each page that route has not read yet (kept in the job's work directory between attempts, READ_PAGES) as a PNG;
         the user confirms, or the budget turns down, those pages as one send (judge), and each goes as an image. Its
         ocr Artifact holds a page block for each page read with text, citing its pdf_page; a job that left pages out
-        (left_out) ends partial. A page the child cannot draw fails the job as the child says (corrupt)."""
+        (left_out) ends partial. A page the child cannot draw fails the job as the child says (corrupt), and so does an
+        image the Hub does not take for a page drawn (_page_image), before anything is sent."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, OCR_TEXT)) is not None:
             return Succeeded()
         gateway = _gateway(context)
@@ -1046,10 +1082,12 @@ class Lectures:
                     return drawn
                 if drawn.result.get("pages") != left:
                     return Failed(f"the child drew pages {drawn.result.get('pages')}, not {left}")
-                images = [
-                    (page, Image(await asyncio.to_thread((drawing / DRAWN / f"{page}.png").read_bytes), "image/png", OCR_PROMPT, OCR_MAX_OUTPUT_TOKENS))
-                    for page in left
-                ]
+                images = []
+                for page in left:
+                    image = await asyncio.to_thread(_page_image, work, page)
+                    if isinstance(image, Failed):
+                        return image
+                    images.append((page, Image(image, "image/png", OCR_PROMPT, OCR_MAX_OUTPUT_TOKENS)))
                 judged = await gateway.judge(Capability.SEE, inputs, [image for _, image in images], job_key=job.job_key, route=route)
                 if isinstance(judged, Denied):
                     return judged.blocked()
