@@ -212,6 +212,17 @@ def _expected_meta(snap: Snapshot) -> dict[str, str]:
     return {"hub_id": identity.hub_id, "epoch": identity.epoch, "index_version": INDEX_VERSION}
 
 
+def _built_now(conn: sqlite3.Connection) -> bool:
+    """Whether the file was built as this Hub builds an index (INDEX_VERSION): one an older Hub built (SCHEMA 2 has no
+    artifact_type) is not read, and stands for an empty index until the follower's first batch builds it again
+    (_for)."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'index_version'").fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return row is not None and row[0] == INDEX_VERSION
+
+
 def _documents_of(source: _Source, blobs: BlobStore) -> tuple[Document, ...]:
     """The documents of source, reading the body of each of its Artifacts; the Hub checked a body when it recorded it."""
     documents = source.documents
@@ -300,7 +311,7 @@ class SearchIndex:
             except BaseException:
                 conn.close()
                 raise
-            if tables != 2:
+            if tables != 2 or not _built_now(conn):
                 conn.close()
                 return None
             self._reader = conn
@@ -402,7 +413,7 @@ class SearchIndex:
     def _documents(self) -> list[Document]:
         with self._lock:
             conn = self._held()
-            return [] if conn is None else [Document(*row) for row in conn.execute("SELECT source, part, original, block_id, refs, artifact_type FROM docs ORDER BY source, id")]
+            return [] if conn is None or not _built_now(conn) else [Document(*row) for row in conn.execute("SELECT source, part, original, block_id, refs, artifact_type FROM docs ORDER BY source, id")]
 
     def close(self) -> None:
         with self._lock, self._reading:
@@ -418,10 +429,14 @@ class SearchIndex:
         A source keeps its row, marked forgotten, so the follower works it out again when the purge's tombstones
         come: purging the newer extraction of a Blob leaves the older one current. A delete from a contentless_delete
         table only marks the rowid in a tombstone, leaving its terms in the index; 'optimize' writes the index again
-        without them, and secure_delete clears the pages it frees (D27)."""
+        without them, and secure_delete clears the pages it frees (D27). A file an older Hub built (not _built_now)
+        is dropped whole, as the follower's next batch would drop it, since its tables are not the ones read here."""
         with self._lock:
             conn = self._held()
             if conn is None:
+                return
+            if not _built_now(conn):
+                self._drop()
                 return
             names = {
                 *(f"blob:{sha}" for sha in target.blobs),
