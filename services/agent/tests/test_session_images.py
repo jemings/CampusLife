@@ -7,14 +7,16 @@ from decimal import Decimal
 import pytest
 from exif_files import GPS_TEXT, exif_jpeg, taken
 from jpeg_files import camera_photo
-from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, WHOLE_IMAGE, admin_client, form_of, lecture_hub
+from fake_provider import FakeProvider
+from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, WHOLE_IMAGE, admin_client, answering, form_of, lecture_hub
 from png_files import PLACE, picture, with_metadata
 from test_admin import ORIGIN
 
 from campuslife_hub import jobs
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, SEE
-from campuslife_hub.providers import Capability
+from campuslife_hub.providers import Capability, Route
+from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 
 HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 32
@@ -196,6 +198,22 @@ async def test_a_local_only_image_let_go_from_the_session_page_is_seen_and_the_n
     assert len(notes) == 2 and f"(file board.jpg) {PHOTO_TEXT}" in prompt
 
 
+async def test_a_local_only_image_is_offered_for_the_cloud_though_the_note_is_written_on_this_computer(tmp_path):
+    """The note's provider takes the image's description, but the cloud route that sees it does not take the image."""
+    async with lecture_hub(tmp_path, others=[FakeProvider(name="local", local=True, answer=answering())]) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        session = await hub.session()
+        imported = await image(hub, session, camera_photo(), policy="local_only")
+        await hub.settle()
+        [held] = await hub.jobs(SEE)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert form[f"from:{imported['attachments'][0]['id']}"] == "local_only"
+
+
 async def test_an_image_the_budget_held_back_is_seen_once_approved(tmp_path):
     async with lecture_hub(tmp_path, monthly_usd=Decimal("0")) as hub:
         session = await hub.session()
@@ -273,14 +291,17 @@ async def test_a_photo_taken_without_a_recording_is_placed_by_its_captured_at(tm
 
 
 async def test_the_session_page_says_when_an_images_time_is_not_exact(tmp_path):
-    """Decision 8: the Hub's page alone says a place came from a time that is not exact (EXIF)."""
+    """Decision 8: the Hub's page alone says a place came from a time that is not exact (EXIF); a photo whose device
+    stated an exact captured_at is not named, though its EXIF holds a time too."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         await hub.recording(session)
+        camera = await hub.photos(session, exif_jpeg(taken("2026:03:02 09:31:30", "+09:00")))
         await image(hub, session, exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), name="exif.jpg")
         await image(hub, session, camera_photo(), name="untimed.jpg")
         await hub.settle()
         async with admin_client(hub) as client:
             main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
 
-    assert "시각이 부정확" in main and "exif.jpg" in main and "untimed.jpg" not in main
+    said = main.split("시각이 부정확", 1)[1].split("</p>", 1)[0]
+    assert "exif.jpg" in said and "untimed.jpg" not in said and sha_of(camera)[:12] not in said
