@@ -8,6 +8,7 @@ import pytest
 from jpeg_files import camera_photo
 from lecture_harness import NOTE_REPLY, PHOTO_AT_NS, admin_client, answering, block, lecture_hub, new_id, suggestion
 from pdf_files import pdf_bytes
+from test_session_images import HEIC
 
 from campuslife_hub import citations, lectures, mutations
 from campuslife_hub.jobs import JobState
@@ -176,13 +177,13 @@ async def test_a_prompt_the_bound_leaves_no_block_of_is_not_sent(tmp_path, monke
 
 
 async def test_a_file_no_reader_reads_is_counted_once_identify_ends(tmp_path):
-    """Fix 1 row 2 (the reviewer's counterexample): a JPEG imported as a file has no reader, so only identify's end
-    plans its session again."""
+    """Fix 1 row 2 (the reviewer's counterexample): a HEIC imported as a file has no reader, and is not seen (PR6c
+    decision 7 sees a JPEG or a PNG), so only identify's end plans its session again."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         await hub.recording(session)
         await hub.settle()
-        await hub.document(session, camera_photo(), name="board.jpg", mime="image/jpeg")
+        await hub.document(session, HEIC, name="board.heic", mime="image/heic")
         await hub.settle()
         notes = await hub.jobs(NOTE)
 
