@@ -258,7 +258,8 @@ struct Parts {
         try Self.protect(directory)
         let files = BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory))
         // A copy a process left half way is named by nothing; nothing copies yet as the app starts (#16 PR6 P9).
-        try files.dropParts()
+        // Copies a process left half way; a cleanup that fails is tried again at the next launch, not a reason to stop.
+        try? files.dropParts()
         let copiesDirectory = try Self.copiesDirectory(in: directory)
         try Self.protect(copiesDirectory)
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
