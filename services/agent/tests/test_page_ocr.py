@@ -480,8 +480,8 @@ async def test_a_page_kept_from_another_route_is_read_again_under_the_route_of_t
         await hub.settle()
         [waiting] = await hub.jobs(OCR)
         work = hub.runner.context.work_dir(waiting) / lectures.READ_PAGES
-        kept = json.loads((work / "1.json").read_text())
-        (work / "1.json").write_text(json.dumps({**kept, "route": {"provider": "other", "model": "m"}}))
+        kept = json.loads((work / "1.json").read_text(encoding="utf-8"))
+        (work / "1.json").write_text(json.dumps({**kept, "route": {"provider": "other", "model": "m"}}), encoding="utf-8")
         await hub.settle(retries=1)
         sent = hub.sent(Capability.SEE)
 
