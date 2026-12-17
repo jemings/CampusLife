@@ -246,9 +246,15 @@ async def test_a_budget_too_small_for_the_whole_file_holds_it_back_before_anythi
 
 
 async def test_a_local_only_audio_file_is_offered_for_the_cloud_on_the_session_page(tmp_path):
-    """The note is written on this computer, so only speech recognition, which is in the cloud, holds the file back."""
+    """The note is written on this computer, so only speech recognition, which is in the cloud, holds the file back;
+    no route reads images, so nothing else would."""
+
+    def routed(tx):
+        provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm"))
+        provider_settings.set_route(tx, Capability.SEE, None)
+
     async with lecture_hub(tmp_path, others=[FakeProvider(name="local", local=True, answer=answering())]) as hub:
-        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        await hub.core.db.write(routed)
         session = await hub.session()
         imported = await audio(hub, session, wav(TALK), policy="local_only")
         await hub.settle()
