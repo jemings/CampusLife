@@ -71,7 +71,7 @@ async def test_no_note_is_planned_while_a_file_is_being_read_and_one_is_once_it_
 async def test_a_file_whose_policy_keeps_it_from_the_provider_is_left_out_and_counted(tmp_path, policy):
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
-        await hub.recording(session)
+        await hub.recording(session, photos=[(camera_photo(), PHOTO_AT_NS)])
         await hub.document(session, pdf_bytes(PAGES), policy=policy)
         await hub.settle()
         [note] = await hub.artifacts(LECTURE_NOTE)

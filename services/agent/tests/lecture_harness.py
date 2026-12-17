@@ -277,7 +277,7 @@ async def lecture_hub(tmp_path, *, answer=None, ffmpeg=True, key=True, routes=Tr
         registry = JobRegistry()
         files = Files(extractors.ALL)
         files.register(registry)
-        Lectures(decoder).register(registry)
+        Lectures(decoder, files).register(registry)
         clock = RunnerClock()
         runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock)
         if routes:

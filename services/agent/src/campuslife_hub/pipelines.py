@@ -35,7 +35,7 @@ def build_registry(
     files.register(registry)
     if web_snapshots:
         WebSnapshots(files).register(registry)
-    Lectures(decoder).register(registry)
+    Lectures(decoder, files).register(registry)
     return registry
 
 
