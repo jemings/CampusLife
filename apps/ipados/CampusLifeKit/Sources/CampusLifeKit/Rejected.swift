@@ -19,7 +19,8 @@ public final class Rejected: @unchecked Sendable {
 
         public var id: Int64 { seq }
 
-        /// A capture.commit is not dropped here: it goes with its originals, which the Capture list cleans up (PR6).
+        /// A capture.commit is not dropped here: it goes with its Capture and the originals no other Capture holds,
+        /// from its row in "수집" (CaptureOutbox.discardRejected, #16 PR6 P12).
         public var discardable: Bool { op != captureCommit }
     }
 

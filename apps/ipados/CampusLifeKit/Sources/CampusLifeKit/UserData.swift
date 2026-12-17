@@ -48,18 +48,35 @@ public final class UserData: @unchecked Sendable {
 
     /// Makes the Item id by the Mutation mutationID; once that Mutation is queued, making it again queues nothing.
     func create(_ data: ItemData, id: String, mutationID: String) throws -> String {
+        let queued = try db.inTransaction { try queueCreate(data, id: id, mutationID: mutationID) }
+        if queued { wrote() }
+        return id
+    }
+
+    /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
+    /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
+    public func findOrCreate(_ data: ItemData, same: (ItemView) -> Bool) throws -> String {
+        var created = false
+        let id = try db.inTransaction { () throws -> String in
+            if let found = try items().first(where: same) { return found.id }
+            let id = newID()
+            created = try queueCreate(data, id: id, mutationID: newID())
+            return id
+        }
+        if created { wrote() }
+        return id
+    }
+
+    /// Holding the transaction; false when the Mutation mutationID is queued already.
+    private func queueCreate(_ data: ItemData, id: String, mutationID: String) throws -> Bool {
         guard !data.title.isEmpty else { throw StoreError.refused("an Item has a title") }
         var canonical = data
         canonical.title = nfc(data.title)
         canonical.body = data.body.map(nfc)
         canonical.fields = try data.fields.mapValues { try $0.canonical() }
-        let queued = try db.inTransaction { () throws -> Bool in
-            if try db.outbox(mutationID: mutationID) != nil { return false }
-            try db.enqueue(.createItem(CreateItem(mutationID: mutationID, id: id, data: canonical)), state: .pending)
-            return true
-        }
-        if queued { wrote() }
-        return id
+        if try db.outbox(mutationID: mutationID) != nil { return false }
+        try db.enqueue(.createItem(CreateItem(mutationID: mutationID, id: id, data: canonical)), state: .pending)
+        return true
     }
 
     /// Sets each key (a column or fields.<key>) to its value; null removes it. A key in seen goes out with the value
@@ -93,12 +110,6 @@ public final class UserData: @unchecked Sendable {
             return true
         }
         if queued { wrote() }
-    }
-
-    /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
-    /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
-    public func findOrCreate(_ data: ItemData, same: (ItemView) -> Bool) throws -> String {
-        try create(data)
     }
 
     public func delete(_ ref: EntityRef) throws {

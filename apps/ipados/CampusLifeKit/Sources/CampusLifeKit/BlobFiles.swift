@@ -32,8 +32,20 @@ public struct BlobFiles: Sendable {
         self.remove = remove
     }
 
+    /// A file copied in and hashed, not yet in place under its sha256.
+    public struct Copy: Sendable {
+        let part: URL
+        public let kept: Kept
+    }
+
     /// Deletes the copies a process left half way (incoming-*.part), as the app starts and before anything copies.
-    public func dropParts() throws {}
+    public func dropParts() throws {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        where name.hasPrefix(Self.partPrefix) && name.hasSuffix(Self.partSuffix) {
+            try FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .notDirectory))
+        }
+    }
 
     public func file(_ sha256: String) -> URL {
         directory.appending(path: sha256, directoryHint: .notDirectory)
@@ -51,29 +63,54 @@ public struct BlobFiles: Sendable {
     /// Copies source in, hashing it on the way, and puts it in place of any copy under the same sha256; the file is
     /// on disk under its sha256 before this returns.
     public func put(_ source: InputStream) throws -> Kept {
+        let copy = try copyIn(source)
+        defer { discard(copy) }
+        try place([copy])
+        return copy.kept
+    }
+
+    /// Copies source in beside the Blob files, hashing it on the way; nothing names the copy until place puts it in
+    /// place. A copy that fails leaves nothing.
+    public func copyIn(_ source: InputStream) throws -> Copy {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let part = directory.appending(path: "incoming-\(UUID().uuidString).part", directoryHint: .notDirectory)
+        let part = directory.appending(path: "\(Self.partPrefix)\(UUID().uuidString)\(Self.partSuffix)", directoryHint: .notDirectory)
         guard FileManager.default.createFile(atPath: part.path, contents: nil) else {
             throw StoreError.refused("cannot create \(part.path)")
         }
-        defer { try? FileManager.default.removeItem(at: part) }
-        let output = try FileHandle(forWritingTo: part)
-        var digest = SHA256()
-        let size: Int64
         do {
-            size = try pump(source, into: &digest) { try output.write(contentsOf: $0) }
-            try output.synchronize()
-            try output.close()
+            let output = try FileHandle(forWritingTo: part)
+            var digest = SHA256()
+            let size: Int64
+            do {
+                size = try pump(source, into: &digest) { try output.write(contentsOf: $0) }
+                try output.synchronize()
+                try output.close()
+            } catch {
+                try? output.close()
+                throw error
+            }
+            return Copy(part: part, kept: Kept(sha256: digest.hex(), size: size))
         } catch {
-            try? output.close()
+            try? FileManager.default.removeItem(at: part)
             throw error
         }
-        let sha256 = digest.hex()
-        guard rename(part.path, file(sha256).path) == 0 else {
-            throw StoreError.refused("cannot move \(part.path) into place: errno \(errno)")
+    }
+
+    /// Puts each copy in place of any under the same sha256, durably.
+    public func place(_ copies: [Copy]) throws {
+        for copy in copies {
+            guard rename(copy.part.path, file(copy.kept.sha256).path) == 0 else {
+                throw StoreError.refused("cannot move \(copy.part.path) into place: errno \(errno)")
+            }
         }
-        try syncDirectory()
-        return Kept(sha256: sha256, size: size)
+        if !copies.isEmpty {
+            try syncDirectory()
+        }
+    }
+
+    /// Deletes a copy not put in place; one put in place is not there any more.
+    public func discard(_ copy: Copy) {
+        try? FileManager.default.removeItem(at: copy.part)
     }
 
     /// Whether the copy of sha256 is here and still holds those bytes; a read that fails throws BlobFileFailure.
@@ -92,11 +129,14 @@ public struct BlobFiles: Sendable {
     public func drop(_ sha256: String) throws {
         guard FileManager.default.fileExists(atPath: file(sha256).path) else { return }
         do {
-            try FileManager.default.removeItem(at: file(sha256))
+            try remove(file(sha256))
         } catch {
             throw BlobFileFailure(sha256: sha256, reason: "\(error)")
         }
     }
+
+    private static let partPrefix = "incoming-"
+    private static let partSuffix = ".part"
 
     private func pump(_ source: InputStream, into digest: inout SHA256, _ write: (Data) throws -> Void) throws -> Int64 {
         source.open()

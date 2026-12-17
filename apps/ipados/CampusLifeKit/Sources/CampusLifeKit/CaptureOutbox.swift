@@ -120,25 +120,78 @@ public final class CaptureOutbox: @unchecked Sendable {
     }
 
     /// Makes a sealed Capture of files in one step (#16 PR6 P9). Each file is copied into the Blob store and hashed first,
-    /// with the gate free; then, holding the gate, the copies go in place and one transaction runs place and writes the
-    /// Capture, its files and its seal, so a process that dies on the way leaves no Capture.
+    /// with the gate free, as a pass may hold it for as long as the Hub takes; then, holding the gate, the copies go in
+    /// place and one transaction runs place and writes the Capture, its files and its seal, so a process that dies on
+    /// the way leaves no Capture. A Capture with no file, url or note is refused, as the Hub would refuse it.
     public func capture(
         origin: Origin, files incoming: [Incoming], url: String? = nil, place: () throws -> Placement = { Placement() }
     ) throws -> String {
-        throw StoreError.refused("not yet")
+        var copies: [BlobFiles.Copy] = []
+        defer {
+            for copy in copies { files.discard(copy) }
+        }
+        for file in incoming {
+            var made: BlobFiles.Copy?
+            try file.read { source in made = try files.copyIn(source) }
+            guard let made else { throw StoreError.refused("\(file.filename ?? "a file") was not read") }
+            copies.append(made)
+        }
+        let id = try gate.betweenPasses {
+            try files.place(copies)
+            return try db.inTransaction {
+                let placement = try place()
+                let id = try add(origin: origin, links: placement.links, categoryHint: nil, userNote: nil, url: url)
+                for (file, copy) in zip(incoming, copies) {
+                    let new = NewFile(
+                        role: file.role, cloudPolicy: placement.cloudPolicy, filename: file.filename, declaredMime: file.declaredMime
+                    )
+                    _ = try keep(id, copy.kept, new)
+                }
+                _ = try queueSeal(id, timeline: nil)
+                return id
+            }
+        }
+        wrote()
+        return id
     }
 
     /// The latest limit Captures, newest first.
     public func recent(limit: Int = CaptureOutbox.recentCount) throws -> [Listed] {
-        []
+        try gate.betweenPasses {
+            try db.recentCaptures(limit: limit).map(listed)
+        }
     }
 
-    /// Drops a Capture whose capture.commit the Hub refused (#16 PR6 P12): its Outbox row, the Capture and every Blob
-    /// no other Capture holds go in one transaction, and the files of those Blobs after it. False when the Capture's
-    /// commit is not refused.
+    /// Drops a Capture whose capture.commit the Hub refused (#16 PR6 P12): its Outbox rows, the Capture and every Blob
+    /// no other Capture holds go in one transaction, and the files of those Blobs after it (Android's LocalCleanup,
+    /// #136), so no row names a file that is gone. False when the Capture's commit is not refused. A file whose delete
+    /// fails stays, named by nothing.
     @discardableResult
     public func discardRejected(captureID: String) throws -> Bool {
-        false
+        try gate.betweenPasses {
+            let unnamed = try db.inTransaction { () throws -> [String]? in
+                guard try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID)?.state == TransferState.rejected.column
+                else { return nil }
+                let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
+                let rows = try db.outboxRows(in: TransferState.allCases)
+                for row in rows where row.entity == EntityName.capture.rawValue && row.entityID == captureID {
+                    try db.removeOutbox(seq: row.seq)
+                }
+                try db.removeCapture(id: captureID)
+                var unnamed: [String] = []
+                for sha256 in shas.sorted() {
+                    if try db.attachmentNames(sha256: sha256) { continue }
+                    try db.removeBlob(sha256: sha256)
+                    unnamed.append(sha256)
+                }
+                return unnamed
+            }
+            guard let unnamed else { return false }
+            for sha256 in unnamed {
+                try? files.drop(sha256)
+            }
+            return true
+        }
     }
 
     /// Writes an open Capture; returns its id.
@@ -146,6 +199,57 @@ public final class CaptureOutbox: @unchecked Sendable {
         origin: Origin, links: [CaptureLink] = [], categoryHint: String? = nil, userNote: String? = nil,
         url: String? = nil
     ) throws -> String {
+        try gate.betweenPasses {
+            try add(origin: origin, links: links, categoryHint: categoryHint, userNote: userNote, url: url)
+        }
+    }
+
+    /// Copies source into the Blob store and adds it to the open Capture; returns the Attachment id. The copy is made
+    /// with the gate free.
+    public func addFile(captureID: String, source: InputStream, file: NewFile) throws -> String {
+        guard try isOpen(captureID: captureID) else { throw StoreError.refused("capture \(captureID) is not open") }
+        let copy = try files.copyIn(source)
+        defer { files.discard(copy) }
+        let id = try gate.betweenPasses {
+            try files.place([copy])
+            return try db.inTransaction {
+                try requireOpen(captureID)
+                return try keep(captureID, copy.kept, file)
+            }
+        }
+        wrote()
+        return id
+    }
+
+    /// Seals the Capture; its capture.commit goes out once every Blob is stored. Sealing again does nothing. A Capture
+    /// with no file, url or note is refused, as the Hub would refuse it: discard it instead.
+    public func seal(captureID: String, timeline: Timeline? = nil) throws {
+        let queued = try gate.betweenPasses {
+            try db.inTransaction { try queueSeal(captureID, timeline: timeline) }
+        }
+        if queued { wrote() }
+    }
+
+    /// Drops an open Capture that holds no file, such as a recording that died as it began.
+    public func discard(captureID: String) throws {
+        try gate.betweenPasses {
+            try db.inTransaction {
+                try requireOpen(captureID)
+                guard try db.attachmentCount(captureID: captureID) == 0 else {
+                    throw StoreError.refused("capture \(captureID) holds files")
+                }
+                try db.removeCapture(id: captureID)
+            }
+        }
+    }
+
+    /// Whether the Capture is there and still takes files.
+    public func isOpen(captureID: String) throws -> Bool {
+        try gate.betweenPasses { try db.capture(id: captureID)?.seal == Self.openSeal }
+    }
+
+    /// Holding the transaction when there is one: writes an open Capture; returns its id.
+    private func add(origin: Origin, links: [CaptureLink], categoryHint: String?, userNote: String?, url: String?) throws -> String {
         let itemReference = #/item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/#
         for link in links where link.to.wholeMatch(of: itemReference) == nil {
             throw StoreError.refused("a link names an item, not \(link.to)")
@@ -159,54 +263,49 @@ public final class CaptureOutbox: @unchecked Sendable {
         return draft.id
     }
 
-    /// Copies source into the Blob store and adds it to the open Capture; returns the Attachment id.
-    public func addFile(captureID: String, source: InputStream, file: NewFile) throws -> String {
-        try requireOpen(captureID)
-        let kept = try files.put(source)
-        return try db.inTransaction {
-            try requireOpen(captureID)
-            return try keep(captureID, kept, file)
+    /// Holding the transaction; false when the Capture was sealed already.
+    private func queueSeal(_ captureID: String, timeline: Timeline?) throws -> Bool {
+        guard let capture = try db.capture(id: captureID) else {
+            throw StoreError.refused("no capture \(captureID)")
         }
+        if capture.seal == Self.sealedSeal { return false }
+        var commit = try jsonValue(CaptureCommit.self, from: capture.draft)
+        let attachments = try db.attachments(captureID: captureID).map {
+            try jsonValue(CommitAttachment.self, from: $0.body)
+        }
+        // The Hub refuses an empty note (minLength), as it refuses no note.
+        guard !attachments.isEmpty || commit.url != nil || !(commit.userNote ?? "").isEmpty else {
+            throw StoreError.refused("capture \(captureID) holds no file, url or note")
+        }
+        try db.setSeal(captureID: captureID, seal: Self.sealedSeal)
+        commit.attachments = attachments
+        commit.timeline = timeline
+        try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
+        try db.settleHeldCommits()
+        return true
     }
 
-    /// Seals the Capture; its capture.commit goes out once every Blob is stored. Sealing again does nothing. A Capture
-    /// with no file, url or note is refused, as the Hub would refuse it: discard it instead.
-    public func seal(captureID: String, timeline: Timeline? = nil) throws {
-        try db.inTransaction {
-            guard let capture = try db.capture(id: captureID) else {
-                throw StoreError.refused("no capture \(captureID)")
-            }
-            if capture.seal == Self.sealedSeal { return }
-            var commit = try jsonValue(CaptureCommit.self, from: capture.draft)
-            let attachments = try db.attachments(captureID: captureID).map {
-                try jsonValue(CommitAttachment.self, from: $0.body)
-            }
-            // The Hub refuses an empty note (minLength), as it refuses no note.
-            guard !attachments.isEmpty || commit.url != nil || !(commit.userNote ?? "").isEmpty else {
-                throw StoreError.refused("capture \(captureID) holds no file, url or note")
-            }
-            try db.setSeal(captureID: captureID, seal: Self.sealedSeal)
-            commit.attachments = attachments
-            commit.timeline = timeline
-            try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
-            try db.settleHeldCommits()
-        }
+    private func listed(_ row: CaptureSummary) throws -> Listed {
+        let draft = try jsonValue(CaptureCommit.self, from: row.draft)
+        let first = try row.firstFile.map { try jsonValue(CommitAttachment.self, from: $0) }
+        return Listed(
+            id: row.id, origin: draft.origin, createdAt: draft.createdAt, transfer: Self.transferOf(row),
+            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files)
+        )
     }
 
-    /// Drops an open Capture that holds no file, such as a recording that died as it began.
-    public func discard(captureID: String) throws {
-        try db.inTransaction {
-            try requireOpen(captureID)
-            guard try db.attachmentCount(captureID: captureID) == 0 else {
-                throw StoreError.refused("capture \(captureID) holds files")
-            }
-            try db.removeCapture(id: captureID)
+    /// The transfer of a Capture as Android's transferOf reads it: the Hub's answer to its commit first, then its Blobs.
+    static func transferOf(_ row: CaptureSummary) -> CaptureTransfer {
+        let commit = row.commitState.flatMap { TransferState(rawValue: $0) }
+        switch commit {
+        case .rejected?: return .needsAttention
+        case .previousHub?: return .previousHub
+        case .acked?, .pulling?, .settled?: return .committed
+        default:
+            if row.retrying > 0 { return .retryWait }
+            if row.uploading > 0 || commit == .pending { return .uploading }
+            return .pending
         }
-    }
-
-    /// Whether the Capture is there and still takes files.
-    public func isOpen(captureID: String) throws -> Bool {
-        try db.capture(id: captureID)?.seal == Self.openSeal
     }
 
     private func keep(_ captureID: String, _ kept: BlobFiles.Kept, _ file: NewFile) throws -> String {
@@ -229,8 +328,9 @@ public final class CaptureOutbox: @unchecked Sendable {
         return attachment.id
     }
 
+    /// Holding the gate.
     private func requireOpen(_ captureID: String) throws {
-        guard try isOpen(captureID: captureID) else {
+        guard try db.capture(id: captureID)?.seal == Self.openSeal else {
             throw StoreError.refused("capture \(captureID) is not open")
         }
     }
