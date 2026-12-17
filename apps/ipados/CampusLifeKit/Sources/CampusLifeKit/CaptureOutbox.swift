@@ -167,7 +167,6 @@ public final class CaptureOutbox: @unchecked Sendable {
         } catch {
             for copy in copies where files.isPlaced(copy) {
                 guard (try? db.attachmentNames(sha256: copy.kept.sha256)) == false else { continue }
-                try? files.drop(copy.kept.sha256)
             }
             throw error
         }

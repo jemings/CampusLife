@@ -57,7 +57,7 @@ final class CaptureScreen: ObservableObject {
         let campus = campus
         let gate = gate
         work.perform({ () -> Shown in
-            Shown(rows: try captures.recent(), courses: try gate.betweenPasses { try campus.courses() })
+            Shown(rows: try captures.recent(limit: 3), courses: try gate.betweenPasses { try campus.courses() })
         }, then: { result in
             switch result {
             case .success(let shown):
@@ -106,7 +106,6 @@ final class CaptureScreen: ObservableObject {
     nonisolated static func localDay(_ date: Date) -> LocalDay? {
         var calendar = Calendar(identifier: .gregorian)
         guard let zone = TimeZone(identifier: displayZone) else { return nil }
-        calendar.timeZone = zone
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = parts.year, let month = parts.month, let day = parts.day,
               let date = CalendarDate(year: year, month: month, day: day) else { return nil }
@@ -146,8 +145,6 @@ final class CaptureScreen: ObservableObject {
     /// An entry that fails does not hold back the rest: a folder, which can never be taken, is deleted; any other stays
     /// for a later launch. The last failure is thrown once every entry has been tried, so the notice says so.
     nonisolated private static func take(_ inbox: URL, into shares: Shares) throws -> String? {
-        taking.lock()
-        defer { taking.unlock() }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: inbox.path) else { return nil }
         var last: String?
         var failure: (any Error)?
@@ -158,7 +155,7 @@ final class CaptureScreen: ObservableObject {
                 try? FileManager.default.removeItem(at: file)
             } catch {
                 if error is Folder { try? FileManager.default.removeItem(at: file) }
-                failure = error
+                throw error
             }
         }
         if let failure { throw failure }
