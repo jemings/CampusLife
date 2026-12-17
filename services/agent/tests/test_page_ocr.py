@@ -6,18 +6,17 @@ import hashlib
 from decimal import Decimal
 
 import pytest
-from lecture_harness import NOTE_REPLY, admin_client, answering, form_of, lecture_hub, new_id, set_up_all
+from lecture_harness import NOTE_REPLY, admin_client, answering, form_of, lecture_hub, set_up_all
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 
 from campuslife_hub import evidence, jobs, lectures, qa
-from campuslife_hub.local_import import import_files
 from campuslife_hub.jobs import JobSpec, JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, OCR_TEXT
+from campuslife_hub.local_import import import_files
 from campuslife_hub.providers import Capability
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 from campuslife_hub.search.index import Query
-from campuslife_hub.search.scope import Filter
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 TYPED = ["이진 트리의 정의", "삽입과 삭제"]
