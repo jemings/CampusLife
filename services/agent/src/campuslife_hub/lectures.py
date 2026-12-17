@@ -1,4 +1,4 @@
-"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15, and PR6a): what the Hub makes of the recordings,
+"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15, and PR6a–6d): what the Hub makes of the recordings,
 photos and files about a lecture_session Item.
 
 Each audio_segment Blob is transcribed by a job of its own (transcribe.segment): ffmpeg decodes it, audio.pieces cuts
@@ -25,7 +25,9 @@ A file whose extraction found pages without a text layer (a scanned PDF) has tho
 (ocr.pdf, decision 6; ocr_spec): the extractor child draws each page as a PNG, the Hub sends it through the gateway as
 SEE, keeping each page read in the job's work directory so a retry or an approval sends only the pages left, and the
 ocr Artifact, subject the PDF's Blob, holds a page block for each page read. The note waits for it too and reads its
-blocks after the file's text.
+blocks after the file's text. A file identify reads as a JPEG or a PNG is seen as a photo is (PR6c decision 7), and one
+it reads as audio is heard as a recording segment is (PR6d decision 2), by the same job, anchored on its Blob: its
+transcript's spans are of the file, which is no recording of the lecture, and the note labels them (audio file NAME).
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
 model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
 whatever is set when it runs; the Artifact records the one the gateway sent to.
@@ -104,6 +106,10 @@ UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
 """The job each role of an input gets."""
 FILE_ROLES = frozenset({"file", "text"})
 SEEN_IMAGES = frozenset({formats.JPEG, formats.PNG})
+HEARD_AUDIO = frozenset({formats.WAV, formats.MP3, formats.AAC, formats.M4A})
+"""The types of a session's file (role file, by identify) that are transcribed as a recording segment is (PR6d decision
+2): audio only. A video (video/mp4, video/quicktime), its sound among it, is not: D33 leaves its frames without an
+owner, and #8 takes audio alone."""
 """The types of a session's file (role file, by identify) that are seen as a photo is (PR6c decision 7); HEIC and WEBP
 are not (needs_conversion, as for a photo)."""
 """The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
@@ -339,14 +345,22 @@ def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> boo
     return all(job.state in SETTLED for job in found.jobs)
 
 
-def _seen_as_image(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
-    """Whether a session's file is an image the note sees (PR6c decision 7): role file, and a JPEG or a PNG by what
-    identify read of its bytes (the file pipeline's status, as _read reads it). Its SEE job is a photo's: the same
-    spec, so the same bytes are seen once whichever role brought them (D2)."""
+def _file_job_type(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> str | None:
+    """The lecture job that reads a session's file as it reads a photo or a recording segment, by what identify read of
+    its bytes (the file pipeline's status, as _read reads it), for role file only: SEE for a JPEG or a PNG (PR6c
+    decision 7), TRANSCRIBE for audio (PR6d decision 2); None for any other file, whose extraction the note reads.
+    The job is the photo's or the segment's own: the same spec, anchored on the Blob, so the same bytes are seen or
+    heard once whichever role brought them (D2)."""
     if attachment.get("role") != "file":
-        return False
+        return None
     found = dict(registry.statuses)[FILES_PLANNER](runner, attachment["id"])
-    return found is not None and found.detected_mime in SEEN_IMAGES
+    if found is None:
+        return None
+    if found.detected_mime in SEEN_IMAGES:
+        return SEE
+    if found.detected_mime in HEARD_AUDIO:
+        return TRANSCRIBE
+    return None
 
 
 def _route(routes: Mapping[Capability, Route], capability: Capability) -> dict | None:
@@ -375,7 +389,8 @@ def plan_session(
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
     of captures, a file's page reading among them once it is read (ocr_spec, PR6b decision 6, from its extraction in
-    blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
+    blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7), or the
+    transcription of one it reads as audio, a recording segment's own (PR6d decision 2); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
     that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then each
     file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
     (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
@@ -401,8 +416,7 @@ def plan_session(
             if not _read(runner, registry, each.attachment):
                 settled = False
                 continue
-            if _seen_as_image(runner, registry, each.attachment):
-                job_type = SEE
+            job_type = _file_job_type(runner, registry, each.attachment)
         if job_type is None:
             reading = ocr_spec(runner, blobs, each.sha256, reprocess=nonce)
             if reading is not None:
@@ -470,13 +484,13 @@ not started beside it."""
 
 
 def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
-    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6)
-    or the seeing of an image file (PR6c decision 7), None for a file with neither, which the file pipeline alone
-    reads."""
+    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6),
+    the seeing of an image file (PR6c decision 7) or the hearing of an audio file (PR6d decision 2), None for a file
+    with none of those, which the file pipeline alone reads."""
     subject = f"blob:{each.sha256}"
     if each.job_type is not None:
         return _latest(runner, each.job_type, subject)
-    return _latest(runner, OCR, subject) or _latest(runner, SEE, subject)
+    return _latest(runner, OCR, subject) or _latest(runner, SEE, subject) or _latest(runner, TRANSCRIBE, subject)
 
 
 def seen_images(runner: Tx | Snapshot, session_id: str) -> list[Input]:
@@ -774,8 +788,10 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
 
 
 def _label(each: Input, block: Mapping) -> str:
-    """How the prompt names where a block comes from: (photo), or (file NAME p.N) with the file's name, which is the
-    user's text and so cannot pass for a mark (citations.unmarked), and the page of a PDF page block."""
+    """How the prompt names where a block comes from: (photo); nothing for a recording's transcript; or (file NAME p.N)
+    with the file's name, which is the user's text and so cannot pass for a mark (citations.unmarked), and the page of
+    a PDF page block, or (audio file NAME) for the transcript of an imported audio file (PR6d decision 2), which is no
+    recording of the lecture and has no place on one."""
     if each.attachment["role"] == "photo":
         return "(photo) "
     if not each.is_file:
@@ -784,7 +800,8 @@ def _label(each: Input, block: Mapping) -> str:
     if name and len(name) > LABEL_NAME_CHARS:
         name = name[:LABEL_NAME_CHARS] + "…"
     page = next((ref["page"] for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)), None)
-    parts = ["file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
+    heard_from = any(ref.get("kind") == "media_time" for ref in block.get("refs", ()))
+    parts = [*(["audio"] if heard_from else []), "file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
     return f"({' '.join(parts)}) "
 
 
