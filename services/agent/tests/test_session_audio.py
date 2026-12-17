@@ -62,7 +62,7 @@ async def test_an_imported_audio_file_is_transcribed_on_its_blob_and_read_by_the
     [made] = [each for each in transcripts if each["subject_ref"] == f"blob:{sha}"]
     assert len(transcribing) == 3 and own.state is JobState.SUCCEEDED
     assert [send["inputs"] for send in sends].count([f"blob:{sha}"]) == 1
-    assert made["id"] in note_job.params["inputs"] and sha in note_job.input_hashes
+    assert made["id"] in note_job.params["inputs"] and sha in note_job.inputs
     assert "(audio file guest-lecture.wav) 31000 ms 동안 말한 내용" in prompt
     assert prompt.index("(audio file guest-lecture.wav)") > prompt.index("] 40000 ms 동안 말한 내용")
     assert body["blocks"][1]["refs"][-1] == blob_time(sha, 0, 31_000)
@@ -80,6 +80,7 @@ async def test_a_session_of_imported_audio_alone_has_a_note_whose_citations_the_
         body = await hub.body(made)
 
     assert body["blocks"][0]["refs"] == [blob_time(sha_of(imported), 0, 31_000)]
+    assert {"code": "citations_refused", "payload": {"count": 1}} in body["warnings"]
 
 
 @pytest.mark.parametrize("file_first", [False, True])
@@ -201,7 +202,8 @@ def failing_once(at: int):
 
 async def test_a_long_file_the_budget_holds_back_is_heard_once_approved_and_the_note_follows(tmp_path):
     """The budget guard (decision 2): the approval covers what the job sent so far and what is left (the PR2 and 6b
-    rule), a piece heard before a provider error is not sent again, and the note is planned once it is heard."""
+    rule), a piece heard before a provider error is not sent again (the second piece, 40.01 s, rounds up to 41), and the
+    note is planned once it is heard (the same budget then holds the note back for its own approval)."""
     async with lecture_hub(tmp_path, answer=failing_once(2)) as hub:
         session = await hub.session()
         imported = await audio(hub, session, wav(LONG_TALK))
@@ -222,15 +224,16 @@ async def test_a_long_file_the_budget_holds_back_is_heard_once_approved_and_the_
 
     assert failed_once.state is JobState.RETRY_WAIT
     assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED)
-    assert blocked.estimate["units"]["audio_seconds"] == 40
+    assert blocked.estimate["units"]["audio_seconds"] == 41
     assert Decimal(blocked.estimate["approve_usd"]) == Decimal(blocked.estimate["job_spent_usd"]) + Decimal(blocked.estimate["cost_usd"])
     assert notes_while_blocked == []
     assert done.state is JobState.SUCCEEDED and len(sent) == 1 + 1 + 1
     assert [ref for each in body["blocks"] for ref in each["refs"]] == [blob_time(sha_of(imported), 0, 40_990), blob_time(sha_of(imported), 40_990, 81_000)]
-    assert [job.state for job in notes] == [JobState.SUCCEEDED]
+    assert [(job.state, job.outcome_code, job.params["inputs"]) for job in notes] == [(JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED, [made["id"]])]
 
 
 async def test_a_budget_too_small_for_the_whole_file_holds_it_back_before_anything_is_sent(tmp_path):
+    """The whole file is judged before its first piece is sent: 41 s and 41 s, each piece's seconds rounded up."""
     async with lecture_hub(tmp_path, monthly_usd=Decimal("0")) as hub:
         session = await hub.session()
         await audio(hub, session, wav(LONG_TALK))
@@ -238,7 +241,7 @@ async def test_a_budget_too_small_for_the_whole_file_holds_it_back_before_anythi
         [blocked] = await hub.jobs(TRANSCRIBE)
 
     assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED)
-    assert blocked.estimate["units"]["audio_seconds"] == 81
+    assert blocked.estimate["units"]["audio_seconds"] == 82
     assert hub.sent(Capability.TRANSCRIBE) == []
 
 
