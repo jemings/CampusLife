@@ -112,12 +112,7 @@ public final class BackgroundChunkSender: ChunkSender, @unchecked Sendable {
             guard bytes.count == length else { return .copyGone }
             let label = ChunkLabel(sha256: blob.sha256, index: index, chunkSize: chunkSize)
             let chunk = file(of: label.text)
-            guard stage(bytes, at: chunk) else {
-                for task in system.tasks() where ChunkLabel(task.label)?.sha256 == blob.sha256 {
-                    system.cancel(task)
-                }
-                return .inFlight
-            }
+            guard stage(bytes, at: chunk) else { return .inFlight }
             system.start(try hub.chunkRequest(sha256: blob.sha256, index: index), file: chunk, label: label.text, cheapOnly: cheap)
             free -= 1
         }
