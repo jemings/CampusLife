@@ -1858,6 +1858,12 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **(결정 13) 계약:** `position_at_wall`·`wall_at`은 `campuslife_contracts.timeline`의 Python 참조뿐이고 vector가 없습니다(`segment_at` 선례). 새 schema_id·migration 없음.
   - **"시각이 부정확":** 세션 화면이 `low`인 시각(EXIF, 또는 기기가 `low`로 적은 `captured_at`)으로 녹음 위에 자리가 붙은 그림의 파일을 한 줄로 보입니다. 자리가 없는 그림은 나열하지 않습니다(PR6c 리뷰 6). 기기 화면은 모릅니다(결정 8의 단점).
   - **측정하지 않은 값:** `MAX_ENTRIES` 512, `MAX_IFDS` 8, `png_meta.MAX_RAW_BYTES` 512MiB, `png_meta.MAX_CHUNKS` 65536, EXIF를 찾으려 읽는 앞부분 `IMAGE_HEAD_BYTES` 1MiB. 실측은 [사내] #138입니다.
+- **가져온 오디오의 STT(PR6d, #8 "PR6·PR7 계약" 결정 2·13과 할 일 6d, 2026-12-18):**
+  - **대상:** 세션에 `about`인 role `file` 가운데 identify가 오디오(`audio/wav`·`audio/mpeg`·`audio/aac`·`audio/mp4`)로 읽은 것입니다. role `text`, 동영상(`video/mp4`·`video/quicktime`, 그 소리까지), 이름만 오디오인 파일은 듣지 않습니다. 동영상 프레임과 소리는 주인이 없습니다(D33).
+  - **같은 job:** 녹음 세그먼트의 `transcribe.segment`를 그대로 씁니다(새 job type 없음). spec이 세그먼트의 것과 같아 같은 Blob이면 세그먼트든 가져온 파일이든 한 번 듣고(D2), 정책은 그 Blob의 Attachment 가운데 가장 엄격한 것입니다. 디코드·분할은 같은 ffmpeg 경로이고 Hub가 오디오를 직접 파싱하지 않습니다. 디코드 실패는 `corrupt`, 0초 파일은 보내지 않고 빈 전사, 무음 조각은 보내고 답이 비면 블록이 없습니다.
+  - **예산:** 보내기 전에 파일 전체(남은 조각)를 한 번 판정합니다(조각마다 초를 올림). 승인 금액은 그 job이 쓴 것과 이번 추정의 합입니다(6b 규칙). 승인 뒤 다시 돌면 앞서 들은 조각은 보내지 않고, 끝나면 end hook이 `queue_plan`으로 노트를 계획합니다. 세션 화면의 허용 폼은 파일이 가진 job(쪽 OCR·SEE·STT)의 capability로 막힘을 봅니다.
+  - **노트 입력과 인용:** 전사 블록은 녹음 뒤, 자료 순서대로 `(audio file 파일명)` 라벨로 들어갑니다(녹음 전사에는 라벨이 없음). 노트 지시문은 바꾸지 않았습니다(`lecture.note-2` 그대로). 가져온 오디오는 세션 녹음이 아니라 녹음 timeline 위 자리가 없고, Locator는 그 Blob의 `media_time`(blob 앵커)입니다. 인용은 다른 블록과 같이 프롬프트에 든 별칭만 Locator가 되고 나머지는 `citations_refused`로 셉니다(D13).
+  - **측정하지 않은 값:** 새 상수는 없습니다. 긴 강의 파일 하나의 실제 STT 비용과 시간은 [사내] #138입니다.
 - **CI 기준 읽기(오케스트레이터 결정 2026-12-14):** PR4a 때 `hub / ubuntu`는 CI의 CPython 3.12.16에 든 SQLite 3.55가 검색 색인 DDL을 거부해 base에서도 빨강이었습니다(#158). 그래서 #157의 "CI green"은 "base와 견주어 새 실패가 없고 나머지 check가 green"으로 읽었습니다. #158 뒤의 PR은 원래 기준(ubuntu 포함 green)입니다.
 - 버린 안
   - 세그먼트 통째로 전사: 근거가 5분 단위라 D13의 "오디오 시간 범위"가 쓸모없어집니다.
