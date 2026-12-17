@@ -256,7 +256,7 @@ class LectureHub:
         return [entry.details for entry in entries if entry.event is AuditEvent.PROVIDER_SEND and entry.details["capability"] == capability.value]
 
     async def plan(self, session_id: str) -> list[jobs.JobSpec]:
-        return await self.core.db.read(lambda snap: plan_session(snap, self.registry, session_id, takes=self.gateway.takes_in(snap, Capability.GENERATE)))
+        return await self.core.db.read(lambda snap: plan_session(snap, self.registry, session_id, takes=self.gateway.takes_in(snap, Capability.GENERATE), blobs=self.core.blobs))
 
     def store_key(self) -> None:
         KeyStore(self.core.layout.provider_keys).store(FAKE, KEY)

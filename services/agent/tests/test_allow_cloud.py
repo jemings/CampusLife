@@ -40,7 +40,7 @@ async def replanned(hub, session):
     """What a session's end hook plans, queued: lectures._plan_again for one session."""
     def run(tx):
         takes = hub.gateway.takes_in(tx, Capability.GENERATE)
-        return [hub.registry.enqueue(tx, spec) for spec in plan_session(tx, hub.registry, session, takes=takes)]
+        return [hub.registry.enqueue(tx, spec) for spec in plan_session(tx, hub.registry, session, takes=takes, blobs=hub.core.blobs)]
     return await hub.core.db.write(run)
 
 
@@ -317,7 +317,7 @@ async def test_no_note_is_planned_again_beside_a_note_job_still_being_written(tm
         await hub.settle()
 
         def regenerate(tx):
-            return lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE))
+            return lectures.regenerate(tx, hub.registry, session, new_id(), takes=hub.gateway.takes_in(tx, Capability.GENERATE), blobs=hub.core.blobs)
 
         writing = await hub.core.db.write(regenerate)
         done = await allowed(hub, recording, {photo: "local_only"})
