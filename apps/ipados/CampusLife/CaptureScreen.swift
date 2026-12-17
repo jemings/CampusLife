@@ -170,7 +170,7 @@ final class CaptureScreen: ObservableObject {
                 }
             }
         }
-        if let failure = folder ?? staying { throw failure }
+        if let failure = staying ?? folder { throw failure }
         return last
     }
 

@@ -152,7 +152,7 @@ struct ImportSheet: View {
     }
 
     private func finish(_ urls: [URL]) {
-        screen.importFiles(urls, into: CaptureScreen.lecture(course: course, on: Date()))
+        screen.importFiles(urls, into: CaptureScreen.lecture(course: course, on: day))
         dismiss()
     }
 }
