@@ -7,7 +7,7 @@
 | Device | Primary role | Native client |
 |---|---|---|
 | Galaxy Z Fold8 | 강의 녹음/촬영, 이동 중 수집, quick capture | Android / Kotlin / Jetpack Compose |
-| iPad Pro 13 | PDF 학습, Apple Pencil 필기, AI 노트 검토, 자료 비교 | iPadOS / SwiftUI / PencilKit / PDFKit |
+| iPad Pro 13 | PDF 학습, Apple Pencil 필기(#17), AI 노트 검토, 자료 비교 | iPadOS / SwiftUI / PDFKit, PencilKit(#17) |
 | Windows 11 laptop | 유일한 원천 데이터 Hub: Blob 저장, AI 처리, 검색, 로컬 웹 UI | Python / FastAPI / SQLite |
 
 - Windows Hub가 모든 공유 상태의 유일한 직렬화 지점입니다. 필수 상시 클라우드는 두지 않습니다.
@@ -208,7 +208,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 - PDFKit: PDF와 PDF 렌디션 표시. AVPlayer: 녹음 재생
 - 수집: `fileImporter`, document types("다음으로 열기"), `PasteButton`. Share Extension(App Group)은 #167입니다.
 - PencilKit: Apple Pencil 필기(#17)
-- CI는 두 job입니다. Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. macOS job은 앱을 빌드해 iPad 시뮬레이터(iOS 26.5 런타임)에서 단위·UI 시험을 돌립니다. 서명은 시뮬레이터용 ad-hoc뿐입니다.
+- CI는 두 job입니다. Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. macOS job은 앱을 빌드해 iPad 시뮬레이터(iOS 26.5 런타임)에서 단위·UI 시험을 돌리고, 계약 하네스를 Apple Foundation 위에서 한 번 더 돌립니다. 서명은 시뮬레이터용 ad-hoc뿐입니다.
 
 주요 화면:
 - #16이 만든 것:

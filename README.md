@@ -21,7 +21,7 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 | 장치 | 역할 | 앱 |
 |---|---|---|
 | Galaxy Z Fold8 | 강의 녹음·사진·자료 수집, 빠른 캡처 | Android / Kotlin / Compose |
-| iPad Pro 13 | PDF 학습, Apple Pencil 필기, 자료 비교, AI 노트 검토 | iPadOS / SwiftUI / PencilKit / PDFKit |
+| iPad Pro 13 | PDF 학습, Apple Pencil 필기(#17), 자료 비교, AI 노트 검토 | iPadOS / SwiftUI / PDFKit, PencilKit(#17) |
 | Windows 11 노트북 | 기본 데이터 허브(Hub), 파일 저장, AI 처리, 검색 API | Python Agent / FastAPI / SQLite |
 
 - 네트워크: Tailscale 사설 연결, `tailscale serve`로 Hub API HTTPS 노출
@@ -49,7 +49,7 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
     CampusLife/
     ├── apps/
     │   ├── android/          # Kotlin + Jetpack Compose (Fold8)
-    │   ├── ipados/           # SwiftUI + PencilKit + PDFKit (iPad Pro)
+    │   ├── ipados/           # SwiftUI + PDFKit (iPad Pro), PencilKit은 #17
     │   ├── windows/          # (선택) Windows 로컬 UI — Agent의 localhost admin API만 사용
     │   └── prototype/        # Responsive web design prototype
     ├── packages/
