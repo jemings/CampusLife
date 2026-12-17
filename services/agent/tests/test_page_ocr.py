@@ -272,3 +272,22 @@ async def test_the_session_page_names_a_file_whose_page_reading_waits_for_a_prov
     assert (ocr_job.state, ocr_job.outcome_code) == (JobState.BLOCKED, OutcomeCode.NOT_SET_UP)
     assert f"missing cannot be sent to for {Capability.SEE}" in shown.text
 
+
+
+async def test_the_note_waits_for_a_files_page_reading_while_another_input_ends(tmp_path):
+    """A recording's transcript ending while the page reading waits to try again plans no note yet: the note is
+    written once, from the file's text, its read pages and the transcript."""
+    async with lecture_hub(tmp_path, answer=reading(failing_at=1)) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes(MIXED))
+        await hub.settle()
+        [waiting] = await hub.jobs(OCR)
+        await hub.recording(session, segments=([(30_000, True)],))
+        await hub.settle()
+        notes_meanwhile = await hub.jobs(NOTE)
+        await hub.settle(retries=1)
+        [note_job] = await hub.jobs(NOTE)
+        [read] = await hub.artifacts(OCR_TEXT)
+
+    assert waiting.state is JobState.RETRY_WAIT and notes_meanwhile == []
+    assert read["id"] in note_job.params["inputs"] and note_job.state is JobState.SUCCEEDED
