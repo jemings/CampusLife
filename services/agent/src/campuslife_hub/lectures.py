@@ -855,8 +855,6 @@ def _page_image(work: Path, page: int) -> bytes | Failed:
         os.close(fd)
         return broken
     with os.fdopen(fd, "rb") as handle:
-        if held.st_size > OCR_PAGE_MAX_BYTES:
-            return unsafe(f"the child's image of page {page} holds {held.st_size} bytes, more than {OCR_PAGE_MAX_BYTES}")
         data = handle.read(OCR_PAGE_MAX_BYTES + 1)
     if len(data) > OCR_PAGE_MAX_BYTES:
         return unsafe(f"the child's image of page {page} holds more than {OCR_PAGE_MAX_BYTES} bytes")
