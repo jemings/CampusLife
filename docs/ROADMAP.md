@@ -153,14 +153,14 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 
 ## Phase 10 — iPadOS Native Companion
 
-- 배포·서명 방식 확정 (DECISIONS O7), SwiftUI 앱 골격, 계약 fixture로 검증한 API client, pairing (#16)
-- SQLite offline metadata cache 및 file download cache(LRU, 오프라인 보관 고정)
-- Files/Share Extension(App Group outbox) 기반 자료 수집
-- 강의 세션별 자료, PDF(렌디션 포함), 강의 노트 브라우징
+- SwiftUI 앱 골격, 계약 fixture로 검증한 API client, pairing (#16, D37). 배포·서명 방식 확정(DECISIONS O7)은 [사내] #115
+- SQLite offline metadata cache 및 file download cache(LRU, 오프라인 보관 고정) (#16)
+- 파일 가져오기·"다음으로 열기"·붙여넣기 기반 자료 수집 (#16). Share Extension(App Group 공유 인계 폴더)은 #167
+- 강의 세션별 자료, PDF(렌디션 포함), 강의 노트 브라우징 (#16)
 - PencilKit 필기, (Blob, page, device) AnnotationLayer, `strokes.v1.json` 표준 payload, Hub 렌더링 overlay (#17)
 - AI 노트와 원본 자료의 split-view 학습 workspace (#15 iPad 부분)
 - Stage Manager, Split View, 외부 키보드, orientation 대응
-- background URLSession(파일 기반 chunk 업로드) 및 relaunch reconciliation
+- background URLSession(파일 기반 chunk 업로드) 및 relaunch reconciliation (#16)
 
 완료 기준:
 - iPad에서 PDF 강의자료에 Pencil로 필기하고 앱 종료/재실행 후에도 유지

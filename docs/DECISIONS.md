@@ -168,7 +168,7 @@
   - 실패 시도에는 rate limit을 겁니다. 이미 쓴 secret이 다시 오면 거부하고, 그 secret으로 발급된 장치도 revoke합니다(재사용 탐지).
 - **저장:** Hub는 `SHA-256(token)`만 저장합니다.
   - Android는 Keystore 키로 감싼 저장소에 둡니다.
-  - iOS는 Keychain에 `AfterFirstUnlockThisDeviceOnly`로 둡니다. 잠금 상태에서도 백그라운드 전송이 토큰을 읽을 수 있어야 하기 때문입니다. 앱과 Share Extension은 access group으로 같은 토큰을 씁니다.
+  - iOS는 Keychain에 `AfterFirstUnlockThisDeviceOnly`로 둡니다. 잠금 상태에서도 백그라운드 전송이 토큰을 읽을 수 있어야 하기 때문입니다. 앱과 Share Extension은 access group으로 같은 토큰을 씁니다. *(D37로 대체됨: Share Extension(#167)은 DB에도 Hub에도 닿지 않고 공유 인계 폴더에 사본만 쓰므로 토큰이 필요 없습니다. 토큰은 앱만 쓰고 access group을 두지 않습니다)*
 - **장치 상태:** `active | dormant | revoked` 셋입니다.
   - 설정한 기간(기본 90일) 동안 접속이 없으면 `dormant`가 되어 재승인이 필요합니다. 데이터·cursor·Outbox는 보존합니다.
   - 사용자가 "토큰 재발급"을 누르면 새 토큰을 발급합니다. 이전 토큰은 클라이언트가 새 토큰 저장을 확인한 뒤에 폐기합니다. *(D20으로 대체됨: 재발급은 클라이언트 앱이 `POST /v1/devices/me/token`으로 시작하고, 이전 토큰은 새 토큰의 첫 인증 성공 때 폐기됨)*
@@ -208,7 +208,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 봉인 후 생긴 자료는 새 Capture로 만들고, Relation으로 같은 LectureSession에 묶습니다.
 - `links[]`는 사용자가 직접 고른 연결(녹음 화면에서 고른 과목·강의 세션)입니다. 사용자의 선택이므로 Suggestion이 아니라 확정 Relation으로 들어갑니다.
 - **클라이언트 저장 위치:** manifest 파일과 READY 마커는 없앱니다. 클라이언트 상태는 로컬 DB(Room/SQLite) 한 곳에 둡니다.
-- **Share Extension(iPad)·Share Intent(Android):** 수신 즉시 파일을 앱 Outbox(iPad는 App Group 공유 컨테이너)로 복사하면서 sha256을 스트리밍으로 계산합니다. 업로드는 본 앱의 sync 엔진이 합니다. Extension에서 업로드를 끝까지 하지 않습니다.
+- **Share Extension(iPad)·Share Intent(Android):** 수신 즉시 파일을 앱 Outbox(iPad는 App Group 공유 컨테이너)로 복사하면서 sha256을 스트리밍으로 계산합니다. 업로드는 본 앱의 sync 엔진이 합니다. Extension에서 업로드를 끝까지 하지 않습니다. *(D37로 대체됨: iPad Share Extension은 #167입니다. Extension은 App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰고, 본 앱이 같은 id로 들이며 해시합니다. 지금 iPad의 수집은 파일 가져오기·"다음으로 열기"·붙여넣기입니다)*
 - **Windows 로컬 import:** 드래그앤드롭도 같은 함수(Blob 저장 + `capture.commit`, device=`hub`)를 호출합니다.
 - **기본 chunk 크기:** 8 MiB입니다(미결 O8). 50 MB를 넘는 Blob은 기본적으로 unmetered 네트워크에서만 보내며, 사용자가 바꿀 수 있습니다.
 
@@ -404,7 +404,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **자동 삭제 조건:** `committed ∧ backed_up_at 존재 ∧ 보존 기간(기본 7일, 설정) 경과`. ACK 전 삭제는 어떤 설정으로도 허용하지 않습니다.
 - **수동 정리:** 사용자가 "공간 확보"를 누르면 committed 항목만 대상입니다. `backed_up_at`이 없으면 "노트북에만 있음" 경고를 거칩니다. *(D25로 보충: 다른 Hub로 다시 pairing하기 전 이전 Hub가 받은 commit(`previous_hub`)도 대상이고 "이전 Hub에만 있음" 경고를 거침. 자동 정리의 N일은 `backed_up_at`부터 셈)*
 - **백업이 없을 때:** 백업이 한 번도 돌지 않았으면 자동 삭제가 일어나지 않고 Hub와 앱이 경고합니다.
-- **iPad 캐시:** 다운로드 캐시는 LRU로 정리합니다. 사용자가 "오프라인 보관"으로 고정한 자료와 미전송 레이어는 제외합니다.
+- **iPad 캐시:** 다운로드 캐시는 LRU로 정리합니다. 사용자가 "오프라인 보관"으로 고정한 자료와 미전송 레이어는 제외합니다. *(D37로 보충, #76·#16 PR7: 상한은 500 MB이고 받을 때 볼륨에 200 MB를 남깁니다. 둘 다 Android와 같은 값이고 측정한 값이 아닙니다(실기기 판단은 [사내] #115). 보관한 사본도 캐시된 행이 그 sha256을 하나도 가리키지 않게 되면 지우고, 사용자의 "내려받은 자료 지우기"와 다른 Hub로 옮기기는 보관한 사본까지 지웁니다. 원본 사본의 정리는 #168)*
 
 ---
 
@@ -514,7 +514,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **결정:**
 - 알림 시각은 Item 필드 `fields.reminders[]`입니다. 각 클라이언트가 동기화된 사본으로 OS 로컬 알림을 예약합니다.
   - Android: 정확한 시각 알람에는 권한이 필요할 수 있으므로, 권한이 없으면 근사 알람으로 대체합니다. *(D25로 보충: 수업 전 알림은 시간표와 장치 로컬 리드 시간(계약 필드 아님)에서 나오고, 근사 알람은 두 개를 걺)*
-  - iPad: `UNUserNotificationCenter`로 예약합니다. 앱당 대기 알림 개수 제한을 고려해 가까운 것부터 예약합니다.
+  - iPad: `UNUserNotificationCenter`로 예약합니다. 앱당 대기 알림 개수 제한을 고려해 가까운 것부터 예약합니다. *(D37로 보충: 30일 안에서 가까운 64개이고, 수업 전 알림은 iPad에서 기본 꺼짐. 백그라운드 재계획은 전송이 끝나 깨어난 pass 뒤뿐)*
 - Reminder 엔터티는 없앱니다.
 
 **결과:** 노트북 상태와 관계없이 알림이 울립니다. 단, 마지막 동기화 이후 바뀐 일정은 반영되지 않습니다.
@@ -527,7 +527,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 
 **결정:** 스키마가 규범입니다(E22). 필드를 더하거나 바꾸는 PR은 같은 PR에서 DOMAIN-MODEL을 고칩니다. 아래가 이 정리에서 바뀐 것이며, 앞 항목의 해당 문장에 `D20으로 대체됨`을 달았습니다.
 
-- **U1. 언어별 검증:** Kotlin·Swift 왕복 검사는 각 앱 이슈(#3, #16)가 앱 모델과 함께 만듭니다. #20은 Python 왕복, 하네스 프로토콜(`HARNESS.md`), 비교기를 냅니다. macOS runner는 쓰지 않습니다.
+- **U1. 언어별 검증:** Kotlin·Swift 왕복 검사는 각 앱 이슈(#3, #16)가 앱 모델과 함께 만듭니다. #20은 Python 왕복, 하네스 프로토콜(`HARNESS.md`), 비교기를 냅니다. macOS runner는 쓰지 않습니다. *(D37로 대체됨: 이 문장은 "계약 왕복 검사가 macOS runner에 기대지 않는다"는 뜻으로만 남습니다. Swift 왕복 검사의 판정은 Linux job이 하고, iPad 앱 job이 같은 하네스를 macOS에서 한 번 더 돌립니다. iPad 앱 빌드와 시뮬레이터 시험은 macOS runner에서 돕니다)*
 - **U2. NFC:** wire의 모든 문자열은 NFC여야 합니다. 아니면 Hub가 `rejected{reason: not_canonical}`으로 거부하고 조용히 고치지 않습니다(조용히 고치면 CAS가 가짜로 충돌합니다). 원문 보존은 파일명만 합니다: Attachment `original_filename_raw`는 받은 원문이 NFC와 다를 때만 둡니다. D11을 대체합니다.
 - **U3. `outcome_code`:** `unsafe_input`(위험한 구조, 상한 초과)을 더합니다. 세부 사유는 동기화하지 않는 job error에 남깁니다. D1을 대체합니다.
 - **U4. Item `status`:** 공통 열에서 뺍니다. task 상태는 `fields.progress` 하나입니다. D10을 대체합니다.
@@ -1853,6 +1853,114 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - #8의 PR6·PR7(MVP 뒤)은 #8에 남습니다: OCR fallback, 문서 입력(PDF·슬라이드 extraction을 노트 입력에), 가져온 이미지의 EXIF 시각, 교차 분석(`supersedes`·`conflicts_with` 제안), Inbox 분류 producer.
 - 범위 밖: 실제 강의·실제 키로 보는 품질·비용·예산 기본값·로컬 STT와 Edge 재생 확인([[사내] #138](https://github.com/jemings/CampusLife/issues/138)), 퀴즈·플래시카드 Item(#66), Android의 `processing_summary` 표시(#76 후속), 클라이언트 장치가 sync로 과목 기본값을 `cloud_allowed`로 바꿀 때의 확인(아래 D8 나머지 (b)의 경계).
 
+## D37. iPadOS 앱 (#16, 2026-12-01 ~ 2026-12-17)
+
+**문제:** 두 번째 편집 클라이언트인 iPad 앱을 만들며 앞 결정이 정하지 않았거나 그대로는 지킬 수 없는 곳이 드러났습니다.
+- D20 U1은 macOS runner를 쓰지 않는다고 했습니다. 그런데 SwiftUI·PDFKit·UIKit은 Linux에서 컴파일할 수 없고, 장치 표에 Mac이 없습니다.
+- D6과 D7은 Share Extension이 App Group으로 토큰과 Outbox를 함께 쓴다고 했습니다. App Group은 팀 ID 서명이 있어야 하는데, 배포·서명(O7)은 사람이 정할 일이라 #16 안에서 정해지지 않았습니다.
+- D19는 iPad 알림을 "가까운 것부터"라고만 했고, D14의 iPad 캐시에는 상한도 삭제 규칙도 없었습니다.
+- 백그라운드에서 무엇을 돌릴지(전송, sync pass, 알림 재계획), 날고 있는 chunk의 상태를 누가 가지는지 정하지 않았습니다.
+- Android에 없는 화면(충돌 해소, Note 편집, rejected 목록)에는 따를 기준이 없었습니다.
+
+**검토한 안:** 버린 안이 있는 결정만 그 아래 "버린 안"에 적습니다. 근거는 #16 본문에 있습니다. 계약서의 결정 1–16, PR8·PR8d·PR6 계약(P1–P14), PR마다의 "리뷰에서 바뀐 것" 절, 착륙 기록 댓글입니다.
+
+**결정** (오케스트레이터 결정 2026-12-01 ~ 2026-12-17, 사용자가 결정을 위임). 앞 항목에서 이 결정과 어긋나는 문장에는 `D37로 대체됨`이나 `D37로 보충`을 달았습니다.
+- **빌드와 CI (#16 결정 1·3, PR1·PR5):**
+  - CI는 두 job입니다.
+    - Linux job은 SwiftPM 패키지 `CampusLifeKit`(Wire·store·sync)의 시험, Swift 계약 하네스, 127.0.0.1에 띄운 Hub에 붙이는 e2e를 돌립니다.
+    - macOS job은 XcodeGen으로 만든 앱을 빌드해 iPad 시뮬레이터에서 단위·UI 시험을 돌립니다. 같은 계약 하네스도 Apple Foundation 위에서 한 번 돌려 계약 fixture와 비교합니다(#16 결정 1).
+    - macOS job은 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀐 PR에서만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). `services/agent/`만 바뀐 Hub PR에서는 돌지 않아, macOS 러너의 불안정이 옮겨 붙지 않습니다.
+  - **D20 U1의 "macOS runner는 쓰지 않음"은 이제 "계약 왕복 검사가 macOS runner에 기대지 않는다"는 뜻으로만 남습니다.** Swift 왕복 검사의 판정은 Linux job(Swift Linux 툴체인)이 하고, macOS job의 하네스는 그 위에 한 번 더 돕니다. 앱 빌드와 시뮬레이터 시험에는 macOS runner를 씁니다. 버린 안: Linux만 쓰고 앱은 사람이 Mac에서 컴파일(Mac이 없음).
+  - Xcode 프로젝트는 `apps/ipados/project.yml`(XcodeGen)에서 CI가 생성합니다. XcodeGen 버전과 sha256, Swift 툴체인, Xcode, 컨테이너 digest는 workflow에 고정합니다. 버린 안: 손으로 쓴 `.pbxproj`(리뷰와 병합이 어려움), Tuist(무거움).
+  - 서명 재료(인증서, 팀, 프로비저닝 프로필, secrets)는 CI에 두지 않습니다. 시뮬레이터 빌드만 ad-hoc(`CODE_SIGN_IDENTITY=-`, 팀 없음)으로 서명합니다. 서명하지 않으면 Keychain 호출이 모두 `errSecMissingEntitlement`로 실패해 실제 Keychain 코드를 CI에서 시험할 수 없습니다(PR5, CI run 47542430094에서 풀림을 확인).
+  - **최소 버전 iPadOS 18.0:**
+    - 근거(PR #121 본문): 계약이 정하지 않은 값입니다. 쓰려던 `NavigationSplitView`·`SceneStorage`·Observation이 18에 모두 있고, 최신(26)보다 한 단계 넓게 받습니다. 올리기는 쉽고 내리기는 어려워 낮은 쪽을 골랐습니다.
+    - 앱은 결국 Observation 대신 `ObservableObject`를 씁니다.
+    - 18.0 배포 대상으로 컴파일하므로, 18 뒤에 나온 API를 가드 없이 쓰면 빌드가 실패합니다.
+    - **실행 시험은 CI 시뮬레이터의 iOS 26.5 런타임에서만 합니다.** 18.x에서 실행해 본 적은 없습니다.
+- **공유하는 것은 명세이고 코드가 아닙니다 (#16 결정 4·5·9):**
+  - Wire는 typed 모델과, 열린 값을 담는 `JSONValue`(Int64/Double)입니다. 없음·null·값 세 상태를 손수 decode합니다.
+    - 근거: 계약 fixture에 2^53을 넘는 정수와 NFD·비BMP 문자열이 있습니다.
+    - Swift `String ==`는 정준 동치로 비교하므로, 왕복 비교는 Python 비교기가 합니다(HARNESS).
+  - SQLite는 얇은 자체 래퍼입니다. Apple에서는 `SQLite3`, Linux에서는 system library를 씁니다. 래퍼는 계약 `ddl/client.sql`의 내장 사본을 실행하고, 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다. 버린 안: GRDB(Linux 지원이 불확실).
+  - 두 앱이 공유하는 것은 다음 넷입니다. 버린 안: KMP로 로직 공유.
+    - fixture와 비교기
+    - `client.sql`
+    - `sim_device` 규칙
+    - e2e 러너 `services/agent/e2e/hub_session.py`(Android에서 옮김)
+  - 규칙은 kit에 두고 Linux에서 시험합니다. 시스템 API(URLSession, 알림 센터, Keychain)는 얇은 port 뒤에 둡니다. 버린 안: 규칙을 앱에 두기(시뮬레이터에서만 시험됨).
+- **백그라운드 전송 (#16 결정 6·7·14, P2–P8):**
+  - 전송 상태는 `blob_transfer` 행만 저장하고, 엔진만 그 상태를 옮깁니다. 날고 있는 chunk의 주인은 시스템의 task 목록이고, 완료는 Hub 업로드 세션의 `received`로 판정합니다. 버린 안: `chunk_task` 표(상태 주인이 셋이 되고 `client.sql` 밖에 표가 생김).
+  - sender는 chunk task를 시스템에 맡기고 곧바로 `.inFlight`로 돌아옵니다. Blob은 `uploading`으로 남고, 다음 pass가 `received`를 보고 finalize합니다. 버린 안: task가 끝날 때까지 막혀 기다리기(store 잠금을 업로드 내내 쥠).
+  - 낡은 task는 "지금 만들 요청과 다른 task"로 판정해 취소하고 다시 만듭니다. 비교하는 것은 Hub URL, Authorization, session 종류, chunk 크기입니다. 종료 outcome(revoked, wrong hub, contract too old)에서는 모두 취소합니다.
+  - chunk 임시 파일은 한 번에 4개까지 둡니다. chunk 하나로 끝나는 Blob은 원본 파일에서 바로 올립니다.
+  - 50 MB 규칙(D7)은 시스템이 지킵니다. 50 MB를 넘는 Blob의 chunk는 `allowsExpensiveNetworkAccess=false`·`allowsConstrainedNetworkAccess=false`인 background session으로 갑니다. 이 기기 설정 "비싼 망에서도 큰 파일 보내기"(기본 꺼짐)를 켜면 일반 session으로 갑니다.
+  - **백그라운드에서 도는 것은 둘뿐입니다.** 시스템의 chunk task와, 그 task가 끝나 시스템이 앱을 깨웠을 때의 sync pass 하나입니다.
+    - 앱이 앞에 없을 때 요청된 pass는 앱이 앞으로 올 때 한 번 돕니다. 앞에서 줄 섰지만 아직 시작하지 않은 pass도 같습니다.
+    - BGAppRefresh는 두지 않습니다(#16 P5). 근거: 이 PR 전의 MULTI §5가 이미 백그라운드에는 전송 task만 맡긴다고 정했고, BGTaskScheduler는 시뮬레이터에서 시험할 수 없습니다. 지금 범위는 MULTI §5의 "백그라운드에서 도는 것은 … 뿐" 문장이 적습니다.
+  - 앱이 앞에 있는 동안은 열 때, 무언가 쓴 뒤, "지금 동기화"를 누를 때, Android의 주기와 같은 15분마다 pass를 돕니다. 뒤로 가면 주기가 멈춥니다(#16 PR5 리뷰).
+    - 단점: 다른 장치가 바꾼 일정은 앱을 열어야 알림에 반영됩니다(D19가 받아들인 한계). [사내] #115의 실기기 결과가 필요를 보이면 다시 엽니다.
+- **수집 (#16 결정 8, P9–P12, PR6b 리뷰):**
+  - Share Extension과 App Group은 #167로 옮겼습니다(선행: [사내] #115의 배포·서명).
+    - 그때 Extension은 DB에 쓰지 않습니다. App Group의 "공유 인계 폴더"에 파일 사본과 `capture.commit` 초안(UUID id)만 쓰고, 본 앱이 앞에 올 때 같은 id로 멱등하게 들입니다.
+    - 그래서 Extension은 장치 토큰이 필요 없습니다.
+    - 버린 안: Extension이 SQLite에 직접 쓰기(두 프로세스가 같은 DB를 씀).
+  - 지금 들어오는 길은 셋입니다.
+    - 파일 가져오기(`fileImporter`, origin `import`): 고른 파일 여럿이 Capture 하나입니다.
+    - 다른 앱의 "다음으로 열기"(document types, origin `share`): 파일마다 Capture 하나입니다.
+    - 붙여넣기(origin `manual`): 글이 URL 하나뿐이면 `url`, 아니면 `text` Attachment입니다.
+  - 파일의 `cloud_policy`는 이어 준 과목의 `default_cloud_policy`가 있으면 그것, 없으면 `local_only`입니다.
+  - "강의에 넣기"를 고르면 그 과목의 그날(Asia/Seoul) LectureSession을 찾거나 만들어 `about`으로 잇습니다. 장치 사이에 같은 날 세션이 둘 생겼을 때 합치는 D10의 "Item 병합"은 코드에 없습니다.
+  - 복사와 해시는 store 잠금 밖에서 하고, 기록은 잠금 안의 트랜잭션 하나로 합니다.
+    - 기록이 실패하면 이번에 둔 사본 가운데 다른 Capture가 쓰지 않는 것을 지웁니다.
+    - 사본을 둔 뒤 기록하기 전에 프로세스가 죽으면 그 사본은 남습니다. 그것을 찾아 지우는 일은 #168(D14 로컬 정리)이 맡습니다.
+    - 버린 안: 트랜잭션 안에서 옮기기(파일 옮기기는 SQLite와 함께 되돌릴 수 없음).
+  - Hub가 거부한 `capture.commit`은 "수집" 목록의 그 행에서 "버리기"로 지웁니다(MULTI §3.3). Android에는 이 동작이 없습니다.
+- **열람 (#16 결정 11·12, PR7·PR8d):**
+  - Hub에서 받은 사본의 캐시는 Android(#76)와 같은 값과 규칙입니다(D14 보충).
+  - 렌디션과 AI 노트는 D36의 current 규칙(Wire `currentArtifact`)으로 고릅니다.
+  - 근거 이동이 여는 자리:
+    - `pdf_page`: 그 쪽
+    - `slide`: 렌디션의 쪽 수가 슬라이드 수와 같을 때 그 쪽. 슬라이드 수는 피드에 없어, current extraction이 인용한 가장 큰 slide 번호로 셉니다.
+    - `media_time`: Hub `_on_segment`와 같은 규칙으로 찾은 녹음 세그먼트의 그 시각. 찾지 못하면 열지 않습니다.
+    - 사진: 사진 전체
+    - 나머지: 문서 처음
+  - AI 노트와 전사는 읽기 전용이고, iPad에서 fork하지 않습니다. fork 본문 규칙이 두 곳에 생기기 때문입니다.
+  - 강의의 입구는 사이드바 "강의" → 과목별 세션 목록 → 강의 상세(AI 노트, 이 세션의 자료, 녹음)입니다(#16 PR8d 결정 6). 버린 안: 자료 선반에 세션 행 넣기(선반의 뜻이 흐려짐).
+  - 전사는 녹음 세그먼트 단위로 그 세그먼트의 current transcript를 재생 화면 옆에 보입니다(#16 PR8d 결정 7). 버린 안: 세션 전체 전사를 클라이언트가 이어 붙이기(Hub의 순서 규칙을 클라이언트에 복제, D1).
+  - AI 노트와 전사는 열 때 받아 Hub 사본 캐시에 맡기고, 미리 받거나 보관하지 않습니다(#16 PR8d 결정 8). 단점: 열어 본 적 없는 노트·전사는 오프라인에서 열리지 않습니다.
+  - 노트의 상태는 Hub의 `processing_summary`만 보고 말합니다(D1).
+  - 열람은 `cloud_policy`로 막지 않습니다. D8의 `blocked`는 추론만 막습니다.
+- **Android에 없는 화면 (PR8 계약 결정 2–7):**
+  - 충돌 해소는 Hub `/conflicts`를 따르고, 규칙은 kit `Conflicts` 한 곳에 있습니다.
+    - 휴지통 대상에 값을 채택할 때만 `[restore, conflict.resolve]`를 보냅니다. 그 전에 채택값이 Item 규칙(`Wire.ItemRules`)을 지키는지 봅니다.
+    - 보낼 차례인 resolve는 화면에 낙관적으로 겹쳐 보입니다(D18).
+  - "확인 필요"(rejected 목록)는 거부된 Mutation을 모두 보이고, `capture.commit`이 아닌 행에만 "버리기"를 둡니다. 거부된 `capture.commit`도 이 목록에 보이지만, 버리기는 "수집" 목록의 그 Capture 행에서 합니다(#16 P12). 같은 내용 다시 보내기는 없습니다(MULTI §3.3).
+  - Note 편집은 `note` Item의 `title`·`body`만 다루고, 바꾼 키만 patch합니다.
+    - 저장은 명시적 "저장"뿐이고 자동 저장은 없습니다. patch 수만큼 CAS 기록이 생길 수 있어서입니다. 단점: 앱이 죽으면 저장하지 않은 글을 잃습니다.
+    - 삭제는 없습니다.
+- **알림 (D19 보충, PR8 계약 결정 11, PR8b 리뷰):**
+  - 30일 안에서 가까운 64개를 예약합니다. 64는 iOS 대기 알림 상한(Apple `UNUserNotificationCenter` 문서)이고, 실기기 동작은 [사내] #115에서 봅니다.
+  - 수업 전 알림은 iPad에서 기본 꺼짐입니다. D25의 목적이 "휴대폰과 이중으로 울리지 않음"이고, iPad로는 녹음하지 않습니다.
+  - 앱이 앞에 있을 때도 알림을 배너·소리로 보입니다.
+- **at-rest (#16 결정 13, D25를 따름):**
+  - 앱 잠금은 없습니다.
+  - 데이터 폴더(Application Support)는 백업에서 빠지고(`isExcludedFromBackup`), FileProtection은 `completeUntilFirstUserAuthentication`입니다.
+  - 장치 토큰은 Keychain에 `AfterFirstUnlockThisDeviceOnly`로 두고 이 앱만 씁니다(access group 없음).
+  - 근거: 잠긴 iPad에서도 백그라운드 전송과 깨어난 pass가 돌도록 한 설계입니다. 시뮬레이터는 보호 등급을 알려 주지 않아, 실제로 그런지는 [사내] #115가 실기기에서 확인합니다.
+- **화면 배치 (#16 결정 15):** `NavigationSplitView` 사이드바와 `SceneStorage`까지가 #16입니다. 3-pane, 키보드, 포인터, 접근성은 #15입니다. 여러 창은 창마다 자기 선택과 강의 상세를 가집니다.
+
+**결과:**
+- 앱은 `apps/ipados`입니다. 빌드 방법, 이 iPad에 남는 데이터, 설정, 보존 동작은 `apps/ipados/README.md`에 적었습니다. 클라이언트 동작은 MULTI-DEVICE §5, 구성은 §7에 있습니다. rejected 목록과 거부된 commit의 버리기는 §3.3에 있습니다.
+- D6, D7, D14, D19, D20 U1, O7의 해당 문장에 표시를 달았습니다.
+- 다른 이슈의 몫:
+  - [사내] #115: 실기기에서만 볼 수 있는 것. QR 스캔, 잠긴 기기의 Keychain과 업로드, 셀룰러에서 큰 chunk가 Wi-Fi를 기다림, 시스템이 깨워 commit까지 끝냄, "다음으로 열기", 알림 배달과 64개 상한, 녹음 재생, FileProtection 속성이 대상입니다.
+  - #167: Share Extension.
+  - #168: 원본 사본의 로컬 정리와 주인 없는 사본의 정리.
+  - #15: 3-pane과 접근성.
+  - #17: Pencil 필기. #16은 #17을 위해 PDFKit 쪽 overlay 훅(`PDFPane`의 `pageOverlayViewProvider`), 모르는 entity 행의 캐시 보존, 넓힐 수 있는 Mutation op union, 저장된 `device_id`를 남겼습니다(#16 결정 16). 임의 Blob 업로드는 남기지 못했습니다. 업로드할 Blob을 고르는 판정이 Capture 전용이라 #17이 넓힙니다(#16 PR6 범위 밖).
+- 주인 없는 것: 장치 사이 중복 LectureSession 병합(D10), Android의 거부 commit 버리기, iPad에서의 fork, iPad 휴지통 화면.
+
 ## 미결 결정
 
 모든 수치 기준은 제안값이며, 측정은 합성·공개 데이터로 로컬에서 합니다.
@@ -1865,5 +1973,5 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 | O4 | HWP 5 변환 도구, Office → PDF 렌디션 도구 | **D31·D32로 닫힘.** 렌디션은 D31(#59): LibreOffice headless, HWP·HWPX는 그 확장 H2Orestart. HWP·HWPX 텍스트 추출은 D32(#7): 표준 라이브러리와 olefile(`cfb` 관문)로 직접 읽음. 실제 자료의 표·수식 보존률과 Windows 설치 확인은 [사내] #60 |
 | O5 | `cloud_redacted` 도입 | 한국어 PII(학번, 전화, 이름) 탐지 재현율 ≥ 0.98일 때만 값 추가. 닫힌 enum이므로 첫 배포 뒤에는 계약 버전을 올려야 함(D20) |
 | O6 | Hub가 켜진 뒤 업로드가 시작되기까지의 지연, 푸시 깨우기 필요성 | Doze 포함 지연 중앙값이 15분을 넘으면 FCM/APNs 깨우기 검토(외부 의존·비용 평가 포함) |
-| O7 | iPad 배포·서명 | 무료 Apple 계정의 프로비저닝 유효기간, App Group·Background Modes·Share Extension 사용 가능 여부. #16 착수 전에 배포 방식 확정 |
+| O7 | iPad 배포·서명 | 무료 Apple 계정의 프로비저닝 유효기간, App Group·Background Modes·Share Extension 사용 가능 여부. #16 착수 전에 배포 방식 확정 *(D37로 대체됨: #16은 서명 없이 시뮬레이터로 마쳤고(ad-hoc 서명만), 배포·서명 확정은 [사내] #115, App Group이 필요한 Share Extension은 그 뒤의 #167)* |
 | O8 | `tailscale serve` 대용량 전송, chunk 크기, Hub 상주 방식 | LTE·DERP relay 경유 4/8/16 MiB chunk 업로드의 실패율 < 1%와 재개 정상 여부, 절전 복귀 후 serve·인증서 유지. 실패 시 D5 대체안(C) 사용 |

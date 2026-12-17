@@ -159,12 +159,14 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | 상태 | 소유자 | 값 |
 |---|---|---|
 | Capture 봉인 | 클라이언트 로컬 | open, sealed |
-| 전송 | 클라이언트 로컬 | pending, uploading, committed, retry_wait, needs_attention |
+| 전송 | 클라이언트 로컬 | pending, uploading, committed, retry_wait, needs_attention, previous_hub |
 | ProcessingJob.state | Hub | pending, running, retry_wait, succeeded, failed, blocked, cancelled |
 | ProcessingJob.outcome_code | Hub | unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked, unsafe_input, confirmation_required, not_set_up |
 | processing_summary | Hub (계산값) | state별 job 수, blocked_reasons{outcome_code: 수} |
 | Suggestion.state | 사용자가 결정, Hub가 기록 | open, accepted, dismissed, superseded |
 | progress(task·assignment·opportunity) | 사용자 | inbox, planned, in_progress, blocked, completed, cancelled |
+
+Capture의 "전송"은 저장하지 않고 그 Capture의 `capture.commit` Outbox 행과 Blob 전송 행에서 유도합니다. `previous_hub`는 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 Capture입니다. 새 Hub로 다시 보내지 않고, 원본을 두는 동안 남습니다(D25, D37).
 
 Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`은 위험한 구조나 상한을 넘는 입력이며, 세부 사유는 동기화하지 않는 job error에 남깁니다(U3).
 

@@ -7,7 +7,7 @@
 | Device | Primary role | Native client |
 |---|---|---|
 | Galaxy Z Fold8 | 강의 녹음/촬영, 이동 중 수집, quick capture | Android / Kotlin / Jetpack Compose |
-| iPad Pro 13 | PDF 학습, Apple Pencil 필기, AI 노트 검토, 자료 비교 | iPadOS / SwiftUI / PencilKit / PDFKit |
+| iPad Pro 13 | PDF 학습, Apple Pencil 필기(#17), AI 노트 검토, 자료 비교 | iPadOS / SwiftUI / PDFKit, PencilKit(#17) |
 | Windows 11 laptop | 유일한 원천 데이터 Hub: Blob 저장, AI 처리, 검색, 로컬 웹 UI | Python / FastAPI / SQLite |
 
 - Windows Hub가 모든 공유 상태의 유일한 직렬화 지점입니다. 필수 상시 클라우드는 두지 않습니다.
@@ -110,6 +110,9 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
   - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
+    - **버리기** (iPad만, #16·D37. Android에는 없음): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 다시 보내는 동작은 없습니다.
+    - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
+    - 거부된 `capture.commit`은 이 화면이 아니라 "수집" 목록의 그 Capture 행에서 버립니다. 한 트랜잭션에서 Outbox 행, `local_capture`, 다른 Capture가 쓰지 않는 `blob_transfer`를 지우고, 원본 사본은 그 뒤에 지웁니다.
 - 보관 기간은 Hub가 그 Mutation에 대해 정한 답(`applied`·`conflict`·`rejected`)을 받은 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. `duplicate`는 앞선 답이 없을 때만 시작점이 됩니다. `retry`·`not_attempted`와 Hub에 닿지 못한 시도는 시작점이 아닙니다. 시작점은 두 경계 안에 있어야 합니다(D24, #3 PR #114 리뷰).
   - 위 경계 — 시작점 ≤ 적용 + 30일: Hub는 Mutation 결과를 적용한 때부터 90일 기억합니다. 시작점 + 60일 ≤ 적용 + 90일이어야 장치가 보관 중인 Mutation은 Hub도 처음 결과를 기억합니다. 답이 적용보다 30일 넘게 늦는 것은 그 30일 동안 모든 응답을 잃은 경우뿐이고, 이것은 받아들입니다.
   - 아래 경계 — 시작점 ≥ 적용: 60일보다 젊은 백업으로 복원해도 잃지 않으려면 장치가 적용 뒤 60일 동안 갖고 있어야 합니다(60일보다 오래된 세대로 복원할 때만 `beyond_resend` 경고가 나옵니다). 답은 적용 뒤에 오므로 이 경계를 지킵니다. 보낼 때 찍으면 Hub가 잠든 동안 닿지 못한 시도도 시작점이 되어, Hub가 d일 늦게 적용한 Mutation을 적용 뒤 60−d일만 갖습니다.
@@ -131,6 +134,8 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 - 사용자가 "지금 동기화"를 눌렀을 때
 - outbox가 비어 있지 않을 때 주기 작업(최소 15분 간격)
 
+iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화는 빼고)과 15분마다 시도합니다. 백그라운드에서는 맡긴 chunk 전송이 끝나 시스템이 앱을 깨웠을 때 한 번만 시도합니다(§5, D37).
+
 푸시로 Hub 기동을 알릴지는 DECISIONS O6에서 판단합니다.
 
 ## 4. 장치 등록과 수명 (D6)
@@ -146,7 +151,7 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 - 기기를 분실하면 그 장치만 revoke합니다(로컬 UI 또는 `campuslife-hub revoke <id>`). 다음 요청부터 `device_revoked`이고 열린 업로드 세션은 폐기됩니다. 다른 장치와 데이터는 영향받지 않습니다. revoke는 되돌릴 수 없고, 다시 쓰려면 새 장치로 pairing합니다(새 device_id).
 
 **클라이언트 규칙** (#3·#16이 구현, D23):
-- 토큰 보관: Android는 Android Keystore 키로 감싼 저장소, iPadOS는 Keychain(`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, 앱과 Share Extension이 access group으로 공유)입니다. 백업이나 다른 기기로 옮겨지지 않아야 합니다.
+- 토큰 보관: Android는 Android Keystore 키로 감싼 저장소, iPadOS는 Keychain(`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, 앱만 씀)입니다. Share Extension(#167)은 공유 인계 폴더에 사본만 쓰므로 토큰이 필요 없습니다(D37). 백업이나 다른 기기로 옮겨지지 않아야 합니다.
 - pairing offer는 `device/pairing_offer` 스키마로 검사한 뒤 씁니다. 수동 코드는 입력에서 공백과 `-`를 빼고 소문자로 바꿔 32자 hex가 아니면 보내지 않습니다.
 - **pair를 자동으로 재시도하지 않습니다.** 응답을 잃은 뒤 같은 secret을 다시 보내면 Hub는 재사용으로 판정해 거부하고 처음 등록된 장치까지 revoke합니다. 응답이 없으면 사용자에게 새 코드로 다시 추가하라고 안내합니다.
 - 토큰 재발급(`POST /v1/devices/me/token`) 중에는 새 토큰이 처음 인증에 성공할 때까지 지금 토큰을 지우지 않습니다. 재발급을 다시 요청했다면 가장 최근에 받은 새 토큰만 씁니다. 앞의 새 토큰은 그때 무효가 됐습니다.
@@ -167,11 +172,16 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 - 사용자에게 보이는 설정, 이 기기에 남는 데이터, 보존 동작은 `apps/android/README.md`에 있습니다.
 
 ### iPadOS
-- 로컬 저장은 SQLite(GRDB 등)이고, Android와 같은 sync 테이블 형태를 따릅니다.
-- Share Extension은 App Group 공유 컨테이너의 outbox에 파일 사본과 메타데이터만 기록합니다. 업로드는 본 앱이 합니다.
-- 백그라운드 URLSession은 파일 기반 업로드만 지원하므로, chunk를 임시 파일로 잘라 chunk마다 task를 만듭니다. 만드는 chunk 파일 수는 디스크 사용을 고려해 창(window)으로 제한합니다.
-- 사용자가 앱 전환기에서 강제 종료하면 시스템이 백그라운드 전송을 취소합니다. 앱을 다시 실행하면 `getAllTasks()`와 로컬 transfer 레코드를 대조해, 사라진 task는 업로드 상태 조회부터 다시 넣습니다.
-- 동기화는 포그라운드 우선이고, 백그라운드에는 전송 task만 맡깁니다.
+- 로컬 저장은 SQLite 하나입니다. 얇은 자체 래퍼가 계약 패키지의 참조 DDL `ddl/client.sql` 내장 사본을 실행하고, 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D37).
+- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, 보낸 뒤에도 지우지 않습니다(D14 정리는 #168). 다른 Hub로 다시 pairing하기 전 이전 Hub가 받은 commit은 Android처럼 `previous_hub`로 남습니다(D25).
+- 수집은 파일 가져오기(`fileImporter`), 다른 앱의 "다음으로 열기", 붙여넣기입니다. 복사와 해시는 store 잠금 밖에서 하고, Capture 기록은 잠금 안의 트랜잭션 하나로 합니다. Share Extension은 #167이고, App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰며 DB와 토큰에는 닿지 않습니다(D37).
+- 백그라운드 URLSession은 파일 기반 업로드만 지원하므로, chunk를 임시 파일로 잘라 chunk마다 task를 만듭니다. chunk 파일은 디스크를 생각해 한 번에 4개까지 두고, chunk 하나로 끝나는 Blob은 원본 파일에서 바로 올립니다. 50 MB를 넘는 Blob의 chunk는 비싼 망과 저데이터 모드를 쓰지 않는 session으로 갑니다(D7, 이 기기 설정으로 풀 수 있음).
+- 날고 있는 chunk의 주인은 시스템의 task 목록이고, 완료는 Hub 업로드 세션의 `received`로 판정합니다. 로컬에는 `blob_transfer` 행만 둡니다. pass마다 `getAllTasks()`와 업로드 상태를 대조해, 지금 만들 요청과 다른 task(Hub URL, 토큰, session 종류, chunk 크기)는 취소하고 빠진 chunk만 다시 만듭니다. 사용자가 앱 전환기에서 강제 종료해 시스템이 취소한 task도 이 대조가 다시 넣습니다.
+- **백그라운드에서 도는 것은 시스템의 chunk task와, 그 task가 끝나 시스템이 앱을 깨웠을 때의 pass 하나뿐입니다.** 그 pass는 앞에서 도는 pass와 같고, 끝나면 알림도 다시 계획합니다. 앱이 앞에 없을 때 요청된 pass는 앱이 앞으로 올 때 한 번 돕니다. BGAppRefresh는 두지 않으므로, 다른 장치가 바꾼 일정은 앱을 열어야 알림에 반영됩니다(D19, D37).
+- 앱이 앞에 있는 동안은 열 때, 무언가 쓴 뒤, "지금 동기화"를 누를 때, 15분마다 pass를 돕니다(§3.4).
+- 알림은 `UNUserNotificationCenter`에 30일 안에서 가까운 64개를 예약합니다. 수업 전 알림은 이 기기의 설정이고 기본 꺼짐입니다(D19, D37).
+- 장치 토큰은 Keychain에 두고, 데이터 폴더는 백업에서 빼며 FileProtection `completeUntilFirstUserAuthentication`을 겁니다. 앱 잠금은 없습니다(D25, D37).
+- 사용자에게 보이는 설정, 이 기기에 남는 데이터, 보존 동작은 `apps/ipados/README.md`에 있습니다.
 
 ### Windows Hub
 - Windows가 꺼져 있으면 sync endpoint는 없습니다.
@@ -188,23 +198,27 @@ WorkManager나 iOS는 "Hub가 켜졌다"는 것을 알 수 없습니다. 그래�
 
 ## 7. iPadOS Native Study Client
 
-권장 구성:
-- SwiftUI: navigation, adaptive split views, Stage Manager/window resizing
-- PencilKit: Apple Pencil drawing
-- PDFKit: PDF와 PDF 렌디션 표시
-- Share Extension(App Group) 및 fileImporter
-- URLSession background transfer(파일 기반 chunk)
-- Keychain: 장치 토큰
-- SQLite(GRDB 등): 로컬 캐시와 outbox
+구성 (#16, D37):
+- SwiftUI 앱(`apps/ipados/CampusLife`)과 SwiftPM 패키지 `CampusLifeKit`(Wire 모델과 계약 하네스, store, sync 엔진, 화면 밖의 규칙)입니다. Xcode 프로젝트는 XcodeGen `project.yml`에서 생성하고, 최소 버전은 iPadOS 18.0입니다.
+- 규칙은 kit에 두고 Linux에서 시험합니다. 시스템 API는 얇은 port 뒤에 둡니다.
+  - background `URLSession`: 파일 기반 chunk 업로드
+  - `UNUserNotificationCenter`: 로컬 알림
+  - Keychain: 장치 토큰
+- SQLite(자체 래퍼, `ddl/client.sql`): 로컬 캐시와 Outbox
+- PDFKit: PDF와 PDF 렌디션 표시. AVPlayer: 녹음 재생
+- 수집: `fileImporter`, document types("다음으로 열기"), `PasteButton`. Share Extension(App Group)은 #167입니다.
+- PencilKit: Apple Pencil 필기(#17)
+- CI는 두 job입니다. Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. macOS job은 앱을 빌드해 iPad 시뮬레이터(iOS 26.5 런타임)에서 단위·UI 시험을 돌리고, 계약 하네스를 Apple Foundation 위에서 한 번 더 돌립니다. 서명은 시뮬레이터용 ad-hoc뿐입니다.
 
 주요 화면:
-- Course sidebar와 학기·강의 탐색
-- 중앙 PDF viewer
-- 우측 AI notes와 근거 inspector(Locator로 페이지·녹음 시각 이동)
-- 하단 transcript timeline
-- Pencil toolbar
+- #16이 만든 것:
+  - `NavigationSplitView` 사이드바: Inbox, 수집, 강의, Hub의 자료, 노트, 충돌, 확인 필요, 알림, Hub 연결, 동기화. 창마다 고른 줄과 자료 화면의 과목·문서·쪽을 `SceneStorage`로 보존합니다.
+  - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진으로 갑니다. 녹음 재생 옆에 그 세그먼트의 전사가 있습니다.
+- 이어서 할 것:
+  - 3-pane study workspace(중앙 PDF viewer, 우측 AI 노트·근거 inspector, 하단 transcript timeline), 키보드, 포인터, 접근성: #15
+  - Pencil toolbar와 필기 레이어: #17
 
-iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Manager에 반응해야 합니다. 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 #16 착수 전에 확정합니다(DECISIONS O7).
+iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Manager에 반응해야 합니다. 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 [사내] #115가 정합니다. #16은 그것 없이 시뮬레이터로 마쳤습니다(DECISIONS O7, D37).
 
 공식 참고:
 - PencilKit: https://developer.apple.com/documentation/pencilkit

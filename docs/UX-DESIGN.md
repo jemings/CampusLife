@@ -106,7 +106,7 @@ iPad Pro 13은 단순한 모바일 대시보드가 아니라 CampusLife의 정�
 - 강의 자료와 AI 요약을 나란히 비교
 - PDF 페이지에서 Apple Pencil로 freehand drawing, highlight, text note
 - 필기 레이어를 문서/페이지별로 분리 저장
-- Files/Share Extension에서 PDF, PPTX, HWPX, 이미지, 링크를 Inbox로 가져오기
+- Files/Share Extension에서 PDF, PPTX, HWPX, 이미지, 링크를 Inbox로 가져오기 (파일 가져오기·"다음으로 열기"·붙여넣기는 #16에 있음. Share Extension은 #167)
 - 키보드와 포인터, drag and drop 지원
 - 오프라인으로 내려받은 강의 자료와 기존 노트 열람/편집
 - 연결 복구 시 변경사항을 공통 Sync API로 전송

@@ -133,7 +133,7 @@ OpenAI API 공식 정책 안내에 따르면 API 입력과 출력은 명시적�
 - 각 Android/iPadOS 설치는 독립적인 Device ID와 토큰을 갖는다. Windows 로컬 UI는 localhost admin 포트를 쓰며 장치 토큰이 필요 없다.
 - 신규 장치는 Windows Hub 로컬 UI "Devices"에 띄운 일회성 QR 또는 수동 코드(유효 5분, 128-bit secret)로 등록한다. 화면에 띄우는 행위가 물리적 승인이므로 별도 승인 단계는 없다. 실패 시도는 rate limit을 걸고(`POST /v1/pair`만, 10분에 10회), 이미 쓴 secret이 다시 오면 그 secret으로 발급된 장치도 revoke한다.
 - pairing secret은 POST 응답 본문에만 담기고 URL에 두지 않는다. admin 페이지는 `Cache-Control: no-store`이고, QR은 서버가 그린 인라인 SVG라 CSP가 막는 script나 inline style이 없다. 장치 이름과 앱 버전은 escape하고, 같아 보이는 이름은 이름 옆의 장치 id 앞 8자와 pairing 시각으로 가린다.
-- 장치 토큰은 256-bit 무작위 불투명 토큰이다. 토큰과 pairing secret은 Hub DB에 SHA-256 hex로만 저장하고, 로그와 `audit_log`에도 남기지 않는다. 클라이언트는 Android Keystore 기반 암호화 저장소, iPadOS Keychain(`AfterFirstUnlockThisDeviceOnly`, access group)에 보관한다(D6, MULTI-DEVICE §4).
+- 장치 토큰은 256-bit 무작위 불투명 토큰이다. 토큰과 pairing secret은 Hub DB에 SHA-256 hex로만 저장하고, 로그와 `audit_log`에도 남기지 않는다. 클라이언트는 Android Keystore 기반 암호화 저장소, iPadOS Keychain(`AfterFirstUnlockThisDeviceOnly`, 앱만 씀)에 보관한다. Share Extension(#167)은 토큰이 필요 없어 access group을 두지 않는다(D6, D37, MULTI-DEVICE §4).
 - 토큰은 만료 없이 장치별로 재발급·폐기할 수 있다. 짧은 만료를 두지 않는 이유는 오프라인 복귀 후 잠김과 iPadOS 백그라운드 전송 401을 피하기 위해서다. 재발급 중에는 새 토큰이 처음 성공할 때까지 옛 토큰이 유효하다. 기본 90일(`serve --dormant-after-days`) 동안 접속이 없으면 `dormant`가 되어 재승인이 필요하다.
 - 분실한 iPad/Fold8을 로컬 UI "Devices"나 `campuslife-hub revoke <id>`로 revoke하면 다음 요청부터 `device_revoked`로 거부하고 열린 업로드 세션을 지운다. 이미 인증된 요청은 끝까지 간다. 다른 장치와 데이터는 영향받지 않는다.
 - 재승인은 같은 device_id와 토큰을 되살리므로, 승인 화면은 마지막 접속·거부 시각을 보여 주고 "손에 있는 장치만 승인하라"고 경고한다.

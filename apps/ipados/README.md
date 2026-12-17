@@ -1,57 +1,175 @@
-# CampusLife iPadOS Companion
+# CampusLife iPadOS
 
-이 디렉터리는 iPad Pro 13을 위한 네이티브 Study Client의 프로젝트 시작점입니다.
+iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를 읽고, Inbox를 검토하고, 충돌을 풀고, 노트를 고치고, 파일을 담아 Windows Hub로 보냅니다. 결정의 근거는 [DECISIONS](../../docs/DECISIONS.md) D37, sync 규칙과 구성은 [MULTI-DEVICE §3·§5·§7](../../docs/MULTI-DEVICE-ARCHITECTURE.md)에 있습니다. 이 문서는 빌드 방법과 이 iPad에 남는 데이터, 설정, 보존 동작을 적습니다.
 
-## 역할
-- 강의별 PDF/PPT/문서 열람
-- AI 요약과 원본 자료를 나란히 비교
-- Apple Pencil로 PDF 페이지에 필기/주석
-- Files/Share Extension으로 자료를 CampusLife Inbox에 수집
-- 오프라인 자료 열람과 pending annotation 저장
-- Windows Hub와 공통 HTTPS Sync API로 동기화
+아직 없는 것: Apple Pencil 필기(#17), 3-pane 학습 화면과 키보드·접근성(#15), Share Extension(#167), 원본 사본의 정리(#168).
 
-## 기술 선택
-- SwiftUI: navigation과 adaptive multi-column workspace
-- PencilKit: Apple Pencil drawing 및 PKDrawing source 보존
-- PDFKit: PDF rendering과 page navigation
-- Share Extension / fileImporter: 자료 수집
-- URLSession background configuration: 파일 transfer. 백그라운드 세션은 파일 기반 업로드만 지원하므로 큰 파일은 chunk 임시 파일 단위로 task를 만든다
-- Keychain: 장치 토큰 (만료 없는 불투명 토큰, revoke로 무효화 — DECISIONS D6)
-- SQLite(GRDB 등): `packages/api-contracts`의 sync 테이블 DDL을 따르는 offline cache와 outbox
-- App Group: Share Extension과 본 앱이 공유하는 outbox 컨테이너. Extension은 사본만 기록하고 업로드는 본 앱이 한다
-- API client: `packages/api-contracts`의 JSON Schema와 golden fixture로 검증 (코드 생성은 선택)
+## 빌드
 
-## 데이터 원칙
+- **구성:**
+  - `CampusLifeKit/`는 SwiftPM 패키지입니다. `Wire`(계약 모델), `Harness`와 실행 파일 `contract-harness`(계약 하네스), `CampusLifeKit`(store, sync 엔진, 화면 밖의 규칙)이 들어 있습니다.
+  - `CampusLife/`는 SwiftUI 앱입니다. `CampusLifeTests`·`CampusLifeUITests`는 시뮬레이터에서 도는 시험입니다.
+- **Xcode 프로젝트는 커밋하지 않습니다.** 이 디렉터리에서 `xcodegen generate`로 `project.yml`에서 만듭니다. CI가 쓰는 XcodeGen(버전과 sha256), Xcode, Swift 툴체인 버전은 `.github/workflows/ipados.yml`에 고정되어 있습니다.
+- 앱은 iPad 전용이고, 최소 버전은 iPadOS 18.0입니다. 네 방향과 여러 창을 지원합니다. CI의 시뮬레이터 시험은 iOS 26.5 런타임에서만 돌고, 18.x에서 실행해 본 적은 없습니다(D37).
+- `CampusLifeKit/`에서 `swift test`가 kit 시험을 돌립니다. Linux에서는 `libsqlite3-dev`가 있어야 합니다. Hub e2e(`HubE2ETests`)는 `services/agent/e2e/hub_session.py`가 127.0.0.1에 띄운 Hub가 있을 때만 돌고, 없으면 건너뜁니다.
+- **CI(`.github/workflows/ipados.yml`)는 두 job입니다.**
+  - Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. 하네스 출력은 계약 fixture와 비교합니다.
+  - macOS job은 앱을 빌드해 시뮬레이터에서 단위·UI 시험을 돌리고, 계약 하네스도 Apple Foundation 위에서 한 번 돌려 fixture와 비교합니다.
+  - macOS job은 PR에서 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀌었을 때만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). 그래서 이 README만 바꿔도 돕니다.
+- **서명:** CI는 시뮬레이터 빌드만 ad-hoc(팀 없음)으로 서명하고, 인증서·프로필·secrets를 두지 않습니다. 실기기에 설치하는 방식(팀, 서명, 배포)은 [사내] #115가 정합니다.
+- store는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`의 내장 사본을 실행합니다. 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D25, D37).
+
+## 이 iPad에 두는 데이터
+
+데이터 폴더는 `Application Support/CampusLife/`이고, 기기 백업에서 빠집니다(`isExcludedFromBackup`). 백업에서 iPad를 되살리면 Hub에 다시 연결해 받습니다. 아래 "연결과 기기 보호"를 보세요.
+
+| 위치 | 내용 |
+|---|---|
+| `store.db` | SQLite. sync 상태(`meta`), Hub에서 받은 행(`entity_cache`), Mutation Outbox, Blob 전송 상태, 이 iPad에서 담은 Capture(`local_capture`, `local_attachment`) |
+| `blobs/<sha256>` | 이 iPad에서 담은 원본 사본. sha256마다 파일 하나이고, 같은 내용을 담은 Capture가 여럿이어도 하나입니다. 담는 동안의 임시 파일은 `blobs/incoming-*.part`입니다 |
+| `hub-copies/` | Hub에서 받아 둔 자료·AI 노트·전사의 사본. 받는 중인 것은 `.part`, 보관 표시는 `.keep`입니다. 아래 "Hub에서 받은 자료" |
+| `upload-chunks/` | 보낼 chunk의 임시 파일. 한 번에 4개까지이고, task가 끝나면 지웁니다 |
+| Keychain(service `campuslife.link`, account `link`) | Hub 연결 정보(Hub 주소, hub_id, device_id, 토큰, 재발급 중인 새 토큰). `AfterFirstUnlockThisDeviceOnly`라 이 기기를 떠나지 않습니다 |
+| `sent-secrets` | 이 iPad가 Hub에 보낸 pairing secret의 SHA-256. 한 줄에 하나입니다. 같은 secret이 다시 오면 Hub가 그 secret으로 연결한 장치를 revoke하므로(D23), 보내기 전에 적어 두고 이미 적힌 secret은 보내지 않습니다. 지우는 때는 Hub가 판정하기 전에 미룬 경우(401과 `Retry-After`)의 그 줄 하나뿐입니다. 앱을 다시 실행해도, "Hub 연결"을 새로 해도, 다른 Hub로 옮겨도 남고, 앱을 지우면 사라집니다 |
+| `Documents/Inbox/` | 다른 앱의 "다음으로 열기"로 시스템이 넣은 파일. 담은 뒤 지웁니다 |
+| `tmp/hub-exports/` | 자료를 "저장"으로 내보낼 때 잠깐 쓰는 링크. 자료 화면이 시작할 때 비웁니다 |
+| UserDefaults | 아래 "설정" |
+
+## 설정
+
+설정은 모두 이 iPad에만 있고 동기화하지 않습니다.
+
+| UserDefaults 키 | 기본값 | 바꾸는 곳 | 뜻 |
+|---|---|---|---|
+| `large_blobs_on_metered` | false | "동기화"의 "비싼 망에서도 큰 파일 보내기" | 50 MB(50,000,000바이트)가 넘는 파일도 셀룰러처럼 비싼 망으로 보냅니다. 끄면 그런 파일은 비싸지 않은 망을 기다립니다(D7) |
+| `class_alarm_enabled` | false | "알림" | 수업 전 알림을 켜고 끕니다. 휴대폰이 울리므로 처음에는 꺼져 있습니다 |
+| `class_alarm_lead_minutes` | 10 | "알림" | 수업 몇 분 전에 알릴지. 0–120이고, 범위 밖의 값은 기본값으로 읽습니다 |
+
+## 보존과 정리
+
+- **원본 사본은 보낸 뒤에도 지우지 않습니다.** D14의 자동 정리와 "공간 확보"는 아직 없습니다(#168). 그래서 `blobs/`는 담은 만큼 커집니다.
+- 그 사본을 담은 `capture.commit`도 사본이 있는 동안 남습니다(MULTI-DEVICE §3.3).
+- 다른 Hub로 옮기기 전 이전 Hub가 받은 Capture는 "이전 Hub에 보냄"으로 남습니다. 새 Hub로 다시 보내지 않습니다.
+- **보낸 Mutation:** Hub가 답한 때부터 60일(계약 상수 `SENT_RETENTION_DAYS`) 보관하고, 그 뒤 sync pass가 지웁니다. 대상은 Hub가 `applied`·`conflict`로 답한 편집과, `rejected`지만 Hub가 ConflictRecord를 남긴 편집입니다. Hub를 백업에서 복원했을 때 다시 보내려고 둡니다(D24).
+- **"확인 필요":** 기록 없이 `rejected`된 편집은 사용자가 "버리기"를 누를 때까지 남습니다.
+- **Inbox:** 이 기기가 결정한 카드는 마지막 결정 순으로 200개까지만 남겨 보입니다. 근거 발췌는 메모리에만 최근 256개를 둡니다.
+- **"수집":** 최근에 담은 50개를 보입니다. 그보다 오래된 Capture도 store에는 남습니다.
+- **Hub에서 받은 자료:** 아래 "Hub에서 받은 자료"의 상한과 정리를 따릅니다.
+
+## 수집 (D37)
+
+- "수집"은 최근에 담은 50개를 보입니다. 행마다 어디서 왔는지(가져오기·공유·붙여넣기), 언제 담았는지, 전송 상태를 보입니다. 전송 상태는 보낼 차례·올리는 중·다시 시도 대기·보냄·확인 필요·이전 Hub에 보냄입니다.
+- **"파일 가져오기":** 고른 파일 여러 개를 한 Capture로 담습니다. 폴더는 가져오지 않습니다.
+  - 넣을 곳은 "Inbox에만"(기본)이나 과목의 그날 강의입니다. 날짜의 기본값은 Asia/Seoul의 오늘입니다.
+  - 강의를 고르면 그날의 강의 세션을 찾거나 만들어, 그 세션에 대한(about) 자료로 보냅니다. 파일은 그 과목의 기본 클라우드 정책을 따릅니다.
+  - 그 밖의 파일은 로컬 전용(`local_only`)입니다.
+- **"다음으로 열기":** 다른 앱에서 받은 파일은 하나씩 "공유" Capture가 됩니다.
+  - 시스템이 `Documents/Inbox`에 둔 사본은 담은 뒤 지웁니다. 담기 전에 앱이 끝났으면 다음 실행 때 담습니다.
+  - 담을 수 없는 폴더는 지웁니다. 담지 못한 다른 파일은 남겨 다음 실행 때 다시 담고, 그 뒤의 파일은 그대로 담습니다. 실패는 알림으로 보입니다.
+- **"붙여넣기":** 글이 URL 하나뿐이면 그 URL을, 아니면 글을 텍스트 파일로 담습니다.
+- **담는 순서:**
+  - 파일은 `blobs/`에 복사하면서 해시합니다. 같은 내용은 사본 하나를 여러 Capture가 함께 씁니다.
+  - 복사하다 끝난 임시 파일(`incoming-*.part`)은 다음 실행 때 지웁니다.
+  - Capture 기록이 실패하면 그때 `blobs/`에 둔 사본 가운데 다른 Capture가 쓰지 않는 것을 지웁니다.
+- **Hub가 받지 않은 Capture("확인 필요"):** 그 행의 "버리기"로 지웁니다. 그때 다른 Capture가 쓰지 않는 사본도 함께 지웁니다.
+
+## 전송 (D37)
+
+- 파일은 시스템의 백그라운드 전송 task가 보냅니다. 앱을 떠나거나 닫아도 맡긴 chunk는 계속 갑니다.
+- 모두 끝나면 시스템이 앱을 깨우고, 앱은 앞에서와 같은 동기화 pass를 한 번 돕니다. 그 밖에 백그라운드에서 스스로 도는 동기화는 없습니다.
+- 앱이 앞에 있는 동안은 열 때, 무언가 쓴 뒤, "지금 동기화"를 누를 때, 15분마다 pass를 돕니다.
+- 보낼 chunk는 `upload-chunks/`에 한 번에 4개까지 임시 파일로 두고, task가 끝나면 지웁니다. 한 chunk로 끝나는 파일은 원본에서 바로 보냅니다.
+- 50 MB가 넘는 파일은 Wi-Fi처럼 비싸지 않은 망을 기다려 보냅니다. "비싼 망에서도 큰 파일 보내기"를 켜면 셀룰러에서도 보냅니다.
+- 앱 전환기에서 앱을 강제 종료하면 시스템이 맡긴 chunk를 취소합니다. 다음에 앱을 열면 Hub가 받은 chunk와 대조해 빠진 것만 다시 맡깁니다.
+
+## Hub에서 받은 자료 (#76과 같음)
+
+- "Hub의 자료"는 과목별 파일을 보입니다. 열면 이 iPad의 원본 사본, 받아 둔 사본, Hub 순서로 찾고, sha256으로 대조합니다.
+- 데이터 요금제 네트워크에서 남은 크기가 50 MB를 넘으면 받기 전에 묻습니다.
+- 받아 둔 사본(자료, AI 노트, 전사)의 정리:
+  - 보관하지 않은 사본은 합쳐 500 MB를 넘으면 오래 쓰지 않은 것부터 지웁니다.
+  - 받을 때 볼륨에 200 MB를 남깁니다.
+  - 두 값은 Android와 같은 값이고 측정한 값이 아닙니다. 실기기에서의 판단은 [사내] #115입니다.
+- "보관"(오프라인으로 보관)한 자료는 위 정리에서 빠집니다. 다만 Hub에서 그 파일을 가리키는 행이 모두 사라지면(삭제·purge) 보관한 사본도 지웁니다.
+- "내려받은 자료 지우기"는 보관한 자료까지 지우고, 받는 중인 것을 멈춥니다. Hub에는 그대로 있습니다.
+- AI 노트와 전사는 열 때 받습니다. 그래서 열어 본 적 없는 노트·전사는 오프라인에서 열리지 않습니다.
+
+## 화면
+
+- **Inbox:** 열린 Suggestion 카드와 아직 분류되지 않은 Capture를 보여 줍니다.
+  - AI 제안은 사용자가 "수락"해야 Item이 됩니다(D9, D10). "수락"·"고쳐서 수락"·"거절"은 Mutation으로 Outbox에 쌓여 Hub가 판정합니다.
+  - Hub가 받지 않은 카드는 "다시 결정"을 누른 뒤에 다시 결정합니다.
+  - 근거 발췌는 추출 본문에서 500자(UTF-16)까지 읽어 메모리에 최근 256개만 둡니다. "내려받은 자료 지우기"를 하면 함께 잊습니다. 받지 못한 발췌는 근거가 다시 보일 때나 "다시 시도"로 다시 받습니다.
+  - 근거 중 `pdf_page`만 자료 뷰어의 그 쪽을 엽니다.
+- **강의:** Hub가 보낸 강의 세션을 과목별로 보여 줍니다.
+  - 강의 상세는 그 세션의 AI 노트(Hub의 current lecture_note), 이전 노트, 그 노트에서 가져온 내 노트, 자료, 녹음을 보입니다.
+  - AI가 쓴 글은 Markdown으로 읽지 않고 쓴 그대로 보입니다.
+  - 노트가 없거나 새로 만드는 중인지는 Hub가 계산한 세션의 처리 요약만 보고 말합니다. 다시 만들기와 보내기 승인은 노트북의 Hub 화면에서 합니다.
+- **근거 이동:** Hub와 같은 자리를 엽니다.
+  - 녹음 근거는 Hub와 같은 규칙(타임라인과 남아 있는 세그먼트의 seq)으로 세그먼트와 위치를 찾습니다. 찾지 못하면(타임라인이 없거나 그 세그먼트가 지워짐) 처음부터 열지 않고 "녹음에서 이 자리를 찾지 못함"이라고 말합니다.
+  - 사진 근거는 사진 전체를 보이고, 영역 상자는 그리지 않습니다.
+  - 녹음은 그 세그먼트의 전사 옆에서 재생됩니다. 지금 들리는 줄이 표시되고, 줄을 누르면 그 시각부터 재생합니다.
+- **충돌:** 열린 ConflictRecord마다 Hub 값과 보낸 값을 나란히 보이고, 키마다 "유지"·"채택"(본문은 "새로 쓰기"도)을 고릅니다.
+  - 휴지통에 있는 항목에 값을 채택하면 먼저 휴지통에서 되돌립니다. 되돌리기 전에 그 값이 Item 규칙을 지키는지 봅니다(MULTI-DEVICE §3.3).
+- **확인 필요:** Hub가 받지 않은 Mutation을 거부 이유와 함께 보입니다. 같은 내용을 다시 보내는 동작은 없습니다. 고친 내용은 편집 화면에서 새로 보냅니다.
+  - 편집, 결정, 해소 행은 여기서 "버리기"로 지웁니다.
+  - 거부된 Capture 올리기(`capture.commit`)도 여기 보이지만 여기서는 버릴 수 없습니다. "수집"의 그 Capture 행에서 "버리기"로 지웁니다(위 "수집").
+- **노트:** `note` Item의 제목과 본문을 고칩니다.
+  - 명시적 "저장"뿐이고 자동 저장은 없습니다. 저장하지 않고 떠나면 묻습니다.
+  - 삭제는 없습니다.
+- 여러 창을 열 수 있고, 창마다 고른 사이드바 줄과 자료 화면의 과목·문서·쪽을 기억합니다.
+
+## 알림 (D19, D37)
+
+- 마감·일정 알림은 동기화된 Item의 `fields.reminders[]`로 `UNUserNotificationCenter`에 로컬 예약합니다.
+  - 모든 kind의 리마인더를 예약하고, 진행 상태로 거르지 않습니다. 켜 두었으면 과목 `schedule_slots`의 수업 시작 리드 전 알림도 예약합니다.
+  - 30일 안에서 가까운 64개까지 둡니다(iOS 대기 알림 상한).
+- 알림 권한은 "알림" 화면의 "알림 허용"에서만 묻습니다. 앱이 앞으로 올 때마다(실행할 때 포함) 권한 상태를 묻지 않고 읽습니다. 권한이 없어 알림이 울리지 않으면 이 화면이 그렇게 알립니다.
+- 예약은 다음 때 다시 맞추고, 계획에 없는 대기 알림은 지웁니다.
+  - 쓰기(무언가 넣었을 때)
+  - 동기화 pass 뒤
+  - 앱이 앞으로 올 때
+  - 알림 설정을 바꿀 때
+  - 시스템 시간대가 바뀔 때
+- 백그라운드에서는 파일 전송이 끝나 시스템이 앱을 깨웠을 때의 pass 뒤에만 다시 맞춥니다. 그래서 앱을 열지 않으면 늦게 바뀐 일정이 반영되지 않을 수 있습니다(D19).
+- 앱이 앞에 있을 때 울릴 시각이 된 알림도 배너·소리로 보이고 알림 목록에 남습니다. 알림을 누르면 앱이 열릴 뿐 Item 화면으로 가지는 않습니다.
+
+## 연결과 기기 보호 (D6, D23, D25, D37)
+
+- **연결:** "Hub 연결"에서 Hub 화면의 QR 코드를 읽거나, 주소와 수동 코드를 입력합니다. pair는 자동으로 다시 시도하지 않습니다. 이미 보낸 코드(`sent-secrets`에 있음)는 다시 보내지 않고 "이 코드는 이미 보냈습니다. Hub에서 새 코드를 받으세요."를 보입니다.
+- **at-rest:** 앱이 따로 암호화하지 않고 iPadOS의 데이터 보호에 맡깁니다.
+  - 데이터 폴더는 FileProtection `completeUntilFirstUserAuthentication`입니다. 기기를 켠 뒤 처음 잠금을 풀 때부터 열려, 잠긴 iPad에서도 백그라운드 전송이 돌도록 한 설계입니다. 시뮬레이터는 보호 등급을 알려 주지 않으므로, 실제로 그런지는 [사내] #115가 실기기에서 확인합니다.
+  - 앱 잠금은 없습니다.
+- **토큰:** Keychain에 `AfterFirstUnlockThisDeviceOnly`로 두고, 이 앱만 씁니다(access group 없음). "새 토큰 받기"는 새 토큰이 처음 인증에 성공할 때까지 지금 토큰을 지우지 않습니다.
+- **다른 Hub로 옮기기:** 연결한 Hub의 `hub_id`가 이 iPad가 동기화하던 Hub와 다르면 "다른 Hub로 옮길까요?"를 묻습니다. "옮기기"를 고르면 다음과 같습니다.
+  - 지움: sync 상태, Hub에서 받은 행, 이전 Hub가 답한 Mutation, 받아 둔 사본(보관한 것 포함).
+  - 남김: 이전 Hub가 답한 `capture.commit`은 "이전 Hub에 보냄"으로 남습니다.
+  - 새 Hub로 보냄: 보내지 않은 Mutation과 "확인 필요"의 Mutation.
+  - 그대로 둠: 원본 사본, 이 iPad의 Capture, `sent-secrets`.
+
+## 필기 레이어 (#17에서 만듦)
+
+#17이 지킬 원칙입니다. 지금 앱에는 필기가 없습니다.
 - 원본 Attachment를 수정하지 않습니다.
-- PencilKit drawing은 (Blob, page, 이 장치) 단위 AnnotationLayer로 별도 저장합니다. 다른 장치의 레이어는 겹쳐 그리되 읽기 전용입니다(DECISIONS D12).
+- PencilKit drawing은 (Blob, page, 이 장치) 단위 AnnotationLayer로 따로 저장합니다. 다른 장치의 레이어는 겹쳐 그리되 읽기 전용입니다(DECISIONS D12).
 - 레이어는 `drawing.pkd`(PencilKit 원본)와 `strokes.v1.json`(표시 방향 페이지 기준 0–1 정규화 좌표)을 함께 가집니다. PDFKit의 0-based 페이지는 경계에서 1-based로 바꿉니다.
-- PPT/DOCX/HWP 등은 Hub가 만든 PDF 렌디션 Blob으로 표시하고, 필기는 그 렌디션에 고정됩니다.
+- PPT/DOCX/HWP 등은 Hub가 만든 PDF 렌디션 Blob 위에 필기하고, 필기는 그 렌디션에 고정됩니다.
 - Windows/Android용 PDF overlay는 Hub가 `strokes.v1.json`으로 렌더링합니다. iPad는 overlay를 만들지 않습니다.
-- Hub ACK 전 pending changes와 원본 파일을 자동 삭제하지 않습니다.
-- 충돌이 발생하면 last-write-wins로 덮어쓰지 않습니다. 레이어 rev 불일치는 형제 레이어로, Note 본문 충돌은 ConflictRecord로 보존합니다.
-- 마감·일정 알림은 동기화된 Item의 `fields.reminders[]`로 `UNUserNotificationCenter`에 로컬 예약합니다. 모든 kind의 리마인더와(진행 상태로 거르지 않음), 켜 두었으면 과목 `schedule_slots`의 수업 시작 리드 전 알림을 30일 안에서 가까운 64개까지 둡니다(iOS 대기 알림 상한).
-- 수업 전 알림은 이 기기만의 설정이고 처음에는 꺼져 있습니다(휴대폰이 울림). 리드는 0–120분, 기본 10분이며 UserDefaults에 둡니다. 알림 권한은 "알림" 화면의 "알림 허용"에서만 묻습니다. 앱이 앞으로 올 때마다(실행할 때 포함) 권한 상태를 묻지 않고 읽고, 권한이 없어 알림이 울리지 않으면 이 화면이 그렇게 알립니다.
-- 예약은 쓰기(무언가 넣었을 때), 동기화 pass 뒤, 앱이 앞으로 올 때, 알림 설정을 바꿀 때, 시스템 시간대가 바뀔 때 다시 맞춥니다. 계획에 없는 대기 알림은 지웁니다. 백그라운드에서는 파일 전송이 끝나 시스템이 앱을 깨웠을 때의 pass 뒤에만 다시 맞추므로, 앱을 열지 않으면 늦게 바뀐 일정이 반영되지 않을 수 있습니다(D19).
-- Inbox는 열린 Suggestion 카드와 아직 분류되지 않은 Capture를 보여 줍니다. AI 제안은 사용자가 "수락"해야 Item이 되고(D9, D10), "수락"·"고쳐서 수락"·"거절"은 Mutation으로 Outbox에 쌓여 Hub가 판정합니다. Hub가 받지 않은 카드는 "다시 결정"을 누른 뒤에 다시 결정합니다. 이 기기가 결정한 카드는 마지막 결정 순으로 200개까지만 남겨 보입니다. 근거 발췌는 추출 본문에서 500자(UTF-16)까지 읽어 메모리에 최근 256개만 두며, "내려받은 자료 지우기"를 하면 함께 잊습니다. 받지 못한 발췌는 근거가 다시 보일 때나 "다시 시도"로 다시 받습니다. 근거 중 `pdf_page`만 자료 뷰어의 그 쪽을 엽니다.
-- "강의"는 Hub가 보낸 강의 세션을 과목별로 보여 주고, 강의 상세에서 그 세션의 AI 노트(Hub의 current lecture_note), 이전 노트, 그 노트에서 가져온 내 노트, 자료, 녹음을 보입니다. 노트와 녹음 세그먼트의 전사는 열 때 Hub에서 받아 "Hub의 자료"와 같은 사본 LRU 캐시에 두므로, 열어 본 적 없는 노트·전사는 오프라인에서 열리지 않고 "내려받은 자료 지우기"를 하면 함께 지워집니다. 미리 받거나 보관하지 않습니다. AI가 쓴 글은 Markdown으로 읽지 않고 쓴 그대로 보입니다. 노트가 없거나 새로 만드는 중인지는 Hub가 계산한 세션의 처리 요약만 보고 말하며, 다시 만들기·보내기 승인은 노트북의 Hub 화면에서 합니다.
-- 근거는 Hub와 같은 자리를 엽니다. 녹음 근거는 Hub와 같은 규칙(타임라인과 남아 있는 세그먼트의 seq)으로 세그먼트와 위치를 찾고, 찾지 못하면(타임라인이 없거나 그 세그먼트가 지워짐) 처음부터 열지 않고 "녹음에서 이 자리를 찾지 못함"이라고 말합니다. 사진 근거는 사진 전체를 보이고 영역 상자는 그리지 않습니다. 녹음은 그 세그먼트의 전사 옆에서 재생되고, 지금 들리는 줄이 표시되며 줄을 누르면 그 시각부터 재생합니다.
-- "수집"은 최근에 담은 50개를 어디서 왔는지(가져오기·공유·붙여넣기), 언제, 전송 상태(보낼 차례·올리는 중·다시 시도 대기·보냄·확인 필요·이전 Hub에 보냄)와 함께 보입니다. "파일 가져오기"는 고른 파일 여러 개를 한 Capture로 담고, 넣을 곳은 "Inbox에만"(기본) 또는 과목의 그날 강의(날짜 기본값은 Asia/Seoul의 오늘)입니다. 강의를 고르면 그날의 강의 세션을 찾거나 만들어 그 세션에 대한(about) 자료로 보내고, 파일은 그 과목의 기본 클라우드 정책을 따릅니다. 그 밖의 파일은 로컬 전용입니다. 폴더는 가져오지 않습니다.
-- 다른 앱의 "다음으로 열기"로 받은 파일은 하나씩 "공유" Capture가 됩니다. 시스템이 `Documents/Inbox`에 둔 사본은 담은 뒤 지우고, 담기 전에 앱이 끝났으면 다음 실행 때 담습니다. 담을 수 없는 폴더는 지우고, 담지 못한 다른 파일은 남겨 다음 실행 때 다시 담으며, 그 뒤의 파일은 그대로 담습니다. "붙여넣기"는 글이 URL 하나뿐이면 그 URL을, 아니면 글을 텍스트 파일로 담습니다.
-- 담는 파일은 이 기기 저장소의 `blobs/`에 복사하고 해시합니다. 같은 내용은 사본 하나를 여러 Capture가 함께 씁니다. 보낸 뒤에도 사본은 지우지 않습니다(정리는 #168). 복사하다 끝난 임시 파일(`incoming-*.part`)은 다음 실행 때 지웁니다. Capture 기록이 실패하면 그때 `blobs/`에 둔 사본 중 다른 Capture가 쓰지 않는 것을 지웁니다. 사본을 둔 뒤 기록을 마치기 전에 앱이 죽으면 그 사본은 남습니다(정리는 #168). Hub가 받지 않은 Capture("확인 필요")는 그 행의 "버리기"로 지우고, 그때 다른 Capture가 쓰지 않는 사본도 함께 지웁니다.
-- 파일은 시스템의 백그라운드 전송 task가 보냅니다. 앱을 떠나거나 닫아도 맡긴 chunk는 계속 가고, 모두 끝나면 시스템이 앱을 깨워 앞에서와 같은 동기화 pass를 한 번 돌립니다. 그 밖에 백그라운드에서 스스로 도는 동기화는 없습니다. 보낼 chunk는 저장소 폴더의 `upload-chunks/`에 한 번에 4개까지 임시 파일로 두고 task가 끝나면 지웁니다. 한 chunk로 끝나는 파일은 원본에서 바로 보냅니다.
-- 50 MB가 넘는 파일은 Wi-Fi처럼 비싸지 않은 망을 기다려 보냅니다. "동기화" 화면의 "비싼 망에서도 큰 파일 보내기"(이 기기만의 설정, 처음에는 꺼짐)를 켜면 셀룰러에서도 보냅니다.
-- 앱이 앞에 있을 때 울릴 시각이 된 알림도 배너·소리로 보이고 알림 목록에 남습니다. 알림을 누르면 앱이 열릴 뿐 Item 화면으로 가지 않습니다.
+- 레이어 rev가 맞지 않으면 last-write-wins로 덮어쓰지 않고 형제 레이어로 보존합니다.
 
-## 구현 순서
-0. 배포·서명 방식 확정 (무료 계정의 App Group·Background Modes·Share Extension 가능 여부, DECISIONS O7)
-1. Xcode project, SwiftUI shell, device enrollment
-2. common API client와 offline data store
-3. 강의 세션별 자료 목록 및 PDFKit viewer
-4. PencilKit page annotation layer
-5. annotation sync와 Hub overlay 확인
-6. Share Extension, file import, background URLSession
-7. Stage Manager, Split View, orientation, external keyboard 접근성 테스트
+## 알려진 한계
 
-상세 계약은 [Multi-device Architecture](../../docs/MULTI-DEVICE-ARCHITECTURE.md), 화면 정책은 [UX Design](../../docs/UX-DESIGN.md)을 참고합니다.
-
-실제 iPadOS 앱 소스와 Xcode project는 구현 이슈에서 생성합니다. 이 디렉터리 README만으로 빌드 가능한 앱을 의미하지 않습니다.
+- **주인 없는 원본 사본:** `blobs/`에 사본을 둔 뒤 Capture를 기록하기 전에 앱이 죽으면 그 사본은 아무 행도 가리키지 않은 채 남습니다. 이를 찾아 지우는 일은 #168이 원본 정리와 함께 맡습니다.
+- **원본 정리가 없음:** 보낸 원본 사본도 지우지 않습니다(#168).
+- **"다음으로 열기"가 두 번 담길 수 있음:** Capture를 기록한 직후, Inbox의 사본을 지우기 전에 앱이 죽으면 다음 실행 때 같은 파일을 한 번 더 담습니다.
+- **Share Extension이 없음:** 공유 시트에서는 담을 수 없습니다(#167, 선행 [사내] #115).
+- **백그라운드 재계획이 없음:** BGAppRefresh가 없어, 앱을 열지 않으면 다른 기기가 바꾼 일정이 알림에 반영되지 않을 수 있습니다.
+- **저장하지 않은 노트:** 자동 저장이 없어, 저장하지 않은 채 앱이 죽으면 그 글을 잃습니다.
+- **슬라이드 수:** 피드에 슬라이드 수가 없어, current extraction이 인용한 가장 큰 slide 번호로 셉니다. 마지막 슬라이드들이 인용되지 않으면 `slide` 근거가 문서 처음으로 열릴 수 있습니다.
+- **DST가 있는 시간대:** 기기 시간대에 DST가 있으면, 되풀이되는 한 시간 안의 리마인더가 한 시간 일찍 울릴 수 있습니다. Asia/Seoul에는 해당하지 않습니다.
+- **실기기에서만 볼 수 있는 것은 [사내] #115에서 확인합니다.**
+  - QR 스캔과 카메라 거부 안내, 잠긴 상태의 Keychain 읽기와 업로드, FileProtection 속성
+  - 셀룰러에서 큰 파일이 Wi-Fi를 기다리는지, 시스템이 깨워 commit까지 끝내는지, 낡은 토큰 task를 다시 만드는지
+  - iCloud 자리표시 파일 가져오기, Files·Mail의 "다음으로 열기", 큰 파일을 복사하는 중에 앱 떠나기
+  - 알림 권한과 배달, 64개 상한
+  - 녹음 재생과 사진 근거, 하드웨어 키보드로 노트 편집
