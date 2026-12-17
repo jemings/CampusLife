@@ -37,7 +37,7 @@ final class AppServices {
     /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
     /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b).
     init(
-        parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, wake: Wake = .shared,
+        parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -56,7 +56,8 @@ final class AppServices {
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(
-            parts: parts, inbox: opened, picks: picks, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+            parts: parts, inbox: opened, picks: picks, firstDay: firstDay,
+            run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         let scheduler = parts.alarms
         alarms = AlarmsScreen(
@@ -113,7 +114,7 @@ final class AppServices {
     /// The services of a launch on its parts, with its passes started. A file another app opened in this one while it
     /// was not running, or one a launch that ended left, is taken now.
     static func started(_ parts: Parts, _ launch: Launch, wake: Wake = .shared) -> AppServices {
-        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, wake: wake)
+        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake)
         services.took = launch.took
         launch.started(parts)
         services.capture.takeInbox()
@@ -188,13 +189,16 @@ struct Launch {
     var inbox = Parts.inboxDirectory()
     /// The files a UI test hands the import in place of the system's picker (-UITestHubPicks).
     var picks: [URL]? = nil
+    /// The day the import sheet starts on in a UI test (-UITestHubDay); nil for today.
+    var firstDay: Date? = nil
 
     static func current() throws -> Launch {
         #if DEBUG
         if let scenario = UserDefaults.standard.string(forKey: "UITestHub") {
             return try UITestHub.launch(
                 scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"),
-                picks: UserDefaults.standard.string(forKey: "UITestHubPicks")
+                picks: UserDefaults.standard.string(forKey: "UITestHubPicks"),
+                day: UserDefaults.standard.string(forKey: "UITestHubDay")
             )
         }
         #endif

@@ -99,8 +99,13 @@ struct ImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The course chosen; empty for the Inbox only.
     @State private var course = ""
-    @State private var day = Date()
+    @State private var day: Date
     @State private var picking = false
+
+    init(screen: CaptureScreen) {
+        _screen = ObservedObject(wrappedValue: screen)
+        _day = State(initialValue: screen.firstDay ?? Date())
+    }
 
     var body: some View {
         NavigationStack {

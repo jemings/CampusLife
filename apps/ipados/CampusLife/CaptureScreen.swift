@@ -27,6 +27,8 @@ final class CaptureScreen: ObservableObject {
     @Published private(set) var notice: Notice?
     /// The files a UI test's launch hands the import in place of the system's picker; nil outside one.
     let picks: [URL]?
+    /// The day the import sheet starts on for a UI test's launch, as if picked there; nil for today.
+    let firstDay: Date?
 
     private let captures: CaptureOutbox
     private let shares: Shares
@@ -40,7 +42,7 @@ final class CaptureScreen: ObservableObject {
     /// inbox: where the system puts a file another app opens in this one (Documents/Inbox).
     init(
         parts: Parts, inbox: URL, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.capture"), picks: [URL]? = nil,
-        run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
+        firstDay: Date? = nil, run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
     ) {
         captures = parts.captures
         shares = parts.shares
@@ -49,6 +51,7 @@ final class CaptureScreen: ObservableObject {
         self.inbox = inbox
         self.time = time
         self.picks = picks
+        self.firstDay = firstDay
         work = StoreWork(gate: Ungated(), run: run)
     }
 

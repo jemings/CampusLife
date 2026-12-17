@@ -91,7 +91,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
     /// transport, and for "seeded" a pairing as soon as the passes can run.
-    static func launch(_ name: String, trouble named: String?, picks: String? = nil) throws -> Launch {
+    /// day (-UITestHubDay, YYYY-MM-DD): the day the import sheet starts on, noon of it in Asia/Seoul.
+    static func launch(_ name: String, trouble named: String?, picks: String? = nil, day: String? = nil) throws -> Launch {
         guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
         let trouble = try named.map { named in
             guard let trouble = Trouble(rawValue: named) else { throw OpenFailure(description: "no UI test trouble \(named)") }
@@ -107,6 +108,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             try pages(2).write(to: file)
             picked = [file]
         }
+        let firstDay = try day.map { day in
+            guard let noon = Self.noon(day) else { throw OpenFailure(description: "no UI test day \(day)") }
+            return noon
+        }
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
@@ -117,8 +122,18 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             },
             took: { hub.tookEdits() },
             inbox: directory.appending(path: "Inbox", directoryHint: .isDirectory),
-            picks: picked
+            picks: picked,
+            firstDay: firstDay
         )
+    }
+
+    /// Noon of day (YYYY-MM-DD) in Asia/Seoul.
+    static func noon(_ day: String) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, let zone = TimeZone(identifier: displayZone) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
     func send(_ request: HubRequest) throws -> HubResponse {
