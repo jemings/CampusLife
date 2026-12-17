@@ -13,9 +13,13 @@ import Wire
 /// one segment and its transcript, an earlier and a current AI note citing the recording and the PDF, and a note forked
 /// from the earlier one, citing the PDF's second page (#16 PR8d). A conflict.resolve it takes resolves the record in its
 /// feed, and a suggestion.accept or dismiss decides the Suggestion, an accept of a create_item making its Item, as the
-/// Hub does; the app shows the edits of the last accept it took (uitest.took). With -UITestHubTrouble it makes one
-/// trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to the
-/// Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body 503.
+/// Hub does; the app shows the edits of the last accept it took (uitest.took). It takes a Blob's upload (open, chunks,
+/// finalize) and applies a capture.commit whose Blobs it holds, feeding back the Capture, its Attachments and the
+/// Relations of its links (#16 PR6 6b). With -UITestHubTrouble it makes one trouble: "refuses-decisions" rejects every
+/// suggestion.accept and dismiss; "drops-first-excerpt" adds to the Suggestion's evidence a web page whose extraction
+/// it has, and answers the first fetch of that extraction's body 503; "refuses-captures" rejects every capture.commit;
+/// "takes-no-uploads" answers every upload request 404, as before it took any. With -UITestHubPicks pdf the import
+/// takes a synthetic two-page PDF in place of the system's file picker.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -64,6 +68,9 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private var seq: Int64 = 0
     private var results: [String: JSONValue] = [:]
     private var blobs: [String: Data] = [:]
+    /// The upload sessions open, by sha256: the size and the chunks received.
+    private var uploads: [String: (size: Int64, chunks: [Int64: Data])] = [:]
+    static let chunkSize: Int64 = 8 * 1024 * 1024
     private let trouble: Trouble?
     /// The edits of the last suggestion.accept taken, as JSON; empty before one.
     private var took = ""
@@ -84,7 +91,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
     /// transport, and for "seeded" a pairing as soon as the passes can run.
-    static func launch(_ name: String, trouble named: String?) throws -> Launch {
+    static func launch(_ name: String, trouble named: String?, picks: String? = nil) throws -> Launch {
         guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
         let trouble = try named.map { named in
             guard let trouble = Trouble(rawValue: named) else { throw OpenFailure(description: "no UI test trouble \(named)") }
@@ -93,6 +100,13 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let directory = FileManager.default.temporaryDirectory.appending(path: "uitest-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let hub = UITestHub(scenario, trouble: trouble)
+        var picked: [URL]?
+        if let picks {
+            guard picks == "pdf" else { throw OpenFailure(description: "no UI test picks \(picks)") }
+            let file = directory.appending(path: "합성 강의자료.pdf", directoryHint: .notDirectory)
+            try pages(2).write(to: file)
+            picked = [file]
+        }
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
@@ -101,7 +115,9 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 guard scenario == .seeded else { return }
                 _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
             },
-            took: { hub.tookEdits() }
+            took: { hub.tookEdits() },
+            inbox: directory.appending(path: "Inbox", directoryHint: .isDirectory),
+            picks: picked
         )
     }
 
@@ -135,6 +151,16 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case ("GET", "/v1/changes"):
             guard let since = query["since"].flatMap({ Int64($0) }) else { return refusal(400, "invalid_request") }
             return changes(since: since, limit: query["limit"].flatMap { Int($0) } ?? 500)
+        case ("POST", "/v1/blobs/uploads") where trouble != .takesNoUploads:
+            return openUpload(json(request.body))
+        case ("PUT", _) where trouble != .takesNoUploads && path.hasPrefix("/v1/blobs/uploads/"):
+            let parts = path.split(separator: "/").map(String.init)
+            guard parts.count == 6, parts[4] == "chunks", let index = Int64(parts[5]) else { return refusal(400, "invalid_request") }
+            return chunk(parts[3], index, request.body ?? Data())
+        case ("POST", _) where trouble != .takesNoUploads && path.hasPrefix("/v1/blobs/uploads/") && path.hasSuffix("/finalize"):
+            let parts = path.split(separator: "/").map(String.init)
+            guard parts.count == 5 else { return refusal(400, "invalid_request") }
+            return finalize(parts[3])
         case ("GET", _) where path.hasPrefix("/v1/blobs/"):
             return blob(String(path.dropFirst("/v1/blobs/".count)), range: request.headers.first { $0.key.lowercased() == "range" }?.value)
         default:
@@ -174,6 +200,21 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             if case .string(let suggestionID)? = mutation["suggestion_id"] {
                 decide(suggestionID, accepting: mutation["op"] == .string("suggestion.accept"), edits: mutation["edits"])
             }
+        case .string("capture.commit")?:
+            guard case .object(let capture)? = mutation["capture"] else { break }
+            if trouble == .refusesCaptures {
+                let refused: JSONValue = .object(["mutation_id": .string(id), "result": .string("rejected"), "reason": .string("schema")])
+                results[id] = refused
+                return refused
+            }
+            let missing = Self.attachments(of: capture).compactMap { attachment -> JSONValue? in
+                guard case .string(let sha)? = attachment["blob_sha256"], blobs[sha] == nil else { return nil }
+                return .string(sha)
+            }
+            if !missing.isEmpty {
+                return .object(["mutation_id": .string(id), "result": .string("retry"), "missing_blobs": .array(missing)])
+            }
+            commit(capture)
         case .string("conflict.resolve")?:
             if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
                case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
@@ -256,6 +297,82 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "changes": .array(changes),
             "next_since": .integer(page.last?.rev ?? since), "has_more": .bool(after.count > page.count),
         ])
+    }
+
+    /// POST /v1/blobs/uploads as blobs.py answers it: the Blob held already, or its session with the chunks received.
+    private func openUpload(_ body: [String: JSONValue]?) -> HubResponse {
+        guard case .string(let sha256)? = body?["sha256"], case .integer(let size)? = body?["size"], size >= 0 else {
+            return refusal(400, "invalid_request")
+        }
+        if let bytes = blobs[sha256] {
+            return ok(200, ["sha256": .string(sha256), "size": .integer(Int64(bytes.count))])
+        }
+        let session = uploads[sha256] ?? (size: size, chunks: [:])
+        guard session.size == size else { return refusal(400, "invalid_request") }
+        uploads[sha256] = session
+        return ok(201, [
+            "sha256": .string(sha256), "size": .integer(size), "chunk_size": .integer(Self.chunkSize),
+            "received": .array(session.chunks.keys.sorted().map { .integer($0) }),
+        ])
+    }
+
+    private func chunk(_ sha256: String, _ index: Int64, _ bytes: Data) -> HubResponse {
+        guard var session = uploads[sha256] else { return refusal(404, "not_found") }
+        let count = max(1, (session.size + Self.chunkSize - 1) / Self.chunkSize)
+        guard index >= 0, index < count, Int64(bytes.count) == min(Self.chunkSize, session.size - index * Self.chunkSize) else {
+            return refusal(400, "invalid_request")
+        }
+        session.chunks[index] = bytes
+        uploads[sha256] = session
+        return response(204, Data())
+    }
+
+    private func finalize(_ sha256: String) -> HubResponse {
+        if let bytes = blobs[sha256] { return ok(200, ["sha256": .string(sha256), "size": .integer(Int64(bytes.count))]) }
+        guard let session = uploads[sha256] else { return refusal(404, "not_found") }
+        let count = max(1, (session.size + Self.chunkSize - 1) / Self.chunkSize)
+        guard (0..<count).allSatisfy({ session.chunks[$0] != nil || session.size == 0 }) else { return refusal(409, "incomplete") }
+        let bytes = (0..<count).reduce(into: Data()) { all, index in all += session.chunks[index] ?? Data() }
+        uploads[sha256] = nil
+        guard Self.digest(bytes) == sha256 else { return refusal(409, "hash_mismatch") }
+        blobs[sha256] = bytes
+        return ok(200, ["sha256": .string(sha256), "size": .integer(Int64(bytes.count))])
+    }
+
+    /// As capture_commit.py: the Capture, its Attachments, and a Relation from each Attachment (or from the Capture
+    /// when it has none) to each link.
+    private func commit(_ capture: [String: JSONValue]) {
+        guard case .string(let captureID)? = capture["id"] else { return }
+        var row: [String: JSONValue] = ["id": .string(captureID), "device_id": .string(Self.deviceID)]
+        for key in ["created_at", "origin", "category_hint", "user_note", "url", "timeline"] {
+            row[key] = capture[key]
+        }
+        write("capture", captureID, row)
+        var sources: [String] = []
+        for attachment in Self.attachments(of: capture) {
+            guard case .string(let attachmentID)? = attachment["id"] else { continue }
+            var kept = attachment
+            kept["capture_id"] = .string(captureID)
+            write("attachment", attachmentID, kept)
+            sources.append("attachment:\(attachmentID)")
+        }
+        if sources.isEmpty { sources = ["capture:\(captureID)"] }
+        guard case .array(let links)? = capture["links"] else { return }
+        for case .object(let link) in links {
+            guard case .string(let type)? = link["type"], case .string(let to)? = link["to"] else { continue }
+            for source in sources {
+                let relation = "\(source)|\(type)|\(to)"
+                write("relation", relation, ["id": .string(relation), "from": .string(source), "type": .string(type), "to": .string(to)])
+            }
+        }
+    }
+
+    private static func attachments(of capture: [String: JSONValue]) -> [[String: JSONValue]] {
+        guard case .array(let attachments)? = capture["attachments"] else { return [] }
+        return attachments.compactMap { attachment in
+            if case .object(let members) = attachment { return members }
+            return nil
+        }
     }
 
     /// GET /v1/blobs/{sha256} as sync_blobs.py answers it: the whole Blob, or with Range bytes=N- the rest from N.

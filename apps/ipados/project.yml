@@ -33,6 +33,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: campuslife.ipados
         TARGETED_DEVICE_FAMILY: "2"
         GENERATE_INFOPLIST_FILE: YES
+        # The document types are an array, which INFOPLIST_KEY_* cannot write (#16 PR6 P10); Xcode merges both.
+        INFOPLIST_FILE: CampusLife-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: CampusLife
         INFOPLIST_KEY_NSCameraUsageDescription: Hub가 보여 주는 QR 코드를 읽어 연결합니다.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
