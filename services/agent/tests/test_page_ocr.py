@@ -401,6 +401,22 @@ async def test_a_page_image_the_child_left_as_a_link_fails_the_job_and_sends_not
     assert job.state is JobState.FAILED and sent == []
 
 
+async def test_page_images_in_a_directory_the_child_left_as_a_link_fail_the_job_and_send_nothing(tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    async def child(job, request, limits, work):
+        for page in request["params"]["pages"]:
+            (elsewhere / f"{page}.png").write_bytes(PNG_SIGNATURE + SECRET)
+        Path(request["out"]).parent.mkdir(parents=True, exist_ok=True)
+        Path(request["out"]).symlink_to(elsewhere, target_is_directory=True)
+        return Answer({"status": "ok", "pages": request["params"]["pages"]}, False)
+
+    job, sent = await read_by(tmp_path, monkeypatch, child)
+
+    assert job.state is JobState.FAILED and sent == []
+
+
 async def test_a_page_image_that_is_not_a_png_fails_the_job_and_sends_nothing(tmp_path, monkeypatch):
     job, sent = await read_by(tmp_path, monkeypatch, hostile(lambda out, page: (out / f"{page}.png").write_bytes(SECRET)))
 
