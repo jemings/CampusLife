@@ -8,7 +8,7 @@ import pytest
 from exif_files import GPS_TEXT, exif_jpeg, taken
 from jpeg_files import camera_photo
 from fake_provider import FakeProvider
-from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, WHOLE_IMAGE, admin_client, answering, form_of, lecture_hub
+from lecture_harness import BOOT_NS, PHOTO_AT_NS, PHOTO_TEXT, WHOLE_IMAGE, admin_client, answering, form_of, lecture_hub
 from png_files import PLACE, picture, with_metadata
 from test_admin import ORIGIN
 
@@ -270,10 +270,11 @@ async def test_an_image_without_a_time_is_not_placed(tmp_path):
 
 
 async def test_the_shutter_on_the_recording_wins_over_the_exif_time(tmp_path):
-    """A photo taken during the recording carries its shutter's monotonic time (120 s in); its EXIF says 60 s."""
-    refs, sha, capture = await placed(tmp_path, None, photos=[(exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), PHOTO_AT_NS)])
+    """A photo taken during the recording carries its shutter's monotonic time (90 s in); its captured_at says 120 s
+    and its EXIF 60 s."""
+    refs, sha, capture = await placed(tmp_path, None, photos=[(exif_jpeg(taken("2026:03:02 09:31:00", "+09:00")), BOOT_NS + 90 * 10**9)])
 
-    assert refs == [media_time(100_000, 140_000, capture), whole(sha), media_time(120_000, 120_000, capture)]
+    assert refs == [media_time(100_000, 140_000, capture), whole(sha), media_time(90_000, 90_000, capture)]
 
 
 async def test_a_photo_taken_without_a_recording_is_placed_by_its_captured_at(tmp_path):
