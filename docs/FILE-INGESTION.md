@@ -18,8 +18,8 @@ CampusLife는 이를 별도 기능으로 분리하지 않습니다. 녹음·사�
 5. 노트북이 오프라인이면 Outbox에 보관하고 연결되면 Blob 업로드 → `capture.commit` 순서로 보냅니다.
 
 ### iPadOS
-1. Files 앱·Safari·다른 앱에서 Share Extension 또는 앱 내 fileImporter로 파일/URL을 가져옵니다.
-2. Share Extension은 App Group 공유 컨테이너의 outbox에 사본만 기록하고, 업로드는 본 앱이 Android와 같은 계약으로 합니다.
+1. 앱의 "파일 가져오기"(fileImporter), 다른 앱의 "다음으로 열기", "붙여넣기"(URL 하나뿐이면 URL, 아니면 텍스트)로 담습니다. 복사하면서 sha256을 계산하고, 업로드는 Android와 같은 계약(Blob 업로드 → `capture.commit`)으로 합니다(D37).
+2. Share Extension은 #167입니다. Extension은 App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰고, 본 앱이 같은 id로 들여 올립니다.
 
 ### Windows
 1. Downloads, 브라우저 다운로드, USB 등에서 파일/폴더를 Companion Inbox에 드래그앤드롭합니다.

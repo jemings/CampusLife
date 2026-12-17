@@ -77,7 +77,7 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 | [UX/UI 디자인 기준](docs/UX-DESIGN.md) | Fold8 Cover/Inner, iPad Study Workspace |
 | [Windows Hub](services/agent/README.md) | Hub 설치·업데이트·제거, 파일 처리 상태·재처리, 강의 노트와 AI provider(ffmpeg·키·비용·정책), 백업·복원 운영 |
 | [Android](apps/android/README.md) | Android 앱 빌드, 이 휴대폰에 남는 데이터, 설정과 보존 동작 |
-| [iPadOS Companion](apps/ipados/README.md) | iPad 앱 시작점 |
+| [iPadOS](apps/ipados/README.md) | iPad 앱 빌드, 이 iPad에 남는 데이터, 설정과 보존 동작 |
 | [AI 코딩 에이전트 지침](AGENTS.md) | 구현 시 지켜야 할 경계 |
 
 ## 첫 MVP 완료 기준
