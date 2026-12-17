@@ -3,13 +3,6 @@ import Combine
 import Foundation
 import Wire
 
-/// Work that needs no hold on the store, such as fetching an excerpt's body.
-struct Ungated: StoreGate {
-    func betweenPasses<T>(_ body: () throws -> T) throws -> T {
-        try body()
-    }
-}
-
 /// "Inbox": the Suggestions to decide, the unclassified Captures, and what this device decided (#16 PR8 decision 12, as
 /// Android's ui/InboxScreen). The screen hands decisions to Review; a press waits for the Inbox to show its decision
 /// before the card takes another, so two presses queue one Mutation. The card being edited is read from the Inbox each
