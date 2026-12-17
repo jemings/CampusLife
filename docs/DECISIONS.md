@@ -1850,6 +1850,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **쪽 그림 검사(PR6b 리뷰 #2):** Hub는 child가 그린 `pages/<n>.png`를 읽기 전에 렌디션 경로처럼 검사합니다. 링크가 아닌 정규 파일이고 그 job의 `drawing/pages` 안에 있으며 `OCR_PAGE_MAX_BYTES` 이하이고 PNG 서명으로 시작해야 합니다. 아니면 아무것도 보내지 않고 job이 실패합니다(크기 초과는 `unsafe_input`).
   - **옛 색인 파일(PR6b 리뷰 #4):** SCHEMA 2 파일은 follower의 첫 batch가 다시 짓기 전까지 빈 색인으로 읽습니다(검색은 0건). purge의 `forget`은 그 파일을 지웁니다. 다음 batch가 어차피 지우고 다시 짓습니다.
   - **측정하지 않은 값:** `OCR_MAX_PAGES` 100, `OCR_MAX_OUTPUT_TOKENS` 4096, 150dpi·2000px, `OCR_PAGE_MAX_BYTES` 8MiB, 그리는 child의 limits(추출기 기본값 120초·1GiB). 실측은 [사내] #138 항목 9입니다.
+- **가져온 그림과 그림 시각(PR6c, #8 "PR6·PR7 계약" 결정 7·8·13과 할 일 6c, 2026-12-18):**
+  - **(결정 7) SEE 입력:** 세션에 `about`인 role `file` 가운데 identify가 `image/jpeg`·`image/png`로 읽은 것은 사진과 같은 `see.photo` job으로 봅니다. spec이 사진의 것과 같고 계획은 그 Blob의 최근 SEE job을 먼저 찾으므로, 같은 바이트는 사진이든 파일이든 한 번만 봅니다(D2). 그 설명은 노트에 자료로 들어갑니다(`(file 파일명)` 라벨, 녹음·사진 다음). role `text`, HEIC·WEBP, 이름만 그림인 파일은 보지 않습니다. 판별은 파일 파이프라인의 상태(`Files.status`)가 읽은 바이트 형식입니다.
+  - **(결정 7) 메타데이터:** JPEG는 지금처럼 APP1을 지웁니다(`jpeg.without_app1`). PNG는 `png_meta.without_metadata`가 IHDR·PLTE·tRNS·IDAT·IEND만 남깁니다. 보내기 전에 온전한 PNG인지 봅니다: 청크 길이와 CRC, IHDR가 처음 한 번이고 크기·깊이·색 형식이 PNG의 것, 팔레트의 자리와 개수, IDAT가 이어짐, 빈 IEND, 모르는 critical 청크 없음, 픽셀이 정확히 그림의 줄 길이로 풀림(interlace 포함). 아니면 `corrupt`입니다. 순수 Python(zlib)이고 새 의존성이 없습니다. PNG 사진(role `photo`)도 이제 봅니다(전에는 `unsupported`).
+  - **(결정 8) 시각:** `image_time(attachment, bytes, timeline)`이 `(instant, exact|low)`를 냅니다. 순서는 같은 Capture 녹음 위 셔터(`captured_mono_ns`, `wall_at`), `captured_at`(적힌 정밀도), APP1 `DateTimeOriginal`+`OffsetTimeOriginal`(없거나 깨지면 Asia/Seoul, D11, `low`)입니다. 노트를 쓸 때마다 계산하고 저장하지 않습니다. 그 순간이 드는 세션 녹음마다 `position_at_wall`로 capture 앵커 점을 둡니다. 구간 밖이면 점이 없습니다. 셔터가 이기므로 녹음 중 사진은 전처럼 셔터 자리에 놓입니다. 녹음 없이 찍은 사진도 `captured_at`이 녹음 구간 안이면 이제 자리가 붙습니다.
+  - **EXIF 읽기(boundary):** `exif.original_time`이 TIFF IFD를 직접 읽습니다. 모든 오프셋·길이를 TIFF 안에서 확인하고, IFD는 한 번만 읽으며(방문 집합, 고리는 끝남), IFD는 `MAX_IFDS` 8개, 항목은 IFD마다 `MAX_ENTRIES` 512개까지입니다. 형식·개수·숫자·달력이 맞지 않는 값은 없는 값입니다. EXIF는 들어온 바이트를 Hub가 순수 Python으로 읽는 곳 하나(`jpeg.exif_of` → `exif.original_time`)에서만 읽습니다(PDF 렌더 같은 child는 쓰지 않음, `jpeg.without_app1`과 같은 자리).
+  - **(결정 13) 계약:** `position_at_wall`·`wall_at`은 `campuslife_contracts.timeline`의 Python 참조뿐이고 vector가 없습니다(`segment_at` 선례). 새 schema_id·migration 없음.
+  - **"시각이 부정확":** 세션 화면이 시각이 `low`인 그림(EXIF, 또는 기기가 `low`로 적은 `captured_at`)의 파일을 한 줄로 보입니다. 기기 화면은 모릅니다(결정 8의 단점).
+  - **측정하지 않은 값:** `MAX_ENTRIES` 512, `MAX_IFDS` 8, `png_meta.MAX_RAW_BYTES` 512MiB, EXIF를 찾으려 읽는 앞부분 `IMAGE_HEAD_BYTES` 1MiB. 실측은 [사내] #138입니다.
 - **CI 기준 읽기(오케스트레이터 결정 2026-12-14):** PR4a 때 `hub / ubuntu`는 CI의 CPython 3.12.16에 든 SQLite 3.55가 검색 색인 DDL을 거부해 base에서도 빨강이었습니다(#158). 그래서 #157의 "CI green"은 "base와 견주어 새 실패가 없고 나머지 check가 green"으로 읽었습니다. #158 뒤의 PR은 원래 기준(ubuntu 포함 green)입니다.
 - 버린 안
   - 세그먼트 통째로 전사: 근거가 5분 단위라 D13의 "오디오 시간 범위"가 쓸모없어집니다.
