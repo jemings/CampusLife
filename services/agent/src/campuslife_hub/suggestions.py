@@ -20,6 +20,7 @@ from typing import NamedTuple
 from campuslife_contracts import SchemaViolation, canonical_json, validate
 
 from . import refs, store
+from .artifacts import WEB_SNAPSHOT
 from .db import Tx
 from .devices import DeviceId
 from .outcomes import Applied, Conflict, Outcome, Reason, Rejected
@@ -419,10 +420,26 @@ def _join_locators(tx: Tx, relation: dict, locators: list[dict]) -> None:
         store.write(tx, ref, updated)
 
 
+def _snapshotted(tx: Tx, anchor: str) -> list[str]:
+    """The link Captures whose web snapshot's content is the Blob anchor names, held by the Hub."""
+    if not anchor.startswith("blob:"):
+        return []
+    rows = tx.execute(
+        "SELECT DISTINCT json_extract(data, '$.subject_ref') FROM artifacts WHERE content_blob = ? AND artifact_type = ? ORDER BY 1",
+        (anchor.removeprefix("blob:"), WEB_SNAPSHOT),
+    ).fetchall()
+    return [subject for (subject,) in rows if refs.exists(tx, subject)]
+
+
 def _copy_evidence(tx: Tx, item_ref: str, anchors: dict[str, list[dict]]) -> None:
+    """Each anchor's Locators joined into the Item's evidence Relation to it; an anchor that is a link's snapshot
+    content also gets the Item an evidence Relation, without Locators, to that link Capture, which files it (#8
+    decision 11): a Relation to a snapshot's Blob reaches no anchor of its Capture (inbox.unclassified)."""
     for anchor, locators in anchors.items():
         relation_id = f"{item_ref}|evidence|{anchor}"
         _join_locators(tx, {"id": relation_id, "from": item_ref, "type": "evidence", "to": anchor}, locators)
+        for capture in _snapshotted(tx, anchor):
+            _join_locators(tx, {"id": f"{item_ref}|evidence|{capture}", "from": item_ref, "type": "evidence", "to": capture}, [])
 
 
 def _create_item_write(tx: Tx, proposed: dict, edits: dict, mutation_id: str) -> dict | None:
