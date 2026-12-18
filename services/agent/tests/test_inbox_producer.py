@@ -86,7 +86,7 @@ async def test_an_unfiled_file_once_read_is_classified_into_suggestions_resting_
     assert validate("artifact/artifact", made) == [] and (made["subject_ref"], made["input_hashes"], made["job_key"]) == (f"blob:{sha}", [sha], job.job_key)
     assert "[B:1] 장학금 신청 안내" in prompt and "[B:3] 3월 10일 진로 세미나" in prompt
     assert len(sends) == 1 and sends[0]["inputs"] == [f"artifact:{extraction['id']}"]
-    assert [(row["proposed"]["kind"], row["proposed"]["title"], row["state"], row["artifact_id"]) for row in rows] == [
+    assert [(row["proposed"]["kind"], row["proposed"]["title"], row["state"], row["source_artifact_id"]) for row in rows] == [
         ("event", "진로 세미나", "open", made["id"]), ("announcement", "장학금 신청 안내", "open", made["id"]),
         ("opportunity", "장학금", "open", made["id"]), ("task", "신청서 내기", "open", made["id"]),
     ]
@@ -249,8 +249,8 @@ async def test_a_link_is_classified_from_its_snapshot_citing_its_doc_paths_and_a
             [event] = [row for row in rows if row["proposed"]["kind"] == "event"]
             result = await decide(hub, "suggestion.accept", event)
             after = await hub.core.db.read(inbox.compute)
-            evidence = await relations_from(hub, result["created_item_id"])
             accepted = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.SUGGESTION, event["id"])))
+            evidence = await relations_from(hub, accepted["created_item_id"])
 
     content = snapshot["content_blob"]
     assert (job.state, job.subject_ref, job.inputs) == (JobState.SUCCEEDED, f"blob:{content}", (content,))
