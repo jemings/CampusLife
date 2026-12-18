@@ -31,20 +31,6 @@ extension LocalTimeRule {
     /// The instant of a wall time on a day in a zone, nil outside the years 0001 to 9999. A skipped wall time is read
     /// with the offset before the gap and a repeated one as its first occurrence (HARNESS).
     static func instant(on day: Int, at time: WallTime, in zone: TimeZone) -> Instant? {
-        let local = Int64(day) * 86_400 + Int64(time.minutesSinceMidnight) * 60
-        let offsets = Set([local - 86_400, local, local + 86_400].map { offset(of: zone, at: $0) })
-        let readings = offsets.map { local - $0 }.filter { local - $0 == offset(of: zone, at: $0) }
-        let seconds: Int64
-        if let earliest = readings.min() {
-            seconds = earliest
-        } else {
-            // In a gap, the reading with the largest offset falls before the transition, where the offset before it holds.
-            seconds = local - offset(of: zone, at: local - offsets.max()!)
-        }
-        return try? Instant(millisecondsSinceEpoch: seconds * 1000)
-    }
-
-    private static func offset(of zone: TimeZone, at seconds: Int64) -> Int64 {
-        Int64(zone.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(seconds))))
+        zone.instant(atWallMilliseconds: (Int64(day) * 86_400 + Int64(time.minutesSinceMidnight) * 60) * 1000)
     }
 }
