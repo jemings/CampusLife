@@ -551,3 +551,20 @@ async def test_an_explicit_all_day_false_is_no_change_of_shape(db, device, blob_
     patch = await propose(db, newer_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
 
     assert patch["proposed"]["set"] == {"due_at": {"from": D1, "to": D2}}
+
+
+async def test_an_open_undated_row_an_older_hub_left_is_never_a_partner(db, blob_store, tmp_path):  # noqa: F811
+    """Rule A for what a Hub before PR7a left: an open undated row beside open dated ones, which no proposal now
+    leaves (rule I). A proposal that opens nothing writes the pairs again without it."""
+    (n1, pdf), (n2, _), (n3, _) = await notes(db, blob_store, tmp_path, *TIMES[:3])
+    a = await propose(db, n1, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, n2, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    plain = {**a, "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3302", "source_artifact_id": n3, "proposed": undated(),
+             "evidence": [SPOKEN], "fingerprint": "1" * 64}
+    plain.pop("conflicts_with", None)
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.SUGGESTION, plain["id"]), plain))
+
+    assert await propose(db, n1, proposal=on(D3), evidence=[page_at(pdf, 4)]) is None
+
+    assert "conflicts_with" not in await row(db, plain)
+    assert ((await row(db, a))["conflicts_with"], (await row(db, b))["conflicts_with"]) == ([b["id"]], [a["id"]])
