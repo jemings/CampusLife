@@ -111,7 +111,7 @@ data class Capture(
     val url: String? = null,
     val timeline: Timeline? = null,
     /** The user's policy for what is traced to the Capture itself; absent, the course default or the global one (D8). */
-    @SerialName("cloudPolicy") val cloudPolicy: CloudPolicy? = null,
+    @SerialName("cloud_policy") val cloudPolicy: CloudPolicy? = null,
     /** How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it. */
     @SerialName("processing_summary") val processingSummary: JsonObject? = null,
 )
