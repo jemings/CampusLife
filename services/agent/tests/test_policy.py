@@ -169,3 +169,70 @@ async def test_the_course_default_import_reads_is_the_one_policy_module_computes
 
     assert local_import.course_default_policy is policy.course_default_policy
     assert local_import.GLOBAL_DEFAULT_CLOUD_POLICY == policy.GLOBAL_DEFAULT_CLOUD_POLICY == "local_only"
+
+
+async def snapshot_of(core, tmp_path, capture_id, page=b"<p>notice</p>"):
+    path = tmp_path / f"page-{capture_id}.html"
+    path.write_bytes(page)
+    blob = await core.blobs.put_file(path)
+    job = await core.db.write(lambda tx: jobs.enqueue(tx, JobSpec("web.snapshot", f"capture:{capture_id}", ()), Pipeline("web-1")))
+    return await core.db.write(lambda tx: artifacts.record(tx, job, WEB_SNAPSHOT, blob.sha256, fetched={"final_url": "https://school.test/n", "media_type": "text/html"}))
+
+
+def with_policy(tx, capture_id, value):
+    ref = EntityRef(Entity.CAPTURE, capture_id)
+    store.write(tx, ref, {**store.get(tx, ref), "cloud_policy": value})
+
+
+def a_file(tx, capture_id, value, sha="ab" * 32):
+    attachment = str(uuid.uuid4())
+    store.write(tx, EntityRef(Entity.ATTACHMENT, attachment), {"id": attachment, "capture_id": capture_id, "blob_sha256": sha, "role": "file", "cloud_policy": value})
+    return attachment
+
+
+@pytest.mark.parametrize(("course_default", "explicit"), [
+    (None, "cloud_allowed"), ("blocked", "cloud_allowed"), ("cloud_allowed", "blocked"), ("cloud_allowed", "local_only"),
+])
+async def test_a_link_captures_own_cloud_policy_is_its_policy_over_the_course_default(tmp_path, course_default, explicit):
+    """#187 decision 1: the user's value on a Capture without Attachments is D8's explicit value, which wins over the
+    course default either way (fixtures/policy/resolve); its snapshot takes it."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await items(core, course(course_default), session())
+        capture_id = str(uuid.uuid4())
+        await core.db.write(lambda tx: link_capture(tx, capture_id))
+        snapshot = await snapshot_of(core, tmp_path, capture_id)
+        await core.db.write(lambda tx: with_policy(tx, capture_id, explicit))
+
+        assert await effective(core, [f"capture:{capture_id}"]) == explicit
+        assert await effective(core, [f"blob:{snapshot['content_blob']}"]) == explicit
+
+
+@pytest.mark.parametrize(("files", "explicit", "expected"), [
+    ("cloud_allowed", "local_only", "local_only"), ("local_only", "cloud_allowed", "local_only"), ("cloud_allowed", None, "cloud_allowed"),
+])
+async def test_a_capture_with_files_takes_the_strictest_of_them_and_its_own_value(tmp_path, files, explicit, expected):
+    """#187 decision 2: what reaches the Capture (its snapshot) takes min(Attachments, the Capture's value); a file's own
+    bytes keep the file's policy."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        capture_id = str(uuid.uuid4())
+        await core.db.write(lambda tx: link_capture(tx, capture_id))
+        await core.db.write(lambda tx: a_file(tx, capture_id, files))
+        snapshot = await snapshot_of(core, tmp_path, capture_id)
+        if explicit:
+            await core.db.write(lambda tx: with_policy(tx, capture_id, explicit))
+
+        assert await effective(core, [f"capture:{capture_id}"]) == expected
+        assert await effective(core, [f"blob:{snapshot['content_blob']}"]) == expected
+        assert await effective(core, [f"blob:{'ab' * 32}"]) == files
+
+
+async def test_a_stricter_policy_an_open_record_of_a_capture_submitted_wins(tmp_path):
+    """#187 decision 3, as #18 decision 11 for a file: the Capture's value may be looser than one the user asked for."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        capture_id = str(uuid.uuid4())
+        await core.db.write(lambda tx: link_capture(tx, capture_id))
+        await core.db.write(lambda tx: with_policy(tx, capture_id, "cloud_allowed"))
+        record = {"id": str(uuid.uuid4()), "entity_ref": f"capture:{capture_id}", "set": {"cloud_policy": {"from": None, "to": "blocked"}}}
+        await core.db.write(lambda tx: store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), record))
+
+        assert await effective(core, [f"capture:{capture_id}"]) == "blocked"
