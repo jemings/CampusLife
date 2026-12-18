@@ -3,14 +3,18 @@
 Every value here is synthetic.
 """
 
+import json
 from datetime import date
 
 import pytest
 
 from test_capture_commit import apply, device, new_id
 
-from campuslife_hub import agenda
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_entries_vectors
+from campuslife_hub import agenda, store
 from campuslife_hub.agenda import DateRange, Entry, Role
+from campuslife_hub.store import Entity, EntityRef
 
 __all__ = ["device"]
 
@@ -213,3 +217,27 @@ def test_the_days_of_an_item_are_those_of_its_own_dates(data, days):
 def test_an_entry_is_a_value():
     entry = Entry({"id": "x"}, Role.DUE, date(2026, 3, 2), None, True)
     assert entry.days == DateRange(date(2026, 3, 2), date(2026, 3, 2))
+
+
+ENTRIES_VECTORS = discover_entries_vectors(contract_root())
+
+
+def vector_entry(entry: Entry) -> dict:
+    """An entry as the agenda vectors write it: its last day only when its date has an end."""
+    return {"id": entry.item["id"], "role": entry.role.value, "first": entry.days.first.isoformat(),
+            "last": entry.days.last.isoformat() if entry.end is not None else None}
+
+
+@pytest.mark.parametrize("vector", ENTRIES_VECTORS, ids=[f"agenda/entries/{vector.name}" for vector in ENTRIES_VECTORS])
+async def test_the_entries_of_the_contract_vector(db, vector):
+    """#117 decision 2: the Items a client caches give, over a window, the entries the Hub places."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+
+    def stored(tx):
+        for data in case["items"]:
+            store.write(tx, EntityRef(Entity.ITEM, data["id"]), data)
+
+    await db.write(stored)
+    window = DateRange(*(date.fromisoformat(case["window"][end]) for end in ("first", "last")))
+
+    assert [vector_entry(entry) for entry in await db.read(lambda snap: agenda.entries(snap, window))] == case["entries"]
