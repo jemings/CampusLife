@@ -90,14 +90,14 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 
 ## Phase 5 — 교수자/조교 배포 파일 수집 및 분석
 
-- 다수 파일을 Relation으로 같은 LectureSession·Course에 연결, 개정판은 `supersedes` Suggestion (#5)
+- 다수 파일을 Relation으로 같은 LectureSession·Course에 연결(#5), 개정판은 `supersedes` Suggestion — 결정적 감지 완료(#8 PR7a, D36)
 - 확장자 + MIME + magic bytes 기반 형식 탐지, extractor subprocess 격리
-- PDF 텍스트·스캔 OCR, PPTX, DOCX, XLSX/CSV (#6)
+- PDF 텍스트, PPTX, DOCX, XLSX/CSV (#6). 스캔 쪽 OCR은 세션 노트와 Inbox 제안의 입력인 PDF만 읽음(#8 PR6b, D36). 그 밖의 스캔 PDF OCR은 주인 없음
 - PDF 렌디션(rendition Artifact, D26, 변환기는 LibreOffice와 H2Orestart, D31)
 - HWPX·HWP 5 추출기, HWP 3.x는 미지원으로 HWPX 저장을 안내 (#7 완료, D32. 실제 한컴 저장본 확인은 [사내] #60)
 - ZIP 안전 검사, 코드/Jupyter, 오디오/비디오/자막 (#13)
 - 결정적 ContentBlock id와 공통 Locator (D13)
-- 여러 파일 간 통합 요약, 상충 지시는 `conflicts_with` Suggestion 쌍 (#8 확장)
+- 세션 자료를 노트 입력으로, 날짜가 다른 같은 항목은 `conflicts_with` Suggestion 짝 — 완료(#8 PR6a·PR7a, D36). 날짜가 아닌 지시 상충은 짝으로 만들지 않음. 여러 파일 간 통합 요약·개념 통합은 #66
 
 완료 기준:
 - 하나의 강의에 녹음, 사진, PDF, PPTX, DOCX, XLSX, HWPX 등 복수 파일을 연결할 수 있습니다.
@@ -107,10 +107,10 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 
 ## Phase 6 — Unified Inbox
 
-- PDF/이미지/문서/URL/텍스트/음성 메모 분류
-- event / announcement / opportunity / organization / note `create_item` Suggestion 생성, 기각 fingerprint 기억 — kind 넷과 fingerprint·수락 판정은 완료(#9, D28). 제안을 만드는 producer는 #8
+- PDF/문서/URL/텍스트 분류 — 미분류 Capture의 추출·스냅샷 추출·쪽 OCR을 모델이 읽어 제안(#8 PR7b, D36). 이미지·음성 메모 분류는 주인 없음
+- event / announcement / opportunity / organization / note `create_item` Suggestion 생성, 기각 fingerprint 기억 — kind 넷과 fingerprint·수락 판정은 완료(#9, D28). 제안을 만드는 producer는 #8: 강의 노트의 과제·시험, Inbox의 event·announcement·opportunity와 과목 모르는 마감의 task(#8 PR7b). organization·note 제안은 주인 없음
 - 태그와 관계 편집, Suggestion 검토 화면(수락 시 수정 가능) — Hub 로컬 UI의 Inbox·검토·Item 화면 완료(#9, D28). Android 검토 화면은 #64, iPad는 #16
-- 공지에서 마감일/장소/대상 조건 추출
+- 공지에서 마감일/장소/대상 조건 추출 — 날짜와 마감은 #8 PR7b, 장소·대상 조건 field는 주인 없음
 
 완료 기준: 강의와 비강의 데이터가 같은 Capture/Attachment/Artifact pipeline을 공유하고, AI 분류는 사용자가 수락하기 전에는 Item이 되지 않습니다.
 
