@@ -12,6 +12,7 @@ from fake_provider import FakeProvider
 from lecture_harness import (
     SEGMENT_0, SEGMENT_1, admin_client, answering, block, form_of, lecture_hub, set_up_all,
 )
+from jpeg_files import APP0, jpeg
 from media_files import LECTURE_MP4, adts_frame, audio_entry, ftyp, movie, mpeg_frames, trak
 
 import lecture_harness
@@ -337,6 +338,44 @@ async def test_one_planning_pass_that_meets_a_blob_as_a_segment_and_as_a_file_ma
         await hub._committed({"id": str(uuid.uuid4()), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "record"},
                               "links": [{"type": "about", "to": f"item:{a}"}, {"type": "about", "to": f"item:{b}"}],
                               "attachments": [segment], "timeline": lecture_harness.timeline([70_000])})
+        await hub.settle()
+        heard_jobs = await hub.jobs(TRANSCRIBE)
+        sent = hub.sent(Capability.TRANSCRIBE)
+
+    assert before == []
+    assert len(heard_jobs) == 1 and len(sent) == 2
+
+
+def relate(hub, source: str, session: str):
+    return mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                          "id": f"{source}|about|item:{session}",
+                                          "data": {"from": source, "type": "about", "to": f"item:{session}"}}], hub.core.hub_device)
+
+
+async def test_a_segment_of_one_session_and_a_file_of_another_planned_in_one_pass_share_the_job(tmp_path):
+    """D2 once more, now that a session's segment wins over its imported copy (where the reviewer's R3 has session B
+    meet the segment too): file F (bytes S), read and linked to session B alone; then one recording Capture about
+    session A, of segment S and a photo linked to B as well, so its ingest plans A and B on one snapshot, A meeting S as
+    a segment and B as the file. Only the same spec shares the job."""
+    async with lecture_hub(tmp_path) as hub:
+        a = await hub.session(title="3주차")
+        b = await hub.session(title="4주차", date="2026-03-09")
+        sha = await hub._put(wav(SEGMENT_1))
+        file = {"id": str(uuid.uuid4()), "blob_sha256": sha, "role": "file", "declared_mime": "audio/wav", "original_filename": "s.wav",
+                "cloud_policy": "cloud_allowed"}
+        await hub._committed({"id": str(uuid.uuid4()), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "import"},
+                              "links": [], "attachments": [file]})
+        await hub.settle()
+        await relate(hub, f"attachment:{file['id']}", b)
+        photo = {"id": str(uuid.uuid4()), "blob_sha256": await hub._put(jpeg(APP0)), "role": "photo", "declared_mime": "image/jpeg",
+                 "cloud_policy": "cloud_allowed"}
+        await hub._committed({"id": str(uuid.uuid4()), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "record"},
+                              "links": [{"type": "about", "to": f"item:{a}"}],
+                              "attachments": [{"id": str(uuid.uuid4()), "blob_sha256": sha, "role": "audio_segment", "seq": 0,
+                                               "declared_mime": "audio/wav", "cloud_policy": "cloud_allowed"}, photo],
+                              "timeline": lecture_harness.timeline([70_000])})
+        await relate(hub, f"attachment:{photo['id']}", b)
+        before = await hub.jobs(TRANSCRIBE)
         await hub.settle()
         heard_jobs = await hub.jobs(TRANSCRIBE)
         sent = hub.sent(Capability.TRANSCRIBE)
