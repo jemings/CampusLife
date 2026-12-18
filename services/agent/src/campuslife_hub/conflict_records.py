@@ -88,11 +88,15 @@ def open_count(runner: Tx | Snapshot) -> int:
     return count
 
 
-def strictest_submitted_cloud_policy(runner: Tx | Snapshot, attachment_id: str) -> str | None:
-    """The strictest cloud_policy an open record of the Attachment submitted, or None.
+def strictest_submitted_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
+    """The strictest cloud_policy an open record of the Attachment or Capture submitted, or None. A submitted null (a
+    Capture's value removed) asks for nothing stricter.
 
     While such a record is open the Hub's value may be looser than one the user asked for, so a provider call takes
-    the minimum of the two (D8, D24 decision 11).
+    the minimum of the two (D8, D24 decision 11, #187 decision 3).
     """
-    submitted = [record["set"]["cloud_policy"]["to"] for record in _of(runner, [f"attachment:{attachment_id}"]) if "cloud_policy" in record.get("set", {})]
+    submitted = [
+        record["set"]["cloud_policy"]["to"] for record in _of(runner, [f"{holder.entity.value}:{holder.id}"])
+        if record.get("set", {}).get("cloud_policy", {}).get("to") is not None
+    ]
     return effective_cloud_policy(submitted) if submitted else None

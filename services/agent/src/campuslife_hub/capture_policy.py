@@ -249,7 +249,7 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
 def _held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> str:
     holders = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
     for attachment in holders:
-        asked = strictest_submitted_cloud_policy(runner, attachment["id"])
+        asked = strictest_submitted_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment["id"]))
         if asked is not None and _stricter(asked, to):
             return f"an open conflict asks for {asked}; settle it on the Conflicts page"
     for attachment in holders:

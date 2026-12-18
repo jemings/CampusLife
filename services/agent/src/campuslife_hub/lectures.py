@@ -684,7 +684,7 @@ def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
     (#18 decision 11), or another Attachment holding the same bytes is stricter."""
     held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
     for attachment in held:
-        asked = strictest_submitted_cloud_policy(runner, attachment["id"])
+        asked = strictest_submitted_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment["id"]))
         if asked is not None and asked != CLOUD:
             return f"an open conflict asks for {asked}; settle it on the Conflicts page"
     for attachment in held:

@@ -186,9 +186,9 @@ async def test_the_strictest_cloud_policy_an_open_record_of_an_attachment_submit
     await apply(db, device, *asked)
     settled = {"id": asked[1]["mutation_id"], "entity_ref": f"attachment:{attachment}", "resolved": {"at": "2026-03-03T09:15:00.000Z", "mutation_id": new_id()}}
 
-    before = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, attachment))
+    before = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
     await db.write(lambda tx: store.write(tx, EntityRef(Entity.CONFLICT_RECORD, settled["id"]), settled))
-    after = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, attachment))
-    untouched = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, other))
+    after = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
+    untouched = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, other)))
 
     assert (before, after, untouched) == ("blocked", "local_only", None)
