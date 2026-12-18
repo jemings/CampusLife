@@ -8,11 +8,13 @@ import pytest
 from campuslife_contracts import Contract, bundled_contract, contract_root
 from campuslife_contracts.fixtures import layout_problems
 from campuslife_contracts.review_vectors import (
+    discover_done_vectors,
     discover_entries_vectors,
     discover_inbox_vectors,
     discover_late_vectors,
     discover_locator_text_vectors,
     discover_moved_vectors,
+    done_vector_problems,
     entries_vector_problems,
     inbox_vector_problems,
     late_vector_problems,
@@ -205,7 +207,8 @@ def test_the_reminder_vectors_cover_what_each_language_must_agree_on():
     assert {vector.name for vector in MOVED} >= {
         "by_the_length_of_an_instant_move", "across_midnight_in_seoul", "by_the_days_of_an_all_day_move",
         "an_all_day_move_keeps_the_wall_clock_across_summer_time", "a_date_to_a_time_has_no_length",
-        "out_of_the_years_of_an_instant", "in_their_own_order",
+        "out_of_the_years_of_an_instant", "in_their_own_order", "a_wall_time_summer_time_repeats_is_its_first",
+        "two_reminders_the_move_makes_one_keep_the_first",
     }
 
 
@@ -304,11 +307,13 @@ GOOD_MOVED = {"reminders": [DAY_MS], "from": DAY_MS, "to": LATER, "moved": ["202
         ({**GOOD_MOVED, "from": None}, "from must be a date value: type"),
         ({**GOOD_MOVED, "to": "tomorrow"}, "to must be a date value: pattern"),
         ({**GOOD_MOVED, "reminders": "soon"}, "reminders are not reminders: type"),
-        ({**GOOD_MOVED, "moved": [LATER, LATER]}, "moved must be null or as many reminders as reminders: uniqueItems"),
-        ({**GOOD_MOVED, "moved": []}, "moved must be null or as many reminders as reminders"),
+        ({**GOOD_MOVED, "reminders": [DAY_MS, LATER], "moved": [LATER]}, None),
+        ({**GOOD_MOVED, "moved": [LATER, LATER]}, "moved must be null or reminders, one to as many as reminders: uniqueItems"),
+        ({**GOOD_MOVED, "moved": []}, "moved must be null or reminders, one to as many as reminders"),
+        ({**GOOD_MOVED, "moved": [LATER, DAY_MS]}, "moved must be null or reminders, one to as many as reminders"),
     ],
     ids=["passes", "no-length", "extra-member", "from-null", "to-not-a-date-value", "reminders-not-reminders",
-         "moved-repeats", "moved-short"],
+         "two-made-one", "moved-repeats", "moved-empty", "moved-longer"],
 )
 def test_a_malformed_moved_vector_has_a_problem(tmp_path, value, problem):
     vector = operation_vector_at(tmp_path, "reminders", "moved", value, discover_moved_vectors)
@@ -327,3 +332,30 @@ def test_agenda_and_reminder_vectors_sit_in_their_operations(tmp_path):
         "fixtures/reminders/case.json: not one of late, moved",
         "fixtures/reminders/late/notes.txt: not a .json file",
     ]
+
+
+DONE = discover_done_vectors(contract_root())
+
+
+def test_the_done_progress_is_one_vector():
+    assert [vector.name for vector in DONE] == ["progress"]
+    assert done_vector_problems(DONE[0], bundled_contract()) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ({"progress": ["cancelled", "completed"]}, None),
+        ({"progress": ["completed", "cancelled"]}, "progress must be progress values, sorted and each once"),
+        ({"progress": ["completed", "completed"]}, "progress must be progress values, sorted and each once"),
+        ({"progress": ["done"]}, "progress must be progress values, sorted and each once"),
+        ({"progress": []}, "progress must be progress values, sorted and each once"),
+        ({"progress": "completed"}, "progress must be progress values, sorted and each once"),
+        ({"states": []}, "members must be exactly progress"),
+        ([], "a vector is a JSON object"),
+    ],
+    ids=["passes", "unsorted", "repeated", "not-a-progress", "empty", "not-a-list", "wrong-member", "not-an-object"],
+)
+def test_a_malformed_done_vector_has_a_problem(tmp_path, value, problem):
+    vector = vector_at(tmp_path, "done", value, discover_done_vectors)
+    assert done_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
