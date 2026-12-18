@@ -4,13 +4,14 @@ The finding is a comparison Artifact on the newer Blob, its input_hashes [newer,
 `blob:<newer>|supersedes|blob:<older>` (D28). Synthetic text files and PDFs only.
 """
 
+import hashlib
 import json
 from datetime import datetime, timedelta
 
 from lecture_harness import lecture_hub, new_id
 from pdf_files import pdf_bytes
 
-from campuslife_hub import artifacts, lectures, revisions, store
+from campuslife_hub import artifacts, lectures, mutations, revisions, store
 from campuslife_hub.jobs import JobState
 from campuslife_hub.providers import Capability
 from campuslife_hub.store import Entity, EntityRef
@@ -271,3 +272,92 @@ async def test_a_new_extraction_of_a_compared_file_plans_a_new_comparison(tmp_pa
         [spec] = [spec for spec in await hub.plan(session) if spec.job_type == revisions.COMPARE]
 
     assert spec.inputs == (newer, older) and again["id"] in json.dumps(spec.params)
+
+
+async def read_again(hub, sha256, text):
+    """A new current extraction of the Blob holding text, as a reader run again makes one."""
+    extraction = await hub.core.db.read(lambda snap: artifacts.current(snap, f"blob:{sha256}", lectures.EXTRACTION))
+    body = {"v": 1, "blocks": [{"id": "1", "block_type": "paragraph", "text": text}]}
+    content = (await hub.core.blobs.put_bytes(json.dumps(body).encode())).sha256
+    later = (datetime.fromisoformat(extraction["created_at"]) + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    again = {**extraction, "id": new_id(), "created_at": later, "job_key": hashlib.sha256(new_id().encode()).hexdigest(), "content_blob": content}
+    await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, again["id"]), again))
+    return again
+
+
+async def compare_again(hub, session):
+    [spec] = [spec for spec in await hub.plan(session) if spec.job_type == revisions.COMPARE]
+    job = await hub.core.db.write(lambda tx: hub.registry.enqueue(tx, spec))
+    return spec, job
+
+
+def test_a_file_shared_again_later_does_not_give_a_direction_its_first_share_did_not():
+    """Rule N (PR7a Fix 2): A and B first shared in one Capture, B again a week later; each Blob counts from its first
+    Capture, so the pair has no direction whichever order the files come in or which session plans (re-review rr7)."""
+    t1, t2 = "2026-03-02T00:30:00.000Z", "2026-03-09T00:30:00.000Z"
+    a = a_file("week3-slides.pdf", t1, sha="a", capture="c1", attachment="x1", extraction="xa")
+    b1 = a_file("week3-slides-v2.pdf", t1, sha="b", capture="c1", attachment="x2", extraction="xb")
+    b2 = a_file("week3-slides-v2.pdf", t2, sha="b", capture="c2", attachment="x3", extraction="xb")
+
+    found = [revisions.candidates([a, b1, b2], [a]), revisions.candidates([a, b2, b1], [a]), revisions.candidates([a, b1, b2], [b2])]
+
+    assert [[pair.directed for pair in each] for each in found] == [[False], [False], [False]]
+
+
+def test_the_newer_of_two_blobs_is_the_one_first_shared_later_whatever_was_shared_again():
+    t1, t2, t3 = "2026-03-02T00:30:00.000Z", "2026-03-09T00:30:00.000Z", "2026-03-16T00:30:00.000Z"
+    a1 = a_file("week3-slides.pdf", t1, sha="a", capture="c1", attachment="x1")
+    b = a_file("week3-slides-v2.pdf", t2, sha="b", capture="c2", attachment="x2")
+    a3 = a_file("week3-slides.pdf", t3, sha="a", capture="c3", attachment="x3")
+
+    [pair] = revisions.candidates([a1, b, a3], [a3])
+
+    assert (pair.newer.sha256, pair.older.sha256, pair.directed) == ("b" * 64, "a" * 64, True)
+
+
+async def test_a_comparison_reads_the_extractions_its_job_names_not_the_current_ones(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        older, _ = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", LATE))
+        await hub.settle()
+        await read_again(hub, older, OTHER)
+        _, job = await compare_again(hub, session)
+        await read_again(hub, older, V1)
+        await hub.settle()
+        [made] = [each for each in await hub.artifacts(revisions.COMPARISON) if each["job_key"] == job.job_key]
+        body = await hub.body(made)
+
+    assert body["blocks"][0]["payload"]["revision"] is False
+
+
+async def test_a_comparison_again_that_finds_no_revision_withdraws_the_open_supersedes(tmp_path):
+    """Rule O: the Hub sets the older comparison's open supersedes Suggestion superseded; it is no user decision."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        older, _ = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", LATE))
+        await hub.settle()
+        [first] = revision_suggestions(await hub.suggestions())
+        await read_again(hub, older, OTHER)
+        await compare_again(hub, session)
+        await hub.settle()
+        found = revision_suggestions(await hub.suggestions())
+
+    assert first["state"] == "open"
+    assert [(each["id"], each["state"]) for each in found] == [(first["id"], "superseded")]
+
+
+async def test_a_comparison_again_leaves_a_supersedes_the_user_decided(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        older, _ = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", LATE))
+        await hub.settle()
+        [first] = revision_suggestions(await hub.suggestions())
+        [result] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "suggestion.dismiss", "suggestion_id": first["id"]}],
+                                         hub.core.hub_device)
+        await read_again(hub, older, OTHER)
+        await compare_again(hub, session)
+        await hub.settle()
+        found = revision_suggestions(await hub.suggestions())
+
+    assert result["result"] == "applied"
+    assert [(each["id"], each["state"]) for each in found] == [(first["id"], "dismissed")]
