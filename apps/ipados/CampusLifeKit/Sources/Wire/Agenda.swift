@@ -133,8 +133,9 @@ public enum Reminders {
     }
 
     /// The reminders moved by as much as the due time moves: an instant by its length, an all-day date by its days on the
-    /// display zone's wall clock. None when there are none to move, when a move from one shape to the other has no
-    /// length, or when a reminder would leave the years an instant holds.
+    /// display zone's wall clock, where two the wall clock makes one are kept once where the first was. None when there
+    /// are none to move, when a move from one shape to the other has no length, or when a reminder would leave the years
+    /// an instant holds.
     public static func moved(_ reminders: [Instant], from: DateValue, to: DateValue) throws -> [Instant]? {
         guard !reminders.isEmpty else { return nil }
         switch (from, to) {
@@ -145,7 +146,9 @@ public enum Reminders {
             let zone = try TimeZone.display()
             let length = Int64(after.date.daysSinceEpoch - before.date.daysSinceEpoch) * millisecondsPerDay
             let moved = reminders.map { zone.instant(atWallMilliseconds: $0.wallMilliseconds(in: zone) + length) }
-            return moved.contains(nil) ? nil : moved.compactMap { $0 }
+            guard !moved.contains(nil) else { return nil }
+            var kept = Set<Instant>()
+            return moved.compactMap { $0 }.filter { kept.insert($0).inserted }
         default:
             return nil
         }
