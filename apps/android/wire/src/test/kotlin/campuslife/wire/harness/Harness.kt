@@ -17,6 +17,7 @@ import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Material
 import campuslife.wire.Occurrence
+import campuslife.wire.Progress
 import campuslife.wire.Reminders
 import campuslife.wire.Timeline
 import campuslife.wire.captureMs
@@ -181,6 +182,9 @@ private class EntriesVector(val items: List<Item>, val window: WindowVector, val
 private class LateVector(@SerialName("due_at") val dueAt: DateValue?, val reminders: List<Instant>, val late: List<Instant>)
 
 @Serializable
+private class DoneVector(val progress: List<Progress>)
+
+@Serializable
 private class MovedVector(val reminders: List<Instant>, val from: DateValue, val to: DateValue, val moved: List<Instant>?)
 
 private fun Agenda.Entry.toVector() = EntryVector(item.id, role.wire, days.first, days.last.takeIf { end != null })
@@ -252,6 +256,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, LateVector.serializer()) { Reminders.late(it.dueAt, it.reminders) to it.late }
     } + jsonFiles(root.resolve("reminders").resolve("moved")).map { path ->
         agrees(root, path, MovedVector.serializer()) { Reminders.moved(it.reminders, it.from, it.to) to it.moved }
+    } + jsonFiles(root.resolve("done")).map { path ->
+        agrees(root, path, DoneVector.serializer()) { Agenda.DONE to it.progress.toSet() }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {

@@ -130,6 +130,10 @@ private struct LateVector: Decodable {
     }
 }
 
+private struct DoneVector: Decodable {
+    let progress: [ItemProgress]
+}
+
 private struct MovedVector: Decodable {
     let reminders: [Instant]
     let from: DateValue
@@ -230,6 +234,9 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "reminders/moved", MovedVector.self) { vector in
         (try Reminders.moved(vector.reminders, from: vector.from, to: vector.to), vector.moved)
+    }
+    all += checks(root, "done", DoneVector.self) { vector in
+        (Agenda.done, Set(vector.progress))
     }
     return all
 }
