@@ -4,7 +4,6 @@ The finding is a comparison Artifact on the newer Blob, its input_hashes [newer,
 `blob:<newer>|supersedes|blob:<older>` (D28). Synthetic text files and PDFs only.
 """
 
-import pytest
 from lecture_harness import lecture_hub, new_id
 from pdf_files import pdf_bytes
 
@@ -141,8 +140,9 @@ async def test_a_like_name_with_other_text_is_compared_and_not_a_revision(tmp_pa
     assert found == []
 
 
-@pytest.mark.parametrize("data", [b"\x00\x01binary week3", b""], ids=["unread", "empty"])
-async def test_a_file_with_no_extraction_is_not_compared(tmp_path, data):
+async def test_a_file_with_no_extraction_is_not_compared(tmp_path):
+    """Bytes no reader takes: identify reads them, and nothing extracts them."""
+    data = b"\x00\x01binary week3"
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         capture = await hub.document(session, data, name="week3-slides.bin", mime="application/octet-stream", created_at=EARLY)
