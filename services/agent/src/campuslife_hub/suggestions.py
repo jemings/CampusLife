@@ -24,9 +24,20 @@ from .db import Tx
 from .devices import DeviceId
 from .outcomes import Applied, Conflict, Outcome, Reason, Rejected
 from .store import Entity, EntityRef
-from .user_data import FIELDS_PREFIX, ITEM_DATA, ITEM_KINDS, MUTATION_DEFS, TEXT_COLUMNS, create_item, create_relation, live, patch, with_value
+from .user_data import BOUND_KEYS, FIELDS_PREFIX, ITEM_DATA, ITEM_KINDS, MUTATION_DEFS, TEXT_COLUMNS, create_item, create_relation, live, patch, with_value
 
 DECIDED = frozenset({"accepted", "dismissed"})
+DISMISSED = frozenset({"dismissed"})
+
+PAIRED_KINDS = frozenset({"assignment", "exam", "event", "opportunity"})
+"""The kinds whose open create_items of one item on other dates are a pair (#8 decision 10): a date of each can
+contradict another's. A conflict of instructions on the same date is no pair: that is one proposal (decision 5)."""
+
+PARTNER_STATES = frozenset({"open", "accepted"})
+"""The states of a pair's partner: one the user accepted stays named, so a device shows it (#8 PR7a Fix 1 rule C)."""
+
+TIME_KEYS = BOUND_KEYS[0]
+"""The time columns an Item holds together (user_data.BOUND_KEYS): a patch for another date moves them all (rule B)."""
 
 LOCATOR_ANCHORS = (("blob", "blob:"), ("capture", "capture:"))
 """What a Locator rests on, in the order rule locator_anchor reads them."""
@@ -89,17 +100,161 @@ def identity(proposed: dict) -> list:
     return [proposed["kind"], proposed.get("fields", {}).get("course_id"), _title_key(proposed["title"])]
 
 
-def _same_item(tx: Tx, proposed: dict) -> list[dict]:
-    """The create_item Suggestions of the same item (identity) and the same date, open or not, oldest first."""
+def _date(proposed: dict) -> object:
+    """The date that names an item's occurrence: due_at, or else starts_at; None for an undated one."""
+    return proposed.get("due_at", proposed.get("starts_at"))
+
+
+def _of_identity(tx: Tx, proposed: dict) -> list[dict]:
+    """The create_item Suggestions of the same item (identity), on any date, open or not, oldest first."""
     rows = tx.execute(
         "SELECT data FROM suggestions WHERE json_extract(data, '$.action') = 'create_item' AND json_extract(data, '$.proposed.kind') = ? ORDER BY rowid",
         (proposed["kind"],),
     )
-    date = proposed.get("due_at", proposed.get("starts_at"))
-    return [
-        row for row in (json.loads(data) for (data,) in rows)
-        if identity(row["proposed"]) == identity(proposed) and row["proposed"].get("due_at", row["proposed"].get("starts_at")) == date
-    ]
+    return [row for row in (json.loads(data) for (data,) in rows) if identity(row["proposed"]) == identity(proposed)]
+
+
+def _time_shape(data: dict) -> dict:
+    """The time columns an Item or a proposal holds (TIME_KEYS), all_day false the same as none."""
+    return {key: data[key] for key in TIME_KEYS if data.get(key) not in (None, False)}
+
+
+def _moved_to(item: dict, proposed: dict) -> dict:
+    """The set of a patch that gives the Item the proposal's whole time shape: each time column on which they differ,
+    from the Item's value (D18) to the proposal's, none clearing it. Empty when the Item already has that shape."""
+    have, want = _time_shape(item), _time_shape(proposed)
+    return {key: {"from": item.get(key), "to": proposed.get(key)} for key in sorted(TIME_KEYS) if have.get(key) != want.get(key)}
+
+
+class _Next(NamedTuple):
+    """What a create_item proposal becomes: action None opens nothing; otherwise the action and what it proposes, and
+    the open create_items of the item on the proposal's date the new Suggestion supersedes."""
+
+    action: str | None
+    proposed: dict | None = None
+    supersedes: tuple[dict, ...] = ()
+
+
+def _next(tx: Tx, proposed: dict, same: list[dict]) -> _Next:
+    """The rule of one item (identity, #8 decision 5) for a new proposal of it, given the item's create_items in every
+    state and the Suggestions of the proposal's own fingerprint (#8 decisions 5 and 10, PR7a Fix 1 and Fix 2):
+
+    - undated (rule A): "another date" needs a date on both sides, so an undated proposal is never paired or a patch.
+      Nothing opens when its fingerprint or the item undated was decided, when the user accepted the item, or when a
+      dated one is open; otherwise it supersedes the open undated ones (decision 5);
+    - a dated one of a paired kind whose Item the user accepted, the one proposed last (rule J): the Item's time now is
+      what it is compared with, and the rows the user accepted are history. Nothing opens when the user dismissed
+      this date, as a create_item of the item or as a patch_item of the Item, or when the Item has this time already;
+      otherwise a patch_item of the Item that moves the proposal's whole time shape onto it (rule B);
+    - any other dated one: nothing opens when its fingerprint or the item on this date was decided (decision 5);
+      otherwise a create_item.
+    A dated one supersedes the item's open ones of its date and its open undated ones (decision 5, rules D and I).
+    """
+    rows = _of_identity(tx, proposed)
+    date = _date(proposed)
+    on_date = [row for row in rows if _date(row["proposed"]) == date]
+    decided = any(row["state"] in DECIDED for row in [*same, *on_date])
+    open_on_date = tuple(row for row in on_date if row["state"] == "open")
+    if date is None:
+        if decided or any(row["state"] == "accepted" or (row["state"] == "open" and _date(row["proposed"]) is not None) for row in rows):
+            return _Next(None)
+        return _Next("create_item", proposed, open_on_date)
+    supersedes = open_on_date + tuple(row for row in rows if row["state"] == "open" and _date(row["proposed"]) is None)
+    item = _accepted_item(tx, rows) if proposed["kind"] in PAIRED_KINDS else None
+    if item is None:
+        return _Next(None) if decided else _Next("create_item", proposed, supersedes)
+    if any(row["state"] == "dismissed" for row in [*same, *on_date, *_patches_of(tx, item["id"], date)]):
+        return _Next(None)
+    moved = _moved_to(item, proposed)
+    if not moved:
+        return _Next(None)
+    return _Next("patch_item", {"entity": "item", "id": item["id"], "set": moved}, supersedes)
+
+
+def _patches_of(tx: Tx, item_id: str, date: object = None) -> list[dict]:
+    """The patch_item Suggestions of the Item that move its time, oldest first; those to date when it is given."""
+    rows = tx.execute(
+        "SELECT data FROM suggestions WHERE json_extract(data, '$.action') = 'patch_item' AND json_extract(data, '$.proposed.id') = ? ORDER BY rowid",
+        (item_id,),
+    )
+    moving = [row for row in (json.loads(data) for (data,) in rows) if _patch_shape(row) is not None]
+    return moving if date is None else [row for row in moving if _date(_patch_shape(row)) == date]
+
+
+def _patch_shape(row: dict) -> dict | None:
+    """The time columns a patch_item sets, to their values; None for a patch that moves no time."""
+    shape = {key: change["to"] for key, change in row["proposed"]["set"].items() if key in TIME_KEYS}
+    return shape or None
+
+
+def _accepted_item(tx: Tx, rows: list[dict]) -> dict | None:
+    """The Item of the item's create_item proposed last among those the user accepted; None when the Hub holds none."""
+    for row in reversed(rows):
+        if row["state"] == "accepted" and "created_item_id" in row:
+            item = store.get(tx, EntityRef(Entity.ITEM, row["created_item_id"]))
+            if item is not None:
+                return item
+    return None
+
+
+def _supersede(tx: Tx, rows: Iterable[dict], by: str) -> None:
+    for row in rows:
+        store.write(tx, EntityRef(Entity.SUGGESTION, row["id"]), {**row, "state": "superseded"})
+        _repoint(tx, row["id"], by)
+
+
+def _repoint(tx: Tx, superseded: str, by: str) -> None:
+    """Every Suggestion that names superseded among its conflicts_with names by in its place (#8 decision 10)."""
+    rows = tx.execute(
+        "SELECT data FROM suggestions WHERE EXISTS (SELECT 1 FROM json_each(data, '$.conflicts_with') WHERE value = ?)", (superseded,),
+    )
+    for row in [json.loads(data) for (data,) in rows]:
+        named = _each_once([by if each == superseded else each for each in row["conflicts_with"]])
+        _write_pairs(tx, row, [each for each in named if each != row["id"]])
+
+
+def _write_pairs(tx: Tx, row: dict, conflicts_with: list[str]) -> None:
+    """Written only when it changes, so a row's rev moves, and the changes feed sends it, only then."""
+    updated = {**row, "conflicts_with": conflicts_with} if conflicts_with else {key: value for key, value in row.items() if key != "conflicts_with"}
+    if updated != row:
+        store.write(tx, EntityRef(Entity.SUGGESTION, row["id"]), updated)
+
+
+def _held(tx: Tx, suggestion_id: str) -> bool:
+    return store.get(tx, EntityRef(Entity.SUGGESTION, suggestion_id)) is not None
+
+
+def _partner(tx: Tx, suggestion_id: str) -> bool:
+    """A Suggestion the Hub holds, open or accepted: rule C for any id conflicts_with keeps (rules E and L)."""
+    row = store.get(tx, EntityRef(Entity.SUGGESTION, suggestion_id))
+    return row is not None and row["state"] in PARTNER_STATES
+
+
+def _pair(tx: Tx, proposed: dict) -> None:
+    """Write the item's pairs (#8 decision 10, PR7a Fix 1 and Fix 2): its create_items by their date, and the
+    patch_items of each Item the user accepted for it by the time they move it to (rule K)."""
+    if proposed["kind"] not in PAIRED_KINDS:
+        return
+    rows = _of_identity(tx, proposed)
+    _pair_rows(tx, rows, lambda row: _date(row["proposed"]))
+    for item_id in _each_once(row["created_item_id"] for row in rows if row["state"] == "accepted" and "created_item_id" in row):
+        _pair_rows(tx, _patches_of(tx, item_id), _patch_shape)
+
+
+def _pair_rows(tx: Tx, rows: list[dict], when: Callable[[dict], object]) -> None:
+    """Write each open row with a time (when) with its partners as its conflicts_with: the others of rows at another
+    time, open or accepted (rules C and F). One accepted stays, so a device shows the user accepted its partner; one
+    dismissed or superseded is a partner no more, and one with no time never is (rule A). The ids it names outside
+    rows are kept while they are partners, open or accepted rows the Hub holds (rules E and L)."""
+    of_rows = {row["id"] for row in rows}
+    partners = [row for row in rows if row["state"] in PARTNER_STATES and when(row) is not None]
+    for row in rows:
+        if row["state"] != "open":
+            continue
+        mine = when(row)
+        others = [] if mine is None else [other["id"] for other in partners if when(other) != mine]
+        kept = [each for each in row.get("conflicts_with", []) if each not in of_rows and _partner(tx, each)]
+        _write_pairs(tx, row, _each_once([*kept, *others]))
 
 
 def _patch_item_key(proposed: dict, evidence: list[dict]) -> list:
@@ -137,6 +292,21 @@ def propose(
     rule whatever evidence it rests on (#8 decision 5): one the user decided is not proposed again, a note written again
     from more inputs supersedes what the older note proposed rather than opening a second Suggestion beside it, and one
     Artifact proposing the item twice keeps the first. Repeated evidence is kept once, and x-text with LF line ends.
+
+    What a create_item becomes beside the item's other Suggestions is _next's rule (#8 decision 10, PR7a Fix 1 and
+    Fix 2): an undated one is never paired or a patch, another time for an item whose Item the user accepted is a
+    patch_item of that Item, and the item's pairs are written again (_pair) whatever it becomes, nothing included. One
+    superseded is named by the one that superseded it, and an id conflicts_with names must be a Suggestion the Hub
+    holds.
+    """
+    return _propose(tx, artifact_id, action, proposed, evidence, conflicts_with, history=False)
+
+
+def _propose(
+    tx: Tx, artifact_id: str, action: str, proposed: dict, evidence: Iterable[dict], conflicts_with: Iterable[str], *, history: bool
+) -> dict | None:
+    """propose. history: the patch_item _next makes of an accepted Item, for which an accepted Suggestion of its
+    fingerprint is history and only a dismissed one is the user's no (rule J).
     """
     draft = {"id": str(uuid.uuid4()), "source_artifact_id": artifact_id, "action": action, "proposed": proposed,
              "evidence": _each_once(evidence), "state": "open"}
@@ -146,6 +316,9 @@ def propose(
     violations = [violation for violation in validate("suggestion/suggestion", draft) if violation != FINGERPRINT_TO_FILL]
     if violations:
         raise InvalidSuggestion(f"the proposal breaks the contract: {violations}")
+    unknown = [each for each in conflicts_with if not _held(tx, each)]
+    if unknown:
+        raise InvalidSuggestion(f"conflicts_with names no Suggestion the Hub holds: {unknown}")
     proposed = _with_lf_text(action, proposed)
     if accepted_write(tx, action, proposed, {}, draft["id"]) is None:
         raise InvalidSuggestion(f"the proposal cannot be accepted as proposed: no client could write it as a {action}")
@@ -163,23 +336,56 @@ def propose(
         json.loads(data)
         for (data,) in tx.execute("SELECT data FROM suggestions WHERE fingerprint = ? ORDER BY rowid", (suggestion["fingerprint"],))
     ]
-    if any(row["state"] in DECIDED for row in same):
+    if action == "create_item":
+        made = _item_proposal(tx, artifact, suggestion, same)
+        _pair(tx, proposed)
+        return made
+    blocking = DISMISSED if history else DECIDED
+    if any(row["state"] in blocking for row in same):
         return None
     still_open = [row for row in same if row["state"] == "open"]
     for row in still_open:
         if row["source_artifact_id"] == artifact_id:
             return row
-    if action == "create_item":
-        same_item = _same_item(tx, proposed)
-        if any(row["state"] in DECIDED for row in same_item):
-            return None
-        still_open += [row for row in same_item if row["state"] == "open" and row not in still_open]
+    return _opened(tx, suggestion, artifact, still_open)
+
+
+def _item_proposal(tx: Tx, artifact: dict, suggestion: dict, same: list[dict]) -> dict | None:
+    """What _next makes of a create_item: the patch_item of the accepted Item, superseding the open ones of its date,
+    the create_item, or None."""
+    becomes = _next(tx, suggestion["proposed"], same)
+    if becomes.action == "patch_item":
+        made = _propose(tx, artifact["id"], "patch_item", becomes.proposed, suggestion["evidence"], (), history=True)
+        if made is not None:
+            _supersede(tx, becomes.supersedes, made["id"])
+        return made
+    if becomes.action is None:
+        return None
+    still_open = [row for row in same if row["state"] == "open"]
+    for row in still_open:
+        if row["source_artifact_id"] == artifact["id"]:
+            return row
+    return _opened(tx, suggestion, artifact, _each_once([*still_open, *becomes.supersedes]))
+
+
+def _opened(tx: Tx, suggestion: dict, artifact: dict, still_open: list[dict]) -> dict | None:
+    """The new Suggestion, superseding still_open; None when one of them comes from an Artifact recorded no earlier."""
     if any(_recorded_no_earlier(tx, row["source_artifact_id"], _recorded_at(artifact)) for row in still_open):
         return None
     for row in still_open:
         store.write(tx, EntityRef(Entity.SUGGESTION, row["id"]), {**row, "state": "superseded"})
     store.write(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]), suggestion)
-    return suggestion
+    for row in still_open:
+        _repoint(tx, row["id"], suggestion["id"])
+    return store.get(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]))
+
+
+def withdraw(tx: Tx, suggestion: dict) -> None:
+    """The Hub takes back an open Suggestion its producer no longer stands by: superseded, with nothing in its place
+    (#8 PR7a Fix 2 rule O). It is no decision of the user's, and one the user decided stays as it is."""
+    row = store.get(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]))
+    if row is not None and row["state"] == "open":
+        store.write(tx, EntityRef(Entity.SUGGESTION, row["id"]), {**row, "state": "superseded"})
 
 
 def _targets(action: str, proposed: dict) -> list[str]:

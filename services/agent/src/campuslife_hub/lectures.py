@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING
 from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, store, suggestions
+from . import artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, revisions, store, suggestions
 from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .conflict_records import strictest_submitted_cloud_policy
@@ -390,6 +390,46 @@ def _keyed(runner: Tx | Snapshot, job_key: str) -> Job | None:
     return None if row is None else jobs.get(runner, row[0])
 
 
+def _comparable(runner: Tx | Snapshot, registry: JobRegistry, each: Input) -> revisions.File | None:
+    """A session file as revisions compares it: read, with its current extraction, and of the family identify read;
+    None else."""
+    if not each.is_file or not _read(runner, registry, each.attachment):
+        return None
+    found = dict(registry.statuses)[FILES_PLANNER](runner, each.attachment["id"])
+    extraction = None if found is None or found.detected_mime is None else artifacts.current(runner, f"blob:{each.sha256}", EXTRACTION)
+    if extraction is None:
+        return None
+    return revisions.File(each.attachment, each.capture, revisions.family(found.detected_mime), extraction["id"])
+
+
+def _sessions_of_course(runner: Tx | Snapshot, course_id: str) -> list[str]:
+    rows = runner.execute(
+        "SELECT id FROM items WHERE json_extract(data, '$.kind') = ? AND json_extract(data, '$.fields.course_id') = ?"
+        " AND json_extract(data, '$.deleted_at') IS NULL ORDER BY rowid",
+        (LECTURE_SESSION, course_id),
+    ).fetchall()
+    return [session_id for (session_id,) in rows]
+
+
+def revision_specs(runner: Tx | Snapshot, registry: JobRegistry, session: dict) -> list[JobSpec]:
+    """The compare.revision jobs a session's files need (decision 9): each pair of one of its files and a file of a
+    session of the same course that revisions.candidates finds, not compared before as they read now (rule H)."""
+    mine = [found for each in session_inputs(runner, session["id"]) if (found := _comparable(runner, registry, each)) is not None]
+    course_id = session.get("fields", {}).get("course_id")
+    if not mine or course_id is None:
+        return []
+    files = [
+        found for session_id in _sessions_of_course(runner, course_id) for each in session_inputs(runner, session_id)
+        if (found := _comparable(runner, registry, each)) is not None
+    ]
+    specs = []
+    for pair in revisions.candidates(files, mine):
+        spec = revisions.spec(pair)
+        if _keyed(runner, jobs.job_key(spec, registry.pipeline(revisions.COMPARE))) is None:
+            specs.append(spec)
+    return specs
+
+
 def plan_session(
     runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
     reprocess: str | None = None, captures: Collection[str] = frozenset(), regenerate: str | None = None,
@@ -403,12 +443,13 @@ def plan_session(
     (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
     input's job is planned whatever its policy, so one the policy blocks says so and can be retried when the policy
     changes (decision 10). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
-    input's job is."""
+    input's job is. The comparisons of its files with the course's (revision_specs, PR7a decision 9) come first; the
+    note does not wait for them."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
         return []
     routes = provider_settings.read(runner).routes
-    planned: list[JobSpec] = []
+    planned: list[JobSpec] = revision_specs(runner, registry, session)
     settled = True
     read: list[str] = []
     made_of: list[str] = []
@@ -1110,6 +1151,7 @@ class Lectures:
         registry.handle(SEE, SEE_PIPELINE, self.see)
         registry.handle(OCR, OCR_PIPELINE, self.read_pages)
         registry.handle(NOTE, NOTE_PIPELINE, self.note)
+        registry.handle(revisions.COMPARE, revisions.COMPARE_PIPELINE, revisions.compare)
         registry.plan(PLANNER, self.plan)
         for job_type in (TRANSCRIBE, SEE, OCR, IDENTIFY, *self.files.extractors):
             registry.on_end(job_type, self.ended)
