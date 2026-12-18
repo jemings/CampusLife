@@ -18,7 +18,7 @@ from .db import Snapshot, Tx
 from .store import Entity, EntityRef
 
 
-TIMED = frozenset({"audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg", "audio/webm", "audio/flac", "video/mp4", "video/webm"})
+TIMED = frozenset({"audio/mp4", "audio/mpeg", "audio/aac", "audio/wav", "audio/ogg", "audio/webm", "audio/flac", "video/mp4", "video/webm"})
 """What the local UI plays from a place in it."""
 STILL = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 """What the local UI shows as a picture. Neither list holds a type a browser runs as a page, such as svg or html."""

@@ -274,10 +274,10 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     for each in inputs:
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
         if each.is_file:
-            # A file's text goes to the note whether or not a route reads its pages, so a page reading waiting for a
-            # provider (named below) does not hide it.
-            read_pages = lectures.input_job(snap, each) is not None
-            held = kept_by_policy(Capability.GENERATE, effective) or read_pages and kept_by_policy(lectures.CAPABILITY[lectures.OCR], effective)
+            # A file's text goes to the note whether or not a route reads it (its pages, its picture or its sound), so
+            # a job of its own waiting for a provider (named below) does not hide it.
+            own_job = lectures.input_job(snap, each)
+            held = kept_by_policy(Capability.GENERATE, effective) or own_job is not None and kept_by_policy(lectures.CAPABILITY[own_job.job_type], effective)
         else:
             own_capability = lectures.CAPABILITY[each.job_type]
             held = sendable(own_capability) and (kept_by_policy(own_capability, effective) or kept_by_policy(Capability.GENERATE, effective))

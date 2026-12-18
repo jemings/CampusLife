@@ -1,4 +1,4 @@
-"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15, and PR6a): what the Hub makes of the recordings,
+"""Lecture sessions (#8; decisions 1, 2, 3, 6, 7, 12, 13, 14 and 15, and PR6a–6d): what the Hub makes of the recordings,
 photos and files about a lecture_session Item.
 
 Each audio_segment Blob is transcribed by a job of its own (transcribe.segment): ffmpeg decodes it, audio.pieces cuts
@@ -25,7 +25,9 @@ A file whose extraction found pages without a text layer (a scanned PDF) has tho
 (ocr.pdf, decision 6; ocr_spec): the extractor child draws each page as a PNG, the Hub sends it through the gateway as
 SEE, keeping each page read in the job's work directory so a retry or an approval sends only the pages left, and the
 ocr Artifact, subject the PDF's Blob, holds a page block for each page read. The note waits for it too and reads its
-blocks after the file's text.
+blocks after the file's text. A file identify reads as a JPEG or a PNG is seen as a photo is (PR6c decision 7), and one
+it reads as audio is heard as a recording segment is (PR6d decision 2), by the same job, anchored on its Blob: its
+transcript's spans are of the file, which is no recording of the lecture, and the note labels them (audio file NAME).
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
 model set when it was planned (D4: they are part of what a job is), or none when none was set, and then it uses
 whatever is set when it runs; the Artifact records the one the gateway sent to.
@@ -52,8 +54,8 @@ from typing import TYPE_CHECKING
 from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import artifacts, citations, jobs, jpeg, mutations, png_meta, policy, store, suggestions
-from .audio import NotPcm, Piece, pieces
+from . import artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, store, suggestions
+from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
@@ -63,7 +65,7 @@ from .extract.framework import PLANNER as FILES_PLANNER
 from .extract.limits import Limits
 from .extract.protocol import Op
 from .extract.running import Answer, run_child, unsafe
-from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder
+from .ffmpeg_tool import CannotStart, DecodeFailed, Decoder, Window
 from .image_time import LOW, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
@@ -103,10 +105,17 @@ NOTE_PIPELINE = Pipeline("lecture.note-2", prompt_version="lecture.note-2")
 UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
 """The job each role of an input gets."""
 FILE_ROLES = frozenset({"file", "text"})
+"""The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
 SEEN_IMAGES = frozenset({formats.JPEG, formats.PNG})
 """The types of a session's file (role file, by identify) that are seen as a photo is (PR6c decision 7); HEIC and WEBP
 are not (needs_conversion, as for a photo)."""
-"""The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
+HEARD_AUDIO = frozenset({formats.WAV, formats.MP3, formats.AAC, formats.M4A})
+"""The types of a session's file (role file, by identify) that are transcribed as a recording segment is (PR6d decision
+2): audio only, each one media.TIMED plays. A video (video/mp4, video/quicktime), its sound among it, is not: D33
+leaves its frames without an owner, and #8 takes audio alone."""
+LONGEST_HEARD_S = 6 * 3600
+"""Not measured (측정하지 않음, [사내] #138 item 13): a long lecture day. An imported file the media extractor reads as
+longer is not decoded or sent (unsafe_input); one up to it is decoded ffmpeg_tool.LONGEST_DECODED_S at a time."""
 EXTRACTION = "extraction"
 UNREAD_BLOCK_TYPES = frozenset({"media_info", "archive_listing"})
 """Extraction blocks that say what a file holds rather than what it says, left out of the note."""
@@ -117,6 +126,7 @@ SETTLED = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED, JobS
 DECODED = "decoded.wav"
 DECODING = "decoding"
 HEARD = "heard"
+WINDOW_HEARD = "window.json"
 """Where a segment's job keeps, between its attempts, what each piece was heard to say: a piece sent before a later one
 failed is not sent (and paid for) again. It goes with the job's work directory: when the job is over (the runner),
 when a purge takes the recording, and when the Hub opens, so a restart sends again."""
@@ -248,7 +258,8 @@ class Input:
 def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
     """The audio_segment, photo and file Attachments about the session, linked one by one or by their Capture: by
     Capture (created_at, id), a Capture's segments in seq order before its photos and files in the order committed; a
-    Blob once."""
+    Blob once, as a segment or a photo when it is one, whichever Capture came first, so its place on the recording and
+    its citation are the recording's (PR6d Fix 1)."""
     sources = runner.execute(
         "SELECT json_extract(data, '$.from') FROM relations WHERE json_extract(data, '$.type') = 'about' AND json_extract(data, '$.to') = ?",
         (f"{Entity.ITEM}:{session_id}",),
@@ -271,10 +282,12 @@ def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
         if captures[capture_id] is not None:
             held.append((rowid, attachment, captures[capture_id]))
     held.sort(key=lambda each: (each[2]["created_at"], each[2]["id"], each[1]["role"] != "audio_segment", each[1].get("seq", 0), each[0]))
-    inputs: dict[str, Input] = {}
-    for _, attachment, capture in held:
-        inputs.setdefault(attachment["blob_sha256"], Input(attachment, capture))
-    return list(inputs.values())
+    chosen: dict[str, tuple[int, Input]] = {}
+    for position, (_, attachment, capture) in enumerate(held):
+        kept = chosen.get(attachment["blob_sha256"])
+        if kept is None or kept[1].is_file and attachment["role"] in UPSTREAM:
+            chosen[attachment["blob_sha256"]] = (position, Input(attachment, capture))
+    return [each for _, each in sorted(chosen.values(), key=lambda kept: kept[0])]
 
 
 def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[str]:
@@ -339,14 +352,22 @@ def _read(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> boo
     return all(job.state in SETTLED for job in found.jobs)
 
 
-def _seen_as_image(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> bool:
-    """Whether a session's file is an image the note sees (PR6c decision 7): role file, and a JPEG or a PNG by what
-    identify read of its bytes (the file pipeline's status, as _read reads it). Its SEE job is a photo's: the same
-    spec, so the same bytes are seen once whichever role brought them (D2)."""
+def _file_job_type(runner: Tx | Snapshot, registry: JobRegistry, attachment: dict) -> str | None:
+    """The lecture job that reads a session's file as it reads a photo or a recording segment, by what identify read of
+    its bytes (the file pipeline's status, as _read reads it), for role file only: SEE for a JPEG or a PNG (PR6c
+    decision 7), TRANSCRIBE for audio (PR6d decision 2); None for any other file, whose extraction the note reads.
+    The job is the photo's or the segment's own: the same spec, anchored on the Blob, so the same bytes are seen or
+    heard once whichever role brought them (D2)."""
     if attachment.get("role") != "file":
-        return False
+        return None
     found = dict(registry.statuses)[FILES_PLANNER](runner, attachment["id"])
-    return found is not None and found.detected_mime in SEEN_IMAGES
+    if found is None:
+        return None
+    if found.detected_mime in SEEN_IMAGES:
+        return SEE
+    if found.detected_mime in HEARD_AUDIO:
+        return TRANSCRIBE
+    return None
 
 
 def _route(routes: Mapping[Capability, Route], capability: Capability) -> dict | None:
@@ -375,7 +396,8 @@ def plan_session(
 ) -> list[JobSpec]:
     """What the session needs (decision 3): a job for each input that has none, or, under a reprocess, for each input
     of captures, a file's page reading among them once it is read (ocr_spec, PR6b decision 6, from its extraction in
-    blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
+    blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7), or the
+    transcription of one it reads as audio, a recording segment's own (PR6d decision 2); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
     that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then each
     file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
     (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
@@ -401,8 +423,7 @@ def plan_session(
             if not _read(runner, registry, each.attachment):
                 settled = False
                 continue
-            if _seen_as_image(runner, registry, each.attachment):
-                job_type = SEE
+            job_type = _file_job_type(runner, registry, each.attachment)
         if job_type is None:
             reading = ocr_spec(runner, blobs, each.sha256, reprocess=nonce)
             if reading is not None:
@@ -470,13 +491,13 @@ not started beside it."""
 
 
 def input_job(runner: Tx | Snapshot, each: Input) -> Job | None:
-    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6)
-    or the seeing of an image file (PR6c decision 7), None for a file with neither, which the file pipeline alone
-    reads."""
+    """The latest job of an input of a session: a recording segment's or photo's, or a file's page reading (decision 6),
+    the seeing of an image file (PR6c decision 7) or the hearing of an audio file (PR6d decision 2), None for a file
+    with none of those, which the file pipeline alone reads."""
     subject = f"blob:{each.sha256}"
     if each.job_type is not None:
         return _latest(runner, each.job_type, subject)
-    return _latest(runner, OCR, subject) or _latest(runner, SEE, subject)
+    return _latest(runner, OCR, subject) or _latest(runner, SEE, subject) or _latest(runner, TRANSCRIBE, subject)
 
 
 def seen_images(runner: Tx | Snapshot, session_id: str) -> list[Input]:
@@ -773,9 +794,12 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
     return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources), recordings)
 
 
-def _label(each: Input, block: Mapping) -> str:
-    """How the prompt names where a block comes from: (photo), or (file NAME p.N) with the file's name, which is the
-    user's text and so cannot pass for a mark (citations.unmarked), and the page of a PDF page block."""
+def _label(each: Input, block: Mapping, heard: bool) -> str:
+    """How the prompt names where a block comes from: (photo); nothing for a recording's transcript; or (file NAME p.N)
+    with the file's name, which is the user's text and so cannot pass for a mark (citations.unmarked), and the page of
+    a PDF page block, or (audio file NAME) when the block was heard, the transcript of an imported audio file (PR6d
+    decision 2), which is no recording of the lecture and has no place on one. A subtitle file's cues cite spans of
+    the file too, so what the input is decides, not the block's refs."""
     if each.attachment["role"] == "photo":
         return "(photo) "
     if not each.is_file:
@@ -784,7 +808,7 @@ def _label(each: Input, block: Mapping) -> str:
     if name and len(name) > LABEL_NAME_CHARS:
         name = name[:LABEL_NAME_CHARS] + "…"
     page = next((ref["page"] for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)), None)
-    parts = ["file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
+    parts = [*(["audio"] if heard else []), "file", *([citations.unmarked(name)] if name else []), *([f"p.{page}"] if page is not None else [])]
     return f"({' '.join(parts)}) "
 
 
@@ -907,6 +931,71 @@ def _keep_heard(kept: Path, index: int, piece: Piece, heard: _Heard) -> None:
     written = kept / f"{index}.json.part"
     written.write_text(json.dumps({"start_ms": piece.start_ms, "end_ms": piece.end_ms, "text": heard.text, "route": route}, ensure_ascii=False), encoding="utf-8")
     written.replace(kept / f"{index}.json")
+
+
+@functools.lru_cache(maxsize=1024)
+def _stated_ms(path: Path) -> int | None:
+    """How long the media extractor read an audio file to play (its media_info block's duration), from the extraction
+    body at path; None when it states none. A body is a Blob and never changes, so a process reads it once."""
+    body = json.loads(path.read_bytes())
+    for block in body["blocks"]:
+        if block.get("block_type") == "media_info":
+            duration = (block.get("payload") or {}).get("duration_ms")
+            return duration if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0 else None
+    return None
+
+
+def _windows(length_ms: int | None) -> list[Window | None]:
+    """The windows a Blob is decoded in: the whole of it (None) when its length is not known, as a recording's
+    segment's is not; else ffmpeg_tool.LONGEST_DECODED_S each, the last running to the end, so a length the extractor
+    read short (an MP3's, estimated from its first frames) loses nothing."""
+    if length_ms is None:
+        return [None]
+    step = ffmpeg_tool.LONGEST_DECODED_S * 1000
+    return [(start, step if start + step < length_ms else None) for start in range(0, length_ms, step)]
+
+
+def _kept(heard: Path, window: Window | None) -> Path:
+    return heard if window is None else heard / str(window[0])
+
+
+def _left(heard: Path, window: Window, length_ms: int, route: Route) -> Audio:
+    """What is left to send of a window, judged before it is decoded: its length less the pieces route heard of it,
+    and a second for the rounding up of each piece past the first it may be cut into (pieces are at least
+    audio.SHORTEST_MS), so the estimate covers what its pieces are judged at once cut. No bytes are read for it."""
+    start, length = window
+    whole = (length_ms - start) if length is None else length
+    heard_ms = 0
+    for kept_piece in _kept(heard, window).glob("[0-9]*.json"):
+        try:
+            read = json.loads(kept_piece.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(read, dict) and read.get("route") == {"provider": route.provider, "model": route.model}:
+            span = read.get("end_ms", 0) - read.get("start_ms", 0)
+            heard_ms += span if isinstance(span, int) and span > 0 else 0
+    left = max(0, whole - heard_ms)
+    return Audio(b"", "audio/wav", left + 1000 * (max(1, left // SHORTEST_MS) - 1))
+
+
+def _window_heard(heard: Path, window: Window | None, route: Route) -> list[tuple[int, int, str]] | None:
+    """The spans and text of a window route heard whole on an earlier attempt, or None."""
+    if window is None:
+        return None
+    try:
+        kept = json.loads((_kept(heard, window) / WINDOW_HEARD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(kept, dict) or kept.get("route") != {"provider": route.provider, "model": route.model}:
+        return None
+    return [(start, end, text) for start, end, text in kept["spans"]]
+
+
+def _keep_window(kept: Path, spans: list[tuple[int, int, str]], route: Route) -> None:
+    kept.mkdir(parents=True, exist_ok=True)
+    written = kept / f"{WINDOW_HEARD}.part"
+    written.write_text(json.dumps({"spans": spans, "route": {"provider": route.provider, "model": route.model}}, ensure_ascii=False), encoding="utf-8")
+    written.replace(kept / WINDOW_HEARD)
 
 
 def _sendable(data: bytes) -> Image | Failed:
@@ -1058,7 +1147,11 @@ class Lectures:
         """Decode the segment, cut it and send each piece to one route: the job's, or, for a job planned before one was
         set, the one set as this attempt starts; with neither, the job waits as not set up and sends nothing. A piece
         that route heard before (kept in the job's work directory between its attempts) is not sent again. A decode that ran out of time (DecodeTimedOut) is raised, so the runner
-        tries the job again later rather than failing the segment as corrupt."""
+        tries the job again later rather than failing the segment as corrupt.
+
+        A Blob the media extractor read the length of, an imported audio file (PR6d Fix 1), is judged whole from that
+        length before anything is decoded, refused as unsafe_input past LONGEST_HEARD_S, and decoded a window of
+        ffmpeg_tool.LONGEST_DECODED_S at a time (_windows); a window heard whole is neither decoded nor sent again."""
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, TRANSCRIPT)) is not None:
             return Succeeded()
         if self.decoder is None:
@@ -1070,11 +1163,51 @@ class Lectures:
         sha256 = job.inputs[0]
         source = _held(context, sha256)
         work = context.work_dir(job)
+        inputs = [f"blob:{sha256}"]
+        extracted = await context.db.read(lambda snap: artifacts.current(snap, f"blob:{sha256}", EXTRACTION))
+        length_ms = None if extracted is None else await asyncio.to_thread(_stated_ms, context.blobs.path_of(extracted["content_blob"]))
+        if length_ms is not None and length_ms > LONGEST_HEARD_S * 1000:
+            return Failed(f"the file plays {length_ms // 1000} s, longer than the {LONGEST_HEARD_S} s the Hub transcribes", OutcomeCode.UNSAFE_INPUT)
+        windows = _windows(length_ms)
+        done = await asyncio.to_thread(lambda: {index: _window_heard(work / HEARD, window, route) for index, window in enumerate(windows)})
+        if length_ms is not None:
+            left = [_left(work / HEARD, window, length_ms, route) for index, window in enumerate(windows) if done[index] is None]
+            if left:
+                judged = await gateway.judge(Capability.TRANSCRIBE, inputs, left, job_key=job.job_key, route=route)
+                if isinstance(judged, Denied):
+                    return judged.blocked()
+                if isinstance(judged, AlreadyMade):
+                    return Succeeded()
+        spans: list[tuple[int, int, str]] = []
+        for index, window in enumerate(windows):
+            heard = done[index]
+            if heard is None:
+                heard = await self._hear(job, context, gateway, route, source, work, window)
+                if not isinstance(heard, list):
+                    return heard
+            spans += heard
+        blocks = []
+        for start_ms, end_ms, text in spans:
+            if text:
+                ref = {"v": 1, "kind": "media_time", "blob": sha256, "start_ms": start_ms, "end_ms": end_ms}
+                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": text, "refs": [ref]})
+        used = route if spans else None
+        body = {"v": 1, "blob": sha256, "blocks": blocks}
+        return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
+
+    async def _hear(
+        self, job: Job, context: JobContext, gateway: ProviderGateway, route: Route, source: Path, work: Path, window: Window | None,
+    ) -> list[tuple[int, int, str]] | Finished:
+        """Decode the window (the whole segment for None), cut it and send each piece not heard before: the spans, on
+        the whole file, and text of its pieces, or how the job ends."""
+        assert self.decoder is not None
+        offset = 0 if window is None else window[0]
+        kept = _kept(work / HEARD, window)
         decoding = work / DECODING
         shutil.rmtree(decoding, ignore_errors=True)
         decoding.mkdir(parents=True)
         try:
-            await self.decoder.decode(source, decoding / DECODED, decoding)
+            await self.decoder.decode(source, decoding / DECODED, decoding, *([] if window is None else [window]))
             cut = await asyncio.to_thread(pieces, decoding / DECODED)
         except CannotStart as error:
             return Blocked(OutcomeCode.NEEDS_CONVERSION, f"{error}; once it is back, retry")
@@ -1082,8 +1215,8 @@ class Lectures:
             return Failed(f"the segment could not be decoded: {error}", OutcomeCode.CORRUPT)
         finally:
             shutil.rmtree(decoding, ignore_errors=True)
-        inputs = [f"blob:{sha256}"]
-        heard = await asyncio.to_thread(_heard_before, work / HEARD, cut, route)
+        inputs = [f"blob:{job.inputs[0]}"]
+        heard = await asyncio.to_thread(_heard_before, kept, cut, route)
         unheard = [(index, piece, Audio(piece.wav, "audio/wav", piece.duration_ms)) for index, piece in enumerate(cut) if index not in heard]
         if unheard:
             judged = await gateway.judge(Capability.TRANSCRIBE, inputs, [audio for _, _, audio in unheard], job_key=job.job_key, route=route)
@@ -1098,15 +1231,11 @@ class Lectures:
             if isinstance(answered, AlreadyMade):
                 return Succeeded()
             heard[index] = _Heard(_text(answered.reply.text), answered.route)
-            await asyncio.to_thread(_keep_heard, work / HEARD, index, piece, heard[index])
-        blocks = []
-        for index, piece in enumerate(cut):
-            if heard[index].text:
-                ref = {"v": 1, "kind": "media_time", "blob": sha256, "start_ms": piece.start_ms, "end_ms": piece.end_ms}
-                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "paragraph", "text": heard[index].text, "refs": [ref]})
-        used = route if cut else None
-        body = {"v": 1, "blob": sha256, "blocks": blocks}
-        return await _recorded(context, job, TRANSCRIPT, body, "artifact/transcript", route=used)
+            await asyncio.to_thread(_keep_heard, kept, index, piece, heard[index])
+        spans = [(offset + piece.start_ms, offset + piece.end_ms, heard[index].text) for index, piece in enumerate(cut)]
+        if window is not None:
+            await asyncio.to_thread(_keep_window, kept, spans, route)
+        return spans
 
     async def see(self, job: Job, context: JobContext) -> Finished:
         """Describe a photo, or an image file of a session (PR6c decision 7): a JPEG with only the segments a decoder
@@ -1211,7 +1340,7 @@ class Lectures:
                 places = []
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
                     places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
-                held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block)) for block in body["blocks"]
+                held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block, source.artifact["artifact_type"] == TRANSCRIPT)) for block in body["blocks"]
                          if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
             return held
 

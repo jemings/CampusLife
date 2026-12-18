@@ -9,7 +9,8 @@ retried.
 
 A segment's bytes are the phone's and not trusted: ffmpeg reads only local files and only the formats a recorder
 writes, so a segment that is a playlist or a concat list cannot make it read anything else, and a segment that
-decodes to more than an hour stops there and is refused.
+decodes to more than an hour stops there and is refused. An imported file longer than that is decoded a window of
+at most an hour at a time (PR6d Fix 1), so no one decode is longer.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ threads (CI, 2026-12-07)."""
 STDOUT_MAX_BYTES = 64 << 10
 STDERR_CHARS = 200
 LONGEST_DECODED_S = 3600
-"""A segment is about five minutes; one that decodes to an hour is not a recorder's."""
+"""A segment is about five minutes; one that decodes to an hour is not a recorder's. It is also the longest window of
+an imported file one decode makes, which bounds what a decode holds."""
 DECODED_MAX_BYTES = LONGEST_DECODED_S * 16_000 * 2 + 4096
 FORMATS = "mov,matroska,ogg,wav,mp3,aac,flac"
 """The containers a recorder writes: MPEG-4 (Android's AAC), Matroska/WebM, Ogg, WAV, MP3, ADTS AAC and FLAC."""
@@ -55,17 +57,28 @@ class DecodeTimedOut(Exception):
     fault: not a DecodeFailed, and the job runs again later."""
 
 
+Window = tuple[int, int | None]
+"""Where a decode starts in the file and how long it runs, in ms; a length of None runs to the file's end."""
+
+
 class Decoder(Protocol):
-    async def decode(self, source: Path, out: Path, work: Path) -> None:
-        """Decode the segment at source to 16 kHz mono 16-bit PCM WAV at out, working in work; DecodeFailed if not,
-        DecodeTimedOut when it ran out of time."""
+    async def decode(self, source: Path, out: Path, work: Path, window: Window | None = None) -> None:
+        """Decode the segment at source, or the window of it, to 16 kHz mono 16-bit PCM WAV at out, working in work;
+        DecodeFailed if not, DecodeTimedOut when it ran out of time."""
 
 
-def decode_command(tool: tuple[str, ...], source: Path, out: Path) -> list[str]:
-    """One decoder, filter and encoder thread each, so what a decode takes does not grow with the Hub's cores."""
+def _seconds(ms: int) -> str:
+    return f"{ms // 1000}.{ms % 1000:03d}"
+
+
+def decode_command(tool: tuple[str, ...], source: Path, out: Path, window: Window | None = None) -> list[str]:
+    """One decoder, filter and encoder thread each, so what a decode takes does not grow with the Hub's cores. A window
+    is picked as the input is read (-ss and -t before -i)."""
+    start, length = window or (0, None)
+    picked = [*(["-ss", _seconds(start)] if start else []), *(["-t", _seconds(length)] if length is not None else [])]
     return [
         *tool, "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
-        "-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-threads", "1", "-i", str(source),
+        "-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-threads", "1", *picked, "-i", str(source),
         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-threads", "1", "-map_metadata", "-1", "-bitexact",
         "-fs", str(DECODED_MAX_BYTES), "-f", "wav", "-y", str(out),
     ]
@@ -82,10 +95,10 @@ class FFmpeg:
     tool: tuple[str, ...]
     version: str
 
-    async def decode(self, source: Path, out: Path, work: Path) -> None:
+    async def decode(self, source: Path, out: Path, work: Path, window: Window | None = None) -> None:
         try:
             ran = await isolate.run(
-                decode_command(self.tool, source, out), stdin=None, timeout_s=DECODE_TIMEOUT_S, mem_bytes=MEM_BYTES,
+                decode_command(self.tool, source, out, window), stdin=None, timeout_s=DECODE_TIMEOUT_S, mem_bytes=MEM_BYTES,
                 stdout_max_bytes=STDOUT_MAX_BYTES, cwd=work, env=office.tool_env(work),
             )
         except OSError as error:

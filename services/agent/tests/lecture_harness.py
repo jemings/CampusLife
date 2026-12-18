@@ -12,6 +12,7 @@ import html
 import json
 import re
 import uuid
+import wave
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,7 @@ from campuslife_hub.audit import AuditEvent
 from campuslife_hub.core import open_core
 from campuslife_hub.extract import extractors
 from campuslife_hub.extract.framework import Files
+from campuslife_hub.ffmpeg_tool import DecodeFailed
 from campuslife_hub.job_runner import JobContext, JobRegistry, JobRunner
 from campuslife_hub.lectures import Lectures, plan_session
 from campuslife_hub.providers import Capability, Route
@@ -109,13 +111,32 @@ def timeline(durations_ms) -> dict:
 
 @dataclass
 class CopyDecoder:
-    """Decodes a segment by copying it: the tests' segments are already what the decoder makes."""
+    """Decodes a segment by copying it: the tests' segments are already what the decoder makes. A window (start_ms,
+    length_ms) copies that span of the WAV's samples, as ffmpeg's -ss and -t would; bytes that are no WAV do not decode
+    then, as they would not in ffmpeg. A window of no length runs to the end."""
 
     calls: list[Path] = field(default_factory=list)
+    windows: list[tuple[int, int] | None] = field(default_factory=list)
 
-    async def decode(self, source: Path, out: Path, work: Path) -> None:
+    async def decode(self, source: Path, out: Path, work: Path, window: tuple[int, int | None] | None = None) -> None:
         self.calls.append(source)
-        out.write_bytes(source.read_bytes())
+        self.windows.append(window)
+        if window is None:
+            out.write_bytes(source.read_bytes())
+            return
+        try:
+            with wave.open(str(source), "rb") as reader:
+                rate = reader.getframerate()
+                reader.setpos(min(reader.getnframes(), window[0] * rate // 1000))
+                frames = reader.readframes(reader.getnframes() if window[1] is None else window[1] * rate // 1000)
+                shape = (reader.getnchannels(), reader.getsampwidth(), rate)
+        except (wave.Error, EOFError) as error:
+            raise DecodeFailed(f"no WAV: {error}") from None
+        with wave.open(str(out), "wb") as writer:
+            writer.setnchannels(shape[0])
+            writer.setsampwidth(shape[1])
+            writer.setframerate(shape[2])
+            writer.writeframes(frames)
 
 
 @dataclass

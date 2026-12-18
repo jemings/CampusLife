@@ -108,6 +108,28 @@ async def test_a_real_ffmpeg_reads_a_wav_segment_too(ffmpeg, tmp_path):
     assert RATE == 16_000
 
 
+@pytest.mark.ffmpeg
+async def test_a_real_ffmpeg_decodes_a_window_of_a_file_and_the_last_window_to_its_end(ffmpeg, tmp_path):
+    """An imported file longer than LONGEST_DECODED_S is decoded a window at a time (PR6d Fix 1): -ss and -t pick it."""
+    source = tmp_path / "lecture.wav"
+    source.write_bytes(wav([(12_000, True)], rate=44_100))
+    probed = await ffmpeg_tool.probe_installed(ffmpeg)
+
+    await probed.tool.decode(source, tmp_path / "middle.wav", tmp_path, (4_000, 5_000))
+    await probed.tool.decode(source, tmp_path / "last.wav", tmp_path, (9_000, None))
+
+    assert abs(played_ms((tmp_path / "middle.wav").read_bytes()) - 5_000) < 50
+    assert abs(played_ms((tmp_path / "last.wav").read_bytes()) - 3_000) < 50
+
+
+def test_a_window_is_picked_before_the_input_is_read():
+    argv = ffmpeg_tool.decode_command(("ffmpeg",), Path("lecture"), Path("decoded.wav"), (3_600_000, 3_600_000))
+
+    assert argv[argv.index("-ss") + 1] == "3600.000" and argv[argv.index("-t") + 1] == "3600.000"
+    assert max(argv.index("-ss"), argv.index("-t")) < argv.index("-i")
+    assert "-ss" not in ffmpeg_tool.decode_command(("ffmpeg",), Path("lecture"), Path("decoded.wav"), (0, None))
+
+
 def test_a_decode_reads_only_local_files_in_a_recorders_formats():
     """What keeps a segment from making ffmpeg read anything else: both whitelists, given before the input."""
     argv = ffmpeg_tool.decode_command(("ffmpeg",), Path("segment"), Path("decoded.wav"))
