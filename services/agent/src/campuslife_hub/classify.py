@@ -10,7 +10,9 @@ ends (an end hook) otherwise. A Blob nothing readable was read off (an image, an
 is not classified. The pages of a PDF read without a text layer are read first (lectures.ocr_spec, #8 decision 6).
 
 The job's params name the extraction and the page reading it reads by Artifact id, so reading the Blob again makes a
-new job and the same reading is never sent twice (D4). The prompt holds their text blocks, each marked with an alias,
+new job and the same reading is never sent twice (D4). A job looks again when it runs, as an allow on a session's page
+or the Captures page lets every job it held back go: it fails, saying why and sending nothing, once no Capture holding
+its Blob is unclassified or what it reads is no longer the Blob's current reading. The prompt holds their text blocks, each marked with an alias,
 up to CLASSIFY_PROMPT_CHARS; the model cites aliases, and the Hub turns each it held into the block's own Locators (D13),
 a snapshot's doc_path refs as they are (decision 12). Each event, announcement and opportunity it names is proposed as
 that kind, and a deadline as a task: an unclassified Capture names no course, which an assignment needs. The Hub's
@@ -33,7 +35,7 @@ from .artifacts import WEB_SNAPSHOT
 from .db import Snapshot, Tx
 from .extract.framework import IDENTIFY, Source, attachment_source, snapshot_source
 from .ingest import CaptureView
-from .jobs import Failed, Finished, Job, JobSpec, Pipeline, Succeeded
+from .jobs import Failed, Finished, Job, JobSpec, JobState, Pipeline, Succeeded
 from .lectures import EXTRACTION, OCR, OCR_PIPELINE, OCR_TEXT, SETTLED, UNREAD_BLOCK_TYPES
 from .providers import Capability, Prompt
 from .providers import settings as provider_settings
@@ -121,8 +123,9 @@ def _holders(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, Source]]:
 
 def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: Source) -> list[JobSpec]:
     """What classifying the Source's Blob needs now: nothing while it is being read or when nothing readable was read
-    off it; the page reading of its scanned pages first (lectures.ocr_spec), and once that has ended, whatever it
-    ended as, the classification of its current extraction and of the pages read."""
+    off it; the page reading of its scanned pages first (lectures.ocr_spec), and once that has ended, succeeded or
+    failed, the classification of its current extraction and of the pages read. A page reading held back (BLOCKED)
+    has not ended: a retry runs it, and its end plans the classification then, once (#185 review)."""
     subject = f"blob:{source.sha256}"
     found = files.source_status(runner, source)
     if found.detected_mime is None or any(job.state not in SETTLED for job in found.jobs):
@@ -136,7 +139,7 @@ def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: S
         job = lectures._latest(runner, OCR, subject) or lectures._keyed(runner, jobs.job_key(reading, OCR_PIPELINE))
         if job is None:
             return [reading]
-        if job.state not in SETTLED:
+        if job.state not in SETTLED or (job.state is JobState.BLOCKED and not jobs.is_released(job)):
             return []
         pages = artifacts.current(runner, subject, OCR_TEXT)
     if pages is None and not _readable(blobs.path_of(made["content_blob"])):
@@ -144,6 +147,21 @@ def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: S
     routes = provider_settings.read(runner).routes
     params = {"extraction": made["id"], **({"ocr": pages["id"]} if pages is not None else {}), "route": lectures._route(routes, Capability.GENERATE)}
     return [JobSpec(CLASSIFY, subject, (source.sha256,), params)]
+
+
+def _stale(runner: Tx | Snapshot, job: Job) -> str | None:
+    """Why the classification job should not send anything now, or None: no Capture holding its Blob is unclassified
+    any more (filed while the job waited, then let go by a session's or the Captures page's allow), or what it reads is
+    no longer the Blob's current reading (a reprocess, or the page reading, made another)."""
+    sha256 = job.subject_ref.removeprefix("blob:")
+    if not any(inbox.unclassified(runner, capture_id) for capture_id, _ in _holders(runner, sha256)):
+        return f"no Capture holding blob {sha256} is unclassified any more: it was filed, so the Inbox does not classify it"
+    made = artifacts.current(runner, job.subject_ref, EXTRACTION)
+    pages = artifacts.current(runner, job.subject_ref, OCR_TEXT)
+    current = (None if made is None else made["id"], None if pages is None else pages["id"])
+    if (job.params["extraction"], job.params.get("ocr")) != current:
+        return f"the classification reads {job.params['extraction']}, {job.params.get('ocr')}, not the current reading {current}"
+    return None
 
 
 def _proposal(written: object, held: citations.Allowed) -> tuple[dict | None, list[dict], int]:
@@ -207,6 +225,9 @@ class Classify:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, CLASSIFICATION)) is not None:
             return Succeeded()
         gateway = lectures._gateway(context)
+        stale = await context.db.read(lambda snap: _stale(snap, job))
+        if stale is not None:
+            return Failed(stale)
         named = [job.params["extraction"], *([job.params["ocr"]] if "ocr" in job.params else [])]
         read = await context.db.read(lambda snap: [store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)) for artifact_id in named])
         if any(artifact is None for artifact in read):
