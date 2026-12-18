@@ -110,6 +110,7 @@ enum class MutableEntity {
     @SerialName("attachment") ATTACHMENT,
     @SerialName("relation") RELATION,
     @SerialName("tag") TAG,
+    @SerialName("capture") CAPTURE,
 }
 
 /** Writes op, and entity for a create, beside a branch's own members, and picks the branch by them. */
