@@ -244,6 +244,33 @@ final class ConflictsTests {
         #expect(try conflicts.shown().first?.target == .gone)
     }
 
+    @Test func aRecordOfALinksCloudPolicyIsNamedByItsUrlAndResolvesLikeAnyOther() throws {
+        let capture = UUID().uuidString.lowercased()
+        let url = "https://example.edu/notice/42"
+        rev += 1
+        try pull(Change(entity: .capture, id: capture, rev: rev, deleted: false, data: [
+            "id": .string(capture), "device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"),
+            "created_at": .string("2026-03-02T00:00:00.000Z"), "origin": .object(["type": .string("share")]), "url": .string(url),
+        ]))
+        let record = UUID().uuidString.lowercased()
+        rev += 1
+        try pull(Change(entity: .conflictRecord, id: record, rev: rev, deleted: false, data: [
+            "id": .string(record), "entity_ref": .string("capture:\(capture)"),
+            "set": .object(["cloud_policy": .object(["from": .null, "to": .string("cloud_allowed")])]),
+        ]))
+
+        let shown = try #require(try conflicts.shown().first)
+
+        #expect(shown.id == record)
+        #expect(shown.entity.rawValue == "capture")
+        #expect(shown.target == .shown(name: url, inTrash: false))
+        #expect(shown.units.map(\.hub) == [["cloud_policy": .null]])
+        #expect(try conflicts.resolve(record, choices: [shown.units[0].unit: .submitted], seen: shown.seen) == .queued)
+        let resolve = try resolve(of: try sent().last)
+        #expect(resolve.entity.rawValue == "capture")
+        #expect(resolve.set == ["cloud_policy": SetEntry(seen: .value(.null), to: .string("cloud_allowed"))])
+    }
+
     @Test func twoOpenRecordsShowTheOneTheHubChangedLastFirst() throws {
         let id = try cached(["title": .string("A"), "body": .string("본문")])
         // The cache reads rows by id: the older record's id sorts first, so only the rev order puts the newer first.

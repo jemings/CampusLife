@@ -40,5 +40,6 @@
         "media_pos_ms": 1200000
       }
     ]
-  }
+  },
+  "cloud_policy": "cloud_allowed"
 }
