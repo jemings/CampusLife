@@ -402,7 +402,8 @@ async def test_a_file_longer_than_one_decode_is_heard_in_windows_of_one_decode_e
 
 async def test_a_long_file_is_held_by_the_budget_before_any_window_is_decoded_and_resumes_at_the_window_left(tmp_path, monkeypatch):
     """The budget judges the whole file from its length before a decode; after a provider error in the second window
-    and an approval, the first window is neither decoded nor sent again."""
+    (whose call counts as spent) the budget judges what is left, again before a decode, and once that is approved the
+    first window is neither decoded nor sent again."""
     shorter_decodes(monkeypatch, 40)
     async with lecture_hub(tmp_path, answer=failing_once(2), monthly_usd=Decimal("0")) as hub:
         session = await hub.session()
@@ -416,6 +417,11 @@ async def test_a_long_file_is_held_by_the_budget_before_any_window_is_decoded_an
         [failed_once] = await hub.jobs(TRANSCRIBE)
         hub.decoder.windows.clear()
         await hub.settle(retries=1)
+        [blocked_again] = await hub.jobs(TRANSCRIBE)
+        decoded_while_blocked_again = list(hub.decoder.windows)
+        await hub.core.db.write(lambda tx: approve(tx, blocked_again.job_key, ApprovalKind.BUDGET, Decimal(blocked_again.estimate["approve_usd"]), at=hub.clock()))
+        await hub.core.db.write(lambda tx: jobs.retry(tx, blocked_again.id, now=hub.clock()))
+        await hub.settle()
         [done] = await hub.jobs(TRANSCRIBE)
         sent = hub.sent(Capability.TRANSCRIBE)
 
@@ -423,6 +429,8 @@ async def test_a_long_file_is_held_by_the_budget_before_any_window_is_decoded_an
     assert decoded_while_blocked == []
     assert blocked.estimate["units"]["audio_seconds"] == 40 + 40 + 1
     assert failed_once.state is JobState.RETRY_WAIT
+    assert (blocked_again.state, blocked_again.outcome_code) == (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED)
+    assert blocked_again.estimate["units"]["audio_seconds"] == 40 + 1 and decoded_while_blocked_again == []
     assert done.state is JobState.SUCCEEDED
     assert hub.decoder.windows == [(40_000, 40_000), (80_000, None)]
     assert [payload.duration_ms for payload in sent] == [40_000, 40_000, 40_000, 1_000]
