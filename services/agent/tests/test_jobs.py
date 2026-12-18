@@ -315,9 +315,23 @@ async def blocked_with(db, code):
     return await db.write(lambda tx: jobs.finish(tx, queued.id, Blocked(code, "held", {"approve_usd": "0.01"})))
 
 
+RELEASED = "released"
+"""A job blocked for a confirmation whose input Blob then went: history that waits for nothing (migration 0010)."""
+
+
+async def released_with(db, code):
+    blocked = await blocked_with(db, code)
+    await db.write(lambda tx: tx.execute("INSERT INTO blobs (sha256, size, stored_at) VALUES (?, 1, 't0')", (PDF,)))
+    await db.write(lambda tx: tx.execute("DELETE FROM blobs WHERE sha256 = ?", (PDF,)))
+    released = await job(db, blocked.id)
+    assert jobs.is_released(released) and released.state is JobState.BLOCKED
+    return released
+
+
 SKIP_TABLE = [
     (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED, True),
     (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED, True),
+    (RELEASED, OutcomeCode.CONFIRMATION_REQUIRED, False),
     (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED, False),
     (JobState.BLOCKED, OutcomeCode.NOT_SET_UP, False),
     (JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION, False),
@@ -333,15 +347,18 @@ SKIP_TABLE = [
 @pytest.mark.parametrize("state, code, awaiting", SKIP_TABLE, ids=[f"{state}-{code}" for state, code, _ in SKIP_TABLE])
 async def test_only_a_job_blocked_awaiting_an_approval_is_skipped_into_cancelled(db, state, code, awaiting):
     """#189 decision 3: a send held for the user's approval can be declined; a job held back by its policy, a setting
-    or a conversion, and one not blocked at all, stays as it is."""
+    or a conversion, one whose input went (released), and one not blocked at all, stays as it is."""
     if state is JobState.FAILED:
         before = await in_state(db, JobState.RUNNING)
         before = await db.write(lambda tx: jobs.finish(tx, before.id, Failed("broken", OutcomeCode.CORRUPT)))
     elif state is JobState.BLOCKED:
         before = await blocked_with(db, code)
+    elif state == RELEASED:
+        before = await released_with(db, code)
     else:
         before = await in_state(db, state)
-    assert (before.state, before.outcome_code if state is JobState.BLOCKED else None) == (state, code)
+    if state != RELEASED:
+        assert (before.state, before.outcome_code if state is JobState.BLOCKED else None) == (state, code)
 
     skipped = await db.write(lambda tx: jobs.skip(tx, before.id, now=NOW + timedelta(hours=1)))
 

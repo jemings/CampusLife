@@ -153,8 +153,9 @@ class JobRegistry:
     def on_end(self, job_type: str, hook: EndHook) -> None:
         """Run hook when a job of job_type ends, in the transaction that ends it: what plans on a job's end (a lecture
         session's note, #8 decision 3) commits with that end or, raising, is undone alone. A job a restart failed
-        ended where no hook ran (an opening, which may serve no runner, or a runner's recovery); the failure marks its
-        hooks owed in the same transaction, and the next runner's start runs them once (jobs.owing_end_hooks)."""
+        ended where no hook ran (an opening, which may serve no runner, or a runner's recovery), and so did a job
+        awaiting approval a purge released (#189); that end marks its hooks owed in the same transaction, and the next
+        runner's start or pass runs them once (jobs.owing_end_hooks)."""
         self._end_hooks.setdefault(job_type, []).append(hook)
 
     def end_hooks(self, job_type: str) -> tuple[EndHook, ...]:
@@ -299,11 +300,11 @@ class JobRunner:
             self._end_hooks(tx, ended)
         return ended
 
-    def _ended_in_restart(self, tx: Tx, job_id: str) -> Job:
-        """The end hooks a restart's failure of the job left owed, run while it is still failed (a retry since has
-        not ended), and owed no longer."""
+    def _ended_owed(self, tx: Tx, job_id: str) -> Job:
+        """The end hooks the job owes, run while it is still as it ended (a restart's failure, a retry since having
+        not ended; a purge's release of a job awaiting approval, #189), and owed no longer."""
         ended = jobs.get(tx, job_id)
-        if ended.state is JobState.FAILED:
+        if ended.state is JobState.FAILED or jobs.is_released(ended):
             self._end_hooks(tx, ended)
         jobs.end_hooks_run(tx, job_id)
         return ended
@@ -358,7 +359,10 @@ class JobRunner:
         return await db.read(lambda snap: jobs.get(snap, job.id))
 
     async def run_due(self) -> int:
-        """Run due jobs one after another until none is due; how many ran."""
+        """Run the end hooks owed since the last pass (a purge's, jobs.owing_end_hooks), then due jobs one after another
+        until none is due; how many jobs ran."""
+        for job_id in await self.context.db.read(jobs.owing_end_hooks):
+            await self._record(lambda tx, job_id=job_id: self._ended_owed(tx, job_id))
         ran = 0
         while await self.run_one() is not None:
             ran += 1
@@ -417,7 +421,7 @@ class JobRunner:
         if recovered.waiting or recovered.failed:
             log.warning("of the jobs running when the runner last stopped, %d wait again and %d failed", len(recovered.waiting), len(recovered.failed))
         for job_id in await self.context.db.read(jobs.owing_end_hooks):
-            await self._record(lambda tx, job_id=job_id: self._ended_in_restart(tx, job_id))
+            await self._record(lambda tx, job_id=job_id: self._ended_owed(tx, job_id))
         try:
             await self.catch_up()
         except Exception:

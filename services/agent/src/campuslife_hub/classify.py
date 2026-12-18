@@ -125,7 +125,10 @@ def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: S
     """What classifying the Source's Blob needs now: nothing while it is being read or when nothing readable was read
     off it; the page reading of its scanned pages first (lectures.ocr_spec), and once that has ended, succeeded or
     failed, the classification of its current extraction and of the pages read. A page reading held back (BLOCKED)
-    has not ended: a retry runs it, and its end plans the classification then, once (#185 review)."""
+    has not ended, whatever holds it back: a retry runs it, and its end plans the classification then, once (#185
+    review); one the user skipped (cancelled) has. This is stricter than a lecture note, which waits only for a page
+    reading awaiting approval (jobs.awaiting_approval) and reads a file's text without the pages its policy holds back:
+    the file is all a classification reads, and the user let none of it go half way (#189 decision 5)."""
     subject = f"blob:{source.sha256}"
     found = files.source_status(runner, source)
     if found.detected_mime is None or any(job.state not in SETTLED for job in found.jobs):

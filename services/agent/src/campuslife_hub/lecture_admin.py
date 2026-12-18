@@ -18,6 +18,8 @@
   shown; one held stricter elsewhere (an open conflict, another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
   points to the Providers page instead
   (decision 23).
+- Awaiting approval, on the session's page: 승인을 기다리는 입력 n개, the inputs the note waits for while their sends
+  wait for the user's approval (lectures.awaiting_inputs, #189 decision 6), with the way to the Approvals page.
 - POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
   patch that lost its compare-and-set shows the way to the Conflicts page.
 
@@ -37,9 +39,8 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, citations, evidence, lectures, policy, purge, qa, store
+from . import artifacts, citations, evidence, jobs, lectures, policy, purge, qa, store
 from .admin_page import page
-from .approvals_admin import KIND_OF
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
 from .item_form import hidden, in_display_zone, new_id
@@ -202,13 +203,32 @@ async def _body(admin: Admin, note: dict) -> dict | None:
         return None
 
 
-def _job_line(admin: Admin, session_id: str, job: Job | None) -> str:
-    """Where the note job stands: 다시 만들기 once it is over, or what it waits for."""
+def _regenerate_form(session_id: str, explained: str) -> str:
+    return (f'<form method="post" action="/lectures/{escape(session_id)}/regenerate">{hidden("nonce", new_id())}'
+            f"<p><button>다시 만들기</button> <small>{explained}</small></p></form>")
+
+
+def _unplanned(admin: Admin, snap: Snapshot, session_id: str) -> bool:
+    """Whether the session's note would be planned now but nothing planned it (lectures.unplanned_note)."""
+    gateway = admin.gateway
+    if gateway is None:
+        return False
+    takes = gateway.takes_in(snap, Capability.GENERATE)
+    return lectures.unplanned_note(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs) is not None
+
+
+def _job_line(admin: Admin, session_id: str, job: Job | None, *, unplanned: bool = False) -> str:
+    """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, 다시 만들기 too when
+    nothing holds the note back any more (unplanned)."""
+    if job is None and unplanned:
+        return ("<p>No note is planned yet, though nothing it waits for is left: an input it waited for left it (its policy "
+                "changed or it moved to another session), which plans nothing by itself.</p>"
+                + _regenerate_form(session_id, "Writes the note from what the session has now, one call to the note's provider."))
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
     if job.state is JobState.BLOCKED:
-        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if job.outcome_code in KIND_OF
+        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if jobs.awaiting_approval(job)
                 else 'Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with')
         return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
                 f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>')
@@ -216,12 +236,23 @@ def _job_line(admin: Admin, session_id: str, job: Job | None) -> str:
         return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
     failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
               if job.state is not JobState.SUCCEEDED else "")
-    return (
-        f'{failed}<form method="post" action="/lectures/{escape(session_id)}/regenerate">{hidden("nonce", new_id())}'
-        "<p><button>다시 만들기</button> <small>Writes the note again from the transcripts and photo descriptions the session "
-        'has now, and costs another call to the note\'s provider. The recordings are not heard again: to hear them again, '
-        'Reprocess their Capture on the <a href="/">Captures page</a>.</small></p></form>'
+    return failed + _regenerate_form(
+        session_id,
+        "Writes the note again from the transcripts and photo descriptions the session has now, and costs another call to "
+        "the note's provider. The recordings are not heard again: to hear them again, Reprocess their Capture on the "
+        '<a href="/">Captures page</a>.',
     )
+
+
+def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
+    """The inputs the note waits for while their sends wait for the user's approval (#189 decision 6)."""
+    if admin.gateway is None:
+        return ""
+    waiting = lectures.awaiting_inputs(snap, session_id, takes=admin.gateway.takes_in(snap, Capability.GENERATE))
+    if not waiting:
+        return ""
+    return (f'<p class="warning">승인을 기다리는 입력 {waiting}개: the note is written once each of '
+            f'{_plural(waiting, "this input", "these inputs")} is approved or skipped on the <a href="/approvals">Approvals page</a>.</p>')
 
 
 def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
@@ -336,7 +367,8 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
              _note_html(snap, seen, body, quotes), _inexact(snap, inexact)]
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
-    parts.append(_job_line(admin, session.id, seen.job))
+    parts.append(_job_line(admin, session.id, seen.job, unplanned=seen.job is None and _unplanned(admin, snap, session.id)))
+    parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
     if older:

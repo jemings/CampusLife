@@ -10,7 +10,8 @@ One transaction removes:
 - the fork Notes the user chose to remove with them.
 A fork Note it does not remove stays, marked with evidence_purged_at, and so does one created later
 from an Artifact it removed. Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
-its web snapshot goes; that Capture's page is not fetched again (#63). What the user approved for a provider send
+its web snapshot goes; that Capture's page is not fetched again (#63). A job awaiting the user's approval whose input
+Blob goes is released, which ends it, and owes its end hooks to the next runner's pass (#189). What the user approved for a provider send
 of those jobs goes too (#8 decision 9): the same bytes imported again make the same job_key, and a send of them is
 asked about anew. Each removed row leaves its tombstone (E5).
 
@@ -297,12 +298,21 @@ def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
     )
 
 
+def _held_for_approval(tx: Tx, target: PurgeTarget) -> list[str]:
+    """The jobs on what the purge removes that await the user's approval (jobs.awaiting_approval). One its Blobs'
+    going releases ends there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again
+    what waited for it, such as a lecture note, and which the next runner's pass runs."""
+    rows = tx.execute(f"SELECT id FROM processing_jobs WHERE state = :blocked AND {_ON_TARGET} ORDER BY rowid", {**_on(target), "blocked": JobState.BLOCKED.value})
+    return [job_id for (job_id,) in rows if jobs.awaiting_approval(jobs.get(tx, job_id))]
+
+
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
     target, notes = _reach(tx, sha256, chosen)
     not_reached = set(chosen) - {note["id"] for note in notes}
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Notes {sorted(not_reached)}; only its fork Notes can go with it")
     now = now_instant()
+    held = _held_for_approval(tx, target)
     _forget_approvals(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
     cancelled = _cancel_jobs_on(tx, target)
@@ -320,6 +330,9 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         if note["id"] in marked:
             store.write(tx, EntityRef(Entity.ITEM, note["id"]), {**note, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
+    for job_id in held:
+        if jobs.is_released(jobs.get(tx, job_id)):
+            jobs.owe_end_hooks(tx, job_id)
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
     return journal_id, target, marked, cancelled

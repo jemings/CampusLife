@@ -10,6 +10,7 @@ from lecture_harness import LLM, SEGMENT_0, SEGMENT_1, STT, admin_client, form_o
 from test_admin import ORIGIN
 
 from campuslife_hub import ingest, jobs, purge
+from campuslife_hub.approvals_admin import KIND_OF
 from campuslife_hub.jobs import Blocked, JobState, OutcomeCode, Succeeded
 from campuslife_hub.lectures import NOTE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability
@@ -393,3 +394,55 @@ async def test_a_skipped_recording_is_asked_about_again_once_its_capture_is_repr
     assert skipped.id == blocked.id and skipped.state is JobState.CANCELLED
     assert jobs.awaiting_approval(again) and f'action="/approvals/{again.id}"' in asked.text
     assert {send["job_key"] for send in sends} == {again.job_key} and len(transcripts) == 1
+
+
+def test_the_page_names_an_approval_for_each_outcome_awaiting_one_and_for_no_other():
+    """jobs.AWAITING_APPROVAL is the one set: a kind the page could approve but the transition would not skip, or the
+    other way round, would show a Skip that always answers 409."""
+    assert set(KIND_OF) == jobs.AWAITING_APPROVAL
+
+
+async def test_a_job_blocked_before_the_hub_kept_estimates_is_still_skipped_from_the_page(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET estimate = NULL WHERE id = ?", (blocked.id,)))
+        async with admin_client(hub) as client:
+            shown = await client.get("/approvals")
+            form = skip_form(shown, blocked)
+            sent = await client.post(f"/approvals/{blocked.id}/skip", data=form, headers=ORIGIN)
+        skipped = await held(hub)
+
+    assert "The Hub did not keep what this send costs" in shown.text and form == {"approval": "confirmation"}
+    assert sent.status_code == 303 and skipped.state is JobState.CANCELLED
+
+
+async def test_a_send_past_the_budget_is_skipped_from_the_page(tmp_path):
+    async with lecture_hub(tmp_path, monthly_usd=Decimal("0")) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            form = skip_form(await client.get("/approvals"), blocked)
+            sent = await client.post(f"/approvals/{blocked.id}/skip", data=form, headers=ORIGIN)
+        skipped = await held(hub)
+
+    assert blocked.outcome_code is OutcomeCode.BUDGET_BLOCKED and form == {"approval": "budget"}
+    assert sent.status_code == 303 and skipped.state is JobState.CANCELLED and hub.sent(Capability.TRANSCRIBE) == []
+
+
+async def test_a_skipped_job_loses_its_work_directory(tmp_path):
+    """A blocked job keeps its work directory for the approval to go on from (the pieces heard); a skip ends it, so
+    the directory goes as any other ended job's does (S15)."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        work = hub.runner.context.work_dir(blocked)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "heard").write_text("a piece heard before")
+        async with admin_client(hub) as client:
+            sent = await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+
+    assert sent.status_code == 303 and not work.exists()
