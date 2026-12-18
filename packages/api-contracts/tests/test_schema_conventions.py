@@ -79,7 +79,7 @@ OWNERS = {
     },
     "capture/capture": {
         "id": "client", "device_id": "hub", "created_at": "client", "origin": "client", "category_hint": "client",
-        "user_note": "client", "url": "client", "timeline": "client", "processing_summary": "hub",
+        "user_note": "client", "url": "client", "timeline": "client", "cloud_policy": "user", "processing_summary": "hub",
     },
     "item/item": {
         "id": "client", "kind": "client", "schema_version": "hub", "title": "user", "body": "user",

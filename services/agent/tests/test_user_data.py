@@ -255,12 +255,25 @@ async def test_deleting_a_tag_removes_the_relations_to_it_and_leaves_the_others(
         ("restore", "attachment", ITEM),
         ("restore", "tag", TAG),
         ("restore", "relation", f"item:{ITEM}|about|item:{OTHER_ITEM}"),
+        ("delete", "capture", ITEM),
+        ("restore", "capture", ITEM),
     ],
 )
 async def test_an_op_that_does_not_apply_to_the_entity_is_unsupported_entity(db, device, name, entity, identifier):
     unsupported = op(name, entity, identifier)
 
     assert await apply(db, device, unsupported) == [{"mutation_id": unsupported["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
+
+
+async def test_a_patch_of_a_captures_cloud_policy_is_unsupported_entity_and_leaves_the_capture_as_it_was(db, device, blob_store, tmp_path):
+    capture = await text_capture(blob_store, tmp_path)
+    await apply(db, device, commit(capture))
+    [before] = rows(await feed(db), "capture").values()
+    allowing = mutation("patch_capture_policy", id=capture["id"])
+
+    assert await apply(db, device, allowing) == [{"mutation_id": allowing["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
+
+    assert rows(await feed(db), "capture") == {capture["id"]: before}
 
 
 async def test_a_deleted_item_is_still_a_target_for_a_commit_link_and_a_relation(db, device, blob_store, tmp_path):

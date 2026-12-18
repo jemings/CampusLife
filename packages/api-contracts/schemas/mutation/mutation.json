@@ -34,8 +34,8 @@
   },
   "$defs": {
     "entity": {
-      "description": "Entities patch, delete, restore and conflict.resolve name. The schema accepts each of them for every one of those ops; the Hub answers rejected{unsupported_entity} for a pair it does not support (A4), such as a patch on a relation.",
-      "enum": ["item", "attachment", "relation", "tag"]
+      "description": "Entities patch, delete, restore and conflict.resolve name. The schema accepts each of them for every one of those ops; the Hub answers rejected{unsupported_entity} for a pair it does not support (A4), such as a patch on a relation or a delete of a capture.",
+      "enum": ["item", "attachment", "relation", "tag", "capture"]
     },
     "id_follows_entity": {
       "description": "A relation is named by its from|type|to id, every other entity by a UUIDv4. Without a known entity there is nothing to check the id against.",
@@ -258,7 +258,8 @@
         },
         "attachment": { "schema": "../capture/attachment.json" },
         "relation": { "schema": "../relation/relation.json" },
-        "tag": { "schema": "../tag/tag.json" }
+        "tag": { "schema": "../tag/tag.json" },
+        "capture": { "schema": "../capture/capture.json" }
       },
       "x-set-owner": true,
       "x-set-type": true
@@ -359,7 +360,8 @@
         },
         "attachment": { "schema": "../capture/attachment.json" },
         "relation": { "schema": "../relation/relation.json" },
-        "tag": { "schema": "../tag/tag.json" }
+        "tag": { "schema": "../tag/tag.json" },
+        "capture": { "schema": "../capture/capture.json" }
       },
       "x-set-owner": true,
       "x-set-type": true
