@@ -1033,7 +1033,7 @@ async def test_the_captures_page_shows_where_each_file_stands_and_what_refine_fo
 
 
 async def test_the_captures_page_shows_where_the_page_of_a_link_capture_stands(tmp_path):
-    """The fetch's line stands in for the files a link-only Capture lacks."""
+    """The fetch's line stands in for the files a link-only Capture lacks, under the policy the Capture holds (#187)."""
     registry = build_registry((TEXT,), web_snapshots=False)
     WebSnapshots(dict(registry.planners)["files"].__self__, gate=lambda: Gate(Resolver({}), Connector())).register(registry)
     async with hub(tmp_path, registry=registry) as (client, admin):
@@ -1045,7 +1045,7 @@ async def test_the_captures_page_shows_where_the_page_of_a_link_capture_stands(t
 
         page = (await client.get("/")).text
 
-    assert "<td><small>page · fetch.web_snapshot retry_wait: Unreachable: " in page
+    assert "<td><small>local_only (기본값)</small><br><small>page · fetch.web_snapshot retry_wait: Unreachable: " in page
 
 
 async def test_a_file_waiting_for_identify_says_so(tmp_path):
