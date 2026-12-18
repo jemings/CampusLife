@@ -1,0 +1,69 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 8",
+      "fields": {},
+      "rev": 8,
+      "all_day": true,
+      "starts_at": {
+        "date": "2026-05-20",
+        "tz": "Asia/Seoul"
+      },
+      "ends_at": {
+        "date": "2026-05-22",
+        "tz": "Asia/Seoul"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 9",
+      "fields": {},
+      "rev": 9,
+      "all_day": true,
+      "starts_at": {
+        "date": "2026-05-25",
+        "tz": "Asia/Seoul"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000a",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 10",
+      "fields": {},
+      "rev": 10,
+      "all_day": true,
+      "starts_at": {
+        "date": "2026-05-18",
+        "tz": "Asia/Seoul"
+      },
+      "ends_at": {
+        "date": "2026-05-21",
+        "tz": "Asia/Seoul"
+      }
+    }
+  ],
+  "window": {
+    "first": "2026-05-22",
+    "last": "2026-05-25"
+  },
+  "entries": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "role": "happens",
+      "first": "2026-05-20",
+      "last": "2026-05-22"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "role": "happens",
+      "first": "2026-05-25",
+      "last": null
+    }
+  ]
+}

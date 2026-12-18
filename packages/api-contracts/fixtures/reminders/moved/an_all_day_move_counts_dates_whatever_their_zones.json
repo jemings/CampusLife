@@ -1,0 +1,16 @@
+{
+  "reminders": [
+    "2026-04-01T00:00:00.000Z"
+  ],
+  "from": {
+    "date": "2026-04-01",
+    "tz": "America/New_York"
+  },
+  "to": {
+    "date": "2026-04-02",
+    "tz": "Pacific/Kiritimati"
+  },
+  "moved": [
+    "2026-04-02T00:00:00.000Z"
+  ]
+}

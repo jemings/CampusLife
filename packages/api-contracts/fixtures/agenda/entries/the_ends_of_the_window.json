@@ -1,0 +1,115 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000b",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 11",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 11,
+      "due_at": "2026-05-31T14:59:59.999Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000c",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 12",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 12,
+      "due_at": "2026-05-31T15:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000d",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 13",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 13,
+      "due_at": "2026-06-07T14:59:59.999Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000e",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 14",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 14,
+      "due_at": "2026-06-07T15:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000f",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 15",
+      "fields": {},
+      "rev": 15,
+      "starts_at": "2026-05-30T00:00:00.000Z",
+      "ends_at": "2026-06-01T00:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 16",
+      "fields": {},
+      "rev": 16,
+      "all_day": true,
+      "starts_at": {
+        "date": "2026-06-07",
+        "tz": "Asia/Seoul"
+      },
+      "ends_at": {
+        "date": "2026-06-09",
+        "tz": "Asia/Seoul"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "kind": "event",
+      "schema_version": 1,
+      "title": "event 17",
+      "fields": {},
+      "rev": 17,
+      "starts_at": "2026-05-29T00:00:00.000Z",
+      "ends_at": "2026-05-31T15:00:00.000Z"
+    }
+  ],
+  "window": {
+    "first": "2026-06-01",
+    "last": "2026-06-07"
+  },
+  "entries": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000f",
+      "role": "happens",
+      "first": "2026-05-30",
+      "last": "2026-06-01"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000c",
+      "role": "due",
+      "first": "2026-06-01",
+      "last": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "role": "happens",
+      "first": "2026-06-07",
+      "last": "2026-06-09"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000d",
+      "role": "due",
+      "first": "2026-06-07",
+      "last": null
+    }
+  ]
+}
