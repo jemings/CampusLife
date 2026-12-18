@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from audio_files import wav
 from fake_provider import FakeProvider
 from lecture_harness import NOTE_REPLY, answering, lecture_hub, new_id, suggestion
 from pdf_files import IMAGE, Page, pdf_bytes
@@ -99,9 +100,12 @@ async def test_an_unfiled_file_once_read_is_classified_into_suggestions_resting_
 
 
 async def test_a_file_about_a_lecture_is_not_classified(tmp_path):
+    """Neither when it is read nor when another lecture Capture brings the same bytes again."""
     async with lecture_hub(tmp_path, answer=classifying(), inbox=True) as hub:
         session = await hub.session()
         await hub.document(session, NOTICE, name="notice.txt", mime="text/plain")
+        await hub.settle()
+        await hub.document(session, NOTICE, name="again.txt", mime="text/plain")
         await hub.settle()
 
         assert await hub.jobs(CLASSIFY) == [] and classified(hub) == []
@@ -194,9 +198,13 @@ async def test_a_suggestion_citing_nothing_held_is_proposed_without_evidence_and
     assert validate("artifact/body", body) == [] and body["warnings"] == [{"code": "citations_refused", "payload": {"count": 1}}]
 
 
-async def test_a_file_with_nothing_read_off_it_is_not_classified(tmp_path):
+@pytest.mark.parametrize("data, name, mime", [
+    (bytes(range(256)) * 4, "data.bin", "application/octet-stream"),
+    (wav([(2000, True)]), "memo.wav", "audio/wav"),
+], ids=["no reader", "audio read as media_info only"])
+async def test_a_file_with_nothing_read_off_it_is_not_classified(tmp_path, data, name, mime):
     async with lecture_hub(tmp_path, answer=classifying(), inbox=True) as hub:
-        await hub.unfiled(bytes(range(256)) * 4, name="data.bin", mime="application/octet-stream")
+        await hub.unfiled(data, name=name, mime=mime)
         await hub.settle()
 
         assert await hub.jobs(CLASSIFY) == [] and classified(hub) == []
