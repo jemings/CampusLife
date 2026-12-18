@@ -54,7 +54,7 @@
 - 원본은 `blobs/<sha[0:2]>/<sha[2:4]>/<sha256>`에 확장자 없이 읽기 전용으로 저장합니다. 임시 업로드 디렉터리는 같은 볼륨에 둡니다. 그래야 이동(rename)이 원자적입니다.
 - Attachment는 `(attachment_id, capture_id, blob_sha256, original_filename, declared_mime, captured_at, cloud_policy?)` 참조 행입니다. 서로 다른 Capture의 Attachment가 같은 Blob을 공유합니다.
 - 없앤 엔터티와 대체 방식:
-  - **Document·DocumentRevision 삭제.** 개정판은 새 Blob입니다. "B가 A의 개정판"은 Attachment 간 Relation `supersedes`로 표현합니다. AI가 감지하면 Suggestion, 사용자가 확정하면 Relation입니다.
+  - **Document·DocumentRevision 삭제.** 개정판은 새 Blob입니다. "B가 A의 개정판"은 Attachment 간 Relation `supersedes`로 표현합니다. AI가 감지하면 Suggestion, 사용자가 확정하면 Relation입니다. *(D28로 대체됨: `supersedes`는 blob↔blob Relation이고, #8 PR7a가 결정적 감지로 Suggestion을 냅니다(D36))*
   - **CourseMaterialSet 삭제.** 배포 정보(`distributed_by`, `distributed_at`, 설명)는 그 자료를 들여온 Capture의 `origin`에 들어갑니다. "4주차 강의 자료"는 Relation(attachment → LectureSession Item)입니다.
   - **Source 삭제.** `Capture.origin`으로 흡수합니다.
   - **ExtractorRun 삭제.** ProcessingJob이 대신합니다.
@@ -1288,7 +1288,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - `propose`는 이와 따로, purge가 지운 대상(`patch_item`의 Item, `add_relation`의 양 끝)도 evidence 앵커처럼 거부합니다. Hub에 아직 없는 대상과 휴지통의 Item은 저장합니다(올 수 있거나 복원할 수 있음).
 - **새 Item kind 넷(#9 결정 8):** `event`, `announcement`, `opportunity`, `organization`. 분류 값은 닫힌 enum이 아니라 `^[a-z][a-z_]*$`와 examples이고, 날짜는 공통 열(opportunity는 starts_at=접수 시작, due_at=마감), 소속은 `organization_id` field입니다. `person`·`place`는 미룹니다.
 - **producer(#9 결정 7):** 이 이슈는 검토 경로만 냅니다. 첫 실제 producer는 #8입니다. 시험은 Artifact를 기록하고 `propose`를 직접 부르므로 시험 전용 가짜 producer는 만들지 않았습니다.
-- **`conflicts_with`는 Hub가 추론하지 않습니다(#9 결정 9).** UI가 쌍을 보여 주고 짝이 수락된 제안에 그렇다고 적습니다. 사용자는 [accept A, dismiss B]를 고릅니다.
+- **`conflicts_with`: 수락 경로는 짝을 자동 기각하지 않습니다. 짝은 Hub producer 규칙이 정합니다(#9 결정 9, #8 PR7a에서 고침, D36).** UI가 쌍을 보여 주고 짝이 수락된 제안에 그렇다고 적습니다. 사용자는 [accept A, dismiss B]를 고릅니다. 짝은 `propose`가 같은 항목의 다른 날짜 제안끼리 다시 씁니다(D36 "상충 짝").
   - 받아들인 이탈: Inbox의 일괄 결정은 고른 것 모두에 같은 결정을 보냅니다. [accept A, dismiss B]는 A의 Accept와 B의 Dismiss를 따로 눌러 두 번에 합니다.
 - **근거 표시(#9 결정 10):** Locator를 글로 씁니다("p.2", "§ 2 › 채점 ¶4", "00:32:10–00:33:05")와 원본 Attachment 내려받기 링크입니다. 인용 문단 미리보기와 재생은 #8 뒤입니다.
 - **검토 화면은 Hub 로컬 UI입니다(#9 결정 11).** Android는 #64, iPad는 #16입니다.
@@ -1865,6 +1865,20 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **예산:** 보내기 전에 파일 전체(남은 조각)를 한 번 판정합니다(조각마다 초를 올림). 길이를 아는 파일은 디코드 전에 그 길이와, 30초 이상인 조각이 첫 조각 뒤로 하나 늘 때마다 1초(올림 몫)를 더해 판정하고, 창마다 디코드한 뒤 조각으로 한 번 더 판정합니다. 승인 금액은 그 job이 쓴 것과 이번 추정의 합입니다(6b 규칙). provider 오류로 실패한 호출도 쓴 것으로 세므로 그 뒤에는 남은 부분을 다시 승인받습니다. 승인 뒤 다시 돌면 다 들은 창은 디코드하지도 보내지도 않고, 창 안에서 앞서 들은 조각은 보내지 않으며, 끝나면 end hook이 `queue_plan`으로 노트를 계획합니다. 세션 화면의 허용 폼은 파일이 가진 job(쪽 OCR·SEE·STT)의 capability로 막힘을 봅니다.
   - **노트 입력과 인용:** 전사 블록은 녹음 뒤, 자료 순서대로 `(audio file 파일명)` 라벨로 들어갑니다(녹음 전사에는 라벨이 없음). 라벨은 블록의 ref 모양이 아니라 그 입력이 전사인지로 정하므로 자막 파일의 cue(파일 안 `media_time`)는 `(file 파일명)` 그대로입니다(Fix 1). AAC(`audio/aac`)도 근거에서 재생됩니다(`media.TIMED`). 노트 지시문은 바꾸지 않았습니다(`lecture.note-2` 그대로). 가져온 오디오는 세션 녹음이 아니라 녹음 timeline 위 자리가 없고, Locator는 그 Blob의 `media_time`(blob 앵커)입니다. 인용은 다른 블록과 같이 프롬프트에 든 별칭만 Locator가 되고 나머지는 `citations_refused`로 셉니다(D13).
   - **측정하지 않은 값:** `LONGEST_HEARD_S` 6시간(긴 강의 하루를 덮는 값). 긴 강의 파일 하나의 실제 STT 비용과 시간, 이 상한이 맞는지는 [사내] #138 할 일 13입니다.
+- **개정판 감지(PR7a, #8 "PR6·PR7 계약" 결정 9·13과 할 일 7a, 2026-12-18):**
+  - **쌍:** 강의 세션에 about인 role `file`·`text` 가운데, 같은 과목의 세션들에 있는 두 파일입니다. 둘 다 읽기가 끝나 current extraction이 있고, identify가 읽은 family(`extract.formats`)가 같으며(PDF와 그것을 내보낸 텍스트는 아님), 파일명 줄기(확장자를 빼고 NFC·casefold, 글자·숫자만)가 비슷하고(`difflib` 비율 `STEM_SIMILARITY` 이상), Blob이 다를 때입니다. 나중 Capture의 파일이 새것입니다.
+  - **계획:** `plan_session`이 세션의 파일마다 과목의 다른 파일과 견줄 `compare.revision` job을 계획합니다(`queue_plan`·end hook 그대로, 새 길 없음). subject는 `blob:<새것>`, 입력은 (새, 옛)이라 누가 계획해도 같은 쌍은 같은 job_key입니다. 노트는 이 job을 기다리지 않습니다. provider를 부르지 않습니다.
+  - **판정:** 두 extraction의 글(`media_info`·`archive_listing` 제외, `SHINGLE_TEXT_CHARS` 20만 자까지)을 NFC·casefold한 낱말 `SHINGLE_WORDS`(3)개짜리 shingle로 나눠, 겹친 것이 합집합의 `SHINGLE_OVERLAP`(0.5) 이상이면 개정판입니다.
+  - **결과:** Artifact `comparison`(본문 `artifact/body`, block 하나: payload `revision`·`shingles_newer`·`shingles_older`·`shingles_shared`, refs 두 파일의 `document`), subject `blob:<새것>`, `input_hashes` [새, 옛]. 개정판이면 그 Artifact에서 `add_relation` Suggestion `blob:<새것>|supersedes|blob:<옛것>`(D28의 blob↔blob)을 냅니다. 근거는 두 파일의 `document`입니다. 기각한 것은 fingerprint(relation id)로 다시 열리지 않습니다. v1·v2·v3이면 쌍 셋입니다.
+  - **계약(결정 13):** `artifact.json`의 examples와 `input_hashes` minItems enum에 `comparison`을 더했고 valid·invalid fixture를 하나씩 더했습니다. 새 schema_id는 없습니다.
+  - **측정하지 않은 값:** `STEM_SIMILARITY` 0.6, `SHINGLE_WORDS` 3, `SHINGLE_OVERLAP` 0.5, `SHINGLE_TEXT_CHARS` 200,000. 오탐·미탐 실측은 [사내] #138 할 일 12입니다.
+- **상충 짝(PR7a, 결정 10):**
+  - **그룹:** 정체(결정 5의 kind·course_id·제목 키)가 같고 날짜(`due_at`, 없으면 `starts_at`)가 다른 열린 `create_item`입니다. 짝이 되는 kind는 assignment·exam·event·opportunity뿐입니다(`PAIRED_KINDS`). 같은 날짜는 결정 5대로 한 제안이고, 지시 상충(날짜가 아닌 차이)은 짝으로 만들지 않습니다.
+  - **다시 쓰기:** `propose`가 같은 정체의 제안을 저장할 때마다 그룹의 열린 행마다 `conflicts_with`를 그룹의 다른 열린 id(행 순서)로 다시 씁니다. 그룹 밖 id(producer가 준 것)는 그대로 둡니다. 결정된(수락·기각)·superseded 행은 다음 다시 쓰기에서 짝에서 빠지고, 짝이 없으면 `conflicts_with`를 지웁니다. 수락·기각 경로는 짝을 고치지도 자동 기각하지도 않습니다.
+  - **supersede:** 새 제안이 옛 열린 행을 superseded로 바꾸면, 그 id를 가리키던 모든 `conflicts_with`가 새 id를 가리킵니다.
+  - **없는 id:** producer가 준 `conflicts_with`의 id가 Hub에 없는 Suggestion이면 `InvalidSuggestion`입니다.
+  - **수락된 Item:** 같은 정체의 다른 날짜 제안을 사용자가 이미 수락해 Item이 있으면, 짝 대신 그 Item의 `patch_item`(그 날짜 열의 `from`=Item의 지금 값, `to`=새 날짜)을 제안합니다. Item이 이미 그 날짜이면 아무것도 내지 않습니다.
+  - **wire:** Suggestion과 `conflicts_with`의 모양은 바뀌지 않았습니다(uuid 배열, 자기 id 아님). 행 rev가 늘어 changes 피드로 다시 가는 것은 받아들인 단점입니다.
 - **CI 기준 읽기(오케스트레이터 결정 2026-12-14):** PR4a 때 `hub / ubuntu`는 CI의 CPython 3.12.16에 든 SQLite 3.55가 검색 색인 DDL을 거부해 base에서도 빨강이었습니다(#158). 그래서 #157의 "CI green"은 "base와 견주어 새 실패가 없고 나머지 check가 green"으로 읽었습니다. #158 뒤의 PR은 원래 기준(ubuntu 포함 green)입니다.
 - 버린 안
   - 세그먼트 통째로 전사: 근거가 5분 단위라 D13의 "오디오 시간 범위"가 쓸모없어집니다.
