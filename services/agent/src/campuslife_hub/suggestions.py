@@ -141,16 +141,16 @@ def _write_pairs(tx: Tx, row: dict, conflicts_with: list[str]) -> None:
 
 
 def _pair(tx: Tx, proposed: dict) -> None:
-    """Write each open create_item of the item (identity) with the ids of the others open on another date as its
-    conflicts_with, keeping the ids it names outside the item: one decided, superseded or gone is no partner any more,
-    and an item with one open date has none (#8 decision 10)."""
+    """Write each open create_item of the item (identity) with the ids of the others open as its conflicts_with,
+    keeping the ids it names outside the item: one decided, superseded or gone is no partner any more, and an item with
+    one open date has none (#8 decision 10). The others are on other dates: propose leaves one open per date."""
     if proposed["kind"] not in PAIRED_KINDS:
         return
     rows = _of_identity(tx, proposed)
     of_item = {row["id"] for row in rows}
     still_open = [row for row in rows if row["state"] == "open"]
     for row in still_open:
-        others = [other["id"] for other in still_open if _date(other["proposed"]) != _date(row["proposed"])]
+        others = [other["id"] for other in still_open if other is not row]
         kept = [each for each in row.get("conflicts_with", []) if each not in of_item]
         _write_pairs(tx, row, _each_once([*kept, *others]))
 
