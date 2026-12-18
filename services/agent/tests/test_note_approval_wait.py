@@ -2,6 +2,8 @@
 skipped; an input held back by its policy or a setting ends as before (#8 decisions 3, 7 and 10). A synthetic PDF with
 a text layer on two pages and none on two (MIXED), synthetic recordings and the fake provider only."""
 
+import html
+
 from fake_provider import FakeProvider
 from lecture_harness import admin_client, form_of, lecture_hub, new_id
 from pdf_files import pdf_bytes
@@ -10,10 +12,11 @@ from test_allow_cloud import patched
 from test_approvals_admin import approve_waiting
 from test_page_ocr import MIXED, note_prompts, reading
 
-from campuslife_hub import jobs, lectures
+from campuslife_hub import jobs, lectures, mutations, purge
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, TRANSCRIBE
 from campuslife_hub.providers import Capability, Route
+from campuslife_hub.purge import PurgeHooks
 
 SPOKEN = ([(30_000, True)],)
 """One recording segment of 30 s: one piece to hear."""
@@ -217,3 +220,106 @@ async def test_regenerating_while_an_input_waits_for_approval_says_it_is_still_b
         notes = await hub.jobs(NOTE)
 
     assert "still being read" in sent.text and "Approvals page" in sent.text and notes == []
+
+
+# Fix 1 of the review of #192.
+
+async def test_purging_the_input_the_note_waits_for_plans_the_note_from_the_rest(tmp_path):
+    """A purge releases the job held for approval, which ends it as an approval or a skip would: its end hooks run
+    (owed to the runner's next pass, the Attachments and their links being gone), and the note is planned."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await one_heard_one_held(hub)
+        [held] = await waiting_inputs(hub)
+        before = await hub.jobs(NOTE)
+        await purge.purge_blob(hub.core.db, hub.core.blobs, held.inputs[0], hooks=PurgeHooks())
+        await hub.settle()
+        [note] = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+
+    assert before == [] and jobs.awaiting_approval(note) and len(note.params["inputs"]) == 1
+    main = shown.text.split("<main>")[1]
+    assert "No note is planned yet" not in main and "The note job is blocked" in main
+
+
+async def test_regenerating_when_the_only_input_left_the_notes_policy_while_held_says_nothing_may_go(tmp_path):
+    """#189 decision 4 in 다시 만들기 too: an input the note's provider may not take holds nothing back, whatever its
+    job waits for, so the answer is the one for an excluded input, not "still being read"."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        held = await hub.recording(session, segments=SPOKEN)
+        await hub.settle()
+        assert (await patched(hub, held["attachments"][0]["id"], "cloud_allowed", "local_only"))["result"] == "applied"
+        async with admin_client(hub) as client:
+            sent = await client.post(f"/lectures/{session}/regenerate", data={"nonce": new_id()}, headers=ORIGIN)
+
+    said = html.unescape(sent.text)
+    assert sent.status_code == 409 and "may go to the note's provider" in said and "still being read" not in said
+
+
+async def test_a_note_nothing_holds_back_any_more_can_be_written_from_the_session_page_once(tmp_path):
+    """The policy of the input held for approval was tightened, which plans nothing (the applier plans no session):
+    the page offers 다시 만들기 rather than a dead end, the note it writes leaves the input out, and the input's job
+    ending later plans no second note."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await one_heard_one_held(hub)
+        [held] = await waiting_inputs(hub)
+        attachment = await hub.core.db.read(lambda snap: snap.execute("SELECT id FROM attachments WHERE blob_sha256 = ?", (held.inputs[0],)).fetchone()[0])
+        assert (await patched(hub, attachment, "cloud_allowed", "local_only"))["result"] == "applied"
+        await hub.settle()
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/regenerate")
+            sent = await client.post(f"/lectures/{session}/regenerate", data=form, headers=ORIGIN)
+            await hub.settle()
+            [written] = await hub.jobs(NOTE)
+            await client.post(f"/approvals/{held.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+            await hub.settle()
+        notes = await hub.jobs(NOTE)
+
+    assert "승인을 기다리는 입력" not in shown.text and sent.status_code == 303
+    assert (written.params["excluded"], len(written.params["inputs"])) == (1, 1)
+    assert [note.id for note in notes] == [written.id]
+
+
+async def test_a_session_whose_held_recording_moved_to_another_session_can_have_its_note_written(tmp_path):
+    """Moving a Capture is a relation Mutation, and the applier plans no session: the session it left offers
+    다시 만들기 for the note of what it still has."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await one_heard_one_held(hub)
+        other = await hub.session(title="4주차", date="2026-03-09")
+        [held] = await waiting_inputs(hub)
+        attachment = await hub.core.db.read(lambda snap: snap.execute("SELECT id FROM attachments WHERE blob_sha256 = ?", (held.inputs[0],)).fetchone()[0])
+        source = f"attachment:{attachment}"
+        moved = await mutations.apply(hub.core.db, [
+            {"mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"{source}|about|item:{session}"},
+            {"mutation_id": new_id(), "op": "create", "entity": "relation", "id": f"{source}|about|item:{other}",
+             "data": {"from": source, "type": "about", "to": f"item:{other}"}},
+        ], hub.core.hub_device)
+        await hub.settle()
+        before = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/regenerate")
+            sent = await client.post(f"/lectures/{session}/regenerate", data=form, headers=ORIGIN)
+        [note] = await hub.jobs(NOTE)
+
+    assert [result["result"] for result in moved] == ["applied", "applied"] and before == []
+    assert sent.status_code == 303 and note.params["session"] == session and len(note.params["inputs"]) == 1
+
+
+async def test_a_page_reading_held_for_approval_whose_file_left_the_notes_policy_is_counted_out(tmp_path):
+    """#189 decision 4 on the file branch (the page reading): the reviewer's c9."""
+    async with lecture_hub(tmp_path, answer=reading(), confirm_each_send=True) as hub:
+        session = await hub.session()
+        capture = await hub.document(session, pdf_bytes(MIXED))
+        await hub.recording(session, segments=SPOKEN)
+        await hub.settle()
+        async with admin_client(hub) as client:
+            await approve_waiting(hub, client, TRANSCRIBE)
+        [ocr] = await hub.jobs(OCR)
+        before = [spec for spec in await hub.plan(session) if spec.job_type == NOTE]
+        assert (await patched(hub, capture["attachments"][0]["id"], "cloud_allowed", "local_only"))["result"] == "applied"
+        after = [spec for spec in await hub.plan(session) if spec.job_type == NOTE]
+
+    assert jobs.awaiting_approval(ocr) and before == []
+    assert len(after) == 1 and (after[0].params["excluded"], len(after[0].params["inputs"])) == (1, 1)
