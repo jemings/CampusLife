@@ -225,13 +225,15 @@ class Classify:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, CLASSIFICATION)) is not None:
             return Succeeded()
         gateway = lectures._gateway(context)
-        stale = await context.db.read(lambda snap: _stale(snap, job))
-        if stale is not None:
-            return Failed(stale)
         named = [job.params["extraction"], *([job.params["ocr"]] if "ocr" in job.params else [])]
-        read = await context.db.read(lambda snap: [store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)) for artifact_id in named])
-        if any(artifact is None for artifact in read):
-            return Failed(f"an Artifact the classification reads is no longer in the Hub: {named}")
+
+        def reading(snap: Snapshot) -> str | list[dict]:
+            stale = _stale(snap, job)
+            return stale if stale is not None else [store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)) for artifact_id in named]
+
+        read = await context.db.read(reading)
+        if isinstance(read, str):
+            return Failed(read)
 
         def read_blocks() -> list[tuple[str, dict, str]]:
             held = []
