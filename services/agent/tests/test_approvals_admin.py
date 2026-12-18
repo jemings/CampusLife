@@ -4,12 +4,14 @@ provider."""
 
 from decimal import Decimal
 
+import pytest
+
 from lecture_harness import LLM, SEGMENT_0, SEGMENT_1, STT, admin_client, form_of, lecture_hub
 from test_admin import ORIGIN
 
-from campuslife_hub import jobs, purge
+from campuslife_hub import ingest, jobs, purge
 from campuslife_hub.jobs import Blocked, JobState, OutcomeCode, Succeeded
-from campuslife_hub.lectures import NOTE, TRANSCRIBE
+from campuslife_hub.lectures import NOTE, TRANSCRIBE, TRANSCRIPT
 from campuslife_hub.providers import Capability
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.purge import PurgeHooks
@@ -230,3 +232,164 @@ async def test_the_latest_send_waiting_for_an_approval_is_listed_first(tmp_path)
             page = (await client.get("/approvals")).text
 
     assert page.index(f'action="/approvals/{newer}"') < page.index(f'action="/approvals/{older}"')
+
+
+# #189 decision 3: a send held for approval can be skipped.
+
+def skip_form(page, job):
+    return form_of(page, f"/approvals/{job.id}/skip")
+
+
+async def test_a_send_waiting_for_confirmation_is_skipped_and_its_job_ends_cancelled_without_sending(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            shown = await client.get("/approvals")
+            form = skip_form(shown, blocked)
+            sent = await client.post(f"/approvals/{blocked.id}/skip", data=form, headers=ORIGIN)
+            await hub.settle()
+            after = await client.get("/approvals")
+        skipped = await held(hub)
+        rows = await approvals(hub)
+
+    assert form == {"approval": "confirmation"} and "Skip" in shown.text
+    assert sent.status_code == 303
+    assert (skipped.state, skipped.error, skipped.estimate) == (JobState.CANCELLED, jobs.SKIPPED, None)
+    assert hub.sent(Capability.TRANSCRIBE) == [] and rows == []
+    assert f'action="/approvals/{blocked.id}' not in after.text and "Approvals (1)" not in after.text
+
+
+@pytest.mark.parametrize("held_back", ["policy", "setting"])
+async def test_a_job_held_back_by_its_policy_or_a_setting_offers_no_skip_and_a_skip_of_it_changes_nothing(tmp_path, held_back):
+    """Skipping is for a send awaiting approval only: a job its policy or a missing setting holds back is let go by
+    allowing it or setting it up, never by a skip."""
+    async with lecture_hub(tmp_path, routes=held_back != "setting") as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,), policy="local_only" if held_back == "policy" else "cloud_allowed")
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            shown = await client.get("/approvals")
+            sent = [await client.post(f"/approvals/{blocked.id}/skip", data={"approval": kind}, headers=ORIGIN) for kind in ("confirmation", "budget")]
+        still = await held(hub)
+
+    expected = OutcomeCode.POLICY_BLOCKED if held_back == "policy" else OutcomeCode.NOT_SET_UP
+    assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, expected)
+    assert f'action="/approvals/{blocked.id}/skip"' not in shown.text
+    assert [response.status_code for response in sent] == [409, 409] and "Nothing was skipped" in sent[0].text
+    assert still == blocked
+
+
+async def test_a_skip_of_another_kind_or_of_a_job_that_ran_meanwhile_changes_nothing(tmp_path):
+    """The page and the runner race: a job approved and running, or done, by the time the skip comes is not skipped."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            form = skip_form(await client.get("/approvals"), blocked)
+            other_kind = await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "budget"}, headers=ORIGIN)
+            running = await hub.core.db.write(lambda tx: (jobs.retry(tx, blocked.id, now=hub.clock()), jobs.claim(tx, [TRANSCRIBE], now=hub.clock()))[1])
+            while_running = await client.post(f"/approvals/{blocked.id}/skip", data=form, headers=ORIGIN)
+            after_running = await held(hub)
+            done = await hub.core.db.write(lambda tx: jobs.finish(tx, blocked.id, Succeeded()))
+            when_done = await client.post(f"/approvals/{blocked.id}/skip", data=form, headers=ORIGIN)
+            after_done = await held(hub)
+            not_a_form = await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "maybe"}, headers=ORIGIN)
+            no_job = await client.post("/approvals/00000000-0000-4000-8000-000000000000/skip", data=form, headers=ORIGIN)
+
+    assert other_kind.status_code == 409
+    assert (running.id, running.state) == (blocked.id, JobState.RUNNING)
+    assert while_running.status_code == 409 and after_running == running
+    assert when_done.status_code == 409 and after_done == done and done.state is JobState.SUCCEEDED
+    assert (not_a_form.status_code, no_job.status_code) == (400, 404)
+
+
+async def test_a_job_skipped_once_or_whose_recording_was_purged_is_not_skipped_again(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        purged = await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        sha256 = purged["attachments"][0]["blob_sha256"]
+        [first] = [job for job in await hub.jobs(TRANSCRIBE) if job.subject_ref != f"blob:{sha256}"]
+        [gone] = [job for job in await hub.jobs(TRANSCRIBE) if job.subject_ref == f"blob:{sha256}"]
+        await purge.purge_blob(hub.core.db, hub.core.blobs, sha256, hooks=PurgeHooks())
+        form = {"approval": "confirmation"}
+        async with admin_client(hub) as client:
+            once = await client.post(f"/approvals/{first.id}/skip", data=form, headers=ORIGIN)
+            twice = await client.post(f"/approvals/{first.id}/skip", data=form, headers=ORIGIN)
+            released = await client.post(f"/approvals/{gone.id}/skip", data=form, headers=ORIGIN)
+        skipped, still = [await hub.core.db.read(lambda snap, job=job: jobs.get(snap, job.id)) for job in (first, gone)]
+
+    assert (once.status_code, twice.status_code, released.status_code) == (303, 409, 409)
+    assert skipped.state is JobState.CANCELLED
+    assert jobs.is_released(still) and still.state is JobState.BLOCKED
+
+
+async def test_a_skip_wakes_the_runner_for_what_waited_on_the_job(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        woken = []
+        monkeypatch.setattr(hub.runner, "wake", lambda: woken.append(1))
+        async with admin_client(hub) as client:
+            refused = await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "budget"}, headers=ORIGIN)
+            woken_before = list(woken)
+            sent = await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+
+    assert (refused.status_code, woken_before) == (409, [])
+    assert sent.status_code == 303 and woken == [1]
+
+
+async def approve_waiting(hub, client, job_type):
+    """Approve, from the Approvals page, the one job of job_type waiting, then run what is due."""
+    [waiting] = [job for job in await hub.jobs(job_type) if jobs.awaiting_approval(job)]
+    form = approve_form(await client.get("/approvals"), waiting)
+    assert (await client.post(f"/approvals/{waiting.id}", data=form, headers=ORIGIN)).status_code == 303
+    await hub.settle()
+
+
+async def test_a_sessions_note_leaves_out_a_recording_whose_send_was_skipped(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        kept = await hub.recording(session, segments=(SEGMENT_1,))
+        dropped = await hub.recording(session, segments=(SEGMENT_0,))
+        await hub.settle()
+        [skipped] = [job for job in await hub.jobs(TRANSCRIBE) if job.inputs == (dropped["attachments"][0]["blob_sha256"],)]
+        async with admin_client(hub) as client:
+            sent = await client.post(f"/approvals/{skipped.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+            await hub.settle()
+            await approve_waiting(hub, client, TRANSCRIBE)
+            await approve_waiting(hub, client, NOTE)
+        [note] = await hub.jobs(NOTE)
+        sends = await hub.sends(Capability.TRANSCRIBE)
+
+    assert sent.status_code == 303
+    assert {tuple(send["inputs"]) for send in sends} == {(f"blob:{kept['attachments'][0]['blob_sha256']}",)}
+    assert len(hub.sent(Capability.GENERATE)) == 1
+    assert note.state is JobState.SUCCEEDED and note.inputs == (kept["attachments"][0]["blob_sha256"],)
+    assert (len(note.params["inputs"]), note.params["unprocessed"], note.params["excluded"]) == (1, 1, 0)
+
+
+async def test_a_skipped_recording_is_asked_about_again_once_its_capture_is_reprocessed(tmp_path):
+    """The way to send a skipped input after all is the existing one: a reprocess plans its job anew, which asks again."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        recording = await hub.recording(await hub.session(), segments=(SEGMENT_1,))
+        await hub.settle()
+        blocked = await held(hub)
+        async with admin_client(hub) as client:
+            await client.post(f"/approvals/{blocked.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+            await hub.core.db.write(lambda tx: ingest.reprocess(tx, [recording["id"]]))
+            await hub.settle()
+            asked = await client.get("/approvals")
+            skipped, again = await hub.jobs(TRANSCRIBE)
+            await approve_waiting(hub, client, TRANSCRIBE)
+        transcripts = await hub.artifacts(TRANSCRIPT)
+        sends = await hub.sends(Capability.TRANSCRIBE)
+
+    assert skipped.id == blocked.id and skipped.state is JobState.CANCELLED
+    assert jobs.awaiting_approval(again) and f'action="/approvals/{again.id}"' in asked.text
+    assert {send["job_key"] for send in sends} == {again.job_key} and len(transcripts) == 1

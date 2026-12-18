@@ -9,15 +9,16 @@ from datetime import UTC, datetime
 import pytest
 from audio_files import wav
 from fake_provider import FakeProvider
-from lecture_harness import NOTE_REPLY, answering, lecture_hub, new_id, suggestion
+from lecture_harness import NOTE_REPLY, admin_client, answering, lecture_hub, new_id, suggestion
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_web_snapshots import URL, fetching, text_page
 from extract_harness import hub_with
+from test_admin import ORIGIN
 from test_capture_commit import blob_store, device
 from web_server import web_server
 
 from campuslife_contracts import validate
-from campuslife_hub import capture_policy, classify, inbox, ingest, lectures, mutations, store
+from campuslife_hub import capture_policy, classify, inbox, ingest, jobs, lectures, mutations, store
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY, INSTRUCTIONS
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.pipelines import build_registry
@@ -470,3 +471,21 @@ async def test_a_send_the_gateway_finds_made_already_ends_the_job_as_done(tmp_pa
         [job] = await hub.jobs(CLASSIFY)
 
     assert (job.id, job.state) == (done.id, JobState.SUCCEEDED) and len(classified(hub)) == 1
+
+
+async def test_skipping_the_page_reading_of_an_unfiled_pdf_classifies_it_from_its_text_layer(tmp_path):
+    """#189 decision 3: a page reading skipped on the Approvals page has ended, so the classification that waited for
+    it is planned at once, of the text layer alone, and sends no page."""
+    async with lecture_hub(tmp_path, answer=classifying(), inbox=True, confirm_each_send=True) as hub:
+        await hub.unfiled(pdf_bytes([Page(text="모집 안내"), IMAGE]), name="poster.pdf", mime="application/pdf")
+        await hub.settle()
+        [reading] = await hub.jobs(OCR)
+        before = await hub.jobs(CLASSIFY)
+        async with admin_client(hub) as client:
+            sent = await client.post(f"/approvals/{reading.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
+        await hub.settle()
+        [job] = await hub.jobs(CLASSIFY)
+
+    assert jobs.awaiting_approval(reading) and before == []
+    assert sent.status_code == 303 and hub.sent(Capability.SEE) == []
+    assert "ocr" not in job.params and jobs.awaiting_approval(job)
