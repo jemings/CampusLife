@@ -426,3 +426,23 @@ async def test_loosening_the_file_of_a_url_and_file_capture_says_why_its_page_st
                 _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
 
     assert any(row.startswith(f"page {URL}:") and "held back: another Capture holds the same file as local_only" in row for row in rows_of(shown))
+
+
+async def test_a_link_given_a_newer_snapshot_still_counts_what_its_older_one_sent(tmp_path):
+    """#187 Fix 1 F6: N counts every snapshot the Capture was given; the bytes an older one sent stay sent."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            async with admin_client(hub) as client:
+                await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+                [older] = await hub.artifacts("web_snapshot")
+                newer = {**older, "id": str(uuid.uuid4()), "job_key": f"{older['job_key']}:again", "content_blob": await hub._put("바뀐 공지".encode()),
+                         "created_at": "2026-03-09T00:00:00.000Z"}
+                await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, newer["id"]), newer))
+                page = await client.get("/")
+                _, shown = await changed_from(client, page, capture, "restrict", "blocked")
+
+    assert "1회 전송됨" in row_of(page, capture)
+    assert [": made blocked" in row and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(shown)] == [True]
