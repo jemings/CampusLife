@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from campuslife_contracts import text_hash
-from campuslife_hub import conflict_records, mutations, store
+from campuslife_hub import mutations, policy, store
 from campuslife_hub.store import Entity, EntityRef
-from test_capture_commit import apply, blob_store, device, feed, new_id
+from test_capture_commit import apply, blob_store, commit, device, feed, new_id, text_capture
 from test_user_data import DUE, ITEM, OTHER_ITEM, TAG, entity_with, link_capture, op, outcome, p13, patch, patch_item, rows, task
 
 __all__ = ["blob_store", "device"]
@@ -186,24 +186,25 @@ async def test_the_strictest_cloud_policy_an_open_record_of_an_attachment_submit
     await apply(db, device, *asked)
     settled = {"id": asked[1]["mutation_id"], "entity_ref": f"attachment:{attachment}", "resolved": {"at": "2026-03-03T09:15:00.000Z", "mutation_id": new_id()}}
 
-    before = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
+    before = await db.read(lambda snap: policy.asked_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
     await db.write(lambda tx: store.write(tx, EntityRef(Entity.CONFLICT_RECORD, settled["id"]), settled))
-    after = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
-    untouched = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, other)))
+    after = await db.read(lambda snap: policy.asked_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, attachment)))
+    untouched = await db.read(lambda snap: policy.asked_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, other)))
 
     assert (before, after, untouched) == ("blocked", "local_only", None)
 
 
-async def test_a_record_that_asks_a_captures_cloud_policy_away_asks_for_no_policy(db, device):
-    """#187 decision 3: a Capture's column may be sent to null, back to the default it takes; such a record asks for
-    no stricter value, and one beside it that does still counts."""
-    capture = await link_capture(db, device)
-    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"}))
-    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": None}))
-    ref = EntityRef(Entity.CAPTURE, capture["id"])
+async def test_a_record_that_asks_a_links_cloud_policy_away_asks_for_its_default_and_a_file_captures_for_nothing(db, device, blob_store, tmp_path):
+    """#187 Fix 1 F1: a Capture's column may be sent to null, back to the default it takes. A link's default is what
+    such a record asks for (D24 decision 11); a Capture with files takes its policy from them, so its null asks for
+    nothing stricter."""
+    link = await link_capture(db, device)
+    with_file = await text_capture(blob_store, tmp_path)
+    await apply(db, device, commit(with_file))
+    for capture in (link, with_file):
+        await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"}))
+        await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": None}))
 
-    alone = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, ref))
-    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "local_only"}))
-    beside = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, ref))
+    asked = await db.read(lambda snap: [policy.asked_cloud_policy(snap, EntityRef(Entity.CAPTURE, each["id"])) for each in (link, with_file)])
 
-    assert (alone, beside) == (None, "local_only")
+    assert asked == ["local_only", None]

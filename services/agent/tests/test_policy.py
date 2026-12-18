@@ -211,8 +211,7 @@ async def test_a_link_captures_own_cloud_policy_is_its_policy_over_the_course_de
     ("cloud_allowed", "local_only", "local_only"), ("local_only", "cloud_allowed", "local_only"), ("cloud_allowed", None, "cloud_allowed"),
 ])
 async def test_a_capture_with_files_takes_the_strictest_of_them_and_its_own_value(tmp_path, files, explicit, expected):
-    """#187 decision 2: what reaches the Capture (its snapshot) takes min(Attachments, the Capture's value); a file's own
-    bytes keep the file's policy."""
+    """#187 decision 2: the Capture, its snapshot and its file's own bytes all take min(Attachments, the Capture's value)."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
         capture_id = str(uuid.uuid4())
         await core.db.write(lambda tx: link_capture(tx, capture_id))
@@ -223,7 +222,7 @@ async def test_a_capture_with_files_takes_the_strictest_of_them_and_its_own_valu
 
         assert await effective(core, [f"capture:{capture_id}"]) == expected
         assert await effective(core, [f"blob:{snapshot['content_blob']}"]) == expected
-        assert await effective(core, [f"blob:{'ab' * 32}"]) == files
+        assert await effective(core, [f"blob:{'ab' * 32}"]) == expected
 
 
 async def test_a_stricter_policy_an_open_record_of_a_capture_submitted_wins(tmp_path):
