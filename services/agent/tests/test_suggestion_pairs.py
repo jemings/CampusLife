@@ -83,6 +83,18 @@ async def test_an_explicit_partner_that_is_superseded_moves_to_the_one_that_supe
     assert (await row(db, other))["conflicts_with"] == [a_again["id"]]
 
 
+async def test_a_partner_named_outside_the_item_stays_when_the_items_pairs_are_written_again(db, blob_store, tmp_path):  # noqa: F811
+    (first_id, pdf), (second_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    task = await propose(db, first_id, proposal={"kind": "task", "title": "보고서 양식 확인", "due_at": D1, "fields": {"progress": "inbox"}},
+                         evidence=[page_at(pdf)])
+    a = await db.write(lambda tx: suggestions.propose(tx, first_id, "create_item", on(D1), [page_at(pdf)], conflicts_with=[task["id"]]))
+
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+
+    assert (await row(db, a))["conflicts_with"] == [task["id"], b["id"]]
+    assert (await row(db, b))["conflicts_with"] == [a["id"]]
+
+
 @pytest.mark.parametrize("decision", ["accept", "dismiss"])
 async def test_a_decided_partner_leaves_the_pair_the_next_time_the_item_is_proposed(db, device, blob_store, tmp_path, decision):  # noqa: F811
     """The decision itself dismisses nothing and rewrites nothing (D28): the producer's next proposal of the item does."""
