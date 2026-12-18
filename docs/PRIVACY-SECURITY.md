@@ -15,6 +15,8 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 
 필드 이름은 `cloud_policy` 하나이고 Attachment에 둡니다. Capture를 만들 때 클라이언트가 `명시값 → 과목(Course)의 default_cloud_policy → 전역 기본 local_only` 순서로 해석해 기록합니다.
 
+파일 없는 링크 Capture는 Capture 자신의 선택 열 `cloud_policy`가 정책입니다(D38). 사용자가 Hub의 Captures 화면에서 바꿀 때만 생기고, 없으면 과목 기본값, 그다음 전역 기본 `local_only`입니다. 파일이 있는 Capture에서 이 열은 조이기만 합니다(파일과의 min). 링크를 `cloud_allowed`로 허용하면 가져온 페이지의 글이 Inbox 분류와 Q&A(Ask)로 Hub 밖 provider에 갈 수 있습니다.
+
 | 정책 | 의미 |
 |---|---|
 | blocked | 보존·해시·형식 검증·텍스트 추출·PDF 렌디션·FTS만. 로컬이든 클라우드든 모델 추론은 하지 않음(렌디션은 모델 추론이 아님, D31) |
