@@ -3,15 +3,17 @@ provider.
 
 Two file Attachments about lecture sessions of one course are a candidate pair when identify read them as the same
 family (extract.formats: a PDF and its exported text are not one), their file name stems are alike (stem_similarity at
-least STEM_SIMILARITY), both have a current extraction and their Blobs differ; the later Capture holds the newer file.
-Two Captures made at the same instant (two files of one Capture) give no direction (#8 PR7a Fix 1 rule G): they are
-compared, and nothing is proposed. lectures.plan_session plans a compare.revision job for each pair (candidates,
+least STEM_SIMILARITY), both have a current extraction and their Blobs differ. The newer file is the Blob first shared
+later: each Blob counts from its earliest Capture among the course's files, so sharing a file again does not make it
+newer (#8 PR7a Fix 2 rule N). Two Blobs first shared at the same instant (two files of one Capture) give no direction
+(Fix 1 rule G): they are compared, and nothing is proposed. lectures.plan_session plans a compare.revision job for each pair (candidates,
 through queue_plan as every input's job is), its subject the newer Blob, its inputs (newer, older) and its params the
 two extractions compared, so the same pair read the same way is one job_key whoever plans it, and a file read again is
 compared again (rule H). The job reads both extractions and keeps the word shingles they share as a comparison
 Artifact; when the shared ones are at least SHINGLE_OVERLAP of all and the direction is known, it proposes
 `blob:<newer> supersedes blob:<older>` (D28: a Relation between Blobs), which the user accepts or dismisses as any
-Suggestion.
+Suggestion. A comparison that proposes none withdraws what an older comparison of the pair proposed and the user has
+left open (Fix 2 rule O).
 
 The thresholds are not measured (측정하지 않음): how often they find a revision that is not one, or miss one, is
 [사내] #138 item 12.
@@ -102,8 +104,12 @@ def stem_similarity(one: str | None, other: str | None) -> float:
 
 
 def candidates(files: Iterable[File], of_session: Iterable[File]) -> list[Pair]:
-    """The pairs with a file of the session in them, each once, in the order the session's files come."""
-    files = list(files)
+    """The pairs with a file of the session in them, each once, in the order the session's files come; each Blob is
+    as old as its earliest Capture among them."""
+    files, of_session = list(files), list(of_session)
+    first: dict[str, str] = {}
+    for each in [*files, *of_session]:
+        first[each.sha256] = min(first.get(each.sha256, each.capture["created_at"]), each.capture["created_at"])
     pairs: dict[tuple[str, str], Pair] = {}
     for mine in of_session:
         for other in files:
@@ -111,8 +117,8 @@ def candidates(files: Iterable[File], of_session: Iterable[File]) -> list[Pair]:
                 continue
             if stem_similarity(mine.attachment.get("original_filename"), other.attachment.get("original_filename")) < STEM_SIMILARITY:
                 continue
-            directed = mine.capture["created_at"] != other.capture["created_at"]
-            later = mine.capture["created_at"] > other.capture["created_at"] if directed else mine.sha256 > other.sha256
+            directed = first[mine.sha256] != first[other.sha256]
+            later = first[mine.sha256] > first[other.sha256] if directed else mine.sha256 > other.sha256
             newer, older = (mine, other) if later else (other, mine)
             pairs.setdefault((newer.sha256, older.sha256), Pair(newer, older, directed))
     return list(pairs.values())
@@ -146,6 +152,18 @@ def shingles(text: str) -> frozenset[tuple[str, ...]]:
 def revises(newer: frozenset, older: frozenset) -> bool:
     union = len(newer | older)
     return union > 0 and len(newer & older) >= SHINGLE_OVERLAP * union
+
+
+def _proposed_before(tx: Tx, artifact: dict, one: str, other: str) -> list[dict]:
+    """The open supersedes Suggestions between the two Blobs, either way, that another comparison proposed."""
+    rows = tx.execute(
+        "SELECT data FROM suggestions WHERE json_extract(data, '$.action') = 'add_relation' AND json_extract(data, '$.state') = 'open'"
+        " AND json_extract(data, '$.proposed.type') = 'supersedes' AND json_extract(data, '$.source_artifact_id') != ?",
+        (artifact["id"],),
+    )
+    ends = {f"blob:{one}", f"blob:{other}"}
+    found = [row for row in (json.loads(data) for (data,) in rows) if {row["proposed"]["from"], row["proposed"]["to"]} == ends]
+    return [row for row in found if (store.get(tx, EntityRef(Entity.ARTIFACT, row["source_artifact_id"])) or {}).get("artifact_type") == COMPARISON]
 
 
 def _document(sha256: str) -> dict:
@@ -182,6 +200,8 @@ async def compare(job: Job, context: JobContext) -> Finished:
 
     def propose(tx: Tx, artifact: dict) -> None:
         if not (revision and known):
+            for row in _proposed_before(tx, artifact, newer, older):
+                suggestions.withdraw(tx, row)
             return
         relation = {"id": f"blob:{newer}|supersedes|blob:{older}", "from": f"blob:{newer}", "type": "supersedes", "to": f"blob:{older}"}
         try:

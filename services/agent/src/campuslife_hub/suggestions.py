@@ -380,6 +380,14 @@ def _opened(tx: Tx, suggestion: dict, artifact: dict, still_open: list[dict]) ->
     return store.get(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]))
 
 
+def withdraw(tx: Tx, suggestion: dict) -> None:
+    """The Hub takes back an open Suggestion its producer no longer stands by: superseded, with nothing in its place
+    (#8 PR7a Fix 2 rule O). It is no decision of the user's, and one the user decided stays as it is."""
+    row = store.get(tx, EntityRef(Entity.SUGGESTION, suggestion["id"]))
+    if row is not None and row["state"] == "open":
+        store.write(tx, EntityRef(Entity.SUGGESTION, row["id"]), {**row, "state": "superseded"})
+
+
 def _targets(action: str, proposed: dict) -> list[str]:
     """What the write would change or link to. One purged away cannot come back, unlike one the Hub does not hold
     yet or an Item in the trash; a purge writes its tombstones in the transaction that journals it."""
