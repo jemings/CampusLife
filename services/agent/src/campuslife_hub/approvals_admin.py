@@ -8,6 +8,10 @@
 - POST /approvals/{job_id}: in one transaction, approves only when the job is still blocked, for the kind the form
   names, with the very approve_usd the form shows (None only as None), then retries the job and wakes the runner.
   Anything else records nothing and shows what waits now.
+- POST /approvals/{job_id}/skip: declines the send instead (#189 decision 3). Only while the job still waits for the
+  approval kind the form names, the job ends cancelled without sending (JobRunner.skip, jobs.skip) and its end hooks
+  run, so what waited for it goes on without it; anything else skips nothing and shows what waits now. A skipped
+  input is sent later by reprocessing its Capture, a skipped note by regenerating it, each asking again.
 
 These are approvals of provider sends, kept in the Hub's own provider_approvals table; a device waiting to be paired
 is approved on the Devices page.
@@ -73,6 +77,10 @@ def counting(app: ASGIApp, admin: Admin) -> ASGIApp:
     return counted
 
 
+def _skip(job: Job, kind: ApprovalKind) -> str:
+    return f'<form method="post" action="/approvals/{escape(job.id)}/skip">{hidden("approval", kind.value)}<button>Skip</button></form>'
+
+
 def _approval(admin: Admin, job: Job) -> str:
     kind = KIND_OF[job.outcome_code]
     why = "it would pass the monthly budget or the cap of one job" if kind is ApprovalKind.BUDGET else "sends to this provider are confirmed first"
@@ -81,20 +89,23 @@ def _approval(admin: Admin, job: Job) -> str:
     shown = job.estimate
     if shown is None:
         return (f"<section>{head}<p>The Hub did not keep what this send costs: retry the job on the "
-                '<a href="/jobs">Jobs page</a> to be asked again with it.</p></section>')
+                f'<a href="/jobs">Jobs page</a> to be asked again with it.</p>{_skip(job, kind)}</section>')
     approve_usd = shown.get("approve_usd")
     asked_for = f"Approve {escape(str(approve_usd))} USD for this job" if approve_usd is not None else "Approve a send whose price is not known"
     return (
         f"<section>{head}{estimate_table(shown, 'job')}"
         f'<form method="post" action="/approvals/{escape(job.id)}">{hidden("approval", kind.value)}{hidden("approve_usd", approve_usd or "")}'
-        f"<button>{asked_for}</button></form></section>"
+        f"<button>{asked_for}</button></form>{_skip(job, kind)}</section>"
     )
 
 
 def _page(admin: Admin, waiting: list[Job], *, warning: str = "", status: int = 200) -> Response:
     listed = "".join(_approval(admin, job) for job in waiting) or "<p>No send waits for your approval.</p>"
     note = ("<p><small>Approving lets the job's sends go up to the amount shown, its sends so far included; a send past it "
-            "asks again. The job runs again once approved.</small></p>")
+            "asks again. The job runs again once approved.</small></p>"
+            "<p><small>Skip sends nothing and ends the job: a lecture note or a classification waiting for it goes on "
+            'without it. To send a skipped recording, photo or file later, reprocess its Capture on the <a href="/">Captures '
+            "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again.</small></p>")
     return page("Approvals", f"{warning}{listed}{note}", status=status)
 
 
@@ -137,6 +148,28 @@ async def approval_sent(request: Request, job_id: str) -> Response:
     if not done:
         warning = ('<p class="warning">Nothing was approved: the job no longer waits for what the page showed, or what it '
                    "would cost changed. Here is what waits now.</p>")
+        return _page(admin, await admin.core.db.read(_waiting), warning=warning, status=409)
+    admin.runner.wake()
+    return RedirectResponse("/approvals", status_code=303)
+
+
+@router.post("/approvals/{job_id}/skip")
+async def skip_sent(request: Request, job_id: str) -> Response:
+    admin = _admin(request)
+    form = await request.form()
+    try:
+        kind = ApprovalKind(str(form.get("approval") or ""))
+    except ValueError:
+        return refused("Skip from the Approvals page: it names the approval the job waits for.")
+    if not UUID.fullmatch(job_id):
+        return page("Not found", "<p>No such job.</p>", status=404)
+    try:
+        skipped = await admin.runner.skip(job_id, lambda job: KIND_OF.get(job.outcome_code) is kind)
+    except jobs.NoSuchJob:
+        return page("Not found", "<p>No such job.</p>", status=404)
+    if skipped is None:
+        warning = ('<p class="warning">Nothing was skipped: the job no longer waits for what the page showed. '
+                   "Here is what waits now.</p>")
         return _page(admin, await admin.core.db.read(_waiting), warning=warning, status=409)
     admin.runner.wake()
     return RedirectResponse("/approvals", status_code=303)

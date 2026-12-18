@@ -309,6 +309,59 @@ async def test_a_cancelled_job_stays_cancelled_when_its_spec_is_enqueued_again(d
     assert (again.id, again.state) == (queued.id, JobState.CANCELLED)
 
 
+async def blocked_with(db, code):
+    queued = await enqueue(db)
+    await claim(db)
+    return await db.write(lambda tx: jobs.finish(tx, queued.id, Blocked(code, "held", {"approve_usd": "0.01"})))
+
+
+SKIP_TABLE = [
+    (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED, True),
+    (JobState.BLOCKED, OutcomeCode.BUDGET_BLOCKED, True),
+    (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED, False),
+    (JobState.BLOCKED, OutcomeCode.NOT_SET_UP, False),
+    (JobState.BLOCKED, OutcomeCode.NEEDS_CONVERSION, False),
+    (JobState.PENDING, None, False),
+    (JobState.RUNNING, None, False),
+    (JobState.RETRY_WAIT, None, False),
+    (JobState.SUCCEEDED, None, False),
+    (JobState.FAILED, None, False),
+    (JobState.CANCELLED, None, False),
+]
+
+
+@pytest.mark.parametrize("state, code, awaiting", SKIP_TABLE, ids=[f"{state}-{code}" for state, code, _ in SKIP_TABLE])
+async def test_only_a_job_blocked_awaiting_an_approval_is_skipped_into_cancelled(db, state, code, awaiting):
+    """#189 decision 3: a send held for the user's approval can be declined; a job held back by its policy, a setting
+    or a conversion, and one not blocked at all, stays as it is."""
+    if state is JobState.FAILED:
+        before = await in_state(db, JobState.RUNNING)
+        before = await db.write(lambda tx: jobs.finish(tx, before.id, Failed("broken", OutcomeCode.CORRUPT)))
+    elif state is JobState.BLOCKED:
+        before = await blocked_with(db, code)
+    else:
+        before = await in_state(db, state)
+    assert (before.state, before.outcome_code if state is JobState.BLOCKED else None) == (state, code)
+
+    skipped = await db.write(lambda tx: jobs.skip(tx, before.id, now=NOW + timedelta(hours=1)))
+
+    assert jobs.awaiting_approval(before) is awaiting
+    if awaiting:
+        assert (skipped.state, skipped.next_attempt_at, skipped.estimate, skipped.error) == (JobState.CANCELLED, None, None, jobs.SKIPPED)
+        assert await claim(db, now=NOW + timedelta(days=1)) is None
+        with pytest.raises(NotRetryable):
+            await db.write(lambda tx: jobs.retry(tx, before.id, now=NOW))
+    else:
+        assert skipped == before == await job(db, before.id)
+
+
+async def test_cancelling_a_job_awaiting_an_approval_changes_nothing(db):
+    """Only a skip ends a job awaiting approval: the Jobs page's Cancel is for a job not yet finished."""
+    before = await blocked_with(db, OutcomeCode.CONFIRMATION_REQUIRED)
+
+    assert await db.write(lambda tx: jobs.cancel(tx, before.id)) == before
+
+
 async def test_an_unknown_job_id_is_no_such_job(db):
     with pytest.raises(jobs.NoSuchJob):
         await db.write(lambda tx: jobs.cancel(tx, "00000000-0000-4000-8000-000000000000"))
