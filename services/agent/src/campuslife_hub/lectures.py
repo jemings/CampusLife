@@ -391,13 +391,15 @@ def _keyed(runner: Tx | Snapshot, job_key: str) -> Job | None:
 
 
 def _comparable(runner: Tx | Snapshot, registry: JobRegistry, each: Input) -> revisions.File | None:
-    """A session file as revisions compares it: read, with an extraction, and of the family identify read; None else."""
+    """A session file as revisions compares it: read, with its current extraction, and of the family identify read;
+    None else."""
     if not each.is_file or not _read(runner, registry, each.attachment):
         return None
     found = dict(registry.statuses)[FILES_PLANNER](runner, each.attachment["id"])
-    if found is None or found.detected_mime is None or artifacts.current(runner, f"blob:{each.sha256}", EXTRACTION) is None:
+    extraction = None if found is None or found.detected_mime is None else artifacts.current(runner, f"blob:{each.sha256}", EXTRACTION)
+    if extraction is None:
         return None
-    return revisions.File(each.attachment, each.capture, revisions.family(found.detected_mime))
+    return revisions.File(each.attachment, each.capture, revisions.family(found.detected_mime), extraction["id"])
 
 
 def _sessions_of_course(runner: Tx | Snapshot, course_id: str) -> list[str]:
@@ -411,7 +413,7 @@ def _sessions_of_course(runner: Tx | Snapshot, course_id: str) -> list[str]:
 
 def revision_specs(runner: Tx | Snapshot, registry: JobRegistry, session: dict) -> list[JobSpec]:
     """The compare.revision jobs a session's files need (decision 9): each pair of one of its files and a file of a
-    session of the same course that revisions.candidates finds, not compared before."""
+    session of the same course that revisions.candidates finds, not compared before as they read now (rule H)."""
     mine = [found for each in session_inputs(runner, session["id"]) if (found := _comparable(runner, registry, each)) is not None]
     course_id = session.get("fields", {}).get("course_id")
     if not mine or course_id is None:
@@ -421,8 +423,8 @@ def revision_specs(runner: Tx | Snapshot, registry: JobRegistry, session: dict) 
         if (found := _comparable(runner, registry, each)) is not None
     ]
     specs = []
-    for newer, older in revisions.candidates(files, mine):
-        spec = revisions.spec(newer.sha256, older.sha256)
+    for pair in revisions.candidates(files, mine):
+        spec = revisions.spec(pair)
         if _keyed(runner, jobs.job_key(spec, registry.pipeline(revisions.COMPARE))) is None:
             specs.append(spec)
     return specs
