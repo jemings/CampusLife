@@ -1,5 +1,5 @@
-"""The locator_text and inbox vectors (#64 decision 6): well-formed, contract-valid inputs. The Hub's tests run its
-implementation, the Python reference, over the same files."""
+"""The locator_text and inbox vectors (#64 decision 6) and the agenda and reminder vectors (#117 decision 2):
+well-formed, contract-valid inputs. The Hub's tests run its implementation, the Python reference, over the same files."""
 
 import json
 
@@ -8,10 +8,16 @@ import pytest
 from campuslife_contracts import Contract, bundled_contract, contract_root
 from campuslife_contracts.fixtures import layout_problems
 from campuslife_contracts.review_vectors import (
+    discover_entries_vectors,
     discover_inbox_vectors,
+    discover_late_vectors,
     discover_locator_text_vectors,
+    discover_moved_vectors,
+    entries_vector_problems,
     inbox_vector_problems,
+    late_vector_problems,
     locator_text_vector_problems,
+    moved_vector_problems,
 )
 
 from conftest import write_schema
@@ -160,4 +166,164 @@ def test_review_vectors_sit_directly_under_their_directories(tmp_path):
         "fixtures/inbox/deeper: vectors sit directly under inbox",
         "fixtures/locator_text/deeper: vectors sit directly under locator_text",
         "fixtures/locator_text/notes.txt: not a .json file",
+    ]
+
+
+ENTRIES = discover_entries_vectors(contract_root())
+LATE = discover_late_vectors(contract_root())
+MOVED = discover_moved_vectors(contract_root())
+
+
+@pytest.mark.parametrize("vector", ENTRIES, ids=[f"agenda/entries/{v.name}" for v in ENTRIES])
+def test_agenda_entries_vector(vector):
+    assert entries_vector_problems(vector, bundled_contract()) == []
+
+
+@pytest.mark.parametrize("vector", LATE, ids=[f"reminders/late/{v.name}" for v in LATE])
+def test_late_reminders_vector(vector):
+    assert late_vector_problems(vector, bundled_contract()) == []
+
+
+@pytest.mark.parametrize("vector", MOVED, ids=[f"reminders/moved/{v.name}" for v in MOVED])
+def test_moved_reminders_vector(vector):
+    assert moved_vector_problems(vector, bundled_contract()) == []
+
+
+def test_the_agenda_vectors_cover_what_each_language_must_agree_on():
+    assert {vector.name for vector in ENTRIES} >= {
+        "an_instant_before_midnight_in_seoul", "midnight_in_seoul_is_the_next_day", "a_local_date_on_its_own_date_whatever_its_zone",
+        "a_time_ending_at_midnight_ends_the_day_before", "an_all_day_event_over_days", "the_ends_of_the_window",
+        "the_roles_of_each_date", "the_trash_and_the_undated_are_not_entries", "the_order_of_a_day",
+    }
+
+
+def test_the_reminder_vectors_cover_what_each_language_must_agree_on():
+    assert {vector.name for vector in LATE} >= {
+        "after_a_due_instant", "at_the_due_instant_is_not_late", "an_all_day_due_date_from_midnight_after_it",
+        "no_due_date", "in_their_own_order",
+    }
+    assert {vector.name for vector in MOVED} >= {
+        "by_the_length_of_an_instant_move", "across_midnight_in_seoul", "by_the_days_of_an_all_day_move",
+        "an_all_day_move_keeps_the_wall_clock_across_summer_time", "a_date_to_a_time_has_no_length",
+        "out_of_the_years_of_an_instant", "in_their_own_order",
+    }
+
+
+TASK_ID = "00000000-0000-4000-8000-000000000071"
+DAY_MS = "2026-04-01T14:59:59.999Z"
+
+
+def task_item(identifier=TASK_ID, **columns):
+    return {"id": identifier, "kind": "task", "schema_version": 1, "title": "과제", "fields": {"progress": "planned"},
+            "rev": 1, **columns}
+
+
+def operation_vector_at(tmp_path, directory, operation, value, discover):
+    path = tmp_path / "fixtures" / directory / operation / "case.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+    (vector,) = discover(tmp_path)
+    return vector
+
+
+GOOD_ENTRIES = {
+    "items": [task_item(due_at=DAY_MS)],
+    "window": {"first": "2026-04-01", "last": "2026-04-01"},
+    "entries": [{"id": TASK_ID, "role": "due", "first": "2026-04-01", "last": None}],
+}
+ENTRY = GOOD_ENTRIES["entries"][0]
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (GOOD_ENTRIES, None),
+        ({**GOOD_ENTRIES, "note": "x"}, "members must be exactly entries, items, window"),
+        ([GOOD_ENTRIES], "a vector is a JSON object"),
+        ({**GOOD_ENTRIES, "items": {}}, "items must be a list"),
+        ({**GOOD_ENTRIES, "items": [{**task_item(), "fields": {}}]}, "items 0: not an Item: /fields/progress required"),
+        ({**GOOD_ENTRIES, "items": [{**task_item(), "kind": "course", "fields": {}}]},
+         "items 0: a course's classes are the time_rule vectors', not these"),
+        ({**GOOD_ENTRIES, "items": [task_item(), task_item()]}, f"items 1 repeats {TASK_ID}"),
+        ({**GOOD_ENTRIES, "window": {"first": "2026-04-01"}}, "window members must be exactly first, last"),
+        ({**GOOD_ENTRIES, "window": {"first": "2026-04-31", "last": "2026-05-01"}}, "window first must be a date YYYY-MM-DD"),
+        ({**GOOD_ENTRIES, "window": {"first": "2026-04-02", "last": "2026-04-01"}}, "window must not end before it starts"),
+        ({**GOOD_ENTRIES, "entries": "all"}, "entries must be a list"),
+        ({**GOOD_ENTRIES, "entries": [{**ENTRY, "start": "x"}]}, "entries 0: members must be exactly first, id, last, role"),
+        ({**GOOD_ENTRIES, "entries": [{**ENTRY, "id": CAPTURE}]}, f"entries 0: id {CAPTURE} is not one of the items"),
+        ({**GOOD_ENTRIES, "entries": [{**ENTRY, "role": "class"}]}, "entries 0: role must be one of due, happens, opens, session"),
+        ({**GOOD_ENTRIES, "entries": [{**ENTRY, "first": "2026-4-1"}]}, "entries 0: first must be a date YYYY-MM-DD"),
+        ({**GOOD_ENTRIES, "entries": [{**ENTRY, "last": "2026-03-31"}]}, "entries 0: last must be null or a date YYYY-MM-DD on or after first"),
+        ({**GOOD_ENTRIES, "entries": [ENTRY, ENTRY]}, f"entries 1 repeats the due of {TASK_ID}"),
+    ],
+    ids=["passes", "extra-member", "not-an-object", "items-not-a-list", "not-an-item", "a-course", "repeated-item",
+         "window-members", "window-not-a-date", "window-backwards", "entries-not-a-list", "entry-members", "unknown-id",
+         "unknown-role", "first-not-a-date", "last-before-first", "repeated-entry"],
+)
+def test_a_malformed_agenda_vector_has_a_problem(tmp_path, value, problem):
+    vector = operation_vector_at(tmp_path, "agenda", "entries", value, discover_entries_vectors)
+    assert entries_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
+
+
+LATER = "2026-04-01T15:00:00.000Z"
+GOOD_LATE = {"due_at": DAY_MS, "reminders": [LATER, "2026-04-01T09:00:00.000Z"], "late": [LATER]}
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (GOOD_LATE, None),
+        ({**GOOD_LATE, "due_at": None, "late": []}, None),
+        ({**GOOD_LATE, "due_at": {"date": "2026-04-01", "tz": "Asia/Seoul"}}, None),
+        ({key: value for key, value in GOOD_LATE.items() if key != "late"}, "members must be exactly due_at, late, reminders"),
+        ({**GOOD_LATE, "due_at": "2026-04-01T14:59:59Z"}, "due_at must be null or a date value: pattern"),
+        ({**GOOD_LATE, "due_at": {"date": "2026-04-01"}}, "due_at must be null or a date value: /tz required"),
+        ({**GOOD_LATE, "reminders": [LATER, LATER]}, "reminders are not reminders: uniqueItems"),
+        ({**GOOD_LATE, "late": "all"}, "late must be a list of the reminders in their order"),
+        ({**GOOD_LATE, "late": ["2026-04-02T00:00:00.000Z"]}, "late must be a list of the reminders in their order"),
+        ({**GOOD_LATE, "reminders": [LATER, "2026-04-02T00:00:00.000Z"], "late": ["2026-04-02T00:00:00.000Z", LATER]},
+         "late must be a list of the reminders in their order"),
+    ],
+    ids=["passes", "no-due-date", "all-day", "missing-member", "due-not-an-instant", "due-not-a-local-date",
+         "repeated-reminder", "late-not-a-list", "late-not-a-reminder", "late-out-of-order"],
+)
+def test_a_malformed_late_vector_has_a_problem(tmp_path, value, problem):
+    vector = operation_vector_at(tmp_path, "reminders", "late", value, discover_late_vectors)
+    assert late_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
+
+
+GOOD_MOVED = {"reminders": [DAY_MS], "from": DAY_MS, "to": LATER, "moved": ["2026-04-01T15:00:00.000Z"]}
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (GOOD_MOVED, None),
+        ({**GOOD_MOVED, "to": {"date": "2026-04-02", "tz": "Asia/Seoul"}, "moved": None}, None),
+        ({**GOOD_MOVED, "extra": 1}, "members must be exactly from, moved, reminders, to"),
+        ({**GOOD_MOVED, "from": None}, "from must be a date value: type"),
+        ({**GOOD_MOVED, "to": "tomorrow"}, "to must be a date value: pattern"),
+        ({**GOOD_MOVED, "reminders": "soon"}, "reminders are not reminders: type"),
+        ({**GOOD_MOVED, "moved": [LATER, LATER]}, "moved must be null or as many reminders as reminders: uniqueItems"),
+        ({**GOOD_MOVED, "moved": []}, "moved must be null or as many reminders as reminders"),
+    ],
+    ids=["passes", "no-length", "extra-member", "from-null", "to-not-a-date-value", "reminders-not-reminders",
+         "moved-repeats", "moved-short"],
+)
+def test_a_malformed_moved_vector_has_a_problem(tmp_path, value, problem):
+    vector = operation_vector_at(tmp_path, "reminders", "moved", value, discover_moved_vectors)
+    assert moved_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
+
+
+def test_agenda_and_reminder_vectors_sit_in_their_operations(tmp_path):
+    write_schema(tmp_path, "common/page", {"type": "integer"})
+    for relative in ("agenda/entries/deeper/case.json", "agenda/days/case.json", "reminders/case.json", "reminders/late/notes.txt"):
+        path = tmp_path / "fixtures" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    assert layout_problems(tmp_path, Contract.load(tmp_path)) == [
+        "fixtures/agenda/days: not one of entries",
+        "fixtures/agenda/entries/deeper: vectors sit directly under entries",
+        "fixtures/reminders/case.json: not one of late, moved",
+        "fixtures/reminders/late/notes.txt: not a .json file",
     ]
