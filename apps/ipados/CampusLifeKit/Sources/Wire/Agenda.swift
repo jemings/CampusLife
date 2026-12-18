@@ -140,7 +140,7 @@ public enum Reminders {
         switch (from, to) {
         case (.at(let before), .at(let after)):
             let length = after.millisecondsSinceEpoch - before.millisecondsSinceEpoch
-            return try? reminders.map { try Instant(millisecondsSinceEpoch: $0.millisecondsSinceEpoch + length) }
+            return try? reminders.map { try Instant(millisecondsSinceEpoch: $0.millisecondsSinceEpoch + length) }.sorted()
         case (.on(let before), .on(let after)):
             let zone = try TimeZone.display()
             let length = Int64(after.date.daysSinceEpoch - before.date.daysSinceEpoch) * millisecondsPerDay
