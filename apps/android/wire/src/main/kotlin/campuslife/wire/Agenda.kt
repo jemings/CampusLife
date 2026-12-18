@@ -82,7 +82,7 @@ object Agenda {
     private fun lastDayOf(start: DateValue, end: DateValue): LocalDate {
         val last = dayOf(end)
         if (start !is DateValue.At || end !is DateValue.At || end.instant <= start.instant) return last
-        return last
+        return if (end.instant.atZone(displayZone).toLocalTime() == LocalTime.MIDNIGHT) last.minusDays(1) else last
     }
 
     private fun DateValue.text(): String = when (this) {
