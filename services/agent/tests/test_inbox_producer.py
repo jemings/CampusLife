@@ -437,3 +437,36 @@ async def test_a_hub_without_a_gateway_plans_no_classification(db, device, blob_
     await hub.settle()
 
     assert [job for job in await hub.jobs() if job.job_type == CLASSIFY] == []
+
+
+async def test_a_scanned_pdf_whose_pages_read_as_nothing_fails_without_sending(tmp_path):
+    blank = classifying()
+
+    def answer(capability, payload):
+        return "" if capability is Capability.SEE else blank(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer, inbox=True) as hub:
+        await hub.unfiled(pdf_bytes([IMAGE]), name="scan.pdf", mime="application/pdf")
+        await hub.settle()
+        [read] = await hub.artifacts(OCR_TEXT)
+        [job] = await hub.jobs(CLASSIFY)
+
+    assert job.params["ocr"] == read["id"]
+    assert job.state is JobState.FAILED and job.error.startswith("nothing read off") and classified(hub) == []
+
+
+async def test_a_send_the_gateway_finds_made_already_ends_the_job_as_done(tmp_path, monkeypatch):
+    """The gateway's own check of the job_key (AlreadyMade) ends the job as the handler's would."""
+    from campuslife_hub import artifacts
+
+    async with lecture_hub(tmp_path, answer=classifying(), inbox=True) as hub:
+        await hub.unfiled(NOTICE)
+        await hub.settle()
+        [done] = await hub.jobs(CLASSIFY)
+        made_by = artifacts.made_by
+        monkeypatch.setattr(artifacts, "made_by", lambda runner, job_key, artifact_type: None if artifact_type == CLASSIFICATION else made_by(runner, job_key, artifact_type))
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET state = 'pending', next_attempt_at = '2026-01-01T00:00:00.000Z' WHERE id = ?", (done.id,)))
+        await hub.settle()
+        [job] = await hub.jobs(CLASSIFY)
+
+    assert (job.id, job.state) == (done.id, JobState.SUCCEEDED) and len(classified(hub)) == 1
