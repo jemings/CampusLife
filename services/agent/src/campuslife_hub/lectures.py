@@ -404,6 +404,14 @@ def _comparable(runner: Tx | Snapshot, registry: JobRegistry, each: Input) -> re
     return revisions.File(each.attachment, each.capture, revisions.family(found.detected_mime), extraction["id"])
 
 
+def _all_sessions(runner: Tx | Snapshot) -> list[str]:
+    rows = runner.execute(
+        "SELECT id FROM items WHERE json_extract(data, '$.kind') = ? AND json_extract(data, '$.deleted_at') IS NULL ORDER BY rowid",
+        (LECTURE_SESSION,),
+    ).fetchall()
+    return [session_id for (session_id,) in rows]
+
+
 def _sessions_of_course(runner: Tx | Snapshot, course_id: str) -> list[str]:
     rows = runner.execute(
         "SELECT id FROM items WHERE json_extract(data, '$.kind') = ? AND json_extract(data, '$.fields.course_id') = ?"
@@ -481,14 +489,11 @@ def plan_session(
                         planned.append(reading)
                         settled = False
                         continue
-                if job.state not in SETTLED:
+                if holds_note(runner, job, takes):
                     settled = False
                     continue
             if policy.effective_policy(runner, [subject]) not in takes:
                 excluded += 1
-                continue
-            if job is not None and jobs.awaiting_approval(job):
-                settled = False
                 continue
             made = artifacts.current(runner, subject, EXTRACTION)
             if made is None:
@@ -512,14 +517,11 @@ def plan_session(
                 planned.append(spec)
                 settled = False
                 continue
-        if job.state not in SETTLED:
+        if holds_note(runner, job, takes):
             settled = False
             continue
         if policy.effective_policy(runner, [subject]) not in takes:
             excluded += 1
-            continue
-        if jobs.awaiting_approval(job):
-            settled = False
             continue
         made = artifacts.current(runner, subject, MADE[job_type])
         if made is None:
@@ -536,6 +538,17 @@ def plan_session(
         **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
     return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
+
+
+def holds_note(runner: Tx | Snapshot, job: Job, takes: Collection[str]) -> bool:
+    """Whether an input's job holds its sessions' notes back (#189): it has yet to end (queued, running, waiting to try
+    again), or it awaits the user's approval (jobs.awaiting_approval) for an input the note's provider may take. An
+    input the note may not take holds nothing, whatever its job waits for: it is left out (decision 4). Blocked
+    otherwise (a policy, a setting, a conversion) is an end (decision 2). plan_session, 다시 만들기 and the session
+    page's count all ask this."""
+    if job.state not in SETTLED:
+        return True
+    return jobs.awaiting_approval(job) and policy.effective_policy(runner, [job.subject_ref]) in takes
 
 
 WRITING = frozenset({JobState.PENDING, JobState.RUNNING, JobState.RETRY_WAIT, JobState.BLOCKED})
@@ -588,31 +601,41 @@ def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collect
     return note
 
 
-def _being_read(tx: Tx, session_id: str) -> bool:
-    """Whether a job of one of the session's inputs is still to end: queued, running, waiting to try again, or
-    awaiting the user's approval (jobs.awaiting_approval, #189), which plan_session waits for as well."""
-    return any(job.state not in SETTLED or jobs.awaiting_approval(job)
-               for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+def _being_read(tx: Tx, session_id: str, takes: Collection[str]) -> bool:
+    """Whether a job of one of the session's inputs still holds the note back (holds_note)."""
+    return any(holds_note(tx, job, takes) for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
 
 
 def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
-    """How many of the session's inputs the note waits for because their latest job awaits the user's approval
-    (jobs.awaiting_approval): those the note's provider may take, as plan_session counts them (#189 decisions 4 and 6)."""
+    """How many of the session's inputs hold its note back because their latest job awaits the user's approval
+    (holds_note, #189 decision 6)."""
     return sum(
         1 for each in session_inputs(runner, session_id)
-        if (job := input_job(runner, each)) is not None and jobs.awaiting_approval(job)
-        and policy.effective_policy(runner, [f"blob:{each.sha256}"]) in takes
+        if (job := input_job(runner, each)) is not None and jobs.awaiting_approval(job) and holds_note(runner, job, takes)
     )
+
+
+def unplanned_note(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> JobSpec | None:
+    """The note planning would write now that no job of it stands: what nothing planned once nothing held it back any
+    more, as when the input it waited for left the note by a policy tightened or a move to another session, which the
+    Mutation applier plans nothing on. None when a job of it stands or there is nothing to write."""
+    note = next((spec for spec in plan_session(runner, registry, session_id, takes=takes, blobs=blobs) if spec.job_type == NOTE), None)
+    if note is None or _keyed(runner, jobs.job_key(note, registry.pipeline(NOTE))) is not None:
+        return None
+    return note
 
 
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
     """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
-    started. An input's job the session still needs is queued (queue_plan); nothing is started while the session's
-    note job is WRITING, or while an input is still being read, the job just queued among them."""
-    note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
+    started. A session no note job was ever started for gets its first note, under no nonce, the job planning would
+    queue itself, so an input's end later plans no second one (unplanned_note). An input's job the session still needs
+    is queued (queue_plan); nothing is started while the session's note job is WRITING, or while an input still holds
+    the note back (holds_note), the job just queued among them."""
+    first = note_job(tx, session_id) is None
+    note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=None if first else nonce)
     if note is None:
-        if _being_read(tx, session_id):
+        if _being_read(tx, session_id, takes):
             waiting = awaiting_inputs(tx, session_id, takes=takes)
             if waiting:
                 return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
@@ -1204,9 +1227,11 @@ class Lectures:
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended, or a file's identify, reading or page reading, a restart's failure among those (its hook
-        runs when the runner starts): plan again each session its Blob is about."""
+        runs when the runner starts): plan again each session its Blob is about. A job a purge released while it awaited
+        approval (#189) ended with its Blob's Attachments and their links gone, so which sessions it was about is not
+        known any more: every session is planned again, which plans nothing new where nothing changed (decision 3)."""
         held = [json.loads(data) for (data,) in tx.execute("SELECT data FROM attachments WHERE blob_sha256 = ?", (job.subject_ref.removeprefix("blob:"),))]
-        _plan_again(tx, sessions_about(tx, held), context)
+        _plan_again(tx, _all_sessions(tx) if jobs.is_released(job) else sessions_about(tx, held), context)
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note blocked because an input's policy became stricter after it was planned: plan its session again, which

@@ -644,6 +644,7 @@ async def purge_form(request: Request, blob: str) -> Response:
         return _refused("Purge refused", str(error))
     for job_id in purged.cancelled:
         await admin.runner.cancel(job_id)
+    admin.runner.wake()
     target = purged.target
     left = (
         '<p class="warning">Part of the clean-up is left for the next maintenance: '
