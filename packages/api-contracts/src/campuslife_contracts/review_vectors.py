@@ -9,9 +9,10 @@ fixtures/agenda/entries/<case>.json:
 fixtures/reminders/late/<case>.json: {"due_at": <date value>|null, "reminders": <common/reminders>, "late": [...]}
 fixtures/reminders/moved/<case>.json:
     {"reminders": <common/reminders>, "from": <date value>, "to": <date value>, "moved": <common/reminders>|null}
+fixtures/done/progress.json: {"progress": [<common/progress>, ...]}, the progress of a done Item
 
 The Hub is the Python reference: review_admin.locator_text, inbox.compute, agenda.entries, item_form.late_reminders
-and item_form.moved_with run over these files in its tests. Here the contract checks that each vector is well formed
+and item_form.moved_with run over these files in its tests, and planner_admin.DONE is held to the done vector. Here the contract checks that each vector is well formed
 and that its inputs are values the contract accepts.
 """
 
@@ -28,7 +29,8 @@ from .violations import Violation, describe
 
 LOCATOR_TEXT_DIR = "locator_text"
 INBOX_DIR = "inbox"
-FLAT_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR)
+DONE_DIR = "done"
+FLAT_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR, DONE_DIR)
 AGENDA_DIR = "agenda"
 REMINDERS_DIR = "reminders"
 OPERATION_DIRS = {AGENDA_DIR: ("entries",), REMINDERS_DIR: ("late", "moved")}
@@ -63,6 +65,10 @@ def discover_locator_text_vectors(root: Path) -> list[ReviewVector]:
 
 def discover_inbox_vectors(root: Path) -> list[ReviewVector]:
     return _discover(root, INBOX_DIR)
+
+
+def discover_done_vectors(root: Path) -> list[ReviewVector]:
+    return _discover(root, DONE_DIR)
 
 
 def discover_entries_vectors(root: Path) -> list[OperationVector]:
@@ -285,7 +291,8 @@ def late_vector_problems(vector: OperationVector, contract: Contract) -> list[st
 
 
 def moved_vector_problems(vector: OperationVector, contract: Contract) -> list[str]:
-    """Empty when from and to are date values, reminders are reminders, and moved is null or one reminder for each."""
+    """Empty when from and to are date values, reminders are reminders, and moved is null or reminders, one to as many
+    as reminders: two the move makes one are one."""
     data, problems = _read(vector, {"reminders", "from", "to", "moved"})
     if data is None:
         return problems
@@ -297,7 +304,19 @@ def moved_vector_problems(vector: OperationVector, contract: Contract) -> list[s
     if problems or moved is None:
         return problems
     violations = contract.validate("common/reminders", moved)
-    if violations or len(moved) != len(data["reminders"]):
+    if violations or not 1 <= len(moved) <= len(data["reminders"]):
         said = f": {_said(violations)}" if violations else ""
-        problems.append(f"moved must be null or as many reminders as reminders{said}")
+        problems.append(f"moved must be null or reminders, one to as many as reminders{said}")
     return problems
+
+
+def done_vector_problems(vector: ReviewVector, contract: Contract) -> list[str]:
+    """Empty when progress lists progress values, sorted and each once."""
+    data, problems = _read(vector, {"progress"})
+    if data is None:
+        return problems
+    progress = data["progress"]
+    if (not isinstance(progress, list) or not progress or progress != sorted(set(progress), key=str)
+            or any(contract.validate("common/progress", value) for value in progress)):
+        return ["progress must be progress values, sorted and each once"]
+    return []
