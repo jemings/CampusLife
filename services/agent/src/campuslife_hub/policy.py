@@ -161,10 +161,24 @@ def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
     return traced(runner, inputs).policy
 
 
+def default_policies(runner: Tx | Snapshot, capture_ids: Iterable[str]) -> dict[str, str]:
+    """What each link Capture takes without a value of its own (D8): the default of the courses it is about, else
+    GLOBAL_DEFAULT_CLOUD_POLICY. One query of the Relations however many there are (the Captures page asks for a page
+    of them)."""
+    sources = {f"{Entity.CAPTURE}:{capture_id}": capture_id for capture_id in capture_ids}
+    about: dict[str, list[str]] = {capture_id: [] for capture_id in sources.values()}
+    for source, target in runner.execute(
+        "SELECT json_extract(data, '$.from'), json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.type') = 'about'"
+        " AND json_extract(data, '$.from') IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(sources)),),
+    ):
+        about[sources[source]].append(target)
+    return {capture_id: course_default_policy(runner, links) or GLOBAL_DEFAULT_CLOUD_POLICY for capture_id, links in about.items()}
+
+
 def default_policy(runner: Tx | Snapshot, capture_id: str) -> str:
-    """What a link Capture without a value of its own takes (D8): the default of the courses it is about, else
-    GLOBAL_DEFAULT_CLOUD_POLICY."""
-    return course_default_policy(runner, _about(runner, f"{Entity.CAPTURE}:{capture_id}")) or GLOBAL_DEFAULT_CLOUD_POLICY
+    """default_policies of one Capture."""
+    return default_policies(runner, [capture_id])[capture_id]
 
 
 def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
