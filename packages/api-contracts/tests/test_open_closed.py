@@ -91,10 +91,10 @@ def test_commit_closes_exactly_the_members_of_the_open_shape(closed, open_):
     assert names(closed_view) == names(open_shape)
 
 
-def test_commit_input_is_the_feed_shape_minus_what_the_hub_fills():
-    assert names(schema("capture/commit")) == names(schema("capture/capture")) - {"device_id", "processing_summary"} | {
-        "links", "attachments"
-    }
+def test_commit_input_is_the_feed_shape_minus_what_the_hub_fills_and_what_only_a_patch_writes():
+    assert names(schema("capture/commit")) == names(schema("capture/capture")) - {"device_id", "processing_summary"} - {
+        "cloud_policy"
+    } | {"links", "attachments"}
     assert names(schema("capture/commit_attachment")) == names(schema("capture/attachment")) - {
         "capture_id", "detected_mime", "backed_up_at", "processing_summary"
     }
