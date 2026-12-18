@@ -8,7 +8,7 @@ from campuslife_contracts import text_hash
 from campuslife_hub import conflict_records, mutations, store
 from campuslife_hub.store import Entity, EntityRef
 from test_capture_commit import apply, blob_store, device, feed, new_id
-from test_user_data import DUE, ITEM, OTHER_ITEM, TAG, entity_with, op, outcome, p13, patch, patch_item, rows, task
+from test_user_data import DUE, ITEM, OTHER_ITEM, TAG, entity_with, link_capture, op, outcome, p13, patch, patch_item, rows, task
 
 __all__ = ["blob_store", "device"]
 
@@ -192,3 +192,18 @@ async def test_the_strictest_cloud_policy_an_open_record_of_an_attachment_submit
     untouched = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, EntityRef(Entity.ATTACHMENT, other)))
 
     assert (before, after, untouched) == ("blocked", "local_only", None)
+
+
+async def test_a_record_that_asks_a_captures_cloud_policy_away_asks_for_no_policy(db, device):
+    """#187 decision 3: a Capture's column may be sent to null, back to the default it takes; such a record asks for
+    no stricter value, and one beside it that does still counts."""
+    capture = await link_capture(db, device)
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"}))
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": None}))
+    ref = EntityRef(Entity.CAPTURE, capture["id"])
+
+    alone = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, ref))
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "local_only"}))
+    beside = await db.read(lambda snap: conflict_records.strictest_submitted_cloud_policy(snap, ref))
+
+    assert (alone, beside) == (None, "local_only")

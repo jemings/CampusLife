@@ -13,7 +13,7 @@ from test_inbox_producer import NOTICE, classified, classifying
 from test_web_snapshots import fetching, response, text_page
 from web_server import web_server
 
-from campuslife_hub import mutations, store
+from campuslife_hub import capture_policy, mutations, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import OCR
@@ -271,3 +271,19 @@ async def test_a_link_about_a_lecture_is_let_go_from_its_session_page_not_here(t
     assert f'action="/captures/{capture["id"]}/loosen"' not in page.text
     assert f'action="/captures/{capture["id"]}/restrict"' in page.text
     assert refused.status_code == 400 and "cloud_policy" not in stored
+
+
+async def test_restricting_a_link_reports_how_many_times_its_snapshot_went_out(tmp_path):
+    """N of a link is its snapshot's: the Blob the classification sent."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            async with admin_client(hub) as client:
+                await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+            await hub.settle()
+            [snapshot] = await hub.artifacts("web_snapshot")
+            done = await capture_policy.restrict(hub.core, capture["id"], {capture["id"]: "cloud_allowed"}, "blocked", new_id())
+
+    assert [result["result"] for result in done.results] == ["applied"]
+    assert list(done.sent) == [snapshot["content_blob"]] and done.sent[snapshot["content_blob"]].count == 1
