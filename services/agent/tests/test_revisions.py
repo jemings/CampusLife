@@ -4,12 +4,16 @@ The finding is a comparison Artifact on the newer Blob, its input_hashes [newer,
 `blob:<newer>|supersedes|blob:<older>` (D28). Synthetic text files and PDFs only.
 """
 
+import json
+from datetime import datetime, timedelta
+
 from lecture_harness import lecture_hub, new_id
 from pdf_files import pdf_bytes
 
-from campuslife_hub import revisions
+from campuslife_hub import artifacts, revisions, store
 from campuslife_hub.jobs import JobState
 from campuslife_hub.providers import Capability
+from campuslife_hub.store import Entity, EntityRef
 
 TOPICS = ["이진", "탐색", "트리", "노드", "삽입", "삭제", "회전", "균형", "높이", "순회", "전위", "중위", "후위", "자식", "부모", "루트"]
 
@@ -177,3 +181,93 @@ async def test_three_versions_are_three_pairs_each_newer_over_older(tmp_path):
         found = sorted(row["proposed"]["id"] for row in revision_suggestions(await hub.suggestions()))
 
     assert found == sorted([f"blob:{two}|supersedes|blob:{one}", f"blob:{three}|supersedes|blob:{one}", f"blob:{three}|supersedes|blob:{two}"])
+
+
+def a_file(name, created_at, *, sha="1", capture="c1", attachment="a1", extraction="e1"):
+    return revisions.File({"id": attachment, "blob_sha256": sha * 64, "original_filename": name},
+                          {"id": capture, "created_at": created_at}, "text", extraction)
+
+
+def test_half_the_shingles_shared_is_a_revision_and_less_is_not():
+    """At least SHINGLE_OVERLAP of all (the boundary included): 2 shared of 4 is a revision, 1 of 3 is not."""
+    assert revisions.revises(frozenset({("x",), ("y",), ("w",)}), frozenset({("x",), ("y",), ("v",)}))
+    assert not revisions.revises(frozenset({("x",), ("y",)}), frozenset({("x",), ("z",)}))
+
+
+def test_two_empty_extractions_are_no_revision():
+    assert not revisions.revises(frozenset(), frozenset())
+
+
+def test_stems_alike_at_the_threshold_are_compared_and_less_alike_are_not():
+    """difflib's ratio of abcxy and abczw is 2·3/10 = 0.6, STEM_SIMILARITY itself; of abxyw and abczq 0.4."""
+    assert revisions.stem_similarity("abcxy.txt", "abczw.txt") == revisions.STEM_SIMILARITY
+    alike = [a_file("abcxy.txt", EARLY), a_file("abczw.txt", LATE, sha="2", capture="c2", attachment="a2")]
+    unlike = [a_file("abxyw.txt", EARLY), a_file("abczq.txt", LATE, sha="2", capture="c2", attachment="a2")]
+
+    assert [(pair.newer.sha256, pair.older.sha256) for pair in revisions.candidates(alike, alike)] == [("2" * 64, "1" * 64)]
+    assert revisions.candidates(unlike, unlike) == []
+
+
+def test_the_text_read_for_shingles_leaves_out_what_a_file_holds_and_stops_at_the_cap(tmp_path):
+    body = {"v": 1, "blocks": [
+        {"id": "1", "block_type": "media_info", "text": "duration 3 minutes"},
+        {"id": "2", "block_type": "archive_listing", "text": "slides/week3.pdf"},
+        {"id": "3", "block_type": "paragraph", "text": "가" * (revisions.SHINGLE_TEXT_CHARS + 10)},
+    ]}
+    path = tmp_path / "body.json"
+    path.write_text(json.dumps(body), encoding="utf-8")
+
+    assert revisions._text(path) == "가" * revisions.SHINGLE_TEXT_CHARS
+
+
+def test_two_files_shared_at_the_same_instant_have_no_known_direction():
+    """Rule G (PR7a Fix 1): which of two files of one Capture is newer is not known; no id decides it."""
+    v1 = a_file("week3-slides-v1.pdf", EARLY, attachment="ffff")
+    v2 = a_file("week3-slides-v2.pdf", EARLY, sha="2", attachment="0000")
+
+    [pair] = revisions.candidates([v1, v2], [v1, v2])
+
+    assert pair.directed is False
+
+
+async def test_files_shared_at_the_same_instant_are_compared_and_no_supersedes_is_proposed(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await files(hub, session, (V1.encode(), "week3-slides-v1.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", EARLY))
+        await hub.settle()
+        [made] = await hub.artifacts(revisions.COMPARISON)
+        body = await hub.body(made)
+        found = revision_suggestions(await hub.suggestions())
+
+    [block] = body["blocks"]
+    assert block["payload"]["revision"] is True and block["payload"]["newer_known"] is False
+    assert "not known" in block["text"]
+    assert found == []
+
+
+async def test_the_same_blob_shared_twice_is_not_compared_with_itself(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        one, two = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V1.encode(), "week3-slides-v2.txt", LATE))
+        await hub.settle()
+
+        assert one == two
+        assert await hub.jobs(revisions.COMPARE) == []
+        assert revision_suggestions(await hub.suggestions()) == []
+
+
+async def test_a_new_extraction_of_a_compared_file_plans_a_new_comparison(tmp_path):
+    """Rule H: the job_key names the extractions compared, so reading a file again compares it again."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        older, newer = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", LATE))
+        await hub.settle()
+        assert [spec for spec in await hub.plan(session) if spec.job_type == revisions.COMPARE] == []
+        extraction = await hub.core.db.read(lambda snap: artifacts.current(snap, f"blob:{older}", revisions.EXTRACTION))
+        later = (datetime.fromisoformat(extraction["created_at"]) + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        again = {**extraction, "id": new_id(), "created_at": later, "job_key": "e" * 64}
+        await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, again["id"]), again))
+
+        [spec] = [spec for spec in await hub.plan(session) if spec.job_type == revisions.COMPARE]
+
+    assert spec.inputs == (newer, older) and again["id"] in json.dumps(spec.params)

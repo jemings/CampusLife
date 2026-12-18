@@ -6,6 +6,7 @@ assignment, exam, event and opportunity; a conflict of instructions on the same 
 one open).
 """
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -96,8 +97,9 @@ async def test_a_partner_named_outside_the_item_stays_when_the_items_pairs_are_w
 
 
 @pytest.mark.parametrize("decision", ["accept", "dismiss"])
-async def test_a_decided_partner_leaves_the_pair_the_next_time_the_item_is_proposed(db, device, blob_store, tmp_path, decision):  # noqa: F811
-    """The decision itself dismisses nothing and rewrites nothing (D28): the producer's next proposal of the item does."""
+async def test_a_dismissed_partner_leaves_the_pair_the_next_time_the_item_is_proposed_and_an_accepted_one_stays(db, device, blob_store, tmp_path, decision):  # noqa: F811
+    """The decision itself dismisses nothing and rewrites nothing (D28): the producer's next proposal of the item does.
+    An accepted partner stays, so a device still shows the open one's partner was accepted (pairAccepted)."""
     (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
     a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
     b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
@@ -110,7 +112,7 @@ async def test_a_decided_partner_leaves_the_pair_the_next_time_the_item_is_propo
     if decision == "dismiss":
         assert (await row(db, a))["conflicts_with"] == [c["id"]] and (await row(db, c))["conflicts_with"] == [a["id"]]
     else:
-        assert c["action"] == "patch_item" and "conflicts_with" not in await row(db, a)
+        assert c["action"] == "patch_item" and (await row(db, a))["conflicts_with"] == [b["id"]]
 
 
 async def test_another_instruction_on_the_same_date_is_no_pair(db, blob_store, tmp_path):  # noqa: F811
@@ -165,3 +167,227 @@ async def test_the_date_the_user_already_gave_an_accepted_item_is_not_proposed_a
     await decide(db, device, accepting(a, {"due_at": D2}))
 
     assert await propose(db, newer_id, proposal=on(D2), evidence=[page_at(pdf, 3)]) is None
+
+
+TASK = {"kind": "task", "title": "보고서 양식 확인", "fields": {"progress": "inbox"}}
+
+
+def undated(proposal=ASSIGNMENT):
+    return {key: value for key, value in proposal.items() if key not in ("due_at", "starts_at", "ends_at", "all_day")}
+
+
+async def item_of(db, suggestion):
+    created = (await row(db, suggestion))["created_item_id"]
+    return await db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, created)))
+
+
+async def open_of(db, title):
+    """The open Suggestions that would make or change an Item titled so: create_items of it and patch_items."""
+    rows = await db.read(lambda snap: [json.loads(data) for (data,) in snap.execute(
+        "SELECT data FROM suggestions WHERE json_extract(data, '$.state') = 'open' ORDER BY rowid")])
+    return [each for each in rows if each["action"] == "patch_item" or each["proposed"].get("title") == title]
+
+
+async def rev_of(db, suggestion):
+    return await db.read(lambda snap: snap.execute(
+        "SELECT rev FROM sync_index WHERE entity = ? AND id = ?", (Entity.SUGGESTION.value, suggestion["id"])).fetchone()[0])
+
+
+async def test_an_undated_proposal_of_an_item_the_user_accepted_opens_nothing(db, device, blob_store, tmp_path):  # noqa: F811
+    """Rule A (PR7a Fix 1): "another date" needs a date on both sides; an undated proposal is never a patch."""
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    a = await propose(db, older_id, proposal=on(D1), evidence=[page_at(pdf)])
+    await decide(db, device, accepting(a))
+
+    assert await propose(db, newer_id, proposal=undated(), evidence=[page_at(pdf, 3)]) is None
+    assert await open_of(db, ASSIGNMENT["title"]) == []
+
+
+async def test_an_undated_proposal_beside_an_open_dated_one_opens_nothing_and_pairs_nothing(db, blob_store, tmp_path):  # noqa: F811
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    a = await propose(db, older_id, proposal=on(D1), evidence=[page_at(pdf)])
+
+    assert await propose(db, newer_id, proposal=undated(), evidence=[page_at(pdf, 3)]) is None
+    assert [each["id"] for each in await open_of(db, ASSIGNMENT["title"])] == [a["id"]]
+    assert "conflicts_with" not in await row(db, a)
+
+
+async def test_an_undated_proposal_is_never_a_pair(db, blob_store, tmp_path):  # noqa: F811
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    plain = await propose(db, first_id, proposal=undated(), evidence=[page_at(pdf)])
+    a = await propose(db, second_id, proposal=on(D1), evidence=[page_at(pdf, 3)])
+    b = await propose(db, third_id, proposal=on(D2), evidence=[page_at(pdf, 4)])
+
+    assert "conflicts_with" not in await row(db, plain)
+    assert ((await row(db, a))["conflicts_with"], (await row(db, b))["conflicts_with"]) == ([b["id"]], [a["id"]])
+
+
+async def test_an_undated_proposal_of_a_newer_note_supersedes_the_older_notes_undated_one(db, blob_store, tmp_path):  # noqa: F811
+    """With no date anywhere, the item follows #8 decision 5 as before."""
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    a = await propose(db, older_id, proposal=undated(), evidence=[page_at(pdf)])
+    b = await propose(db, newer_id, proposal=undated(), evidence=[page_at(pdf, 3)])
+
+    assert (await row(db, a))["state"] == "superseded" and b["state"] == "open"
+
+
+async def test_an_event_moved_with_its_end_is_a_patch_of_both_that_the_user_can_accept(db, device, blob_store, tmp_path):  # noqa: F811
+    """Rule B: the patch moves the proposal's whole time shape, each from the Item's value (D18)."""
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    first = {**EVENT, "starts_at": "2026-03-20T06:00:00.000Z", "ends_at": "2026-03-20T08:00:00.000Z"}
+    moved = {**EVENT, "starts_at": "2026-03-27T06:00:00.000Z", "ends_at": "2026-03-27T08:00:00.000Z"}
+    a = await propose(db, older_id, proposal=first, evidence=[page_at(pdf)])
+    await decide(db, device, accepting(a))
+
+    patch = await propose(db, newer_id, proposal=moved, evidence=[page_at(pdf, 3)])
+    result = await decide(db, device, accepting(patch))
+
+    assert patch["proposed"]["set"] == {"starts_at": {"from": first["starts_at"], "to": moved["starts_at"]},
+                                        "ends_at": {"from": first["ends_at"], "to": moved["ends_at"]}}
+    assert result["result"] == "applied"
+    item = await item_of(db, a)
+    assert (item["starts_at"], item["ends_at"]) == (moved["starts_at"], moved["ends_at"])
+
+
+async def test_a_time_the_proposal_lacks_is_cleared_by_the_patch(db, device, blob_store, tmp_path):  # noqa: F811
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    first = {**EVENT, "starts_at": "2026-03-20T06:00:00.000Z", "ends_at": "2026-03-20T08:00:00.000Z"}
+    a = await propose(db, older_id, proposal=first, evidence=[page_at(pdf)])
+    await decide(db, device, accepting(a))
+
+    patch = await propose(db, newer_id, proposal=on("2026-03-27T06:00:00.000Z", EVENT), evidence=[page_at(pdf, 3)])
+    result = await decide(db, device, accepting(patch))
+
+    assert patch["proposed"]["set"]["ends_at"] == {"from": first["ends_at"], "to": None}
+    assert result["result"] == "applied"
+    item = await item_of(db, a)
+    assert item["starts_at"] == "2026-03-27T06:00:00.000Z" and "ends_at" not in item
+
+
+async def test_an_all_day_date_for_a_timed_item_is_a_patch_of_its_shape_that_the_user_can_accept(db, device, blob_store, tmp_path):  # noqa: F811
+    """A note that read "3/23" after one that read "3/23 23:59": all_day and the date move together."""
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    timed = {key: value for key, value in ASSIGNMENT.items() if key != "starts_at"}
+    all_day = {**timed, "all_day": True, "due_at": {"date": "2026-03-23", "tz": "Asia/Seoul"}}
+    a = await propose(db, older_id, proposal=timed, evidence=[page_at(pdf)])
+    await decide(db, device, accepting(a))
+
+    patch = await propose(db, newer_id, proposal=all_day, evidence=[page_at(pdf, 3)])
+    result = await decide(db, device, accepting(patch))
+
+    assert result["result"] == "applied"
+    item = await item_of(db, a)
+    assert (item["all_day"], item["due_at"]) == (True, all_day["due_at"])
+
+
+async def test_an_open_proposal_whose_partner_the_user_accepted_keeps_naming_it(db, device, blob_store, tmp_path):  # noqa: F811
+    """Rule C: the device shows "the other was accepted" from conflicts_with; a later date for the item does not drop it."""
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    await decide(db, device, accepting(b))
+
+    c = await propose(db, third_id, proposal=on(D3), evidence=[page_at(pdf, 4)])
+
+    assert c["action"] == "patch_item"
+    assert (await row(db, a))["conflicts_with"] == [b["id"]]
+
+
+async def test_an_open_proposal_of_the_date_a_patch_moves_to_is_superseded_by_the_patch(db, device, blob_store, tmp_path):  # noqa: F811
+    """Rule D: one Suggestion to act on per item and date. a (D1) accepted, b (D2) open, a newer note says D2 again."""
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    await decide(db, device, accepting(a))
+
+    patch = await propose(db, third_id, proposal=on(D2), evidence=[page_at(pdf, 3), page_at(pdf, 6)])
+
+    assert patch["action"] == "patch_item" and (await row(db, b))["state"] == "superseded"
+    assert (await row(db, a))["conflicts_with"] == [patch["id"]]
+    assert [each["id"] for each in await open_of(db, ASSIGNMENT["title"])] == [patch["id"]]
+    assert (await decide(db, device, accepting(patch)))["result"] == "applied"
+    assert (await item_of(db, a))["due_at"] == D2 and await open_of(db, ASSIGNMENT["title"]) == []
+
+
+async def test_a_partner_the_hub_no_longer_holds_leaves_the_pair_when_it_is_written_again(db, blob_store, tmp_path):  # noqa: F811
+    """Rule E: a purge removes the row (purge._purge writes its tombstone); the ids written again are only rows the Hub holds."""
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.SUGGESTION, a["id"]), None))
+
+    c = await propose(db, third_id, proposal=on(D3), evidence=[page_at(pdf, 4)])
+
+    assert (await row(db, b))["conflicts_with"] == [c["id"]]
+
+
+async def test_two_open_proposals_of_one_date_are_no_pair(db, blob_store, tmp_path):  # noqa: F811
+    """Rule F: a Hub before #8 PR6a could leave two open rows of one item and date (its fingerprint had the anchors);
+    they are not partners of each other."""
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    twin = {**a, "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "source_artifact_id": second_id, "evidence": [page_at(pdf, 5)], "fingerprint": "0" * 64}
+    await db.write(lambda tx: store.write(tx, EntityRef(Entity.SUGGESTION, twin["id"]), twin))
+
+    c = await propose(db, third_id, proposal=on(D2), evidence=[page_at(pdf, 4)])
+
+    assert (await row(db, a))["conflicts_with"] == [c["id"]]
+    assert (await row(db, twin))["conflicts_with"] == [c["id"]]
+
+
+async def test_a_patch_moves_the_item_the_user_accepted_last(db, device, blob_store, tmp_path):  # noqa: F811
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    await decide(db, device, accepting(a))
+    await decide(db, device, accepting(b))
+
+    patch = await propose(db, third_id, proposal=on(D3), evidence=[page_at(pdf, 4)])
+
+    assert patch["proposed"]["id"] == (await row(db, b))["created_item_id"]
+    assert patch["proposed"]["set"] == {"due_at": {"from": D2, "to": D3}}
+
+
+async def test_another_date_for_an_accepted_task_is_a_task_of_its_own_not_a_patch(db, device, blob_store, tmp_path):  # noqa: F811
+    """Only the paired kinds become a patch of the accepted Item."""
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    a = await propose(db, older_id, proposal={**TASK, "due_at": D1}, evidence=[page_at(pdf)])
+    await decide(db, device, accepting(a))
+
+    b = await propose(db, newer_id, proposal={**TASK, "due_at": D2}, evidence=[page_at(pdf, 3)])
+
+    assert (b["action"], b["state"]) == ("create_item", "open") and "conflicts_with" not in b
+
+
+async def test_a_suggestion_never_names_itself_when_the_one_it_named_is_superseded_by_it(db, blob_store, tmp_path):  # noqa: F811
+    (older_id, pdf), (newer_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    first = await propose(db, older_id, proposal={**TASK, "due_at": D1}, evidence=[page_at(pdf)])
+
+    again = await db.write(lambda tx: suggestions.propose(tx, newer_id, "create_item", {**TASK, "due_at": D1}, [page_at(pdf, 3)],
+                                                          conflicts_with=[first["id"]]))
+
+    assert (await row(db, first))["state"] == "superseded" and "conflicts_with" not in await row(db, again)
+
+
+async def test_a_dismissed_suggestion_naming_one_superseded_names_the_one_that_superseded_it(db, device, blob_store, tmp_path):  # noqa: F811
+    (first_id, pdf), (second_id, _), (third_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER, LATEST)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    await decide(db, device, dismissing(a))
+
+    b_again = await propose(db, third_id, proposal=on(D2), evidence=[page_at(pdf, 3), page_at(pdf, 6)])
+
+    assert (await row(db, b))["state"] == "superseded" and (await row(db, a))["conflicts_with"] == [b_again["id"]]
+
+
+async def test_a_proposal_that_opens_nothing_writes_no_pair_again(db, blob_store, tmp_path):  # noqa: F811
+    """The pairs are written only when they change: a row's rev moves only then, so the changes feed does not resend
+    every Suggestion of the item on every note."""
+    (first_id, pdf), (second_id, _) = await notes(db, blob_store, tmp_path, LATER - timedelta(minutes=5), LATER)
+    a = await propose(db, first_id, proposal=on(D1), evidence=[page_at(pdf)])
+    b = await propose(db, second_id, proposal=on(D2), evidence=[page_at(pdf, 3)])
+    revs = [await rev_of(db, a), await rev_of(db, b)]
+
+    assert await propose(db, first_id, proposal=on(D2), evidence=[page_at(pdf, 5)]) is None
+
+    assert [await rev_of(db, a), await rev_of(db, b)] == revs
