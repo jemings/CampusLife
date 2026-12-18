@@ -23,7 +23,7 @@ from campuslife_contracts import effective_cloud_policy
 
 from . import store
 from .artifacts import WEB_SNAPSHOT
-from .conflict_records import strictest_submitted_cloud_policy
+from .conflict_records import submitted_cloud_policies
 from .db import Snapshot, Tx
 from .store import Entity, EntityRef
 
@@ -181,17 +181,40 @@ def default_policy(runner: Tx | Snapshot, capture_id: str) -> str:
     return default_policies(runner, [capture_id])[capture_id]
 
 
+def _holds_files(runner: Tx | Snapshot, capture_id: str) -> bool:
+    return runner.execute("SELECT 1 FROM attachments WHERE capture_id = ? LIMIT 1", (capture_id,)).fetchone() is not None
+
+
+def asked_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
+    """The strictest cloud_policy the open records of the Attachment or Capture ask for, or None. While such a record
+    is open the Hub's value may be looser than one the user asked for, so a provider call takes the minimum of the two
+    (D8, D24 decision 11, #187 decision 3). A record that removed a link's value asks for the default it then takes; a
+    Capture with files takes its policy from them, so there a removal asks for nothing stricter (#187 Fix 1)."""
+    asked = []
+    for submitted in submitted_cloud_policies(runner, holder):
+        if submitted is not None:
+            asked.append(submitted)
+        elif holder.entity is Entity.CAPTURE and not _holds_files(runner, holder.id):
+            asked.append(default_policy(runner, holder.id))
+    return effective_cloud_policy(asked) if asked else None
+
+
 def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
+    """min over every Attachment reached and every Capture reached or holding one of them (#187 decision 2): a Capture
+    with files adds its own value, a link without one its default."""
     policies = []
+    captures = dict(reached.captures)
     for attachment_id, attachment in reached.attachments.items():
         policies.append(attachment["cloud_policy"])
-        policies.append(strictest_submitted_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment_id)))
-    for capture_id, capture in reached.captures.items():
+        policies.append(asked_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment_id)))
+        if attachment["capture_id"] not in captures:
+            captures[attachment["capture_id"]] = store.get(runner, EntityRef(Entity.CAPTURE, attachment["capture_id"]))
+    for capture_id, capture in captures.items():
         own = capture.get("cloud_policy")
         if own is None and capture_id in reached.bare_captures:
             own = default_policy(runner, capture_id)
         policies.append(own)
-        policies.append(strictest_submitted_cloud_policy(runner, EntityRef(Entity.CAPTURE, capture_id)))
+        policies.append(asked_cloud_policy(runner, EntityRef(Entity.CAPTURE, capture_id)))
     return effective_cloud_policy([each for each in policies if each is not None])
 
 

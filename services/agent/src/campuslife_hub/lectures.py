@@ -59,7 +59,6 @@ from campuslife_contracts.timeline import capture_ms, position_at, position_at_w
 from . import artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, revisions, store, suggestions
 from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
-from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
 from .extract import formats, png
 from .extract.framework import IDENTIFY
@@ -684,7 +683,7 @@ def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
     (#18 decision 11), or another Attachment holding the same bytes is stricter."""
     held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
     for attachment in held:
-        asked = strictest_submitted_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment["id"]))
+        asked = policy.asked_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment["id"]))
         if asked is not None and asked != CLOUD:
             return f"an open conflict asks for {asked}; settle it on the Conflicts page"
     for attachment in held:

@@ -47,7 +47,7 @@ from .jobs import Job, JobState, NoSuchJob, NotRetryable
 from .listing import CaptureSummary, latest_captures, lecture_session, lecture_sessions
 from .local_import import UnimportableFile, import_files
 from .providers.gateway import ProviderGateway
-from .providers.sent import Sent, of_blobs
+from .providers.sent import Sent, of_blobs, of_groups
 from .purge import PurgePlan, PurgeRefused
 from .redaction import Redactor
 from .review_admin import UUID
@@ -153,7 +153,9 @@ class _Shown:
     holders: dict[str, list[capture_policy.Holder]]
     """What a change of each Capture's policy patches."""
     sent: dict[str, Sent]
-    """N of the holders' Blobs."""
+    """N of the files' Blobs."""
+    pages: dict[str, Sent]
+    """N of every snapshot each Capture was given, by Capture."""
     lectures: set[str]
     """The Captures about a lecture session, which their session's page lets go."""
 
@@ -171,9 +173,10 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> _Shown:
         for capture in captures
     }
     holders = capture_policy.holders_by_capture(snap, [capture.id for capture in captures])
-    sent = of_blobs(snap, [holder.blob for each in holders.values() for holder in each if holder.blob is not None])
+    sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
+    pages = of_groups(snap, capture_policy.snapshot_blobs(snap, [capture.id for capture in captures]))
     lectures = capture_policy.about_lectures(snap, [capture.id for capture in captures])
-    return _Shown(captures, statuses, holders, sent, lectures)
+    return _Shown(captures, statuses, holders, sent, pages, lectures)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -215,12 +218,11 @@ def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lect
     )
 
 
-def _own_policy(holders: Sequence[capture_policy.Holder], sent: Mapping[str, Sent]) -> str:
+def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None) -> str:
     """A Capture that holds its policy itself (a link without a file): the policy in effect, whether it is the user's
-    value (명시값) or the default it takes (기본값), and N of its snapshot."""
+    value (명시값) or the default it takes (기본값), and N of its snapshots."""
     return "".join(
-        f"<small>{escape(holder.shown)} ({'명시값' if holder.stored is not None else '기본값'})"
-        f"{sent_times(sent.get(holder.blob) if holder.blob is not None else None)}</small><br>"
+        f"<small>{escape(holder.shown)} ({'명시값' if holder.stored is not None else '기본값'}){sent_times(page_sent)}</small><br>"
         for holder in holders if holder.ref.entity is Entity.CAPTURE
     )
 
@@ -266,7 +268,10 @@ async def captures_page(request: Request) -> Response:
         )
         link = _file_status(statuses[capture.id], admin.redactor, unknown=lambda _: "page")
         holders = shown.holders.get(capture.id, [])
-        files = f"{files}{link}" if files else _own_policy(holders, sent) + link.removeprefix("<br>")
+        page_sent = shown.pages.get(capture.id)
+        if files:
+            files += f"<br><small>page{sent_times(page_sent)}</small>" if page_sent is not None else ""
+        files = f"{files}{link}" if files else _own_policy(holders, page_sent) + link.removeprefix("<br>")
         again = (f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
                  + _restrict_form(capture.id, holders) + _loosen_form(capture.id, holders, shown.lectures))
         rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
@@ -362,6 +367,13 @@ async def loosen_form(request: Request, capture_id: str) -> Response:
     return await _changed_form(request, capture_id, capture_policy.LOOSEN)
 
 
+def _page_row(each: capture_policy.PageOutcome) -> str:
+    went = already_sent(each.sent)
+    said = [f"<strong>{went}</strong>"] if went else []
+    said += [f"held back: {escape(why)}" for why in each.held]
+    return f"<li>page {escape(each.name)}: {'; '.join(said)}</li>"
+
+
 def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way) -> str:
     holder = each.holder
     if holder is None:
@@ -393,7 +405,11 @@ async def _changed_page(request: Request, capture_id: str, way: capture_policy.W
     gone = tuple(each for each in request.query_params.getlist("gone") if UUID.fullmatch(each))
     if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in way.choices:
         return _refused(words.refused, f"{way.name.capitalize()} from the Captures page.")
-    found = await admin.core.db.read(lambda snap: capture_policy.outcome(snap, capture_id, seed, to, gone, way, admin.gateway))
+    def read(snap: Snapshot) -> tuple[list[capture_policy.FileOutcome], capture_policy.PageOutcome | None]:
+        files = capture_policy.outcome(snap, capture_id, seed, to, gone, way, admin.gateway)
+        return files, capture_policy.page_outcome(snap, capture_id, to, way, admin.gateway, files)
+
+    found, page_of = await admin.core.db.read(read)
     if not found:
         return page("Not found", "<p>No such Capture.</p>", status=404)
     changes = {each.change for each in found}
@@ -410,7 +426,7 @@ async def _changed_page(request: Request, capture_id: str, way: capture_policy.W
         said.append(f"<p>Made {escape(to)}: {words.made}</p>")
     if changes == {capture_policy.Change.UNCHANGED}:
         said.append(f"<p>No file of the Capture was {words.beyond} than {escape(to)}; nothing changed.</p>")
-    rows = "".join(_outcome_row(each, to, way) for each in found)
+    rows = "".join(_outcome_row(each, to, way) for each in found) + (_page_row(page_of) if page_of is not None else "")
     return page(words.done, "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
 
 

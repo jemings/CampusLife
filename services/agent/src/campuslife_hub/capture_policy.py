@@ -4,7 +4,9 @@ or looser, from the Captures page.
 What a change patches are the Capture's holders (holders_of, #187 decision 5): each of its files, or, for a link
 Capture without one, the Capture itself, whose own cloud_policy is absent until the user sets it and whose policy then
 is the default it takes (policy.default_policies). Below, a file stands for any holder; the page and the patches read a
-Capture only through its holders, so neither knows a link from a file.
+Capture only through its holders, so neither knows a link from a file. One difference: a Capture the page showed at its
+default is patched also when the default already is the choice, so the user's choice is kept as its own value and a
+course default that changes later does not change it (#187 Fix 1).
 
 Restrict: every file of the Capture whose policy, as the page showed it or as it is now, is looser than the choice
 (local_only or blocked) is patched through the applier to it, from the policy the page showed (D18). A file that changed
@@ -14,7 +16,7 @@ decision 11), and the answer sends the user to the Conflicts page. Patching from
 overwrite another device's change without a compare-and-set, so it is not done. Nothing else changes: the gateway reads
 the policy at each call, so the next send of a file, or of anything made of it, is refused, and the jobs are left as
 they are. What already went out cannot be taken back; the answer says how many times each file made stricter went out
-(decision 31).
+(decision 31), and the page of a Capture with files, every snapshot it was given (page_outcome).
 
 Loosen (decision 32(a)): the same, the other way (local_only or cloud_allowed), for a Capture about no lecture session:
 then, for the Blob of each file the applier let go, the jobs its policy held back (BLOCKED policy_blocked) are retried,
@@ -22,7 +24,8 @@ each only when nothing still holds the Blob back from that job's provider: a str
 (another Attachment, D2, or an open conflict) or a provider that does not take the policy. Such a Capture has no note
 planner; a lecture's recordings, photos and files are let go from their session's page (lectures.allow_cloud), which plans the
 note again. The jobs held back on the Capture's current snapshot are retried the same way, whatever was patched: the
-snapshot's policy is the Capture's, which its files decide (#187 decisions 2 and 6).
+snapshot's policy is the Capture's, which its files decide (#187 decisions 2 and 6), and the answer says why they still
+wait (page_outcome).
 
 A patch's id is made of the way, the page's seed, the file and the choice: the form sent again with the same choice
 repeats its patches, and sent again with another choice makes new ones, which lose to the first; a later page has
@@ -47,14 +50,13 @@ from campuslife_contracts.policy import CLOUD_POLICIES
 
 from . import artifacts, jobs, lectures, mutations, policy, purge, store
 from .artifacts import WEB_SNAPSHOT
-from .conflict_records import strictest_submitted_cloud_policy
 from .db import Snapshot, Tx
 from .item_form import derived
 from .jobs import Job, JobState, OutcomeCode
 from .providers import Capability
 from .providers import settings as provider_settings
 from .providers.gateway import policy_refusal
-from .providers.sent import Sent, of_blobs
+from .providers.sent import Sent, of_blobs, of_groups
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -140,9 +142,15 @@ class Holder:
     """The column as the applier compares it: the file's policy, or the Capture's own value, None while it has none."""
     default: str | None
     """What a Capture without a value of its own takes (D8); None for a file, which always holds one."""
-    blob: str | None
-    """The Blob whose sends it decides: the file's, or the Capture's current snapshot content once it was fetched."""
+    blobs: tuple[str, ...]
+    """The Blobs whose sends it decides and N counts: the file's; or every snapshot content the Capture was given, its
+    current one first, none before its page was fetched."""
     name: str
+
+    @property
+    def current(self) -> str | None:
+        """The Blob its jobs run on: the file's, or the Capture's current snapshot content."""
+        return self.blobs[0] if self.blobs else None
 
     @property
     def shown(self) -> str:
@@ -163,11 +171,22 @@ class FileOutcome:
     result: dict | None
     """What the applier recorded for its patch, when there was one."""
     sent: Sent | None
-    """N of its Blob, for a file made stricter that went out at least once."""
+    """N of its Blobs, for a file made stricter that went out at least once."""
     open_records: tuple[str, ...] = ()
     """For a lost file, the ConflictRecords of its patch still open now; none once they are settled."""
     held: tuple[str, ...] = ()
     """After a loosen, why each job its policy held back still waits, read now; none when nothing does."""
+
+
+@dataclass(frozen=True)
+class PageOutcome:
+    """The page of a Capture with files: its policy is the Capture's, which its files decide (#187 decisions 2 and 6)."""
+
+    name: str
+    sent: Sent | None
+    """After a restrict that made a file stricter, N of every snapshot the Capture was given."""
+    held: tuple[str, ...]
+    """After a loosen, why each job its policy held back on the current snapshot still waits, read now."""
 
 
 def holders_by_capture(runner: Tx | Snapshot, capture_ids: Collection[str]) -> dict[str, list[Holder]]:
@@ -178,18 +197,33 @@ def holders_by_capture(runner: Tx | Snapshot, capture_ids: Collection[str]) -> d
     for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id IN (SELECT value FROM json_each(?)) ORDER BY rowid", (wanted,)):
         attachment = json.loads(data)
         files.setdefault(attachment["capture_id"], []).append(Holder(
-            EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, attachment["blob_sha256"],
+            EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, (attachment["blob_sha256"],),
             attachment.get("original_filename") or attachment["blob_sha256"][:12]))
     links = [json.loads(data) for (data,) in runner.execute("SELECT data FROM captures WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid", (wanted,))]
     links = [capture for capture in links if capture["id"] not in files]
-    snapshots = artifacts.current_of(runner, [f"{Entity.CAPTURE}:{capture['id']}" for capture in links], WEB_SNAPSHOT)
+    snapshots = snapshot_blobs(runner, [capture["id"] for capture in links])
     defaults = policy.default_policies(runner, [capture["id"] for capture in links])
     for capture in links:
-        snapshot = snapshots.get(f"{Entity.CAPTURE}:{capture['id']}")
         files[capture["id"]] = [Holder(
             EntityRef(Entity.CAPTURE, capture["id"]), capture.get("cloud_policy"), defaults[capture["id"]],
-            snapshot["content_blob"] if snapshot is not None else None, capture.get("url") or capture["id"])]
+            snapshots.get(capture["id"], ()), capture.get("url") or capture["id"])]
     return files
+
+
+def snapshot_blobs(runner: Tx | Snapshot, capture_ids: Collection[str]) -> dict[str, tuple[str, ...]]:
+    """Every snapshot content each Capture was given that was not purged, its current one first, in two queries
+    however many there are; a Capture without one is left out."""
+    subjects = [f"{Entity.CAPTURE}:{capture_id}" for capture_id in sorted(set(capture_ids))]
+    current = artifacts.current_of(runner, subjects, WEB_SNAPSHOT)
+    given: dict[str, list[str]] = {}
+    for subject, blob in runner.execute(
+        "SELECT json_extract(data, '$.subject_ref'), content_blob FROM artifacts WHERE artifact_type = ?"
+        " AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+        (WEB_SNAPSHOT, json.dumps(subjects)),
+    ):
+        given.setdefault(subject, []).append(blob)
+    return {subject.removeprefix(f"{Entity.CAPTURE}:"): tuple(dict.fromkeys([current[subject]["content_blob"], *blobs]))
+            for subject, blobs in given.items() if subject in current}
 
 
 def holders_of(runner: Tx | Snapshot, capture_id: str) -> list[Holder]:
@@ -266,7 +300,8 @@ async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to
             or any(not _could_hold(held.get(each), stored) for each, stored in seen.items()) or lecture):
         raise refused
     shown = {each: held[each].in_effect(stored) for each, stored in seen.items() if each in held}
-    order = patched(shown, {each: holder.shown for each, holder in held.items()}, to, way)
+    chosen = [each for each, stored in seen.items() if each in held and stored is None and shown[each] == to]
+    order = sorted({*patched(shown, {each: holder.shown for each, holder in held.items()}, to, way), *chosen})
     patches = [
         {"mutation_id": mutation_id(seed, each, to, way), "op": "patch", "entity": (held[each].ref.entity if each in held else Entity.ATTACHMENT).value,
          "id": each, "set": {"cloud_policy": {"from": seen[each], "to": to}}}
@@ -282,8 +317,11 @@ async def restrict(core: Core, capture_id: str, seen: Mapping[str, str | None], 
     and choice make the patches duplicates."""
     done = await _patch(core, capture_id, seen, to, seed, RESTRICT, NotRestrictable(
         "Restrict from the Captures page: it names the files of one Capture, what each is now, and local_only or blocked."))
-    shas = [blob for holder_id in done.order if (blob := done.held[holder_id].blob) is not None]
-    sent = await core.db.read(lambda snap: of_blobs(snap, shas))
+    def went(snap: Snapshot) -> dict[str, Sent]:
+        shas = [blob for holder_id in done.order for blob in done.held[holder_id].blobs]
+        return of_blobs(snap, [*shas, *(snapshot_blobs(snap, [capture_id]).get(capture_id, ()) if shas else ())])
+
+    sent = await core.db.read(went)
     return Restricted(tuple(done.results), sent, tuple(done.gone))
 
 
@@ -313,13 +351,16 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
     return f"planned for {route.provider}, which needs {refused.needs}" if refused.needs else refused.reason
 
 
-def _keepers(runner: Tx | Snapshot, sha256: str) -> list[tuple[EntityRef, str, str]]:
-    """What keeps a policy over the Blob, each with its Capture and that policy: the Attachments holding it, and the
-    Captures it is a snapshot of, each with the policy the Capture holds in effect (D2, #187 decision 6)."""
-    found = [
-        (EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["capture_id"], attachment["cloud_policy"])
-        for attachment in (json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,)))
-    ]
+def _keepers(runner: Tx | Snapshot, sha256: str) -> list[tuple[EntityRef, str, str | None]]:
+    """What keeps a policy over the Blob, each with its Capture and that policy: the Attachments holding it and their
+    Captures, with the Capture's own value (None without one, #187 decision 2), and the Captures it is a snapshot of,
+    each with the policy the Capture holds in effect (D2, #187 decision 6)."""
+    attachments = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
+    found: list[tuple[EntityRef, str, str | None]] = [
+        (EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["capture_id"], attachment["cloud_policy"]) for attachment in attachments]
+    for capture_id in dict.fromkeys(attachment["capture_id"] for attachment in attachments):
+        ref = EntityRef(Entity.CAPTURE, capture_id)
+        found.append((ref, capture_id, (store.get(runner, ref) or {}).get("cloud_policy")))
     subjects = [subject for (subject,) in runner.execute(
         "SELECT json_extract(data, '$.subject_ref') FROM artifacts WHERE content_blob = ? AND artifact_type = ? ORDER BY rowid", (sha256, WEB_SNAPSHOT))]
     for subject in dict.fromkeys(subjects):
@@ -332,11 +373,11 @@ def _keepers(runner: Tx | Snapshot, sha256: str) -> list[tuple[EntityRef, str, s
 def _held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> str:
     keepers = _keepers(runner, sha256)
     for ref, _, _ in keepers:
-        asked = strictest_submitted_cloud_policy(runner, ref)
+        asked = policy.asked_cloud_policy(runner, ref)
         if asked is not None and _stricter(asked, to):
             return f"an open conflict asks for {asked}; settle it on the Conflicts page"
     for _, holder_capture, held in keepers:
-        if _stricter(held, to):
+        if held is not None and _stricter(held, to):
             if holder_capture == capture_id:
                 return f"it is still {held}"
             return f"another Capture holds the same file as {held}"
@@ -352,7 +393,7 @@ async def loosen(core: Core, gateway: ProviderGateway | None, capture_id: str, s
     done = await _patch(core, capture_id, seen, to, seed, LOOSEN, NotLoosenable(
         "Loosen from the Captures page a Capture about no lecture session: it names the Capture's files, what each is now, and local_only or "
         "cloud_allowed. A lecture's recordings, photos and files are let go from their session's page."))
-    let_go = [done.held[holder_id].blob for holder_id, result in zip(done.order, done.results) if result["result"] in LET_GO]
+    let_go = [done.held[holder_id].current for holder_id, result in zip(done.order, done.results) if result["result"] in LET_GO]
 
     def run_again(tx: Tx) -> list[str]:
         retried = []
@@ -397,15 +438,12 @@ def outcome(runner: Tx | Snapshot, capture_id: str, seed: str, to: str, gone: tu
         change = _change(result, holder.shown, to, way)
         records = _open(runner, result.get("conflict_record_ids", [])) if change is Change.LOST else ()
         found.append((holder, change, result, records))
-    made = [holder.blob for holder, change, _, _ in found if change is Change.MADE and holder.blob is not None]
-    sent = of_blobs(runner, made) if way is RESTRICT else {}
+    made = {holder.ref.id: holder.blobs for holder, change, _, _ in found if change is Change.MADE}
+    sent = of_groups(runner, made) if way is RESTRICT else {}
     outcomes = []
     for holder, change, result, records in found:
-        held = () if way is not LOOSEN or holder.blob is None else tuple(
-            why_held(runner, gateway, job, holder.blob, capture_id, to) or "nothing holds it back now; retry it on the Jobs page"
-            for job in held_back(runner, holder.blob))
-        went = sent.get(holder.blob) if change is Change.MADE and holder.blob is not None else None
-        outcomes.append(FileOutcome(holder.ref, holder, change, result, went, records, held))
+        held = () if way is not LOOSEN else _why_held(runner, gateway, holder.current, capture_id, to)
+        outcomes.append(FileOutcome(holder.ref, holder, change, result, sent.get(holder.ref.id), records, held))
     held_ids = {holder.ref.id for holder, _, _, _ in found}
     for attachment_id in sorted(set(gone) - held_ids):
         ref = EntityRef(Entity.ATTACHMENT, attachment_id)
@@ -413,3 +451,24 @@ def outcome(runner: Tx | Snapshot, capture_id: str, seed: str, to: str, gone: tu
         if result is not None and result["result"] == "rejected" and purge.purged_at(runner, ref) is not None:
             outcomes.append(FileOutcome(ref, None, Change.GONE, result, None))
     return outcomes
+
+
+def _why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, sha256: str | None, capture_id: str, to: str) -> tuple[str, ...]:
+    return () if sha256 is None else tuple(
+        why_held(runner, gateway, job, sha256, capture_id, to) or "nothing holds it back now; retry it on the Jobs page"
+        for job in held_back(runner, sha256))
+
+
+def page_outcome(runner: Tx | Snapshot, capture_id: str, to: str, way: Way, gateway: ProviderGateway | None,
+                 files: list[FileOutcome]) -> PageOutcome | None:
+    """What the change of a Capture's files did to its page, beside outcome's files: after a restrict that made a file
+    stricter, N of the page; after a loosen, why its classification still waits. None for a Capture without both a
+    file and a page, or when there is nothing to say."""
+    capture = store.get(runner, EntityRef(Entity.CAPTURE, capture_id))
+    blobs = snapshot_blobs(runner, [capture_id]).get(capture_id, ())
+    if capture is None or not blobs or not any(each.ref.entity is Entity.ATTACHMENT for each in files):
+        return None
+    made = way is RESTRICT and any(each.change is Change.MADE for each in files)
+    sent = of_groups(runner, {capture_id: blobs}).get(capture_id) if made else None
+    held = _why_held(runner, gateway, blobs[0], capture_id, to) if way is LOOSEN else ()
+    return PageOutcome(capture.get("url") or capture_id, sent, held) if sent is not None or held else None
