@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`, `fixtures/agenda/`, `fixtures/reminders/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector", "agenda vector", "reminder vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -164,6 +164,38 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - Python 참조 함수: `campuslife_contracts.material(attachment, artifacts) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
 - 하네스는 모든 vector에 대해 결과의 `material`과 `blob`이 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 - `fixtures/rendered_media_types/converters.json`: `{"types": [<detected_mime>, ...]}`, 위 4번의 형식 목록입니다. 정렬돼 있고 겹치지 않습니다. 세 언어는 각자 상수로 목록을 들고(Python `RENDERED_MEDIA_TYPES`, Kotlin `Material.RENDERED_MEDIA_TYPES`, Swift `Material.renderedMediaTypes`), 하네스가 그 상수와 이 파일이 같은 집합인지 봅니다. 그래서 한 언어에만 형식을 더하거나 빼면 그 언어의 시험이 실패합니다. Hub 시험(`test_extractors.py`)은 soffice와 H2Orestart를 찾은 probe로 `default_registry`를 부르고, 그것이 `build_registry`에 넘긴 추출기 가운데 `kind == "render"`인 것의 입력 형식이 Python 상수와 같은지 봅니다. 그래서 레지스트리에 변환기를 더하면 그 형식도 목록에 있어야 합니다.
+
+## agenda vector (#117)
+
+모바일 "할 일" 화면은 Hub Planner처럼 Item의 날짜를 Asia/Seoul의 날짜에 놓습니다(#117 결정 2·3, D35). 언어마다 놓는 날이 다르면 같은 마감이 기기마다 다른 날에 보이므로 vector를 둡니다.
+
+- `fixtures/agenda/entries/*.json`: `{"items": [<item/item>, ...], "window": {"first", "last"}, "entries": [{"id", "role", "first", "last"}, ...]}`. `items`는 계약에 맞는 Item이고 id가 겹치지 않으며 course는 없습니다. course의 수업(CLASS)은 시간표 전개(위 "local_time_rule 전개 vector")가 맡습니다. `window`는 닫힌 날짜 범위(`YYYY-MM-DD`, first ≤ last)입니다. `entries`는 그 창에 놓이는 Item의 날짜를 순서대로 담습니다.
+- entry: `id`는 Item, `role`은 `due`(due_at), `happens`(starts_at, ends_at이 있으면 거기까지), `opens`(opportunity의 starts_at, 접수 시작), `session`(lecture_session의 `fields.date`, 종일)입니다. `first`는 첫 날, `last`는 날짜에 끝(ends_at)이 있을 때의 마지막 날이고 끝이 없으면 null입니다(그날 하루). 한 Item에 역할마다 entry가 하나입니다.
+- 규칙:
+  - instant는 Asia/Seoul에서 그 순간의 날짜입니다. 15:00:00.000Z는 다음 날이고(`midnight_in_seoul_is_the_next_day`), 시간대 자료를 따르므로 1987년 서머타임에는 14:30Z가 다음 날입니다(`seoul_summer_time_moves_the_day`). Seoul에서 연도 9999를 넘는 순간은 어느 날에도 놓이지 않습니다(`past_the_last_day_of_the_years`).
+  - local_date는 tz와 상관없이 그 날짜입니다(`a_local_date_on_its_own_date_whatever_its_zone`). 종일 끝은 그날을 포함합니다.
+  - 시각 일정의 끝이 Seoul의 00:00과 정확히 같고 시작보다 뒤이면 마지막 날은 그 전날입니다(`a_time_ending_at_midnight_ends_the_day_before`). 그래서 그날의 창에는 놓이지 않습니다(`a_time_ending_at_midnight_is_not_on_that_day`). 길이 0인 00:00 일정은 그날입니다.
+  - entry는 첫 날–마지막 날이 창과 하루라도 겹칠 때 놓입니다(`the_ends_of_the_window`). 휴지통의 Item(`deleted_at`)과 날짜 열이 없는 Item은 entry가 없습니다. kind는 거르지 않으므로 모르는 kind의 날짜도 놓입니다(`the_roles_of_each_date`).
+  - 순서는 첫 날, 종일 먼저, 시작(계약이 쓰는 글 그대로: instant 글 또는 날짜), role 이름, Item id입니다(`the_order_of_a_day`). Seoul 00:00에 시작하는 시각 일정은 UTC로 전날의 글이므로, 종일 먼저가 아니면 종일 마감보다 앞섭니다.
+- progress로 거르지 않습니다. 끝난 Item(DONE = progress `completed`·`cancelled`, Hub `planner_admin.DONE`)을 어디서 뺄지는 화면이 정합니다. 두 앱은 같은 집합을 상수로 둡니다(Kotlin `Agenda.DONE`, Swift `Agenda.done`).
+- Python 참조 구현은 Hub의 `campuslife_hub.agenda.entries`이고, Hub 시험(`tests/test_agenda.py`)이 items를 저장한 뒤 창으로 불러 비교합니다. 이 패키지는 vector 모양과 입력을 검사합니다(`campuslife_contracts.review_vectors`).
+- Kotlin은 `Agenda.entries(items, DateRange)`(`Agenda.Entry`, `Agenda.Role`), Swift는 `Agenda.entries(_:window:)`입니다. 둘 다 `Item`을 받는 순수 함수이고, 화면은 그 결과를 묶기만 합니다. 하네스는 모든 vector에 대해 entry 목록이 순서까지 vector와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+## reminder vector (#117)
+
+마감을 고치는 화면은 Hub Item 폼처럼 마감 뒤의 리마인더를 경고하고, 마감을 옮기면 리마인더도 같이 옮기자고 제안합니다(#10 결정 1, D35). 언어마다 값이 다르면 같은 편집이 기기마다 다른 patch가 되므로 vector를 둡니다.
+
+- `fixtures/reminders/late/*.json`: `{"due_at": <instant|local_date>|null, "reminders": <common/reminders>, "late": [<instant>, ...]}`. `late`는 `reminders`의 일부를 그 순서대로 담습니다.
+  - 마감이 instant이면 그보다 뒤의 리마인더입니다. 마감과 같은 순간은 늦지 않습니다(`at_the_due_instant_is_not_late`).
+  - 마감이 local_date이면 그 다음 날 00:00(Asia/Seoul, local_date의 tz가 아님)부터의 리마인더입니다(`an_all_day_due_date_in_another_zone_ends_at_midnight_in_seoul`).
+  - 마감이 없으면 늦은 것이 없습니다.
+- `fixtures/reminders/moved/*.json`: `{"reminders": <common/reminders>, "from": <instant|local_date>, "to": <instant|local_date>, "moved": <common/reminders>|null}`. `moved`는 null이거나 `reminders`와 같은 수입니다.
+  - instant → instant이면 그 길이만큼 옮깁니다. ms 단위의 순간 차이이므로 Seoul 자정을 넘어도 날이 밀리지 않습니다(`across_midnight_in_seoul`).
+  - local_date → local_date이면 두 날짜의 차이(tz는 보지 않음)만큼 Seoul 벽시계에서 옮깁니다. 서머타임을 넘으면 길이는 24시간의 배수가 아닙니다(`an_all_day_move_keeps_the_wall_clock_across_summer_time`). 건너뛴 벽시계 시각은 gap 길이만큼 뒤로 밀립니다(`a_wall_time_summer_time_skips_is_read_as_typed`, 위 "local_time_rule 전개 vector"와 같은 읽기).
+  - 종일↔시각처럼 모양이 바뀌면 옮길 길이가 없어 null입니다. 리마인더가 없거나, 하나라도 instant의 연도 0001–9999를 벗어나면 null입니다.
+- 두 함수 모두 리마인더의 순서를 바꾸지 않습니다(`in_their_own_order`). 리마인더 patch의 `from`은 캐시의 배열 그대로이고 Hub CAS는 배열을 순서까지 비교하므로(D18), 정렬한 표시 배열로 patch를 만들면 거짓 conflict가 됩니다(#117 결정 9).
+- Python 참조 구현은 Hub의 `campuslife_hub.item_form.late_reminders`와 `moved_with`이고, Hub 시험(`tests/test_item_form.py`)이 모든 vector로 검사합니다.
+- Kotlin은 `Reminders.late(dueAt, reminders)`·`Reminders.moved(reminders, from, to)`, Swift는 `Reminders.late(dueAt:reminders:)`·`Reminders.moved(_:from:to:)`입니다. 하네스는 모든 vector에 대해 결과가 `late`나 `moved`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
 ## Artifact 본문
 
