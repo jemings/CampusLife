@@ -439,10 +439,24 @@ async def test_a_link_given_a_newer_snapshot_still_counts_what_its_older_one_sen
                 await hub.settle()
                 [older] = await hub.artifacts("web_snapshot")
                 newer = {**older, "id": str(uuid.uuid4()), "job_key": f"{older['job_key']}:again", "content_blob": await hub._put("바뀐 공지".encode()),
-                         "created_at": "2026-03-09T00:00:00.000Z"}
+                         "created_at": "2100-01-01T00:00:00.000Z"}
                 await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, newer["id"]), newer))
+                current = await hub.core.db.read(lambda snap: capture_policy.snapshot_blob(snap, capture["id"]))
                 page = await client.get("/")
                 _, shown = await changed_from(client, page, capture, "restrict", "blocked")
 
-    assert "1회 전송됨" in row_of(page, capture)
+    assert current == newer["content_blob"] and "1회 전송됨" in row_of(page, capture)
     assert [": made blocked" in row and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(shown)] == [True]
+
+
+async def test_a_url_and_file_capture_whose_own_value_holds_its_file_back_says_so_when_the_file_is_let_go(tmp_path):
+    """#187 decision 6: the Capture's own value is one of the reasons, as the files' are."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await url_and_file(hub, "local_only")
+            await mutations.apply(hub.core.db, [capture_patch(capture, None, "local_only")], hub.core.hub_device)
+            await hub.settle()
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+
+    assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: it is still local_only" in row for row in rows_of(shown))
