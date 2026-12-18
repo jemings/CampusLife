@@ -21,10 +21,11 @@ CHILD_ROOTS = (
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "shutil", "stat", "struct", "sys", "tempfile", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "ast", "wave", "olefile", "pypdfium2", "tinytag",
+    "ast", "wave", "olefile", "pypdfium2", "tinytag", "ctypes",
 })
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
-and tinytag are the libraries outside the standard one."""
+and tinytag are the libraries outside the standard one. ctypes is for the child turning off PR_SET_DUMPABLE on Linux
+only (#188): it opens no file, network or database."""
 GATES = {
     "zipfile": frozenset({"extract/safe_zip.py"}),
     "xml": frozenset({"extract/safe_xml.py"}),

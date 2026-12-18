@@ -26,6 +26,16 @@ logging.handlers) cannot load here either. A library may still reach for one: on
 platform.uname() imports socket for the node name, and falls back to a default when it cannot."""
 
 
+def _no_core_dump() -> None:
+    """PR_SET_DUMPABLE 0 on Linux. Where core_pattern is a pipe collector (WSL), a child that dies by a core signal
+    stalls writing its core into the pipe; RLIMIT_CORE does not help, and exec resets the flag, so the child sets it
+    itself, before it reads anything. It also keeps the memory of the user's file out of a core."""
+    if sys.platform == "linux":
+        import ctypes
+
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+
+
 def _block_modules() -> None:
     """A None entry in sys.modules makes importing that name raise ImportError."""
     loaded = [name for name in BLOCKED if sys.modules.get(name) is not None]
@@ -62,6 +72,7 @@ def respond(request: dict) -> dict:
 
 
 def main() -> int:
+    _no_core_dump()
     _block_modules()
     request = json.loads(sys.stdin.buffer.read())
     try:
