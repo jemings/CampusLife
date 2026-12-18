@@ -1,25 +1,38 @@
-"""The review vectors (#64 decision 6): how a Locator reads, and which rows make the Inbox.
+"""The review vectors (#64 decision 6): how a Locator reads, and which rows make the Inbox; and the planner vectors
+(#117 decision 2): on which days an Item's dates fall, and its reminders after or moved with its due time.
 
 fixtures/locator_text/<case>.json: {"locator": <locator/locator>, "text": "<what the Hub shows>"}
 fixtures/inbox/<case>.json:
     {"rows": [{"entity", "id", "rev", "data"}, ...], "suggestions": [<id>, ...], "captures": [<id>, ...]}
+fixtures/agenda/entries/<case>.json:
+    {"items": [<item/item>, ...], "window": {"first", "last"}, "entries": [{"id", "role", "first", "last"}, ...]}
+fixtures/reminders/late/<case>.json: {"due_at": <date value>|null, "reminders": <common/reminders>, "late": [...]}
+fixtures/reminders/moved/<case>.json:
+    {"reminders": <common/reminders>, "from": <date value>, "to": <date value>, "moved": <common/reminders>|null}
 
-The Hub is the Python reference: review_admin.locator_text and inbox.compute run over these files in its tests. Here
-the contract checks that each vector is well formed and that its inputs are rows the contract accepts.
+The Hub is the Python reference: review_admin.locator_text, inbox.compute, agenda.entries, item_form.late_reminders
+and item_form.moved_with run over these files in its tests. Here the contract checks that each vector is well formed
+and that its inputs are values the contract accepts.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from .contract import Contract
 from .jsonio import NotStrictJson, read_strict
-from .violations import describe
+from .vector_dirs import OperationVector, discover_operation_vectors, operation_layout_problems
+from .violations import Violation, describe
 
 LOCATOR_TEXT_DIR = "locator_text"
 INBOX_DIR = "inbox"
-REVIEW_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR)
+FLAT_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR)
+AGENDA_DIR = "agenda"
+REMINDERS_DIR = "reminders"
+OPERATION_DIRS = {AGENDA_DIR: ("entries",), REMINDERS_DIR: ("late", "moved")}
+REVIEW_DIRS = (*FLAT_DIRS, *OPERATION_DIRS)
 
 ROW_SCHEMAS = {
     "suggestion": "suggestion/suggestion",
@@ -52,9 +65,23 @@ def discover_inbox_vectors(root: Path) -> list[ReviewVector]:
     return _discover(root, INBOX_DIR)
 
 
+def discover_entries_vectors(root: Path) -> list[OperationVector]:
+    return discover_operation_vectors(root, AGENDA_DIR, ("entries",))
+
+
+def discover_late_vectors(root: Path) -> list[OperationVector]:
+    return discover_operation_vectors(root, REMINDERS_DIR, ("late",))
+
+
+def discover_moved_vectors(root: Path) -> list[OperationVector]:
+    return discover_operation_vectors(root, REMINDERS_DIR, ("moved",))
+
+
 def review_layout_problems(root: Path) -> dict[Path, str]:
     problems: dict[Path, str] = {}
-    for directory in REVIEW_DIRS:
+    for directory, operations in OPERATION_DIRS.items():
+        problems |= operation_layout_problems(root, directory, operations)
+    for directory in FLAT_DIRS:
         base = Path(root) / "fixtures" / directory
         for path in base.iterdir() if base.is_dir() else ():
             if path.is_dir():
@@ -64,7 +91,7 @@ def review_layout_problems(root: Path) -> dict[Path, str]:
     return problems
 
 
-def _read(vector: ReviewVector, members: set[str]) -> tuple[dict | None, list[str]]:
+def _read(vector: ReviewVector | OperationVector, members: set[str]) -> tuple[dict | None, list[str]]:
     try:
         data = read_strict(vector.path)
     except NotStrictJson as error:
@@ -138,4 +165,139 @@ def inbox_vector_problems(vector: ReviewVector, contract: Contract) -> list[str]
                      if (entity, identifier) not in held]
         problems += [f"{member} repeats {identifier}" for identifier in sorted(set(listed))
                      if isinstance(identifier, str) and listed.count(identifier) > 1]
+    return problems
+
+
+ENTRY_ROLES = ("due", "happens", "opens", "session")
+"""The roles of the Hub's agenda.Role but CLASS: a course's classes are expanded from its timetable, which the
+time_rule vectors hold."""
+ENTRIES_MEMBERS = {"items", "window", "entries"}
+WINDOW_MEMBERS = {"first", "last"}
+ENTRY_MEMBERS = {"id", "role", "first", "last"}
+
+
+def _said(violations: list[Violation]) -> str:
+    return ", ".join(describe(violation).strip() for violation in violations)
+
+
+def _calendar_date(contract: Contract, value: object) -> date | None:
+    """A calendar date YYYY-MM-DD as the contract writes a local_date's date; None for any other value."""
+    if not isinstance(value, str) or contract.validate("common/local_date", {"date": value, "tz": "Asia/Seoul"}):
+        return None
+    return date.fromisoformat(value)
+
+
+def _date_value_violations(contract: Contract, value: object) -> list[Violation]:
+    """What an Item's date column holds: an instant, or a local_date (item/item date_value)."""
+    return contract.validate("common/instant" if not isinstance(value, dict) else "common/local_date", value)
+
+
+def _item_problems(contract: Contract, items: list) -> list[str]:
+    problems, held = [], set()
+    for index, item in enumerate(items):
+        violations = contract.validate("item/item", item)
+        if violations:
+            problems.append(f"items {index}: not an Item: {_said(violations)}")
+        elif item["kind"] == "course":
+            problems.append(f"items {index}: a course's classes are the time_rule vectors', not these")
+        elif item["id"] in held:
+            problems.append(f"items {index} repeats {item['id']}")
+        else:
+            held.add(item["id"])
+    return problems
+
+
+def _window_problems(contract: Contract, window: object) -> list[str]:
+    if not isinstance(window, dict) or set(window) != WINDOW_MEMBERS:
+        return ["window members must be exactly first, last"]
+    first, last = (_calendar_date(contract, window[end]) for end in ("first", "last"))
+    problems = [f"window {end} must be a date YYYY-MM-DD" for end, day in (("first", first), ("last", last)) if day is None]
+    if not problems and last < first:
+        problems.append("window must not end before it starts")
+    return problems
+
+
+def _entry_problems(contract: Contract, index: int, entry: object, ids: set[str]) -> list[str]:
+    if not isinstance(entry, dict) or set(entry) != ENTRY_MEMBERS:
+        return [f"entries {index}: members must be exactly {', '.join(sorted(ENTRY_MEMBERS))}"]
+    if entry["id"] not in ids:
+        return [f"entries {index}: id {entry['id']} is not one of the items"]
+    if entry["role"] not in ENTRY_ROLES:
+        return [f"entries {index}: role must be one of {', '.join(ENTRY_ROLES)}"]
+    first = _calendar_date(contract, entry["first"])
+    if first is None:
+        return [f"entries {index}: first must be a date YYYY-MM-DD"]
+    last = entry["last"]
+    if last is not None and ((day := _calendar_date(contract, last)) is None or day < first):
+        return [f"entries {index}: last must be null or a date YYYY-MM-DD on or after first"]
+    return []
+
+
+def entries_vector_problems(vector: OperationVector, contract: Contract) -> list[str]:
+    """Empty when the items are contract Items other than courses, once each, the window is a closed range of dates,
+    and each entry is one date of one of the items: an entry's last day is null when its date has no end."""
+    data, problems = _read(vector, ENTRIES_MEMBERS)
+    if data is None:
+        return problems
+    if not isinstance(data["items"], list):
+        return ["items must be a list"]
+    problems = _item_problems(contract, data["items"]) + _window_problems(contract, data["window"])
+    if problems:
+        return problems
+    if not isinstance(data["entries"], list):
+        return ["entries must be a list"]
+    ids, seen = {item["id"] for item in data["items"]}, set()
+    for index, entry in enumerate(data["entries"]):
+        entry_problems = _entry_problems(contract, index, entry, ids)
+        if entry_problems:
+            problems += entry_problems
+        elif (entry["id"], entry["role"]) in seen:
+            problems.append(f"entries {index} repeats the {entry['role']} of {entry['id']}")
+        else:
+            seen.add((entry["id"], entry["role"]))
+    return problems
+
+
+def _reminder_problems(contract: Contract, reminders: object) -> list[str]:
+    violations = contract.validate("common/reminders", reminders)
+    return [f"reminders are not reminders: {_said(violations)}"] if violations else []
+
+
+def _in_order_of(listed: object, reminders: list) -> bool:
+    """Whether listed holds some of reminders, each once, in the order reminders holds them."""
+    if not isinstance(listed, list):
+        return False
+    remaining = iter(reminders)
+    return all(any(moment == held for held in remaining) for moment in listed)
+
+
+def late_vector_problems(vector: OperationVector, contract: Contract) -> list[str]:
+    """Empty when due_at is null or a date value, reminders are reminders, and late picks some of them in their order."""
+    data, problems = _read(vector, {"due_at", "reminders", "late"})
+    if data is None:
+        return problems
+    if data["due_at"] is not None and (violations := _date_value_violations(contract, data["due_at"])):
+        problems.append(f"due_at must be null or a date value: {_said(violations)}")
+    problems += _reminder_problems(contract, data["reminders"])
+    if not problems and not _in_order_of(data["late"], data["reminders"]):
+        problems.append("late must be a list of the reminders in their order")
+    return problems
+
+
+def moved_vector_problems(vector: OperationVector, contract: Contract) -> list[str]:
+    """Empty when from and to are date values, reminders are reminders, and moved is null or one reminder for each."""
+    data, problems = _read(vector, {"reminders", "from", "to", "moved"})
+    if data is None:
+        return problems
+    for end in ("from", "to"):
+        if violations := _date_value_violations(contract, data[end]):
+            problems.append(f"{end} must be a date value: {_said(violations)}")
+    problems += _reminder_problems(contract, data["reminders"])
+    moved = data["moved"]
+    if problems or moved is None:
+        return problems
+    violations = contract.validate("common/reminders", moved)
+    if violations or len(moved) != len(data["reminders"]):
+        said = f": {_said(violations)}" if violations else ""
+        problems.append(f"moved must be null or as many reminders as reminders{said}")
     return problems
