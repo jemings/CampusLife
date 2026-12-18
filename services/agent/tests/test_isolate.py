@@ -122,10 +122,18 @@ async def test_what_a_program_started_ends_with_it(tmp_path):
     assert not await appears(marker, within_s=5.0)
 
 
+NO_CORE = "import sys\nif sys.platform == 'linux':\n    import ctypes; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+"""PR_SET_DUMPABLE 0 in the test child. Where core_pattern is a pipe collector (WSL: `|/wsl-capture-crash`), a child
+that dies by a core signal stalls writing its core into the pipe and is counted as a timeout; RLIMIT_CORE does not
+help, only the child's own dumpable flag does."""
+
+
 async def test_a_crash_is_only_an_exit_code_and_the_next_program_runs():
-    crashed = await run("import faulthandler; faulthandler._read_null()")
+    crashed = await run(NO_CORE + "import faulthandler; faulthandler._read_null()")
 
     assert crashed.exit_code != 0
+    if not WINDOWS:
+        assert crashed.exit_code == -signal.SIGSEGV
     assert (crashed.timed_out, crashed.mem_exceeded) == (False, False)
     assert (await run("import sys; sys.stdout.write('ok')")).stdout == b"ok"
 

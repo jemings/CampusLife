@@ -31,10 +31,11 @@ GATES = {
     "olefile": frozenset({"extract/cfb.py"}),
     "pypdfium2": frozenset({"extract/pdf.py"}),
     "subprocess": frozenset({"extract/office.py"}),
+    "ctypes": frozenset({"extract/child.py"}),
     "httpcore": frozenset({"webfetch/__init__.py", "providers/openai.py"}),
 }
 """The modules that alone import a module in the extractor package. subprocess is the converter's (#59): in the child,
-only extract/office.py starts a program, soffice. The Hub side outside the package uses
+only extract/office.py starts a program, soffice. ctypes is the child's alone, for PR_SET_DUMPABLE on Linux (#188). The Hub side outside the package uses
 xml and subprocess for its own ends (autostart, the CLI). httpcore has two gates (#8 decision 16): the address gate
 (#63), through which the Hub opens a connection to a page, and the OpenAI adapter, which speaks to the provider with
 no client library and so no retry it does not make itself."""
