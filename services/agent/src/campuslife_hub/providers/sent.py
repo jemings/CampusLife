@@ -11,7 +11,7 @@ them here (of_blobs); so N never shrinks when what a send read is purged, and by
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from ..db import Snapshot, Tx
@@ -53,4 +53,31 @@ def of_blobs(runner: Tx | Snapshot, shas: Iterable[str]) -> dict[str, Sent]:
         )
         for sha, count, providers, last_at in rows:
             found[sha] = Sent(count, tuple(sorted(providers.split(","))), last_at)
+    return found
+
+
+def of_groups(runner: Tx | Snapshot, groups: Mapping[str, Iterable[str]]) -> dict[str, Sent]:
+    """N of each group of Blobs: the external sends that reached any of them, each send once (a send that read two
+    of them is one); a group none reached is left out."""
+    groups = {key: set(shas) for key, shas in groups.items()}
+    wanted = sorted(set().union(*groups.values())) if groups else []
+    calls_of: dict[str, set[str]] = {}
+    sends: dict[str, tuple[str, str]] = {}
+    for start in range(0, len(wanted), CHUNK):
+        part = wanted[start:start + CHUNK]
+        rows = runner.execute(
+            "SELECT reached.sha256, reached.call_id, json_extract(sends.details_json, '$.provider'), sends.at "
+            "FROM provider_send_blobs AS reached CROSS JOIN audit_log AS sends "
+            "ON sends.event = 'provider_send' AND json_extract(sends.details_json, '$.call_id') = +reached.call_id "
+            f"WHERE reached.sha256 IN ({', '.join('?' * len(part))})",
+            part,
+        )
+        for sha, call_id, provider, at in rows:
+            calls_of.setdefault(sha, set()).add(call_id)
+            sends[call_id] = (provider, at)
+    found = {}
+    for key, shas in groups.items():
+        calls = set().union(*(calls_of.get(sha, set()) for sha in shas))
+        if calls:
+            found[key] = Sent(len(calls), tuple(sorted({sends[call][0] for call in calls})), max(sends[call][1] for call in calls))
     return found

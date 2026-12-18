@@ -80,7 +80,8 @@ def _named(target: EntityRef, row: dict | None) -> str:
     """The entity a record was sent to, in words. Not escaped."""
     if row is None:
         return f"{target.entity.value} {target.id} (gone)"
-    name = {Entity.ITEM: row.get("title"), Entity.TAG: row.get("name"), Entity.ATTACHMENT: row.get("original_filename")}.get(target.entity)
+    name = {Entity.ITEM: row.get("title"), Entity.TAG: row.get("name"), Entity.ATTACHMENT: row.get("original_filename"),
+            Entity.CAPTURE: row.get("url")}.get(target.entity)
     shown = f"{target.entity.value} “{name}”" if name else f"{target.entity.value} {target.id}"
     return f"{shown} (in the trash)" if "deleted_at" in row else shown
 

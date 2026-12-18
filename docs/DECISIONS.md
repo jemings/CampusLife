@@ -234,7 +234,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 렌디션은 모델 추론이 아닙니다. LibreOffice로 PDF 렌디션을 만드는 일은 `blocked` 자료에도 하고, provider 호출이 아니므로 gateway와 `audit_log`를 거치지 않습니다(D31).
   - `local_only`: Hub 안의 로컬 provider만 씁니다.
   - `cloud_allowed`: 설정의 provider allow-list로 전송할 수 있습니다.
-- **부착 위치:** Attachment에 둡니다. Capture를 만들 때 클라이언트가 해석한 값을 기록하므로 오프라인에서도 가능합니다.
+- **부착 위치:** Attachment에 둡니다. Capture를 만들 때 클라이언트가 해석한 값을 기록하므로 오프라인에서도 가능합니다. *(D38로 더해짐: Capture에도 사용자가 patch로만 쓰는 선택 열 `cloud_policy`가 있습니다. Attachment 없는 링크 Capture가 정책을 가질 자리입니다.)*
   - 해석 순서: 명시값 → 연결된 Course Item의 `default_cloud_policy` → 전역 기본 `local_only`.
   - 과목 기본값을 `cloud_allowed`로 바꿀 때는 "이 과목은 녹음 처리 허용을 확인함"을 한 번 받고 그 사실을 기록합니다. D36 "D8 나머지"의 (b)가 Hub의 경로를 정합니다. Item 폼, Suggestion 화면의 수락, Conflicts 채택은 칸을 받고 기록합니다. Inbox 일괄 수락은 칸을 받지 않으므로 그런 Suggestion을 수락하지 않고 그 Suggestion 화면으로 보냅니다.
 - **파생 규칙:** Artifact, Suggestion, AnnotationLayer, Note 요약의 유효 정책은 `min(입력들)`입니다.
@@ -894,7 +894,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 409 처리는 로컬 트랜잭션 하나입니다: 캐시를 비우고, cursor = 0, 기준 epoch을 갱신하고, 보관한 Mutation을 미전송 Mutation 앞에 처음 순서대로 둡니다. 몇 번 되풀이해도 같은 끝 상태입니다.
   - D3의 "Hub에 없는 Capture를 다시 올림"은 이 경로가 대신합니다(재전송 → `retry{missing_blobs}` → 업로드 → `applied`). 백업 뒤 생긴 ConflictRecord도 같은 id로 되살아납니다.
   - 사전 조건: `suggestion.accept`가 만드는 Item id를 accept의 mutation_id에서 결정적으로 유도합니다(#18 PR3). 60일보다 오래된 세대로 복원하면 CLI가 "그 뒤 편집은 클라이언트가 되돌려 줄 수 없음"을 경고합니다(#18 PR4, 로컬 UI에는 복원 기능이 없음). 원본이 정리된 commit(D14)이 `retry{missing_blobs}`를 계속 받으면 클라이언트는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다(#18 PR5의 모의 장치, PR7의 MULTI-DEVICE §3.3).
-  - **잃는 것:** Windows 로컬 UI(`windows_hub`)에서 백업 뒤에 한 편집(Outbox가 없음), 백업 뒤 생긴 Suggestion의 수락(다시 만든 Suggestion은 id가 달라 rejected 목록으로 감), 60일을 넘긴 편집.
+  - **잃는 것:** Windows 로컬 UI(`windows_hub`)에서 백업 뒤에 한 편집(Outbox가 없음. Captures의 클라우드 전송 허용·막기로 바꾼 파일과 링크 Capture의 `cloud_policy`도 이것입니다, D38), 백업 뒤 생긴 Suggestion의 수락(다시 만든 Suggestion은 id가 달라 rejected 목록으로 감), 60일을 넘긴 편집.
   - 버린 안: 손실 수용(복원 한 번에 진 값의 유일한 사본인 ConflictRecord까지 잃음), `backed_up_through`(결과에 rev가 없어 대응할 수 없고 얻는 것은 저장 공간뿐), 90일 전부 보관(결과를 잊는 경계와 겹쳐 delete가 다시 적용될 위험).
 - **장치 상태의 수 (#18 결정 6):** device/status `open_conflict_count`를 `rejected_mutation_count`(클라이언트 rejected 목록의 수)로 바꿉니다. 열린 기록 수는 Hub가 셉니다(Hub 소유 상태, D1). 닫힌 입력이라 #3 첫 릴리스 전에 바꿉니다.
 - **동기화 엔터티 (#18 결정 7):** ConflictRecord는 Hub가 모든 멤버를 쓰는 동기화 엔터티이고 피드에 `entity: conflict_record`로 옵니다(`changes_page.entity`는 열린 값). 계약 열림 시험의 OPEN 목록에 있습니다. 첫 배포 전이므로 필수 헤더를 더해도 `CONTRACT_VERSION`은 올리지 않습니다.
@@ -1893,7 +1893,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **인용(결정 12):** 인용한 블록의 refs를 그대로 근거로 씁니다. 스냅샷 extraction의 ref는 바이트만으로 만든 `doc_path`(blob 앵커 = 스냅샷 content Blob)이고, 기기 발췌가 이미 이것으로 동작하므로 `web_snapshot` Locator는 만들지 않습니다(D30 경계의 약속을 닫음). 모르는 별칭은 버리고 세며, 근거가 하나도 남지 않은 제안은 근거 없이 냅니다(D13).
   - **링크 분류:** 수락이 근거를 Relation으로 옮길 때(`suggestions._copy_evidence`), 앵커가 링크 스냅샷의 content Blob이면 그 링크 Capture로 가는 `item —evidence→ capture:<id>`(Locator 없음)도 씁니다. 스냅샷 Blob은 링크 Capture의 앵커가 아니어서(Attachment가 없음) 그것만으로는 수락한 뒤에도 링크가 Inbox에 남았습니다. Hub 쪽 동작이고 수락의 write와 vector는 그대로입니다.
   - **D8 기본값은 그대로:** 강의 밖 Capture는 기본값 `local_only`라 Hub 밖 provider 하나뿐인 지금은 분류 job이 `blocked`로 남고 `blocked_reasons`에 잡힙니다. 파일은 Captures에서 허용하면 돕니다.
-  - **링크 허용은 #187(PR7b 리뷰):** 링크 Capture에는 Attachment가 없어 Captures의 허용 폼이 그려지지 않고(`capture.attachments`가 없으면 폼 없음) `capture_policy` patch도 고칠 대상이 없습니다. 링크의 정책은 about한 과목 기본값, 없으면 `local_only`라 미분류 링크는 늘 `local_only`입니다. 그래서 로컬 provider가 없는 지금 링크의 분류는 막힌 채이고, 결정 11의 "loosen이 링크도 다시 돌린다"는 계약 결함입니다. 링크를 허용하는 경로는 #187이 정합니다. 링크 분류의 코드와 시험(로컬 가짜 provider)은 그대로 둡니다.
+  - **링크 허용은 #187(PR7b 리뷰):** PR7b 때는 링크 Capture에 Attachment가 없어 Captures의 허용 폼이 그려지지 않았고, 미분류 링크는 늘 `local_only`라 분류가 막힌 채였습니다(결정 11의 "loosen이 링크도 다시 돌린다"는 계약 결함). *(D38로 대체됨: 링크 Capture는 자기 `cloud_policy`를 가지고, Captures의 같은 허용·막기 폼이 그것을 바꿉니다. 허용하면 막힌 `ocr.pdf`·`classify.inbox`가 다시 돕니다. url과 파일을 함께 가진 Capture는 파일을 허용하면 스냅샷 분류도 다시 돕니다.)*
   - **계약(결정 13):** `artifact.json`의 examples와 `input_hashes` minItems enum에 `classification`을 더하고 valid·invalid fixture를 하나씩 더했습니다. 새 schema_id·vector는 없습니다.
   - **측정하지 않은 값:** `CLASSIFY_PROMPT_CHARS` 60,000, `CLASSIFY_MAX_OUTPUT_TOKENS` 2,048. 실제 공지로 보는 오탐·미탐과 분류 job 가운데 `policy_blocked`의 비율은 [사내] #138 항목 12입니다.
 - **승인 건너뛰기(#189 결정 3, 2026-12-18):** 승인을 기다리는 전송을 사용자가 승인하지 않고 끝낼 길입니다. 전에는 승인 대기 job을 거절할 길이 없어, 승인하지 않는 사용자는 그 job이 막힌 채로 두어야 했습니다(#189 PR2가 노트를 승인 대기 입력 뒤로 미루면 그 세션 노트를 영영 받지 못함).
@@ -2039,6 +2039,36 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - #15: 3-pane과 접근성.
   - #17: Pencil 필기. #16은 #17을 위해 PDFKit 쪽 overlay 훅(`PDFPane`의 `pageOverlayViewProvider`), 모르는 entity 행의 캐시 보존, 넓힐 수 있는 Mutation op union, 저장된 `device_id`를 남겼습니다(#16 결정 16). 임의 Blob 업로드는 남기지 못했습니다. 업로드할 Blob을 고르는 판정이 Capture 전용이라 #17이 넓힙니다(#16 PR6 범위 밖).
 - 주인 없는 것: 장치 사이 중복 LectureSession 병합(D10), Android의 거부 commit 버리기, iPad에서의 fork, iPad 휴지통 화면.
+
+## D38. 링크 Capture의 cloud_policy (#187, 2026-12-18 ~ 2026-12-19)
+
+**문제:**
+- #8 PR7b의 Inbox 분류는 미분류 링크 Capture도 대상으로 삼습니다(subject는 링크의 current 스냅샷 content Blob). 그런데 D8의 정책 자리는 Attachment뿐이어서 Attachment 없는 링크 Capture는 정책을 풀 길이 없었습니다. 클라우드 provider 하나뿐인 지금 그 분류는 한 번도 돌 수 없었습니다.
+- url과 파일을 함께 가진 Capture(Android·iPad 공유가 만듦)는 파일을 허용해도 스냅샷 분류가 다시 돌지 않았습니다. 다시 돌리는 일이 놓아 준 Attachment의 Blob만 보았기 때문입니다.
+
+**검토한 안:**
+- A. Capture에 사용자 열 `cloud_policy`를 둔다.
+- B. 스냅샷을 Attachment로 두고 그 정책을 바꾼다. D30이 버린 안이고, 스냅샷 Blob은 Capture로도 추적돼 min 때문에 풀리지 않습니다.
+- C. Hub 로컬 표에 링크의 허용을 적는다. 상태의 주인이 둘이 됩니다(D1 위반).
+- D. 승인 표로 보낸다. 동의는 정책을 넘지 못합니다(D8).
+- E. 링크를 과목에 about으로 잇는다. about한 Capture는 분류 대상에서 빠집니다.
+- 화면은 링크 전용 경로(`/captures/{id}/link/*`)도 검토했으나 경로가 둘로 갈라져 버렸습니다.
+
+**결정:** A (오케스트레이터 결정 2026-12-18, #187 계약서).
+- **자리 (결정 1):** Capture에 선택 열 `cloud_policy`를 둡니다. `x-owner: user`이고 Mutation `patch`로만 씁니다. 없으면 지금까지의 해석(about한 과목의 기본값 → 전역 기본 `local_only`)을 따릅니다. 선택 필드와 새 entity 값은 D20의 additive 변경이라 계약 버전을 올리지 않습니다.
+- **Attachment가 있는 Capture (결정 2):** 실효값은 min(Attachment들, Capture 명시값)입니다. D8의 "모든 입력의 min" 그대로입니다. 이 열은 url과 파일을 함께 가진 Capture에서는 조이기만 하고, 허용은 Attachment 쪽에서 합니다. 그 min은 Capture의 파일 바이트, 가져온 페이지, 그것으로 만든 것에 모두 걸립니다(#187 Fix 1). 기본값은 파일 없는 링크에만 쓰고, 파일 있는 Capture의 기본값은 파일의 정책이 맡습니다.
+- **바꾸는 길 (결정 3):** `mutations.apply`(Hub 로컬 UI도 hub device로)와 D18의 필드별 CAS입니다. `from`은 저장된 값이고, 없으면 `null`입니다. 진 값은 ConflictRecord가 되고(D24), 열린 기록이 요구하는 더 엄격한 값은 정책 계산에서 이깁니다. 기록이 Capture의 값을 지우는 것(`to: null`)이면 그 기록은 파일 없는 링크에서는 그 링크의 기본값을 요구한 것으로 셉니다. 파일 있는 Capture에서는 더 엄격한 것을 요구하지 않습니다(#187 Fix 1). 기록의 해소(`conflict.resolve`)도 같은 열에 열립니다. `url`·`user_note` 같은 다른 열의 patch는 owner로 거절하고, delete·restore capture는 `unsupported_entity`(A4)입니다.
+- **`commit.json`에는 넣지 않습니다 (결정 4):** 링크 정책을 고르는 클라이언트 화면이 없습니다. 필요해지면 Hub 먼저 순서로 더합니다.
+- **화면 (결정 5):** Hub 로컬 Captures 화면의 같은 클라우드 전송 허용·막기 폼입니다. 바꾸는 대상(보유자)은 Capture의 Attachment들이고, 없으면 Capture 자신입니다. `capture_policy.holders_of`를 patch, 다시 돌리기, 결과 화면, 폼이 함께 써서 화면은 링크와 파일을 가리지 않습니다. 강의에 about인 Capture는 지금처럼 허용을 거절합니다(세션 화면에서 허용). 전송 횟수 N은 스냅샷 Blob으로 셉니다. 다시 가져와 대체된 옛 스냅샷도 셉니다. url과 파일을 함께 가진 Capture를 막으면 답 화면이 그 페이지의 N도 따로 보입니다. 링크 Capture의 정책은 "명시값"(사용자가 정함)과 "기본값"(과목·전역 기본값)을 구분해 보입니다. 기본값으로 보이던 링크는 고른 값이 기본값과 같아도 명시값으로 저장합니다. 그래야 나중에 과목 기본값이 바뀌거나 링크가 다른 과목에 이어져도 사용자가 고른 값이 남습니다(#187 Fix 1).
+- **다시 돌리기 (결정 6):** 허용하면 보유자의 Blob에 더해 그 Capture의 current `web_snapshot` content Blob에서 정책이 막은 `ocr.pdf`·`classify.inbox`도 다시 돕니다. url과 파일을 함께 가진 Capture의 결함도 이것으로 고칩니다. 스캔 PDF 링크는 쪽 읽기가 먼저 돌고, 끝나면 분류가 한 번 계획됩니다(#8 PR7b F2). 여전히 막히면 그 이유를 말합니다: Capture의 지금 값, 열린 충돌 기록이 요구하는 값, 같은 바이트를 가진 다른 Capture(D2). url과 파일을 함께 가진 Capture는 페이지 쪽 이유도 따로 말합니다.
+- **복원 (결정 7):** 백업 뒤 Hub 로컬 UI에서 바꾼 값은 복원하면 잃습니다. D24가 받아들인 손실이고 Attachment 허용과 같습니다.
+
+**결과:**
+- 계약: `capture.json`에 `cloud_policy`, `mutation.json`의 entity enum과 `x-set-targets`(patch, conflict_resolve)에 Capture를 더했습니다(#187 PR1). Kotlin·Swift는 그 열을 보존합니다.
+- Hub: `user_data.PATCHABLE`에 Capture, `policy`가 Capture의 명시값과 그 열린 기록을 정책 계산에 넣고, `capture_policy`가 보유자로 바꾸고 다시 돌립니다. Conflicts 화면은 Capture 기록을 url로 부릅니다.
+- 허용한 링크는 Q&A(**Ask**)의 근거로도 그 페이지 글을 보낼 수 있습니다. 블록의 정책이 그 Capture의 정책이기 때문입니다.
+- D8 "부착 위치", D24 "잃는 것", D36 PR7b의 링크 문장에 표시를 달았습니다.
+- 범위 밖: D8 전역 기본값 변경, 로컬 provider 추가, Android·iPad의 링크 정책 화면, `commit.json` 멤버, 강의에 about인 링크의 허용.
 
 ## 미결 결정
 

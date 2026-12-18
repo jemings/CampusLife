@@ -125,7 +125,7 @@ def could_be_created(entity: Entity, row: dict, mutation_id: str) -> bool:
     return not validate("mutation/mutation", {"mutation_id": mutation_id, "op": "create", "entity": "item", "id": row["id"], "data": data})
 
 
-PATCHABLE = frozenset({Entity.ITEM, Entity.ATTACHMENT, Entity.TAG})
+PATCHABLE = frozenset({Entity.ITEM, Entity.ATTACHMENT, Entity.TAG, Entity.CAPTURE})
 
 
 def live(tx: Tx, ref: EntityRef) -> dict | None:

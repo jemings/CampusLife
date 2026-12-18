@@ -5,8 +5,9 @@ back to where a policy is kept, at the call, so a policy made stricter stops the
 - an Attachment holds its own, made no looser by a stricter one an open ConflictRecord submitted (#18 decision 11);
 - a Blob takes those of the Attachments that hold it, and when it is an Artifact's content, that Artifact's;
 - an Artifact takes those of its inputs (D8's derived rule); a web_snapshot reads no Blob and takes its Capture's;
-- a Capture takes its Attachments', and a link Capture without one takes D8's resolution: the default of the courses
-  it is about, else GLOBAL_DEFAULT_CLOUD_POLICY (#63).
+- a Capture takes its Attachments' and its own value, the user's (#187 decision 2); a link Capture without an Attachment
+  takes D8's resolution: its own value, else the default of the courses it is about, else GLOBAL_DEFAULT_CLOUD_POLICY
+  (#63, #187 decision 1). A stricter value an open ConflictRecord of the Capture submitted counts as for an Attachment.
 The effective policy is the strictest of everything reached. No input, or an input that reaches no policy, is a
 ValueError: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
 (#8 decision 30), so judging a send and recording it read the one trace.
@@ -22,7 +23,7 @@ from campuslife_contracts import effective_cloud_policy
 
 from . import store
 from .artifacts import WEB_SNAPSHOT
-from .conflict_records import strictest_submitted_cloud_policy
+from .conflict_records import submitted_cloud_policies
 from .db import Snapshot, Tx
 from .store import Entity, EntityRef
 
@@ -59,10 +60,12 @@ def course_default_policy(snap: Tx | Snapshot, links: Iterable[str]) -> str | No
 
 
 class _Reached:
-    """What a call's inputs trace back to: the Attachments, and the link Captures that hold none."""
+    """What a call's inputs trace back to: the Attachments, the Captures reached themselves (through a capture: input or
+    a snapshot), and which of those hold no Attachment."""
 
     def __init__(self) -> None:
         self.attachments: dict[str, dict] = {}
+        self.captures: dict[str, dict] = {}
         self.bare_captures: set[str] = set()
         self.traced: dict[str, bool] = {}
 
@@ -112,6 +115,7 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
             return _trace(runner, data["subject_ref"], reached)
         inputs = data.get("input_hashes", [])
         return bool(inputs) and all([_trace(runner, f"blob:{sha}", reached) for sha in inputs])
+    reached.captures[identifier] = data
     attachments = _rows(runner, "SELECT data FROM attachments WHERE capture_id = ?", identifier)
     for attachment in attachments:
         reached.attachments[attachment["id"]] = attachment
@@ -157,16 +161,61 @@ def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
     return traced(runner, inputs).policy
 
 
+def default_policies(runner: Tx | Snapshot, capture_ids: Iterable[str]) -> dict[str, str]:
+    """What each link Capture takes without a value of its own (D8): the default of the courses it is about, else
+    GLOBAL_DEFAULT_CLOUD_POLICY. One query of the Relations however many there are (the Captures page asks for a page
+    of them)."""
+    sources = {f"{Entity.CAPTURE}:{capture_id}": capture_id for capture_id in capture_ids}
+    about: dict[str, list[str]] = {capture_id: [] for capture_id in sources.values()}
+    for source, target in runner.execute(
+        "SELECT json_extract(data, '$.from'), json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.type') = 'about'"
+        " AND json_extract(data, '$.from') IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(sources)),),
+    ):
+        about[sources[source]].append(target)
+    return {capture_id: course_default_policy(runner, links) or GLOBAL_DEFAULT_CLOUD_POLICY for capture_id, links in about.items()}
+
+
+def default_policy(runner: Tx | Snapshot, capture_id: str) -> str:
+    """default_policies of one Capture."""
+    return default_policies(runner, [capture_id])[capture_id]
+
+
+def _holds_files(runner: Tx | Snapshot, capture_id: str) -> bool:
+    return runner.execute("SELECT 1 FROM attachments WHERE capture_id = ? LIMIT 1", (capture_id,)).fetchone() is not None
+
+
+def asked_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
+    """The strictest cloud_policy the open records of the Attachment or Capture ask for, or None. While such a record
+    is open the Hub's value may be looser than one the user asked for, so a provider call takes the minimum of the two
+    (D8, D24 decision 11, #187 decision 3). A record that removed a link's value asks for the default it then takes; a
+    Capture with files takes its policy from them, so there a removal asks for nothing stricter (#187 Fix 1)."""
+    asked = []
+    for submitted in submitted_cloud_policies(runner, holder):
+        if submitted is not None:
+            asked.append(submitted)
+        elif holder.entity is Entity.CAPTURE and not _holds_files(runner, holder.id):
+            asked.append(default_policy(runner, holder.id))
+    return effective_cloud_policy(asked) if asked else None
+
+
 def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
+    """min over every Attachment reached and every Capture reached or holding one of them (#187 decision 2): a Capture
+    with files adds its own value, a link without one its default."""
     policies = []
+    captures = dict(reached.captures)
     for attachment_id, attachment in reached.attachments.items():
         policies.append(attachment["cloud_policy"])
-        submitted = strictest_submitted_cloud_policy(runner, attachment_id)
-        if submitted is not None:
-            policies.append(submitted)
-    for capture_id in reached.bare_captures:
-        policies.append(course_default_policy(runner, _about(runner, f"{Entity.CAPTURE}:{capture_id}")) or GLOBAL_DEFAULT_CLOUD_POLICY)
-    return effective_cloud_policy(policies)
+        policies.append(asked_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment_id)))
+        if attachment["capture_id"] not in captures:
+            captures[attachment["capture_id"]] = store.get(runner, EntityRef(Entity.CAPTURE, attachment["capture_id"]))
+    for capture_id, capture in captures.items():
+        own = capture.get("cloud_policy")
+        if own is None and capture_id in reached.bare_captures:
+            own = default_policy(runner, capture_id)
+        policies.append(own)
+        policies.append(asked_cloud_policy(runner, EntityRef(Entity.CAPTURE, capture_id)))
+    return effective_cloud_policy([each for each in policies if each is not None])
 
 
 def courses_of(runner: Tx | Snapshot, inputs: Iterable[str]) -> list[dict]:

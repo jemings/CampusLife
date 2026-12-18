@@ -7,7 +7,7 @@
 세 축으로 모든 데이터를 설명합니다(D2).
 
 - **Blob — bytes의 정체성:** sha256으로 식별되는 불변 원본. 같은 내용은 한 번만 저장합니다.
-- **Capture — 어떻게 들어왔나:** 한 번의 수집 행위가 만든 봉인된 불변 묶음. Attachment(Capture가 Blob을 포함했다는 사실)를 1..N개 가집니다.
+- **Capture — 어떻게 들어왔나:** 한 번의 수집 행위가 만든 봉인된 불변 묶음(단, `cloud_policy`는 사용자가 patch로 바꾸는 열입니다, D38). Attachment(Capture가 Blob을 포함했다는 사실)를 0..N개 가집니다. 0개는 url만 가진 링크 Capture입니다.
 - **Item + Relation — 무엇에 관한 것인가:** 사용자가 확정한 의미 있는 대상(과목, 강의, 과제, 공지, 메모 등)과 그 사이의 연결.
 
 여기에 파이프라인 산출물이 더해집니다.
@@ -25,7 +25,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Entity | 주요 필드 |
 |---|---|
 | Blob | sha256, size_bytes, stored_at |
-| Capture | id, device_id(Hub가 토큰으로 채움), created_at(instant), origin{type: record\|camera\|share\|import\|manual, uri?, app?, publisher?, distributed_by?, distributed_at?}, category_hint?, user_note?, url?(`http(s)://`, 공백·제어문자 없음), timeline?{boot_id(1–64자), anchors[](1개 이상), events[], start_uncertainty_ms?} |
+| Capture | id, device_id(Hub가 토큰으로 채움), created_at(instant), origin{type: record\|camera\|share\|import\|manual, uri?, app?, publisher?, distributed_by?, distributed_at?}, category_hint?, user_note?, url?(`http(s)://`, 공백·제어문자 없음), cloud_policy?(사용자, patch로만, D38), timeline?{boot_id(1–64자), anchors[](1개 이상), events[], start_uncertainty_ms?} |
 | Attachment | id, capture_id(Hub), blob_sha256(Hub), role: audio_segment\|photo\|file\|web_snapshot\|text, seq?, original_filename?(NFC), original_filename_raw?(받은 원문이 NFC와 다를 때만), declared_mime?, detected_mime?(Hub), captured_at?, captured_at_precision?: exact\|low, captured_mono_ns?, cloud_policy(사용자), backed_up_at?(Hub) |
 
 - `capture.commit`은 `links[]`를 함께 보내지만 Capture 행에는 없습니다. Hub가 commit을 적용할 때 각 link를 확정 Relation으로 바꿉니다. Attachment가 있으면 Attachment마다 `attachment:<id> —type→ <to>`, 없으면 `capture:<id> —type→ <to>`입니다(A5).

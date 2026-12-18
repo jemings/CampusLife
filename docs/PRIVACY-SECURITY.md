@@ -13,7 +13,9 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 
 ## 데이터 분류와 AI 처리 정책 (D8)
 
-필드 이름은 `cloud_policy` 하나이고 Attachment에 둡니다. Capture를 만들 때 클라이언트가 `명시값 → 과목(Course)의 default_cloud_policy → 전역 기본 local_only` 순서로 해석해 기록합니다.
+필드 이름은 `cloud_policy` 하나입니다. Attachment에 두고, 파일 없는 링크 Capture는 Capture에도 둡니다(아래). Capture를 만들 때 클라이언트가 `명시값 → 과목(Course)의 default_cloud_policy → 전역 기본 local_only` 순서로 해석해 기록합니다.
+
+파일 없는 링크 Capture는 Capture 자신의 선택 열 `cloud_policy`가 정책입니다(D38). 사용자가 Hub의 Captures 화면에서 바꿀 때만 생기고, 없으면 과목 기본값, 그다음 전역 기본 `local_only`입니다. 파일이 있는 Capture에서 이 열은 조이기만 합니다. 파일과의 min이 그 파일 바이트와 가져온 페이지에 모두 걸립니다. 화면에서 링크를 막거나 허용하면 그 값이 기본값과 같아도 링크 자신의 값으로 남아, 나중에 과목 기본값이 바뀌어도 따라 바뀌지 않습니다. 링크를 `cloud_allowed`로 허용하면 가져온 페이지의 글이 Inbox 분류와 Q&A(Ask)로 Hub 밖 provider에 갈 수 있습니다.
 
 | 정책 | 의미 |
 |---|---|

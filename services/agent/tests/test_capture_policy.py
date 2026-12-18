@@ -629,7 +629,8 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
 
 async def test_the_captures_page_asks_the_relations_the_same_number_of_times_however_many_captures_it_shows(tmp_path, monkeypatch):
-    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures."""
+    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures; so does the
+    default each link Capture without a value of its own shows (#187)."""
     asked, counting = [], [False]
     execute = Snapshot.execute
 
@@ -651,11 +652,13 @@ async def test_the_captures_page_asks_the_relations_the_same_number_of_times_how
         session = await hub.session(await hub.course())
         await hub.recording(session, segments=([(20_000, True)],))
         await outside_a_lecture(hub, "local_only", segments=([(30_000, True)],))
+        await hub.link("http://school.test/0")
         async with admin_client(hub) as client:
             few = await relations_asked(client)
             for index in range(1, 4):
                 await hub.recording(session, segments=([(20_000 + index, True)],))
                 await outside_a_lecture(hub, "local_only", segments=([(30_000 + index, True)],))
+                await hub.link(f"http://school.test/{index}")
             more = await relations_asked(client)
 
     assert few > 0 and more == few

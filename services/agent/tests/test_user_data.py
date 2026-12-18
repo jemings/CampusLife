@@ -265,14 +265,62 @@ async def test_an_op_that_does_not_apply_to_the_entity_is_unsupported_entity(db,
     assert await apply(db, device, unsupported) == [{"mutation_id": unsupported["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
 
 
-async def test_a_patch_of_a_captures_cloud_policy_is_unsupported_entity_and_leaves_the_capture_as_it_was(db, device, blob_store, tmp_path):
-    capture = await text_capture(blob_store, tmp_path)
+async def link_capture(db, device):
+    """A link Capture: no Attachment, so its own cloud_policy is the one a patch writes (#187 decision 5)."""
+    capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "url": "https://example.edu/notice/42",
+               "links": [], "attachments": []}
     await apply(db, device, commit(capture))
+    return capture
+
+
+async def test_a_captures_cloud_policy_is_patched_by_compare_and_set_from_absent_and_the_feed_sends_the_capture_again(db, device):
+    capture = await link_capture(db, device)
     [before] = rows(await feed(db), "capture").values()
-    allowing = mutation("patch_capture_policy", id=capture["id"])
+    allowing = patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"})
 
-    assert await apply(db, device, allowing) == [{"mutation_id": allowing["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
+    [result] = await apply(db, device, allowing)
 
+    [after] = rows(await feed(db), "capture").values()
+    assert outcome(result) == {"result": "applied", "applied_fields": ["cloud_policy"]}
+    assert after["rev"] > before["rev"] and after["data"] == {**before["data"], "cloud_policy": "cloud_allowed"}
+    assert validate("capture/capture", after["data"]) == []
+
+
+async def test_a_capture_patch_from_a_value_it_no_longer_holds_is_kept_in_a_conflict_record(db, device):
+    capture = await link_capture(db, device)
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "blocked"}))
+    late = patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"})
+
+    [result] = await apply(db, device, late)
+
+    assert decided(result) == {"result": "conflict", "applied_fields": [], "conflicted_fields": ["cloud_policy"]}
+    [record] = [row["data"] for row in rows(await feed(db), "conflict_record").values()]
+    assert record == {"id": late["mutation_id"], "entity_ref": f"capture:{capture['id']}", "set": late["set"]}
+    assert rows(await feed(db), "capture")[capture["id"]]["data"]["cloud_policy"] == "blocked"
+
+
+async def test_a_capture_patch_back_to_absent_removes_its_cloud_policy(db, device):
+    capture = await link_capture(db, device)
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "cloud_allowed"}))
+
+    [result] = await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": "cloud_allowed", "to": None}))
+
+    assert outcome(result) == {"result": "applied", "applied_fields": ["cloud_policy"]}
+    assert "cloud_policy" not in rows(await feed(db), "capture")[capture["id"]]["data"]
+
+
+@pytest.mark.parametrize("key, change", [
+    ("url", {"from": "https://example.edu/notice/42", "to": "https://example.edu/notice/43"}),
+    ("user_note", {"from": None, "to": "메모"}),
+    ("device_id", {"from": None, "to": ITEM}),
+])
+async def test_a_capture_patch_of_anything_but_its_cloud_policy_is_refused_as_owner(db, device, key, change):
+    capture = await link_capture(db, device)
+    [before] = rows(await feed(db), "capture").values()
+
+    [result] = await apply(db, device, patch("capture", capture["id"], **{key: change}))
+
+    assert outcome(result) == {"result": "rejected", "reason": "owner"}
     assert rows(await feed(db), "capture") == {capture["id"]: before}
 
 

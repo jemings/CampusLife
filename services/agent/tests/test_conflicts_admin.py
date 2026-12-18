@@ -441,3 +441,23 @@ async def test_an_item_restored_since_the_page_was_drawn_is_not_restored_again(t
         assert answer.status_code == 303
         assert (await row(admin, Entity.ITEM, item_id))["body"] == "균형 트리"
         assert await admin.core.db.read(lambda snap: mutations.first_result(snap, form["restore_mutation_id"])) is None
+
+
+async def test_a_record_of_a_links_cloud_policy_is_named_by_its_url_and_resolves_from_its_page(tmp_path):
+    """#187 decision 3: a Capture's cloud_policy lost to another device's waits here like any other value."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "links": [], "attachments": [],
+                   "url": "http://school.test/<notice>"}
+        patch = {"op": "patch", "entity": "capture", "id": capture["id"]}
+        record_id = new_id()
+        assert await applied(admin, {"mutation_id": new_id(), "op": "capture.commit", "capture": capture},
+                             {**patch, "mutation_id": new_id(), "set": {"cloud_policy": {"from": None, "to": "cloud_allowed"}}},
+                             {**patch, "mutation_id": record_id, "set": {"cloud_policy": {"from": None, "to": "blocked"}}}) == ["applied", "applied", "conflict"]
+        listed = await client.get("/conflicts")
+        _, resolved = await resolve_sent(client, record_id, **{"choice.cloud_policy": "submitted"})
+        stored = await row(admin, Entity.CAPTURE, capture["id"])
+        record = await row(admin, Entity.CONFLICT_RECORD, record_id)
+
+    assert "capture “http://school.test/&lt;notice&gt;”" in listed.text
+    assert resolved.status_code == 303 and stored["cloud_policy"] == "blocked" and "resolved" in record

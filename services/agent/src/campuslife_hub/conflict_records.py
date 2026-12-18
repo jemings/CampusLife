@@ -13,7 +13,6 @@ import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from campuslife_contracts import effective_cloud_policy
 
 from . import audit, store
 from .audit import AuditEvent
@@ -88,11 +87,7 @@ def open_count(runner: Tx | Snapshot) -> int:
     return count
 
 
-def strictest_submitted_cloud_policy(runner: Tx | Snapshot, attachment_id: str) -> str | None:
-    """The strictest cloud_policy an open record of the Attachment submitted, or None.
-
-    While such a record is open the Hub's value may be looser than one the user asked for, so a provider call takes
-    the minimum of the two (D8, D24 decision 11).
-    """
-    submitted = [record["set"]["cloud_policy"]["to"] for record in _of(runner, [f"attachment:{attachment_id}"]) if "cloud_policy" in record.get("set", {})]
-    return effective_cloud_policy(submitted) if submitted else None
+def submitted_cloud_policies(runner: Tx | Snapshot, holder: EntityRef) -> list[str | None]:
+    """The cloud_policy each open record of the Attachment or Capture submitted; None where it removed a Capture's
+    value. What they ask for is policy.asked_cloud_policy's to say."""
+    return [record["set"]["cloud_policy"]["to"] for record in _of(runner, [f"{holder.entity.value}:{holder.id}"]) if "cloud_policy" in record.get("set", {})]

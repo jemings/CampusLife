@@ -6,7 +6,7 @@ from campuslife_contracts import text_hash, validate
 from test_capture_commit import apply, blob_store, device, feed, new_id
 from test_conflict_records import lost_title, records
 from test_purge import PurgeHooks, lecture
-from test_user_data import ITEM, TAG, item_row, op, outcome, p13, patch, patch_item, task
+from test_user_data import ITEM, TAG, item_row, link_capture, op, outcome, p13, patch, patch_item, rows, task
 
 from campuslife_hub import audit, mutations, purge
 from campuslife_hub.audit import AuditEvent
@@ -214,3 +214,50 @@ async def test_resolving_a_record_is_audited_by_reference_only(db, device):
     assert (entry.event, entry.subject, entry.details) == (
         AuditEvent.CONFLICT_RESOLVED, device, {"conflict_record_id": late["mutation_id"], "entity_ref": f"item:{ITEM}", "mutation_id": first["mutation_id"]},
     )
+
+
+async def lost_capture_policy(db, device):
+    """A link Capture's cloud_policy patch that lost to another device's: its record is open (#187 decision 3)."""
+    capture = await link_capture(db, device)
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": None, "to": "local_only"}))
+    late = patch("capture", capture["id"], cloud_policy={"from": None, "to": "blocked"})
+    await apply(db, device, late)
+    return capture, late
+
+
+async def capture_policy_of(db, capture):
+    return rows(await feed(db), "capture")[capture["id"]]["data"].get("cloud_policy")
+
+
+async def test_a_capture_record_resolved_with_the_submitted_value_writes_it_and_resolves_the_record(db, device):
+    capture, late = await lost_capture_policy(db, device)
+    mine = resolving(late["mutation_id"], "capture", cloud_policy={"from": "local_only", "to": "blocked"})
+
+    [result] = await apply(db, device, mine)
+
+    assert outcome(result) == {"result": "applied", "applied_fields": ["cloud_policy"]}
+    assert await capture_policy_of(db, capture) == "blocked"
+    assert records(await feed(db))[late["mutation_id"]]["resolved"]["mutation_id"] == mine["mutation_id"]
+
+
+async def test_a_capture_record_resolved_from_a_value_since_changed_keeps_the_value_in_a_new_record(db, device):
+    capture, late = await lost_capture_policy(db, device)
+    await apply(db, device, patch("capture", capture["id"], cloud_policy={"from": "local_only", "to": "cloud_allowed"}))
+    mine = resolving(late["mutation_id"], "capture", cloud_policy={"from": "local_only", "to": "blocked"})
+
+    [result] = await apply(db, device, mine)
+
+    assert outcome(result) == {"result": "conflict", "applied_fields": [], "conflicted_fields": ["cloud_policy"], "conflict_record_ids": [mine["mutation_id"]]}
+    assert await capture_policy_of(db, capture) == "cloud_allowed"
+    assert records(await feed(db))[mine["mutation_id"]]["entity_ref"] == f"capture:{capture['id']}"
+
+
+async def test_a_capture_record_resolved_with_its_url_is_refused_and_stays_open(db, device):
+    capture, late = await lost_capture_policy(db, device)
+    mine = resolving(late["mutation_id"], "capture", url={"from": capture["url"], "to": "https://example.edu/elsewhere"})
+
+    [result] = await apply(db, device, mine)
+
+    assert outcome(result) == {"result": "rejected", "reason": "owner"}
+    assert rows(await feed(db), "capture")[capture["id"]]["data"]["url"] == capture["url"]
+    assert "set" in records(await feed(db))[late["mutation_id"]]
