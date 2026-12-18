@@ -1,0 +1,12 @@
+{
+  "id": "3f1d6a2e-8b4c-4e7a-9d15-6c2b0a8e4f31",
+  "artifact_type": "classification",
+  "subject_ref": "blob:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "job_key": "abababababababababababababababababababababababababababababababab",
+  "pipeline_version": "classify.inbox-1",
+  "input_hashes": [
+    "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+  ],
+  "content_blob": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096",
+  "created_at": "2026-03-02T01:10:00.000Z"
+}
