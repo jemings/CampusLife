@@ -6,7 +6,8 @@ it into 30-60 s pieces at its pauses, each piece goes to speech recognition, and
 segment's Blob, holds one paragraph block per piece with that piece's span of the segment. Each photo Blob is
 described by a job of its own (see.photo): a JPEG goes without its APP1 segments, and its image_description Artifact
 holds one block resting on the whole image. Once every one of those jobs about a session has ended, the session's note
-(lecture.note) is written in one call: the prompt holds the blocks of their current Artifacts that the note's
+(lecture.note) is written in one call (an input whose job awaits the user's approval has not ended, #189; one held back
+by its policy or a setting has): the prompt holds the blocks of their current Artifacts that the note's
 provider may take, each named by an alias, the recordings' and photos' first and then the files' (PR6a decision 4), up
 to NOTE_PROMPT_CHARS; the model cites aliases, and the Hub turns each it held into Locators, a
 place on a recording anchored by its Capture when the Capture has a timeline. Its lecture_note Artifact and the
@@ -24,8 +25,9 @@ and page. The note waits while any file is still being read: its reading state i
 A file whose extraction found pages without a text layer (a scanned PDF) has those pages read by a vision model
 (ocr.pdf, decision 6; ocr_spec): the extractor child draws each page as a PNG, the Hub sends it through the gateway as
 SEE, keeping each page read in the job's work directory so a retry or an approval sends only the pages left, and the
-ocr Artifact, subject the PDF's Blob, holds a page block for each page read. The note waits for it too and reads its
-blocks after the file's text. A file identify reads as a JPEG or a PNG is seen as a photo is (PR6c decision 7), and one
+ocr Artifact, subject the PDF's Blob, holds a page block for each page read. The note waits for it while it is queued,
+running or awaiting the user's approval, and reads its blocks after the file's text; one held back by the file's
+policy or for want of a provider has ended, and the note reads the file's text without the pages (#189 decision 2). A file identify reads as a JPEG or a PNG is seen as a photo is (PR6c decision 7), and one
 it reads as audio is heard as a recording segment is (PR6d decision 2), by the same job, anchored on its Blob: its
 transcript's spans are of the file, which is no recording of the lecture, and the note labels them (audio file NAME).
 It runs when a Capture is ingested and when one of its jobs ends (an end hook). A job's params name the provider and
@@ -442,7 +444,10 @@ def plan_session(
     file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
     (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
     input's job is planned whatever its policy, so one the policy blocks says so and can be retried when the policy
-    changes (decision 10). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
+    changes (decision 10). Blocked is an end, but for a job awaiting the user's approval (jobs.awaiting_approval): the
+    note waits for that input, which ends once approved and run or skipped, so each approval does not plan another note
+    (#189 decision 1). The policy is read first: an input the note may not take is excluded whatever its job waits for
+    (#189 decision 4). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
     input's job is. The comparisons of its files with the course's (revision_specs, PR7a decision 9) come first; the
     note does not wait for them."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
@@ -467,6 +472,7 @@ def plan_session(
             job_type = _file_job_type(runner, registry, each.attachment)
         if job_type is None:
             reading = ocr_spec(runner, blobs, each.sha256, reprocess=nonce)
+            job = None
             if reading is not None:
                 job = _latest(runner, OCR, subject) if nonce is None else None
                 if job is None:
@@ -480,6 +486,9 @@ def plan_session(
                     continue
             if policy.effective_policy(runner, [subject]) not in takes:
                 excluded += 1
+                continue
+            if job is not None and jobs.awaiting_approval(job):
+                settled = False
                 continue
             made = artifacts.current(runner, subject, EXTRACTION)
             if made is None:
@@ -508,6 +517,9 @@ def plan_session(
             continue
         if policy.effective_policy(runner, [subject]) not in takes:
             excluded += 1
+            continue
+        if jobs.awaiting_approval(job):
+            settled = False
             continue
         made = artifacts.current(runner, subject, MADE[job_type])
         if made is None:
@@ -577,8 +589,20 @@ def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collect
 
 
 def _being_read(tx: Tx, session_id: str) -> bool:
-    """Whether a job of one of the session's inputs is still to end: queued, running or waiting to try again."""
-    return any(job.state not in SETTLED for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+    """Whether a job of one of the session's inputs is still to end: queued, running, waiting to try again, or
+    awaiting the user's approval (jobs.awaiting_approval, #189), which plan_session waits for as well."""
+    return any(job.state not in SETTLED or jobs.awaiting_approval(job)
+               for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+
+
+def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
+    """How many of the session's inputs the note waits for because their latest job awaits the user's approval
+    (jobs.awaiting_approval): those the note's provider may take, as plan_session counts them (#189 decisions 4 and 6)."""
+    return sum(
+        1 for each in session_inputs(runner, session_id)
+        if (job := input_job(runner, each)) is not None and jobs.awaiting_approval(job)
+        and policy.effective_policy(runner, [f"blob:{each.sha256}"]) in takes
+    )
 
 
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
@@ -589,6 +613,10 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
     if note is None:
         if _being_read(tx, session_id):
+            waiting = awaiting_inputs(tx, session_id, takes=takes)
+            if waiting:
+                return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
+                                      "the Approvals page; try again once each is approved or skipped")
             return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
         return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))

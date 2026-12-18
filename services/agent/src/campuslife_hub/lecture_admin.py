@@ -18,6 +18,8 @@
   shown; one held stricter elsewhere (an open conflict, another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
   points to the Providers page instead
   (decision 23).
+- Awaiting approval, on the session's page: 승인을 기다리는 입력 n개, the inputs the note waits for while their sends
+  wait for the user's approval (lectures.awaiting_inputs, #189 decision 6), with the way to the Approvals page.
 - POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
   patch that lost its compare-and-set shows the way to the Conflicts page.
 
@@ -223,6 +225,17 @@ def _job_line(admin: Admin, session_id: str, job: Job | None) -> str:
     )
 
 
+def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
+    """The inputs the note waits for while their sends wait for the user's approval (#189 decision 6)."""
+    if admin.gateway is None:
+        return ""
+    waiting = lectures.awaiting_inputs(snap, session_id, takes=admin.gateway.takes_in(snap, Capability.GENERATE))
+    if not waiting:
+        return ""
+    return (f'<p class="warning">승인을 기다리는 입력 {waiting}개: the note is written once each of '
+            f'{_plural(waiting, "this input", "these inputs")} is approved or skipped on the <a href="/approvals">Approvals page</a>.</p>')
+
+
 def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
     shown = seen.shown
     if shown is None:
@@ -336,6 +349,7 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
     parts.append(_job_line(admin, session.id, seen.job))
+    parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
     if older:
