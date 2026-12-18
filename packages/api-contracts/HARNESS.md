@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`, `fixtures/agenda/`, `fixtures/reminders/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector", "agenda vector", "reminder vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`, `fixtures/agenda/`, `fixtures/reminders/`, `fixtures/done/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector", "agenda vector", "reminder vector", "done vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -172,12 +172,12 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - `fixtures/agenda/entries/*.json`: `{"items": [<item/item>, ...], "window": {"first", "last"}, "entries": [{"id", "role", "first", "last"}, ...]}`. `items`는 계약에 맞는 Item이고 id가 겹치지 않으며 course는 없습니다. course의 수업(CLASS)은 시간표 전개(위 "local_time_rule 전개 vector")가 맡습니다. `window`는 닫힌 날짜 범위(`YYYY-MM-DD`, first ≤ last)입니다. `entries`는 그 창에 놓이는 Item의 날짜를 순서대로 담습니다.
 - entry: `id`는 Item, `role`은 `due`(due_at), `happens`(starts_at, ends_at이 있으면 거기까지), `opens`(opportunity의 starts_at, 접수 시작), `session`(lecture_session의 `fields.date`, 종일)입니다. `first`는 첫 날, `last`는 날짜에 끝(ends_at)이 있을 때의 마지막 날이고 끝이 없으면 null입니다(그날 하루). 한 Item에 역할마다 entry가 하나입니다.
 - 규칙:
-  - instant는 Asia/Seoul에서 그 순간의 날짜입니다. 15:00:00.000Z는 다음 날이고(`midnight_in_seoul_is_the_next_day`), 시간대 자료를 따르므로 1987년 서머타임에는 14:30Z가 다음 날입니다(`seoul_summer_time_moves_the_day`). Seoul에서 연도 9999를 넘는 순간은 어느 날에도 놓이지 않습니다(`past_the_last_day_of_the_years`).
+  - instant는 Asia/Seoul에서 그 순간의 날짜입니다. 15:00:00.000Z는 다음 날이고(`midnight_in_seoul_is_the_next_day`), 시간대 자료를 따르므로 1987년 서머타임에는 14:30Z가 다음 날입니다(`seoul_summer_time_moves_the_day`).
   - local_date는 tz와 상관없이 그 날짜입니다(`a_local_date_on_its_own_date_whatever_its_zone`). 종일 끝은 그날을 포함합니다.
   - 시각 일정의 끝이 Seoul의 00:00과 정확히 같고 시작보다 뒤이면 마지막 날은 그 전날입니다(`a_time_ending_at_midnight_ends_the_day_before`). 그래서 그날의 창에는 놓이지 않습니다(`a_time_ending_at_midnight_is_not_on_that_day`). 길이 0인 00:00 일정은 그날입니다.
   - entry는 첫 날–마지막 날이 창과 하루라도 겹칠 때 놓입니다(`the_ends_of_the_window`). 휴지통의 Item(`deleted_at`)과 날짜 열이 없는 Item은 entry가 없습니다. kind는 거르지 않으므로 모르는 kind의 날짜도 놓입니다(`the_roles_of_each_date`).
   - 순서는 첫 날, 종일 먼저, 시작(계약이 쓰는 글 그대로: instant 글 또는 날짜), role 이름, Item id입니다(`the_order_of_a_day`). Seoul 00:00에 시작하는 시각 일정은 UTC로 전날의 글이므로, 종일 먼저가 아니면 종일 마감보다 앞섭니다.
-- progress로 거르지 않습니다. 끝난 Item(DONE = progress `completed`·`cancelled`, Hub `planner_admin.DONE`)을 어디서 뺄지는 화면이 정합니다. 두 앱은 같은 집합을 상수로 둡니다(Kotlin `Agenda.DONE`, Swift `Agenda.done`).
+- progress로 거르지 않습니다. 끝난 Item(아래 "done vector")을 어디서 뺄지는 화면이 정합니다.
 - Python 참조 구현은 Hub의 `campuslife_hub.agenda.entries`이고, Hub 시험(`tests/test_agenda.py`)이 items를 저장한 뒤 창으로 불러 비교합니다. 이 패키지는 vector 모양과 입력을 검사합니다(`campuslife_contracts.review_vectors`).
 - Kotlin은 `Agenda.entries(items, DateRange)`(`Agenda.Entry`, `Agenda.Role`), Swift는 `Agenda.entries(_:window:)`입니다. 둘 다 `Item`을 받는 순수 함수이고, 화면은 그 결과를 묶기만 합니다. 하네스는 모든 vector에 대해 entry 목록이 순서까지 vector와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
@@ -192,10 +192,23 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - `fixtures/reminders/moved/*.json`: `{"reminders": <common/reminders>, "from": <instant|local_date>, "to": <instant|local_date>, "moved": <common/reminders>|null}`. `moved`는 null이거나 `reminders`와 같은 수입니다.
   - instant → instant이면 그 길이만큼 옮깁니다. ms 단위의 순간 차이이므로 Seoul 자정을 넘어도 날이 밀리지 않습니다(`across_midnight_in_seoul`).
   - local_date → local_date이면 두 날짜의 차이(tz는 보지 않음)만큼 Seoul 벽시계에서 옮깁니다. 서머타임을 넘으면 길이는 24시간의 배수가 아닙니다(`an_all_day_move_keeps_the_wall_clock_across_summer_time`). 건너뛴 벽시계 시각은 gap 길이만큼 뒤로 밀립니다(`a_wall_time_summer_time_skips_is_read_as_typed`, 위 "local_time_rule 전개 vector"와 같은 읽기).
-  - 종일↔시각처럼 모양이 바뀌면 옮길 길이가 없어 null입니다. 리마인더가 없거나, 하나라도 instant의 연도 0001–9999를 벗어나면 null입니다.
+  - 반복되는 벽시계 시각(fold)은 첫 번째입니다(`a_wall_time_summer_time_repeats_is_its_first`).
+  - 벽시계 이동으로 두 리마인더가 같은 순간이 되면 처음 것의 자리에 하나만 남깁니다(`two_reminders_the_move_makes_one_keep_the_first`). 그래서 `moved`는 늘 `common/reminders`(uniqueItems)이고, Hub가 거부할 patch가 되지 않습니다. 순간 이동은 길이가 같아 합쳐지지 않습니다.
+  - 종일↔시각처럼 모양이 바뀌면 옮길 길이가 없어 null입니다. 리마인더가 없거나, 하나라도 instant의 연도 0001–9999를 벗어나면 null입니다(`out_of_the_years_of_an_instant`, 0001년 쪽).
 - 두 함수 모두 리마인더의 순서를 바꾸지 않습니다(`in_their_own_order`). 리마인더 patch의 `from`은 캐시의 배열 그대로이고 Hub CAS는 배열을 순서까지 비교하므로(D18), 정렬한 표시 배열로 patch를 만들면 거짓 conflict가 됩니다(#117 결정 9).
 - Python 참조 구현은 Hub의 `campuslife_hub.item_form.late_reminders`와 `moved_with`이고, Hub 시험(`tests/test_item_form.py`)이 모든 vector로 검사합니다.
 - Kotlin은 `Reminders.late(dueAt, reminders)`·`Reminders.moved(reminders, from, to)`, Swift는 `Reminders.late(dueAt:reminders:)`·`Reminders.moved(_:from:to:)`입니다. 하네스는 모든 vector에 대해 결과가 `late`나 `moved`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
+
+### 연도 9999 끝
+
+agenda·reminder vector는 연도 9998까지만 다룹니다(D11의 실제 쓰임). Hub 참조는 Asia/Seoul 벽시계가 연도 9999를 넘으면 마지막 날을 9999-12-31로 자르고(entry), 늦은 리마인더를 내지 않으며(late), 이동을 null로 합니다(moved). Kotlin·Swift는 UTC instant의 연도만 보고 Seoul 날짜 10000-01-01을 그대로 씁니다. 그래서 9999년 끝에서는 언어마다 답이 다를 수 있습니다. 세 언어에 같은 연도 경계 처리를 넣지 않은 것은 쓰이지 않는 범위에 코드를 늘리기 때문입니다.
+
+## done vector (#117)
+
+끝난 Item(DONE)은 progress가 `completed`·`cancelled`인 Item입니다. Hub `/planner`의 다가오는 구역(D35)과 두 앱의 리마인더 예약(#117 결정 1), 목록의 묶음(결정 3)이 같은 집합을 씁니다. 언어마다 집합이 다르면 한 기기에서만 끝난 일의 알림이 울리므로, 상수를 vector 하나로 고정합니다(`rendered_media_types`와 같은 방식).
+
+- `fixtures/done/progress.json`: `{"progress": [<common/progress>, ...]}`. 정렬돼 있고 겹치지 않으며 비어 있지 않습니다.
+- Hub 시험(`tests/test_planner_admin.py`)이 `planner_admin.DONE`과, Kotlin·Swift 하네스가 `Agenda.DONE`·`Agenda.done`과 같은 집합인지 봅니다. 한 언어에만 값을 더하거나 빼면 그 언어의 시험이 실패합니다.
 
 ## Artifact 본문
 
