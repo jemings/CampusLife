@@ -99,7 +99,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
 - **노트 다시 만들기:** 노트 job만 nonce(`reprocess`)로 다시 돌려 새 AI 노트를 만드는 것. 전사와 사진 읽기는 다시 하지 않습니다.
 - **재처리:** Capture를 nonce로 다시 ingest하는 것. 녹음은 전사부터 다시 하므로 provider 비용이 다시 듭니다.
-- **전송 승인(provider approval):** 막힌 provider 전송 하나를 사용자가 허락한 기록. kind는 `confirmation`(전송 전 확인)과 `budget`(예산 초과)이고, Hub 로컬 표 `provider_approvals`에 job_key마다 남습니다. Devices 화면의 장치 승인(dormant 장치 재승인)과는 다른 것입니다.
+- **전송 승인(provider approval):** 막힌 provider 전송 하나를 사용자가 허락한 기록. kind는 `confirmation`(전송 전 확인)과 `budget`(예산 초과)이고, Hub 로컬 표 `provider_approvals`에 job_key마다 남습니다. 승인하지 않고 건너뛰면(Skip) 그 job은 아무것도 보내지 않고 `cancelled`로 끝납니다(D36 "승인 건너뛰기"). Devices 화면의 장치 승인(dormant 장치 재승인)과는 다른 것입니다.
 - **Estimate:** gateway가 한 전송을 판정할 때 낸 추정: provider, model, 입력과 그 실효 정책, 크기와 단위, 이번 추정 금액, 그 job의 지금까지 지출, 이번 달 지출, 예산. 막힌 job은 이것을 `processing_jobs.estimate`에 둡니다.
 - **승인 금액(`approve_usd`):** 승인이 허락하는 금액으로, 그 job의 지금까지 지출 + 이번 추정입니다. 가격을 모르면 None이고 None은 None으로만 승인됩니다.
 
