@@ -3,8 +3,9 @@
 `campuslife-hub serve` runs default_registry(): capture.ingest, the file pipeline's identify, every extractor in
 extractors.ALL, the LibreOffice converter when `--libreoffice` names a soffice that answered the probe (office_tool)
 and the HWP converter when H2Orestart is installed for every user of it, and its planner, the web snapshot fetch
-with its planner unless `--no-web-snapshots` turns it off, and the lecture pipeline (lectures), which decodes
-recordings with the ffmpeg `--ffmpeg` names when it answered its probe (ffmpeg_tool). A test builds a registry with
+with its planner unless `--no-web-snapshots` turns it off, the lecture pipeline (lectures), which decodes
+recordings with the ffmpeg `--ffmpeg` names when it answered its probe (ffmpeg_tool), and the Inbox's suggestion producer
+(classify). A test builds a registry with
 other extractors (extract.fakes) the same way.
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from .classify import Classify
 from .extract import extractors
 from .extract.extractors import Extractor
 from .extract.framework import Files
@@ -36,6 +38,7 @@ def build_registry(
     if web_snapshots:
         WebSnapshots(files).register(registry)
     Lectures(decoder, files).register(registry)
+    Classify(files).register(registry)
     return registry
 
 

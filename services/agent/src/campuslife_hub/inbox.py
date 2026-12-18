@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from .db import Snapshot
+from .db import Snapshot, Tx
 
 OPEN_SUGGESTIONS = (
     "SELECT suggestions.data FROM suggestions JOIN sync_index ON sync_index.entity = 'suggestion' AND sync_index.id = suggestions.id"
@@ -36,6 +36,21 @@ def _anchors(capture: dict, attachments: list[dict]) -> set[str]:
         *(f"attachment:{attachment['id']}" for attachment in attachments),
         *(f"blob:{attachment['blob_sha256']}" for attachment in attachments),
     }
+
+
+def unclassified(runner: Tx | Snapshot, capture_id: str) -> bool:
+    """Whether the Capture is one compute() lists: held, and no Relation has any of its anchors at either end."""
+    found = runner.execute("SELECT 1 FROM captures WHERE id = ?", (capture_id,)).fetchone()
+    if found is None:
+        return False
+    attachments = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ?", (capture_id,))]
+    anchors = json.dumps(sorted(_anchors({"id": capture_id}, attachments)))
+    related = runner.execute(
+        "SELECT 1 FROM relations WHERE json_extract(data, '$.from') IN (SELECT value FROM json_each(?))"
+        " OR json_extract(data, '$.to') IN (SELECT value FROM json_each(?)) LIMIT 1",
+        (anchors, anchors),
+    ).fetchone()
+    return related is None
 
 
 def compute(snap: Snapshot) -> Inbox:
