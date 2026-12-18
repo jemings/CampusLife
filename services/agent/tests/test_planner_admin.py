@@ -1,6 +1,7 @@
 """The local UI's planner (#10 PR4): a week, a month or a list of dated Items, the coming deadlines and reminders, and
 the trash."""
 
+import json
 import re
 import time
 from datetime import UTC, datetime
@@ -9,7 +10,9 @@ import pytest
 from test_admin import ORIGIN, Clock, hub, log_in
 from test_review_admin import TASK, an_item, drawn, row
 
-from campuslife_hub import mutations
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_done_vectors
+from campuslife_hub import mutations, planner_admin
 from campuslife_hub.item_form import new_id
 from campuslife_hub.store import Entity
 
@@ -282,3 +285,10 @@ async def test_a_time_ending_at_00_00_in_seoul_is_not_on_the_day_it_ends(tmp_pat
 
     assert "Club fair" in day(shown, "2027-03-16") and "22:00–00:00" in day(shown, "2027-03-16")
     assert "Club fair" not in day(shown, "2027-03-17")
+
+
+def test_done_is_the_contract_vector():
+    """#117 decision 1: the done progress the planner leaves out is the one the clients' reminder paths leave out."""
+    (vector,) = discover_done_vectors(contract_root())
+
+    assert planner_admin.DONE == frozenset(json.loads(vector.path.read_text(encoding="utf-8"))["progress"])
