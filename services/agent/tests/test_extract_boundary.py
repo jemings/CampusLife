@@ -21,21 +21,21 @@ CHILD_ROOTS = (
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "shutil", "stat", "struct", "sys", "tempfile", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "ast", "wave", "olefile", "pypdfium2", "tinytag", "ctypes",
+    "ast", "wave", "olefile", "pypdfium2", "tinytag",
 })
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
-and tinytag are the libraries outside the standard one. ctypes is for the child turning off PR_SET_DUMPABLE on Linux
-only (#188): it opens no file, network or database."""
+and tinytag are the libraries outside the standard one."""
 GATES = {
     "zipfile": frozenset({"extract/safe_zip.py"}),
     "xml": frozenset({"extract/safe_xml.py"}),
     "olefile": frozenset({"extract/cfb.py"}),
     "pypdfium2": frozenset({"extract/pdf.py"}),
     "subprocess": frozenset({"extract/office.py"}),
+    "ctypes": frozenset({"extract/child.py"}),
     "httpcore": frozenset({"webfetch/__init__.py", "providers/openai.py"}),
 }
 """The modules that alone import a module in the extractor package. subprocess is the converter's (#59): in the child,
-only extract/office.py starts a program, soffice. The Hub side outside the package uses
+only extract/office.py starts a program, soffice. ctypes is the child's alone, for PR_SET_DUMPABLE on Linux (#188). The Hub side outside the package uses
 xml and subprocess for its own ends (autostart, the CLI). httpcore has two gates (#8 decision 16): the address gate
 (#63), through which the Hub opens a connection to a page, and the OpenAI adapter, which speaks to the provider with
 no client library and so no retry it does not make itself."""
