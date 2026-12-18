@@ -374,6 +374,25 @@ class JobRunner:
             await running.settled.wait()
         return await self._record(lambda tx: jobs.cancel(tx, job_id, now=self._clock()))
 
+    async def skip(self, job_id: str, skipping: Callable[[Job], bool] = lambda job: True) -> Job | None:
+        """End the job cancelled without sending (jobs.skip, which moves only a job awaiting approval) when skipping,
+        given the job as it stands in the same transaction, says to, then run its type's end hooks there: what waited
+        for it goes on without it (#189 decision 3). The job skipped, or None when it is left as it is."""
+        ended: list[Job] = []
+
+        def skipped(tx: Tx) -> Job:
+            job = jobs.get(tx, job_id)
+            if job.state is not JobState.BLOCKED or not skipping(job):
+                return job
+            job = jobs.skip(tx, job_id, now=self._clock())
+            if job.state is JobState.CANCELLED:
+                self._end_hooks(tx, job)
+                ended.append(job)
+            return job
+
+        await self._record(skipped)
+        return ended[0] if ended else None
+
     async def catch_up(self) -> int:
         """Run each planner's catch_up; the number of jobs they queued."""
         queued = 0

@@ -57,16 +57,31 @@ STOPPED_BY_RESTART = "the Hub stopped while the job ran"
 RELEASED = "released:"
 """The job_key prefix of a finished job whose input Blob went (migration 0010): history that no longer runs."""
 
+AWAITING_APPROVAL = frozenset({OutcomeCode.CONFIRMATION_REQUIRED, OutcomeCode.BUDGET_BLOCKED})
+"""The outcomes of a job blocked until the user approves its send (#8 decision 9) or skips it (#189 decision 3)."""
+
 TRANSITIONS: Mapping[JobState, frozenset[JobState]] = {
     JobState.RUNNING: frozenset({JobState.PENDING, JobState.RETRY_WAIT}),
     JobState.RETRY_WAIT: frozenset({JobState.RUNNING}),
     JobState.SUCCEEDED: frozenset({JobState.RUNNING}),
     JobState.FAILED: frozenset({JobState.RUNNING}),
     JobState.BLOCKED: frozenset({JobState.RUNNING}),
-    JobState.CANCELLED: frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING}),
+    JobState.CANCELLED: frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING, JobState.BLOCKED}),
     JobState.PENDING: frozenset({JobState.FAILED, JobState.BLOCKED}),
 }
-"""Each state a job can be moved to, with the states it can be moved there from (E12)."""
+"""Each state a job can be moved to, with the states it can be moved there from (E12), some only as GUARDED says."""
+
+GUARDED: Mapping[tuple[JobState, JobState], frozenset[OutcomeCode]] = {
+    (JobState.BLOCKED, JobState.CANCELLED): AWAITING_APPROVAL,
+}
+"""The moves of TRANSITIONS, (from, to), open only to a job blocked with one of these outcomes and not released
+(waits): a blocked job is cancelled only when the user skips the send it awaits approval for (#189 decision 3)."""
+
+UNFINISHED = frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING})
+"""The states a job has yet to finish from: the ones `cancel` ends."""
+
+SKIPPED = "the user skipped this send instead of approving it"
+"""The error of a job ended by `skip`."""
 
 
 @dataclass(frozen=True)
@@ -296,15 +311,22 @@ def _touch_subject(tx: Tx, subject_ref: str) -> None:
         store.touch(tx, ref)
 
 
-def _change(tx: Tx, job_id: str, state: JobState, now: datetime | None, **columns: object) -> bool:
-    """Every change of a job's state passes here; whether TRANSITIONS let the job move from where it is."""
-    sources = sorted(TRANSITIONS[state])
+def _change(tx: Tx, job_id: str, state: JobState, now: datetime | None, *, sources: Iterable[JobState] | None = None, **columns: object) -> bool:
+    """Every change of a job's state passes here; whether TRANSITIONS, with GUARDED, let the job move from where it is,
+    and from one of sources when they are named."""
+    allowed = TRANSITIONS[state] if sources is None else TRANSITIONS[state] & set(sources)
+    free = sorted(source.value for source in allowed if (source, state) not in GUARDED)
+    where, where_values = [f"state IN ({_placeholders(free)})"], list(free)
+    for source in sorted(source for source in allowed if (source, state) in GUARDED):
+        codes = sorted(code.value for code in GUARDED[source, state])
+        where.append(f"(state = ? AND outcome_code IN ({_placeholders(codes)}) AND NOT job_key GLOB ?)")
+        where_values += [source.value, *codes, RELEASED + "*"]
     assignments = "".join(f", {name} = ?" for name in columns)
     values = [value.value if isinstance(value, enum.Enum) else value for value in columns.values()]
     changed = tx.execute(
-        f"UPDATE processing_jobs SET state = ?{assignments}, updated_at = ? WHERE id = ? AND state IN ({', '.join('?' for _ in sources)})"
+        f"UPDATE processing_jobs SET state = ?{assignments}, updated_at = ? WHERE id = ? AND ({' OR '.join(where)})"
         " RETURNING subject_ref",
-        (state.value, *values, _now(now), job_id, *sources),
+        (state.value, *values, _now(now), job_id, *where_values),
     ).fetchall()
     for (subject_ref,) in changed:
         _touch_subject(tx, subject_ref)
@@ -380,6 +402,12 @@ def waits(job: Job, outcome_codes: Iterable[OutcomeCode]) -> bool:
     return job.state is JobState.BLOCKED and job.outcome_code in set(outcome_codes) and not is_released(job)
 
 
+def awaiting_approval(job: Job) -> bool:
+    """Whether the job waits for the user to approve its send or skip it (AWAITING_APPROVAL): blocked for a
+    confirmation or the budget, and not released."""
+    return waits(job, AWAITING_APPROVAL)
+
+
 def _blocked_for(outcome_codes: Iterable[OutcomeCode]) -> tuple[str, tuple]:
     codes = sorted(OutcomeCode(code).value for code in outcome_codes)
     return (f"FROM processing_jobs WHERE state = ? AND outcome_code IN ({_placeholders(codes)}) AND NOT job_key GLOB ?",
@@ -419,11 +447,18 @@ def end_hooks_run(tx: Tx, job_id: str) -> None:
 
 
 def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
-    """A job not yet finished ends cancelled; a finished one stays as it is.
+    """A job not yet finished ends cancelled; a finished one, one awaiting approval among them, stays as it is.
 
     A running job is cancelled through its runner, which stops it before calling this.
     """
-    _change(tx, job_id, JobState.CANCELLED, now, next_attempt_at=None)
+    _change(tx, job_id, JobState.CANCELLED, now, sources=UNFINISHED, next_attempt_at=None)
+    return get(tx, job_id)
+
+
+def skip(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
+    """A job awaiting approval (awaiting_approval) ends cancelled without sending, its error SKIPPED and its Estimate
+    gone; any other job stays as it is (#189 decision 3). Its runner runs the end hooks (JobRunner.skip)."""
+    _change(tx, job_id, JobState.CANCELLED, now, sources={JobState.BLOCKED}, error=SKIPPED, next_attempt_at=None, estimate=None)
     return get(tx, job_id)
 
 
