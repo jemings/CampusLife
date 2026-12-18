@@ -853,14 +853,14 @@ def _label(each: Input, block: Mapping, heard: bool) -> str:
     return f"({' '.join(parts)}) "
 
 
-def _bounded(blocks: list[tuple[str, dict, str]], bound: int = NOTE_PROMPT_CHARS) -> tuple[list[tuple[str, dict, str]], int]:
+def _bounded(blocks: list[tuple[str, dict, str]], bound: int | None = None) -> tuple[list[tuple[str, dict, str]], int]:
     """The blocks a prompt lists, in order, while their lines stay within bound, a note's NOTE_PROMPT_CHARS by default,
     and how many are left out past it (PR6a decision 4). A line is a block's mark and its labelled text; the lines are
     joined by a blank line."""
     total = 0
     for index, (_, _, text) in enumerate(blocks):
         total += len(text) + len("[B:] ") + len(str(index + 1)) + (2 if index else 0)
-        if total > bound:
+        if total > (NOTE_PROMPT_CHARS if bound is None else bound):
             return blocks[:index], len(blocks) - index
     return blocks, 0
 
