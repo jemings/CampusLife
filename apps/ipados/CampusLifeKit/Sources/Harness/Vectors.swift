@@ -93,6 +93,50 @@ private struct RenderedTypesVector: Decodable {
     let types: [String]
 }
 
+private struct WindowVector: Decodable {
+    let first: CalendarDate
+    let last: CalendarDate
+}
+
+/// An agenda entry as the agenda vectors write it: its last day only when its date has an end.
+private struct EntryVector: Decodable, Equatable {
+    let id: String
+    let role: String
+    let first: CalendarDate
+    let last: CalendarDate?
+
+    init(_ entry: Agenda.Entry) {
+        id = entry.item.id
+        role = entry.role.rawValue
+        first = entry.days.first
+        last = entry.end == nil ? nil : entry.days.last
+    }
+}
+
+private struct EntriesVector: Decodable {
+    let items: [Item]
+    let window: WindowVector
+    let entries: [EntryVector]
+}
+
+private struct LateVector: Decodable {
+    let dueAt: DateValue?
+    let reminders: [Instant]
+    let late: [Instant]
+
+    enum CodingKeys: String, CodingKey {
+        case reminders, late
+        case dueAt = "due_at"
+    }
+}
+
+private struct MovedVector: Decodable {
+    let reminders: [Instant]
+    let from: DateValue
+    let to: DateValue
+    let moved: [Instant]?
+}
+
 /// A Material as the material vectors write it: its name, and the Blob it opens when it opens one.
 private func vectorMembers(_ material: Material) -> [String: JSONValue] {
     switch material {
@@ -176,6 +220,16 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "rendered_media_types", RenderedTypesVector.self) { vector in
         (Material.renderedMediaTypes, Set(vector.types))
+    }
+    all += checks(root, "agenda/entries", EntriesVector.self) { (vector) -> (actual: [EntryVector], expected: [EntryVector]) in
+        let window = try DateRange(first: vector.window.first, last: vector.window.last)
+        return (try Agenda.entries(vector.items, window: window).map(EntryVector.init), vector.entries)
+    }
+    all += checks(root, "reminders/late", LateVector.self) { vector in
+        (try Reminders.late(dueAt: vector.dueAt, reminders: vector.reminders), vector.late)
+    }
+    all += checks(root, "reminders/moved", MovedVector.self) { vector in
+        (try Reminders.moved(vector.reminders, from: vector.from, to: vector.to), vector.moved)
     }
     return all
 }
