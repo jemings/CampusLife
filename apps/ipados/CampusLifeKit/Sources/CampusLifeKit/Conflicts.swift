@@ -235,7 +235,7 @@ public final class Conflicts: @unchecked Sendable {
         case .item: key = "title"
         case .tag: key = "name"
         case .attachment: key = "original_filename"
-        case .capture: key = "url"
+        case .capture: key = "title"
         case .relation: return nil
         }
         if case .string(let name)? = row[key] { return name }
