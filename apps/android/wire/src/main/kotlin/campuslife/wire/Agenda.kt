@@ -105,8 +105,9 @@ object Reminders {
 
     /**
      * [reminders] moved by as much as the due time moves from [from] to [to]: an instant by its length, an all-day date by
-     * its days on [DISPLAY_ZONE]'s wall clock. None when there are none to move, when a move from one shape to the other
-     * has no length, or when a reminder would leave the years an instant holds.
+     * its days on [DISPLAY_ZONE]'s wall clock, where two the wall clock makes one are kept once where the first was. None
+     * when there are none to move, when a move from one shape to the other has no length, or when a reminder would leave
+     * the years an instant holds.
      */
     fun moved(reminders: List<Instant>, from: DateValue, to: DateValue): List<Instant>? {
         if (reminders.isEmpty()) return null
@@ -114,7 +115,7 @@ object Reminders {
             from is DateValue.At && to is DateValue.At ->
                 Duration.between(from.instant, to.instant).let { length -> reminders.map { it + length } }
             from is DateValue.On && to is DateValue.On ->
-                ChronoUnit.DAYS.between(from.day.date, to.day.date).let { days -> reminders.map { it.daysLater(days) } }
+                ChronoUnit.DAYS.between(from.day.date, to.day.date).let { days -> reminders.map { it.daysLater(days) }.distinct() }
             else -> return null
         }
         return moved.takeIf { it.all(::holdsInstant) }
