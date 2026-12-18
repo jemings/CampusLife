@@ -46,7 +46,8 @@ router = APIRouter()
 APPROVAL_ROWS = 200
 ERROR_CHARS = 300
 KIND_OF = {OutcomeCode.CONFIRMATION_REQUIRED: ApprovalKind.CONFIRMATION, OutcomeCode.BUDGET_BLOCKED: ApprovalKind.BUDGET}
-"""The outcomes a job waits for an approval under, and the approval each takes."""
+"""The approval each outcome of jobs.AWAITING_APPROVAL takes. Whether a job waits for one is jobs.awaiting_approval's
+to say, and jobs.AWAITING_APPROVAL's for the queries."""
 
 
 def _admin(request: Request) -> Admin:
@@ -54,11 +55,11 @@ def _admin(request: Request) -> Admin:
 
 
 def waiting_count(runner: Tx | Snapshot) -> int:
-    return jobs.count_blocked_for(runner, KIND_OF)
+    return jobs.count_blocked_for(runner, jobs.AWAITING_APPROVAL)
 
 
 def _waiting(snap: Snapshot) -> list[Job]:
-    return [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, KIND_OF, limit=APPROVAL_ROWS)]
+    return [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, jobs.AWAITING_APPROVAL, limit=APPROVAL_ROWS)]
 
 
 def counting(app: ASGIApp, admin: Admin) -> ASGIApp:
@@ -134,7 +135,7 @@ async def approval_sent(request: Request, job_id: str) -> Response:
         except jobs.NoSuchJob:
             return None
         shown: dict | None = job.estimate
-        if not jobs.waits(job, KIND_OF) or KIND_OF[job.outcome_code] is not kind or shown is None:
+        if not jobs.awaiting_approval(job) or KIND_OF[job.outcome_code] is not kind or shown is None:
             return False
         if _approve_usd(shown) != approve_usd:
             return False

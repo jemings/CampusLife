@@ -37,9 +37,8 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, citations, evidence, lectures, policy, purge, qa, store
+from . import artifacts, citations, evidence, jobs, lectures, policy, purge, qa, store
 from .admin_page import page
-from .approvals_admin import KIND_OF
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
 from .item_form import hidden, in_display_zone, new_id
@@ -208,7 +207,7 @@ def _job_line(admin: Admin, session_id: str, job: Job | None) -> str:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
     if job.state is JobState.BLOCKED:
-        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if job.outcome_code in KIND_OF
+        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if jobs.awaiting_approval(job)
                 else 'Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with')
         return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
                 f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>')
