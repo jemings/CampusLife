@@ -178,6 +178,8 @@ public struct Capture: Sendable, Hashable, Codable {
     public var userNote: String?
     public var url: String?
     public var timeline: Timeline?
+    /// The user's policy for what is traced to the Capture itself; absent, the course default or the global one (D8).
+    public var cloudPolicy: CloudPolicy?
     /// How the Hub's jobs about the row stand (#8 decision 13), kept as the Hub sent it.
     public var processingSummary: [String: JSONValue]?
 
@@ -187,6 +189,7 @@ public struct Capture: Sendable, Hashable, Codable {
         case createdAt = "created_at"
         case categoryHint = "category_hint"
         case userNote = "user_note"
+        case cloudPolicy = "cloud_policy"
         case processingSummary = "processing_summary"
     }
 }

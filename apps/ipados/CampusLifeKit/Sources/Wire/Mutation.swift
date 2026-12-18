@@ -253,7 +253,7 @@ public struct ResolveConflict: Sendable, Hashable, Codable {
 
 /// The entities patch, delete, restore and conflict.resolve name.
 public enum MutableEntity: String, Sendable, Hashable, Codable, CaseIterable {
-    case item, attachment, relation, tag
+    case item, attachment, relation, tag, capture
 }
 
 /// A patch set entry: what the client last saw of the column, and the value to write; a null to removes it.
