@@ -11,7 +11,7 @@
       "description": "Known types are the examples; a newer Hub may send others, which a client keeps but does not interpret.",
       "type": "string",
       "pattern": "^[a-z][a-z_]*$",
-      "examples": ["transcript", "ocr", "summary", "rendition", "overlay", "identify", "extraction", "web_snapshot", "lecture_note", "comparison"],
+      "examples": ["transcript", "ocr", "summary", "rendition", "overlay", "identify", "extraction", "web_snapshot", "lecture_note", "comparison", "classification"],
       "x-open": true,
       "x-owner": "hub"
     },
@@ -48,7 +48,7 @@
     },
     {
       "description": "A type derived from Blobs names them: a purge finds what it removes by input_hashes and content_blob (D2).",
-      "if": { "properties": { "artifact_type": { "enum": ["extraction", "rendition", "identify", "transcript", "lecture_note", "ocr", "comparison"] } }, "required": ["artifact_type"] },
+      "if": { "properties": { "artifact_type": { "enum": ["extraction", "rendition", "identify", "transcript", "lecture_note", "ocr", "comparison", "classification"] } }, "required": ["artifact_type"] },
       "then": { "properties": { "input_hashes": { "minItems": 1 } } }
     }
   ],
