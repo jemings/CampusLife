@@ -221,6 +221,17 @@ class LectureHub:
                    "links": [{"type": "about", "to": f"item:{session_id}"}], "attachments": [attachment]}
         return await self._committed(capture)
 
+    async def unfiled(self, data: bytes, *, name="notice.txt", mime="text/plain", policy="cloud_allowed") -> dict:
+        """An imported file Capture about nothing: unclassified, in the Inbox (#8 decision 11)."""
+        attachment = {"id": new_id(), "blob_sha256": await self._put(data), "role": "file", "declared_mime": mime, "original_filename": name,
+                      "cloud_policy": policy}
+        capture = {"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": [attachment]}
+        return await self._committed(capture)
+
+    async def link(self, url: str) -> dict:
+        """A shared link Capture about nothing: no Attachment, so its policy is D8's default."""
+        return await self._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": url, "links": [], "attachments": []})
+
     async def photos(self, session_id: str, *photos: bytes, policy="cloud_allowed") -> dict:
         """A camera Capture of photos about the session, taken with no recording going on."""
         capture = {"id": new_id(), "created_at": "2026-03-02T00:40:00.000Z", "origin": {"type": "camera"},
@@ -289,10 +300,11 @@ class LectureHub:
 
 @asynccontextmanager
 async def lecture_hub(tmp_path, *, answer=None, ffmpeg=True, key=True, routes=True, confirm_each_send=False, monthly_usd=Decimal("100"),
-                      others=(), stt: Route = STT):
+                      others=(), stt: Route = STT, inbox=False, web=None):
     """A Hub whose job runner runs the pipeline over the fake provider (answering as answer, by default NOTE_REPLY's
     session), with a decoder unless ffmpeg is false, its key stored unless key is false, and every capability set up
-    unless routes is false. others are more providers, such as a local one."""
+    unless routes is false. others are more providers, such as a local one. With inbox, it also proposes from the
+    Inbox's files (#8 decision 11), and with web, which makes the WebSnapshots of its Files, it fetches links."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
         if key:
             KeyStore(core.layout.provider_keys).store(FAKE, KEY)
@@ -302,7 +314,13 @@ async def lecture_hub(tmp_path, *, answer=None, ffmpeg=True, key=True, routes=Tr
         registry = JobRegistry()
         files = Files(extractors.ALL)
         files.register(registry)
+        if web is not None:
+            web(files).register(registry)
         Lectures(decoder, files).register(registry)
+        if inbox:
+            from campuslife_hub.classify import Classify
+
+            Classify(files).register(registry)
         clock = RunnerClock()
         runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway), clock=clock)
         if routes:

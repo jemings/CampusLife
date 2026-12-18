@@ -54,7 +54,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 | Entity | 주요 필드 |
 |---|---|
-| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
+| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note\|comparison\|classification, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note·ocr·comparison·classification은 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
 | Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
 | ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error, estimate?(막힌 job이 승인을 기다리는 Estimate, D36) (상세는 동기화하지 않고 `processing_summary`만 노출) |
 
@@ -89,7 +89,12 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **`web_snapshot`:** 세 곳에 쓰며 뜻이 다릅니다.
   - Attachment `role`: 클라이언트가 Capture에 담아 올린 페이지 사본입니다.
   - `artifact_type`: Hub가 링크 Capture의 `url`을 가져온 결과입니다. Attachment가 아니며 Capture에 덧붙지 않습니다.
-  - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 만드는 쪽은 #8입니다.
+  - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 지금 만드는 쪽은 없습니다. #8은 스냅샷 extraction의 `doc_path` ref를 그대로 인용합니다(#8 결정 12, D36).
+- **정체(identity):** 같은 항목을 가리키는 create_item 제안의 키: kind, `course_id`, 정규화한 제목(D36, #8 결정 5). 같은 정체·같은 날짜는 한 제안이고, 다시 만든 노트가 같은 정체를 내면 다른 Artifact가 낸 열린 행을 superseded로 바꿉니다.
+- **상충 짝:** 같은 정체인데 날짜가 다른 제안들. 서로를 `conflicts_with`로 가리키고, 이미 수락한 Item이 있으면 짝 대신 그 Item의 `patch_item` 제안이 됩니다(#8 결정 10).
+- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9).
+- **쪽 OCR:** 텍스트 층 없는 PDF 쪽을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<pdf>`, 쪽마다 `pdf_page` ref). 세션 노트와 Inbox 제안의 입력인 PDF만 읽습니다(#8 결정 6).
+- **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
 - **노트 다시 만들기:** 노트 job만 nonce(`reprocess`)로 다시 돌려 새 AI 노트를 만드는 것. 전사와 사진 읽기는 다시 하지 않습니다.
@@ -142,14 +147,14 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 - Inbox = {`state`가 open인 Suggestion} ∪ {미분류 Capture}.
 - **미분류 Capture:** Capture C에 대해 `capture:C`, C의 모든 Attachment A의 `attachment:A`, 그 Blob의 `blob:<A.blob_sha256>` 가운데 어느 것도 살아 있는(삭제되지 않은) Relation의 `from`이나 `to`에 없으면 C는 미분류입니다.
-- 미분류에서 빠지는 길은 "항목으로 만들기" 하나입니다. 클라이언트가 [create item, create relation item —evidence→ capture] 를 한 배치로 보냅니다. 녹음 화면에서 고른 `links[]`도 Relation이므로 그 Capture는 처음부터 분류된 것입니다.
+- 미분류에서 빠지는 길은 "항목으로 만들기" 하나입니다. 클라이언트가 [create item, create relation item —evidence→ capture] 를 한 배치로 보냅니다. Suggestion을 수락하면 Hub가 근거를 evidence Relation으로 옮기므로 그 근거 Blob을 가진 Capture도 분류되고, 근거가 링크 스냅샷의 Blob이면 Hub가 그 링크 Capture로 가는 evidence Relation도 씁니다(#8 결정 11, D36). 녹음 화면에서 고른 `links[]`도 Relation이므로 그 Capture는 처음부터 분류된 것입니다.
 - "나중에"는 Suggestion을 open으로 두는 것입니다. Suggestion `state`는 닫힌 enum이라 값을 더할 수 없고(D20), Hub는 다시 알릴 수 없습니다(D19).
 - 받아들이는 단점: 분류하고 싶지 않은 자료가 계속 남습니다. 목록의 필터와 페이지로 완화합니다.
 
 - 강의 녹음 + 판서 사진 → Capture 1개(녹음 세그먼트 + 사진 Attachment). 녹음 화면에서 고른 과목·강의는 `links[]`로 즉시 확정 Relation이 됩니다.
 - 학교 행사 공지 PDF → Capture → 추출 Artifact → `create_item(kind=event)` Suggestion → 사용자가 수락하면 Item과 근거 Relation이 생깁니다.
 - 장학금 웹 링크 → `url`이 있는 Capture → `web_snapshot` Artifact → 추출 Artifact → `opportunity` Suggestion
-- 개인 음성 메모 → Capture → `note`·`task` Suggestion
+- 개인 음성 메모 → Capture → `note`·`task` Suggestion (아직 producer 없음: #8의 Inbox 제안은 음성 메모와 이미지를 읽지 않음)
 - 교수자 자료 v2 재배포 → 새 Capture·새 Blob → `supersedes` Relation Suggestion
 
 결정된(수락하거나 기각한) Suggestion은 fingerprint로 기억하므로 재처리해도 다시 열리지 않습니다.
@@ -196,7 +201,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 - 본문이 있는 Artifact는 `artifact/body` envelope `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고, ref는 공통 Locator를 가리킵니다. #5가 envelope과 extraction·identify 본문을 정했고 #8이 additive로 넓힙니다(D26). `rendition`처럼 PDF 등 파일 자체가 내용인 Artifact는 envelope을 쓰지 않습니다.
 - Locator(`locator/locator`)의 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, line_range, archive_member, document`입니다. `media_time`은 `capture`(Capture 녹음 타임라인)나 `blob`(그 Blob 자신의 타임라인) 가운데 정확히 하나를 앵커로 가지고, extraction 블록의 `media_time`은 `blob` 앵커입니다. `line_range`는 텍스트 파일의 줄 범위(1부터, 양 끝 포함), `archive_member`는 압축 파일 안의 멤버 경로입니다(D33). kind는 Hub가 보내는 쪽에서 열린 값이고, 모르는 kind는 `blob`이 있으면 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 이 계약의 `v`는 1이고, page·slide·shape는 1부터, `block_index`는 0부터 셉니다. `box`는 표시 방향 기준 `[x, y, w, h]`입니다(E17). `annotation` kind는 #17이 추가합니다. 모르는 kind도 `blob`(sha256), `capture`(UUID), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지킵니다. 시트 이름의 31자 한도는 코드 포인트 기준이고, 스프레드시트의 한도는 UTF-16 31단위입니다. `sheet_range`의 `sheet`는 선택이고, 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위입니다(#6).
 - 앵커는 Blob 해시입니다(녹음은 Capture 타임라인, 필기는 레이어 revision).
-- LLM은 입력 블록(extraction·transcript·image_description 본문의 block)을 프롬프트 별칭 `[B:n]`으로만 인용하고, Hub가 별칭을 블록으로 사상·검증해 Locator로 치환합니다(D13, D36).
+- LLM은 입력 블록(extraction·ocr·transcript·image_description 본문의 block)을 프롬프트 별칭 `[B:n]`으로만 인용하고, Hub가 별칭을 블록으로 사상·검증해 Locator로 치환합니다(D13, D36).
 - 정확한 위치가 없으면 `document`를 쓰고 추정하지 않습니다.
 
 ## 8. AI 산출물과 사용자 편집 (D9)

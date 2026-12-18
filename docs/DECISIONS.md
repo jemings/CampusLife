@@ -295,7 +295,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **Suggestion:** `Suggestion{id, source_artifact_id, action: create_item|patch_item|add_relation, proposed{…}, evidence[](Locator), fingerprint, state: open|accepted|dismissed|superseded}`. *(D20으로 대체됨: `action`은 열린 값이고 알려진 값이 `create_item|patch_item|add_relation`(E21))*
   - 수락은 `suggestion.accept{id, edits?}` Mutation입니다. *(D20으로 대체됨: `{mutation_id, op: suggestion.accept, suggestion_id, edits?}`(E11))* Hub가 한 트랜잭션으로 Item을 만들고 근거를 Relation으로 복사합니다.
   - `fingerprint = hash(action, kind, 정규화한 핵심 필드)`입니다. 기각된 fingerprint는 재처리해도 다시 열리지 않습니다. *(D28로 대체됨: Hub의 `propose`가 action마다 정한 키로 계산합니다)*
-  - 상충하는 날짜·지시는 서로 `conflicts_with`로 참조하는 Suggestion 쌍이며, 사용자가 하나를 고릅니다. *(D28: Hub는 쌍을 추론하지 않고, UI가 짝이 수락된 것을 보여 줍니다)*
+  - 상충하는 날짜·지시는 서로 `conflicts_with`로 참조하는 Suggestion 쌍이며, 사용자가 하나를 고릅니다. *(D28: Hub는 쌍을 추론하지 않고, UI가 짝이 수락된 것을 보여 줍니다 — D36(#8 PR7a)으로 대체됨: 짝은 Hub producer 규칙(`suggestions.propose`의 그룹 규칙)이 정합니다)*
 - **클라이언트 호환 규칙:** 모르는 kind는 제목·날짜·본문만으로 일반 렌더링합니다. patch는 바꾼 필드만 보내므로, 모르는 필드를 보존할 필요가 없습니다.
 
 **결과:**
@@ -1282,7 +1282,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - `create_item`: kind, 정렬한 evidence 앵커, 주 날짜(`due_at`, 없으면 `starts_at`), 정규화한 제목(NFC, casefold, 공백·구두점·형식 문자(Cf) 제거).
   - `patch_item`: item id와 set의 (키, to). `add_relation`: relation id.
   - 키를 바꾸면 사용자가 결정한 fingerprint가 다시 열리므로 세 action의 값을 시험에 고정합니다.
-  - 받아들이는 단점: 구두점만 다른 제목("C# lab"과 "C lab")은 같은 제안이 되고, 모델이 제목을 흔들면 기각한 것이 다시 열릴 수 있습니다. 실제 producer로 #8이 측정합니다.
+  - 받아들이는 단점: 구두점만 다른 제목("C# lab"과 "C lab")은 같은 제안이 되고, 모델이 제목을 흔들면 기각한 것이 다시 열릴 수 있습니다. 실제 producer로 #8이 측정합니다. *(#8 PR7b가 Inbox 제안 producer를 더했고, 실제 자료로 재는 일은 [사내] #138 항목 12입니다, D36)*
 - **"수락 가능" 판정은 하나입니다(#9 결정 12, PR2 리뷰).** `suggestions.accepted_write`가 수락이 쓸 클라이언트 Mutation을 내거나 None을 냅니다. `propose`는 edits 없이 묻고 None이면 저장하지 않고 거부합니다. accept는 edits를 넣어 묻고 None이면 `rejected{schema}`입니다.
   - 판정: 닫힌 Mutation으로 유효할 것, 이 Hub가 fields를 아는 kind일 것, `patch_item`이 대상 Item의 kind가 정의하지 않은 field에 값을 주지 않을 것(`to: null`은 받음).
   - `propose`는 이와 따로, purge가 지운 대상(`patch_item`의 Item, `add_relation`의 양 끝)도 evidence 앵커처럼 거부합니다. Hub에 아직 없는 대상과 휴지통의 Item은 저장합니다(올 수 있거나 복원할 수 있음).
@@ -1413,7 +1413,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 계약은 `schemas/artifact/artifact.json`(`fetched`, `input_hashes` minItems 0)과 `HARNESS.md`에 있습니다(PR1).
 - 코드는 `services/agent/src/campuslife_hub/`의 `webfetch/`(관문, 거부 표, URL 규칙), `web_snapshots.py`(job, planner, 수렴), `extract/framework.py`(`Source`), `extract/html.py`에 있습니다. 시험은 127.0.0.1 시험 서버와 가짜 resolver·connector만 쓰고 실제 네트워크에 닿지 않습니다.
 - 정책은 FILE-INGESTION §6·§10과 PRIVACY-SECURITY "웹 스냅샷", 운영 방법은 `services/agent/README.md`의 "웹 스냅샷"이 적습니다.
-- 경계: 스냅샷의 유효 정책 입력은 subject Capture이고 `web_snapshot` Locator는 #8이 만듭니다. 색인 소속은 "스냅샷 Blob → Artifact의 subject Capture"입니다(#11). 스냅샷에는 Attachment가 없으므로 근거 표시는 `fetched.final_url`과 추출 텍스트로 하고, raw HTML을 JS가 켜진 WebView로 열지 않습니다(#9, #64, #16).
+- 경계: 스냅샷의 유효 정책 입력은 subject Capture이고 `web_snapshot` Locator는 #8이 만듭니다. *(D36로 대체됨: #8 결정 12에 따라 스냅샷 extraction의 `doc_path` ref를 그대로 인용하고 `web_snapshot` Locator는 만들지 않습니다)* 색인 소속은 "스냅샷 Blob → Artifact의 subject Capture"입니다(#11). 스냅샷에는 Attachment가 없으므로 근거 표시는 `fetched.final_url`과 추출 텍스트로 하고, raw HTML을 JS가 켜진 WebView로 열지 않습니다(#9, #64, #16).
 - 범위 밖: 프록시 지원([사내] #72 뒤 후속), "새로 가져오기", 하위 리소스, robots.txt, 주기적 재수집, boilerplate 제거, Capture별 스위치, 실제 네트워크 확인([사내] #72).
 
 ## D31. Office·HWP 문서의 PDF 렌디션: LibreOffice와 H2Orestart (#59, 2026-11-28 ~ 2026-11-30)
@@ -1773,7 +1773,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 운영 방법은 `services/agent/README.md`의 "Item과 Planner"에 있습니다.
 - 범위 밖: 모바일 Planner 화면(#117), 알림 예약 엔진(#3 결정 9, #16), 실기기 알림(#53, #115), 외부 캘린더, "자정"·"주말까지" 해석(#8).
 
-## D36. 강의 노트: provider 계층, 녹음·사진 파이프라인, 로컬 UI (#8, 2026-12-05 ~ 2026-12-15)
+## D36. 강의 노트: provider 계층, 녹음·사진 파이프라인, 로컬 UI (#8, 2026-12-05 ~ 2026-12-18)
 
 **문제:** 녹음과 사진을 출처가 연결된 강의 노트로 만들 길이 없었습니다.
 - provider를 부르는 코드가 없어 D8의 단일 검사 지점(정책 min, 확인, 예산, 전송 기록)이 아직 설계뿐이었습니다.
@@ -1882,6 +1882,20 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **없는 id:** producer가 준 `conflicts_with`의 id가 Hub에 없는 Suggestion이면 `InvalidSuggestion`입니다.
   - **수락된 Item(규칙 B·D·J):** pair kind의 날짜 있는 제안이고 같은 정체를 수락해 만든 Item이 있으면(가장 나중에 제안된 수락 행의 Item), 행의 이력이 아니라 **Item의 지금 시각**과 견줍니다. 같으면 아무것도 내지 않고, 다르면 짝 대신 그 Item의 `patch_item`을 제안합니다. 다만 이 정체·이 날짜의 **기각된** 행(`create_item`, 또는 그 Item을 이 날짜로 옮기는 `patch_item`)이 있으면 사용자가 그 날짜를 거절한 것이므로 아무것도 내지 않습니다. 그 날짜의 수락된 `create_item`·`patch_item`은 이력일 뿐 거절이 아닙니다(그 patch의 fingerprint가 수락됐어도 다시 냅니다). 그래서 "D1 수락 → D2로 patch 수락 → 가장 새 노트가 D1"은 D2→D1 patch를 엽니다. 수락 때 편집으로 날짜를 바꾼 경우도 그 행은 수락된 행이라, 원래 날짜가 다시 오면 patch가 열립니다. patch는 제안의 일정 모양 전체를 옮깁니다: `all_day`·`starts_at`·`due_at`·`ends_at`(`user_data.BOUND_KEYS`) 가운데 Item과 다른 열마다 `from`=Item의 지금 값(D18), `to`=제안의 값이고, 제안에 없는 열은 `to: null`로 지웁니다(`all_day` false는 없음과 같음). 그래서 끝 시각이 있는 행사를 옮기거나 종일↔시각 모양이 바뀌어도 applier가 받아들입니다. Item이 이미 그 모양이면 아무것도 내지 않습니다. patch가 열리면 같은 정체·같은 날짜의 열린 `create_item`은 그 patch로 superseded되어(짝 참조도 patch id로 옮김) 그 날짜에 행동할 제안은 하나입니다.
   - **wire:** Suggestion과 `conflicts_with`의 모양은 바뀌지 않았습니다(uuid 배열, 자기 id 아님).
+- **Inbox 제안 producer(PR7b, #8 "PR6·PR7 계약" 결정 11·12·13과 할 일 7b, 2026-12-18):**
+  - **대상과 계획:** 미분류 Capture(§4 DOMAIN-MODEL의 정의 그대로, `inbox.unclassified`)의 Blob 가운데 파일 파이프라인이 읽는 것, 곧 role `file`·`text`·`web_snapshot` Attachment의 Blob과 링크 Capture의 current 스냅샷 content Blob을 Blob마다 `classify.inbox` job(subject `blob:<sha>`, 입력 [sha])이 읽습니다. 정책과 관계없이 계획하므로(결정 10 선례) 정책에 막히면 `blocked`(`policy_blocked`)로 남고, 파일은 subject가 `blob:`이라 Captures의 일반형 허용(`capture_policy.loosen`의 `held_back`)이 그대로 다시 돌립니다. 결정 11의 "loosen이 링크도 다시 돌린다"는 성립하지 않습니다(아래 링크 허용). 계획하는 때는 그 Blob의 읽기가 끝난 때입니다: ingest(이미 읽은 바이트를 가져온 Capture), 그리고 그 Blob의 identify·추출기·`ocr.pdf`가 끝날 때의 end hook. 강의 세션에 about인 Capture는 분류된 Capture라 계획하지 않습니다(노트가 읽습니다).
+  - **입력(결정 11):** 그 Blob의 current extraction의 글 블록(`media_info`·`archive_listing` 제외)과, 텍스트 층 없는 쪽이 있으면 먼저 계획한 `ocr.pdf`(결정 6의 `ocr_spec` 그대로)가 끝난 뒤의 `ocr` 블록입니다. `ocr.pdf`가 막혀(`blocked`) 있으면 끝난 것이 아니므로 분류도 계획하지 않습니다. 허용이 그것을 다시 돌려 끝나면 그 end hook이 분류를 한 번 계획합니다(PR7b 리뷰: 막힌 동안 쪽 없이 계획한 분류가 허용 뒤 한 번 더 나갔습니다). 성공했거나 다시 돌지 않을 실패면 쪽 없이 계획합니다. 읽을 글이 없는 Blob(그림, 오디오, 추출기가 없는 형식, 추출 실패)은 계획하지 않습니다. params가 읽는 extraction·ocr의 Artifact id를 가지므로, 다시 읽으면 새 job이고 같은 job_key는 다시 보내지 않습니다(D4). 재처리는 다시 읽은 뒤 한 번 보냅니다. 이미지·음성 메모 입력은 범위 밖입니다.
+  - **실행 때 다시 봄(PR7b 리뷰):** 막힌 job은 기다리는 동안 처지가 바뀔 수 있고, 세션 화면의 허용(`lectures.allow_cloud`)은 그 Blob의 막힌 job을 종류와 관계없이 모두 다시 돌립니다. 그래서 handler가 provider를 부르기 전에 (1) 그 Blob을 가진 Capture 가운데 아직 미분류인 것이 있는지, (2) params의 extraction·ocr가 그 Blob의 지금 extraction·`ocr` Artifact인지 봅니다. 아니면 아무것도 보내지 않고 `failed`(outcome 없음, error에 까닭)로 끝납니다. 그 사이 강의나 과목에 넣은 파일, 재처리로 옛것이 된 읽기가 이 경우입니다. `failed`는 끝 상태라 `held_back`·세션 허용이 다시 돌리지 않습니다(둘 다 `policy_blocked`만 고름). 사용자가 Jobs에서 Retry해도 같은 검사로 다시 끝납니다. 새 OutcomeCode를 두지 않은 까닭은 노트 job이 세션을 잃었을 때와 같은 끝이기 때문입니다(`lectures.note`의 `Failed(session)`). 이미 Artifact를 기록한 job이 재시작으로 다시 돌면 이 검사보다 먼저 성공으로 끝납니다.
+  - **호출:** 블록마다 `[B:n]` 별칭과 `citations.unmarked`를 거친 글(블록마다 4,000자)을 `CLASSIFY_PROMPT_CHARS`까지 보냅니다. 파일명과 URL은 넣지 않습니다. gateway `generate`의 입력은 읽은 Artifact(`artifact:`)라 정책은 원본 Attachment로, 링크면 스냅샷의 subject Capture(과목 기본값, 없으면 `local_only`)로 추적됩니다(D8, D30 경계).
+  - **제안(결정 11):** 모델이 고르는 kind는 event·announcement·opportunity·deadline입니다. deadline은 미분류 Capture에 과목이 없으므로 `task`(`fields.progress: inbox`)로 제안합니다(#8 본문의 "과목을 모를 때" 질문을 닫음). 날짜는 event가 `starts_at`, 나머지가 `due_at`이고, 시각이 없으면 Asia/Seoul의 local_date(all_day)입니다. organization은 제안하지 않습니다. 모두 `suggestions.propose`로만 내므로 정체 키·결정된 행·기각한 fingerprint·짝(규칙 A–O)이 노트의 제안과 똑같이 걸리고, producer는 그룹 규칙을 따로 갖지 않습니다. AI 출력은 Item을 만들지 않습니다(D9, D10).
+  - **결과:** Artifact `classification`(본문 `artifact/body`, 블록 없음, warning `citations_refused`·`inputs_truncated`의 count), subject `blob:<sha>`, `input_hashes` [sha]. 그 id가 Suggestion의 `source_artifact_id`입니다.
+  - **인용(결정 12):** 인용한 블록의 refs를 그대로 근거로 씁니다. 스냅샷 extraction의 ref는 바이트만으로 만든 `doc_path`(blob 앵커 = 스냅샷 content Blob)이고, 기기 발췌가 이미 이것으로 동작하므로 `web_snapshot` Locator는 만들지 않습니다(D30 경계의 약속을 닫음). 모르는 별칭은 버리고 세며, 근거가 하나도 남지 않은 제안은 근거 없이 냅니다(D13).
+  - **링크 분류:** 수락이 근거를 Relation으로 옮길 때(`suggestions._copy_evidence`), 앵커가 링크 스냅샷의 content Blob이면 그 링크 Capture로 가는 `item —evidence→ capture:<id>`(Locator 없음)도 씁니다. 스냅샷 Blob은 링크 Capture의 앵커가 아니어서(Attachment가 없음) 그것만으로는 수락한 뒤에도 링크가 Inbox에 남았습니다. Hub 쪽 동작이고 수락의 write와 vector는 그대로입니다.
+  - **D8 기본값은 그대로:** 강의 밖 Capture는 기본값 `local_only`라 Hub 밖 provider 하나뿐인 지금은 분류 job이 `blocked`로 남고 `blocked_reasons`에 잡힙니다. 파일은 Captures에서 허용하면 돕니다.
+  - **링크 허용은 #187(PR7b 리뷰):** 링크 Capture에는 Attachment가 없어 Captures의 허용 폼이 그려지지 않고(`capture.attachments`가 없으면 폼 없음) `capture_policy` patch도 고칠 대상이 없습니다. 링크의 정책은 about한 과목 기본값, 없으면 `local_only`라 미분류 링크는 늘 `local_only`입니다. 그래서 로컬 provider가 없는 지금 링크의 분류는 막힌 채이고, 결정 11의 "loosen이 링크도 다시 돌린다"는 계약 결함입니다. 링크를 허용하는 경로는 #187이 정합니다. 링크 분류의 코드와 시험(로컬 가짜 provider)은 그대로 둡니다.
+  - **계약(결정 13):** `artifact.json`의 examples와 `input_hashes` minItems enum에 `classification`을 더하고 valid·invalid fixture를 하나씩 더했습니다. 새 schema_id·vector는 없습니다.
+  - **측정하지 않은 값:** `CLASSIFY_PROMPT_CHARS` 60,000, `CLASSIFY_MAX_OUTPUT_TOKENS` 2,048. 실제 공지로 보는 오탐·미탐과 분류 job 가운데 `policy_blocked`의 비율은 [사내] #138 항목 12입니다.
+- **나눔과 범위(#8 "PR6·PR7 계약" 결정 1·14·15, 2026-12-18):** MVP 뒤 일을 6a(세션 자료 입력, 재생성 중복)·6b(쪽 OCR)·6c(가져온 그림과 시각)·6d(가져온 오디오 STT)·7a(개정판·상충 짝)·7b(Inbox 제안 producer와 문서)로 나눠 하나씩 착륙했습니다(위 각 항목). #8 본문 "범위 — MVP 이후"의 "다중 파일 요약, 개념 통합"은 #66(학기·주간 요약)으로 넘기고 #8은 세션 노트까지입니다. 같은 줄의 "중복 내용 탐지"는 같은 바이트면 sha256으로 한 번 저장(D2)이고, 내용이 거의 같은 파일은 7a의 개정판 감지(shingle 비교 → `supersedes` 제안)가 채웁니다. 파일 안 문단 단위의 중복은 찾지 않습니다. 본문의 md·plain 질문(extraction은 Blob마다 extractor 하나)과 스냅샷 정책 질문(`policy.traced`가 subject Capture로 추적)은 닫혔습니다. 실측이 필요한 것은 [사내] #138 항목 9–13입니다.
 - **CI 기준 읽기(오케스트레이터 결정 2026-12-14):** PR4a 때 `hub / ubuntu`는 CI의 CPython 3.12.16에 든 SQLite 3.55가 검색 색인 DDL을 거부해 base에서도 빨강이었습니다(#158). 그래서 #157의 "CI green"은 "base와 견주어 새 실패가 없고 나머지 check가 green"으로 읽었습니다. #158 뒤의 PR은 원래 기준(ubuntu 포함 green)입니다.
 - 버린 안
   - 세그먼트 통째로 전사: 근거가 5분 단위라 D13의 "오디오 시간 범위"가 쓸모없어집니다.
@@ -1896,9 +1910,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - D8의 "정책을 엄격하게 바꾸면 '이미 N회 전송됨(회수 불가)'을 UI에 표시"는 아래 "D8 표시"(할 일 8a)가 구현했습니다: 외부 전송마다 닿은 Blob의 기록(migration 0017)과, Capture의 정책을 조이고 N을 보이는 Hub 컨트롤. 나머지는 할 일 8b가 구현했습니다("D8 나머지"): 강의 밖 Capture를 느슨하게 하는 Captures 화면의 **클라우드 전송 허용**, Hub Item 폼에서 과목 기본값을 `cloud_allowed`로 바꿀 때 D8의 "이 과목은 녹음 처리 허용을 확인함"을 받고 기록하는 일(migration 0018). D8의 과목별 `confirm_each_send`는 이미 있습니다. Hub Item 폼이 과목의 체크 칸으로 그리고, gateway가 과목 값을 읽습니다.
 - **질문(Ask)과 검색도 전사와 AI 노트를 읽습니다.** 색인 type은 `extraction`·`transcript`·`lecture_note`이고, Ask는 그 블록을 입력의 정책(min) 안에서 gateway를 거쳐 provider로 보냅니다(D27).
 - 계약은 `schemas/artifact/{transcript,lecture_note}.json`, `schemas/item/fields/note.json`, `schemas/sync/changes_page.json`(`processing_summary`), vector는 `fixtures/current/pick/`과 `fixtures/timeline/`에 있습니다.
-- 코드는 `services/agent/src/campuslife_hub/`의 `providers/`(gateway, approvals, keys, settings, spending, sent, openai), `policy.py`, `citations.py`, `artifacts.py`, `lectures.py`, `audio.py`, `jpeg.py`, `ffmpeg_tool.py`, `evidence.py`, `lecture_admin.py`, `approvals_admin.py`, `provider_admin.py`, `costs_admin.py`, `send_approval.py`, `capture_policy.py`, `course_policy.py`와 migration 0014–0018에 있습니다.
+- 코드는 `services/agent/src/campuslife_hub/`의 `providers/`(gateway, approvals, keys, settings, spending, sent, openai), `policy.py`, `citations.py`, `artifacts.py`, `lectures.py`, `audio.py`, `jpeg.py`, `ffmpeg_tool.py`, `evidence.py`, `lecture_admin.py`, `approvals_admin.py`, `provider_admin.py`, `costs_admin.py`, `send_approval.py`, `capture_policy.py`, `course_policy.py`, `revisions.py`, `classify.py`, `inbox.py`와 migration 0014–0018에 있습니다.
 - 운영 방법은 `services/agent/README.md`의 "강의 노트와 AI provider"에 있습니다.
-- #8의 PR6·PR7(MVP 뒤)은 #8에 남습니다: OCR fallback, 문서 입력(PDF·슬라이드 extraction을 노트 입력에), 가져온 이미지의 EXIF 시각, 교차 분석(`supersedes`·`conflicts_with` 제안), Inbox 분류 producer.
+- #8의 PR6·PR7(MVP 뒤)은 6a–7b로 착륙했습니다: 쪽 OCR, 문서 입력(PDF·슬라이드 extraction을 노트 입력에), 가져온 그림과 그 시각, 가져온 오디오 STT, 개정판·상충 짝, Inbox 제안 producer(위 각 항목). 남은 것: 동영상 프레임(D33, 주인 없음), 과목·여러 세션 요약과 개념 통합(#66), D12의 "필기 이월" Suggestion(#17), 세션과 Inbox 밖 스캔 PDF의 OCR, 기기에서의 OCR 발췌.
 - 범위 밖: 실제 강의·실제 키로 보는 품질·비용·예산 기본값·로컬 STT와 Edge 재생 확인([[사내] #138](https://github.com/jemings/CampusLife/issues/138)), 퀴즈·플래시카드 Item(#66), Android의 `processing_summary` 표시(#76 후속), 클라이언트 장치가 sync로 과목 기본값을 `cloud_allowed`로 바꿀 때의 확인(아래 D8 나머지 (b)의 경계).
 
 ## D37. iPadOS 앱 (#16, 2026-12-01 ~ 2026-12-17)

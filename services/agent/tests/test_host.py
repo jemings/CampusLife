@@ -1180,6 +1180,7 @@ async def test_serve_with_the_default_registry_identifies_and_extracts_an_import
         states = await jobs_states()
         (data,) = await core.db.read(lambda snap: snap.execute("SELECT data FROM artifacts WHERE artifact_type = 'extraction'").fetchone())
 
-    assert states == [("capture.ingest", "succeeded"), ("identify", "succeeded"), ("extract.text", "succeeded")]
+    assert states[:3] == [("capture.ingest", "succeeded"), ("identify", "succeeded"), ("extract.text", "succeeded")]
+    assert [job_type for job_type, _ in states[3:]] == ["classify.inbox"], "an unfiled file once read is classified (#8 decision 11)"
     assert json.loads(data)["pipeline_version"].startswith("text-")
     assert list((tmp_path / "root" / "work").iterdir()) == []

@@ -589,7 +589,7 @@ async def test_serve_puts_the_sync_listener_on_8730_beside_the_admin_listener_an
 
     [(config, registry, sync_app)] = started
     assert registry.job_types == default_registry().job_types
-    assert [name for name, _ in registry.planners] == ["files", "web_snapshots", "lectures"]
+    assert [name for name, _ in registry.planners] == ["files", "web_snapshots", "lectures", "inbox"]
     assert (config.admin_port, config.sync_port) == (8731, 8730)
     assert config.devices == DeviceSettings(public_url=None, dormant_after=timedelta(days=90))
     assert config.trash_after == timedelta(days=30)
@@ -630,7 +630,7 @@ def test_serve_with_no_web_snapshots_serves_a_registry_that_fetches_nothing(tmp_
 
     [registry] = started
     assert "fetch.web_snapshot" not in registry.job_types
-    assert [name for name, _ in registry.planners] == ["files", "lectures"]
+    assert [name for name, _ in registry.planners] == ["files", "lectures", "inbox"]
 
 
 def test_serve_takes_a_dormant_period_of_up_to_a_hundred_years(tmp_path, monkeypatch):
