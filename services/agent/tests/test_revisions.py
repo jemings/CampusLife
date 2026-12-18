@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from lecture_harness import lecture_hub, new_id
 from pdf_files import pdf_bytes
 
-from campuslife_hub import artifacts, revisions, store
+from campuslife_hub import artifacts, lectures, revisions, store
 from campuslife_hub.jobs import JobState
 from campuslife_hub.providers import Capability
 from campuslife_hub.store import Entity, EntityRef
@@ -263,7 +263,7 @@ async def test_a_new_extraction_of_a_compared_file_plans_a_new_comparison(tmp_pa
         older, newer = await files(hub, session, (V1.encode(), "week3-slides.txt", EARLY), (V2.encode(), "week3-slides-v2.txt", LATE))
         await hub.settle()
         assert [spec for spec in await hub.plan(session) if spec.job_type == revisions.COMPARE] == []
-        extraction = await hub.core.db.read(lambda snap: artifacts.current(snap, f"blob:{older}", revisions.EXTRACTION))
+        extraction = await hub.core.db.read(lambda snap: artifacts.current(snap, f"blob:{older}", lectures.EXTRACTION))
         later = (datetime.fromisoformat(extraction["created_at"]) + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         again = {**extraction, "id": new_id(), "created_at": later, "job_key": "e" * 64}
         await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, again["id"]), again))
