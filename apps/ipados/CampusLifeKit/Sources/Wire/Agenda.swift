@@ -148,7 +148,7 @@ public enum Reminders {
             let moved = reminders.map { zone.instant(atWallMilliseconds: $0.wallMilliseconds(in: zone) + length) }
             guard !moved.contains(nil) else { return nil }
             var kept = Set<Instant>()
-            return moved.compactMap { $0 }.filter { _ in kept.isEmpty }
+            return moved.compactMap { $0 }.filter { kept.insert($0).inserted }
         default:
             return nil
         }
