@@ -51,7 +51,7 @@ object Agenda {
     }
 
     /** The progress of a done Item, which the Hub's planner leaves out of what is coming (D35). */
-    val DONE: Set<Progress> = setOf(Progress.COMPLETED, Progress.CANCELLED)
+    val DONE: Set<Progress> = setOf(Progress.COMPLETED)
 
     /** The role of a starts_at that does not take place, by kind; any other kind's starts_at HAPPENS. */
     private val STARTS: Map<ItemKind, Role> = mapOf(ItemKind.OPPORTUNITY to Role.OPENS)
@@ -123,5 +123,5 @@ object Reminders {
 
     /** As many days later on [DISPLAY_ZONE]'s wall clock; a wall time it skips is read later by the length of the gap. */
     private fun Instant.daysLater(days: Long): Instant =
-        ZonedDateTime.ofLocal(atZone(displayZone).toLocalDateTime().plusDays(days), displayZone, null).toInstant()
+        ZonedDateTime.ofLocal(atZone(displayZone).toLocalDateTime().plusDays(days), displayZone, null).withLaterOffsetAtOverlap().toInstant()
 }
