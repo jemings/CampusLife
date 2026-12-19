@@ -1,6 +1,6 @@
 import Foundation
 
-private let millisecondsPerDay: Int64 = 86_400_000
+let millisecondsPerDay: Int64 = 86_400_000
 
 /// common/instant: a moment, written YYYY-MM-DDTHH:MM:SS.sssZ in UTC with a four-digit year (D11).
 public struct Instant: Sendable, Hashable, Comparable, CustomStringConvertible {

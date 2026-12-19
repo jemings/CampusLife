@@ -1,0 +1,38 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 1",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 1,
+      "due_at": "2026-04-01T14:59:59.999Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 2",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 2,
+      "due_at": "2026-04-01T15:00:00.000Z"
+    }
+  ],
+  "window": {
+    "first": "2026-04-01",
+    "last": "2026-04-01"
+  },
+  "entries": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "role": "due",
+      "first": "2026-04-01",
+      "last": null
+    }
+  ]
+}

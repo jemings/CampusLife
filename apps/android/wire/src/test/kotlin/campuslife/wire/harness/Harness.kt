@@ -1,14 +1,24 @@
+@file:UseSerializers(InstantSerializer::class, CalendarDateSerializer::class)
+
 package campuslife.wire.harness
 
+import campuslife.wire.Agenda
 import campuslife.wire.Attachment
 import campuslife.wire.CachedEntity
+import campuslife.wire.CalendarDateSerializer
 import campuslife.wire.CloudPolicy
+import campuslife.wire.DateRange
+import campuslife.wire.DateValue
 import campuslife.wire.Inbox
+import campuslife.wire.InstantSerializer
+import campuslife.wire.Item
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Material
 import campuslife.wire.Occurrence
+import campuslife.wire.Progress
+import campuslife.wire.Reminders
 import campuslife.wire.Timeline
 import campuslife.wire.captureMs
 import campuslife.wire.currentArtifact
@@ -21,6 +31,8 @@ import campuslife.wire.wireJson
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.time.Instant
+import java.time.LocalDate
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.isDirectory
@@ -32,6 +44,7 @@ import kotlin.system.exitProcess
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -155,6 +168,27 @@ private class MaterialVector(val attachment: Attachment, val artifacts: List<Jso
 @Serializable
 private class RenderedTypesVector(val types: List<String>)
 
+@Serializable
+private class WindowVector(val first: LocalDate, val last: LocalDate)
+
+/** An agenda entry as the agenda vectors write it: its last day only when its date has an end. */
+@Serializable
+private data class EntryVector(val id: String, val role: String, val first: LocalDate, val last: LocalDate?)
+
+@Serializable
+private class EntriesVector(val items: List<Item>, val window: WindowVector, val entries: List<EntryVector>)
+
+@Serializable
+private class LateVector(@SerialName("due_at") val dueAt: DateValue?, val reminders: List<Instant>, val late: List<Instant>)
+
+@Serializable
+private class DoneVector(val progress: List<Progress>)
+
+@Serializable
+private class MovedVector(val reminders: List<Instant>, val from: DateValue, val to: DateValue, val moved: List<Instant>?)
+
+private fun Agenda.Entry.toVector() = EntryVector(item.id, role.wire, days.first, days.last.takeIf { end != null })
+
 /** A Material as the material vectors write it: its name, and the Blob it opens when it opens one. */
 private fun Material.toVector(): JsonObject {
     val (name, blob) = when (this) {
@@ -214,6 +248,16 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, MaterialVector.serializer()) { Material.of(it.attachment, it.artifacts).toVector() to it.expected }
     } + jsonFiles(root.resolve("rendered_media_types")).map { path ->
         agrees(root, path, RenderedTypesVector.serializer()) { Material.RENDERED_MEDIA_TYPES to it.types.toSet() }
+    } + jsonFiles(root.resolve("agenda").resolve("entries")).map { path ->
+        agrees(root, path, EntriesVector.serializer()) { vector ->
+            Agenda.entries(vector.items, DateRange(vector.window.first, vector.window.last)).map { it.toVector() } to vector.entries
+        }
+    } + jsonFiles(root.resolve("reminders").resolve("late")).map { path ->
+        agrees(root, path, LateVector.serializer()) { Reminders.late(it.dueAt, it.reminders) to it.late }
+    } + jsonFiles(root.resolve("reminders").resolve("moved")).map { path ->
+        agrees(root, path, MovedVector.serializer()) { Reminders.moved(it.reminders, it.from, it.to) to it.moved }
+    } + jsonFiles(root.resolve("done")).map { path ->
+        agrees(root, path, DoneVector.serializer()) { Agenda.DONE to it.progress.toSet() }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {

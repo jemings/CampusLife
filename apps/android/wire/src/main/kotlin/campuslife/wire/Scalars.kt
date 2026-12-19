@@ -47,7 +47,10 @@ abstract class PatternSerializer<T : TemporalAccessor>(
 ) : KSerializer<T> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(name, PrimitiveKind.STRING)
 
-    override fun serialize(encoder: Encoder, value: T) = encoder.encodeString(format.format(value))
+    override fun serialize(encoder: Encoder, value: T) = encoder.encodeString(text(value))
+
+    /** The value in its one form. */
+    fun text(value: T): String = format.format(value)
 
     override fun deserialize(decoder: Decoder): T {
         val text = decoder.decodeString()

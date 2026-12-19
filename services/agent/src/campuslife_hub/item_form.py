@@ -563,8 +563,9 @@ def _days_later(moment: str, days: int) -> str:
 
 def moved_with(reminders: object, due_from: object, due_to: object) -> list[str] | None:
     """reminders moved by as much as the due time moves (#10 decision 1): an instant by its length, an all-day date by
-    its days on DISPLAY_ZONE's wall clock (orchestrator decision 2026-12-05). None when a move from one to the other has
-    no length, or a reminder would leave the years an instant holds."""
+    its days on DISPLAY_ZONE's wall clock (orchestrator decision 2026-12-05). Two the wall clock makes one are kept
+    once, where the first was, so the result stays reminders (#117). None when a move from one to the other has no
+    length, or a reminder would leave the years an instant holds."""
     if not isinstance(reminders, list) or not reminders:
         return None
     try:
@@ -574,7 +575,7 @@ def moved_with(reminders: object, due_from: object, due_to: object) -> list[str]
         first, last = _local_day(due_from), _local_day(due_to)
         if first is None or last is None:
             return None
-        return [_days_later(moment, (last - first).days) for moment in reminders]
+        return list(dict.fromkeys(_days_later(moment, (last - first).days) for moment in reminders))
     except (ValueError, OverflowError, TypeError):
         return None
 

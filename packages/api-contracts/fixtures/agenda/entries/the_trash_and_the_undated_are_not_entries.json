@@ -1,0 +1,91 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000019",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 25",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 25,
+      "due_at": "2026-03-03T03:00:00.000Z",
+      "deleted_at": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000001a",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 26",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 26
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000001b",
+      "kind": "note",
+      "schema_version": 1,
+      "title": "note 27",
+      "fields": {},
+      "rev": 27
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000001c",
+      "kind": "term",
+      "schema_version": 1,
+      "title": "term 28",
+      "fields": {
+        "year": 2026,
+        "semester": "first",
+        "starts_on": {
+          "date": "2026-03-02",
+          "tz": "Asia/Seoul"
+        },
+        "ends_on": {
+          "date": "2026-06-19",
+          "tz": "Asia/Seoul"
+        }
+      },
+      "rev": 28
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000001d",
+      "kind": "lecture_session",
+      "schema_version": 1,
+      "title": "lecture_session 29",
+      "fields": {
+        "course_id": "00000000-0000-4000-8000-0000000000c0",
+        "date": {
+          "date": "2026-03-03",
+          "tz": "Asia/Seoul"
+        }
+      },
+      "rev": 29,
+      "deleted_at": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000001e",
+      "kind": "task",
+      "schema_version": 1,
+      "title": "task 30",
+      "fields": {
+        "progress": "planned"
+      },
+      "rev": 30,
+      "due_at": "2026-03-03T04:00:00.000Z"
+    }
+  ],
+  "window": {
+    "first": "2026-03-01",
+    "last": "2026-03-05"
+  },
+  "entries": [
+    {
+      "id": "00000000-0000-4000-8000-00000000001e",
+      "role": "due",
+      "first": "2026-03-03",
+      "last": null
+    }
+  ]
+}

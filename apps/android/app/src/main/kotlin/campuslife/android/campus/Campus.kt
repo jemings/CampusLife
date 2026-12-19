@@ -164,7 +164,7 @@ class Campus(private val data: UserData) {
 
     companion object {
         /** The zone new dates and slots take and times show in (D11). */
-        const val DISPLAY_ZONE = "Asia/Seoul"
+        const val DISPLAY_ZONE = campuslife.wire.DISPLAY_ZONE
 
         private const val TITLE = "title"
         private const val FIELDS_PREFIX = "fields."

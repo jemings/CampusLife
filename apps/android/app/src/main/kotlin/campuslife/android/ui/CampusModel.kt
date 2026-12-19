@@ -223,7 +223,7 @@ class CampusModel(
     }
 
     companion object {
-        const val DISPLAY_ZONE = Campus.DISPLAY_ZONE
+        const val DISPLAY_ZONE = campuslife.wire.DISPLAY_ZONE
     }
 }
 

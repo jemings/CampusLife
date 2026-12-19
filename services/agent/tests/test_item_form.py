@@ -13,6 +13,8 @@ from test_review_admin import (
     COURSE, TASK, an_item, counts, drawn, grounds, imported, items, new_id, page_at, proposed, row, sent, suggestion_sent,
 )
 
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_late_vectors, discover_moved_vectors
 from campuslife_hub import artifacts, item_admin, item_form, jobs, mutations
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.item_form import Shape
@@ -678,3 +680,23 @@ async def test_a_repeat_form_sent_again_after_its_results_are_forgotten_makes_no
         listed = await items(admin)
 
     assert len(listed) == 5
+
+
+LATE_VECTORS = discover_late_vectors(contract_root())
+MOVED_VECTORS = discover_moved_vectors(contract_root())
+
+
+@pytest.mark.parametrize("vector", LATE_VECTORS, ids=[f"reminders/late/{vector.name}" for vector in LATE_VECTORS])
+def test_the_late_reminders_of_the_contract_vector(vector):
+    """#117 decision 2: the reminders a client warns of are the ones the Item form warns of."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+
+    assert item_form.late_reminders({"due_at": case["due_at"], "fields": {"reminders": case["reminders"]}}) == case["late"]
+
+
+@pytest.mark.parametrize("vector", MOVED_VECTORS, ids=[f"reminders/moved/{vector.name}" for vector in MOVED_VECTORS])
+def test_the_moved_reminders_of_the_contract_vector(vector):
+    """#117 decision 2: the reminders a client proposes with a moved due time are the ones the Item form proposes."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+
+    assert item_form.moved_with(case["reminders"], case["from"], case["to"]) == case["moved"]

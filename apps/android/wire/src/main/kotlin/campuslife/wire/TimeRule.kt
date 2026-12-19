@@ -36,4 +36,4 @@ fun LocalTimeRule.occurrences(from: LocalDate = fromDate, until: LocalDate = unt
 }
 
 /** An instant is written with a four-digit year, 0001 to 9999. */
-private fun holdsInstant(moment: Instant): Boolean = moment.atOffset(ZoneOffset.UTC).year in 1..9999
+internal fun holdsInstant(moment: Instant): Boolean = moment.atOffset(ZoneOffset.UTC).year in 1..9999
