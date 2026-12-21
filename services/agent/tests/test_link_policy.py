@@ -9,6 +9,7 @@ from fake_provider import LLM, PROMPT
 from lecture_harness import admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
+from test_capture_policy import held_back, loosened_from, outside_a_lecture, patch_policy
 from test_inbox_producer import NOTICE, classified, classifying
 from test_web_snapshots import fetching, response, text_page
 from web_server import web_server
@@ -16,7 +17,7 @@ from web_server import web_server
 from campuslife_hub import capture_policy, mutations, policy, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import OCR
+from campuslife_hub.lectures import OCR, TRANSCRIBE
 from campuslife_hub.providers import Capability
 from campuslife_hub.providers.gateway import Denied, DenyReason
 from campuslife_hub.providers.sent import of_blobs
@@ -705,3 +706,42 @@ async def test_an_open_record_asking_a_url_and_file_capture_for_blocked_is_named
 
     assert lost["result"] == "conflict"
     assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: an open conflict asks for blocked" in row for row in rows_of(shown))
+
+
+# #197 decision 4: what a loosen from the Captures page runs again.
+
+async def test_a_loosen_that_patches_one_of_two_files_runs_again_what_the_other_file_held_back(tmp_path):
+    """Once the applier lets any holder go, the jobs held back on every Blob the Capture covers are judged again
+    (why_held), not only those of the files it patched: here the second file was let go through the API since, which
+    retries nothing, so the form patches the first only."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        second = recording["attachments"][1]
+        blocked = held_back(await hub.jobs(TRANSCRIBE))
+        await patch_policy(hub, second["id"], "local_only", "cloud_allowed")
+        async with admin_client(hub) as client:
+            posted, shown = await loosened_from(client, await client.get("/"), recording, "cloud_allowed")
+        await hub.settle()
+        ran = await hub.jobs(TRANSCRIBE)
+
+    assert len(blocked) == 2 and posted.status_code == 303
+    assert [": made cloud_allowed" in row for row in rows_of(shown)] == [True, False]
+    assert [(job.id, job.state) for job in ran] == [(job.id, JobState.SUCCEEDED) for job in blocked]
+
+
+async def test_a_loosen_that_patches_nothing_runs_no_files_job_again(tmp_path):
+    """With nothing let go by the applier, only the Capture's current snapshot is judged again: files let go through
+    the API since the page was drawn keep their held jobs, as nothing the form sent let them go."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await outside_a_lecture(hub, "local_only")
+        blocked = held_back(await hub.jobs(TRANSCRIBE))
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            for each in recording["attachments"]:
+                await patch_policy(hub, each["id"], "local_only", "cloud_allowed")
+            posted, _ = await loosened_from(client, page, recording, "local_only")
+        await hub.settle()
+        after = await hub.jobs(TRANSCRIBE)
+
+    assert len(blocked) == 2 and posted.status_code == 303
+    assert [(job.id, job.state, job.outcome_code) for job in after] == [(job.id, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED) for job in blocked]
