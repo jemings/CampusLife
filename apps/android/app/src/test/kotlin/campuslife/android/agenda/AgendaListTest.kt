@@ -50,6 +50,34 @@ class AgendaListTest {
     }
 
     @Test
+    fun `on a Sunday the week ends today, so the Monday after is later`() {
+        val sunday = LocalDate.of(2026, 3, 8)
+        val items = listOf(task("일요일", due = date("2026-03-08")), task("월요일", due = date("2026-03-09")), task("다음 일요일", due = date("2026-03-15")))
+
+        val list = AgendaList.of(items, emptySet(), sunday)
+
+        assertEquals(mapOf(Bucket.TODAY to listOf("일요일"), Bucket.LATER to listOf("월요일", "다음 일요일")), titles(list))
+    }
+
+    @Test
+    fun `on a Monday the week runs to the Sunday six days on`() {
+        val monday = LocalDate.of(2026, 3, 9)
+        val items = listOf(
+            task("어제 일요일", due = date("2026-03-08")),
+            task("화요일", due = date("2026-03-10")),
+            task("일요일", due = date("2026-03-15")),
+            task("다음 월요일", due = date("2026-03-16")),
+        )
+
+        val list = AgendaList.of(items, emptySet(), monday)
+
+        assertEquals(
+            mapOf(Bucket.PAST to listOf("어제 일요일"), Bucket.THIS_WEEK to listOf("화요일", "일요일"), Bucket.LATER to listOf("다음 월요일")),
+            titles(list),
+        )
+    }
+
+    @Test
     fun `an entry over days that reaches today is today's, and one that ended before today is past`() {
         val list = of(
             item("축제", "event", starts = date("2026-03-02"), ends = date("2026-03-05"), allDay = true),
