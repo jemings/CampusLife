@@ -95,7 +95,7 @@ class UserDataTest {
 
     /** #117 decision 7: a repeat's Items are queued in one local transaction, all or none, and replanned once. */
     @Test
-    fun `createAll queues every Item in one transaction, in order, with UUIDv4 ids, and reports one write`() {
+    fun `createAll queues every Item in one transaction, in order, and reports one write`() {
         var writes = 0
         val all = UserData(db) { writes += 1 }
         val made = (1..3).map { ItemData(kind = ItemKind.EVENT, title = "스터디 $it", fields = JsonObject(emptyMap())) }
@@ -106,6 +106,15 @@ class UserDataTest {
         val creates = sent().map { it as CreateItem }
         assertEquals(ids, creates.map { it.id })
         assertEquals(made, creates.map { it.data })
+    }
+
+    @Test
+    fun `the Items createAll makes and their creates take UUIDv4 ids made there, one each`() {
+        val made = List(3) { ItemData(kind = ItemKind.EVENT, title = "스터디", fields = JsonObject(emptyMap())) }
+
+        val ids = items.createAll(made)
+
+        val creates = sent().map { it as CreateItem }
         for (id in ids + creates.map { it.mutationId }) {
             val uuid = UUID.fromString(id)
             assertEquals(id, 4, uuid.version())

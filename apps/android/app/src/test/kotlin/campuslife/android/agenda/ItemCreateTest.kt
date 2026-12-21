@@ -90,17 +90,17 @@ class ItemCreateTest {
     }
 
     @Test
-    fun `a repeat makes one Item for each day of a Seoul rule, from its start to its end, a task too, and no series`() {
-        val made = repeat(Draft(kind = ItemKind.TASK, title = "스터디", repeat = true, weekdays = setOf(1, 3), start = "09:00", end = "10:30", from = "2026-03-02", until = "2026-03-11"))
+    fun `a repeat makes one Item for each day of a Seoul rule, from its start to its end, and no series`() {
+        val made = repeat(Draft(kind = ItemKind.EVENT, title = "스터디", repeat = true, weekdays = setOf(1, 3), start = "09:00", end = "10:30", from = "2026-03-02", until = "2026-03-11"))
 
         assertEquals(
             listOf("2026-03-02", "2026-03-04", "2026-03-09", "2026-03-11").map { day ->
                 ItemData(
-                    kind = ItemKind.TASK,
+                    kind = ItemKind.EVENT,
                     title = "스터디",
                     startsAt = DateValue.At(Instant.parse("${day}T00:00:00Z")),
                     endsAt = DateValue.At(Instant.parse("${day}T01:30:00Z")),
-                    fields = json("""{"progress":"planned"}"""),
+                    fields = json("{}"),
                 )
             },
             made,
@@ -109,28 +109,51 @@ class ItemCreateTest {
         assertEquals(rule.occurrences().map { DateValue.At(it.start) to DateValue.At(it.end) }, made.map { it.startsAt to it.endsAt })
     }
 
+    /** A task's occurrences take place (role HAPPENS) as the Hub's repeat form writes them: a start and an end, no due. */
     @Test
-    fun `a repeat takes no reminders, needs a weekday, an until, and a start before its end, as on the Hub`() {
-        val base = Draft(kind = ItemKind.EVENT, title = "동아리", repeat = true, weekdays = setOf(5), start = "18:00", end = "20:00", from = "2026-03-02", until = "2026-03-31")
-        assertEquals(4, repeat(base).size)
+    fun `a repeated task is planned, with each day's start and end and no due time`() {
+        val made = repeat(Draft(kind = ItemKind.TASK, title = "스터디", repeat = true, weekdays = setOf(3), start = "09:00", end = "10:30", from = "2026-03-02", until = "2026-03-08"))
 
-        assertEquals(refused(Refusal.REMINDERS_ON_REPEAT), ItemCreate.check(base.copy(reminders = listOf(Instant.parse("2026-03-06T08:00:00Z")))))
-        assertEquals(refused(Refusal.NO_WEEKDAY), ItemCreate.check(base.copy(weekdays = emptySet())))
-        assertEquals(refused(Refusal.NO_UNTIL), ItemCreate.check(base.copy(until = "")))
-        assertEquals(refused(Refusal.UNTIL_BEFORE_FROM), ItemCreate.check(base.copy(until = "2026-03-01")))
-        assertEquals(refused(Refusal.ENDS_BEFORE_START), ItemCreate.check(base.copy(end = "18:00")))
-        assertEquals(refused(Refusal.NOT_A_TIME), ItemCreate.check(base.copy(start = "")))
-        assertEquals(refused(Refusal.NO_DAY), ItemCreate.check(base.copy(from = "2026-03-02", until = "2026-03-05")))
-        assertEquals(refused(Refusal.OUT_OF_YEARS), ItemCreate.check(base.copy(until = "+10000-01-01")))
+        assertEquals(
+            listOf(ItemData(kind = ItemKind.TASK, title = "스터디", startsAt = DateValue.At(Instant.parse("2026-03-04T00:00:00Z")), endsAt = DateValue.At(Instant.parse("2026-03-04T01:30:00Z")), fields = json("""{"progress":"planned"}"""))),
+            made,
+        )
+    }
+
+    private val weekly = Draft(kind = ItemKind.EVENT, title = "동아리", repeat = true, weekdays = setOf(5), start = "18:00", end = "20:00", from = "2026-03-02", until = "2026-03-31")
+
+    @Test
+    fun `a repeat takes no reminders, as on the Hub`() {
+        assertEquals(4, repeat(weekly).size)
+        assertEquals(refused(Refusal.REMINDERS_ON_REPEAT), ItemCreate.check(weekly.copy(reminders = listOf(Instant.parse("2026-03-06T08:00:00Z")))))
     }
 
     @Test
-    fun `a repeat makes at most 200 Items, and its days are counted before it is walked`() {
+    fun `a repeat needs the date it runs until, on or after the one it runs from`() {
+        assertEquals(refused(Refusal.NO_UNTIL), ItemCreate.check(weekly.copy(until = "")))
+        assertEquals(refused(Refusal.UNTIL_BEFORE_FROM), ItemCreate.check(weekly.copy(until = "2026-03-01")))
+    }
+
+    @Test
+    fun `a repeat needs a weekday, a start before its end, a day between its dates, and dates in the years written`() {
+        assertEquals(refused(Refusal.NO_WEEKDAY), ItemCreate.check(weekly.copy(weekdays = emptySet())))
+        assertEquals(refused(Refusal.ENDS_BEFORE_START), ItemCreate.check(weekly.copy(end = "18:00")))
+        assertEquals(refused(Refusal.NOT_A_TIME), ItemCreate.check(weekly.copy(start = "")))
+        assertEquals(refused(Refusal.NO_DAY), ItemCreate.check(weekly.copy(from = "2026-03-02", until = "2026-03-05")))
+        assertEquals(refused(Refusal.OUT_OF_YEARS), ItemCreate.check(weekly.copy(until = "+10000-01-01")))
+    }
+
+    @Test
+    fun `a repeat makes at most 200 Items, one batch of Mutations`() {
         val daily = Draft(title = "운동", repeat = true, weekdays = (1..7).toSet(), start = "07:00", end = "08:00", from = "2026-01-01")
         assertEquals(200, repeat(daily.copy(until = "2026-07-19")).size)
         assertEquals(refused(Refusal.TOO_MANY), ItemCreate.check(daily.copy(until = "2026-07-20")))
         // The whole calendar on one weekday: counted, not walked, as the Hub's _days_of.
         assertEquals(refused(Refusal.TOO_MANY), ItemCreate.check(daily.copy(weekdays = setOf(2), from = "0001-01-01", until = "9999-12-31")))
+    }
+
+    @Test
+    fun `a repeat's days are counted as its walk finds them, before it is walked`() {
         for ((days, from, until) in listOf(Triple(setOf(1, 3), "2026-03-02", "2026-03-11"), Triple(setOf(2, 6, 7), "2026-02-25", "2026-05-03"), Triple(setOf(4), "2026-03-06", "2026-03-11"))) {
             val rule = LocalTimeRule(days.sorted(), LocalTime.parse("07:00"), LocalTime.parse("08:00"), "Asia/Seoul", LocalDate.parse(from), LocalDate.parse(until))
             assertEquals("$days $from..$until", rule.occurrences().size.toLong(), ItemCreate.daysOf(days.sorted(), rule.fromDate, rule.untilDate))
