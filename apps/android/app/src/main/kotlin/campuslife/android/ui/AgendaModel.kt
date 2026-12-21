@@ -82,6 +82,8 @@ class AgendaModel(
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()
+        // One form at a time: an Item opened, as from a reminder's notification, ends the create form over the list.
+        creator.clear()
         opened.value = itemId
     }
 
