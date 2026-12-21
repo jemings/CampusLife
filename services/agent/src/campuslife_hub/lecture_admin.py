@@ -13,15 +13,17 @@
   an input's job it may have queued.
 - Held back, on the session's page: the recordings, photos and files a policy keeps from the routed provider of their
   job (a file's page reading, if it has one) or of the note, whose adapter this Hub has; a file whose page reading
-  waits for a provider is still offered when the note's provider is kept from its text. Those whose own policy is
-  below cloud_allowed get a 클라우드 처리 허용 form for their Capture, naming each Attachment with the policy
-  shown; one held stricter elsewhere (an open conflict, another Capture) says why. A job blocked for want of a provider or its adapter, or by one kept off the allow-list,
-  points to the Providers page instead
-  (decision 23).
+  waits for a provider is still offered when the note's provider is kept from its text. Those held back by what
+  클라우드 처리 허용 patches (lectures.Target: their own policy, or their Capture's own value) get its form, one for
+  each lecture Capture with the others of the session holding the same bytes (lectures.Release, #197 decisions 1 and
+  5), naming each Target with the policy shown and each Capture's value under the files as `Capture: <value> (명시값)`;
+  one held stricter elsewhere (an open conflict, a Capture outside the session) says why. A job blocked for want of a
+  provider or its adapter, or by one kept off the allow-list, points to the Providers page instead (decision 23).
 - Awaiting approval, on the session's page: 승인을 기다리는 입력 n개, the inputs the note waits for while their sends
   wait for the user's approval (lectures.awaiting_inputs, #189 decision 6), with the way to the Approvals page.
-- POST /lectures/{id}/allow-cloud: lectures.allow_cloud for one Capture of the session, then 303 to the session; a
-  patch that lost its compare-and-set shows the way to the Conflicts page.
+- POST /lectures/{id}/allow-cloud: lectures.allow_cloud for the Release of one Capture of the session, then 303 to the
+  session; a patch that lost its compare-and-set shows the way to the Conflicts page, naming a Capture's value apart
+  from the files, and a form naming what is no longer a Target (a Capture's value removed since) is refused.
 
 What a note holds came from a model, and a session's title from a user: each is escaped where it is written.
 """
@@ -61,7 +63,9 @@ SESSION_ROWS = 200
 ERROR_CHARS = 300
 FORKED_TITLE = "{title} 노트"
 FROM = "from:"
-"""The prefix of a field naming an Attachment the allow form patches, its value the policy the page showed."""
+"""The prefix of a field naming what the allow form patches (lectures.Target), its value the policy the page showed."""
+CAPTURE_VALUE = "{n} Capture's own cloud_policy"
+CAPTURE_VALUES = "{n} Captures' own cloud_policies"
 
 
 def _admin(request: Request) -> Admin:
@@ -277,10 +281,42 @@ def _fork_form(session_id: str, note: dict) -> str:
     )
 
 
+def _is(count: int) -> str:
+    return "is" if count == 1 else "are"
+
+
+def _allow_form(session_id: str, release: lectures.Release, targets: Sequence[lectures.Target]) -> str:
+    """클라우드 처리 허용 for the targets of one Release below cloud_allowed: the recordings, photos and files counted, and
+    each Capture's own value named apart from them, under them, as the Captures page does (#197 decision 1)."""
+    files = [target.policy for target in targets if target.ref.entity is Entity.ATTACHMENT]
+    owns = [target.policy for target in targets if target.ref.entity is Entity.CAPTURE]
+    held = []
+    if files:
+        whose = "a Capture" if len(release.captures) == 1 else "Captures holding the same bytes"
+        held.append(f"{_plural(len(files), '{n} recording, photo or file', '{n} recordings, photos and files')} of {whose} "
+                    f"{_is(len(files))} {', '.join(sorted(set(files)))}")
+    if owns:
+        held.append(f"{_plural(len(owns), CAPTURE_VALUE, CAPTURE_VALUES)} {_is(len(owns))} {', '.join(sorted(set(owns)))}")
+    if not owns:
+        goes = "it does not go" if len(files) == 1 else "they do not go"
+    elif not files:
+        goes = "what it holds does not go" if len(owns) == 1 else "what they hold does not go"
+    else:
+        goes = "they do not go"
+    fields = "".join(hidden(f"{FROM}{target.ref.id}", target.policy) for target in targets)
+    named = "".join(f"<br><small>Capture: {escape(own)} (명시값)</small>" for own in owns)
+    return (
+        f'<form method="post" action="/lectures/{escape(session_id)}/allow-cloud">{hidden("capture", release.captures[0])}{hidden("seed", new_id())}{fields}'
+        f"<p>{escape(' and '.join(held))}, so {goes} to the provider.{named} <button>클라우드 처리 허용</button> "
+        "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
+        "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
+    )
+
+
 def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     """What keeps the session's recordings, photos and files from their provider (decision 23, read by its intent; files
-    since PR6b). An input whose policy is not one a routed provider takes, for its job or for the note: by Capture, a
-    클라우드 처리 허용 form for those whose own policy is below cloud_allowed, and why for those held stricter
+    since PR6b). An input whose policy is not one a routed provider takes, for its job or for the note: by Release, a
+    클라우드 처리 허용 form for those a Target below cloud_allowed holds (#197), and why for those held stricter
     elsewhere. A job blocked for want of a provider, or by a provider kept off the allow-list, points to the Providers
     page instead, as no cloud permission would let it go; a file's text goes to the note without its page reading, so
     the file is still offered for the note's sake."""
@@ -300,7 +336,8 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
         return sendable(capability) and effective not in gateway.takes_in(snap, capability)
 
     inputs = lectures.session_inputs(snap, session_id)
-    allowable: dict[str, dict[str, str]] = {}
+    release_of = {capture_id: release for release in lectures.releases(snap, session_id) for capture_id in release.captures}
+    allowable: dict[str, tuple[lectures.Release, set[str]]] = {}
     stricter = []
     for each in inputs:
         effective = policy.effective_policy(snap, [f"blob:{each.sha256}"])
@@ -314,22 +351,15 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             held = sendable(own_capability) and (kept_by_policy(own_capability, effective) or kept_by_policy(Capability.GENERATE, effective))
         if not held:
             continue
-        own = each.attachment["cloud_policy"]
-        if own != lectures.CLOUD:
-            allowable.setdefault(each.capture["id"], {})[each.attachment["id"]] = own
+        release = release_of[each.capture["id"]]
+        below = {target.ref.id for target in release.holding(each.sha256) if target.policy != lectures.CLOUD}
+        if below:
+            allowable.setdefault(release.captures[0], (release, set()))[1].update(below)
         else:
-            stricter.append(f'<p class="warning">{files_of(snap, each.sha256)} is still held back: {escape(lectures.held_stricter(snap, each.sha256, each.capture['id']))}.</p>')
-    parts = []
-    for capture_id, seen in allowable.items():
-        fields = "".join(hidden(f"{FROM}{attachment_id}", own) for attachment_id, own in seen.items())
-        policies = ", ".join(sorted(set(seen.values())))
-        parts.append(
-            f'<form method="post" action="/lectures/{escape(session_id)}/allow-cloud">{hidden("capture", capture_id)}{hidden("seed", new_id())}{fields}'
-            f"<p>{_plural(len(seen), '{n} recording, photo or file', '{n} recordings, photos and files')} of a Capture {'is' if len(seen) == 1 else 'are'} "
-            f"{escape(policies)}, so {'it does' if len(seen) == 1 else 'they do'} not go to the provider. <button>클라우드 처리 허용</button> "
-            "<small>Makes them cloud_allowed: they and what is made of them may then go to the providers outside this computer "
-            "on the allow-list, and what they held back runs again, costing what it costs.</small></p></form>"
-        )
+            why = policy.held_stricter(snap, each.sha256, each.capture["id"], lectures.CLOUD).said
+            stricter.append(f'<p class="warning">{files_of(snap, each.sha256)} is still held back: {escape(why)}.</p>')
+    parts = [_allow_form(session_id, release, [target for target in release.targets.values() if target.ref.id in chosen])
+             for release, chosen in allowable.values()]
     blocked = [job for job in [*(lectures.input_job(snap, each) for each in inputs), lectures.note_job(snap, session_id)]
                if job is not None and job.state is JobState.BLOCKED]
     unset: set[Capability] = set()
@@ -480,14 +510,18 @@ async def allow_cloud_form(request: Request, session_id: str) -> Response:
     if admin.gateway is None:
         return page("Not allowed", '<p class="warning">This Hub runs without a provider gateway; nothing is sent to a provider.</p>', status=503)
     try:
-        done = await lectures.allow_cloud(admin.core, admin.runner.context, capture_id, seen, seed, now=admin.clock())
+        done = await lectures.allow_cloud(admin.core, admin.runner.context, session_id, capture_id, seen, seed, now=admin.clock())
     except lectures.NotAllowable as error:
         return refused(str(error))
     admin.runner.wake()
-    lost = [result for result in done.results if result["result"] == "conflict"]
-    if lost:
+    if done.lost:
+        files = sum(1 for ref in done.lost if ref.entity is Entity.ATTACHMENT)
+        owns = len(done.lost) - files
+        changed = [said for count, said in (
+            (files, _plural(files, "{n} recording, photo or file", "{n} recordings, photos and files")),
+            (owns, _plural(owns, CAPTURE_VALUE, CAPTURE_VALUES))) if count]
         return page("Not allowed", (
-            f'<p class="warning">{_plural(len(lost), "{n} recording, photo or file was", "{n} recordings, photos and files were")} changed since the page '
+            f'<p class="warning">{escape(" and ".join(changed))} {"was" if len(done.lost) == 1 else "were"} changed since the page '
             'was drawn, so the Hub kept what was there and retried nothing for it: see the <a href="/conflicts">Conflicts page</a>.</p>'
             f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>'
         ), status=409)

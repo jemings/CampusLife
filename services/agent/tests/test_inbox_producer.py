@@ -306,7 +306,7 @@ async def test_a_held_back_classification_of_a_file_filed_into_a_session_sends_n
         [held] = await hub.jobs(CLASSIFY)
         attachment = capture["attachments"][0]["id"]
         await relate(hub, f"attachment:{attachment}", f"item:{session}")
-        allowed = await lectures.allow_cloud(hub.core, hub.runner.context, capture["id"], {attachment: "local_only"}, new_id())
+        allowed = await lectures.allow_cloud(hub.core, hub.runner.context, session, capture["id"], {attachment: "local_only"}, new_id())
         await hub.settle()
         [job] = await hub.jobs(CLASSIFY)
         rows = await hub.suggestions()

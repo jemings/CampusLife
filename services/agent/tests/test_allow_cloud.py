@@ -47,7 +47,7 @@ async def replanned(hub, session):
 
 
 async def allowed(hub, capture, seen, seed=None):
-    return await lectures.allow_cloud(hub.core, hub.runner.context, capture["id"], seen, seed or new_id())
+    return await lectures.allow_cloud(hub.core, hub.runner.context, session_of(capture), capture["id"], seen, seed or new_id())
 
 
 async def attachment(hub, attachment_id):

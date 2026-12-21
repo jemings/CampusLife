@@ -257,10 +257,21 @@ class Input:
 
 
 def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
-    """The audio_segment, photo and file Attachments about the session, linked one by one or by their Capture: by
-    Capture (created_at, id), a Capture's segments in seq order before its photos and files in the order committed; a
-    Blob once, as a segment or a photo when it is one, whichever Capture came first, so its place on the recording and
-    its citation are the recording's (PR6d Fix 1)."""
+    """The audio_segment, photo and file Attachments about the session (_about_session), a Blob once, as a segment or
+    a photo when it is one, whichever Capture came first, so its place on the recording and its citation are the
+    recording's (PR6d Fix 1)."""
+    chosen: dict[str, tuple[int, Input]] = {}
+    for position, each in enumerate(_about_session(runner, session_id)):
+        kept = chosen.get(each.sha256)
+        if kept is None or kept[1].is_file and each.attachment["role"] in UPSTREAM:
+            chosen[each.sha256] = (position, each)
+    return [each for _, each in sorted(chosen.values(), key=lambda kept: kept[0])]
+
+
+def _about_session(runner: Tx | Snapshot, session_id: str) -> list[Input]:
+    """Every audio_segment, photo and file Attachment about the session, linked one by one or by their Capture, the
+    same bytes as often as Captures hold them: by Capture (created_at, id), a Capture's segments in seq order before
+    its photos and files in the order committed."""
     sources = runner.execute(
         "SELECT json_extract(data, '$.from') FROM relations WHERE json_extract(data, '$.type') = 'about' AND json_extract(data, '$.to') = ?",
         (f"{Entity.ITEM}:{session_id}",),
@@ -283,12 +294,7 @@ def session_inputs(runner: Tx | Snapshot, session_id: str) -> list[Input]:
         if captures[capture_id] is not None:
             held.append((rowid, attachment, captures[capture_id]))
     held.sort(key=lambda each: (each[2]["created_at"], each[2]["id"], each[1]["role"] != "audio_segment", each[1].get("seq", 0), each[0]))
-    chosen: dict[str, tuple[int, Input]] = {}
-    for position, (_, attachment, capture) in enumerate(held):
-        kept = chosen.get(attachment["blob_sha256"])
-        if kept is None or kept[1].is_file and attachment["role"] in UPSTREAM:
-            chosen[attachment["blob_sha256"]] = (position, Input(attachment, capture))
-    return [each for _, each in sorted(chosen.values(), key=lambda kept: kept[0])]
+    return [Input(attachment, capture) for _, attachment, capture in held]
 
 
 def sessions_about(runner: Tx | Snapshot, attachments: Iterable[dict]) -> list[str]:
@@ -652,14 +658,53 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
 
 CLOUD = "cloud_allowed"
 LOOSENED_FROM = ("blocked", "local_only")
-"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session."""
+"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session, or of the
+own value of its Capture."""
 LET_GO = ("applied", "duplicate")
+
+
+@dataclass(frozen=True)
+class Target:
+    """What 클라우드 처리 허용 patches (#197 decision 2): an input Attachment of a lecture Capture, or the Capture itself
+    while it has a cloud_policy of its own, which is in the minimum over each of its inputs (#187 decision 2)."""
+
+    ref: EntityRef
+    policy: str
+    """Its cloud_policy, as the applier compares it."""
+    inputs: tuple[dict, ...]
+    """The input Attachments whose policy it is in: the file itself, or each of the Capture's."""
+
+    @property
+    def blobs(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(each["blob_sha256"] for each in self.inputs))
+
+
+@dataclass(frozen=True)
+class Release:
+    """The lecture Captures of a session one 클라우드 처리 허용 form lets go (#197 decision 5): those that hold the same
+    bytes, directly or through another of them, since the session reads those bytes once; and what it patches."""
+
+    captures: tuple[str, ...]
+    """Their ids in the session's order (_about_session); the first is the one the form names."""
+    targets: Mapping[str, Target]
+    """Each Target by id: a Capture's input Attachments (inputs_of), then the Capture when it has a value of its own."""
+
+    def holding(self, sha256: str) -> list[Target]:
+        """The targets whose policy is in the minimum over the Blob."""
+        return [target for target in self.targets.values() if sha256 in target.blobs]
+
+
+class NotAllowable(ValueError):
+    """The form names what is not a Target of the Capture's Release (another Capture's file, or the Capture once its own
+    value is removed), or a policy not below cloud_allowed: the page is to be drawn again."""
 
 
 @dataclass(frozen=True)
 class Allowed:
     results: tuple[dict, ...]
-    """The applier's result of each patch, in the order of the Attachment ids."""
+    """The applier's result of each patch, in the order of the ids the form named."""
+    patched: tuple[EntityRef, ...]
+    """What each of results patched."""
     retried: tuple[str, ...]
     """The jobs held back by a policy that run again: the Blobs' and their sessions' notes'."""
     regenerated: tuple[str, ...]
@@ -667,9 +712,10 @@ class Allowed:
     still_blocked: tuple[tuple[str, str], ...]
     """Each Blob a stricter policy still holds back, with why."""
 
-
-class NotAllowable(ValueError):
-    """The form names an Attachment that is not one of the Capture's recordings, photos and files, or a policy not below cloud_allowed."""
+    @property
+    def lost(self) -> list[EntityRef]:
+        """What changed since the page was drawn: its patch lost the compare-and-set."""
+        return [ref for ref, result in zip(self.patched, self.results) if result["result"] == "conflict"]
 
 
 def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
@@ -678,38 +724,69 @@ def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
     return [attachment for attachment in held if attachment.get("role") in UPSTREAM or attachment.get("role") in FILE_ROLES]
 
 
-def held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str) -> str:
-    """Why a Blob of the Capture is still held back from cloud_allowed (policy.held_stricter). A Capture's own value
-    is set through the Mutation API, and no Hub page lets it go yet (#197)."""
-    why = policy.held_stricter(runner, sha256, capture_id, CLOUD)
-    return f"{why.said}; no Hub page lets it go yet (#197)" if why.holds is policy.Holds.OWN_VALUE else why.said
+def releases(runner: Tx | Snapshot, session_id: str) -> list[Release]:
+    """Each lecture Capture of the session in one Release, with the others of the session that hold the same bytes."""
+    about = _about_session(runner, session_id)
+    captures = {each.capture["id"]: each.capture for each in about}
+    blobs = {capture_id: {each.sha256 for each in about if each.capture["id"] == capture_id} for capture_id in captures}
+    found: list[Release] = []
+    placed: set[str] = set()
+    for capture_id in captures:
+        if capture_id in placed:
+            continue
+        group, shared = {capture_id}, set(blobs[capture_id])
+        while joined := {other for other in captures if other not in group and blobs[other] & shared}:
+            group |= joined
+            shared.update(*(blobs[other] for other in joined))
+        placed |= group
+        found.append(_release(runner, [capture for each, capture in captures.items() if each in group]))
+    return found
+
+
+def _release(runner: Tx | Snapshot, captures: list[dict]) -> Release:
+    targets: dict[str, Target] = {}
+    for capture in captures:
+        inputs = tuple(inputs_of(runner, capture["id"]))
+        targets |= {each["id"]: Target(EntityRef(Entity.ATTACHMENT, each["id"]), each["cloud_policy"], (each,)) for each in inputs}
+        if (own := capture.get("cloud_policy")) is not None:
+            targets[capture["id"]] = Target(EntityRef(Entity.CAPTURE, capture["id"]), own, inputs)
+    return Release(tuple(capture["id"] for capture in captures), targets)
+
+
+def release_of(runner: Tx | Snapshot, session_id: str, capture_id: str) -> Release | None:
+    """The Release of the session the Capture is in; None for a Capture that is not the session's."""
+    return next((release for release in releases(runner, session_id) if capture_id in release.captures), None)
 
 
 async def allow_cloud(
-    core: Core, context: JobContext, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
+    core: Core, context: JobContext, session_id: str, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
 ) -> Allowed:
-    """클라우드 처리 허용 (decisions 10 and 23, and PR6b for files): the Capture's recordings, photos and files in
-    seen, each patched from the policy the page showed (D18) to cloud_allowed through the applier; then, in one
-    transaction, the jobs that policy held back run again: the BLOCKED policy_blocked jobs of each Blob let go (a file's
-    page reading among them), and those of the notes of the sessions they
-    are about (a note planned again lands on its own blocked job_key, fact A). When nothing is retried, a session whose
-    planned note is not its current note's job plans the note again under a nonce, since planning converges on an
-    earlier note job of the same job_key (fact B). The caller wakes the runner.
+    """클라우드 처리 허용 (decisions 10 and 23, PR6b for files, #197 for a Capture's own value): the Targets in seen of
+    the session's Release of the Capture (its recordings, photos and files, its own value while it has one, and the
+    same of the other Captures of the session holding the same bytes), each patched from the policy the page showed
+    (D18) to cloud_allowed through the applier; then, in one transaction, the jobs that policy held back run again: the
+    BLOCKED policy_blocked jobs of each Blob a let-go Target is in (a Capture's: each of its inputs; a file's page
+    reading among them), and those of the notes of the sessions they are about (a note planned again lands on its own
+    blocked job_key, fact A). When nothing is retried, a session whose planned note is not its current note's job plans
+    the note again under a nonce, since planning converges on an earlier note job of the same job_key (fact B). The
+    caller wakes the runner.
 
-    A patch that lost its compare-and-set (conflict) retries nothing; a Blob an open conflict, the Capture's own value
-    or another Capture holds stricter stays blocked and is named in still_blocked, with why (held_stricter). The patch and the retry are not one transaction: sent again,
-    the same seed makes the patches duplicates and the retry happens."""
-    held = {attachment["id"]: attachment for attachment in await core.db.read(lambda snap: inputs_of(snap, capture_id))}
-    if not seen or any(attachment_id not in held for attachment_id in seen) or any(policy not in LOOSENED_FROM for policy in seen.values()):
-        raise NotAllowable("Allow from the session's page: it names the recordings, photos and files of one Capture and what each is now.")
-    order = sorted(seen)
+    A patch that lost its compare-and-set (conflict) lets nothing go; a Blob an open conflict or anything outside the
+    Release holds stricter stays blocked and is named in still_blocked, with why (policy.held_stricter). The patch and
+    the retry are not one transaction: sent again, the same seed makes the patches duplicates and the retry happens."""
+    release = await core.db.read(lambda snap: release_of(snap, session_id, capture_id))
+    if (release is None or not seen or any(each not in release.targets for each in seen)
+            or any(policy not in LOOSENED_FROM for policy in seen.values())):
+        raise NotAllowable("Allow from the session's page, drawn again: it names the recordings, photos and files of the Captures it lets go, "
+                           "each Capture's own cloud_policy while it has one, and what each is now.")
+    targets = [release.targets[each] for each in sorted(seen)]
     patches = [
-        {"mutation_id": derived(seed, "allow_cloud", index), "op": "patch", "entity": "attachment", "id": attachment_id,
-         "set": {"cloud_policy": {"from": seen[attachment_id], "to": CLOUD}}}
-        for index, attachment_id in enumerate(order)
+        {"mutation_id": derived(seed, "allow_cloud", index), "op": "patch", "entity": target.ref.entity.value, "id": target.ref.id,
+         "set": {"cloud_policy": {"from": seen[target.ref.id], "to": CLOUD}}}
+        for index, target in enumerate(targets)
     ]
     results = await mutations.apply(core.db, patches, core.hub_device)
-    let_go = [held[attachment_id] for attachment_id, result in zip(order, results) if result["result"] in LET_GO]
+    let_go = list({each["id"]: each for target, result in zip(targets, results) if result["result"] in LET_GO for each in target.inputs}.values())
     at = now or datetime.now(UTC)
     gateway, registry = context.gateway, context.registry
 
@@ -717,23 +794,26 @@ async def allow_cloud(
         retried: list[str] = []
         still: list[tuple[str, str]] = []
         loose = []
-        for sha256 in dict.fromkeys(attachment["blob_sha256"] for attachment in let_go):
+        held_by: dict[str, str] = {}
+        for each in let_go:
+            held_by.setdefault(each["blob_sha256"], each["capture_id"])
+        for sha256, holder in held_by.items():
             if policy.effective_policy(tx, [f"blob:{sha256}"]) != CLOUD:
-                still.append((sha256, held_stricter(tx, sha256, capture_id)))
+                still.append((sha256, policy.held_stricter(tx, sha256, holder, CLOUD).said))
                 continue
             loose.append(sha256)
             retried += _retried(tx, f"blob:{sha256}", lambda job: True, at)
         sessions = sessions_about(tx, [attachment for attachment in let_go if attachment["blob_sha256"] in loose])
-        for session_id in sessions:
-            retried += _retried(tx, f"{Entity.ITEM}:{session_id}", lambda job: job.job_type == NOTE, at)
+        for noted in sessions:
+            retried += _retried(tx, f"{Entity.ITEM}:{noted}", lambda job: job.job_type == NOTE, at)
         regenerated: list[str] = []
         if not retried and gateway is not None:
             takes = gateway.takes_in(tx, Capability.GENERATE)
-            for session_id in sessions:
-                planned = _note_again(tx, registry, session_id, takes, derived(seed, f"note:{session_id}", 0), core.blobs)
+            for noted in sessions:
+                planned = _note_again(tx, registry, noted, takes, derived(seed, f"note:{noted}", 0), core.blobs)
                 if planned is not None:
                     regenerated.append(registry.enqueue(tx, planned).id)
-        return Allowed(tuple(results), tuple(retried), tuple(regenerated), tuple(still))
+        return Allowed(tuple(results), tuple(target.ref for target in targets), tuple(retried), tuple(regenerated), tuple(still))
 
     return await core.db.write(run_again)
 
