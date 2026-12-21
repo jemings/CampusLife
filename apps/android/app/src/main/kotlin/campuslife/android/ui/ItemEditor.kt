@@ -4,6 +4,7 @@ import campuslife.android.agenda.AgendaList
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.EntityRef
 import campuslife.android.data.UserData
+import campuslife.wire.DateValue
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import campuslife.wire.wireJson
@@ -27,7 +28,25 @@ import kotlinx.serialization.json.JsonObject
  */
 class ItemEditor(private val data: UserData, private val scope: CoroutineScope) {
     /** The due time being typed for [itemId], on Seoul's clock, and whether its reminders move with it. */
-    data class DueDraft(val itemId: String, val date: String, val time: String, val moveReminders: Boolean)
+    data class DueDraft(
+        val itemId: String,
+        val date: String,
+        val time: String,
+        val moveReminders: Boolean,
+        /** What the typing started from, as drawn: the save compares with it and sends it as `seen` (D18). */
+        val drawn: Drawn,
+    )
+
+    /**
+     * The due time and reminders [startDue] drew: the `due_at` and `fields.reminders` JSON as cached, which go out as
+     * `seen`, and the shape and value they read as. A value another device wrote while the user typed is not taken in:
+     * the save goes out over what was drawn, and the Hub answers it with a conflict.
+     */
+    data class Drawn(val dueJson: JsonElement, val due: DateValue?, val allDay: Boolean, val remindersJson: JsonElement) {
+        private val fields = JsonObject(mapOf("reminders" to remindersJson))
+        val held: List<Instant>? get() = ItemEdits.held(fields)
+        val readable: List<Instant> get() = ItemEdits.readable(fields)
+    }
 
     /** A reminder being typed for [itemId], on Seoul's clock. */
     data class ReminderDraft(val itemId: String, val date: String, val time: String)
@@ -69,8 +88,10 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
 
     /** Starts typing a new due time for [view], from the one it shows, its reminders moving with it. */
     fun startDue(view: UserData.ItemView) {
-        val (date, time) = ItemEdits.dueText(AgendaList.itemOf(view)?.dueAt)
-        dueDraft.value = DueDraft(view.id, date, time, moveReminders = true)
+        val item = AgendaList.itemOf(view)
+        val drawn = Drawn(view.row["due_at"] ?: JsonNull, item?.dueAt, item?.allDay == true, fieldsOf(view)["reminders"] ?: JsonNull)
+        val (date, time) = ItemEdits.dueText(drawn.due)
+        dueDraft.value = DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
         refused.value = null
     }
 
@@ -89,12 +110,12 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     /** What saving the due time typed for [view] does ([ItemEdits.dueChange]); null while none is typed for it. */
     fun plan(view: UserData.ItemView): ItemEdits.DueChange? {
         val draft = dueDraft.value?.takeIf { it.itemId == view.id } ?: return null
-        val item = AgendaList.itemOf(view) ?: return null
+        val drawn = draft.drawn
         return ItemEdits.dueChange(
-            item.dueAt,
-            item.allDay == true,
-            ItemEdits.held(item.fields),
-            ItemEdits.readable(item.fields),
+            drawn.due,
+            drawn.allDay,
+            drawn.held,
+            drawn.readable,
             draft.date,
             draft.time,
             draft.moveReminders,
@@ -102,8 +123,8 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     }
 
     /**
-     * Saves the due time typed for [view] in one patch with the reminders it moves, as the Hub's Item form does; a due
-     * time left as drawn writes nothing and closes the typing.
+     * Saves the due time typed for [view] in one patch with the reminders it moves, as the Hub's Item form does, over
+     * what [startDue] drew; a due time left as drawn writes nothing and closes the typing.
      */
     fun saveDue(view: UserData.ItemView) {
         val plan = when (val change = plan(view)) {
@@ -112,13 +133,14 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
             is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
             is ItemEdits.DueChange.Saves -> change.move
         }
+        val drawn = dueDraft.value?.drawn ?: return
         val changes = mutableMapOf(ItemEdits.DUE to ItemEdits.json(plan.to))
-        val seen = mutableMapOf(ItemEdits.DUE to (view.row["due_at"] ?: JsonNull))
+        val seen = mutableMapOf(ItemEdits.DUE to drawn.dueJson)
         plan.reminders?.let { moved ->
             when (val checked = ItemEdits.checked(moved)) {
                 is ItemEdits.Checked.Ok -> {
                     changes[ItemEdits.REMINDERS] = ItemEdits.json(checked.reminders)
-                    seen[ItemEdits.REMINDERS] = fieldsOf(view)["reminders"] ?: JsonNull
+                    seen[ItemEdits.REMINDERS] = drawn.remindersJson
                 }
                 is ItemEdits.Checked.Refused -> return refuse(view.id, checked.why)
             }

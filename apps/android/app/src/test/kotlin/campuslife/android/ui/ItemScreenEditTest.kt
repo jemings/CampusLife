@@ -272,6 +272,36 @@ class ItemScreenEditTest {
         assertEquals(emptyList<Patch>(), sentPatches())
     }
 
+    /**
+     * #117 PR3 re-review: another device's due time pulled while the user types is not taken in. The save goes out over
+     * what was drawn, so the Hub answers a real change with a conflict instead of undoing the other device's edit.
+     */
+    @Test
+    fun `a due time another device moved while it was typed is neither saved over nor taken as the drawn one`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+        pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":["2026-03-08T00:00:00.000Z"]}""", "\"2026-03-07T01:00:00.000Z\""))
+        val now = runBlocking {
+            withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && it.row["due_at"] == JsonPrimitive("2026-03-07T01:00:00.000Z") } } }
+        }.first { it.id == TASK }
+
+        model.editor.saveDue(now)
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        model.editor.startDue(drawn)
+        pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":["2026-03-08T00:00:00.000Z"]}""", "\"2026-03-07T01:00:00.000Z\""))
+        model.editor.typeDue("2026-03-05", "12:00")
+        model.editor.saveDue(now)
+
+        assertEquals(
+            mapOf(
+                DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")),
+                REMINDERS to SetEntry(Seen.Value(json(HELD)), json("""["2026-03-05T02:00:00.000Z","2026-03-04T14:00:00.000Z"]""")),
+            ),
+            sentPatches().single().set,
+        )
+    }
+
     @Test
     fun `a due time typed outside the years the contract writes is refused on the screen and never queued`() {
         show(TASK)
