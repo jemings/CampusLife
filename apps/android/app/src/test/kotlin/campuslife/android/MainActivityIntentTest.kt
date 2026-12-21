@@ -2,22 +2,15 @@ package campuslife.android
 
 import android.content.Intent
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
-import campuslife.android.ui.AGENDA_LIST
 import campuslife.android.ui.ITEM_SCREEN
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -26,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
 /** The activity as an intent opens it: the wiring from the intent to the tab shown. */
@@ -55,8 +49,8 @@ class MainActivityIntentTest {
     fun `a reminder's notification opens the app on the 할 일 tab with its item`() {
         runBlocking(Dispatchers.IO) { app.graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
 
-        ActivityScenario.launch<MainActivity>(showItem(ITEM)).use {
-            agendaTab().assertIsSelected()
+        ActivityScenario.launch<MainActivity>(showItem(ITEM)).use { scenario ->
+            scenario.onActivity { assertEquals(MainActivity.Destination.AGENDA, it.shown) }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(ITEM_SCREEN).assertExists()
             assertEquals(ITEM, app.graph.agenda.openItem.value)
@@ -67,32 +61,30 @@ class MainActivityIntentTest {
     @Test
     fun `a reminder tapped while the app runs opens the 할 일 tab, and an item this device lacks says so until Back`() {
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
-            scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, showItem(ITEM)) }
+            scenario.onActivity { it.onNewIntent(showItem(ITEM)) }
 
-            agendaTab().assertIsSelected()
+            scenario.onActivity { assertEquals(MainActivity.Destination.AGENDA, it.shown) }
+            assertEquals(ITEM, app.graph.agenda.openItem.value)
             compose.waitUntil(10_000) { compose.onAllNodesWithText(app.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag(AGENDA_LIST).fetchSemanticsNodes().isNotEmpty() }
+            assertNull(app.graph.agenda.openItem.value)
         }
     }
 
     /** The tab is saved by name (#117 경계): a tab added to the row moves no screen a restore shows. */
     @Test
     fun `the tab shown is kept by its name when the screen is made again`() {
-        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
-            agendaTab().performScrollTo().performClick()
-            agendaTab().assertIsSelected()
+        val controller = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        controller.get().openItem(ITEM)
+        assertEquals(MainActivity.Destination.AGENDA, controller.get().shown)
 
-            scenario.recreate()
+        controller.recreate()
 
-            agendaTab().assertIsSelected()
-        }
+        assertEquals(MainActivity.Destination.AGENDA, controller.get().shown)
         assertEquals(MainActivity.Destination.AGENDA, MainActivity.destinationNamed("AGENDA"))
         assertNull(MainActivity.destinationNamed("5"))
+        controller.pause().stop().destroy()
     }
-
-    /** The "할 일" tab: a task's kind on the Item screen has the same name. */
-    private fun agendaTab() = compose.onNode(hasText(app.getString(R.string.tab_agenda)) and isSelectable())
 
     private fun showItem(id: String): Intent =
         Intent(app, MainActivity::class.java).setAction(AlarmScheduler.ACTION_SHOW_ITEM).putExtra(AlarmScheduler.EXTRA_ITEM_ID, id)

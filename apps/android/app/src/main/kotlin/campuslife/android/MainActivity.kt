@@ -42,6 +42,9 @@ import kotlin.concurrent.thread
 class MainActivity : ComponentActivity() {
     private var tab by mutableStateOf(Destination.LINK)
 
+    /** The tab shown, for the tests of what an intent or a restore opens. */
+    internal val shown: Destination get() = tab
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,7 +118,8 @@ class MainActivity : ComponentActivity() {
         (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
-    override fun onNewIntent(intent: Intent) {
+    /** Public so a test hands it an intent as the system does when a notification is tapped while the app runs. */
+    public override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action in RECORDING || intent.action == AlarmScheduler.ACTION_SHOW_ITEM) {
