@@ -130,12 +130,11 @@ object ItemEdits {
         move: Boolean,
     ): DueChange {
         val (drawnDate, drawnTime) = dueText(drawn)
-        if (date.trim() == drawnDate && (allDay || time.trim() == drawnTime)) return DueChange.Unchanged
         val tz = (drawn as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
         val to = typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
         val written = when (to) {
-            is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { it.instant.atOffset(ZoneOffset.UTC).year in YEARS }
-            is DateValue.On -> to.takeIf { it.day.date.year in YEARS }
+            is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { true }
+            is DateValue.On -> to.takeIf { true }
         } ?: return DueChange.Refused(Refusal.OUT_OF_YEARS)
         val planned = dueMove(held.orEmpty(), drawn, written, move && held != null)
         return DueChange.Saves(if (held == null) planned.copy(late = Reminders.late(written, readable)) else planned)
@@ -168,7 +167,7 @@ object ItemEdits {
      * reminders [held], they move with it ([Reminders.moved]); the reminders that then ring after [to] are warned of.
      */
     fun dueMove(held: List<Instant>, from: DateValue?, to: DateValue, move: Boolean): DueMove {
-        val moving = move && from != null && held.isNotEmpty()
+        val moving = move && from != null
         val moved = if (moving && from != null) Reminders.moved(held, from, to) else null
         return DueMove(to, moved, Reminders.late(to, moved ?: held), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
     }
