@@ -102,12 +102,15 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
 
     /**
-     * The ids of the Items a Mutation of this device is of that the Hub answered with a conflict, none or only some of
-     * its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5).
+     * The ids of the Items whose latest answered Mutation from this device the Hub answered with a conflict, none or
+     * only some of its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5). A
+     * later answer, as an applied edit, takes the line away.
      */
     fun observeConflicted(): Flow<Set<String>> =
         db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
-            answers.filter { answer -> answer.result?.let(::lostAKey) == true }.mapTo(HashSet()) { it.id }
+            answers.groupBy { it.id }
+                .filterValues { kept -> kept.maxBy { it.seq }.result?.let(::lostAKey) == true }
+                .keys
         }
 
     private fun lostAKey(result: String): Boolean =

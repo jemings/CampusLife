@@ -133,8 +133,8 @@ interface OutboxDao {
     )
     fun lastOf(entity: String, entityId: String): OutboxRow?
 
-    /** The answers the Outbox keeps of the Mutations of [entity], whatever their state, as they change. */
-    @Query("SELECT entity_id AS id, result FROM mutation_outbox WHERE entity = :entity AND result IS NOT NULL")
+    /** The answers the Outbox keeps of the Mutations of [entity], whatever their state, in the order queued, as they change. */
+    @Query("SELECT seq, entity_id AS id, result FROM mutation_outbox WHERE entity = :entity AND result IS NOT NULL ORDER BY seq")
     fun observeAnswersOf(entity: String): Flow<List<EntityAnswer>>
 
     @Query(REVIEW_LAYERS)
@@ -190,8 +190,8 @@ data class ReviewLayer(
     val result: String?,
 )
 
-/** The answer the Hub gave to a Mutation of the row [id], as kept. */
-data class EntityAnswer(val id: String, val result: String?)
+/** The answer the Hub gave to the Mutation [seq] of the row [id], as kept. */
+data class EntityAnswer(val seq: Long, val id: String, val result: String?)
 
 /** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)

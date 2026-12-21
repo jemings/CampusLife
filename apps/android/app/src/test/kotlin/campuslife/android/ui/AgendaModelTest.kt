@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.agenda.AgendaList
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.EntityRef
 import campuslife.android.data.HubCopies
 import campuslife.android.data.SyncMeta
 import campuslife.android.data.SyncStore
@@ -15,6 +16,7 @@ import campuslife.android.data.UserData
 import campuslife.wire.Change
 import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
+import campuslife.wire.MutableEntity
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
@@ -267,6 +269,42 @@ class AgendaModelTest {
 
         assertEquals(1, sentPatches().size)
         assertNull(live.lastCheck.value)
+    }
+
+    @Test
+    fun `an edit applied after a conflict takes the conflict line away`() {
+        pull(task(TASK, "보고서", "planned"))
+        model.check(row(TASK))
+        answer(MutationOutcome.CONFLICT)
+        assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
+
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), mapOf("title" to JsonPrimitive("보고서 2")), mapOf("title" to JsonPrimitive("보고서")))
+        answer(MutationOutcome.APPLIED)
+
+        assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
+        assertEquals(emptySet<String>(), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK !in it } } })
+    }
+
+    @Test
+    fun `a conflict answered after an applied edit shows the line`() {
+        pull(task(TASK, "보고서", "planned"))
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), mapOf("title" to JsonPrimitive("보고서 2")), mapOf("title" to JsonPrimitive("보고서")))
+        answer(MutationOutcome.APPLIED)
+        model.check(row(TASK))
+        answer(MutationOutcome.CONFLICT)
+
+        assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
+    }
+
+    /** Answers the one Mutation waiting: a conflict wrote none of its keys. */
+    private fun answer(outcome: MutationOutcome) {
+        val id = sync.nextBatch().single().mutationId
+        val result = if (outcome == MutationOutcome.CONFLICT) {
+            MutationResult(id, outcome, appliedFields = emptyList(), conflictedFields = listOf(PROGRESS))
+        } else {
+            MutationResult(id, outcome)
+        }
+        sync.onResults(listOf(result))
     }
 
     /** A clock whose instant is [now]'s, in any zone asked. */
