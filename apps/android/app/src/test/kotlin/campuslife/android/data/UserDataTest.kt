@@ -93,6 +93,52 @@ class UserDataTest {
         assertEquals(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = fields), create.data)
     }
 
+    /** #117 decision 7: a repeat's Items are queued in one local transaction, all or none, and replanned once. */
+    @Test
+    fun `createAll queues every Item in one transaction, in order, and reports one write`() {
+        var writes = 0
+        val all = UserData(db) { writes += 1 }
+        val made = (1..3).map { ItemData(kind = ItemKind.EVENT, title = "스터디 $it", fields = JsonObject(emptyMap())) }
+
+        val ids = all.createAll(made)
+
+        assertEquals(1, writes)
+        val creates = sent().map { it as CreateItem }
+        assertEquals(ids, creates.map { it.id })
+        assertEquals(made, creates.map { it.data })
+    }
+
+    @Test
+    fun `the Items createAll makes and their creates take UUIDv4 ids made there, one each`() {
+        val made = List(3) { ItemData(kind = ItemKind.EVENT, title = "스터디", fields = JsonObject(emptyMap())) }
+
+        val ids = items.createAll(made)
+
+        val creates = sent().map { it as CreateItem }
+        for (id in ids + creates.map { it.mutationId }) {
+            val uuid = UUID.fromString(id)
+            assertEquals(id, 4, uuid.version())
+            assertEquals(id, 2, uuid.variant())
+        }
+        assertEquals(6, (ids + creates.map { it.mutationId }).toSet().size)
+    }
+
+    @Test
+    fun `createAll with one Item refused queues none of them and reports no write`() {
+        var writes = 0
+        val all = UserData(db) { writes += 1 }
+        val made = listOf(
+            ItemData(kind = ItemKind.EVENT, title = "스터디 1", fields = JsonObject(emptyMap())),
+            ItemData(kind = ItemKind.EVENT, title = "", fields = JsonObject(emptyMap())),
+        )
+
+        assertThrows(IllegalArgumentException::class.java) { all.createAll(made) }
+
+        assertEquals(0, writes)
+        assertEquals(emptyList<Mutation>(), sent())
+        assertEquals(emptyList<UserData.ItemView>(), shown())
+    }
+
     @Test
     fun `an applied create shows until the pull that brings the Hub's row`() {
         val id = items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))

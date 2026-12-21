@@ -9,6 +9,7 @@ import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import campuslife.wire.wireJson
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,21 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     /** Why the last edit of [itemId] was not queued. */
     data class Refused(val itemId: String, val why: ItemEdits.Refusal)
 
+    /** This editor's last write of a key: what it went over, what it wrote, the drawing pressed, and whether it is stored. */
+    private class Own(val over: JsonElement, val wrote: JsonElement, val pressedOn: UserData.ItemView) {
+        @Volatile
+        var stored = false
+    }
+
+    /**
+     * This editor's last write of each (Item, key). A second edit pressed before the first is drawn goes over the first
+     * (D18), not over the value both were pressed on: so it does when pressed on the same drawing, or while the first is
+     * not yet stored and the screen still draws what it went over, as no drawing can hold it yet. Any other drawing is
+     * what the screen shows, this device's write or another's or an answer that took it back, and the edit goes over it.
+     * It is not a draft: it ends with the next drawing, not with the screen.
+     */
+    private val own = ConcurrentHashMap<Pair<String, String>, Own>()
+
     private val dueDraft = MutableStateFlow<DueDraft?>(null)
     private val reminderDraft = MutableStateFlow<ReminderDraft?>(null)
     private val refused = MutableStateFlow<Refused?>(null)
@@ -65,7 +81,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
         val value = to?.let { wireJson.encodeToJsonElement(Progress.serializer(), it) } ?: JsonNull
-        write(view.id, mapOf(ItemEdits.PROGRESS to value), mapOf(ItemEdits.PROGRESS to (fieldsOf(view)["progress"] ?: JsonNull)))
+        write(view, mapOf(ItemEdits.PROGRESS to value), mapOf(ItemEdits.PROGRESS to over(view, ItemEdits.PROGRESS)))
     }
 
     fun typeReminder(itemId: String, date: String, time: String) {
@@ -84,20 +100,23 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
         val draft = reminderDraft.value?.takeIf { it.itemId == view.id } ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
-        val held = ItemEdits.held(fieldsOf(view)) ?: return
-        if (writeReminders(view, ItemEdits.added(held, at))) reminderDraft.value = null
+        val over = remindersOver(view)
+        val held = ItemEdits.held(JsonObject(mapOf("reminders" to over))) ?: return
+        if (writeReminders(view, over, ItemEdits.added(held, at))) reminderDraft.value = null
     }
 
     fun removeReminder(view: UserData.ItemView, at: Instant) {
         if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
-        val held = ItemEdits.held(fieldsOf(view)) ?: return
-        writeReminders(view, ItemEdits.removed(held, at))
+        val over = remindersOver(view)
+        val held = ItemEdits.held(JsonObject(mapOf("reminders" to over))) ?: return
+        writeReminders(view, over, ItemEdits.removed(held, at))
     }
 
     /** Starts typing a new due time for [view], from the one it shows, its reminders moving with it. */
     fun startDue(view: UserData.ItemView) {
         val item = AgendaList.itemOf(view)
-        val drawn = Drawn(view.row["due_at"] ?: JsonNull, item?.dueAt, item?.allDay == true, fieldsOf(view)["reminders"] ?: JsonNull)
+        val dueJson = over(view, ItemEdits.DUE)
+        val drawn = Drawn(dueJson, ItemEdits.dateValue(dueJson) ?: item?.dueAt, item?.allDay == true, remindersOver(view))
         val (date, time) = ItemEdits.dueText(drawn.due)
         dueDraft.value = DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
         refused.value = null
@@ -154,15 +173,14 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
             }
         }
         dueDraft.value = null
-        write(view.id, changes, seen)
+        write(view, changes, seen)
     }
 
-    /** Queues the reminders [checked] allows over the array [view] holds; false when it refused them. */
-    private fun writeReminders(view: UserData.ItemView, checked: ItemEdits.Checked): Boolean = when (checked) {
+    /** Queues the reminders [checked] allows over the array [over]; false when it refused them. */
+    private fun writeReminders(view: UserData.ItemView, over: JsonElement, checked: ItemEdits.Checked): Boolean = when (checked) {
         is ItemEdits.Checked.Ok -> {
             refused.value = null
-            val held = fieldsOf(view)["reminders"] ?: JsonNull
-            write(view.id, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to held))
+            write(view, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to over))
             true
         }
         is ItemEdits.Checked.Refused -> {
@@ -171,16 +189,40 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         }
     }
 
+    /**
+     * Ends the typing of a due time and a reminder, and what was refused: the Item screen closed, another Item opened or
+     * the tab left. A screen made again, as turned or folded, keeps them, as the model outlives it.
+     */
+    fun clear() {
+        dueDraft.value = null
+        reminderDraft.value = null
+        refused.value = null
+    }
+
+    private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
+
+    /** What an edit of [key] pressed on [view] goes over ([own]). */
+    private fun over(view: UserData.ItemView, key: String): JsonElement {
+        val drawn = ItemEdits.valueOf(view.row, key)
+        val mine = own[view.id to key] ?: return drawn
+        if (mine.pressedOn === view || (!mine.stored && drawn == mine.over)) return mine.wrote
+        own.remove(view.id to key, mine)
+        return drawn
+    }
+
     private fun refuse(itemId: String, why: ItemEdits.Refusal) {
         refused.value = Refused(itemId, why)
     }
 
     /** An Item gone from this device meanwhile, as to the trash on another, takes no write. */
-    private fun write(itemId: String, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>) {
+    private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>) {
+        val mine = changes.map { (key, to) -> Own(seen[key] ?: JsonNull, to, view).also { own[view.id to key] = it } }
         scope.launch {
             try {
-                data.patch(EntityRef(MutableEntity.ITEM, itemId), changes, seen)
+                data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen)
             } catch (_: IllegalArgumentException) {
+            } finally {
+                mine.forEach { it.stored = true }
             }
         }
     }
