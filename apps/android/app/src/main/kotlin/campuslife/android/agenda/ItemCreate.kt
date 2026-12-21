@@ -83,7 +83,7 @@ object ItemCreate {
         if (draft.kind !in KINDS) return Checked.Refused(Refusal.NOT_A_KIND)
         val title = draft.title.trim()
         if (title.isEmpty()) return Checked.Refused(Refusal.NO_TITLE)
-        val shown = draft
+        val shown = shown(draft)
         return if (shown.repeat) repeat(shown, title) else single(shown, title)
     }
 
@@ -138,10 +138,10 @@ object ItemCreate {
         }
         // The end is a moment of its own, as the Hub form's ends_at: on its own day, or the start's when none is typed.
         if (draft.endTime.isBlank() && lastDay != null) return Checked.Refused(Refusal.NOT_A_TIME)
-        val ends = if (draft.endTime.isBlank()) null else moment(day, draft.endTime) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        val ends = if (draft.endTime.isBlank()) null else moment(lastDay ?: day, draft.endTime) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         if (ends != null && !holds(ends)) return Checked.Refused(Refusal.OUT_OF_YEARS)
         // An end at the start is taken, one before it is not (item.json x-range-order, not strict).
-        if (ends != null && !ends.isAfter(at)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
+        if (ends != null && ends.isBefore(at)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
         return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, startsAt = DateValue.At(at), endsAt = ends?.let(DateValue::At), fields = fields)))
     }
 
@@ -155,7 +155,7 @@ object ItemCreate {
         if (draft.until.isBlank()) return Checked.Refused(Refusal.NO_UNTIL)
         val until = date(draft.until) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         if (from.year !in YEARS || until.year !in YEARS) return Checked.Refused(Refusal.OUT_OF_YEARS)
-        if (!until.isAfter(from)) return Checked.Refused(Refusal.UNTIL_BEFORE_FROM)
+        if (until.isBefore(from)) return Checked.Refused(Refusal.UNTIL_BEFORE_FROM)
         val weekdays = draft.weekdays.sorted()
         if (daysOf(weekdays, from, until) > REPEAT_LIMIT) return Checked.Refused(Refusal.TOO_MANY)
         val rule = LocalTimeRule(weekdays, start, end, DISPLAY_ZONE, from, until)

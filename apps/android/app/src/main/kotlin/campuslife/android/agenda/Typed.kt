@@ -16,5 +16,5 @@ object Typed {
     fun time(text: String): LocalTime? = runCatching { LocalTime.parse(text.trim(), TIME) }.getOrNull()
 
     private val DATE: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT)
-    private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
 }
