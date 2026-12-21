@@ -208,7 +208,7 @@ def test_the_reminder_vectors_cover_what_each_language_must_agree_on():
         "by_the_length_of_an_instant_move", "across_midnight_in_seoul", "by_the_days_of_an_all_day_move",
         "an_all_day_move_keeps_the_wall_clock_across_summer_time", "a_date_to_a_time_has_no_length",
         "out_of_the_years_of_an_instant", "in_their_own_order", "a_wall_time_summer_time_repeats_is_its_first",
-        "two_reminders_the_move_makes_one_keep_the_first",
+        "two_reminders_the_move_makes_one_keep_the_first", "two_on_one_day_stay_two", "a_move_past_the_last_year",
     }
 
 
