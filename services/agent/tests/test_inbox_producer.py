@@ -22,7 +22,7 @@ from campuslife_hub import capture_policy, classify, inbox, ingest, jobs, lectur
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY, INSTRUCTIONS
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.pipelines import build_registry
-from campuslife_hub.lectures import OCR, OCR_TEXT
+from campuslife_hub.lectures import LECTURE_NOTE, OCR, OCR_TEXT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.store import Entity, EntityRef
@@ -298,7 +298,8 @@ async def relate(hub, source, target):
 
 
 async def test_a_held_back_classification_of_a_file_filed_into_a_session_sends_nothing_when_the_session_lets_it_go(tmp_path):
-    """The job is judged again when it runs (Fix 1 F1): the file is a lecture's now, which the note reads."""
+    """The job is judged again when it runs (Fix 1 F1): the file is a lecture's now, which the note reads. The note is
+    what the allow plans (#203 decision 4), so the only proposals are the note's."""
     async with lecture_hub(tmp_path, answer=classifying(), inbox=True) as hub:
         session = await hub.session()
         capture = await hub.unfiled(NOTICE, policy="local_only")
@@ -311,10 +312,12 @@ async def test_a_held_back_classification_of_a_file_filed_into_a_session_sends_n
         [job] = await hub.jobs(CLASSIFY)
         rows = await hub.suggestions()
         made = await hub.artifacts(CLASSIFICATION)
+        [note] = await hub.artifacts(LECTURE_NOTE)
 
     assert held.id in allowed.retried
     assert (job.state, job.outcome_code) == (JobState.FAILED, None) and "filed" in job.error
-    assert classified(hub) == [] and rows == [] and made == []
+    assert classified(hub) == [] and made == []
+    assert {row["source_artifact_id"] for row in rows} <= {note["id"]}
 
 
 async def test_a_held_back_classification_of_a_file_filed_into_a_course_sends_nothing_when_the_captures_page_lets_it_go(tmp_path):
