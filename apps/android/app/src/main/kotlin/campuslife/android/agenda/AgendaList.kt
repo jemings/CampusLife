@@ -7,8 +7,14 @@ import campuslife.wire.DateValue
 import campuslife.wire.Item
 import campuslife.wire.ItemKind
 import campuslife.wire.Progress
+import campuslife.wire.wireJson
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The "할 일" list (#117 decision 3): the entries [Agenda.entries] places within [window] of today, a course's classes
@@ -76,14 +82,66 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         fun window(today: LocalDate): DateRange = DateRange(today.minusDays(DAYS_BEFORE), today.plusDays(DAYS_AFTER))
 
         /** The list of [items] as shown on [today] in Seoul; [conflicted] are the ids of UserData.observeConflicted. */
-        fun of(items: List<UserData.ItemView>, conflicted: Set<String>, today: LocalDate): AgendaList =
-            AgendaList(emptyMap()).also { listOf(items, conflicted, today) }
+        fun of(items: List<UserData.ItemView>, conflicted: Set<String>, today: LocalDate): AgendaList {
+            val shown = items.associateBy { it.id }
+            // A row whose fields do not read is left out rather than the list: the agenda reads a lecture session's.
+            val wire = items.mapNotNull(::itemOf).filter { runCatching { it.typedFields() }.isSuccess }
+            val sunday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+            val dated = Agenda.entries(wire, window(today))
+                .filter { it.role != Agenda.Role.SESSION }
+                .mapNotNull { entry ->
+                    val view = shown.getValue(entry.item.id)
+                    val done = Agenda.isDone(entry.item.fields)
+                    bucketOf(entry.days, today, sunday, done)?.let { bucket ->
+                        bucket to row(view, entry.item, entry.role, entry.start, entry.end, entry.allDay, conflicted)
+                    }
+                }
+            val undated = wire
+                .filter { it.kind in CHECKABLE && it.startsAt == null && it.dueAt == null && !Agenda.isDone(it.fields) }
+                .sortedWith(compareBy<Item>({ it.title }, { it.id }))
+                .map { Bucket.UNDATED to row(shown.getValue(it.id), it, null, null, null, it.allDay == true, conflicted) }
+            return AgendaList((dated + undated).groupBy({ it.first }, { it.second }))
+        }
+
+        private fun bucketOf(days: DateRange, today: LocalDate, sunday: LocalDate, done: Boolean): Bucket? = when {
+            days.last < today -> if (done) null else Bucket.PAST
+            days.first <= today -> Bucket.TODAY
+            days.first <= sunday -> Bucket.THIS_WEEK
+            else -> Bucket.LATER
+        }
+
+        private fun row(
+            view: UserData.ItemView,
+            item: Item,
+            role: Agenda.Role?,
+            start: DateValue?,
+            end: DateValue?,
+            allDay: Boolean,
+            conflicted: Set<String>,
+        ) = Row(
+            itemId = item.id,
+            title = item.title,
+            kind = item.kind,
+            role = role,
+            start = start,
+            end = end,
+            allDay = allDay,
+            shownProgress = item.fields[PROGRESS] ?: JsonNull,
+            progress = Agenda.progressOf(item.fields),
+            pending = view.pending,
+            conflicted = item.id in conflicted,
+        )
 
         /**
          * The Item [view] shows, read as the contract's Item; null for one that does not read. A create not answered yet
          * has no rev and no schema_version, which the agenda does not read.
          */
-        fun itemOf(view: UserData.ItemView): Item? = view.let { null }
+        fun itemOf(view: UserData.ItemView): Item? =
+            runCatching { wireJson.decodeFromJsonElement(Item.serializer(), JsonObject(UNSENT + view.row)) }.getOrNull()
+
+        private val UNSENT: Map<String, JsonElement> =
+            mapOf("rev" to JsonPrimitive(0), "schema_version" to JsonPrimitive(1), "fields" to JsonObject(emptyMap()))
+        private const val PROGRESS = "progress"
         private const val UNDATED_KEY = "undated"
     }
 }

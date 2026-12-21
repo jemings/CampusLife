@@ -1,14 +1,23 @@
 package campuslife.android.ui
 
 import campuslife.android.agenda.AgendaList
+import campuslife.android.data.EntityRef
 import campuslife.android.data.UserData
+import campuslife.wire.DISPLAY_ZONE
+import campuslife.wire.MutableEntity
+import campuslife.wire.Progress
+import campuslife.wire.wireJson
 import java.time.Clock
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -34,7 +43,9 @@ class AgendaModel(
     val conflicted: StateFlow<Set<String>> = data.observeConflicted().stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     /** The list as shown today in Seoul; null until the first read. */
-    val list: StateFlow<AgendaList?> = MutableStateFlow<AgendaList?>(null).asStateFlow()
+    val list: StateFlow<AgendaList?> = combine(items, conflicted) { shown, lost ->
+        shown?.let { AgendaList.of(it, lost, today()) }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** The id of the Item the tab shows over the list; null for the list. */
     val openItem: StateFlow<String?> = opened.asStateFlow()
@@ -43,26 +54,50 @@ class AgendaModel(
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
     fun open(itemId: String) {
-        itemId.let {}
+        opened.value = itemId
     }
 
     fun close() {
-        opened.value = opened.value
+        opened.value = null
     }
 
     /** Marks [row] completed over the progress it showed (decision 4); "되돌리기" puts that back. */
     fun check(row: AgendaList.Row) {
-        row.let {}
+        if (!row.checkable || row.checked) return
+        undoing.value = Undo(row.itemId, row.shownProgress)
+        write(row.itemId, progress(Progress.COMPLETED), row.shownProgress)
     }
 
+    /** Takes a completed [row] back to planned: in_progress or blocked before it is not known here (decision 4). */
     fun uncheck(row: AgendaList.Row) {
-        row.let {}
+        if (!row.checkable || !row.checked) return
+        undoing.value = null
+        write(row.itemId, progress(Progress.PLANNED), row.shownProgress)
     }
 
+    /** Puts back the progress the last check wrote over, as that row showed it. */
     fun undo() {
-        undoing.value = undoing.value
+        val undo = undoing.value ?: return
+        undoing.value = null
+        write(undo.itemId, undo.before, progress(Progress.COMPLETED))
     }
 
-    /** A stub until the list is built: [clock] and [scope] are held for it. */
-    internal fun held(): Any = listOf(clock, scope)
+    /** An Item gone from this device meanwhile, as to the trash on another, takes no write. */
+    private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
+        scope.launch {
+            try {
+                data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen))
+            } catch (_: IllegalArgumentException) {
+                if (undoing.value?.itemId == itemId) undoing.value = null
+            }
+        }
+    }
+
+    private fun today(): LocalDate = LocalDate.now(clock.withZone(ZoneId.of(DISPLAY_ZONE)))
+
+    private fun progress(value: Progress): JsonElement = wireJson.encodeToJsonElement(Progress.serializer(), value)
+
+    private companion object {
+        const val PROGRESS = "fields.progress"
+    }
 }

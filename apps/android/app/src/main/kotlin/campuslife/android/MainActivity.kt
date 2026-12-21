@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.ui.AgendaScreen
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.DeviceNotSecure
@@ -104,7 +105,7 @@ class MainActivity : ComponentActivity() {
                                 list = inboxList,
                                 onOpenItem = ::openItem,
                             )
-                            Destination.AGENDA -> Unit
+                            Destination.AGENDA -> AgendaScreen(graph.agenda)
                         }
                     }
                 }
@@ -131,12 +132,13 @@ class MainActivity : ComponentActivity() {
 
     /** A reminder's notification names its Item: the "할 일" tab shows it, or that this device does not have it (#117 decision 8). */
     private fun showItem(intent: Intent?) {
-        intent?.let {}
+        itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
     /** An accepted Inbox card's Item, on the "할 일" tab (#117, #64). */
     internal fun openItem(itemId: String) {
-        itemId.let {}
+        (application as CampusLifeApplication).graph.agenda.open(itemId)
+        tab = Destination.AGENDA
     }
 
     /** A pre-class notification names its course: the recording screen has it chosen, and the user taps start (D19). */
@@ -179,6 +181,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
         private const val DESTINATION = "destination"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
+        private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
         /**
          * The tab an intent opens: a pre-class notification and a recording's notification open recording, a reminder's
@@ -186,14 +189,15 @@ class MainActivity : ComponentActivity() {
          */
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
+            AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
             else -> Destination.LINK
         }
 
         /** The Item a reminder's notification names, read once here; null for another intent or an id that is no UUID. */
         fun itemFor(intent: Intent?): String? =
-            intent?.let { null }
+            intent?.takeIf { it.action == AlarmScheduler.ACTION_SHOW_ITEM }?.getStringExtra(AlarmScheduler.EXTRA_ITEM_ID)?.takeIf(UUID::matches)
 
         /** The tab saved under [name]; null for a name this build does not have. */
-        fun destinationNamed(name: String): Destination? = name.let { null }
+        fun destinationNamed(name: String): Destination? = Destination.entries.firstOrNull { it.name == name }
     }
 }

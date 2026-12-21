@@ -6,6 +6,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
+import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
@@ -18,7 +19,6 @@ import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -105,7 +105,14 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * The ids of the Items a Mutation of this device is of that the Hub answered with a conflict, none or only some of
      * its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5).
      */
-    fun observeConflicted(): Flow<Set<String>> = flowOf(emptySet())
+    fun observeConflicted(): Flow<Set<String>> =
+        db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
+            answers.filter { answer -> answer.result?.let(::lostAKey) == true }.mapTo(HashSet()) { it.id }
+        }
+
+    private fun lostAKey(result: String): Boolean =
+        runCatching { wireJson.decodeFromString(MutationResult.serializer(), result).decided().result == MutationOutcome.CONFLICT }
+            .getOrDefault(false)
 
     /** Holding the transaction; false when every key was already at its value and nothing was queued. */
     private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {

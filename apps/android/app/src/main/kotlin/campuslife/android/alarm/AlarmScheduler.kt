@@ -117,7 +117,11 @@ class AlarmScheduler(
             ),
         )
         val opens = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (isClass) opens.setAction(ACTION_RECORD).putExtra(EXTRA_COURSE_ID, itemId)
+        if (isClass) {
+            opens.setAction(ACTION_RECORD).putExtra(EXTRA_COURSE_ID, itemId)
+        } else {
+            opens.setAction(ACTION_SHOW_ITEM).putExtra(EXTRA_ITEM_ID, itemId)
+        }
         val key = intent.data?.schemeSpecificPart ?: itemId
         val notification = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)

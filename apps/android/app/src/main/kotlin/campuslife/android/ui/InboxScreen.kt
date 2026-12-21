@@ -236,6 +236,8 @@ private fun SuggestionCard(
             }
             for (locator in suggestion.locators()) Evidence(locator, card, words, sources)
             DecisionOf(card, actions, pressed, onEdit)
+            // #117: the Item an accept made, this device's or another's, on the "할 일" tab, or that this device lacks it.
+            card.acceptedItemId?.let { id -> TextButton(onClick = { onOpenItem(id) }) { Text(stringResource(R.string.inbox_open_item)) } }
         }
     }
 }

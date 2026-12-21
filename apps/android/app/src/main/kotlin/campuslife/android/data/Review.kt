@@ -88,7 +88,14 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val snapshots: Map<String, Snapshot>,
         val patchedTitle: String? = null,
         val extractions: Map<String, Excerpts.Extraction> = emptyMap(),
-    )
+    ) {
+        /**
+         * The Item an accepted card leads to: the one accepting made, or the one its patch changed, whether or not this
+         * device has it yet (an accept another device made shows [Decision.Accepted] with no item); null until accepted.
+         */
+        val acceptedItemId: String?
+            get() = if (decision is Decision.Accepted) suggestion.createdItemId ?: (suggestion.proposal() as? Proposal.ItemPatch)?.id else null
+    }
 
     /**
      * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
