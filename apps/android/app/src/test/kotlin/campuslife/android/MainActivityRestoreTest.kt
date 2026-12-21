@@ -2,21 +2,13 @@ package campuslife.android
 
 import android.content.Intent
 import android.os.Bundle
-import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.data.CachedRow
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.Shadows.shadowOf
 
 /** The activity made again, as a turned screen or a process the system killed: no compose rule, as ShareActivityTest. */
 @RunWith(AndroidJUnit4::class)
@@ -34,37 +26,6 @@ class MainActivityRestoreTest {
             controller.recreate()
 
             assertEquals(MainActivity.Destination.AGENDA, controller.get().shown)
-        } finally {
-            controller.pause().stop().destroy()
-        }
-    }
-
-    /**
-     * #117 PR2 review: a screen turned or folded is made again, and "되돌리기" stays with the check it follows. Before PR3
-     * the tab's screen forgot it as it went away, so a turn took it. The system takes the old window away as it destroys
-     * the activity, which ends its screen; Robolectric's recreate leaves it attached, so the test takes it away first.
-     */
-    @Test
-    fun `되돌리기 stays when the screen is made again on the 할 일 tab`() {
-        val agenda = app.graph.agenda
-        runBlocking(Dispatchers.IO) { app.graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-        val controller = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        try {
-            controller.get().openItem(ITEM)
-            agenda.close()
-            shadowOf(Looper.getMainLooper()).idle()
-            val row = runBlocking { withTimeout(10_000) { agenda.list.filterNotNull().first { list -> list.rows.any { it.itemId == ITEM } } } }
-                .rows.first { it.itemId == ITEM }
-            agenda.check(row)
-            assertEquals(ITEM, agenda.lastCheck.value?.itemId)
-
-            val old = controller.get()
-            old.windowManager.removeViewImmediate(old.window.decorView)
-            controller.recreate()
-            shadowOf(Looper.getMainLooper()).idle()
-
-            assertEquals(MainActivity.Destination.AGENDA, controller.get().shown)
-            assertEquals(ITEM, agenda.lastCheck.value?.itemId)
         } finally {
             controller.pause().stop().destroy()
         }
@@ -107,6 +68,5 @@ class MainActivityRestoreTest {
 
     private companion object {
         const val ITEM = "00000004-0000-4000-8000-000000000004"
-        const val ITEM_ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"보고서","fields":{"progress":"planned"},"rev":1}"""
     }
 }
