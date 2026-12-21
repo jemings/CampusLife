@@ -102,20 +102,12 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
 
     /**
-     * The ids of the Items whose latest answered Mutation from this device the Hub answered with a conflict, none or
-     * only some of its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5). A
-     * later answer, as an applied edit, takes the line away.
+     * The Items a conflict line shows on (#117 decisions 5, 6), each with the keys of [CONFLICT_KEYS] whose latest
+     * answered Mutation from this device the Hub answered with that key not written, as long as the Outbox keeps the
+     * answer (SENT_RETENTION_DAYS). A later answer for the same key, applied or refused, takes the key away; an answer
+     * for another key of the Item leaves it.
      */
-    fun observeConflicted(): Flow<Set<String>> =
-        db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
-            answers.groupBy { it.id }
-                .filterValues { kept -> kept.maxBy { it.seq }.result?.let(::lostAKey) == true }
-                .keys
-        }
-
-    private fun lostAKey(result: String): Boolean =
-        runCatching { wireJson.decodeFromString(MutationResult.serializer(), result).decided().result == MutationOutcome.CONFLICT }
-            .getOrDefault(false)
+    fun observeConflicted(): Flow<Map<String, Set<String>>> = db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map(::lostKeys)
 
     /** Holding the transaction; false when every key was already at its value and nothing was queued. */
     private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
@@ -215,3 +207,24 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         val UNANSWERED = setOf(TransferState.HELD.column, TransferState.PENDING.column)
     }
 }
+
+/** The keys the "할 일" tab and its Item screen show and edit, which a conflict line speaks for (#117). */
+internal val CONFLICT_KEYS: Set<String> = setOf("fields.progress", "fields.reminders", "due_at")
+
+/** The per-key rule of the conflict line, over [answers] in their Outbox order: the latest answer for a key decides it. */
+internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {
+    val lost = HashMap<String, MutableSet<String>>()
+    for (answer in answers.sortedBy { it.seq }) {
+        val patch = runCatching { wireJson.decodeFromString(MutationSerializer, answer.body) }.getOrNull() as? Patch ?: continue
+        val result = answer.result?.let { runCatching { wireJson.decodeFromString(MutationResult.serializer(), it) }.getOrNull() }?.decided() ?: continue
+        val keys = lost.getOrPut(answer.id) { HashSet() }
+        for (key in patch.set.keys intersect CONFLICT_KEYS) {
+            if (result.lost(key)) keys += key else keys -= key
+        }
+    }
+    return lost.filterValues { it.isNotEmpty() }
+}
+
+/** The Hub kept another device's value of [key]: a conflict that names it, or that wrote only other keys. */
+private fun MutationResult.lost(key: String): Boolean =
+    result == MutationOutcome.CONFLICT && (conflictedFields?.contains(key) ?: (appliedFields?.contains(key) != true))

@@ -340,5 +340,26 @@
     <string name="item_back">목록으로</string>
     <string name="item_missing">이 기기에 없음</string>
     <string name="item_reminders">리마인더</string>
+    <string name="item_progress_none">없음</string>
+    <string name="item_reminders_on_hub">이 기기가 읽지 못하는 리마인더가 있어 리마인더는 Hub의 Item 화면에서 고칩니다.</string>
+    <string name="item_due_move">마감 바꾸기</string>
+    <string name="item_date">날짜 (yyyy-MM-dd)</string>
+    <string name="item_time">시각 (HH:mm)</string>
+    <string name="item_due_shape">종일 마감과 시각 마감 사이는 Hub의 Item 화면에서 바꿉니다.</string>
+    <string name="item_due_move_reminders">리마인더도 함께 옮기기</string>
+    <string name="item_due_moved">옮긴 리마인더: %1$s</string>
+    <string name="item_due_not_moved">리마인더는 옮기지 않습니다. 옮기면 적을 수 있는 해를 벗어납니다.</string>
+    <string name="item_due_merged">옮기면 같은 시각이 되는 리마인더 둘은 하나로 둡니다.</string>
+    <string name="item_due_late">저장하면 마감 뒤에 울릴 리마인더: %1$s</string>
+    <string name="item_late">마감 뒤에 울리는 리마인더: %1$s</string>
+    <string name="item_save">저장</string>
+    <string name="item_cancel">취소</string>
+    <string name="item_reminder_add">리마인더 더하기</string>
+    <string name="item_remove">지우기</string>
+    <string name="item_reminder_remove">%1$s 리마인더 지우기</string>
+    <string name="item_refused_not_a_time">날짜는 yyyy-MM-dd, 시각은 HH:mm으로 적으세요.</string>
+    <string name="item_refused_already_there">이미 있는 리마인더입니다.</string>
+    <string name="item_refused_out_of_years">이 시각은 적을 수 없습니다.</string>
+    <string name="item_refused_due_open">마감을 저장하거나 취소한 뒤 리마인더를 고치세요.</string>
     <string name="inbox_open_item">항목 보기</string>
 </resources>

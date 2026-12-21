@@ -22,6 +22,7 @@ import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.Progress
+import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
 import campuslife.wire.wireJson
@@ -284,18 +285,83 @@ class AgendaModelTest {
         assertNull(live.lastCheck.value)
     }
 
+    /** #117 PR3: the line is decided per key, by this device's latest answer for that key. */
     @Test
-    fun `an edit applied after a conflict takes the conflict line away`() {
+    fun `a progress edit applied after a progress conflict takes the conflict line away`() {
         pull(task(TASK, "보고서", "planned"))
         model.check(row(TASK))
         answer(MutationOutcome.CONFLICT)
         assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
 
-        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), mapOf("title" to JsonPrimitive("보고서 2")), mapOf("title" to JsonPrimitive("보고서")))
+        model.check(rowWhen(TASK) { !it.checked && !it.pending })
         answer(MutationOutcome.APPLIED)
 
         assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
         assertEquals(emptySet<String>(), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK !in it } } })
+        assertEquals(emptyMap<String, Set<String>>(), lost())
+    }
+
+    /** Before PR3 an applied edit of the title took the line away, though progress still showed the other device's value. */
+    @Test
+    fun `an edit of another key, applied or refused, leaves a progress conflict's line`() {
+        pull(task(TASK, "보고서", "planned"))
+        model.check(row(TASK))
+        answer(MutationOutcome.CONFLICT)
+
+        patch(TASK, "title", JsonPrimitive("보고서 2"), JsonPrimitive("보고서"))
+        answer(MutationOutcome.APPLIED)
+        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:00:00.000Z"]"""), JsonNull)
+        answer(MutationOutcome.APPLIED)
+        patch(TASK, DUE, JsonPrimitive("2026-03-06T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
+        answer(MutationOutcome.REJECTED)
+
+        assertEquals(mapOf(TASK to setOf(PROGRESS)), lost())
+        assertTrue(rowWhen(TASK) { it.conflicted && !it.pending }.conflicted)
+        assertEquals(setOf(TASK), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK in it } } })
+    }
+
+    @Test
+    fun `a reminders conflict goes with the next reminders answer, applied or refused, and a due time's with the next due time's`() {
+        pull(task(TASK, "보고서", "planned"))
+        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:00:00.000Z"]"""), JsonNull)
+        answer(MutationOutcome.CONFLICT, REMINDERS)
+        patch(TASK, DUE, JsonPrimitive("2026-03-06T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
+        answer(MutationOutcome.CONFLICT, DUE)
+        assertEquals(mapOf(TASK to setOf(REMINDERS, DUE)), lost())
+
+        // A progress edit applied answers neither key.
+        model.check(row(TASK))
+        answer(MutationOutcome.APPLIED)
+        assertEquals(mapOf(TASK to setOf(REMINDERS, DUE)), lost())
+
+        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:30:00.000Z"]"""), JsonNull)
+        answer(MutationOutcome.REJECTED)
+        assertEquals(mapOf(TASK to setOf(DUE)), lost())
+        assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
+
+        patch(TASK, DUE, JsonPrimitive("2026-03-07T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
+        answer(MutationOutcome.APPLIED)
+        assertEquals(emptyMap<String, Set<String>>(), lost())
+        assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
+    }
+
+    /** A due time saved with the reminders it moved, the Hub writing the due time and keeping another device's reminders. */
+    @Test
+    fun `a partly applied edit shows the line for the key it lost only`() {
+        pull(task(TASK, "보고서", "planned"))
+        UserData(db).patch(
+            EntityRef(MutableEntity.ITEM, TASK),
+            mapOf(DUE to JsonPrimitive("2026-03-06T01:00:00.000Z"), REMINDERS to Json.parseToJsonElement("""["2026-03-06T00:00:00.000Z"]""")),
+            mapOf(DUE to JsonPrimitive("2026-03-05T01:00:00.000Z"), REMINDERS to JsonNull),
+        )
+        val id = sync.nextBatch().single().mutationId
+        sync.onResults(listOf(MutationResult(id, MutationOutcome.CONFLICT, appliedFields = listOf(DUE), conflictedFields = listOf(REMINDERS))))
+
+        assertEquals(mapOf(TASK to setOf(REMINDERS)), lost())
+
+        patch(TASK, DUE, JsonPrimitive("2026-03-07T01:00:00.000Z"), JsonPrimitive("2026-03-06T01:00:00.000Z"))
+        answer(MutationOutcome.APPLIED)
+        assertEquals(mapOf(TASK to setOf(REMINDERS)), lost())
     }
 
     @Test
@@ -309,16 +375,24 @@ class AgendaModelTest {
         assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
     }
 
-    /** Answers the one Mutation waiting: a conflict wrote none of its keys. */
-    private fun answer(outcome: MutationOutcome) {
+    /** Answers the one Mutation waiting: a conflict wrote none of its keys, [key] the one it names. */
+    private fun answer(outcome: MutationOutcome, key: String = PROGRESS) {
         val id = sync.nextBatch().single().mutationId
-        val result = if (outcome == MutationOutcome.CONFLICT) {
-            MutationResult(id, outcome, appliedFields = emptyList(), conflictedFields = listOf(PROGRESS))
-        } else {
-            MutationResult(id, outcome)
+        val result = when (outcome) {
+            MutationOutcome.CONFLICT -> MutationResult(id, outcome, appliedFields = emptyList(), conflictedFields = listOf(key))
+            MutationOutcome.REJECTED -> MutationResult(id, outcome, reason = RejectReason.SCHEMA)
+            else -> MutationResult(id, outcome)
         }
         sync.onResults(listOf(result))
     }
+
+    /** Queues a patch of [key] of the Item [id] over [seen], as an edit on another screen of this device does. */
+    private fun patch(id: String, key: String, to: JsonElement, seen: JsonElement) {
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, id), mapOf(key to to), mapOf(key to seen))
+    }
+
+    /** The keys this device lost per Item, as the Outbox holds them now. */
+    private fun lost(): Map<String, Set<String>> = runBlocking { withTimeout(TIMEOUT) { UserData(db).observeConflicted().first() } }
 
     /** A clock whose instant is [now]'s, in any zone asked. */
     private class TestClock(private val zone: ZoneId = ZoneOffset.UTC, private val now: () -> Instant) : Clock() {
@@ -363,6 +437,8 @@ class AgendaModelTest {
         const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val PROGRESS = "fields.progress"
+        const val REMINDERS = "fields.reminders"
+        const val DUE = "due_at"
         const val TASK = "00000000-0000-4000-8000-0000000000a1"
         const val DONE = "00000000-0000-4000-8000-0000000000a2"
         const val OTHER = "00000000-0000-4000-8000-0000000000a3"
