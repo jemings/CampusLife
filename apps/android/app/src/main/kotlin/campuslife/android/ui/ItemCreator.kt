@@ -80,7 +80,7 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
             refuse(checked.why)
             return false
         }
-        if (!storing.compareAndSet(expect = false, update = true)) return false
+        storing.value = true
         failing.value = false
         val form = forms.get()
         scope.launch {
@@ -90,7 +90,7 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                failing.value = true
+                clear()
             } finally {
                 storing.value = false
             }
