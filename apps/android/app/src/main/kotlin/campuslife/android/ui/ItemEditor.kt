@@ -4,14 +4,10 @@ import campuslife.android.agenda.AgendaList
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.EntityRef
 import campuslife.android.data.UserData
-import campuslife.wire.DISPLAY_ZONE
-import campuslife.wire.DateValue
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import campuslife.wire.wireJson
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,12 +69,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
 
     /** Starts typing a new due time for [view], from the one it shows, its reminders moving with it. */
     fun startDue(view: UserData.ItemView) {
-        val due = AgendaList.itemOf(view)?.dueAt
-        val (date, time) = when (due) {
-            is DateValue.At -> DATE.format(due.instant) to TIME.format(due.instant)
-            is DateValue.On -> due.day.date.toString() to ""
-            null -> "" to ""
-        }
+        val (date, time) = ItemEdits.dueText(AgendaList.itemOf(view)?.dueAt)
         dueDraft.value = DueDraft(view.id, date, time, moveReminders = true)
         refused.value = null
     }
@@ -95,18 +86,32 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         dueDraft.value = null
     }
 
-    /** What saving the due time typed for [view] writes and warns of; null while it does not read. */
-    fun plan(view: UserData.ItemView): ItemEdits.DueMove? {
+    /** What saving the due time typed for [view] does ([ItemEdits.dueChange]); null while none is typed for it. */
+    fun plan(view: UserData.ItemView): ItemEdits.DueChange? {
         val draft = dueDraft.value?.takeIf { it.itemId == view.id } ?: return null
         val item = AgendaList.itemOf(view) ?: return null
-        val tz = (item.dueAt as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
-        val to = ItemEdits.typedDue(item.allDay == true, tz, draft.date, draft.time) ?: return null
-        return ItemEdits.dueMove(ItemEdits.held(item.fields).orEmpty(), item.dueAt, to, draft.moveReminders)
+        return ItemEdits.dueChange(
+            item.dueAt,
+            item.allDay == true,
+            ItemEdits.held(item.fields),
+            ItemEdits.readable(item.fields),
+            draft.date,
+            draft.time,
+            draft.moveReminders,
+        )
     }
 
-    /** Saves the due time typed for [view] in one patch with the reminders it moves, as the Hub's Item form does. */
+    /**
+     * Saves the due time typed for [view] in one patch with the reminders it moves, as the Hub's Item form does; a due
+     * time left as drawn writes nothing and closes the typing.
+     */
     fun saveDue(view: UserData.ItemView) {
-        val plan = plan(view) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
+        val plan = when (val change = plan(view)) {
+            null -> return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
+            ItemEdits.DueChange.Unchanged -> return cancelDue()
+            is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
+            is ItemEdits.DueChange.Saves -> change.move
+        }
         val changes = mutableMapOf(ItemEdits.DUE to ItemEdits.json(plan.to))
         val seen = mutableMapOf(ItemEdits.DUE to (view.row["due_at"] ?: JsonNull))
         plan.reminders?.let { moved ->
@@ -151,9 +156,4 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     }
 
     private fun fieldsOf(view: UserData.ItemView): JsonObject = view.row["fields"] as? JsonObject ?: JsonObject(emptyMap())
-
-    private companion object {
-        val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.of(DISPLAY_ZONE))
-        val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of(DISPLAY_ZONE))
-    }
 }

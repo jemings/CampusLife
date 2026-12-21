@@ -112,6 +112,55 @@ class ItemEditsTest {
         assertEquals(emptyList<Instant>(), move.late)
     }
 
+    /** #117 PR3 review: the Hub's Item form writes no key whose text is left as drawn (item_form.py). */
+    @Test
+    fun `a due time left as drawn changes nothing, though the drawn text drops its seconds`() {
+        val drawn = At("2026-03-05T14:59:59.999Z")
+        assertEquals("2026-03-05" to "23:59", ItemEdits.dueText(drawn))
+
+        val change = ItemEdits.dueChange(drawn, false, at("2026-03-05T00:00:00.000Z"), at("2026-03-05T00:00:00.000Z"), "2026-03-05", " 23:59", move = true)
+
+        assertEquals(ItemEdits.DueChange.Unchanged, change)
+        assertEquals(
+            ItemEdits.DueChange.Unchanged,
+            ItemEdits.dueChange(On("2026-04-01", "America/New_York"), true, emptyList(), emptyList(), "2026-04-01", "", move = true),
+        )
+    }
+
+    /** moved/by_the_length_of_an_instant_move, typed on Seoul's clock. */
+    @Test
+    fun `a due time typed anew moves its reminders by Wire's rule`() {
+        val change = ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, at("2026-03-31T23:00:00.000Z"), at("2026-03-31T23:00:00.000Z"), "2026-04-01", "11:00", true)
+
+        val move = (change as ItemEdits.DueChange.Saves).move
+        assertEquals(At("2026-04-01T02:00:00.000Z"), move.to)
+        assertEquals(at("2026-04-01T01:00:00.000Z"), move.reminders)
+    }
+
+    /** The one check before the Outbox covers the due time too: what the Hub's instant pattern refuses is never queued. */
+    @Test
+    fun `a due time outside the years the contract writes is refused`() {
+        // Seoul's clock in year 1 is +08:27:52, so 08:00 there is in year 0 in UTC.
+        val refused = ItemEdits.DueChange.Refused(ItemEdits.Refusal.OUT_OF_YEARS)
+        assertEquals(refused, ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "0001-01-01", "08:00", true))
+        assertEquals(refused, ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "+10000-01-01", "08:00", true))
+        assertEquals(refused, ItemEdits.dueChange(On("2026-04-01"), true, emptyList(), emptyList(), "+10000-01-01", "", true))
+        assertEquals(
+            ItemEdits.DueChange.Refused(ItemEdits.Refusal.NOT_A_TIME),
+            ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "2026-04-01", "", true),
+        )
+    }
+
+    @Test
+    fun `reminders this build cannot read stay as the due time moves, and the late warning reads the ones it can`() {
+        val change = ItemEdits.dueChange(At("2026-04-03T00:00:00.000Z"), false, null, at("2026-04-02T00:00:00.000Z"), "2026-04-01", "09:00", move = true)
+
+        val move = (change as ItemEdits.DueChange.Saves).move
+        assertNull(move.reminders)
+        assertFalse(move.notMoved)
+        assertEquals(at("2026-04-02T00:00:00.000Z"), move.late)
+    }
+
     @Test
     fun `a due time typed keeps the shape the Item has, an all-day date in its own zone`() {
         assertEquals(On("2026-04-03", "America/New_York"), ItemEdits.typedDue(allDay = true, tz = "America/New_York", date = "2026-04-03", time = "09:00"))

@@ -341,6 +341,7 @@
     <string name="item_missing">이 기기에 없음</string>
     <string name="item_reminders">리마인더</string>
     <string name="item_progress_none">없음</string>
+    <string name="item_reminders_on_hub">이 기기가 읽지 못하는 리마인더가 있어 리마인더는 Hub의 Item 화면에서 고칩니다.</string>
     <string name="item_due_move">마감 바꾸기</string>
     <string name="item_date">날짜 (yyyy-MM-dd)</string>
     <string name="item_time">시각 (HH:mm)</string>

@@ -41,13 +41,10 @@ import campuslife.android.data.UserData
 import campuslife.wire.Agenda
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
-import campuslife.wire.InstantSerializer
 import campuslife.wire.Progress
 import campuslife.wire.Reminders
-import campuslife.wire.wireJson
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.serialization.json.JsonArray
 
 /**
  * The "할 일" tab: the Item [AgendaModel.openItem] names over the list, Back returning to it, or the list, which reports a
@@ -202,19 +199,21 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     }
     val held = ItemEdits.held(item.fields)
     val dated = editor?.takeIf { view.kind in ItemEdits.DATED }
+    // A reminders array with one this build cannot read is shown as far as it reads and edited on the Hub; the due time
+    // still moves here, its reminders staying where they are (the contract lets due_at go alone).
+    val remindersEdited = dated?.takeIf { held != null }
     item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
-    if (dated != null && held != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && held.isNotEmpty(), dated)
-    // A reminder this build cannot read leaves the others shown, and the array unedited here.
-    val reminders = held ?: (item.fields["reminders"] as? JsonArray).orEmpty()
-        .mapNotNull { runCatching { wireJson.decodeFromJsonElement(InstantSerializer, it) }.getOrNull() }
+    if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
+    val reminders = held ?: ItemEdits.readable(item.fields)
     if (reminders.isNotEmpty() || dated != null) Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
+    if (dated != null && held == null) Text(stringResource(R.string.item_reminders_on_hub), style = MaterialTheme.typography.bodySmall)
     // Shown in time order; the array goes out as it is held (decision 9).
     for (at in reminders.sorted()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(shown(DateValue.At(at)), Modifier.weight(1f))
-            if (dated != null) {
+            if (remindersEdited != null) {
                 val named = stringResource(R.string.item_reminder_remove, shown(DateValue.At(at)))
-                TextButton(onClick = { dated.removeReminder(view, at) }, Modifier.semantics { contentDescription = named }) {
+                TextButton(onClick = { remindersEdited.removeReminder(view, at) }, Modifier.semantics { contentDescription = named }) {
                     Text(stringResource(R.string.item_remove))
                 }
             }
@@ -223,7 +222,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     Reminders.late(item.dueAt, reminders).takeIf { it.isNotEmpty() }?.let { late ->
         Text(stringResource(R.string.item_late, late.sorted().joinToString(", ") { shown(DateValue.At(it)) }), color = MaterialTheme.colorScheme.error)
     }
-    if (dated != null && held != null) ReminderAdd(view, dated)
+    if (remindersEdited != null) ReminderAdd(view, remindersEdited)
     Refusal(view.id, editor)
     item.body?.let { Text(it) }
 }
@@ -276,7 +275,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
             Text(stringResource(R.string.item_due_move_reminders))
         }
     }
-    editor.plan(view)?.let { plan ->
+    (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move?.let { plan ->
         plan.reminders?.let { moved ->
             Text(stringResource(R.string.item_due_moved, moved.sorted().joinToString(", ") { shown(DateValue.At(it)) }))
         }

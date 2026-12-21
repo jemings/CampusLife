@@ -70,6 +70,16 @@ object ItemEdits {
         val merged: Boolean,
     )
 
+    /** What saving the due time typed does. */
+    sealed interface DueChange {
+        /** The date and time read as they were drawn: nothing is written, as the Hub's Item form writes no key left as drawn. */
+        data object Unchanged : DueChange
+
+        data class Refused(val why: Refusal) : DueChange
+
+        data class Saves(val move: DueMove) : DueChange
+    }
+
     /** The progress values [kind] takes, null for none: a task always has one, an assignment and an opportunity may not. */
     fun progressChoices(kind: ItemKind): List<Progress?> = when (kind) {
         ItemKind.TASK -> Progress.entries
@@ -97,6 +107,40 @@ object ItemEdits {
             typedInstant(date, time)?.let(DateValue::At)
         }
 
+    /** The date and time [due] is drawn as for typing: a time on Seoul's clock to the minute, or an all-day date alone. */
+    fun dueText(due: DateValue?): Pair<String, String> = when (due) {
+        is DateValue.At -> DATE.format(due.instant) to TIME.format(due.instant)
+        is DateValue.On -> due.day.date.toString() to ""
+        null -> "" to ""
+    }
+
+    /**
+     * Saving [date] and [time] typed over [drawn], the Item's due time, in its own shape: as drawn, nothing (a due time
+     * with seconds stays as it is); what does not read, or falls outside the years the contract writes, is refused before
+     * the Outbox; anything else moves the due time, and with [move] its reminders [held] by Wire's rule. Reminders this
+     * build cannot read ([held] null) stay, and [readable] are the ones the late warning reads.
+     */
+    fun dueChange(
+        drawn: DateValue?,
+        allDay: Boolean,
+        held: List<Instant>?,
+        readable: List<Instant>,
+        date: String,
+        time: String,
+        move: Boolean,
+    ): DueChange {
+        val (drawnDate, drawnTime) = dueText(drawn)
+        if (date.trim() == drawnDate && (allDay || time.trim() == drawnTime)) return DueChange.Unchanged
+        val tz = (drawn as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
+        val to = typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
+        val written = when (to) {
+            is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { it.instant.atOffset(ZoneOffset.UTC).year in YEARS }
+            is DateValue.On -> to.takeIf { it.day.date.year in YEARS }
+        } ?: return DueChange.Refused(Refusal.OUT_OF_YEARS)
+        val planned = dueMove(held.orEmpty(), drawn, written, move && held != null)
+        return DueChange.Saves(if (held == null) planned.copy(late = Reminders.late(written, readable)) else planned)
+    }
+
     /** [held] with [at] after them, in their own order. */
     fun added(held: List<Instant>, at: Instant): Checked = checked(held + at)
 
@@ -107,7 +151,7 @@ object ItemEdits {
     fun checked(reminders: List<Instant>): Checked {
         val written = reminders.map { it.truncatedTo(ChronoUnit.MILLIS) }
         return when {
-            !written.all { it.atOffset(ZoneOffset.UTC).year in 1..9999 } -> Checked.Refused(Refusal.OUT_OF_YEARS)
+            !written.all { it.atOffset(ZoneOffset.UTC).year in YEARS } -> Checked.Refused(Refusal.OUT_OF_YEARS)
             written.toSet().size != written.size -> Checked.Refused(Refusal.ALREADY_THERE)
             else -> Checked.Ok(written)
         }
@@ -129,6 +173,14 @@ object ItemEdits {
         return DueMove(to, moved, Reminders.late(to, moved ?: held), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
     }
 
+    /** The reminders [fields] holds that this build reads, in their own order, an unreadable one left out. */
+    fun readable(fields: JsonObject): List<Instant> = (fields["reminders"] as? JsonArray).orEmpty()
+        .mapNotNull { runCatching { wireJson.decodeFromJsonElement(InstantSerializer, it) }.getOrNull() }
+
+    /** The years an instant or a date the contract writes holds. */
+    private val YEARS = 1..9999
     private val SEOUL: ZoneId = ZoneId.of(DISPLAY_ZONE)
     private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(SEOUL)
+    private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(SEOUL)
 }

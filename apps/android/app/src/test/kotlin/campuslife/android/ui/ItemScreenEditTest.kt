@@ -254,6 +254,59 @@ class ItemScreenEditTest {
         assertEquals(ItemEditor.Refused(OTHER, ItemEdits.Refusal.NOT_A_TIME), model.editor.refusal.value)
     }
 
+    /** #117 PR3 review: a due time with seconds, typed as drawn to the minute, stays, and its reminders with it. */
+    @Test
+    fun `saving a due time left as drawn queues nothing and closes the typing`() {
+        pull(item(OTHER, "제출", "task", """{"progress":"planned","reminders":["2026-03-05T00:00:00.000Z"]}""", "\"2026-03-05T14:59:59.999Z\""))
+        val shown = view(OTHER)
+        model.editor.startDue(shown)
+        model.editor.saveDue(shown)
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(null, model.editor.due.value)
+
+        show(OTHER)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_due_move)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    @Test
+    fun `a due time typed outside the years the contract writes is refused on the screen and never queued`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        type(ITEM_DUE_DATE, "0001-01-01")
+        type(ITEM_DUE_TIME, "08:00")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_refused_out_of_years)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    /** One reminder without its milliseconds does not read in this build: the array is the Hub's to edit, the due time is not. */
+    @Test
+    fun `reminders this build cannot read are edited on the Hub, and the due time still moves alone`() {
+        pull(item(OTHER, "읽기", "task", """{"progress":"planned","reminders":["2026-03-05T00:00:00Z","2026-03-06T00:00:00.000Z"]}""", "\"2026-03-05T01:00:00.000Z\""))
+        show(OTHER)
+
+        compose.onNodeWithText("2026-03-06 09:00").assertExists()
+        compose.onNodeWithText(text(R.string.item_reminders_on_hub)).assertExists()
+        compose.onNodeWithContentDescription(context.getString(R.string.item_reminder_remove, "2026-03-06 09:00")).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).assertDoesNotExist()
+        type(ITEM_DUE_TIME, "12:00")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            mapOf(DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z"))),
+            sentPatches().single().set,
+        )
+    }
+
     private fun show(id: String) {
         model.open(id)
         compose.setContent { AgendaScreen(model) }
