@@ -56,7 +56,7 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
     fun start() {
-        opened.update { it ?: Form(forms.incrementAndGet(), ItemCreate.Draft()) }
+        opened.update { it ?: Form(forms.incrementAndGet(), ItemCreate.Draft(), failed = losing.value != null) }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -112,18 +112,18 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
 
     /** Changes the form open, unless it is the one being stored. */
     private fun typing(change: (Form) -> Form) {
-        opened.update { open -> if (open == null || open.id == saving.value) open else change(open) }
+        opened.update { open -> if (open == null || saving.value != null) open else change(open) }
     }
 
     /** The save pressed on the form [id] ended: on that form while it is open, and else, failed, on the tab. */
     private fun ended(id: Long, made: List<ItemData>, stored: Boolean) {
         val before = opened.getAndUpdate { open ->
             when {
-                open == null || open.id != id -> open
+                open == null || (stored && open.id != id) -> open
                 stored -> null
                 else -> open.copy(failed = true)
             }
         }
-        if (!stored && before?.id != id) losing.value = Lost(made.first().title, made.size)
+        if (!stored && before == null) losing.value = Lost(made.first().title, made.size)
     }
 }
