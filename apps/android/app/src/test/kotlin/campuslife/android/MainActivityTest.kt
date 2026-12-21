@@ -96,6 +96,99 @@ class MainActivityTest {
     }
 
     @Test
+    fun `the Inbox tab's badge is how many cards and captures wait on the user`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertExists()
+        runBlocking(Dispatchers.IO) {
+            for ((n, id) in listOf(FIRST, SECOND).withIndex()) {
+                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, suggestion(id)))
+            }
+            graph.db.cache().put(CachedRow("capture", CAPTURE, 3, CAPTURE_ROW))
+        }
+
+        compose.waitUntil(10_000) { badge() == "3" }
+        graph.inbox.dismiss(FIRST)
+        compose.waitUntil(10_000) { badge() == "2" }
+    }
+
+    @Test
+    fun `Back from a cited page left open across a tab switch returns to its card`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val ids = (1..31).map { "%08x-0000-4000-8000-%012x".format(it, it) }
+        runBlocking(Dispatchers.IO) {
+            // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
+            for ((n, id) in ids.withIndex()) {
+                val cited = n == 0
+                val row = suggestion(
+                    id,
+                    title = if (cited) "근거 있는 제안" else "제안 $n",
+                    evidence = if (cited) """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""" else "[]",
+                )
+                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, row))
+            }
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("근거 있는 제안").assertDoesNotExist()
+        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(ids.first()))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isEmpty() }
+
+        tab(R.string.tab_settings)
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { graph.citations.session.value != null }
+        compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("근거 있는 제안").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a cited rendition page opens named after the file it was made from, as a PDF`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val id = "%08x-0000-4000-8000-%012x".format(40, 40)
+        val docx = "12".repeat(32)
+        val attachment = "00000000-0000-4000-8000-000000000022"
+        val rendition = "00000000-0000-4000-8000-000000000031"
+        runBlocking(Dispatchers.IO) {
+            graph.db.cache().put(
+                CachedRow(
+                    "attachment",
+                    attachment,
+                    1,
+                    """{"id":"$attachment","capture_id":"$CAPTURE","blob_sha256":"$docx","role":"file",""" +
+                        """"cloud_policy":"local_only","original_filename":"과제.docx"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "artifact",
+                    rendition,
+                    2,
+                    """{"id":"$rendition","artifact_type":"rendition","subject_ref":"blob:$docx","job_key":"${"33".repeat(32)}",""" +
+                        """"pipeline_version":"libreoffice-1_24.2","input_hashes":["$docx"],"content_blob":"$RENDITION",""" +
+                        """"created_at":"2026-03-02T01:00:00.000Z"}""",
+                ),
+            )
+            graph.db.cache().put(
+                CachedRow(
+                    "suggestion",
+                    id,
+                    3,
+                    suggestion(id, title = "근거 있는 제안", evidence = """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]"""),
+                ),
+            )
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
+        compose.waitUntil(10_000) { graph.citations.session.value != null }
+
+        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.session.value!!.subject)
+    }
+
+    @Test
     fun `a reminder's notification opens the 할 일 tab, and the item it names is read once, a UUID or none`() {
         assertEquals(MainActivity.Destination.AGENDA, MainActivity.tabFor(showItem(ITEM)))
         assertEquals(ITEM, MainActivity.itemFor(showItem(ITEM)))
