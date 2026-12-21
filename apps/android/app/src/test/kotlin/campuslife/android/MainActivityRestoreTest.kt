@@ -1,6 +1,7 @@
 package campuslife.android
 
 import android.content.Intent
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -27,6 +28,32 @@ class MainActivityRestoreTest {
             assertEquals(MainActivity.Destination.AGENDA, controller.get().shown)
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    /** A process the system killed keeps only the saved state: the tab by its name and the Item open by its id. */
+    @Test
+    fun `the tab by its name and the Item open by its id come back after the process is gone`() {
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        val saved = Bundle()
+        try {
+            first.get().openItem(ITEM)
+            first.pause().stop()
+            first.saveInstanceState(saved)
+        } finally {
+            first.destroy()
+        }
+        assertEquals("AGENDA", saved.getString("destination"))
+        assertEquals(ITEM, saved.getString("open_item"))
+        // The new process's model has no Item open.
+        app.graph.agenda.close()
+
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        try {
+            assertEquals(MainActivity.Destination.AGENDA, again.get().shown)
+            assertEquals(ITEM, app.graph.agenda.openItem.value)
+        } finally {
+            again.pause().stop().destroy()
         }
     }
 

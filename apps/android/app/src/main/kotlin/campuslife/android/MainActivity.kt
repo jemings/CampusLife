@@ -55,6 +55,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             chooseCourse(intent)
             showItem(intent)
+        } else {
+            // The Item open is the model's, which a process the system killed lost: the saved id opens it again.
+            savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
         }
         val pairing = graph.pairing
         pairing.load()
@@ -160,6 +163,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(DESTINATION, tab.name)
+        (application as CampusLifeApplication).graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
     }
 
     /**
@@ -180,6 +184,7 @@ class MainActivity : ComponentActivity() {
         /** What the recording's own notification opens: the recording going on. */
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
         private const val DESTINATION = "destination"
+        private const val OPEN_ITEM = "open_item"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
