@@ -26,10 +26,13 @@ import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -190,6 +193,89 @@ class AgendaModelTest {
 
         assertEquals(listOf(AgendaList.Bucket.TODAY, AgendaList.Bucket.THIS_WEEK), listOf(TASK, OTHER).map { bucketOf(now, it) })
         assertEquals(listOf(AgendaList.Bucket.PAST, AgendaList.Bucket.TODAY), listOf(TASK, OTHER).map { bucketOf(then, it) })
+    }
+
+    /** #117 review: one model across Seoul midnight buckets the list anew with no data change. */
+    @Test
+    fun `the same model buckets the list anew at Seoul midnight, with nothing else changed`() {
+        pull(task(TASK, "오늘 23:59", "planned", due = "\"2026-03-04T14:59:00.000Z\""), task(OTHER, "내일", "planned", due = "\"2026-03-05T01:00:00.000Z\""))
+        val time = TestCoroutineScheduler()
+        val clock = TestClock { Instant.parse("2026-03-04T14:58:00Z").plusMillis(time.currentTime) }
+        val live = AgendaModel(UserData(db), clock, store.scope(UnconfinedTestDispatcher(time)))
+        val before = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it.rows.size == 2 } } }
+        assertEquals(listOf(AgendaList.Bucket.TODAY, AgendaList.Bucket.THIS_WEEK), listOf(TASK, OTHER).map { bucketOf(before, it) })
+
+        time.advanceTimeBy(119_000)
+        time.runCurrent()
+        assertEquals(before, live.list.value)
+        time.advanceTimeBy(2_000)
+        time.runCurrent()
+
+        val after = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it != before } } }
+        assertEquals(listOf(AgendaList.Bucket.PAST, AgendaList.Bucket.TODAY), listOf(TASK, OTHER).map { bucketOf(after, it) })
+    }
+
+    /** A phone asleep runs the midnight timer late: the screen looked at again reads the day from the clock. */
+    @Test
+    fun `looking at the tab again reads the day from the clock, though no timer ran`() {
+        pull(task(TASK, "오늘 23:59", "planned", due = "\"2026-03-04T14:59:00.000Z\""))
+        var now = Instant.parse("2026-03-04T14:58:00Z")
+        val live = AgendaModel(UserData(db), TestClock { now }, store.scope())
+        val before = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it.rows.size == 1 } } }
+        assertEquals(AgendaList.Bucket.TODAY, bucketOf(before, TASK))
+
+        now = Instant.parse("2026-03-05T00:00:00Z")
+        live.lookAgain()
+
+        val after = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it != before } } }
+        assertEquals(AgendaList.Bucket.PAST, bucketOf(after, TASK))
+    }
+
+    @Test
+    fun `되돌리기 lasts a while after the check, and goes with the tab or the next check`() {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "읽기", "planned"))
+        val time = TestCoroutineScheduler()
+        val clock = TestClock { Instant.parse("2026-03-04T01:00:00Z").plusMillis(time.currentTime) }
+        val live = AgendaModel(UserData(db), clock, store.scope(UnconfinedTestDispatcher(time)))
+        fun row(id: String) = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { l -> l.rows.any { it.itemId == id } } } }
+            .rows.single { it.itemId == id }
+
+        live.check(row(TASK))
+        time.advanceTimeBy(AgendaModel.UNDO_FOR.toMillis() - 1)
+        time.runCurrent()
+        assertEquals(TASK, live.lastCheck.value?.itemId)
+        time.advanceTimeBy(2)
+        time.runCurrent()
+        assertNull(live.lastCheck.value)
+
+        live.check(row(OTHER))
+        assertEquals(OTHER, live.lastCheck.value?.itemId)
+        live.forgetUndo()
+        assertNull(live.lastCheck.value)
+    }
+
+    @Test
+    fun `a 되돌리기 pressed after its while on the clock sends nothing, though the timer has not run`() {
+        pull(task(TASK, "보고서", "planned"))
+        var now = Instant.parse("2026-03-04T01:00:00Z")
+        val live = AgendaModel(UserData(db), TestClock { now }, store.scope())
+        live.check(runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it.rows.size == 1 } } }.rows.single())
+        assertEquals(1, sentPatches().size)
+
+        now = now.plus(AgendaModel.UNDO_FOR)
+        live.undo()
+
+        assertEquals(1, sentPatches().size)
+        assertNull(live.lastCheck.value)
+    }
+
+    /** A clock whose instant is [now]'s, in any zone asked. */
+    private class TestClock(private val zone: ZoneId = ZoneOffset.UTC, private val now: () -> Instant) : Clock() {
+        override fun getZone(): ZoneId = zone
+
+        override fun withZone(zone: ZoneId): Clock = TestClock(zone, now)
+
+        override fun instant(): Instant = now()
     }
 
     private fun bucketOf(list: AgendaList, id: String): AgendaList.Bucket = list.buckets.entries.single { (_, rows) -> rows.any { it.itemId == id } }.key

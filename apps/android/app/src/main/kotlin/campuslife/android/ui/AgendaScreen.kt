@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
@@ -51,6 +54,9 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
     val conflicted by model.conflicted.collectAsStateWithLifecycle()
     val list by model.list.collectAsStateWithLifecycle()
     val undo by model.lastCheck.collectAsStateWithLifecycle()
+    // A day turned while the screen was away buckets the list anew; a check is no longer "right after" off the tab.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
+    DisposableEffect(model) { onDispose { model.forgetUndo() } }
     when (val id = open) {
         null -> AgendaRows(
             list,
