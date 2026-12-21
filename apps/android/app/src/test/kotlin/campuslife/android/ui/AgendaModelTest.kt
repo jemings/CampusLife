@@ -93,6 +93,19 @@ class AgendaModelTest {
         assertEquals(TransferState.PENDING.column, db.outbox().lastOf("item", TASK)!!.state)
     }
 
+    /** D18: the check's `seen` is what the row showed the user, so a value that arrived since shows as a conflict. */
+    @Test
+    fun `a check sends as seen the progress the row showed, not one that arrived after it was drawn`() {
+        pull(task(TASK, "보고서", "planned"))
+        val drawn = row(TASK)
+        pull(task(TASK, "보고서", "blocked"))
+        rowWhen(TASK) { it.progress == Progress.BLOCKED }
+
+        model.check(drawn)
+
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
+    }
+
     @Test
     fun `되돌리기 right after a check puts back the progress shown, over the completed it wrote`() {
         pull(task(TASK, "보고서", "in_progress"))
