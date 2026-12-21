@@ -134,6 +134,15 @@ class AgendaListTest {
     }
 
     @Test
+    fun `a lecture session whose fields do not read is left out, and the rest of the list shows`() {
+        val broken = item("깨진 강의", "lecture_session", fields = """{"course_id":"$COURSE","date":"어제"}""")
+
+        val list = AgendaList.of(listOf(broken, task("과제", due = date("2026-03-04"))), emptySet(), today)
+
+        assertEquals(listOf("과제"), list.rows.map { it.title })
+    }
+
+    @Test
     fun `an item with a start and a due time shows once for each, and a create not answered yet shows too`() {
         val unsent = JsonObject(
             mapOf(

@@ -84,8 +84,10 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         /** The list of [items] as shown on [today] in Seoul; [conflicted] are the ids of UserData.observeConflicted. */
         fun of(items: List<UserData.ItemView>, conflicted: Set<String>, today: LocalDate): AgendaList {
             val shown = items.associateBy { it.id }
-            // A row whose fields do not read is left out rather than the list: the agenda reads a lecture session's.
-            val wire = items.mapNotNull(::itemOf).filter { runCatching { it.typedFields() }.isSuccess }
+            // The agenda reads a lecture session's fields for its date: one whose fields do not read is left out rather
+            // than the list. Another kind's fields are read leniently, a progress this build does not know as none.
+            val wire = items.mapNotNull(::itemOf)
+                .filter { it.kind != ItemKind.LECTURE_SESSION || runCatching { it.typedFields() }.isSuccess }
             val sunday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
             val dated = Agenda.entries(wire, window(today))
                 .filter { it.role != Agenda.Role.SESSION }
