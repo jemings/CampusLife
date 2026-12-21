@@ -536,3 +536,44 @@ async def test_a_form_drawn_before_the_captures_own_value_was_removed_is_refused
 
     assert removed["result"] == "applied"
     assert refused.status_code == 400 and "cloud_policy" not in stored and file["cloud_policy"] == "local_only"
+
+
+async def test_an_open_record_that_removes_a_course_links_value_asks_for_the_course_default(tmp_path):
+    """#187 decision 3: a link's null is the default it takes, here its course's blocked, not D8's global local_only."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "blocked")
+            results = await mutations.apply(hub.core.db, [capture_patch(capture, None, "cloud_allowed"), capture_patch(capture, None, None)], hub.core.hub_device)
+            got = await effective(hub, [f"capture:{capture['id']}"])
+
+    assert [result["result"] for result in results] == ["applied", "conflict"]
+    assert got == "blocked"
+
+
+async def test_a_links_blobs_are_its_current_snapshot_first_then_the_older_ones(tmp_path):
+    """Holder.current is the first Blob, the one its jobs run on: the newer snapshot, though the older one came first."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            [older] = await hub.artifacts("web_snapshot")
+            newer = {**older, "id": str(uuid.uuid4()), "job_key": f"{older['job_key']}:again", "content_blob": await hub._put("바뀐 공지".encode()),
+                     "created_at": "2100-01-01T00:00:00.000Z"}
+            await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, newer["id"]), newer))
+            [holder] = await hub.core.db.read(lambda snap: capture_policy.holders_of(snap, capture["id"]))
+
+    assert holder.blobs == (newer["content_blob"], older["content_blob"]) and holder.current == newer["content_blob"]
+
+
+async def test_loosening_a_url_and_file_capture_whose_page_went_out_does_not_say_it_went_out(tmp_path):
+    """#8 decision 31: what cannot be taken back is said when a file is made stricter, not when it is let go."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await url_and_file(hub, "cloud_allowed")
+            await hub.settle()
+            async with admin_client(hub) as client:
+                _, restricted = await changed_from(client, await client.get("/"), capture, "restrict", "local_only")
+                _, loosened = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+
+    assert any(row.startswith(f"page {URL}:") and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(restricted))
+    assert [": made cloud_allowed" in row for row in rows_of(loosened)] == [True] and "이미" not in loosened.text
