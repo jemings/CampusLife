@@ -58,10 +58,13 @@ object Agenda {
      * The progress an Item's [fields] hold; null when they hold none, or one this build does not know, which is not
      * done.
      */
-    fun progressOf(fields: JsonObject?): Progress? = null
+    fun progressOf(fields: JsonObject?): Progress? =
+        fields?.get(PROGRESS)?.let { runCatching { wireJson.decodeFromJsonElement(Progress.serializer(), it) }.getOrNull() }
 
     /** Whether an Item's [fields] say it is done (#117 decision 1): its reminders ring on no device, and are kept. */
-    fun isDone(fields: JsonObject?): Boolean = false
+    fun isDone(fields: JsonObject?): Boolean = progressOf(fields) in DONE
+
+    private const val PROGRESS = "progress"
 
     /** The role of a starts_at that does not take place, by kind; any other kind's starts_at HAPPENS. */
     private val STARTS: Map<ItemKind, Role> = mapOf(ItemKind.OPPORTUNITY to Role.OPENS)

@@ -1,6 +1,7 @@
 package campuslife.android.alarm
 
 import campuslife.android.data.UserData
+import campuslife.wire.Agenda
 import campuslife.wire.CourseFields
 import campuslife.wire.InstantSerializer
 import campuslife.wire.ItemKind
@@ -73,9 +74,14 @@ object AlarmPlanner {
         slot.occurrences(from.atZone(zone).toLocalDate().minusDays(1), until.atZone(zone).toLocalDate().plusDays(1))
     }.getOrDefault(emptyList())
 
-    /** fields.reminders of any kind (decision 9): each instant after [now] and by [until]. */
+    /**
+     * fields.reminders of any kind (decision 9): each instant after [now] and by [until]; none of a done Item, whose
+     * reminders are kept for when it is not done again (#117 decision 1).
+     */
     private fun reminders(item: UserData.ItemView, now: Instant, until: Instant): List<Alarm> {
-        val listed = ((item.row[FIELDS] as? JsonObject)?.get(REMINDERS) as? JsonArray).orEmpty()
+        val fields = item.row[FIELDS] as? JsonObject
+        if (Agenda.isDone(fields)) return emptyList()
+        val listed = (fields?.get(REMINDERS) as? JsonArray).orEmpty()
         return listed.mapNotNull { runCatching { wireJson.decodeFromJsonElement(InstantSerializer, it) }.getOrNull() }
             .filter { it > now && it <= until }
             .map { at -> Alarm("reminder:${item.id}:${at.toEpochMilli()}", at, AlarmKind.REMINDER, item.id, item.title) }
