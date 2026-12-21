@@ -146,7 +146,9 @@ class ItemEditsTest {
         // Seoul's clock in year 1 is +08:27:52, so 08:00 there is in year 0 in UTC.
         val refused = ItemEdits.DueChange.Refused(ItemEdits.Refusal.OUT_OF_YEARS)
         assertEquals(refused, ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "0001-01-01", "08:00", true))
-        assertEquals(refused, ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "+10000-01-01", "08:00", true))
+        // 10000-01-01 08:00 in Seoul is still 9999 in UTC, which the contract writes; 10:00 is not.
+        assertEquals(At("9999-12-31T23:00:00.000Z"), (ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "+10000-01-01", "08:00", true) as ItemEdits.DueChange.Saves).move.to)
+        assertEquals(refused, ItemEdits.dueChange(At("2026-04-01T00:00:00.000Z"), false, emptyList(), emptyList(), "+10000-01-01", "10:00", true))
         assertEquals(refused, ItemEdits.dueChange(On("2026-04-01"), true, emptyList(), emptyList(), "+10000-01-01", "", true))
         assertEquals(
             ItemEdits.DueChange.Refused(ItemEdits.Refusal.NOT_A_TIME),
