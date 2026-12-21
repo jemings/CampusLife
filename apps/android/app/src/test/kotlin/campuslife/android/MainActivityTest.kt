@@ -130,6 +130,24 @@ class MainActivityTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** #117 decision 8 through onNewIntent, as a notification tapped while the app runs; an Item not here says so. */
+    @Test
+    fun `a reminder tapped while the app runs opens the 할 일 tab, and an item this device lacks says so until Back`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+
+        compose.runOnUiThread { compose.activity.onNewIntent(showItem(ITEM)) }
+        compose.waitForIdle()
+
+        assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
+        agendaTab().assertIsSelected()
+        assertEquals(ITEM, graph.agenda.openItem.value)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertNull(graph.agenda.openItem.value)
+        agendaTab().assertIsSelected()
+    }
+
     /** The "할 일" tab: a task's kind on the Item screen has the same name. */
     private fun agendaTab() = compose.onNode(hasText(compose.activity.getString(R.string.tab_agenda)) and isSelectable())
 
