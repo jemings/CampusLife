@@ -50,14 +50,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        tab = tabFor(intent)
+        tab = savedInstanceState?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
         if (savedInstanceState == null) {
             chooseCourse(intent)
             showItem(intent)
         } else {
             // The Item open is the model's, which a process the system killed lost: the saved id opens it again.
-            savedInstanceState.getString(OPEN_ITEM)?.takeIf { false }?.let(graph.agenda::open)
+            savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
         }
         val pairing = graph.pairing
         pairing.load()

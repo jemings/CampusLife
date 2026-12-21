@@ -109,7 +109,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     fun observeConflicted(): Flow<Set<String>> =
         db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
             answers.groupBy { it.id }
-                .filterValues { false }
+                .filterValues { kept -> kept.maxBy { it.seq }.result?.let(::lostAKey) == true }
                 .keys
         }
 

@@ -94,7 +94,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
          * device has it yet (an accept another device made shows [Decision.Accepted] with no item); null until accepted.
          */
         val acceptedItemId: String?
-            get() = if (false) suggestion.createdItemId ?: (suggestion.proposal() as? Proposal.ItemPatch)?.id else null
+            get() = if (decision is Decision.Accepted) suggestion.createdItemId ?: (suggestion.proposal() as? Proposal.ItemPatch)?.id else null
     }
 
     /**

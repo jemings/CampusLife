@@ -60,7 +60,7 @@ class AgendaModel(
      * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again
      * ([lookAgain]), as a sleeping phone's timer runs late. The list is bucketed anew on a new day with no data change.
      */
-    private val days: Flow<LocalDate> = flow { emit(today()) }
+    private val days: Flow<LocalDate> = merge(midnights(), looks.map { today() }).distinctUntilChanged()
 
     /** The list as shown today in Seoul; null until the first read. */
     val list: StateFlow<AgendaList?> = combine(items, conflicted, days) { shown, lost, today ->
@@ -96,10 +96,10 @@ class AgendaModel(
         undoing.value = undo
         expiry?.cancel()
         expiry = scope.launch {
-            delay(Long.MAX_VALUE)
+            delay(UNDO_FOR.toMillis())
+            undoing.compareAndSet(undo, null)
         }
-        val current = items.value?.firstOrNull { it.id == row.itemId }?.row?.get("fields")?.let { it as? kotlinx.serialization.json.JsonObject }?.get("progress")
-        write(row.itemId, progress(Progress.COMPLETED), current ?: kotlinx.serialization.json.JsonNull)
+        write(row.itemId, progress(Progress.COMPLETED), row.shownProgress)
     }
 
     /** The tab is left: the check is no longer "right after". */
@@ -119,6 +119,7 @@ class AgendaModel(
         val undo = undoing.value ?: return
         undoing.value = null
         // A timer that ran late, as on a phone asleep, still lets no late undo through.
+        if (!clock.instant().isBefore(undo.until)) return
         write(undo.itemId, undo.before, progress(Progress.COMPLETED))
     }
 
