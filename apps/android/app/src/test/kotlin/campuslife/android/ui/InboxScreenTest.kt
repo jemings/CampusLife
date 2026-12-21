@@ -218,6 +218,22 @@ class InboxScreenTest {
         compose.onNodeWithText(text(R.string.inbox_pair_accepted)).assertExists()
     }
 
+    /** #117, #64: an accept another device made shows Accepted(null) until the Item comes, and still leads to it. */
+    @Test
+    fun `an accepted card opens the Item accepting made, one this device has not got too, and an open card offers none`() {
+        val opened = mutableListOf<String>()
+        val made = suggestion(create("과제 2")).copy(state = SuggestionState.ACCEPTED, createdItemId = MADE)
+        val open = suggestion(create("과제 3"))
+        compose.setContent {
+            InboxList(shownOf(listOf(card(open)), decided = listOf(card(made, Review.Decision.Accepted(null)))), pressed, onOpenItem = { opened += it })
+        }
+
+        compose.onNodeWithText(text(R.string.inbox_accepted)).assertExists()
+        compose.onNodeWithText(text(R.string.inbox_open_item)).performScrollTo().performClick()
+
+        assertEquals(listOf(MADE), opened)
+    }
+
     @Test
     fun `a web_snapshot card shows what its snapshot says of the fetch, in Seoul`() {
         val web = suggestion(
@@ -916,6 +932,7 @@ class InboxScreenTest {
         val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
         const val ARTIFACT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
         const val ITEM = "16fd2706-8baf-433b-82eb-8c7fada847da"
+        const val MADE = "26fd2706-8baf-433b-82eb-8c7fada847db"
         const val DEVICE = "5d1e7a2c-0b3f-4c6d-8e9a-1b2c3d4e5f60"
         const val SHA = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
     }

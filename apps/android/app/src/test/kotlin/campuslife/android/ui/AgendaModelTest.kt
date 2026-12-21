@@ -1,0 +1,237 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.AgendaList
+import campuslife.android.data.BlobFiles
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.HubCopies
+import campuslife.android.data.SyncMeta
+import campuslife.android.data.SyncStore
+import campuslife.android.data.TransferState
+import campuslife.android.data.UserData
+import campuslife.wire.Change
+import campuslife.wire.ChangesPage
+import campuslife.wire.EntityName
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Patch
+import campuslife.wire.Progress
+import campuslife.wire.Seen
+import campuslife.wire.SetEntry
+import campuslife.wire.wireJson
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** The "할 일" tab's model (#117 decisions 3–5): the check, its `seen`, 되돌리기, and what a conflict leaves. */
+@RunWith(AndroidJUnit4::class)
+class AgendaModelTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    /** Wednesday 2026-03-04 10:00 in Seoul. */
+    private val clock = Clock.fixed(Instant.parse("2026-03-04T01:00:00Z"), ZoneOffset.UTC)
+    private lateinit var store: ModelStore
+    private val db: CampusLifeDatabase get() = store.db
+    private lateinit var sync: SyncStore
+    private lateinit var model: AgendaModel
+    private var rev = 0L
+
+    @Before
+    fun open() {
+        store = ModelStore(
+            Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path).allowMainThreadQueries().build(),
+        )
+        sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
+        db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
+        model = AgendaModel(UserData(db), clock, store.scope())
+    }
+
+    @After
+    fun close() = store.close()
+
+    @Test
+    fun `a check sends completed over the progress the row showed, and shows checked and pending until answered`() {
+        pull(task(TASK, "보고서", "in_progress"))
+
+        model.check(row(TASK))
+
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("in_progress")), JsonPrimitive("completed"))), sentPatch().set)
+        val shown = rowWhen(TASK) { it.checked }
+        assertTrue(shown.pending)
+        assertEquals(TransferState.PENDING.column, db.outbox().lastOf("item", TASK)!!.state)
+    }
+
+    @Test
+    fun `되돌리기 right after a check puts back the progress shown, over the completed it wrote`() {
+        pull(task(TASK, "보고서", "in_progress"))
+        model.check(row(TASK))
+        rowWhen(TASK) { it.checked }
+
+        model.undo()
+
+        val sent = sentPatches()
+        assertEquals(2, sent.size)
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("completed")), JsonPrimitive("in_progress"))), sent.last().set)
+        assertEquals(Progress.IN_PROGRESS, rowWhen(TASK) { !it.checked }.progress)
+        assertNull(model.lastCheck.value)
+    }
+
+    @Test
+    fun `되돌리기 of an assignment that had no progress takes the progress away again`() {
+        pull(item(ASSIGNMENT, "과제", "assignment", """{"course_id":"$COURSE"}""", due = "\"2026-03-05T01:00:00.000Z\""))
+        model.check(row(ASSIGNMENT))
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonNull), JsonPrimitive("completed"))), sentPatch().set)
+        rowWhen(ASSIGNMENT) { it.checked }
+
+        model.undo()
+
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("completed")), JsonNull)), sentPatches().last().set)
+        assertEquals(JsonNull as JsonElement, rowWhen(ASSIGNMENT) { !it.checked }.shownProgress)
+    }
+
+    @Test
+    fun `unchecking later sends planned over completed and leaves nothing to take back`() {
+        pull(task(TASK, "보고서", "completed"))
+
+        model.uncheck(row(TASK))
+
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("completed")), JsonPrimitive("planned"))), sentPatch().set)
+        assertEquals(Progress.PLANNED, rowWhen(TASK) { !it.checked }.progress)
+        assertNull(model.lastCheck.value)
+        model.undo()
+        assertEquals(1, sentPatches().size)
+    }
+
+    @Test
+    fun `a cancelled row, a kind without progress and a row already checked take no check`() {
+        pull(
+            task(TASK, "취소한 일", "cancelled"),
+            item(EXAM, "중간고사", "exam", """{"course_id":"$COURSE"}""", due = "\"2026-03-05T01:00:00.000Z\""),
+            task(DONE, "끝낸 일", "completed"),
+        )
+        listWhen { it.rows.size == 3 }
+
+        model.check(row(TASK))
+        model.check(row(EXAM))
+        model.check(row(DONE))
+        model.uncheck(row(TASK))
+
+        assertEquals(0, sync.nextBatch().size)
+        assertNull(model.lastCheck.value)
+    }
+
+    @Test
+    fun `a conflict shows the Hub's value and the conflict line, a partly applied one too, an applied one neither`() {
+        pull(task(TASK, "보고서", "planned"), task(DONE, "발표", "planned"), task(OTHER, "읽기", "planned"))
+        for (id in listOf(TASK, DONE, OTHER)) model.check(row(id))
+        val ids = sync.nextBatch().associate { wireJson.decodeFromString(MutationSerializer, it.body).let { m -> (m as Patch).id to it.mutationId } }
+
+        sync.onResults(
+            listOf(
+                MutationResult(ids.getValue(TASK), MutationOutcome.CONFLICT, appliedFields = emptyList(), conflictedFields = listOf(PROGRESS)),
+                MutationResult(ids.getValue(DONE), MutationOutcome.CONFLICT, appliedFields = listOf("title"), conflictedFields = listOf(PROGRESS)),
+                MutationResult(ids.getValue(OTHER), MutationOutcome.APPLIED),
+            ),
+        )
+
+        val lost = rowWhen(TASK) { it.conflicted && !it.checked }
+        assertEquals(Progress.PLANNED, lost.progress)
+        assertFalse(lost.pending)
+        assertTrue(rowWhen(DONE) { it.conflicted }.conflicted)
+        assertFalse(rowWhen(OTHER) { it.checked }.conflicted)
+        assertEquals(setOf(TASK, DONE), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { it.size == 2 } } })
+    }
+
+    @Test
+    fun `the Item open is the model's, by id, and closing it shows the list`() {
+        assertNull(model.openItem.value)
+
+        model.open(TASK)
+        assertEquals(TASK, model.openItem.value)
+
+        model.close()
+        assertNull(model.openItem.value)
+    }
+
+    @Test
+    fun `today is the injected clock's day in Seoul`() {
+        pull(task(TASK, "자정 전", "planned", due = "\"2026-03-04T14:59:59.999Z\""), task(OTHER, "자정", "planned", due = "\"2026-03-04T15:00:00.000Z\""))
+        val late = AgendaModel(UserData(db), Clock.fixed(Instant.parse("2026-03-04T15:00:00Z"), ZoneOffset.UTC), store.scope())
+
+        val now = listWhen { it.rows.size == 2 }
+        val then = runBlocking { withTimeout(TIMEOUT) { late.list.filterNotNull().first { it.rows.size == 2 } } }
+
+        assertEquals(listOf(AgendaList.Bucket.TODAY, AgendaList.Bucket.THIS_WEEK), listOf(TASK, OTHER).map { bucketOf(now, it) })
+        assertEquals(listOf(AgendaList.Bucket.PAST, AgendaList.Bucket.TODAY), listOf(TASK, OTHER).map { bucketOf(then, it) })
+    }
+
+    private fun bucketOf(list: AgendaList, id: String): AgendaList.Bucket = list.buckets.entries.single { (_, rows) -> rows.any { it.itemId == id } }.key
+
+    private fun row(id: String): AgendaList.Row = rowWhen(id) { true }
+
+    private fun rowWhen(id: String, condition: (AgendaList.Row) -> Boolean): AgendaList.Row =
+        listWhen { list -> list.rows.any { it.itemId == id && condition(it) } }.rows.first { it.itemId == id && condition(it) }
+
+    private fun listWhen(condition: (AgendaList) -> Boolean): AgendaList =
+        runBlocking { withTimeout(TIMEOUT) { model.list.filterNotNull().first(condition) } }
+
+    private fun sentPatches(): List<Patch> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) as Patch }
+
+    private fun sentPatch(): Patch = sentPatches().single()
+
+    private fun task(id: String, title: String, progress: String, due: String = "\"2026-03-05T01:00:00.000Z\"") =
+        item(id, title, "task", """{"progress":"$progress"}""", due)
+
+    private fun item(id: String, title: String, kind: String, fields: String, due: String): Change {
+        rev += 1
+        val row = Json.parseToJsonElement(
+            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":$rev}""",
+        ) as JsonObject
+        return Change(EntityName.ITEM, id, rev, false, row)
+    }
+
+    private fun pull(vararg changes: Change) {
+        sync.beginPull()
+        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = changes.toList(), nextSince = rev, hasMore = false))
+    }
+
+    private companion object {
+        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
+        const val PROGRESS = "fields.progress"
+        const val TASK = "00000000-0000-4000-8000-0000000000a1"
+        const val DONE = "00000000-0000-4000-8000-0000000000a2"
+        const val OTHER = "00000000-0000-4000-8000-0000000000a3"
+        const val ASSIGNMENT = "00000000-0000-4000-8000-0000000000b1"
+        const val EXAM = "00000000-0000-4000-8000-0000000000c1"
+        const val COURSE = "0b6c8f2e-3d4a-4e5b-9c6d-7e8f9a0b1c2d"
+        const val TIMEOUT = 10_000L
+    }
+}

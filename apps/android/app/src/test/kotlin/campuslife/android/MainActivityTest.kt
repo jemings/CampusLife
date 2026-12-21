@@ -6,26 +6,37 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
+import campuslife.android.ui.AGENDA_LIST
 import campuslife.android.ui.INBOX_BADGE
 import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.cardKey
 import campuslife.wire.Material
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,9 +95,99 @@ class MainActivityTest {
 
     @Test
     fun `a pre-class notification opens the recording tab`() {
-        assertEquals(MainActivity.RECORD_TAB, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
-        assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
-        assertEquals(MainActivity.LINK_TAB, MainActivity.tabFor(null))
+        assertEquals(MainActivity.Destination.RECORD, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
+        assertEquals(MainActivity.Destination.LINK, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
+        assertEquals(MainActivity.Destination.LINK, MainActivity.tabFor(null))
+    }
+
+    @Test
+    fun `a reminder's notification opens the 할 일 tab, and the item it names is read once, a UUID or none`() {
+        assertEquals(MainActivity.Destination.AGENDA, MainActivity.tabFor(showItem(ITEM)))
+        assertEquals(ITEM, MainActivity.itemFor(showItem(ITEM)))
+        assertNull(MainActivity.itemFor(showItem("../$ITEM")))
+        assertNull(MainActivity.itemFor(Intent(AlarmScheduler.ACTION_SHOW_ITEM)))
+        assertNull(MainActivity.itemFor(Intent(AlarmScheduler.ACTION_RECORD).putExtra(AlarmScheduler.EXTRA_ITEM_ID, ITEM)))
+        assertNull(MainActivity.itemFor(null))
+    }
+
+    @Test
+    fun `a reminder tapped while the app runs opens the 할 일 tab on its item`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+
+        newIntent(showItem(ITEM))
+
+        agendaTab().assertIsSelected()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(ITEM_SCREEN).assertExists()
+        assertEquals(ITEM, graph.agenda.openItem.value)
+    }
+
+    @Test
+    fun `a reminder of an item this device does not have says so, and Back shows the list`() {
+        newIntent(showItem(ITEM))
+
+        agendaTab().assertIsSelected()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(AGENDA_LIST).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the app started from a reminder's notification has its item open`() {
+        val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
+        compose.runOnIdle { app.graph.agenda.close() }
+
+        ActivityScenario.launch<MainActivity>(showItem(ITEM).setClass(app, MainActivity::class.java)).use {
+            assertEquals(ITEM, app.graph.agenda.openItem.value)
+        }
+    }
+
+    @Test
+    fun `the tab shown is kept by its name when the screen is made again`() {
+        tab(R.string.tab_agenda)
+
+        compose.activityRule.scenario.recreate()
+
+        agendaTab().assertIsSelected()
+        assertEquals(MainActivity.Destination.AGENDA, MainActivity.destinationNamed("AGENDA"))
+        assertNull(MainActivity.destinationNamed("5"))
+    }
+
+    @Test
+    fun `an Inbox card another device accepted opens the Item it made on the 할 일 tab, before this device has it`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("suggestion", FIRST, 1, suggestion(FIRST, title = "과제 2"))) }
+        compose.waitUntil(10_000) { badge() == "1" }
+        graph.inbox.dismiss(FIRST)
+        compose.waitUntil(10_000) { runBlocking(Dispatchers.IO) { graph.store.nextBatch() }.isNotEmpty() }
+        runBlocking(Dispatchers.IO) {
+            val dismiss = graph.store.nextBatch().single().mutationId
+            graph.store.onResults(
+                listOf(MutationResult(dismiss, MutationOutcome.CONFLICT, appliedFields = emptyList(), conflictedFields = listOf("state"))),
+            )
+            graph.db.cache().put(CachedRow("suggestion", FIRST, 2, suggestion(FIRST, title = "과제 2", state = "accepted", createdItem = ITEM)))
+        }
+        tab(R.string.tab_inbox)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.inbox_open_item)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithText(compose.activity.getString(R.string.inbox_open_item)).performScrollTo().performClick()
+
+        agendaTab().assertIsSelected()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 3, ITEM_ROW)) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The "할 일" tab: a task's kind on the Item screen has the same name. */
+    private fun agendaTab() = compose.onNode(hasText(compose.activity.getString(R.string.tab_agenda)) and isSelectable())
+
+    private fun showItem(id: String): Intent = Intent(AlarmScheduler.ACTION_SHOW_ITEM).putExtra(AlarmScheduler.EXTRA_ITEM_ID, id)
+
+    /** The intent as the system hands it to the running activity, as a notification tapped does. */
+    private fun newIntent(intent: Intent) {
+        compose.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, intent) }
+        compose.waitForIdle()
     }
 
     @Test
@@ -185,15 +286,18 @@ class MainActivityTest {
     private fun badge(): String? = compose.onAllNodesWithTag(INBOX_BADGE, useUnmergedTree = true).fetchSemanticsNodes()
         .singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 
-    private fun suggestion(id: String, title: String = "메모", evidence: String = "[]") =
+    private fun suggestion(id: String, title: String = "메모", evidence: String = "[]", state: String = "open", createdItem: String? = null) =
         """{"id":"$id","source_artifact_id":"7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d","action":"create_item",""" +
             """"proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,""" +
-            """"fingerprint":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","state":"open"}"""
+            """"fingerprint":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","state":"$state"""" +
+            createdItem?.let { ""","created_item_id":"$it"""" }.orEmpty() + "}"
 
     private companion object {
         const val FIRST = "00000001-0000-4000-8000-000000000001"
         const val SECOND = "00000002-0000-4000-8000-000000000002"
         const val CAPTURE = "00000003-0000-4000-8000-000000000003"
+        const val ITEM = "00000004-0000-4000-8000-000000000004"
+        const val ITEM_ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"보고서","fields":{"progress":"planned"},"rev":1}"""
         val RENDITION = "31".repeat(32)
         const val CAPTURE_ROW = """{"id":"$CAPTURE","device_id":"5d1e7a2c-0b3f-4c6d-8e9a-1b2c3d4e5f60",""" +
             """"created_at":"2026-03-02T00:00:00.000Z","origin":{"type":"manual"},"user_note":"칠판 사진"}"""

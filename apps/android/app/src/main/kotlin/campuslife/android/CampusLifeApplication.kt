@@ -52,6 +52,7 @@ import campuslife.android.sync.SyncSchedule
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
+import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.InboxModel
@@ -166,6 +167,9 @@ class AppGraph(
     val alarmSettings: AlarmSettings by lazy { AlarmSettings(context.getSharedPreferences(ALARM_SETTINGS, Context.MODE_PRIVATE)) }
 
     val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
+
+    /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
+    val agenda: AgendaModel by lazy { AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
 
     val campus: CampusModel by lazy {
         CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))

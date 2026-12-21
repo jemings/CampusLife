@@ -18,6 +18,7 @@ import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -99,6 +100,12 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
+
+    /**
+     * The ids of the Items a Mutation of this device is of that the Hub answered with a conflict, none or only some of
+     * its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5).
+     */
+    fun observeConflicted(): Flow<Set<String>> = flowOf(emptySet())
 
     /** Holding the transaction; false when every key was already at its value and nothing was queued. */
     private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {

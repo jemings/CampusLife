@@ -11,6 +11,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import campuslife.android.agenda.AgendaList
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.data.BlobEvent
@@ -34,12 +35,15 @@ import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
+import campuslife.wire.DateValue
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.Progress
+import campuslife.wire.TaskFields
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -48,6 +52,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.TimeZone
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
@@ -92,6 +97,25 @@ class AppGraphTest {
         graph.campus.saveCourse(null, everyDay())
 
         waitFor { classAlarms() > 0 }
+    }
+
+    /** #117 decision 1, as the app wires it: a check goes through the write seam, whose hook plans again at once. */
+    @Test
+    fun `checking an item off takes its reminders off the alarms at once, and unchecking it sets them again`() {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val reminder = now.plus(Duration.ofHours(2))
+        val fields = TaskFields(Progress.PLANNED, reminders = listOf(reminder)).toJson()
+        val id = offMain {
+            graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", dueAt = DateValue.At(now.plus(Duration.ofDays(1))), fields = fields))
+        }
+        waitFor { reminderAlarms(id) == 1 }
+
+        graph.agenda.check(agendaRow(id) { !it.checked })
+        waitFor { reminderAlarms(id) == 0 }
+
+        graph.agenda.uncheck(agendaRow(id) { it.checked })
+        waitFor { reminderAlarms(id) == 1 }
+        assertEquals(listOf(reminder), (offMain { graph.items.items() }.single { it.id == id }.typedFields() as TaskFields).reminders)
     }
 
     @Test
@@ -314,6 +338,16 @@ class AppGraphTest {
 
     private fun linked(url: String) = PairingVault(File(app.noBackupFilesDir, AppGraph.VAULT), GcmSealer { key })
         .write(PairingVault.Record(url.toHttpUrl(), HUB_ID, DEVICE_ID, "fake-token"))
+
+    /** The moments of [itemId]'s reminders set as alarms. */
+    private fun reminderAlarms(itemId: String): Int = shadowOf(alarmManager).scheduledAlarms
+        .mapNotNull { shadowOf(it.operation).savedIntent.data?.schemeSpecificPart }
+        .filter { it.startsWith("reminder:$itemId:") }
+        .toSet().size
+
+    private fun agendaRow(itemId: String, condition: (AgendaList.Row) -> Boolean): AgendaList.Row =
+        runBlocking { withTimeout(10_000) { graph.agenda.list.filterNotNull().first { list -> list.rows.any { it.itemId == itemId && condition(it) } } } }
+            .rows.first { it.itemId == itemId && condition(it) }
 
     private fun classAlarms(): Int = shadowOf(alarmManager).scheduledAlarms
         .map { shadowOf(it.operation).savedIntent }

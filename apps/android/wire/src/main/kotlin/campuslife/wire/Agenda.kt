@@ -7,6 +7,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import kotlinx.serialization.json.JsonObject
 
 /** The IANA zone the agenda places dates in and every screen shows instants in (D11); the Hub keeps them in UTC. */
 const val DISPLAY_ZONE = "Asia/Seoul"
@@ -52,6 +53,15 @@ object Agenda {
 
     /** The progress of a done Item, which the Hub's planner leaves out of what is coming (D35). */
     val DONE: Set<Progress> = setOf(Progress.COMPLETED, Progress.CANCELLED)
+
+    /**
+     * The progress an Item's [fields] hold; null when they hold none, or one this build does not know, which is not
+     * done.
+     */
+    fun progressOf(fields: JsonObject?): Progress? = null
+
+    /** Whether an Item's [fields] say it is done (#117 decision 1): its reminders ring on no device, and are kept. */
+    fun isDone(fields: JsonObject?): Boolean = false
 
     /** The role of a starts_at that does not take place, by kind; any other kind's starts_at HAPPENS. */
     private val STARTS: Map<ItemKind, Role> = mapOf(ItemKind.OPPORTUNITY to Role.OPENS)

@@ -153,6 +153,10 @@ class AlarmScheduler(
         /** What a pre-class notification opens: recording for the course in [EXTRA_COURSE_ID], to start with a tap (D19). */
         const val ACTION_RECORD = "campuslife.android.action.RECORD"
         const val EXTRA_COURSE_ID = "course_id"
+
+        /** What a reminder's notification opens: the "할 일" tab on the Item in [EXTRA_ITEM_ID] (#117 decision 8). */
+        const val ACTION_SHOW_ITEM = "campuslife.android.action.SHOW_ITEM"
+        const val EXTRA_ITEM_ID = "item_id"
         const val CHANNEL_CLASS = "class"
         const val CHANNEL_REMINDER = "reminder"
         val REPLAN_EVERY: Duration = Duration.ofDays(1)
@@ -167,7 +171,6 @@ class AlarmScheduler(
         private const val DOZE = "doze"
         private const val SCHEME = "campuslife-alarm"
         private const val EXTRA_KIND = "kind"
-        private const val EXTRA_ITEM_ID = "item_id"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_DETAIL = "detail"
         private const val EXTRA_STARTS_AT = "starts_at"
