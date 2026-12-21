@@ -21,15 +21,16 @@ the policy at each call, so the next send of a file, or of anything made of it, 
 they are. What already went out cannot be taken back; the answer says how many times each file made stricter went out
 (decision 31), and the page of a Capture with files, every snapshot it was given (page_outcome).
 
-Loosen (decision 32(a)): the same, the other way (local_only or cloud_allowed), for a Capture about no lecture session:
-then, once the applier let any of its holders go, for every Blob the Capture's policy covers (covered: its files' and
-its page's, since the Capture's own value is in the minimum over each), the jobs its policy held back (BLOCKED
-policy_blocked) are retried, each only when nothing still holds the Blob back from that job's provider: a stricter policy on the same bytes
-(another Attachment, D2, or an open conflict) or a provider that does not take the policy. Such a Capture has no note
-planner; a lecture's recordings, photos and files are let go from their session's page (lectures.allow_cloud), which plans the
-note again. The jobs held back on the Capture's current snapshot are retried the same way, whatever was patched: the
-snapshot's policy is the Capture's, which its files decide (#187 decisions 2 and 6), and the answer says why they still
-wait (page_outcome).
+Loosen (decision 32(a)): the same, the other way (local_only or cloud_allowed), for a Capture holding no input of a
+lecture session (holding_lecture_inputs, #200), a link without a file about one too: then, once the applier let any of
+its holders go, for every Blob the Capture's policy covers (covered: its files' and its page's, since the Capture's own
+value is in the minimum over each), the jobs its policy held back (BLOCKED policy_blocked) are retried, each only when
+nothing still holds the Blob back from that job's provider: a stricter policy on the same bytes (another Attachment, D2,
+or an open conflict) or a provider that does not take the policy. Such a Capture feeds no note, and no note is retried
+or planned here; a lecture's recordings, photos and files are let go from their session's page (lectures.allow_cloud),
+which plans the note again. The jobs held back on the Capture's current snapshot are retried the same way, whatever was
+patched: the snapshot's policy is the Capture's, which its files decide (#187 decisions 2 and 6), and the answer says
+why they still wait (page_outcome).
 
 A patch's id is made of the way, the page's seed, the file and the choice: the form sent again with the same choice
 repeats its patches, and sent again with another choice makes new ones, which lose to the first; a later page has
@@ -80,7 +81,7 @@ class NotRestrictable(ValueError):
 
 
 class NotLoosenable(ValueError):
-    """As NotRestrictable, the other way, or the Capture is about a lecture session (its page lets it go)."""
+    """As NotRestrictable, the other way, or the Capture holds an input of a lecture session (its page lets it go)."""
 
 
 def _looser(policy: str, to: str) -> bool:
@@ -294,14 +295,19 @@ class _Patched:
     gone: list[str]
 
 
-def about_lectures(runner: Tx | Snapshot, capture_ids: Collection[str]) -> set[str]:
-    """The Captures of capture_ids that, or one of whose files, are about a lecture session not in the trash, in three
-    queries however many there are (the Captures page asks for a page of them). A session in the trash has no page to
-    let its Capture go and its planner plans nothing (lectures.plan_session), so it does not count."""
-    wanted = json.dumps(sorted(set(capture_ids)))
-    sources = {f"capture:{capture_id}": capture_id for capture_id in set(capture_ids)}
-    sources |= {f"attachment:{attachment_id}": capture_id for attachment_id, capture_id in runner.execute(
-        "SELECT id, capture_id FROM attachments WHERE capture_id IN (SELECT value FROM json_each(?))", (wanted,))}
+def holding_lecture_inputs(runner: Tx | Snapshot, capture_ids: Collection[str]) -> set[str]:
+    """The Captures of capture_ids that hold an input of a lecture session not in the trash: an Attachment the session
+    reads (lectures.INPUT_ROLES) about it by a link of its own or of its Capture. They are the Captures the session's
+    page lets go (lectures.releases); a Capture holding no input feeds no note, so it is let go here whatever it is
+    about. In three queries however many there are (the Captures page asks for a page of them). A session in the trash
+    has no page to let its Capture go and its planner plans nothing (lectures.plan_session), so it does not count."""
+    inputs = runner.execute(
+        "SELECT id, capture_id FROM attachments WHERE capture_id IN (SELECT value FROM json_each(?))"
+        " AND json_extract(data, '$.role') IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(set(capture_ids))), json.dumps(sorted(lectures.INPUT_ROLES))),
+    ).fetchall()
+    sources = {f"attachment:{attachment_id}": capture_id for attachment_id, capture_id in inputs}
+    sources |= {f"capture:{capture_id}": capture_id for _, capture_id in inputs}
     about = runner.execute(
         "SELECT json_extract(data, '$.from'), json_extract(data, '$.to') FROM relations WHERE json_extract(data, '$.type') = 'about'"
         " AND json_extract(data, '$.from') IN (SELECT value FROM json_each(?))",
@@ -316,16 +322,16 @@ def about_lectures(runner: Tx | Snapshot, capture_ids: Collection[str]) -> set[s
     return {sources[source] for source, target in about if target.removeprefix("item:") in live}
 
 
-def about_a_lecture(runner: Tx | Snapshot, capture_id: str) -> bool:
-    """Whether the Capture, or one of its files, is about a lecture session not in the trash."""
-    return capture_id in about_lectures(runner, [capture_id])
+def holds_lecture_input(runner: Tx | Snapshot, capture_id: str) -> bool:
+    """Whether the Capture holds an input of a lecture session not in the trash (holding_lecture_inputs)."""
+    return capture_id in holding_lecture_inputs(runner, [capture_id])
 
 
 async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, way: Way, refused: ValueError) -> _Patched:
     def look(snap: Snapshot) -> tuple[dict[str, Holder], list[str], bool]:
         holders = {holder.ref.id: holder for holder in holders_of(snap, capture_id)}
         gone = sorted(each for each in seen if each not in holders and purge.purged_at(snap, EntityRef(Entity.ATTACHMENT, each)) is not None)
-        return holders, gone, way is LOOSEN and about_a_lecture(snap, capture_id)
+        return holders, gone, way is LOOSEN and holds_lecture_input(snap, capture_id)
 
     held, gone, lecture = await core.db.read(look)
     if (to not in way.choices or not seen or any(each not in held and each not in gone for each in seen)
@@ -385,15 +391,15 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
 
 async def loosen(core: Core, gateway: ProviderGateway | None, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, *,
                  now: datetime) -> Loosened:
-    """클라우드 전송 허용: the holders of a Capture about no lecture session stricter than `to`, as shown or now, each
+    """클라우드 전송 허용: the holders of a Capture holding no lecture input stricter than `to`, as shown or now, each
     patched to it from what the page showed; then, in one transaction, each job their policy held back is retried when
     nothing holds it back now (why_held): on every Blob the Capture's policy covers (covered) once the applier let any
     holder go, since the Capture's own value is in the minimum over all of them, and on its current snapshot whatever
     was patched. The caller wakes the runner. Sent again, the patches are duplicates and a job still held back is
     retried then."""
     done = await _patch(core, capture_id, seen, to, seed, LOOSEN, NotLoosenable(
-        "Loosen from the Captures page a Capture about no lecture session: it names the Capture's files, what each is now, and local_only or "
-        "cloud_allowed. A lecture's recordings, photos and files are let go from their session's page."))
+        "Loosen from the Captures page a Capture holding no recording, photo or file of a lecture session: it names the Capture's files, "
+        "what each is now, and local_only or cloud_allowed. A lecture's recordings, photos and files are let go from their session's page."))
     let_go = any(result["result"] in LET_GO for result in done.results)
 
     def run_again(tx: Tx) -> list[str]:

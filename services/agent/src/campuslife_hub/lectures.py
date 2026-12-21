@@ -107,6 +107,8 @@ UPSTREAM = {"audio_segment": TRANSCRIBE, "photo": SEE}
 """The job each role of an input gets."""
 FILE_ROLES = frozenset({"file", "text"})
 """The roles of a session's files, which the file pipeline reads and the note reads the extraction of (PR6a)."""
+INPUT_ROLES = frozenset(UPSTREAM) | FILE_ROLES
+"""The roles of the Attachments a session reads, its inputs; a web_snapshot is none (#200)."""
 SEEN_IMAGES = frozenset({formats.JPEG, formats.PNG})
 """The types of a session's file (role file, by identify) that are seen as a photo is (PR6c decision 7); HEIC and WEBP
 are not (needs_conversion, as for a photo)."""
@@ -286,7 +288,7 @@ def _about_session(runner: Tx | Snapshot, session_id: str) -> list[Input]:
     held = []
     for rowid, data in rows:
         attachment = json.loads(data)
-        if attachment.get("role") not in UPSTREAM and attachment.get("role") not in FILE_ROLES:
+        if attachment.get("role") not in INPUT_ROLES:
             continue
         capture_id = attachment["capture_id"]
         if capture_id not in captures:
@@ -721,7 +723,7 @@ class Allowed:
 def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
     """The Attachments of a Capture a session reads: its audio_segment, photo and file (role file or text) ones."""
     held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", (capture_id,))]
-    return [attachment for attachment in held if attachment.get("role") in UPSTREAM or attachment.get("role") in FILE_ROLES]
+    return [attachment for attachment in held if attachment.get("role") in INPUT_ROLES]
 
 
 def releases(runner: Tx | Snapshot, session_id: str) -> list[Release]:

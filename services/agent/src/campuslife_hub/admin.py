@@ -156,8 +156,8 @@ class _Shown:
     """N of the files' Blobs."""
     pages: dict[str, Sent]
     """N of every snapshot each Capture was given, by Capture."""
-    lectures: set[str]
-    """The Captures about a lecture session, which their session's page lets go."""
+    lecture_inputs: set[str]
+    """The Captures holding an input of a lecture session, which their session's page lets go."""
 
 
 def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> _Shown:
@@ -175,8 +175,8 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> _Shown:
     holders = capture_policy.holders_by_capture(snap, [capture.id for capture in captures])
     sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
     pages = of_groups(snap, capture_policy.snapshot_blobs(snap, [capture.id for capture in captures]))
-    lectures = capture_policy.about_lectures(snap, [capture.id for capture in captures])
-    return _Shown(captures, statuses, holders, sent, pages, lectures)
+    lecture_inputs = capture_policy.holding_lecture_inputs(snap, [capture.id for capture in captures])
+    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -205,9 +205,10 @@ def _restrict_form(capture_id: str, holders: Sequence[capture_policy.Holder]) ->
     )
 
 
-def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lectures: set[str]) -> str:
-    """클라우드 전송 허용 for one Capture about no lecture session, when what it holds is stricter than cloud_allowed."""
-    if not holders or capture_id in lectures or all(holder.shown == "cloud_allowed" for holder in holders):
+def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lecture_inputs: set[str]) -> str:
+    """클라우드 전송 허용 for one Capture holding no input of a lecture session, when what it holds is stricter than
+    cloud_allowed."""
+    if not holders or capture_id in lecture_inputs or all(holder.shown == "cloud_allowed" for holder in holders):
         return ""
     choices = "".join(f"<option>{choice}</option>" for choice in reversed(LOOSENED_TO))
     return (
@@ -279,7 +280,7 @@ async def captures_page(request: Request) -> Response:
             files += f"<br><small>page{sent_times(page_sent)}</small>" if page_sent is not None else ""
         files = f"{files}{link}" if files else _own_policy(holders, page_sent) + link.removeprefix("<br>")
         again = (f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
-                 + _restrict_form(capture.id, holders) + _loosen_form(capture.id, holders, shown.lectures))
+                 + _restrict_form(capture.id, holders) + _loosen_form(capture.id, holders, shown.lecture_inputs))
         rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
     notice = f'<p class="notice">Imported as Capture <code>{escape(imported)}</code>.</p>' if imported else ""
     for capture in captures:

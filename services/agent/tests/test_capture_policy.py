@@ -619,7 +619,7 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
         def asked(snap, chosen):
             counting = Counting(snap)
-            return capture_policy.about_lectures(counting, chosen), counting.queries
+            return capture_policy.holding_lecture_inputs(counting, chosen), counting.queries
 
         few, few_queries = await hub.core.db.read(lambda snap: asked(snap, ids[:2] + ids[3:4]))
         every, every_queries = await hub.core.db.read(lambda snap: asked(snap, ids))
@@ -629,7 +629,7 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
 
 async def test_the_captures_page_asks_the_relations_the_same_number_of_times_however_many_captures_it_shows(tmp_path, monkeypatch):
-    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures; so does the
+    """Fix 2 item 3: the page itself, not only capture_policy.holding_lecture_inputs, asks once for its Captures; so does the
     default each link Capture without a value of its own shows (#187)."""
     asked, counting = [], [False]
     execute = Snapshot.execute
