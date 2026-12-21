@@ -110,7 +110,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     /** What saving the due time typed for [view] does ([ItemEdits.dueChange]); null while none is typed for it. */
     fun plan(view: UserData.ItemView): ItemEdits.DueChange? {
         val draft = dueDraft.value?.takeIf { it.itemId == view.id } ?: return null
-        val drawn = Drawn(view.row["due_at"] ?: JsonNull, AgendaList.itemOf(view)?.dueAt, AgendaList.itemOf(view)?.allDay == true, fieldsOf(view)["reminders"] ?: JsonNull)
+        val drawn = draft.drawn
         return ItemEdits.dueChange(
             drawn.due,
             drawn.allDay,
@@ -133,7 +133,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
             is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
             is ItemEdits.DueChange.Saves -> change.move
         }
-        val drawn = Drawn(view.row["due_at"] ?: JsonNull, AgendaList.itemOf(view)?.dueAt, AgendaList.itemOf(view)?.allDay == true, fieldsOf(view)["reminders"] ?: JsonNull)
+        val drawn = dueDraft.value?.drawn ?: return
         val changes = mutableMapOf(ItemEdits.DUE to ItemEdits.json(plan.to))
         val seen = mutableMapOf(ItemEdits.DUE to drawn.dueJson)
         plan.reminders?.let { moved ->
