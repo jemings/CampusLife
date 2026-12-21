@@ -81,16 +81,20 @@ class AgendaModel(
 
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
+        if (opened.value != itemId) editor.clear()
         opened.value = itemId
     }
 
     fun close() {
+        editor.clear()
         opened.value = null
     }
 
     /** The tab is left: "되돌리기" and what was being typed, on the Item screen or the create form, end with it. */
     fun leave() {
         forgetUndo()
+        editor.clear()
+        creator.clear()
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */

@@ -205,7 +205,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     private fun over(view: UserData.ItemView, key: String): JsonElement {
         val drawn = ItemEdits.valueOf(view.row, key)
         val mine = own[view.id to key] ?: return drawn
-        if (mine.pressedOn !== view && drawn == mine.over) return mine.wrote
+        if (mine.pressedOn === view || (!mine.stored && drawn == mine.over)) return mine.wrote
         own.remove(view.id to key, mine)
         return drawn
     }
