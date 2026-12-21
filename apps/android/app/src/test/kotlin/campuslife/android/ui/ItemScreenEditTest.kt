@@ -23,9 +23,12 @@ import campuslife.android.data.UserData
 import campuslife.wire.Change
 import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.Progress
+import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
 import campuslife.wire.wireJson
@@ -446,6 +449,116 @@ class ItemScreenEditTest {
         compose.onNodeWithTag(ITEM_REMINDER_DATE).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.item_progress_none)).assertDoesNotExist()
         assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    /**
+     * #117 PR4 first task 1: an edit pressed again before the first is drawn (one DB round trip) goes over the first,
+     * this device's own write, and not over the value both were pressed on, which would be a conflict of its own.
+     */
+    @Test
+    fun `a progress pressed twice on one drawing goes the second time over the first`() {
+        val drawn = view(TASK)
+
+        model.editor.setProgress(drawn, Progress.IN_PROGRESS)
+        model.editor.setProgress(drawn, Progress.BLOCKED)
+
+        assertEquals(
+            listOf(
+                SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("in_progress")),
+                SetEntry(Seen.Value(JsonPrimitive("in_progress")), JsonPrimitive("blocked")),
+            ),
+            sentPatches().map { it.set.getValue(PROGRESS) },
+        )
+    }
+
+    @Test
+    fun `reminders removed twice on one drawing go the second time over the first removal`() {
+        val drawn = view(TASK)
+
+        model.editor.removeReminder(drawn, Instant.parse("2026-03-04T12:00:00Z"))
+        model.editor.removeReminder(drawn, Instant.parse("2026-03-05T00:00:00Z"))
+
+        val sent = sentPatches().map { it.set.getValue(REMINDERS) }
+        assertEquals(2, sent.size)
+        assertEquals(Seen.Value(json(HELD)), sent[0].seen)
+        assertEquals(SetEntry(Seen.Value(json("""["2026-03-05T00:00:00.000Z"]""")), sent[1].to), sent[1])
+    }
+
+    @Test
+    fun `a due time saved twice on one drawing starts the second time from the first save, its reminders too`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "11:00")
+        model.editor.saveDue(drawn)
+
+        model.editor.startDue(drawn)
+        assertEquals("11:00", model.editor.due.value?.time)
+        model.editor.typeDue("2026-03-05", "12:00")
+        model.editor.saveDue(drawn)
+
+        val second = sentPatches().last().set
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("2026-03-05T02:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")), second[DUE])
+        assertEquals(
+            SetEntry(Seen.Value(json("""["2026-03-05T01:00:00.000Z","2026-03-04T13:00:00.000Z"]""")), json("""["2026-03-05T02:00:00.000Z","2026-03-04T14:00:00.000Z"]""")),
+            second[REMINDERS],
+        )
+    }
+
+    /** Once stored, the write is drawn or answered: a drawing that shows the value it went over is then the Hub's answer. */
+    @Test
+    fun `after the Hub refuses an edit, the next one goes over the value drawn again, not over the refused one`() {
+        val drawn = view(TASK)
+        model.editor.setProgress(drawn, Progress.IN_PROGRESS)
+        runBlocking { withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && it.pending } } } }
+        val id = sync.nextBatch().single().mutationId
+        sync.onResults(listOf(MutationResult(id, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
+        val back = runBlocking {
+            withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && !it.pending && it !== drawn } } }
+        }.first { it.id == TASK }
+
+        model.editor.setProgress(back, Progress.BLOCKED)
+
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("blocked")), sentPatches().single().set[PROGRESS])
+    }
+
+    /** #117 PR4 first task 2: what the editor types belongs to the Item screen open; it ends when that screen does. */
+    @Test
+    fun `closing the Item screen ends the due time and reminder typed on it`() {
+        model.open(TASK)
+        type(view(TASK))
+
+        model.close()
+
+        assertEquals(null, model.editor.due.value)
+        assertEquals(null, model.editor.reminder.value)
+        model.open(TASK)
+        model.editor.removeReminder(view(TASK), Instant.parse("2026-03-04T12:00:00Z"))
+        assertEquals(1, sentPatches().size)
+    }
+
+    @Test
+    fun `opening another Item ends what was typed for the first, and opening the same one keeps it`() {
+        pull(item(OTHER, "발표", "task", """{"progress":"planned"}""", "\"2026-03-06T01:00:00.000Z\""))
+        model.open(TASK)
+        type(view(TASK))
+
+        model.open(TASK)
+        assertEquals(TASK, model.editor.due.value?.itemId)
+        assertEquals(TASK, model.editor.reminder.value?.itemId)
+
+        model.open(OTHER)
+        assertEquals(null, model.editor.due.value)
+        assertEquals(null, model.editor.reminder.value)
+        assertEquals(null, model.editor.refusal.value)
+    }
+
+    /** Opens the due time and a reminder for typing on [drawn], and a refusal beside them. */
+    private fun type(drawn: UserData.ItemView) {
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "11:00")
+        model.editor.typeReminder(drawn.id, "2026-03-05", "08:00")
+        model.editor.addReminder(drawn)
+        assertEquals(ItemEdits.Refusal.DUE_OPEN, model.editor.refusal.value?.why)
     }
 
     private fun show(id: String) {

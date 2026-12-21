@@ -28,7 +28,10 @@ import campuslife.wire.Material
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -286,6 +289,57 @@ class MainActivityTest {
         compose.waitForIdle()
 
         assertNull(graph.agenda.lastCheck.value)
+    }
+
+    /**
+     * #117 PR4 first task 2: what is typed on the 할 일 tab, a due time on the Item screen or the create form, is the
+     * tab's edit state. A screen made again, as turned or folded, keeps it.
+     */
+    @Test
+    fun `what is typed on the 할 일 tab stays when the screen is made again`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+        agendaTab().performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+        typeOnAgenda(graph)
+
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+
+        assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
+        assertEquals("2026-03-05", graph.agenda.editor.due.value?.date)
+        assertEquals("과제 제출", graph.agenda.creator.draft.value?.title)
+        compose.onNodeWithText("과제 제출").assertExists()
+    }
+
+    /** #117 PR4 first task 2: choosing another tab ends what was typed on the 할 일 tab, as it ends 되돌리기. */
+    @Test
+    fun `choosing another tab ends what was typed on the 할 일 tab`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+        agendaTab().performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+        typeOnAgenda(graph)
+
+        tab(R.string.tab_settings)
+        compose.waitForIdle()
+
+        assertNull(graph.agenda.editor.due.value)
+        assertNull(graph.agenda.editor.reminder.value)
+        assertNull(graph.agenda.creator.draft.value)
+    }
+
+    /** Types a due time and a reminder for [ITEM] in its editor, and a title into the create form, which shows. */
+    private fun typeOnAgenda(graph: AppGraph) {
+        val view = runBlocking { withTimeout(10_000) { graph.agenda.items.filterNotNull().first { items -> items.any { it.id == ITEM } } } }.first { it.id == ITEM }
+        compose.runOnIdle {
+            graph.agenda.editor.startDue(view)
+            graph.agenda.editor.typeDue("2026-03-05", "11:00")
+            graph.agenda.editor.typeReminder(ITEM, "2026-03-05", "08:00")
+            graph.agenda.creator.start()
+            graph.agenda.creator.type { it.copy(title = "과제 제출") }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("과제 제출").fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** The "할 일" tab: a task's kind on the Item screen has the same name. */

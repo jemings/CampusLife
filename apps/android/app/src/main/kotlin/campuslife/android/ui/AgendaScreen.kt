@@ -57,9 +57,15 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
     val conflicted by model.conflicted.collectAsStateWithLifecycle()
     val list by model.list.collectAsStateWithLifecycle()
     val undo by model.lastCheck.collectAsStateWithLifecycle()
+    val creating by model.creator.draft.collectAsStateWithLifecycle()
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
+    if (creating != null) {
+        BackHandler(onBack = model.creator::cancel)
+        ItemCreateScreen(model.creator, modifier)
+        return
+    }
     when (val id = open) {
         null -> AgendaRows(
             list,
@@ -69,6 +75,7 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
             onUncheck = model::uncheck,
             onUndo = model::undo,
             modifier = modifier,
+            onCreate = model.creator::start,
         )
         else -> {
             BackHandler(onBack = model::close)
@@ -107,6 +114,7 @@ fun AgendaRows(
     onUncheck: (AgendaList.Row) -> Unit,
     onUndo: () -> Unit,
     modifier: Modifier = Modifier,
+    onCreate: (() -> Unit)? = null,
 ) {
     if (list == null) {
         Text(stringResource(R.string.agenda_loading), modifier.padding(16.dp))
@@ -117,6 +125,11 @@ fun AgendaRows(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (onCreate != null) {
+            item(key = "create") {
+                TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
+            }
+        }
         if (undoable) {
             item(key = "undo") {
                 Row(verticalAlignment = Alignment.CenterVertically) {

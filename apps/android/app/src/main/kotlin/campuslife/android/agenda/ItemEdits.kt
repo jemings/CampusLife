@@ -83,6 +83,14 @@ object ItemEdits {
         data class Saves(val move: DueMove) : DueChange
     }
 
+    /** The value [row] holds at [key], a column or `fields.<name>`; JSON null when it holds none. */
+    fun valueOf(row: JsonObject, key: String): JsonElement =
+        (if (key.startsWith("fields.")) (row["fields"] as? JsonObject)?.get(key.removePrefix("fields.")) else row[key]) ?: JsonNull
+
+    /** A due_at JSON as it reads; null for none or one this build cannot read. */
+    fun dateValue(json: JsonElement): DateValue? =
+        if (json is JsonNull) null else runCatching { wireJson.decodeFromJsonElement(DateValueSerializer, json) }.getOrNull()
+
     /** The progress values [kind] takes, null for none: a task always has one, an assignment and an opportunity may not. */
     fun progressChoices(kind: ItemKind): List<Progress?> = when (kind) {
         ItemKind.TASK -> Progress.entries

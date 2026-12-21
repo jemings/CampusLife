@@ -59,6 +59,9 @@ class AgendaModel(
     /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
     val editor = ItemEditor(data, scope)
 
+    /** The tab's create form (#117 decision 7). */
+    val creator = ItemCreator(data, scope)
+
     /**
      * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again
      * ([lookAgain]), as a sleeping phone's timer runs late. The list is bucketed anew on a new day with no data change.
@@ -76,12 +79,18 @@ class AgendaModel(
     /** The check just made, which "되돌리기" takes back; null when there is none. */
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
+    /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         opened.value = itemId
     }
 
     fun close() {
         opened.value = null
+    }
+
+    /** The tab is left: "되돌리기" and what was being typed, on the Item screen or the create form, end with it. */
+    fun leave() {
+        forgetUndo()
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */

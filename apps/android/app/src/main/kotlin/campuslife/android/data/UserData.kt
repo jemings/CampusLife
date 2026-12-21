@@ -66,6 +66,14 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     }
 
     /**
+     * Creates the Items of [list] in one local transaction, all or none, and returns their ids in its order: a repeat's
+     * Items are queued together and replanned once (#117 decision 7).
+     */
+    fun createAll(list: List<ItemData>): List<String> {
+        TODO("#117 PR4: ${list.size}")
+    }
+
+    /**
      * Sets each key (a column or fields.<key>) to its value; JsonNull removes it. A key in [seen] goes out with the
      * value the user saw there, JsonNull for absent, as its from (D18), so a value another device wrote since is a
      * conflict at the Hub; any other key goes out over what is shown now. A key already at its value is left out.
