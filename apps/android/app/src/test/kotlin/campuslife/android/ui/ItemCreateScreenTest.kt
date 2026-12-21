@@ -99,7 +99,7 @@ class ItemCreateScreenTest {
         assertEquals(Json.parseToJsonElement("""{"progress":"planned","reminders":["2026-03-04T23:00:00.000Z"]}"""), create.data.fields)
         assertEquals(1, writes)
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(CREATE_SCREEN).fetchSemanticsNodes().isEmpty() }
-        assertEquals(null, model.creator.draft.value)
+        assertEquals(null, model.creator.form.value)
     }
 
     @Test
@@ -161,8 +161,8 @@ class ItemCreateScreenTest {
 
         model.creator.typeReminder("2026-03-06", "08:00")
         model.creator.addReminder()
-        assertEquals(ItemCreate.Refusal.REMINDERS_ON_REPEAT, model.creator.refusal.value)
-        assertEquals(1, model.creator.draft.value?.reminders?.size)
+        assertEquals(ItemCreate.Refusal.REMINDERS_ON_REPEAT, model.creator.form.value?.refusal)
+        assertEquals(1, model.creator.form.value?.draft?.reminders?.size)
 
         assertEquals(true, model.creator.save())
         compose.waitUntil(TIMEOUT) { sentCreates().size == 5 }
@@ -206,8 +206,8 @@ class ItemCreateScreenTest {
         type(CREATE_REMINDER_TIME, "24:00")
         compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
 
-        assertEquals(ItemCreate.Refusal.NOT_A_TIME, model.creator.refusal.value)
-        assertEquals(emptyList<Instant>(), model.creator.draft.value?.reminders)
+        assertEquals(ItemCreate.Refusal.NOT_A_TIME, model.creator.form.value?.refusal)
+        assertEquals(emptyList<Instant>(), model.creator.form.value?.draft?.reminders)
     }
 
     private fun type(tag: String, value: String) {

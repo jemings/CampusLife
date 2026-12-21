@@ -78,6 +78,8 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     val reminder: StateFlow<ReminderDraft?> = reminderDraft.asStateFlow()
     val refusal: StateFlow<Refused?> = refused.asStateFlow()
 
+    val failed: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
         val value = to?.let { wireJson.encodeToJsonElement(Progress.serializer(), it) } ?: JsonNull

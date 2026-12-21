@@ -36,8 +36,8 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -76,6 +76,9 @@ class ItemScreenEditTest {
     private lateinit var model: AgendaModel
     private var rev = 0L
 
+    /** What the model's scope did not catch: a crash of the app, which has no handler there. */
+    private val uncaught = ConcurrentLinkedQueue<Throwable>()
+
     @Before
     fun open() {
         store = ModelStore(
@@ -83,7 +86,7 @@ class ItemScreenEditTest {
         )
         sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
         store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
-        model = AgendaModel(UserData(store.db), clock, store.scope())
+        model = AgendaModel(UserData(store.db), clock, store.scope(context = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }))
         // Held out of time order: the screen shows them sorted, a write compares the array as held.
         pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":$HELD}""", "\"2026-03-05T01:00:00.000Z\""))
     }
@@ -529,6 +532,59 @@ class ItemScreenEditTest {
         )
     }
 
+    /**
+     * #205 decision 4: an edit the store fails, as on a full disk, is no crash: the value stays as drawn, the screen
+     * says so, and the next press goes over the value shown, not over the one never stored.
+     */
+    @Test
+    fun `a progress the store fails is not taken and says so, and the next one goes over the progress shown`() {
+        show(TASK)
+        store.fillDisk()
+
+        compose.onNodeWithText(text(R.string.progress_in_progress)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(JsonPrimitive("planned"), ItemEdits.valueOf(view(TASK).row, PROGRESS))
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.progress_blocked)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("blocked")), sentPatches().single().set.getValue(PROGRESS))
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun `a reminder the store fails is not taken and says so on the screen`() {
+        show(TASK)
+        store.fillDisk()
+
+        type(ITEM_REMINDER_DATE, "2026-03-05")
+        type(ITEM_REMINDER_TIME, "08:00")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(json(HELD), ItemEdits.valueOf(view(TASK).row, REMINDERS))
+    }
+
+    @Test
+    fun `a due time the store fails is not taken and says so on the screen`() {
+        show(TASK)
+        store.fillDisk()
+
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        type(ITEM_DUE_TIME, "12:00")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), ItemEdits.valueOf(view(TASK).row, DUE))
+    }
+
     /** Fix 1 row 2: "24:00" is no time; a lenient read took it for 00:00 of the same day, a day early. */
     @Test
     fun `a due time or a reminder typed for 24 00 is refused on the Item screen and never queued`() {
@@ -605,19 +661,6 @@ class ItemScreenEditTest {
         model.editor.typeReminder(drawn.id, "2026-03-05", "08:00")
         model.editor.addReminder(drawn)
         assertEquals(ItemEdits.Refusal.DUE_OPEN, model.editor.refusal.value?.why)
-    }
-
-    /** Runs what is dispatched to it only when told, as a store busy on another thread. */
-    private class Held : CoroutineDispatcher() {
-        private val blocks = ArrayDeque<Runnable>()
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            blocks += block
-        }
-
-        fun runAll() {
-            while (blocks.isNotEmpty()) blocks.removeFirst().run()
-        }
     }
 
     private fun show(id: String) {

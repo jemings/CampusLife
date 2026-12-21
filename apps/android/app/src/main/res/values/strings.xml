@@ -361,6 +361,7 @@
     <string name="item_refused_already_there">이미 있는 리마인더입니다.</string>
     <string name="item_refused_out_of_years">이 시각은 적을 수 없습니다.</string>
     <string name="item_refused_due_open">마감을 저장하거나 취소한 뒤 리마인더를 고치세요.</string>
+    <string name="item_failed">저장하지 못했습니다. 다시 누르세요.</string>
     <string name="inbox_open_item">항목 보기</string>
     <string name="agenda_create">새 항목</string>
     <string name="create_title">제목</string>
@@ -372,6 +373,8 @@
     <string name="create_event_end_date">끝 날짜 (yyyy-MM-dd, 비우면 같은 날)</string>
     <string name="create_event_end">끝 시각 (HH:mm, 비워도 됨)</string>
     <string name="create_failed">저장하지 못했습니다. 입력은 그대로 있으니 다시 누르세요.</string>
+    <string name="create_lost">닫은 새 항목 ‘%1$s’ %2$d개를 이 휴대폰에 저장하지 못했습니다. 다시 만드세요.</string>
+    <string name="create_lost_dismiss">닫기</string>
     <string name="create_repeat_start">시작 시각 (HH:mm)</string>
     <string name="create_repeat_end">끝 시각 (HH:mm)</string>
     <string name="create_repeat_from">첫 날 (yyyy-MM-dd)</string>

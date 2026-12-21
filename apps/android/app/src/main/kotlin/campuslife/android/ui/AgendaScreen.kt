@@ -70,10 +70,13 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
         null -> AgendaRows(
             list,
             undo != null,
+            null,
+            false,
             onOpen = model::open,
             onCheck = model::check,
             onUncheck = model::uncheck,
             onUndo = model::undo,
+            onDismissLost = {},
             modifier = modifier,
             onCreate = model.creator::start,
         )
@@ -109,10 +112,13 @@ sealed interface ItemShown {
 fun AgendaRows(
     list: AgendaList?,
     undoable: Boolean,
+    lost: ItemCreator.Lost?,
+    checkFailed: Boolean,
     onOpen: (String) -> Unit,
     onCheck: (AgendaList.Row) -> Unit,
     onUncheck: (AgendaList.Row) -> Unit,
     onUndo: () -> Unit,
+    onDismissLost: () -> Unit,
     modifier: Modifier = Modifier,
     onCreate: (() -> Unit)? = null,
 ) {

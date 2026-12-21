@@ -79,6 +79,8 @@ class AgendaModel(
     /** The check just made, which "되돌리기" takes back; null when there is none. */
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
+    val checkFailed: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
+
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()

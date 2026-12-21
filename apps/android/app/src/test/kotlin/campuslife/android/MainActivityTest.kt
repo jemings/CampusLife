@@ -310,7 +310,7 @@ class MainActivityTest {
 
         assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
         assertEquals("2026-03-05", graph.agenda.editor.due.value?.date)
-        assertEquals("과제 제출", graph.agenda.creator.draft.value?.title)
+        assertEquals("과제 제출", graph.agenda.creator.form.value?.draft?.title)
         compose.onNodeWithText("과제 제출").assertExists()
     }
 
@@ -328,7 +328,7 @@ class MainActivityTest {
 
         assertNull(graph.agenda.editor.due.value)
         assertNull(graph.agenda.editor.reminder.value)
-        assertNull(graph.agenda.creator.draft.value)
+        assertNull(graph.agenda.creator.form.value)
     }
 
     /**
@@ -354,7 +354,7 @@ class MainActivityTest {
             compose.waitForIdle()
 
             assertEquals(ITEM, graph.agenda.openItem.value)
-            assertNull(graph.agenda.creator.draft.value)
+            assertNull(graph.agenda.creator.form.value)
             compose.waitUntil(10_000) { compose.onAllNodesWithTag(ITEM_SCREEN).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(CREATE_SCREEN).assertDoesNotExist()
             compose.onNodeWithText("보고서").assertExists()

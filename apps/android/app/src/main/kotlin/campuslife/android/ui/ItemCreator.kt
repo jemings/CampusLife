@@ -24,6 +24,29 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
     /** The reminder being typed into the form, on Seoul's clock. */
     data class Reminder(val date: String = "", val time: String = "")
 
+    data class Form(
+        val id: Long,
+        val draft: ItemCreate.Draft,
+        val reminder: Reminder = Reminder(),
+        val refusal: ItemCreate.Refusal? = null,
+        val failed: Boolean = false,
+    )
+
+    data class Lost(val title: String, val count: Int)
+
+    private val forming = MutableStateFlow<Form?>(null)
+    private val savingForming = MutableStateFlow<Long?>(null)
+    val form: StateFlow<Form?> = forming.asStateFlow()
+    val savingForm: StateFlow<Long?> = savingForming.asStateFlow()
+    val lost: StateFlow<Lost?> = MutableStateFlow<Lost?>(null).asStateFlow()
+
+    fun dismissLost() = Unit
+
+    private fun mirror() {
+        forming.value = drafting.value?.let { Form(forms.get(), it, reminding.value, refused.value, failing.value) }
+        savingForming.value = if (storing.value) forms.get() else null
+    }
+
     private val drafting = MutableStateFlow<ItemCreate.Draft?>(null)
     private val reminding = MutableStateFlow(Reminder())
     private val refused = MutableStateFlow<ItemCreate.Refusal?>(null)
@@ -48,15 +71,18 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
         if (drafting.value != null) return
         forms.incrementAndGet()
         drafting.value = ItemCreate.Draft()
+        mirror()
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) {
         drafting.update { it?.let(change) }
         refused.value = null
+        mirror()
     }
 
     fun typeReminder(date: String, time: String) {
         reminding.value = Reminder(date, time)
+        mirror()
     }
 
     /** Adds the reminder typed to the form; a repeat takes none, as on the Hub. */
@@ -68,6 +94,7 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
         if (at in draft.reminders) return refuse(ItemCreate.Refusal.REMINDER_TWICE)
         type { it.copy(reminders = it.reminders + at) }
         reminding.value = Reminder()
+        mirror()
     }
 
     fun removeReminder(at: Instant) = type { it.copy(reminders = it.reminders - at) }
@@ -93,8 +120,10 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
                 failing.value = true
             } finally {
                 storing.value = false
+                mirror()
             }
         }
+        mirror()
         return true
     }
 
@@ -106,9 +135,11 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
         reminding.value = Reminder()
         refused.value = null
         failing.value = false
+        mirror()
     }
 
     private fun refuse(why: ItemCreate.Refusal) {
         refused.value = why
+        mirror()
     }
 }
