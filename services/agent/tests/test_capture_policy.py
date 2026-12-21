@@ -470,6 +470,33 @@ async def test_a_capture_about_a_lecture_is_loosened_from_its_session_page_not_h
     assert refused.status_code == 400 and policies == {"local_only"}
 
 
+async def lecture_photos(hub, session):
+    return await hub.photos(session, camera_photo(), policy="local_only")
+
+
+async def lecture_text(hub, session):
+    return await hub.document(session, "강의 메모".encode(), name="memo.txt", mime="text/plain", role="text", policy="local_only")
+
+
+@pytest.mark.parametrize("made", [lecture_photos, lecture_text], ids=["photo", "text"])
+async def test_a_lecture_photo_or_text_capture_is_loosened_from_its_session_page_not_here(tmp_path, made):
+    """#200 decision 2: a photo and a text are inputs of the session (lectures.INPUT_ROLES), so the Captures page refuses
+    their Capture and the session page names it."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        capture = await made(hub, session)
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            session_page = await client.get(f"/lectures/{session}")
+            form = {**{f"from:{each['id']}": "local_only" for each in capture["attachments"]}, "seed": new_id(), "to": "cloud_allowed"}
+            refused = await client.post(f"/captures/{capture['id']}/loosen", headers=ORIGIN, data=form)
+        policies = {await policy_of(hub, each["id"]) for each in capture["attachments"]}
+
+    assert f'action="/captures/{capture["id"]}/loosen"' not in page.text
+    assert form_of(session_page, f"/lectures/{session}/allow-cloud")["capture"] == capture["id"]
+    assert refused.status_code == 400 and policies == {"local_only"}
+
+
 async def test_a_file_loosened_short_of_what_its_provider_takes_keeps_its_jobs_held_back_and_says_so(tmp_path):
     """Decision 32(a): blocked to local_only, while the provider set takes only cloud_allowed: nothing is retried, and
     the answer says why the jobs still wait."""

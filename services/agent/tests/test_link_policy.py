@@ -309,15 +309,21 @@ async def lecture_link(hub, session):
                                  "links": [{"type": "about", "to": f"item:{session}"}], "attachments": []})
 
 
-async def test_a_capture_holding_only_its_page_about_a_lecture_is_let_go_from_the_captures_page(tmp_path):
+@pytest.mark.parametrize("by_its_own_relation", [False, True], ids=["filed_as_it_is_committed", "filed_later_by_its_own_relation"])
+async def test_a_capture_holding_only_its_page_about_a_lecture_is_let_go_from_the_captures_page(tmp_path, by_its_own_relation):
     """#200 decision 2: a web_snapshot is not what a session reads (lectures.INPUT_ROLES), so its Capture feeds no note,
-    its session page does not name it, and the Captures page lets it go."""
+    its session page does not name it, and the Captures page lets it go. Filed as it is committed, the about Relation is
+    the web_snapshot's (capture.commit links each Attachment); filed later by a client, it is the Capture's own, which
+    counts only for a Capture holding an input."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session(await hub.course())
         attachment = {"id": new_id(), "blob_sha256": await hub._put(NOTICE), "role": "web_snapshot", "declared_mime": "text/plain",
                       "cloud_policy": "local_only"}
+        links = [] if by_its_own_relation else [{"type": "about", "to": f"item:{session}"}]
         capture = await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": URL,
-                                        "links": [{"type": "about", "to": f"item:{session}"}], "attachments": [attachment]})
+                                        "links": links, "attachments": [attachment]})
+        if by_its_own_relation:
+            await filed_into(hub, capture, session)
         async with admin_client(hub) as client:
             session_page = await client.get(f"/lectures/{session}")
             posted, _ = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
