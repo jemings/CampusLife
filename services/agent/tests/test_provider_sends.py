@@ -129,6 +129,20 @@ async def test_a_send_changes_nothing_the_devices_sync(tmp_path):
     assert after == last_rev
 
 
+async def test_a_send_that_read_two_blobs_of_a_group_counts_once_for_the_group(tmp_path):
+    """of_groups: N of a Capture's page counts each send once, though a send read two of its snapshots."""
+    async with gateway_on(tmp_path) as (core, gateway, _):
+        await core.db.write(set_up)
+        older = await imported(core, tmp_path, b"older page", "cloud_allowed")
+        newer = await imported(core, tmp_path, b"newer page", "cloud_allowed")
+
+        answered = await gateway.generate([older, newer], PROMPT)
+        found = await core.db.read(lambda snap: sent.of_groups(snap, {"page": [older.removeprefix("blob:"), newer.removeprefix("blob:")]}))
+
+    assert isinstance(answered, Answered)
+    assert {key: each.count for key, each in found.items()} == {"page": 1}
+
+
 async def test_reading_n_of_no_blob_reads_nothing(tmp_path):
     async with gateway_on(tmp_path) as (core, _, _):
         assert await core.db.read(lambda snap: of_blobs(snap, [])) == {}

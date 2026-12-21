@@ -694,3 +694,9 @@ async def test_a_capture_tied_to_a_session_by_a_relation_other_than_about_is_loo
 
     assert tied == len(recording["attachments"])
     assert posted.status_code == 303
+
+
+def test_a_holder_with_no_value_of_its_own_and_no_default_cannot_be_made():
+    """#195 decision 1: a file and a Capture with files always hold a value; only a link without a file has a default."""
+    with pytest.raises(ValueError):
+        capture_policy.Holder(EntityRef(Entity.CAPTURE, str(uuid.uuid4())), None, None, (), "Capture")

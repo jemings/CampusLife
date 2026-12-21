@@ -449,14 +449,259 @@ async def test_a_link_given_a_newer_snapshot_still_counts_what_its_older_one_sen
     assert [": made blocked" in row and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(shown)] == [True]
 
 
-async def test_a_url_and_file_capture_whose_own_value_holds_its_file_back_says_so_when_the_file_is_let_go(tmp_path):
-    """#187 decision 6: the Capture's own value is one of the reasons, as the files' are."""
+async def own_valued(hub, file_policy, own):
+    """A url and file Capture whose own value was set through the API (#187 decision 2), its jobs settled."""
+    capture, attachment = await url_and_file(hub, file_policy)
+    [result] = await mutations.apply(hub.core.db, [capture_patch(capture, None, own)], hub.core.hub_device)
+    assert result["result"] == "applied"
+    await hub.settle()
+    return capture, attachment
+
+
+async def test_a_url_and_file_captures_own_value_is_shown_and_let_go_with_its_file_by_the_same_form(tmp_path):
+    """#195 decision 1: with files, the Capture's own value is one of what the form patches, so letting the Capture go
+    lets its page go too; before, the file was let go and the Capture's blocked left no form to send."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "local_only", "blocked")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                _, shown = await changed_from(client, page, capture, "loosen", "cloud_allowed")
+                await hub.settle()
+                after = await client.get("/")
+            stored = await capture_row(hub, capture)
+            got = await effective(hub, [f"capture:{capture['id']}"])
+            found = await hub.jobs(CLASSIFY)
+
+    assert "Capture: blocked (명시값)" in row_of(page, capture)
+    assert rows_of(shown) == ["notice.txt: made cloud_allowed", "Capture: made cloud_allowed"]
+    assert stored["cloud_policy"] == "cloud_allowed" and got == "cloud_allowed"
+    assert "Capture: cloud_allowed (명시값)" in row_of(after, capture) and f"/captures/{capture['id']}/loosen" not in row_of(after, capture)
+    assert {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
+
+
+async def test_a_form_drawn_before_a_url_and_file_capture_had_its_own_value_names_it_and_the_page_drawn_again_lets_it_go(tmp_path):
+    """#195 decision 1: the earlier form names the file only, so the answer says the Capture's own value holds it back,
+    and the page drawn again offers that value to let go."""
     async with web_server(pages()) as server:
         async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
             capture, _ = await url_and_file(hub, "local_only")
-            await mutations.apply(hub.core.db, [capture_patch(capture, None, "local_only")], hub.core.hub_device)
+            await hub.settle()
+            async with admin_client(hub) as client:
+                earlier = await client.get("/")
+                await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked")], hub.core.hub_device)
+                _, first = await changed_from(client, earlier, capture, "loosen", "cloud_allowed")
+                again = await client.get("/")
+                _, second = await changed_from(client, again, capture, "loosen", "cloud_allowed")
+                await hub.settle()
+            got = await effective(hub, [f"capture:{capture['id']}"])
+            found = await hub.jobs(CLASSIFY)
+
+    assert any(row.startswith("notice.txt: made cloud_allowed")
+               and "held back: this Capture&#x27;s own cloud_policy is blocked (set through the API)" in row for row in rows_of(first))
+    assert "Capture: blocked (명시값)" in row_of(again, capture) and f"/captures/{capture['id']}/loosen" in row_of(again, capture)
+    assert rows_of(second) == ["notice.txt: already cloud_allowed", "Capture: made cloud_allowed"]
+    assert got == "cloud_allowed" and {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
+
+
+async def test_the_form_of_a_url_and_file_captures_own_value_sent_twice_repeats_its_patches(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await own_valued(hub, "local_only", "blocked")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                form = form_of(page, f"/captures/{capture['id']}/loosen")
+                _, first = await changed_from(client, page, capture, "loosen", "cloud_allowed", form)
+                rev = await capture_rev(hub, capture)
+                _, again = await changed_from(client, page, capture, "loosen", "cloud_allowed", form)
+            after = await capture_rev(hub, capture)
+            stored = await capture_row(hub, capture)
+            records = await hub.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM conflict_records").fetchone()[0])
+
+    assert stored["cloud_policy"] == "cloud_allowed" and after == rev and records == 0
+    assert "Capture: made cloud_allowed" in first.text and first.text == again.text
+
+
+async def test_a_form_drawn_before_the_captures_own_value_was_removed_is_refused_and_changes_nothing(tmp_path):
+    """#195 decision 1: the Capture is among what the form patches only while it has a value of its own; once that is
+    removed the form names what is no longer there, and is refused as the form of a file purged is not: draw it again."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "local_only", "blocked")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                [removed] = await mutations.apply(hub.core.db, [capture_patch(capture, "blocked", None)], hub.core.hub_device)
+                refused, _ = await changed_from(client, page, capture, "loosen", "cloud_allowed")
+            stored = await capture_row(hub, capture)
+            file = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, attachment["id"])))
+
+    assert removed["result"] == "applied"
+    assert refused.status_code == 400 and "cloud_policy" not in stored and file["cloud_policy"] == "local_only"
+
+
+async def test_an_open_record_that_removes_a_course_links_value_asks_for_the_course_default(tmp_path):
+    """#187 decision 3: a link's null is the default it takes, here its course's blocked, not D8's global local_only."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "blocked")
+            results = await mutations.apply(hub.core.db, [capture_patch(capture, None, "cloud_allowed"), capture_patch(capture, None, None)], hub.core.hub_device)
+            got = await effective(hub, [f"capture:{capture['id']}"])
+
+    assert [result["result"] for result in results] == ["applied", "conflict"]
+    assert got == "blocked"
+
+
+async def test_a_links_blobs_are_its_current_snapshot_first_then_the_older_ones(tmp_path):
+    """Holder.current is the first Blob, the one its jobs run on: the newer snapshot, though the older one came first."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            [older] = await hub.artifacts("web_snapshot")
+            newer = {**older, "id": str(uuid.uuid4()), "job_key": f"{older['job_key']}:again", "content_blob": await hub._put("바뀐 공지".encode()),
+                     "created_at": "2100-01-01T00:00:00.000Z"}
+            await hub.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ARTIFACT, newer["id"]), newer))
+            [holder] = await hub.core.db.read(lambda snap: capture_policy.holders_of(snap, capture["id"]))
+
+    assert holder.blobs == (newer["content_blob"], older["content_blob"]) and holder.current == newer["content_blob"]
+
+
+async def test_loosening_a_url_and_file_capture_whose_page_went_out_does_not_say_it_went_out(tmp_path):
+    """#8 decision 31: what cannot be taken back is said when a file is made stricter, not when it is let go."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await url_and_file(hub, "cloud_allowed")
+            await hub.settle()
+            async with admin_client(hub) as client:
+                _, restricted = await changed_from(client, await client.get("/"), capture, "restrict", "local_only")
+                _, loosened = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+
+    assert any(row.startswith(f"page {URL}:") and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(restricted))
+    assert [": made cloud_allowed" in row for row in rows_of(loosened)] == [True] and "이미" not in loosened.text
+
+
+async def test_letting_only_a_url_and_file_captures_own_value_go_runs_what_it_held_back_on_its_file_again(tmp_path):
+    """#195 Fix 1: the Capture's own value is in the minimum over its file's bytes too, so letting only that value go
+    retries the file's held jobs as well as its page's (D38 decision 6)."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "cloud_allowed", "blocked")
+            before = held(await hub.jobs(CLASSIFY))
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+            found = await hub.jobs(CLASSIFY)
+            got = await effective(hub, [f"blob:{attachment['blob_sha256']}"])
+
+    assert len(before) == 2 and got == "cloud_allowed"
+    assert rows_of(shown) == ["notice.txt: already cloud_allowed", "Capture: made cloud_allowed"]
+    assert sorted(job.id for job in found) == sorted(job.id for job in before)
+    assert {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
+
+
+async def test_letting_a_url_and_file_captures_own_value_go_leaves_its_file_held_while_another_capture_holds_it(tmp_path):
+    """#195 Fix 1: the file's jobs are retried only when nothing still holds them back (why_held): here another Capture
+    holds the same bytes at local_only, so the file's classification waits and the page's runs."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "cloud_allowed", "blocked")
+            await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:21:00.000Z", "origin": {"type": "share"}, "links": [],
+                                  "attachments": [{**attachment, "id": new_id(), "cloud_policy": "local_only"}]})
+            await hub.settle()
+            [page_blob] = [each["content_blob"] for each in await hub.artifacts("web_snapshot")]
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+            found = {job.subject_ref: job.state for job in await hub.jobs(CLASSIFY)}
+
+    assert "notice.txt: already cloud_allowed; held back: another Capture holds the same file as local_only" in rows_of(shown)
+    assert found == {f"blob:{attachment['blob_sha256']}": JobState.BLOCKED, f"blob:{page_blob}": JobState.SUCCEEDED}
+
+
+async def held_stricter(hub, sha256, capture):
+    why = await hub.core.db.read(lambda snap: policy.held_stricter(snap, sha256, capture["id"], "cloud_allowed"))
+    return why.holds, why.said
+
+
+async def test_what_holds_a_url_and_file_captures_file_and_page_back_is_named_by_what_it_is(tmp_path):
+    """#195 decision 2: the file's bytes are held by this file, the page by a file of this Capture; with the file let go,
+    by this Capture's own value, set through the API since the Capture has a file."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "local_only", "blocked")
+            [snapshot] = await hub.artifacts("web_snapshot")
+            by_file = [await held_stricter(hub, each, capture) for each in (attachment["blob_sha256"], snapshot["content_blob"])]
+            [let_go] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": attachment["id"],
+                                                            "set": {"cloud_policy": {"from": "local_only", "to": "cloud_allowed"}}}], hub.core.hub_device)
+            by_own = [await held_stricter(hub, each, capture) for each in (attachment["blob_sha256"], snapshot["content_blob"])]
+
+    assert by_file == [(policy.Holds.FILE, "this file is still local_only"), (policy.Holds.CAPTURE_FILE, "a file of this Capture is still local_only")]
+    assert let_go["result"] == "applied"
+    assert by_own == [(policy.Holds.OWN_VALUE, "this Capture's own cloud_policy is blocked (set through the API)")] * 2
+
+
+async def test_what_holds_a_links_page_back_is_its_default_its_own_value_or_another_capture(tmp_path):
+    """#195 decision 2: a link without a file takes its default, or its own value, which the Captures page sets; seen
+    from another link with the same page (D2), it is another Capture."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            same = await hub.link(SAME)
+            await hub.settle()
+            [page_blob] = {each["content_blob"] for each in await hub.artifacts("web_snapshot")}
+            by_default = await held_stricter(hub, page_blob, capture)
+            [own, other] = await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked"), capture_patch(same, None, "cloud_allowed")], hub.core.hub_device)
+            by_own = await held_stricter(hub, page_blob, capture)
+            from_same = await held_stricter(hub, page_blob, same)
+
+    assert by_default == (policy.Holds.DEFAULT, "this Capture takes local_only by default")
+    assert (own["result"], other["result"]) == ("applied", "applied")
+    assert by_own == (policy.Holds.OWN_VALUE, "this Capture's own cloud_policy is blocked")
+    assert from_same == (policy.Holds.ANOTHER_CAPTURE, "another Capture holds the same file as blocked")
+
+
+async def test_a_url_and_file_capture_whose_file_is_blocked_is_made_blocked_by_its_own_value_too(tmp_path):
+    """#195 decision 1: the restrict form is drawn while the Capture's own value is looser than blocked, though its file
+    already is blocked, and makes that value blocked."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await own_valued(hub, "blocked", "local_only")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                _, shown = await changed_from(client, page, capture, "restrict", "blocked")
+            stored = await capture_row(hub, capture)
+
+    assert f"/captures/{capture['id']}/restrict" in row_of(page, capture)
+    assert rows_of(shown) == ["notice.txt: already blocked", "Capture: made blocked"] and stored["cloud_policy"] == "blocked"
+
+
+async def test_restricting_only_a_url_and_file_captures_own_value_counts_what_its_page_sent(tmp_path):
+    """#8 decision 31: Restricted.sent counts the page when only the Capture's own value is made stricter."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await url_and_file(hub, "cloud_allowed")
+            await hub.settle()
+            [snapshot] = await hub.artifacts("web_snapshot")
+            await mutations.apply(hub.core.db, [
+                {"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": attachment["id"],
+                 "set": {"cloud_policy": {"from": "cloud_allowed", "to": "blocked"}}},
+                capture_patch(capture, None, "local_only"),
+            ], hub.core.hub_device)
+            done = await capture_policy.restrict(hub.core, capture["id"], {attachment["id"]: "blocked", capture["id"]: "local_only"}, "blocked", new_id())
+
+    assert [result["result"] for result in done.results] == ["applied"]
+    assert done.sent[snapshot["content_blob"]].count == 1
+
+
+async def test_an_open_record_asking_a_url_and_file_capture_for_blocked_is_named_when_its_file_is_let_go(tmp_path):
+    """#18 decision 11: a Capture with files and no value of its own still keeps what its open records ask for."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await url_and_file(hub, "local_only")
+            [lost] = await mutations.apply(hub.core.db, [capture_patch(capture, "local_only", "blocked")], hub.core.hub_device)
             await hub.settle()
             async with admin_client(hub) as client:
                 _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
 
-    assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: it is still local_only" in row for row in rows_of(shown))
+    assert lost["result"] == "conflict"
+    assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: an open conflict asks for blocked" in row for row in rows_of(shown))

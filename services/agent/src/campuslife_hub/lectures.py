@@ -678,18 +678,11 @@ def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
     return [attachment for attachment in held if attachment.get("role") in UPSTREAM or attachment.get("role") in FILE_ROLES]
 
 
-def held_stricter(runner: Tx | Snapshot, sha256: str) -> str:
-    """Why a Blob whose own Attachment is cloud_allowed is still held back: an open conflict asks for a stricter policy
-    (#18 decision 11), or another Attachment holding the same bytes is stricter."""
-    held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
-    for attachment in held:
-        asked = policy.asked_cloud_policy(runner, EntityRef(Entity.ATTACHMENT, attachment["id"]))
-        if asked is not None and asked != CLOUD:
-            return f"an open conflict asks for {asked}; settle it on the Conflicts page"
-    for attachment in held:
-        if attachment["cloud_policy"] != CLOUD:
-            return f"another Capture holds the same file as {attachment['cloud_policy']}"
-    return "what it was made into is held stricter"
+def held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str) -> str:
+    """Why a Blob of the Capture is still held back from cloud_allowed (policy.held_stricter). A Capture's own value
+    is set through the Mutation API, and no Hub page lets it go yet (#197)."""
+    why = policy.held_stricter(runner, sha256, capture_id, CLOUD)
+    return f"{why.said}; no Hub page lets it go yet (#197)" if why.holds is policy.Holds.OWN_VALUE else why.said
 
 
 async def allow_cloud(
@@ -703,8 +696,8 @@ async def allow_cloud(
     planned note is not its current note's job plans the note again under a nonce, since planning converges on an
     earlier note job of the same job_key (fact B). The caller wakes the runner.
 
-    A patch that lost its compare-and-set (conflict) retries nothing; a Blob an open conflict or another Capture holds
-    stricter stays blocked and is named in still_blocked. The patch and the retry are not one transaction: sent again,
+    A patch that lost its compare-and-set (conflict) retries nothing; a Blob an open conflict, the Capture's own value
+    or another Capture holds stricter stays blocked and is named in still_blocked, with why (held_stricter). The patch and the retry are not one transaction: sent again,
     the same seed makes the patches duplicates and the retry happens."""
     held = {attachment["id"]: attachment for attachment in await core.db.read(lambda snap: inputs_of(snap, capture_id))}
     if not seen or any(attachment_id not in held for attachment_id in seen) or any(policy not in LOOSENED_FROM for policy in seen.values()):
@@ -726,7 +719,7 @@ async def allow_cloud(
         loose = []
         for sha256 in dict.fromkeys(attachment["blob_sha256"] for attachment in let_go):
             if policy.effective_policy(tx, [f"blob:{sha256}"]) != CLOUD:
-                still.append((sha256, held_stricter(tx, sha256)))
+                still.append((sha256, held_stricter(tx, sha256, capture_id)))
                 continue
             loose.append(sha256)
             retried += _retried(tx, f"blob:{sha256}", lambda job: True, at)

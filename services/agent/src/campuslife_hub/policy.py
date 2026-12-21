@@ -10,16 +10,19 @@ back to where a policy is kept, at the call, so a policy made stricter stops the
   (#63, #187 decision 1). A stricter value an open ConflictRecord of the Capture submitted counts as for an Attachment.
 The effective policy is the strictest of everything reached. No input, or an input that reaches no policy, is a
 ValueError: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
-(#8 decision 30), so judging a send and recording it read the one trace.
+(#8 decision 30), so judging a send and recording it read the one trace. held_stricter says, in one place for every
+page that lets a policy go, what still holds a Blob back (#195 decision 2).
 """
 
 from __future__ import annotations
 
+import enum
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from campuslife_contracts import effective_cloud_policy
+from campuslife_contracts.policy import CLOUD_POLICIES
 
 from . import store
 from .artifacts import WEB_SNAPSHOT
@@ -225,3 +228,106 @@ def courses_of(runner: Tx | Snapshot, inputs: Iterable[str]) -> list[dict]:
     captures = {attachment["capture_id"] for attachment in reached.attachments.values()} | reached.bare_captures
     sources = sorted({f"{Entity.ATTACHMENT}:{attachment_id}" for attachment_id in reached.attachments} | {f"{Entity.CAPTURE}:{capture_id}" for capture_id in captures})
     return _courses(runner, [link for source in sources for link in _about(runner, source)])
+
+
+def _stricter(policy: str, to: str) -> bool:
+    return CLOUD_POLICIES.index(policy) < CLOUD_POLICIES.index(to)
+
+
+class Holds(enum.StrEnum):
+    """What holds a Blob stricter than a policy (held_stricter), as seen from one Capture."""
+
+    CONFLICT = "conflict"
+    FILE = "file"
+    """One of the Capture's files that holds the Blob's bytes."""
+    CAPTURE_FILE = "capture_file"
+    """A file of the Capture the Blob is the page of: a page takes its Capture's files' policy (#187 decision 6)."""
+    OWN_VALUE = "own_value"
+    """The Capture's own cloud_policy (#187 decision 2)."""
+    DEFAULT = "default"
+    """The default a link Capture without a value of its own takes (D8)."""
+    ANOTHER_CAPTURE = "another_capture"
+    MADE_INTO = "made_into"
+    """Nothing the Blob is kept by: what it was made into, or what it was made of."""
+
+
+@dataclass(frozen=True)
+class Stricter:
+    holds: Holds
+    policy: str | None
+    """The stricter policy it holds; None for MADE_INTO."""
+    with_files: bool = False
+    """For OWN_VALUE, whether the Capture has files: then only the Mutation API sets its value."""
+
+    @property
+    def said(self) -> str:
+        match self.holds:
+            case Holds.CONFLICT:
+                return f"an open conflict asks for {self.policy}; settle it on the Conflicts page"
+            case Holds.FILE:
+                return f"this file is still {self.policy}"
+            case Holds.CAPTURE_FILE:
+                return f"a file of this Capture is still {self.policy}"
+            case Holds.OWN_VALUE:
+                return f"this Capture's own cloud_policy is {self.policy}" + (" (set through the API)" if self.with_files else "")
+            case Holds.DEFAULT:
+                return f"this Capture takes {self.policy} by default"
+            case Holds.ANOTHER_CAPTURE:
+                return f"another Capture holds the same file as {self.policy}"
+            case Holds.MADE_INTO:
+                return "what it was made into is held stricter"
+
+
+@dataclass(frozen=True)
+class _Keeper:
+    ref: EntityRef
+    capture_id: str
+    policy: str | None
+    """What it keeps: a file's policy, a Capture's own value, a link's default; None for a Capture with files and no
+    value of its own, which keeps only what its open records ask for."""
+    holds: Holds
+    """What it is to its own Capture."""
+    with_files: bool = False
+
+
+def _keepers(runner: Tx | Snapshot, sha256: str) -> list[_Keeper]:
+    """What keeps a policy over the Blob: the Attachments holding it, the files of the Captures it is a page of, and
+    each of those Captures, with its own value or, for a link without files or a value, its default (D2, #187
+    decisions 2 and 6)."""
+    held = _rows(runner, "SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", sha256)
+    found = [_Keeper(EntityRef(Entity.ATTACHMENT, each["id"]), each["capture_id"], each["cloud_policy"], Holds.FILE) for each in held]
+    pages = [ref.id for (subject,) in runner.execute(
+        "SELECT json_extract(data, '$.subject_ref') FROM artifacts WHERE content_blob = ? AND artifact_type = ? ORDER BY rowid", (sha256, WEB_SNAPSHOT))
+        if (ref := EntityRef.parse(subject)) is not None and ref.entity is Entity.CAPTURE]
+    for capture_id in dict.fromkeys(pages):
+        found += [_Keeper(EntityRef(Entity.ATTACHMENT, each["id"]), capture_id, each["cloud_policy"], Holds.CAPTURE_FILE)
+                  for each in _rows(runner, "SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", capture_id)]
+    for capture_id in dict.fromkeys([*(each["capture_id"] for each in held), *pages]):
+        ref = EntityRef(Entity.CAPTURE, capture_id)
+        capture = store.get(runner, ref)
+        if capture is None:
+            continue
+        own, with_files = capture.get("cloud_policy"), _holds_files(runner, capture_id)
+        if own is not None:
+            found.append(_Keeper(ref, capture_id, own, Holds.OWN_VALUE, with_files))
+        elif not with_files:
+            found.append(_Keeper(ref, capture_id, default_policy(runner, capture_id), Holds.DEFAULT))
+        else:
+            found.append(_Keeper(ref, capture_id, None, Holds.OWN_VALUE, with_files))
+    return found
+
+
+def held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> Stricter:
+    """Why the Blob is held stricter than `to`, read now and seen from the Capture capture_id: an open conflict that
+    asks for a stricter policy (#18 decision 11), else the first of its keepers stricter than `to` (this file, a file
+    of this Capture, this Capture's own value or default, another Capture holding the same bytes), else what it was
+    made into."""
+    keepers = _keepers(runner, sha256)
+    for keeper in keepers:
+        asked = asked_cloud_policy(runner, keeper.ref)
+        if asked is not None and _stricter(asked, to):
+            return Stricter(Holds.CONFLICT, asked)
+    for keeper in keepers:
+        if keeper.policy is not None and _stricter(keeper.policy, to):
+            return Stricter(keeper.holds if keeper.capture_id == capture_id else Holds.ANOTHER_CAPTURE, keeper.policy, keeper.with_files)
+    return Stricter(Holds.MADE_INTO, None)

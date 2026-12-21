@@ -227,6 +227,11 @@ def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None
     )
 
 
+def _own_value_beside_files(holders: Sequence[capture_policy.Holder]) -> str:
+    """A Capture with files that has a value of its own (#195 decision 1): that value, under the files."""
+    return "".join(f"<br><small>Capture: {escape(holder.shown)} (명시값)</small>" for holder in holders if holder.ref.entity is Entity.CAPTURE)
+
+
 def _job_status(job: Job, redactor: Redactor) -> str:
     said = f"{job.job_type} {job.state}" + (f" ({job.outcome_code})" if job.outcome_code else "")
     if job.state in RETRYABLE or job.state is JobState.RETRY_WAIT:
@@ -270,6 +275,7 @@ async def captures_page(request: Request) -> Response:
         holders = shown.holders.get(capture.id, [])
         page_sent = shown.pages.get(capture.id)
         if files:
+            files += _own_value_beside_files(holders)
             files += f"<br><small>page{sent_times(page_sent)}</small>" if page_sent is not None else ""
         files = f"{files}{link}" if files else _own_policy(holders, page_sent) + link.removeprefix("<br>")
         again = (f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
