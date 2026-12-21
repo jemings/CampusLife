@@ -307,6 +307,56 @@ class ItemScreenEditTest {
         )
     }
 
+    /** moved/two_reminders_the_move_makes_one_keep_the_first, on the screen. */
+    @Test
+    fun `a move that puts two reminders at one moment says it keeps them as one`() {
+        val held = """["1987-10-10T16:30:00.000Z","1987-10-01T00:00:00.000Z","1987-10-10T17:30:00.000Z"]"""
+        pull(item(EXAM, "중간고사", "exam", """{"reminders":$held}""", """{"date":"2026-03-03","tz":"Asia/Seoul"}""", allDay = true))
+        show(EXAM)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        type(ITEM_DUE_DATE, "2026-03-04")
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_due_merged)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.item_due_not_moved)).assertDoesNotExist()
+    }
+
+    /** moved/a_move_past_the_last_year, on the screen. */
+    @Test
+    fun `a move that would take a reminder past the last year says the reminders stay`() {
+        val held = """["2025-12-30T00:00:00.000Z","2027-01-02T00:00:00.000Z"]"""
+        pull(item(EXAM, "중간고사", "exam", """{"reminders":$held}""", """{"date":"2026-01-01","tz":"Asia/Seoul"}""", allDay = true))
+        show(EXAM)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        type(ITEM_DUE_DATE, "9998-12-31")
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_due_not_moved)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.item_due_merged)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the Item screen warns of the reminders that ring after its due time`() {
+        pull(item(OTHER, "읽기", "task", """{"progress":"planned","reminders":["2026-03-05T02:00:00.000Z","2026-03-05T00:00:00.000Z"]}""", "\"2026-03-05T01:00:00.000Z\""))
+        show(OTHER)
+
+        compose.onNodeWithText(context.getString(R.string.item_late, "2026-03-05 11:00")).assertExists()
+    }
+
+    /** A note has no due time and no reminders (DOMAIN-MODEL): its screen offers neither, nor a progress. */
+    @Test
+    fun `a note's screen offers no due time, reminder or progress edit`() {
+        pull(item(NOTE, "회의 메모", "note", "{}", ""))
+        show(NOTE)
+
+        compose.onNodeWithText("회의 메모").assertExists()
+        compose.onNodeWithText(text(R.string.item_due_move)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).assertDoesNotExist()
+        compose.onNodeWithTag(ITEM_REMINDER_DATE).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_progress_none)).assertDoesNotExist()
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
     private fun show(id: String) {
         model.open(id)
         compose.setContent { AgendaScreen(model) }
@@ -331,8 +381,9 @@ class ItemScreenEditTest {
     private fun item(id: String, title: String, kind: String, fields: String, due: String, allDay: Boolean = false): Change {
         rev += 1
         val day = if (allDay) ""","all_day":true""" else ""
+        val dueAt = if (due.isEmpty()) "" else ""","due_at":$due"""
         val row = Json.parseToJsonElement(
-            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due$day,"fields":$fields,"rev":$rev}""",
+            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title"$dueAt$day,"fields":$fields,"rev":$rev}""",
         ) as JsonObject
         return Change(EntityName.ITEM, id, rev, false, row)
     }
@@ -353,6 +404,7 @@ class ItemScreenEditTest {
         const val OTHER = "00000000-0000-4000-8000-0000000000a3"
         const val ASSIGNMENT = "00000000-0000-4000-8000-0000000000b1"
         const val EXAM = "00000000-0000-4000-8000-0000000000c1"
+        const val NOTE = "00000000-0000-4000-8000-0000000000d1"
         const val TIMEOUT = 10_000L
     }
 }

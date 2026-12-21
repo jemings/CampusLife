@@ -80,7 +80,10 @@ class ItemEditsTest {
     fun `reminders stay when the move is not asked for, when there are none, or when there was no due time`() {
         val held = at("2026-03-31T23:00:00.000Z")
         assertNull(ItemEdits.dueMove(held, At("2026-04-01T00:00:00.000Z"), At("2026-04-01T02:00:00.000Z"), move = false).reminders)
-        assertNull(ItemEdits.dueMove(emptyList(), At("2026-04-01T00:00:00.000Z"), At("2026-04-01T02:00:00.000Z"), move = true).reminders)
+        val none = ItemEdits.dueMove(emptyList(), At("2026-04-01T00:00:00.000Z"), At("2026-04-01T02:00:00.000Z"), move = true)
+        assertNull(none.reminders)
+        // No reminders is no move that failed.
+        assertFalse(none.notMoved)
         val fromNone = ItemEdits.dueMove(held, null, At("2026-04-01T02:00:00.000Z"), move = true)
         assertNull(fromNone.reminders)
         assertFalse(fromNone.notMoved)
