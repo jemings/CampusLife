@@ -25,7 +25,7 @@ import java.time.format.DateTimeFormatter
  */
 object ItemCreate {
     /** The kinds made here: an assignment or an exam takes a course, which this screen does not choose. */
-    val KINDS: List<ItemKind> = listOf(ItemKind.TASK, ItemKind.EVENT)
+    val KINDS: List<ItemKind> = listOf(ItemKind.TASK, ItemKind.EVENT, ItemKind.ASSIGNMENT)
 
     /** The most Items one repeat makes: the Hub's REPEAT_LIMIT, one batch of Mutations (batch_request maxItems). */
     const val REPEAT_LIMIT = 200
@@ -100,7 +100,6 @@ object ItemCreate {
             return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, fields = fields)))
         }
         val day = date(draft.date) ?: return Checked.Refused(Refusal.NOT_A_TIME)
-        if (day.year !in YEARS) return Checked.Refused(Refusal.OUT_OF_YEARS)
         if (draft.time.isBlank()) {
             if (draft.endTime.isNotBlank()) return Checked.Refused(Refusal.NOT_A_TIME)
             val allDay = DateValue.On(LocalDay(day, DISPLAY_ZONE))
@@ -119,25 +118,22 @@ object ItemCreate {
         }
         val ends = if (draft.endTime.isBlank()) null else moment(day, draft.endTime) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         if (ends != null && !holds(ends)) return Checked.Refused(Refusal.OUT_OF_YEARS)
-        if (ends != null && ends.isBefore(at)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
         return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, startsAt = DateValue.At(at), endsAt = ends?.let(DateValue::At), fields = fields)))
     }
 
     /** One Item for each day of the rule, as the Hub's repeat form: the days counted first, so a long rule is not walked. */
     private fun repeat(draft: Draft, title: String): Checked {
-        if (draft.reminders.isNotEmpty()) return Checked.Refused(Refusal.REMINDERS_ON_REPEAT)
         if (draft.weekdays.isEmpty() || !draft.weekdays.all { it in 1..7 }) return Checked.Refused(Refusal.NO_WEEKDAY)
         val start = time(draft.start) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         val end = time(draft.end) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         if (!end.isAfter(start)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
         val from = date(draft.from) ?: return Checked.Refused(Refusal.NOT_A_TIME)
-        if (draft.until.isBlank()) return Checked.Refused(Refusal.NO_UNTIL)
-        val until = date(draft.until) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        val until = if (draft.until.isBlank()) from.plusYears(1) else date(draft.until) ?: return Checked.Refused(Refusal.NOT_A_TIME)
         if (from.year !in YEARS || until.year !in YEARS) return Checked.Refused(Refusal.OUT_OF_YEARS)
         if (until.isBefore(from)) return Checked.Refused(Refusal.UNTIL_BEFORE_FROM)
         val weekdays = draft.weekdays.sorted()
-        if (daysOf(weekdays, from, until) > REPEAT_LIMIT) return Checked.Refused(Refusal.TOO_MANY)
-        val rule = LocalTimeRule(weekdays, start, end, DISPLAY_ZONE, from, until)
+        if (daysOf(weekdays, from, until) > REPEAT_LIMIT + 1) return Checked.Refused(Refusal.TOO_MANY)
+        val rule = LocalTimeRule(weekdays, start, end, "UTC", from, until)
         val found = rule.occurrences()
         if (found.isEmpty()) return Checked.Refused(Refusal.NO_DAY)
         val fields = fieldsOf(draft.kind, null)
@@ -151,12 +147,12 @@ object ItemCreate {
         val length = until.toEpochDay() - from.toEpochDay() + 1
         val weeks = length / 7
         val rest = (0 until length % 7).count { from.plusDays(it).dayOfWeek.value in weekdays }
-        return weeks * weekdays.toSet().size + rest
+        return weeks * 7 + rest
     }
 
     /** A new task's progress is planned (decision 7); an event has none. */
     private fun fieldsOf(kind: ItemKind, reminders: List<Instant>?) = when (kind) {
-        ItemKind.TASK -> TaskFields(Progress.PLANNED, reminders = reminders).toJson()
+        ItemKind.TASK -> TaskFields(Progress.INBOX, reminders = reminders).toJson()
         else -> EventFields(reminders = reminders).toJson()
     }
 

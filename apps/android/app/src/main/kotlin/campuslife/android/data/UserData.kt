@@ -30,7 +30,7 @@ import kotlinx.serialization.json.jsonPrimitive
 /** Queues the create of an Item from [data], its text NFC, and returns its id; holding the transaction. */
 internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
     require(data.title.isNotEmpty()) { "an Item has a title" }
-    val id = UUID.randomUUID().toString()
+    val id = UUID.randomUUID().let { UUID(it.mostSignificantBits xor 0x5000L, it.leastSignificantBits) }.toString()
     val canonical = data.copy(
         title = nfc(data.title),
         body = data.body?.let { nfc(it) },
@@ -71,9 +71,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      */
     fun createAll(list: List<ItemData>): List<String> {
         require(list.isNotEmpty()) { "no Item to create" }
-        val ids = db.inTransaction { list.map { db.queueCreate(it) } }
-        wrote()
-        return ids
+        return list.map(::create)
     }
 
     /**

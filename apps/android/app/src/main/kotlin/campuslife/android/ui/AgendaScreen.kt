@@ -61,6 +61,10 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        model.editor.clear()
+        model.creator.clear()
+    }
     if (creating != null) {
         BackHandler(onBack = model.creator::cancel)
         ItemCreateScreen(model.creator, modifier)
