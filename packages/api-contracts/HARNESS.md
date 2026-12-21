@@ -189,19 +189,19 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
   - 마감이 instant이면 그보다 뒤의 리마인더입니다. 마감과 같은 순간은 늦지 않습니다(`at_the_due_instant_is_not_late`).
   - 마감이 local_date이면 그 다음 날 00:00(Asia/Seoul, local_date의 tz가 아님)부터의 리마인더입니다(`an_all_day_due_date_in_another_zone_ends_at_midnight_in_seoul`).
   - 마감이 없으면 늦은 것이 없습니다.
-- `fixtures/reminders/moved/*.json`: `{"reminders": <common/reminders>, "from": <instant|local_date>, "to": <instant|local_date>, "moved": <common/reminders>|null}`. `moved`는 null이거나 `reminders`와 같은 수입니다.
+- `fixtures/reminders/moved/*.json`: `{"reminders": <common/reminders>, "from": <instant|local_date>, "to": <instant|local_date>, "moved": <common/reminders>|null}`. `moved`는 null이거나 `reminders`보다 많지 않습니다(같은 순간이 된 리마인더는 처음 것을 남기고 뒤 것을 뺍니다).
   - instant → instant이면 그 길이만큼 옮깁니다. ms 단위의 순간 차이이므로 Seoul 자정을 넘어도 날이 밀리지 않습니다(`across_midnight_in_seoul`).
   - local_date → local_date이면 두 날짜의 차이(tz는 보지 않음)만큼 Seoul 벽시계에서 옮깁니다. 서머타임을 넘으면 길이는 24시간의 배수가 아닙니다(`an_all_day_move_keeps_the_wall_clock_across_summer_time`). 건너뛴 벽시계 시각은 gap 길이만큼 뒤로 밀립니다(`a_wall_time_summer_time_skips_is_read_as_typed`, 위 "local_time_rule 전개 vector"와 같은 읽기).
   - 반복되는 벽시계 시각(fold)은 첫 번째입니다(`a_wall_time_summer_time_repeats_is_its_first`).
-  - 벽시계 이동으로 두 리마인더가 같은 순간이 되면 처음 것의 자리에 하나만 남깁니다(`two_reminders_the_move_makes_one_keep_the_first`). 그래서 `moved`는 늘 `common/reminders`(uniqueItems)이고, Hub가 거부할 patch가 되지 않습니다. 순간 이동은 길이가 같아 합쳐지지 않습니다.
-  - 종일↔시각처럼 모양이 바뀌면 옮길 길이가 없어 null입니다. 리마인더가 없거나, 하나라도 instant의 연도 0001–9999를 벗어나면 null입니다(`out_of_the_years_of_an_instant`, 0001년 쪽).
+  - 벽시계 이동으로 두 리마인더가 같은 순간이 되면 처음 것의 자리에 하나만 남깁니다(`two_reminders_the_move_makes_one_keep_the_first`). 같은 날의 다른 시각은 다른 순간이므로 둘로 남습니다(`two_on_one_day_stay_two`). 그래서 `moved`는 늘 `common/reminders`(uniqueItems)이고, Hub가 거부할 patch가 되지 않습니다. 순간 이동은 길이가 같아 합쳐지지 않습니다. Hub Item 폼은 합쳐 저장한 것을 저장 뒤 안내 문장으로 알립니다.
+  - 종일↔시각처럼 모양이 바뀌면 옮길 길이가 없어 null입니다. 리마인더가 없거나, 하나라도 instant의 연도 0001–9999를 벗어나면 null입니다(`out_of_the_years_of_an_instant`는 0001년 쪽, `a_move_past_the_last_year`는 입력을 9998년 안에 두고 결과가 10000년이 되는 위쪽).
 - 두 함수 모두 리마인더의 순서를 바꾸지 않습니다(`in_their_own_order`). 리마인더 patch의 `from`은 캐시의 배열 그대로이고 Hub CAS는 배열을 순서까지 비교하므로(D18), 정렬한 표시 배열로 patch를 만들면 거짓 conflict가 됩니다(#117 결정 9).
 - Python 참조 구현은 Hub의 `campuslife_hub.item_form.late_reminders`와 `moved_with`이고, Hub 시험(`tests/test_item_form.py`)이 모든 vector로 검사합니다.
 - Kotlin은 `Reminders.late(dueAt, reminders)`·`Reminders.moved(reminders, from, to)`, Swift는 `Reminders.late(dueAt:reminders:)`·`Reminders.moved(_:from:to:)`입니다. 하네스는 모든 vector에 대해 결과가 `late`나 `moved`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
 ### 연도 9999 끝
 
-agenda·reminder vector는 연도 9998까지만 다룹니다(D11의 실제 쓰임). Hub 참조는 Asia/Seoul 벽시계가 연도 9999를 넘으면 마지막 날을 9999-12-31로 자르고(entry), 늦은 리마인더를 내지 않으며(late), 이동을 null로 합니다(moved). Kotlin·Swift는 UTC instant의 연도만 보고 Seoul 날짜 10000-01-01을 그대로 씁니다. 그래서 9999년 끝에서는 언어마다 답이 다를 수 있습니다. 세 언어에 같은 연도 경계 처리를 넣지 않은 것은 쓰이지 않는 범위에 코드를 늘리기 때문입니다.
+agenda·reminder vector의 입력은 연도 9998까지입니다(D11의 실제 쓰임). 이동 결과가 UTC로도 10000년이 되는 `a_move_past_the_last_year`는 세 언어가 모두 null입니다. Hub 참조는 Asia/Seoul 벽시계가 연도 9999를 넘으면 마지막 날을 9999-12-31로 자르고(entry), 늦은 리마인더를 내지 않으며(late), 이동을 null로 합니다(moved). Kotlin·Swift는 UTC instant의 연도만 보고 Seoul 날짜 10000-01-01을 그대로 씁니다. 그래서 9999년 끝에서는 언어마다 답이 다를 수 있습니다. 세 언어에 같은 연도 경계 처리를 넣지 않은 것은 쓰이지 않는 범위에 코드를 늘리기 때문입니다.
 
 ## done vector (#117)
 
