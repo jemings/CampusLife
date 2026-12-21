@@ -45,7 +45,7 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
     val lost by creator.lost.collectAsStateWithLifecycle()
     val form = open ?: return
     val draft = form.draft
-    val typable = saving == null
+    val typable = saving != form.id
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),

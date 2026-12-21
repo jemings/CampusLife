@@ -228,13 +228,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         failing.value = null
         scope.launch {
             try {
-                val outcome = try {
-                    data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen)
-                    Written.STORED
-                } catch (_: IllegalArgumentException) {
-                    Written.GONE
-                }
-                if (outcome == Written.FAILED) {
+                if (written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) } == Written.FAILED) {
                     mine.forEach { (at, kept) -> own.remove(at, kept) }
                     failing.value = view.id
                 }

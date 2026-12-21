@@ -104,7 +104,6 @@ class AgendaModel(
         checkFailing.value = false
         editor.clear()
         creator.clear()
-        creator.dismissLost()
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */
@@ -153,12 +152,7 @@ class AgendaModel(
     private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
         checkFailing.value = false
         scope.launch {
-            val outcome = try {
-                data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen))
-                Written.STORED
-            } catch (_: IllegalArgumentException) {
-                Written.GONE
-            }
+            val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch
             undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
             if (outcome == Written.FAILED) checkFailing.value = true
