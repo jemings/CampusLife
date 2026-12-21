@@ -369,7 +369,9 @@
     <string name="create_task_time">마감 시각 (HH:mm, 비우면 종일)</string>
     <string name="create_event_date">날짜 (yyyy-MM-dd)</string>
     <string name="create_event_time">시작 시각 (HH:mm, 비우면 종일)</string>
+    <string name="create_event_end_date">끝 날짜 (yyyy-MM-dd, 비우면 같은 날)</string>
     <string name="create_event_end">끝 시각 (HH:mm, 비워도 됨)</string>
+    <string name="create_failed">저장하지 못했습니다. 입력은 그대로 있으니 다시 누르세요.</string>
     <string name="create_repeat_start">시작 시각 (HH:mm)</string>
     <string name="create_repeat_end">끝 시각 (HH:mm)</string>
     <string name="create_repeat_from">첫 날 (yyyy-MM-dd)</string>

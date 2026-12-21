@@ -42,6 +42,8 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
     val typed by creator.draft.collectAsStateWithLifecycle()
     val reminder by creator.reminder.collectAsStateWithLifecycle()
     val refusal by creator.refusal.collectAsStateWithLifecycle()
+    val saving by creator.saving.collectAsStateWithLifecycle()
+    val failed by creator.failed.collectAsStateWithLifecycle()
     val draft = typed ?: return
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
@@ -68,7 +70,8 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
         }
         if (draft.repeat) Repeat(draft, creator) else Once(draft, reminder, creator)
         refusal?.let { Text(stringResource(refusalText(it)), color = MaterialTheme.colorScheme.error) }
-        TextButton(onClick = { creator.save() }, modifier = Modifier.testTag(CREATE_SAVE)) { Text(stringResource(R.string.create_save)) }
+        if (failed) Text(stringResource(R.string.create_failed), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { creator.save() }, enabled = !saving, modifier = Modifier.testTag(CREATE_SAVE)) { Text(stringResource(R.string.create_save)) }
     }
 }
 
@@ -81,7 +84,10 @@ private fun Once(draft: ItemCreate.Draft, reminder: ItemCreator.Reminder, creato
     Field(draft.time, if (task) R.string.create_task_time else R.string.create_event_time, CREATE_TIME) { value ->
         creator.type { it.copy(time = value) }
     }
-    if (!task) Field(draft.endTime, R.string.create_event_end, CREATE_END) { value -> creator.type { it.copy(endTime = value) } }
+    if (!task) {
+        Field(draft.endDate, R.string.create_event_end_date, CREATE_END_DATE) { value -> creator.type { it.copy(endDate = value) } }
+        Field(draft.endTime, R.string.create_event_end, CREATE_END) { value -> creator.type { it.copy(endTime = value) } }
+    }
     Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
     for (at in draft.reminders.sorted()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +156,7 @@ const val CREATE_REPEAT = "create-repeat"
 const val CREATE_DATE = "create-date"
 const val CREATE_TIME = "create-time"
 const val CREATE_END = "create-end"
+const val CREATE_END_DATE = "create-end-date"
 const val CREATE_REMINDER_DATE = "create-reminder-date"
 const val CREATE_REMINDER_TIME = "create-reminder-time"
 const val CREATE_REPEAT_START = "create-repeat-start"

@@ -3,7 +3,10 @@ package campuslife.android.ui
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.UserData
+import campuslife.wire.ItemData
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,24 +16,38 @@ import kotlinx.coroutines.launch
 
 /**
  * The "할 일" tab's create form (#117 decision 7) as the tab's edit state: what is typed lives here, so a screen made
- * again keeps it, and it ends with [cancel], a save, or the tab left ([clear]). A save queues every Item of
- * [ItemCreate.check] in one local transaction ([UserData.createAll]) or, refused, queues none and says why.
+ * again keeps it, and it ends with [cancel], a stored save, opening an Item, or the tab left ([clear]). A save queues
+ * every Item of [ItemCreate.check] in one local transaction ([create], [UserData.createAll]) or, refused, queues none
+ * and says why. The form stays until the transaction is stored: one the store fails keeps it, and says so in [failed].
  */
-class ItemCreator(private val data: UserData, private val scope: CoroutineScope) {
+class ItemCreator(private val create: (List<ItemData>) -> List<String>, private val scope: CoroutineScope) {
     /** The reminder being typed into the form, on Seoul's clock. */
     data class Reminder(val date: String = "", val time: String = "")
 
     private val drafting = MutableStateFlow<ItemCreate.Draft?>(null)
     private val reminding = MutableStateFlow(Reminder())
     private val refused = MutableStateFlow<ItemCreate.Refusal?>(null)
+    private val storing = MutableStateFlow(false)
+
+    /** Which form is open: one started anew while a save is stored is not the one the save closes. */
+    private val forms = AtomicLong()
+    private val failing = MutableStateFlow(false)
 
     /** The form as typed; null while it is not open. */
     val draft: StateFlow<ItemCreate.Draft?> = drafting.asStateFlow()
     val reminder: StateFlow<Reminder> = reminding.asStateFlow()
     val refusal: StateFlow<ItemCreate.Refusal?> = refused.asStateFlow()
 
+    /** A save is being stored; another press makes nothing. */
+    val saving: StateFlow<Boolean> = storing.asStateFlow()
+
+    /** The last save the store failed, as on a full disk; the form is as it was typed. */
+    val failed: StateFlow<Boolean> = failing.asStateFlow()
+
     fun start() {
-        if (drafting.value == null) drafting.value = ItemCreate.Draft()
+        if (drafting.value != null) return
+        forms.incrementAndGet()
+        drafting.value = ItemCreate.Draft()
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) {
@@ -55,20 +72,30 @@ class ItemCreator(private val data: UserData, private val scope: CoroutineScope)
 
     fun removeReminder(at: Instant) = type { it.copy(reminders = it.reminders - at) }
 
-    /** Queues the Items the form makes; false, with [refusal], when it makes none. */
+    /** Stores the Items the form makes; false, with [refusal], when it makes none or a save is being stored. */
     fun save(): Boolean {
         val draft = drafting.value ?: return false
-        return when (val checked = ItemCreate.check(draft)) {
-            is ItemCreate.Checked.Refused -> {
-                refuse(checked.why)
-                false
-            }
-            is ItemCreate.Checked.Ok -> {
-                clear()
-                scope.launch { data.createAll(checked.items) }
-                true
+        val checked = ItemCreate.check(draft)
+        if (checked is ItemCreate.Checked.Refused) {
+            refuse(checked.why)
+            return false
+        }
+        if (!storing.compareAndSet(expect = false, update = true)) return false
+        failing.value = false
+        val form = forms.get()
+        scope.launch {
+            try {
+                create((checked as ItemCreate.Checked.Ok).items)
+                if (forms.get() == form && drafting.value != null) clear()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failing.value = true
+            } finally {
+                storing.value = false
             }
         }
+        return true
     }
 
     fun cancel() = clear()
@@ -78,6 +105,7 @@ class ItemCreator(private val data: UserData, private val scope: CoroutineScope)
         drafting.value = null
         reminding.value = Reminder()
         refused.value = null
+        failing.value = false
     }
 
     private fun refuse(why: ItemCreate.Refusal) {

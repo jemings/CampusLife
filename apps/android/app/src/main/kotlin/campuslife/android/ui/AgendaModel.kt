@@ -60,7 +60,7 @@ class AgendaModel(
     val editor = ItemEditor(data, scope)
 
     /** The tab's create form (#117 decision 7). */
-    val creator = ItemCreator(data, scope)
+    val creator = ItemCreator(data::createAll, scope)
 
     /**
      * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again
