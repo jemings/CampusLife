@@ -88,7 +88,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
             // than the list. Another kind's fields are read leniently, a progress this build does not know as none.
             val wire = items.mapNotNull(::itemOf)
                 .filter { it.kind != ItemKind.LECTURE_SESSION || runCatching { it.typedFields() }.isSuccess }
-            val sunday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+            val sunday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
             val dated = Agenda.entries(wire, window(today))
                 .filter { it.role != Agenda.Role.SESSION }
                 .mapNotNull { entry ->
