@@ -700,3 +700,17 @@ def test_the_moved_reminders_of_the_contract_vector(vector):
     case = json.loads(vector.path.read_text(encoding="utf-8"))
 
     assert item_form.moved_with(case["reminders"], case["from"], case["to"]) == case["moved"]
+
+
+async def test_reminders_a_due_move_makes_one_instant_are_saved_once_and_said_so(tmp_path):
+    """#117 PR1 F2: the move keeps the first of two reminders it puts at one instant, so the patch is a valid reminders array."""
+    folded = ["1987-10-10T16:30:00.000Z", "1987-10-10T17:30:00.000Z"]
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        item_id = await an_item(admin, {**TASK, "all_day": True, "due_at": ALL_DAY_DUE, "fields": {"progress": "inbox", "reminders": folded}})
+        _, answer = await edited(client, item_id, **{"edit.due_at": "2027-03-17"})
+        item = await row(admin, Entity.ITEM, item_id)
+
+    assert item["due_at"] == {"date": "2027-03-17", "tz": "Asia/Seoul"}
+    assert item["fields"]["reminders"] == ["1987-10-11T17:30:00.000Z"]
+    assert answer.status_code == 200 and "two the move put at the same time were kept as one" in answer.text
