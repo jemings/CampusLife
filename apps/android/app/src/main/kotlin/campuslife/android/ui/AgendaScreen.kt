@@ -57,7 +57,9 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
     val conflicted by model.conflicted.collectAsStateWithLifecycle()
     val list by model.list.collectAsStateWithLifecycle()
     val undo by model.lastCheck.collectAsStateWithLifecycle()
-    val creating by model.creator.draft.collectAsStateWithLifecycle()
+    val creating by model.creator.form.collectAsStateWithLifecycle()
+    val lost by model.creator.lost.collectAsStateWithLifecycle()
+    val checkFailed by model.checkFailed.collectAsStateWithLifecycle()
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
@@ -70,13 +72,13 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
         null -> AgendaRows(
             list,
             undo != null,
-            null,
-            false,
+            lost,
+            checkFailed,
             onOpen = model::open,
             onCheck = model::check,
             onUncheck = model::uncheck,
             onUndo = model::undo,
-            onDismissLost = {},
+            onDismissLost = model.creator::dismissLost,
             modifier = modifier,
             onCreate = model.creator::start,
         )
@@ -106,7 +108,9 @@ sealed interface ItemShown {
 
 /**
  * The list of decision 3, bucket by bucket; a check of decision 4 on each row that takes one, and "되돌리기" while the
- * last check can be taken back ([undoable]). A row pressed is reported through [onOpen]; the list opens nothing.
+ * last check can be taken back ([undoable]). Above it, a create form's save [lost] after the form closed until
+ * [onDismissLost], and whether the last check failed to be stored ([checkFailed], #205). A row pressed is reported
+ * through [onOpen]; the list opens nothing.
  */
 @Composable
 fun AgendaRows(
@@ -136,6 +140,8 @@ fun AgendaRows(
                 TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
             }
         }
+        if (lost != null) item(key = "lost") { LostSave(lost, onDismissLost) }
+        if (checkFailed) item(key = "check-failed") { Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error) }
         if (undoable) {
             item(key = "undo") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -245,6 +251,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     }
     if (remindersEdited != null) ReminderAdd(view, remindersEdited)
     Refusal(view.id, editor)
+    Failed(view.id, editor)
     item.body?.let { Text(it) }
 }
 
@@ -348,6 +355,13 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
         ItemEdits.Refusal.DUE_OPEN -> R.string.item_refused_due_open
     }
     Text(stringResource(text), color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun Failed(itemId: String, editor: ItemEditor?) {
+    if (editor == null) return
+    val failed by editor.failed.collectAsStateWithLifecycle()
+    if (failed == itemId) Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error)
 }
 
 @StringRes

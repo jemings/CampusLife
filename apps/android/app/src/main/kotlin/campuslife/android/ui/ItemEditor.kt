@@ -25,7 +25,8 @@ import kotlinx.serialization.json.JsonObject
  * types into, which live here as the edit state of the tab (#15 draws the same screen in a pane). Each write takes as its
  * `seen` the value the screen drew from [UserData.ItemView]: progress and the due time as shown (D18), the reminders as
  * the array is held, in its own order, never as sorted for the screen (decision 9). An edit the Hub would refuse is not
- * queued ([ItemEdits.checked]) and says why in [refusal].
+ * queued ([ItemEdits.checked]) and says why in [refusal]; one the store fails leaves the value as drawn and says so in
+ * [failed] (#205).
  */
 class ItemEditor(private val data: UserData, private val scope: CoroutineScope) {
     /** The due time being typed for [itemId], on Seoul's clock, and whether its reminders move with it. */
@@ -78,7 +79,10 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     val reminder: StateFlow<ReminderDraft?> = reminderDraft.asStateFlow()
     val refusal: StateFlow<Refused?> = refused.asStateFlow()
 
-    val failed: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+    private val failing = MutableStateFlow<String?>(null)
+
+    /** The Item whose last write the store failed, as on a full disk. */
+    val failed: StateFlow<String?> = failing.asStateFlow()
 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
@@ -199,6 +203,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         dueDraft.value = null
         reminderDraft.value = null
         refused.value = null
+        failing.value = null
     }
 
     private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
@@ -216,18 +221,23 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         refused.value = Refused(itemId, why)
     }
 
-    /** An Item gone from this device meanwhile, as to the trash on another, takes no write. */
+    /** A write the store failed was never this editor's: the next edit goes over what the screen draws. */
     private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>) {
-        val mine = changes.map { (key, to) -> Own(seen[key] ?: JsonNull, to, view).also { own[view.id to key] = it } }
+        val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
+        own.putAll(mine)
+        failing.value = null
         scope.launch {
             try {
-                data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen)
-            } catch (_: IllegalArgumentException) {
+                if (written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) } == Written.FAILED) {
+                    mine.forEach { (at, kept) -> own.remove(at, kept) }
+                    failing.value = view.id
+                }
             } finally {
-                mine.forEach { it.stored = true }
+                mine.values.forEach { it.stored = true }
             }
         }
     }
 
     private fun fieldsOf(view: UserData.ItemView): JsonObject = view.row["fields"] as? JsonObject ?: JsonObject(emptyMap())
 }
+
