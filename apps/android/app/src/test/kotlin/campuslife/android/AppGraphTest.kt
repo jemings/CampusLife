@@ -1,9 +1,11 @@
 package campuslife.android
 
 import android.app.AlarmManager
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -47,11 +49,13 @@ import campuslife.wire.TaskFields
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.TimeZone
 import javax.crypto.KeyGenerator
@@ -61,6 +65,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
@@ -117,6 +122,45 @@ class AppGraphTest {
         waitFor { reminderAlarms(id) == 1 }
         assertEquals(listOf(reminder), (offMain { graph.items.items() }.single { it.id == id }.typedFields() as TaskFields).reminders)
     }
+
+    /**
+     * #117 PR2 review: a clock, date or zone the user sets turns the 할 일 list's day at once, though the midnight timer
+     * still waits for the day it counted from.
+     */
+    @Test
+    fun `a clock, date or zone set on the device turns the 할 일 list's day at once`() {
+        for (action in listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
+            // Wednesday 2026-03-04 10:00 in Seoul; the Item is due at 23:00 that day.
+            var now = Instant.parse("2026-03-04T01:00:00Z")
+            val clock = object : Clock() {
+                override fun getZone(): ZoneId = ZoneOffset.UTC
+
+                override fun withZone(zone: ZoneId): Clock = this
+
+                override fun instant(): Instant = now
+            }
+            graph = AppGraph(app, clock = clock) { key }
+            val id = offMain {
+                graph.items.create(ItemData(kind = ItemKind.TASK, title = action, dueAt = DateValue.At(Instant.parse("2026-03-04T14:00:00Z")), fields = TaskFields(Progress.PLANNED).toJson()))
+            }
+            agendaRow(id) { true }
+            assertEquals(AgendaList.Bucket.TODAY, bucketOf(id))
+
+            now = Instant.parse("2026-03-05T01:00:00Z")
+            app.sendBroadcast(Intent(action))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val turned = runBlocking {
+                withTimeoutOrNull(10_000) { graph.agenda.list.filterNotNull().first { bucketOf(it, id) == AgendaList.Bucket.PAST } }
+            }
+            assertTrue("$action turned no day", turned != null)
+        }
+    }
+
+    private fun bucketOf(id: String): AgendaList.Bucket? = bucketOf(graph.agenda.list.value!!, id)
+
+    private fun bucketOf(list: AgendaList, id: String): AgendaList.Bucket? =
+        list.buckets.entries.singleOrNull { (_, rows) -> rows.any { it.itemId == id } }?.key
 
     @Test
     fun `the Inbox reads its times in Seoul whatever zone the device is set to`() {

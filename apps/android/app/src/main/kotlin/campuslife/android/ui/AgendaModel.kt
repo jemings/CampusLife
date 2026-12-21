@@ -54,7 +54,10 @@ class AgendaModel(
     val items: StateFlow<List<UserData.ItemView>?> = data.observeItems().stateIn(scope, SharingStarted.Eagerly, null)
 
     /** The ids of the Items whose Mutation from this device lost a key to another device's value (decision 5). */
-    val conflicted: StateFlow<Set<String>> = data.observeConflicted().stateIn(scope, SharingStarted.Eagerly, emptySet())
+    val conflicted: StateFlow<Set<String>> = data.observeConflicted().map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
+    val editor = ItemEditor(data, scope)
 
     /**
      * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again

@@ -1,0 +1,305 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.R
+import campuslife.android.agenda.ItemEdits
+import campuslife.android.data.BlobFiles
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.HubCopies
+import campuslife.android.data.SyncMeta
+import campuslife.android.data.SyncStore
+import campuslife.android.data.UserData
+import campuslife.wire.Change
+import campuslife.wire.ChangesPage
+import campuslife.wire.EntityName
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Patch
+import campuslife.wire.Progress
+import campuslife.wire.Seen
+import campuslife.wire.SetEntry
+import campuslife.wire.wireJson
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/**
+ * The Item screen's edits over the real tab model (#117 decisions 6, 9): what each press queues, with the `seen` the
+ * screen drew, and what it refuses before the Outbox.
+ */
+@RunWith(AndroidJUnit4::class)
+class ItemScreenEditTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    /** Wednesday 2026-03-04 10:00 in Seoul. */
+    private val clock = Clock.fixed(Instant.parse("2026-03-04T01:00:00Z"), ZoneOffset.UTC)
+    private lateinit var store: ModelStore
+    private lateinit var sync: SyncStore
+    private lateinit var model: AgendaModel
+    private var rev = 0L
+
+    @Before
+    fun open() {
+        store = ModelStore(
+            Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path).allowMainThreadQueries().build(),
+        )
+        sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
+        store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
+        model = AgendaModel(UserData(store.db), clock, store.scope())
+        // Held out of time order: the screen shows them sorted, a write compares the array as held.
+        pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":$HELD}""", "\"2026-03-05T01:00:00.000Z\""))
+    }
+
+    @After
+    fun close() = store.close()
+
+    @Test
+    fun `a task's progress chosen on its screen is sent over the progress shown, among six values and no none`() {
+        show(TASK)
+
+        for (progress in listOf(R.string.progress_inbox, R.string.progress_planned, R.string.progress_blocked, R.string.progress_completed)) {
+            compose.onNodeWithText(text(progress)).assertExists()
+        }
+        compose.onNodeWithText(text(R.string.progress_cancelled)).assertExists()
+        compose.onNodeWithText(text(R.string.item_progress_none)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.progress_in_progress)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("in_progress"))), sentPatches().single().set)
+    }
+
+    @Test
+    fun `an assignment's progress can be none, and one it lacks is seen as none`() {
+        pull(item(ASSIGNMENT, "과제", "assignment", "{}", "\"2026-03-05T01:00:00.000Z\""))
+        show(ASSIGNMENT)
+
+        compose.onNodeWithText(text(R.string.progress_blocked)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonNull), JsonPrimitive("blocked"))), sentPatches().single().set)
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.agenda_pending)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.item_progress_none)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 2 }
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("blocked")), JsonNull)), sentPatches().last().set)
+    }
+
+    @Test
+    fun `a reminder removed on the screen is sent over the array as held, not as shown`() {
+        show(TASK)
+        // Shown in time order.
+        compose.onNodeWithText("2026-03-04 21:00").assertExists()
+
+        compose.onNodeWithContentDescription(context.getString(R.string.item_reminder_remove, "2026-03-04 21:00")).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(mapOf(REMINDERS to SetEntry(Seen.Value(json(HELD)), json("""["2026-03-05T00:00:00.000Z"]"""))), sentPatches().single().set)
+    }
+
+    @Test
+    fun `a reminder added on the screen goes after the ones held, over the array as held`() {
+        show(TASK)
+
+        type(ITEM_REMINDER_DATE, "2026-03-05")
+        type(ITEM_REMINDER_TIME, "08:00")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        val added = """["2026-03-05T00:00:00.000Z","2026-03-04T12:00:00.000Z","2026-03-04T23:00:00.000Z"]"""
+        assertEquals(mapOf(REMINDERS to SetEntry(Seen.Value(json(HELD)), json(added))), sentPatches().single().set)
+    }
+
+    @Test
+    fun `a reminder the Item has, or one that is no time, is refused on the screen and never queued`() {
+        show(TASK)
+
+        type(ITEM_REMINDER_DATE, "2026-03-05")
+        type(ITEM_REMINDER_TIME, "09:00")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_refused_already_there)).fetchSemanticsNodes().isNotEmpty() }
+
+        type(ITEM_REMINDER_TIME, "9시")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_refused_not_a_time)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.waitForIdle()
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    /** moved/by_the_length_of_an_instant_move: the reminders move by the due time's two hours, in their own order. */
+    @Test
+    fun `a due time moved on the screen proposes its reminders moved by Wire's rule, and saves both in one patch`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        compose.onNodeWithTag(ITEM_DUE_TIME).assertExists()
+
+        type(ITEM_DUE_TIME, "12:00")
+        compose.waitUntil(TIMEOUT) {
+            compose.onAllNodesWithText(context.getString(R.string.item_due_moved, "2026-03-04 23:00, 2026-03-05 11:00")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            mapOf(
+                DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")),
+                REMINDERS to SetEntry(Seen.Value(json(HELD)), json("""["2026-03-05T02:00:00.000Z","2026-03-04T14:00:00.000Z"]""")),
+            ),
+            sentPatches().single().set,
+        )
+    }
+
+    /** late/after_a_due_instant: the reminders left after the due time are warned of before it is saved. */
+    @Test
+    fun `a due time moved before its reminders, left where they are, warns of the late ones and saves the due time alone`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).performScrollTo().performClick()
+
+        type(ITEM_DUE_DATE, "2026-03-04")
+        type(ITEM_DUE_TIME, "20:00")
+        compose.waitUntil(TIMEOUT) {
+            compose.onAllNodesWithText(context.getString(R.string.item_due_late, "2026-03-04 21:00, 2026-03-05 09:00")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            mapOf(DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-04T11:00:00.000Z"))),
+            sentPatches().single().set,
+        )
+    }
+
+    @Test
+    fun `an all-day due date is typed as a date in its own zone, and the shape is the Hub's to change`() {
+        pull(item(EXAM, "중간고사", "exam", "{}", """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
+        show(EXAM)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        compose.onNodeWithTag(ITEM_DUE_TIME).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_due_shape)).assertExists()
+        type(ITEM_DUE_DATE, "2026-03-06")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            mapOf(DUE to SetEntry(Seen.Value(json("""{"date":"2026-03-05","tz":"America/New_York"}""")), json("""{"date":"2026-03-06","tz":"America/New_York"}"""))),
+            sentPatches().single().set,
+        )
+    }
+
+    /** D18: each write's `seen` is what the screen drew, though a newer value arrived since. */
+    @Test
+    fun `the editor sends as seen the progress and the due time drawn, and the reminders as the drawn array held them`() {
+        val drawn = view(TASK)
+        pull(item(TASK, "보고서", "task", """{"progress":"blocked","reminders":["2026-03-06T00:00:00.000Z"]}""", "\"2026-03-06T01:00:00.000Z\""))
+        runBlocking { withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && it.row["due_at"] == JsonPrimitive("2026-03-06T01:00:00.000Z") } } } }
+
+        model.editor.setProgress(drawn, Progress.COMPLETED)
+        model.editor.removeReminder(drawn, Instant.parse("2026-03-04T12:00:00Z"))
+        model.editor.startDue(drawn)
+        model.editor.moveRemindersWithDue(false)
+        model.editor.typeDue("2026-03-05", "11:00")
+        model.editor.saveDue(drawn)
+
+        val sent = sentPatches()
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed")), sent[0].set[PROGRESS])
+        assertEquals(SetEntry(Seen.Value(json(HELD)), json("""["2026-03-05T00:00:00.000Z"]""")), sent[1].set[REMINDERS])
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T02:00:00.000Z")), sent[2].set[DUE])
+    }
+
+    @Test
+    fun `the last reminder removed leaves none, and a due time that does not read is refused`() {
+        pull(item(OTHER, "읽기", "task", """{"progress":"planned","reminders":["2026-03-05T00:00:00.000Z"]}""", "\"2026-03-05T01:00:00.000Z\""))
+        val shown = view(OTHER)
+
+        model.editor.removeReminder(shown, Instant.parse("2026-03-05T00:00:00Z"))
+        model.editor.startDue(shown)
+        model.editor.typeDue("2026-03-05", "")
+        model.editor.saveDue(shown)
+
+        assertEquals(SetEntry(Seen.Value(json("""["2026-03-05T00:00:00.000Z"]""")), JsonNull), sentPatches().single().set[REMINDERS])
+        assertEquals(ItemEditor.Refused(OTHER, ItemEdits.Refusal.NOT_A_TIME), model.editor.refusal.value)
+    }
+
+    private fun show(id: String) {
+        model.open(id)
+        compose.setContent { AgendaScreen(model) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_back)).fetchSemanticsNodes().isNotEmpty() }
+        view(id)
+        compose.waitForIdle()
+    }
+
+    private fun type(tag: String, value: String) {
+        compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
+    }
+
+    private fun view(id: String): UserData.ItemView =
+        runBlocking { withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == id } } } }.first { it.id == id }
+
+    private fun text(id: Int): String = context.getString(id)
+
+    private fun json(value: String): JsonElement = Json.parseToJsonElement(value)
+
+    private fun sentPatches(): List<Patch> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) as Patch }
+
+    private fun item(id: String, title: String, kind: String, fields: String, due: String, allDay: Boolean = false): Change {
+        rev += 1
+        val day = if (allDay) ""","all_day":true""" else ""
+        val row = Json.parseToJsonElement(
+            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due$day,"fields":$fields,"rev":$rev}""",
+        ) as JsonObject
+        return Change(EntityName.ITEM, id, rev, false, row)
+    }
+
+    private fun pull(vararg changes: Change) {
+        sync.beginPull()
+        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = changes.toList(), nextSince = rev, hasMore = false))
+    }
+
+    private companion object {
+        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
+        const val PROGRESS = "fields.progress"
+        const val REMINDERS = "fields.reminders"
+        const val DUE = "due_at"
+        const val HELD = """["2026-03-05T00:00:00.000Z","2026-03-04T12:00:00.000Z"]"""
+        const val TASK = "00000000-0000-4000-8000-0000000000a1"
+        const val OTHER = "00000000-0000-4000-8000-0000000000a3"
+        const val ASSIGNMENT = "00000000-0000-4000-8000-0000000000b1"
+        const val EXAM = "00000000-0000-4000-8000-0000000000c1"
+        const val TIMEOUT = 10_000L
+    }
+}

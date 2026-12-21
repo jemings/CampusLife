@@ -107,10 +107,11 @@ class AppGraph(
     private val forgetVaultKey: () -> Unit = { KeystoreKey.forget(VAULT_KEY) },
     /** Makes the client every request to the Hub goes through; tests put a fake Hub in it. */
     private val http: () -> OkHttpClient = HubHttp::client,
+    /** The time the app reads; tests set it. */
+    private val clock: Clock = Clock.systemUTC(),
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
-    private val clock: Clock = Clock.systemUTC()
     /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
     internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }

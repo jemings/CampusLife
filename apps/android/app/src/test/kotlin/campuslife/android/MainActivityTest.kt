@@ -250,6 +250,23 @@ class MainActivityTest {
         }
     }
 
+    /** #117 decision 4: "되돌리기" is "right after" a check on this tab; choosing another tab ends it. */
+    @Test
+    fun `choosing another tab ends 되돌리기`() {
+        val graph = (compose.activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+        agendaTab().performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.agenda_check_named, "보고서")).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.agenda_undo)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(ITEM, graph.agenda.lastCheck.value?.itemId)
+
+        tab(R.string.tab_settings)
+        compose.waitForIdle()
+
+        assertNull(graph.agenda.lastCheck.value)
+    }
+
     /** The "할 일" tab: a task's kind on the Item screen has the same name. */
     private fun agendaTab() = compose.onNode(hasText(compose.activity.getString(R.string.tab_agenda)) and isSelectable())
 

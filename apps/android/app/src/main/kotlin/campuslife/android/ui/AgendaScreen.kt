@@ -161,7 +161,7 @@ private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (A
  * Null while the Items are read.
  */
 @Composable
-fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier, editor: ItemEditor? = null) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(ITEM_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -226,3 +226,8 @@ fun agendaRowKey(row: AgendaList.Row): String = "agenda:${row.key}"
 
 const val AGENDA_LIST = "agenda-list"
 const val ITEM_SCREEN = "item-screen"
+const val ITEM_DUE_DATE = "item-due-date"
+const val ITEM_DUE_TIME = "item-due-time"
+const val ITEM_DUE_MOVE_REMINDERS = "item-due-move-reminders"
+const val ITEM_REMINDER_DATE = "item-reminder-date"
+const val ITEM_REMINDER_TIME = "item-reminder-time"

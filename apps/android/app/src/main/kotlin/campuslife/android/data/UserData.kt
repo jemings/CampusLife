@@ -106,11 +106,11 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * only some of its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5). A
      * later answer, as an applied edit, takes the line away.
      */
-    fun observeConflicted(): Flow<Set<String>> =
+    fun observeConflicted(): Flow<Map<String, Set<String>>> =
         db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
             answers.groupBy { it.id }
                 .filterValues { kept -> kept.maxBy { it.seq }.result?.let(::lostAKey) == true }
-                .keys
+                .keys.associateWith { setOf("fields.progress") }
         }
 
     private fun lostAKey(result: String): Boolean =

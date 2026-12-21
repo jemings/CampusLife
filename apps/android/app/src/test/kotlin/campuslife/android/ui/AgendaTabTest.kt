@@ -93,6 +93,26 @@ class AgendaTabTest {
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("completed")), JsonPrimitive("planned"))), sentPatches().last().set)
     }
 
+    /** #117 PR2 review: the screen's uncheck reaches the model, which sends planned over the completed shown. */
+    @Test
+    fun `unchecking a completed row on the screen sends planned over completed and offers no 되돌리기`() {
+        val done = Json.parseToJsonElement(
+            """{"id":"$DONE","kind":"task","schema_version":1,"title":"발표","due_at":"2026-03-05T01:00:00.000Z",""" +
+                """"fields":{"progress":"completed"},"rev":2}""",
+        ) as JsonObject
+        sync.beginPull()
+        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = listOf(Change(EntityName.ITEM, DONE, 2, false, done)), nextSince = 2, hasMore = false))
+        compose.setContent { AgendaScreen(model) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("발표").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, "발표")).performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("completed")), JsonPrimitive("planned"))), sentPatches().single().set)
+        assertEquals(DONE, sentPatches().single().id)
+        compose.onNodeWithText(context.getString(R.string.agenda_undo)).assertDoesNotExist()
+    }
+
     @Test
     fun `a row pressed on the screen opens its Item through the model`() {
         compose.setContent { AgendaScreen(model) }
@@ -111,6 +131,7 @@ class AgendaTabTest {
         const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val PROGRESS = "fields.progress"
         const val TASK = "00000000-0000-4000-8000-0000000000a1"
+        const val DONE = "00000000-0000-4000-8000-0000000000a2"
         const val TIMEOUT = 10_000L
     }
 }
