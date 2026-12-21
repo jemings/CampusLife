@@ -108,7 +108,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val over = remindersOver(view)
         val held = ItemEdits.held(JsonObject(mapOf("reminders" to over))) ?: return
-        if (writeReminders(view, over, ItemEdits.added(held, at))) reminderDraft.value = null
+        writeReminders(view, over, ItemEdits.added(held, at)) { reminderDraft.compareAndSet(draft, null) }
     }
 
     fun removeReminder(view: UserData.ItemView, at: Instant) {
@@ -166,7 +166,8 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
             is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
             is ItemEdits.DueChange.Saves -> change.move
         }
-        val drawn = dueDraft.value?.drawn ?: return
+        val draft = dueDraft.value ?: return
+        val drawn = draft.drawn
         val changes = mutableMapOf(ItemEdits.DUE to ItemEdits.json(plan.to))
         val seen = mutableMapOf(ItemEdits.DUE to drawn.dueJson)
         plan.reminders?.let { moved ->
@@ -178,20 +179,17 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
                 is ItemEdits.Checked.Refused -> return refuse(view.id, checked.why)
             }
         }
-        dueDraft.value = null
-        write(view, changes, seen)
+        write(view, changes, seen) { dueDraft.compareAndSet(draft, null) }
     }
 
-    /** Queues the reminders [checked] allows over the array [over]; false when it refused them. */
-    private fun writeReminders(view: UserData.ItemView, over: JsonElement, checked: ItemEdits.Checked): Boolean = when (checked) {
-        is ItemEdits.Checked.Ok -> {
-            refused.value = null
-            write(view, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to over))
-            true
-        }
-        is ItemEdits.Checked.Refused -> {
-            refuse(view.id, checked.why)
-            false
+    /** Queues the reminders [checked] allows over the array [over], or says why it refused them. */
+    private fun writeReminders(view: UserData.ItemView, over: JsonElement, checked: ItemEdits.Checked, stored: () -> Unit = {}) {
+        when (checked) {
+            is ItemEdits.Checked.Ok -> {
+                refused.value = null
+                write(view, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to over), stored)
+            }
+            is ItemEdits.Checked.Refused -> refuse(view.id, checked.why)
         }
     }
 
@@ -221,16 +219,24 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         refused.value = Refused(itemId, why)
     }
 
-    /** A write the store failed was never this editor's: the next edit goes over what the screen draws. */
-    private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>) {
+    /**
+     * Queues [changes] over [seen], and once they are stored runs [stored], which ends what was typed for them: a write
+     * the store failed keeps it for the next press (#205), and was never this editor's, so that press goes over what
+     * the screen draws.
+     */
+    private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, stored: () -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
         failing.value = null
         scope.launch {
             try {
-                if (written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) } == Written.FAILED) {
-                    mine.forEach { (at, kept) -> own.remove(at, kept) }
-                    failing.value = view.id
+                when (written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }) {
+                    Written.STORED -> stored()
+                    Written.GONE -> Unit
+                    Written.FAILED -> {
+                        mine.forEach { (at, kept) -> own.remove(at, kept) }
+                        failing.value = view.id
+                    }
                 }
             } finally {
                 mine.values.forEach { it.stored = true }
