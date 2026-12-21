@@ -93,9 +93,10 @@ public enum AlarmPlanner {
         return (try? slot.occurrences(from: first, until: last)) ?? []
     }
 
-    /// fields.reminders of any kind: each instant after now and by until.
+    /// fields.reminders of any kind: each instant after now and by until; none of a done Item, whose reminders are kept
+    /// for when it is not done again (#117 decision 1).
     private static func reminders(_ item: UserData.ItemView, now: Int64, until: Int64) -> [Alarm] {
-        guard case .array(let listed)? = item.fields["reminders"] else { return [] }
+        guard !Agenda.isDone(item.fields), case .array(let listed)? = item.fields["reminders"] else { return [] }
         return listed.compactMap { value -> Alarm? in
             guard case .string(let text) = value, let at = try? Instant(parsing: text),
                   at.millisecondsSinceEpoch > now, at.millisecondsSinceEpoch <= until

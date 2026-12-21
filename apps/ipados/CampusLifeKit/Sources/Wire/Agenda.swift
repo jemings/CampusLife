@@ -60,6 +60,13 @@ public enum Agenda {
     /// The progress of a done Item, which the Hub's planner leaves out of what is coming (D35).
     public static let done: Set<ItemProgress> = [.completed, .cancelled]
 
+    /// Whether an Item's fields say it is done (#117 decision 1): its reminders ring on no device, and are kept. A
+    /// progress this build does not know is not done.
+    public static func isDone(_ fields: [String: JSONValue]) -> Bool {
+        guard case .string(let text)? = fields["progress"], let progress = ItemProgress(rawValue: text) else { return false }
+        return done.contains(progress)
+    }
+
     /// The role of a starts_at that does not take place, by kind; any other kind's starts_at happens.
     private static let starts: [ItemKind: Role] = [.opportunity: .opens]
 
