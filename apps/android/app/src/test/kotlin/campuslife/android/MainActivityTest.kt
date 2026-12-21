@@ -130,22 +130,31 @@ class MainActivityTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    /** #117 decision 8 through onNewIntent, as a notification tapped while the app runs; an Item not here says so. */
+    /**
+     * #117 decision 8 through onNewIntent, as a notification tapped while the app runs; an Item not here says so.
+     * onNewIntent sets the activity's intent, and ActivityScenario finds its activity by the intent it launched: the
+     * rule's close waited for it until the job's 30 minutes ran out. The launched intent goes back before the rule ends.
+     */
     @Test
     fun `a reminder tapped while the app runs opens the 할 일 tab, and an item this device lacks says so until Back`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
+        val activity = compose.activity
+        val launched = activity.intent
+        val graph = (activity.application as CampusLifeApplication).graph
+        try {
+            compose.runOnUiThread { activity.onNewIntent(showItem(ITEM)) }
+            compose.waitForIdle()
 
-        compose.runOnUiThread { compose.activity.onNewIntent(showItem(ITEM)) }
-        compose.waitForIdle()
-
-        assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
-        agendaTab().assertIsSelected()
-        assertEquals(ITEM, graph.agenda.openItem.value)
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.waitForIdle()
-        assertNull(graph.agenda.openItem.value)
-        agendaTab().assertIsSelected()
+            assertEquals(MainActivity.Destination.AGENDA, activity.shown)
+            agendaTab().assertIsSelected()
+            assertEquals(ITEM, graph.agenda.openItem.value)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            assertNull(graph.agenda.openItem.value)
+            agendaTab().assertIsSelected()
+        } finally {
+            compose.runOnUiThread { activity.intent = launched }
+        }
     }
 
     /** The "할 일" tab: a task's kind on the Item screen has the same name. */

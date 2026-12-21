@@ -24,8 +24,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * The activity as an intent opens it: the wiring from the intent to the tab shown. Read through the screen only:
- * ActivityScenario.onActivity under this rule ran out the android job's 30 minutes on #117 PR2.
+ * The activity as an intent opens it: the wiring from the intent to the tab shown. An intent handed to a running activity
+ * is MainActivityTest's: onNewIntent sets the activity's intent, and ActivityScenario then no longer finds its activity.
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityIntentTest {
