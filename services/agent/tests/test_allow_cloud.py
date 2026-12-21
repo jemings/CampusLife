@@ -3,7 +3,8 @@ the cloud provider from its session's page, and what it held back runs again int
 and photos, the fake provider."""
 
 import uuid
-from html import escape
+
+import pytest
 
 from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, SEGMENT_0, SEGMENT_1, admin_client, answering, form_of, lecture_hub, new_id
@@ -46,7 +47,7 @@ async def replanned(hub, session):
 
 
 async def allowed(hub, capture, seen, seed=None):
-    return await lectures.allow_cloud(hub.core, hub.runner.context, capture["id"], seen, seed or new_id())
+    return await lectures.allow_cloud(hub.core, hub.runner.context, session_of(capture), capture["id"], seen, seed or new_id())
 
 
 async def attachment(hub, attachment_id):
@@ -190,7 +191,7 @@ async def test_a_form_that_names_another_captures_attachment_or_no_policy_is_ref
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         recording = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
-        other = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        other = await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
         await hub.settle()
         segment, foreign = recording["attachments"][0]["id"], other["attachments"][0]["id"]
         forms = [
@@ -404,22 +405,307 @@ async def test_a_note_waiting_for_a_provider_points_to_the_provider_settings(tmp
     assert "No provider is set for generate" in main and "<button>클라우드 처리 허용</button>" not in main
 
 
-async def test_a_recording_its_captures_own_value_holds_back_says_so_on_the_session_page_and_when_allowed(tmp_path):
-    """#195 decision 2: the Capture's own cloud_policy (set through the API, #187 decision 2) is named as the reason, on
-    the session's page and in still_blocked, and no Hub page lets it go yet (#197)."""
+# #197: a lecture Capture's own cloud_policy is let go by the same form as its recordings, photos and files.
+
+FILE_POLICIES = ("cloud_allowed", "local_only")
+OWN_VALUES = ("local_only", "blocked")
+EACH_CASE = [(file_policy, own) for file_policy in FILE_POLICIES for own in OWN_VALUES]
+CHANGED_TO = {"local_only": "blocked", "blocked": "local_only"}
+
+
+async def owned(hub, capture, old, new):
+    """The Capture's own cloud_policy patched through the Mutation API, as a device or script does (#187)."""
+    [result] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "capture", "id": capture["id"],
+                                                    "set": {"cloud_policy": {"from": old, "to": new}}}], hub.core.hub_device)
+    return result
+
+
+async def capture_now(hub, capture):
+    return await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.CAPTURE, capture["id"])))
+
+
+async def capture_rev(hub, capture):
+    return await hub.core.db.read(
+        lambda snap: snap.execute("SELECT rev FROM sync_index WHERE entity = 'capture' AND id = ?", (capture["id"],)).fetchone()[0])
+
+
+async def recorded_conflicts(hub):
+    return await hub.core.db.read(lambda snap: [ref for (ref,) in snap.execute("SELECT json_extract(data, '$.entity_ref') FROM conflict_records ORDER BY id")])
+
+
+def froms(form):
+    """What the allow form patches: each id it names, with the policy the page showed."""
+    return {name.removeprefix("from:"): value for name, value in form.items() if name.startswith("from:")}
+
+
+def main_of(page):
+    return page.text.split("<main>")[1]
+
+
+async def own_valued_recording(hub, file_policy, own):
+    """A session of one recording whose file is file_policy and whose Capture has own as its own value, settled."""
+    session = await hub.session()
+    recording = await hub.recording(session, segments=(SEGMENT_1,), policy=file_policy)
+    assert (await owned(hub, recording, None, own))["result"] == "applied"
+    await hub.settle()
+    return session, recording
+
+
+@pytest.mark.parametrize("file_policy", FILE_POLICIES)
+async def test_a_recording_its_captures_own_value_holds_back_is_let_go_by_the_session_pages_form_and_noted(tmp_path, file_policy):
+    """#197 decision 1: the Capture's own value is in the form beside its file (none when the file is cloud_allowed,
+    case (a); the file too when it is local_only, case (b)); allowed, the recording is heard and its note written.
+    Before, the page named the Capture's value and offered nothing that would let it go."""
+    async with lecture_hub(tmp_path) as hub:
+        session, recording = await own_valued_recording(hub, file_policy, "blocked")
+        segment = recording["attachments"][0]
+        before = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            after = await client.get(f"/lectures/{session}")
+        stored, file = await capture_now(hub, recording), await attachment(hub, segment["id"])
+        heard, notes = await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
+
+    assert froms(form) == {recording["id"]: "blocked", **({segment["id"]: "local_only"} if file_policy == "local_only" else {})}
+    assert "<small>Capture: blocked (명시값)</small>" in main_of(shown) and "no Hub page lets it go" not in shown.text
+    assert sent.status_code == 303
+    assert (stored["cloud_policy"], file["cloud_policy"]) == ("cloud_allowed", "cloud_allowed")
+    assert before == [] and [job.state for job in heard] == [JobState.SUCCEEDED] and [job.state for job in notes] == [JobState.SUCCEEDED]
+    assert "Held back" not in main_of(after)
+
+
+@pytest.mark.parametrize(("file_policy", "own"), EACH_CASE)
+async def test_the_form_of_a_captures_own_value_sent_twice_lets_it_go_once(tmp_path, file_policy, own):
+    async with lecture_hub(tmp_path) as hub:
+        session, recording = await own_valued_recording(hub, file_policy, own)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            first = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            rev, heard, notes = await capture_rev(hub, recording), await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
+            again = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+        after = (await capture_rev(hub, recording), await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE))
+        stored = await capture_now(hub, recording)
+        records = await recorded_conflicts(hub)
+
+    assert froms(form)[recording["id"]] == own
+    assert (first.status_code, again.status_code) == (303, 303)
+    assert stored["cloud_policy"] == "cloud_allowed" and records == []
+    assert [job.state for job in heard] == [JobState.SUCCEEDED] and [job.state for job in notes] == [JobState.SUCCEEDED]
+    assert after == (rev, heard, notes)
+
+
+@pytest.mark.parametrize(("file_policy", "own"), EACH_CASE)
+async def test_a_form_drawn_before_the_captures_own_value_was_removed_is_refused_and_changes_nothing(tmp_path, file_policy, own):
+    """#197 decision 1: the Capture is patched only while it has a value of its own; the form names what is gone, so it
+    is refused whole and the page is to be drawn again, its file left as it is too."""
+    async with lecture_hub(tmp_path) as hub:
+        session, recording = await own_valued_recording(hub, file_policy, own)
+        [held] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            assert (await owned(hub, recording, own, None))["result"] == "applied"
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+        stored, file = await capture_now(hub, recording), await attachment(hub, recording["attachments"][0]["id"])
+        [still] = await hub.jobs(TRANSCRIBE)
+
+    assert sent.status_code == 400 and "drawn again" in sent.text
+    assert (stored.get("cloud_policy"), file["cloud_policy"]) == (None, file_policy)
+    assert (still.id, still.state, still.outcome_code) == (held.id, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+
+
+@pytest.mark.parametrize(("file_policy", "own"), EACH_CASE)
+async def test_a_form_drawn_before_the_captures_own_value_changed_is_a_conflict_named_apart_from_the_files(tmp_path, file_policy, own):
+    """D18: the form's from is the value the page showed; another value set since wins, the patch is kept in a
+    ConflictRecord, nothing is retried, and the answer names the Capture's value, not a file."""
+    async with lecture_hub(tmp_path) as hub:
+        session, recording = await own_valued_recording(hub, file_policy, own)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            assert (await owned(hub, recording, own, CHANGED_TO[own]))["result"] == "applied"
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+        stored = await capture_now(hub, recording)
+        records = await recorded_conflicts(hub)
+        [still] = await hub.jobs(TRANSCRIBE)
+        notes = await hub.jobs(NOTE)
+
+    assert sent.status_code == 409 and 'href="/conflicts"' in main_of(sent)
+    assert "1 Capture&#x27;s own cloud_policy was changed since the page was drawn" in main_of(sent)
+    assert "recording, photo or file" not in main_of(sent)
+    assert stored["cloud_policy"] == CHANGED_TO[own] and records == [f"capture:{recording['id']}"]
+    assert (still.state, still.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED) and notes == []
+
+
+async def photos_held_by_their_captures_own_value(hub):
+    """A session of a recording and a camera Capture's photo, run until its note is planned; then the photo's Capture
+    is given local_only as its own value and every job run (fact A with the Capture's value)."""
+    session = await hub.session()
+    await hub.recording(session, segments=(SEGMENT_1,))
+    camera = await hub.photos(session, camera_photo())
+    while not await hub.jobs(NOTE):
+        assert await hub.runner.run_one() is not None
+    assert (await owned(hub, camera, None, "local_only"))["result"] == "applied"
+    await hub.settle()
+    return session, camera
+
+
+async def test_a_note_blocked_when_a_photos_capture_was_given_local_only_is_written_once_its_value_is_allowed(tmp_path):
+    """Fact A with the Capture's own value (#197 decision 3): letting the Capture go retries the note job it blocked,
+    whose job_key planning again lands on; no other note job is started for it."""
+    async with lecture_hub(tmp_path) as hub:
+        session, camera = await photos_held_by_their_captures_own_value(hub)
+        blocked, *others = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        note = await current_note(hub, session)
+        body = await hub.body(note)
+
+    assert (blocked.state, blocked.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert froms(form) == {camera["id"]: "local_only"} and sent.status_code == 303
+    assert [(job.id, job.state) for job in notes] == [(blocked.id, JobState.SUCCEEDED), *((job.id, JobState.SUCCEEDED) for job in others)]
+    assert note["job_key"] == blocked.job_key
+    assert all(warning["code"] != "inputs_excluded" for warning in body.get("warnings", []))
+
+
+async def test_a_note_that_left_out_a_photo_its_captures_value_held_is_written_again_with_it_once_the_value_is_allowed(tmp_path):
+    """Fact B with the Capture's own value: planning again converges on the first note's job, so the note is planned
+    again under a nonce and the new note, with the photo, is the current one."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
-        shown = await hub.recording(session, segments=(SEGMENT_0,))
-        allowing = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
-        for capture in (shown, allowing):
-            [result] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "capture", "id": capture["id"],
-                                                            "set": {"cloud_policy": {"from": None, "to": "blocked"}}}], hub.core.hub_device)
-            assert result["result"] == "applied"
+        await hub.recording(session, segments=(SEGMENT_1,))
+        camera = await hub.photos(session, camera_photo())
+        await hub.settle()
+        assert (await owned(hub, camera, None, "local_only"))["result"] == "applied"
+        await replanned(hub, session)
+        await hub.settle()
+        first, without_photo = await hub.jobs(NOTE)
+        done = await allowed(hub, camera, {camera["id"]: "local_only"})
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+        note = await current_note(hub, session)
+        body = await hub.body(note)
+
+    assert [result["result"] for result in done.results] == ["applied"]
+    assert done.retried == () and len(done.regenerated) == 1
+    assert [job.id for job in notes[:2]] == [first.id, without_photo.id] and len(notes) == 3
+    again = notes[2]
+    assert (again.id, again.state, note["job_key"]) == (done.regenerated[0], JobState.SUCCEEDED, again.job_key)
+    assert all(warning["code"] != "inputs_excluded" for warning in body.get("warnings", []))
+
+
+async def test_two_captures_of_a_session_holding_the_same_recording_are_let_go_by_one_form(tmp_path):
+    """#197 decision 5: the session reads the bytes once, so the page offers the files of every Capture of the session
+    holding them in one form; before, it offered the first Capture's only, and then said another Capture held them."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        second = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
         await hub.settle()
         async with admin_client(hub) as client:
-            page = (await client.get(f"/lectures/{session}")).text
-        done = await allowed(hub, allowing, {allowing["attachments"][0]["id"]: "local_only"})
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            after = await client.get(f"/lectures/{session}")
+        policies = [(await attachment(hub, each["attachments"][0]["id"]))["cloud_policy"] for each in (first, second)]
+        heard, notes = await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
 
-    said = "this Capture's own cloud_policy is blocked (set through the API); no Hub page lets it go yet (#197)"
-    assert f"is still held back: {escape(said)}." in page
-    assert done.still_blocked == ((allowing["attachments"][0]["blob_sha256"], said),) and done.retried == ()
+    assert froms(form) == {first["attachments"][0]["id"]: "local_only", second["attachments"][0]["id"]: "local_only"}
+    assert sent.status_code == 303 and policies == ["cloud_allowed", "cloud_allowed"]
+    assert heard and {job.state for job in heard} == {JobState.SUCCEEDED} and [job.state for job in notes] == [JobState.SUCCEEDED]
+    assert "Held back" not in main_of(after)
+
+
+async def test_the_own_value_of_another_capture_of_the_session_holding_the_same_recording_is_let_go_by_the_same_form(tmp_path):
+    """#197 decision 5 with decision 1: what the second Capture's own value holds is in the first Capture's form."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        second = await hub.recording(session, segments=(SEGMENT_1,))
+        assert (await owned(hub, second, None, "blocked"))["result"] == "applied"
+        await hub.settle()
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+        stored = await capture_now(hub, second)
+        heard, notes = await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
+
+    assert froms(form) == {first["attachments"][0]["id"]: "local_only", second["id"]: "blocked"}
+    assert "<small>Capture: blocked (명시값)</small>" in main_of(shown)
+    assert sent.status_code == 303 and stored["cloud_policy"] == "cloud_allowed"
+    assert heard and {job.state for job in heard} == {JobState.SUCCEEDED} and [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+# Fix 1 of the review of #197.
+
+async def test_a_captures_own_value_let_go_runs_again_each_of_its_recordings_and_the_note(tmp_path):
+    """#197 decision 3: a Capture's value is in the minimum over every input of it, so letting it go retries the held
+    jobs of each of its segments, not only the first's, and the note is written from both."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1))
+        assert (await owned(hub, recording, None, "blocked"))["result"] == "applied"
+        await hub.settle()
+        held = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+        heard, notes = await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
+
+    assert froms(form) == {recording["id"]: "blocked"} and sent.status_code == 303
+    assert len(held) == 2 and {(job.state, job.outcome_code) for job in held} == {(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)}
+    assert [(job.id, job.state) for job in heard] == [(job.id, JobState.SUCCEEDED) for job in held]
+    assert [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+SEGMENT_2 = [(30_000, True)]
+
+
+async def test_captures_tied_by_the_same_bytes_through_others_are_let_go_by_one_form(tmp_path):
+    """#197 decision 5: a chain A-B-C-D, each sharing bytes with the next only, is one Release, so the page draws one
+    form for the four, which lets every file go. A chain of four, since no Capture of it reaches every other in one
+    step, whichever the session's order puts first."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        chain = [await hub.recording(session, segments=segments, policy="local_only")
+                 for segments in ((SEGMENT_0,), (SEGMENT_0, SEGMENT_1), (SEGMENT_1, SEGMENT_2), (SEGMENT_2,))]
+        await hub.settle()
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            after = await client.get(f"/lectures/{session}")
+        files = [each["id"] for capture in chain for each in capture["attachments"]]
+        policies = [(await attachment(hub, each))["cloud_policy"] for each in files]
+
+    assert main_of(shown).count(f'action="/lectures/{session}/allow-cloud"') == 1
+    assert froms(form) == dict.fromkeys(files, "local_only")
+    assert sent.status_code == 303 and policies == ["cloud_allowed"] * len(files)
+    assert "Held back" not in main_of(after)
+
+
+async def test_a_file_of_another_capture_of_the_release_still_held_by_that_captures_value_says_it_is_its_own(tmp_path):
+    """still_blocked's reason is seen from the Capture holding the file, not the one the form names: the second
+    Capture's file let go is still held by the second Capture's own value, which is that file's Capture's value."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
+        second = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1), policy="local_only")
+        assert (await owned(hub, second, None, "blocked"))["result"] == "applied"
+        await hub.settle()
+        only_second = second["attachments"][1]
+        done = await allowed(hub, first, {only_second["id"]: "local_only"})
+
+    assert [result["result"] for result in done.results] == ["applied"] and done.retried == ()
+    assert done.still_blocked == ((only_second["blob_sha256"], "this Capture's own cloud_policy is blocked (set through the API)"),)
