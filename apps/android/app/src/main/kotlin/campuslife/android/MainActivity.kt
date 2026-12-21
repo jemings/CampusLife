@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(DESTINATION, tab.name)
+        outState.putString(DESTINATION, tab.ordinal.toString())
         (application as CampusLifeApplication).graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
     }
 
