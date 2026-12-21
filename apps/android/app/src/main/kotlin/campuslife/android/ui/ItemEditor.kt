@@ -108,7 +108,8 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val over = remindersOver(view)
         val held = ItemEdits.held(JsonObject(mapOf("reminders" to over))) ?: return
-        writeReminders(view, over, ItemEdits.added(held, at)) { reminderDraft.compareAndSet(draft, null) }
+        writeReminders(view, over, ItemEdits.added(held, at))
+        reminderDraft.value = null
     }
 
     fun removeReminder(view: UserData.ItemView, at: Instant) {
@@ -179,7 +180,8 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
                 is ItemEdits.Checked.Refused -> return refuse(view.id, checked.why)
             }
         }
-        write(view, changes, seen) { dueDraft.compareAndSet(draft, null) }
+        dueDraft.value = null
+        write(view, changes, seen)
     }
 
     /** Queues the reminders [checked] allows over the array [over], or says why it refused them. */

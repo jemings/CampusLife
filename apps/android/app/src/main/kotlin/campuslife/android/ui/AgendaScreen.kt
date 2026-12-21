@@ -72,13 +72,13 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
         null -> AgendaRows(
             list,
             undo != null,
-            lost,
-            checkFailed,
+            null,
+            false,
             onOpen = model::open,
             onCheck = model::check,
             onUncheck = model::uncheck,
             onUndo = model::undo,
-            onDismissLost = model.creator::dismissLost,
+            onDismissLost = {},
             modifier = modifier,
             onCreate = model.creator::start,
         )
