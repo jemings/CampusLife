@@ -4,6 +4,7 @@ what its snapshot's policy held back. Synthetic pages from a test web server, th
 
 import re
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,13 +14,14 @@ from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 from test_capture_policy import held_back, loosened_from, outside_a_lecture, patch_policy
 from test_inbox_producer import NOTICE, classified, classifying
+from test_lectures import tightened_once_the_note_is_planned
 from test_web_snapshots import fetching, response, text_page
 from web_server import web_server
 
 from campuslife_hub import capture_policy, mutations, policy, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import OCR, TRANSCRIBE
+from campuslife_hub.lectures import NOTE, OCR, TRANSCRIBE
 from campuslife_hub.providers import Capability
 from campuslife_hub.providers.gateway import Denied, DenyReason
 from campuslife_hub.providers.sent import of_blobs
@@ -300,6 +302,105 @@ async def test_a_link_about_a_lecture_is_let_go_from_the_captures_page(tmp_path,
     assert (read.id, read.state) == (reading.id, JobState.SUCCEEDED)
     assert not isinstance(sent, Denied)
 
+
+async def lecture_link(hub, session):
+    """A shared link filed into the session as it is shared: about it by a Relation of its own, with no file."""
+    return await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": URL,
+                                 "links": [{"type": "about", "to": f"item:{session}"}], "attachments": []})
+
+
+async def test_a_capture_holding_only_its_page_about_a_lecture_is_let_go_from_the_captures_page(tmp_path):
+    """#200 decision 2: a web_snapshot is not what a session reads (lectures.INPUT_ROLES), so its Capture feeds no note,
+    its session page does not name it, and the Captures page lets it go."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        attachment = {"id": new_id(), "blob_sha256": await hub._put(NOTICE), "role": "web_snapshot", "declared_mime": "text/plain",
+                      "cloud_policy": "local_only"}
+        capture = await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": URL,
+                                        "links": [{"type": "about", "to": f"item:{session}"}], "attachments": [attachment]})
+        async with admin_client(hub) as client:
+            session_page = await client.get(f"/lectures/{session}")
+            posted, _ = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+        stored = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, attachment["id"])))
+
+    assert "allow-cloud" not in session_page.text
+    assert posted.status_code == 303 and stored["cloud_policy"] == "cloud_allowed"
+
+
+async def test_a_url_and_file_capture_about_a_lecture_is_let_go_from_its_session_page_not_here(tmp_path):
+    """#200 decision 7: its file is what the session's note reads, so the session page names it (lectures.releases)."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        capture, attachment = await url_and_file(hub, "local_only", links=[{"type": "about", "to": f"item:{session}"}])
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            session_page = await client.get(f"/lectures/{session}")
+            refused = await client.post(f"/captures/{capture['id']}/loosen", headers=ORIGIN,
+                                        data={f"from:{attachment['id']}": "local_only", "seed": new_id(), "to": "cloud_allowed"})
+        stored = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, attachment["id"])))
+
+    assert f'action="/captures/{capture["id"]}/loosen"' not in page.text
+    assert form_of(session_page, f"/lectures/{session}/allow-cloud")["capture"] == capture["id"]
+    assert refused.status_code == 400 and stored["cloud_policy"] == "local_only"
+
+
+async def test_a_links_classification_held_back_before_it_was_filed_into_a_lecture_fails_once_let_go_and_sends_nothing(tmp_path):
+    """#200 decision 4: let go, the classification planned while the link was unfiled runs again, and finds it filed
+    (classify.py: a filed Capture is not the Inbox's to classify)."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            [blocked] = held(await hub.jobs(CLASSIFY))
+            await filed_into(hub, capture, await hub.session(await hub.course()))
+            async with admin_client(hub) as client:
+                posted, _ = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+            await hub.settle()
+            [job] = await hub.jobs(CLASSIFY)
+
+    assert posted.status_code == 303
+    assert (job.id, job.state) == (blocked.id, JobState.FAILED) and "is unclassified any more" in job.error
+    assert hub.sent(Capability.GENERATE) == [] and classified(hub) == []
+
+
+async def test_letting_a_lecture_link_go_neither_retries_nor_plans_its_sessions_note(tmp_path):
+    """#200 decision 4: capture_policy.loosen runs again only what the Capture's policy held back on its own bytes; a
+    session's note is the session page's to retry or plan (lectures.allow_cloud)."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await tightened_once_the_note_is_planned(hub)
+        [session] = [link["to"].removeprefix("item:") for link in recording["links"]]
+        notes = await hub.jobs(NOTE)
+        capture = await lecture_link(hub, session)
+        done = await capture_policy.loosen(hub.core, hub.gateway, capture["id"], {capture["id"]: None}, "cloud_allowed", new_id(), now=datetime.now(UTC))
+        await hub.settle()
+        after = await hub.jobs(NOTE)
+
+    assert held(notes) == notes[:1]
+    assert [result["result"] for result in done.results] == ["applied"] and done.retried == ()
+    assert [(job.id, job.state, job.attempts) for job in after] == [(job.id, job.state, job.attempts) for job in notes]
+
+
+async def test_letting_a_lecture_link_go_that_holds_a_sessions_file_back_leaves_the_note_to_the_session_page(tmp_path):
+    """#200 decision 5: the link's page is the same bytes as a file of the session (D2), so the link's value is in that
+    file's minimum and the note waits; let go from the Captures page, nothing plans the note, and the session page
+    offers 다시 만들기."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture = await lecture_link(hub, session)
+            await hub.settle()
+            await hub.document(session, NOTICE, name="notice.txt", mime="text/plain")
+            await hub.settle()
+            async with admin_client(hub) as client:
+                held_page = await client.get(f"/lectures/{session}")
+                posted, _ = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+                let_go_page = await client.get(f"/lectures/{session}")
+            notes = await hub.jobs(NOTE)
+
+    assert "another Capture holds the same file as local_only" in held_page.text
+    assert posted.status_code == 303 and notes == []
+    assert "nothing it waits for is left" in let_go_page.text and f'action="/lectures/{session}/regenerate"' in let_go_page.text
 
 
 async def test_restricting_a_link_reports_how_many_times_its_snapshot_went_out(tmp_path):

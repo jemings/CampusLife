@@ -696,6 +696,28 @@ async def test_a_capture_tied_to_a_session_by_a_relation_other_than_about_is_loo
     assert posted.status_code == 303
 
 
+async def test_a_capture_about_a_lecture_by_a_relation_of_its_own_is_loosened_from_its_session_page_not_here(tmp_path):
+    """#200 decision 2: a Capture filed into a session by an about Relation of its own feeds the note with its
+    recordings (lectures._about_session reads its link), so its session page names it and the Captures page does not."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        recording = await outside_a_lecture(hub, "local_only")
+        await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                             "id": f"capture:{recording['id']}|about|item:{session}",
+                                             "data": {"from": f"capture:{recording['id']}", "type": "about", "to": f"item:{session}"}}],
+                              hub.core.hub_device)
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            session_page = await client.get(f"/lectures/{session}")
+            form = {**{f"from:{each['id']}": "local_only" for each in recording["attachments"]}, "seed": new_id(), "to": "cloud_allowed"}
+            refused = await client.post(f"/captures/{recording['id']}/loosen", headers=ORIGIN, data=form)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert f'action="/captures/{recording["id"]}/loosen"' not in page.text
+    assert form_of(session_page, f"/lectures/{session}/allow-cloud")["capture"] == recording["id"]
+    assert refused.status_code == 400 and policies == {"local_only"}
+
+
 def test_a_holder_with_no_value_of_its_own_and_no_default_cannot_be_made():
     """#195 decision 1: a file and a Capture with files always hold a value; only a link without a file has a default."""
     with pytest.raises(ValueError):
