@@ -1,0 +1,153 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.R
+import campuslife.android.agenda.AgendaList
+import campuslife.android.data.UserData
+import campuslife.wire.ItemKind
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The "할 일" tab's composables (#117): what a row shows, what pressing it reports, and the read-only Item screen. */
+@RunWith(AndroidJUnit4::class)
+class AgendaScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val today = LocalDate.of(2026, 3, 4)
+    private val opened = mutableListOf<String>()
+    private val checked = mutableListOf<String>()
+    private val unchecked = mutableListOf<String>()
+    private var undone = 0
+
+    @Test
+    fun `a row pressed is reported by its item id, and the list stays`() {
+        val report = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        rows(AgendaList.of(listOf(report), emptySet(), today))
+
+        compose.onNodeWithText("보고서").performClick()
+
+        assertEquals(listOf(REPORT), opened)
+        compose.onNodeWithTag(AGENDA_LIST).assertExists()
+        compose.onNodeWithText(text(R.string.agenda_today)).assertExists()
+        compose.onNodeWithText("${text(R.string.cell_due_at)} · 2026-03-04 14:00").assertExists()
+    }
+
+    @Test
+    fun `a check box checks an open row and unchecks a completed one, and 되돌리기 shows while it can take one back`() {
+        val open = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        val done = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-05T05:00:00.000Z\"")
+        rows(AgendaList.of(listOf(open, done), emptySet(), today), undoable = true)
+
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "보고서")).assertIsOff().performClick()
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "읽기")).assertIsOn().performClick()
+        compose.onNodeWithText(text(R.string.agenda_undo)).performClick()
+
+        assertEquals(listOf(REPORT), checked)
+        assertEquals(listOf(READING), unchecked)
+        assertEquals(1, undone)
+        assertEquals(emptyList<String>(), opened)
+    }
+
+    @Test
+    fun `a cancelled row and a kind without progress have no check box, and nothing to take back shows no 되돌리기`() {
+        val cancelled = view(REPORT, "취소한 일", "task", """{"progress":"cancelled"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        val exam = view(READING, "중간고사", "exam", """{"course_id":"$COURSE"}""", due = "\"2026-03-04T06:00:00.000Z\"")
+        rows(AgendaList.of(listOf(cancelled, exam), emptySet(), today))
+
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "취소한 일")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "중간고사")).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.agenda_undo)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.progress_cancelled), substring = true).assertExists()
+    }
+
+    @Test
+    fun `a row another device's value won over says so, and one waiting for its answer says it is sending`() {
+        val lost = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        val waiting = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-04T06:00:00.000Z\"").copy(pending = true)
+        rows(AgendaList.of(listOf(lost, waiting), setOf(REPORT), today))
+
+        compose.onNodeWithText(text(R.string.agenda_conflict)).assertExists()
+        compose.onNodeWithText(text(R.string.agenda_pending)).assertExists()
+    }
+
+    @Test
+    fun `nothing to show says so, and the buckets show only with rows`() {
+        rows(AgendaList.of(emptyList(), emptySet(), today))
+
+        compose.onNodeWithText(text(R.string.agenda_empty)).assertExists()
+        compose.onNodeWithText(text(R.string.agenda_today)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the Item screen shows its kind, progress, dates and reminders in Seoul, and its back reports closing`() {
+        val report = view(
+            REPORT,
+            "보고서",
+            "task",
+            """{"progress":"in_progress","reminders":["2026-03-04T00:00:00.000Z"]}""",
+            due = "\"2026-03-04T14:59:00.000Z\"",
+        )
+        var closed = 0
+        compose.setContent { ItemScreen(ItemShown.of(report), conflicted = true, onClose = { closed++ }) }
+
+        compose.onNodeWithText("보고서").assertExists()
+        compose.onNodeWithText(text(R.string.kind_task)).assertExists()
+        compose.onNodeWithText("${text(R.string.cell_progress)} · ${text(R.string.progress_in_progress)}").assertExists()
+        compose.onNodeWithText("${text(R.string.cell_due_at)} · 2026-03-04 23:59").assertExists()
+        compose.onNodeWithText("2026-03-04 09:00").assertExists()
+        compose.onNodeWithText(text(R.string.agenda_conflict)).assertExists()
+        compose.onNodeWithText(text(R.string.item_back)).performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun `an Item this device does not have shows that, not an empty screen`() {
+        compose.setContent { ItemScreen(ItemShown.of(null), conflicted = false, onClose = {}) }
+
+        compose.onNodeWithText(text(R.string.item_missing)).assertExists()
+    }
+
+    private fun rows(list: AgendaList, undoable: Boolean = false) {
+        compose.setContent {
+            AgendaRows(
+                list,
+                undoable,
+                onOpen = { opened += it },
+                onCheck = { checked += it.itemId },
+                onUncheck = { unchecked += it.itemId },
+                onUndo = { undone++ },
+            )
+        }
+    }
+
+    private fun view(id: String, title: String, kind: String, fields: String, due: String): UserData.ItemView {
+        val row = Json.parseToJsonElement(
+            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":1}""",
+        ) as JsonObject
+        return UserData.ItemView(id, ItemKind(kind), row, pending = false)
+    }
+
+    private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
+
+    private companion object {
+        const val REPORT = "00000000-0000-4000-8000-0000000000a1"
+        const val READING = "00000000-0000-4000-8000-0000000000a2"
+        const val COURSE = "0b6c8f2e-3d4a-4e5b-9c6d-7e8f9a0b1c2d"
+    }
+}

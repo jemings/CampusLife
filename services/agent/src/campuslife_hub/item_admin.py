@@ -366,6 +366,8 @@ def changes(form, kind: str, item: dict) -> tuple[dict[str, dict], ItemForm, lis
         moved = item_form.moved_with(held, froms["due_at"]["from"], changed["due_at"]["to"])
         if moved is not None:
             changed[reminders] = {**froms[reminders], "to": moved}
+            if len(moved) < len(held):
+                said.append("The reminders were moved with the due time; two the move put at the same time were kept as one.")
         else:
             said.append("The reminders were not moved: the due time went from a date to a time or back, so there is no "
                         "length to move them by, or one would leave the years an instant holds.")

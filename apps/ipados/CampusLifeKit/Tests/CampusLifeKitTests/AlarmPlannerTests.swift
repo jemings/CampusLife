@@ -110,6 +110,31 @@ struct AlarmPlannerTests {
         #expect(Set(alarms.map(\.at)) == [instant(at)])
     }
 
+    /// #117 decision 1: a done Item (completed or cancelled, Agenda.done) rings no reminder and keeps them; any other
+    /// progress, one this build does not know, and none ring.
+    @Test func aDoneItemRingsNoReminderAndKeepsThem() throws {
+        let at = "2026-03-03T00:00:00.000Z"
+        func reminded(_ progress: String?) -> [String: JSONValue] {
+            var fields: [String: JSONValue] = ["reminders": .array([.string(at)]), "course_id": .string(Self.courseID)]
+            if let progress { fields["progress"] = .string(progress) }
+            return fields
+        }
+        let items = [
+            view(.task, "completed", reminded("completed")),
+            view(.assignment, "cancelled", reminded("cancelled")),
+            view(.opportunity, "opportunity completed", reminded("completed")),
+            view(.task, "planned", reminded("planned")),
+            view(.task, "blocked", reminded("blocked")),
+            view(.task, "archived", reminded("archived")),
+            view(.assignment, "none", reminded(nil)),
+        ]
+
+        let alarms = AlarmPlanner.plan(items: items, classAlarms: try ClassAlarms(), now: now)
+
+        #expect(alarms.map(\.title) == ["planned", "blocked", "archived", "none"])
+        #expect(items[0].fields["reminders"] == .array([.string(at)]))
+    }
+
     @Test func remindersPastOrBeyondTheHorizonWaitAndOneThatIsNoInstantIsPassedOver() throws {
         let task = view(.task, "보고서", [
             "progress": .string("planned"),

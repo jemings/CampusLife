@@ -97,6 +97,7 @@ fun InboxScreen(
     modifier: Modifier = Modifier,
     sources: EvidenceSources? = null,
     list: LazyListState = rememberLazyListState(),
+    onOpenItem: (String) -> Unit = {},
 ) {
     val shown by model.shown.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
@@ -106,7 +107,7 @@ fun InboxScreen(
     }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, model, modifier, pressed.keys, sources, list)
+        else -> InboxList(now, model, modifier, pressed.keys, sources, list, onOpenItem)
     }
 }
 
@@ -133,6 +134,7 @@ fun InboxList(
     pressed: Set<String> = emptySet(),
     sources: EvidenceSources? = null,
     list: LazyListState = rememberLazyListState(),
+    onOpenItem: (String) -> Unit = {},
 ) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var accepting by remember { mutableStateOf<String?>(null) }
@@ -184,7 +186,7 @@ fun InboxList(
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
             items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
-                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed, sources) { editing = card.suggestion.id }
+                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed, sources, onOpenItem) { editing = card.suggestion.id }
             }
             more(shown.cards.size, "more:suggestions")
         }
@@ -198,7 +200,7 @@ fun InboxList(
         if (shown.decided.isNotEmpty()) {
             item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
             items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card ->
-                SuggestionCard(card, words, actions, pressed = false, sources) {}
+                SuggestionCard(card, words, actions, pressed = false, sources, onOpenItem) {}
             }
         }
     }
@@ -221,6 +223,7 @@ private fun SuggestionCard(
     actions: InboxActions,
     pressed: Boolean,
     sources: EvidenceSources?,
+    onOpenItem: (String) -> Unit,
     onEdit: () -> Unit,
 ) {
     val suggestion = card.suggestion
@@ -233,6 +236,8 @@ private fun SuggestionCard(
             }
             for (locator in suggestion.locators()) Evidence(locator, card, words, sources)
             DecisionOf(card, actions, pressed, onEdit)
+            // #117: the Item an accept made, this device's or another's, on the "할 일" tab, or that this device lacks it.
+            card.acceptedItemId?.let { id -> TextButton(onClick = { onOpenItem(id) }) { Text(stringResource(R.string.inbox_open_item)) } }
         }
     }
 }

@@ -131,6 +131,31 @@ class AlarmPlannerTest {
         assertEquals(3, alarms.size)
     }
 
+    /** #117 decision 1: Agenda.DONE leaves an Item's reminders out of the plan, and its reminders stay as they are. */
+    @Test
+    fun `a done item rings no reminder and keeps them, and any other progress or none rings`() {
+        val at = Instant.parse("2026-03-03T00:00:00Z")
+        val done = view(ItemKind.TASK, "completed", TaskFields(Progress.COMPLETED, reminders = listOf(at)))
+        val items = listOf(
+            done,
+            view(ItemKind.ASSIGNMENT, "cancelled", AssignmentFields(COURSE_ID, progress = Progress.CANCELLED, reminders = listOf(at))),
+            view(ItemKind.OPPORTUNITY, "opportunity completed", OpportunityFields(progress = Progress.COMPLETED, reminders = listOf(at))),
+            view(ItemKind.TASK, "planned", TaskFields(Progress.PLANNED, reminders = listOf(at))),
+            view(ItemKind.TASK, "blocked", TaskFields(Progress.BLOCKED, reminders = listOf(at))),
+            view(
+                ItemKind.TASK,
+                "archived",
+                JsonObject(mapOf("progress" to JsonPrimitive("archived"), "reminders" to JsonArray(listOf(JsonPrimitive("2026-03-03T00:00:00.000Z"))))),
+            ),
+            view(ItemKind.ASSIGNMENT, "none", AssignmentFields(COURSE_ID, reminders = listOf(at))),
+        )
+
+        val alarms = AlarmPlanner.plan(items, ClassAlarms(), now)
+
+        assertEquals(listOf("planned", "blocked", "archived", "none"), alarms.map { it.title })
+        assertEquals(TaskFields(Progress.COMPLETED, reminders = listOf(at)), done.typedFields())
+    }
+
     private fun view(kind: ItemKind, title: String, fields: ItemFields) = view(kind, title, fields.toJson())
 
     private fun view(kind: ItemKind, title: String, fields: JsonObject): UserData.ItemView {

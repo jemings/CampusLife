@@ -209,6 +209,7 @@ class AlarmSchedulerTest {
         val opens = shadowOf(posted.contentIntent).savedIntent
         assertEquals(AlarmScheduler.ACTION_RECORD, opens.action)
         assertEquals(course.id, opens.getStringExtra(AlarmScheduler.EXTRA_COURSE_ID))
+        assertEquals(null, MainActivity.itemFor(opens))
         assertEquals(ComponentName(context, MainActivity::class.java), opens.component)
     }
 
@@ -223,6 +224,22 @@ class AlarmSchedulerTest {
         val posted = shadowOf(notifications).allNotifications.single()
         assertEquals(AlarmScheduler.CHANNEL_REMINDER, posted.channelId)
         assertEquals("보고서", posted.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    }
+
+    /** #117 decision 8: the notification names its Item, and MainActivity reads the tab and the id from it. */
+    @Test
+    fun `a reminder's notification opens the 할 일 tab on its item`() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        items = listOf(task)
+        scheduler.replan()
+
+        scheduler.fired(intentOf(scheduled = 0))
+
+        val opens = shadowOf(shadowOf(notifications).allNotifications.single().contentIntent).savedIntent
+        assertEquals(AlarmScheduler.ACTION_SHOW_ITEM, opens.action)
+        assertEquals(task.id, opens.getStringExtra(AlarmScheduler.EXTRA_ITEM_ID))
+        assertEquals(ComponentName(context, MainActivity::class.java), opens.component)
+        assertEquals(MainActivity.Destination.AGENDA to task.id, MainActivity.tabFor(opens) to MainActivity.itemFor(opens))
     }
 
     @Test

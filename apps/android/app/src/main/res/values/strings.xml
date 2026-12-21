@@ -322,4 +322,23 @@
     <string name="progress_cancelled">취소됨</string>
     <string name="priority_high">높음</string>
     <string name="priority_low">낮음</string>
+    <string name="tab_agenda">할 일</string>
+    <string name="agenda_loading">불러오는 중…</string>
+    <string name="agenda_empty">보일 항목이 없습니다.</string>
+    <string name="agenda_past">지난 것</string>
+    <string name="agenda_today">오늘</string>
+    <string name="agenda_this_week">이번 주</string>
+    <string name="agenda_later">그 뒤</string>
+    <string name="agenda_undated">날짜 없음</string>
+    <string name="agenda_happens">일정</string>
+    <string name="agenda_opens">접수 시작</string>
+    <string name="agenda_check_named">%1$s 끝냄</string>
+    <string name="agenda_checked">끝냄으로 표시했습니다.</string>
+    <string name="agenda_undo">되돌리기</string>
+    <string name="agenda_pending">보내는 중</string>
+    <string name="agenda_conflict">다른 기기의 값이 이김 — Hub 충돌 화면에서 고르세요</string>
+    <string name="item_back">목록으로</string>
+    <string name="item_missing">이 기기에 없음</string>
+    <string name="item_reminders">리마인더</string>
+    <string name="inbox_open_item">항목 보기</string>
 </resources>

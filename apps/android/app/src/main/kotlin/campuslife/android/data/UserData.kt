@@ -6,6 +6,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
+import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
@@ -99,6 +100,22 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
+
+    /**
+     * The ids of the Items whose latest answered Mutation from this device the Hub answered with a conflict, none or
+     * only some of its keys written, as long as the Outbox keeps the answer (SENT_RETENTION_DAYS, #117 decision 5). A
+     * later answer, as an applied edit, takes the line away.
+     */
+    fun observeConflicted(): Flow<Set<String>> =
+        db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map { answers ->
+            answers.groupBy { it.id }
+                .filterValues { kept -> kept.maxBy { it.seq }.result?.let(::lostAKey) == true }
+                .keys
+        }
+
+    private fun lostAKey(result: String): Boolean =
+        runCatching { wireJson.decodeFromString(MutationResult.serializer(), result).decided().result == MutationOutcome.CONFLICT }
+            .getOrDefault(false)
 
     /** Holding the transaction; false when every key was already at its value and nothing was queued. */
     private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
