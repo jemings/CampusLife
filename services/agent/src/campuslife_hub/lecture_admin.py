@@ -318,7 +318,7 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
         if own != lectures.CLOUD:
             allowable.setdefault(each.capture["id"], {})[each.attachment["id"]] = own
         else:
-            stricter.append(f'<p class="warning">{files_of(snap, each.sha256)} is still held back: {escape(lectures.held_stricter(snap, each.sha256))}.</p>')
+            stricter.append(f'<p class="warning">{files_of(snap, each.sha256)} is still held back: {escape(lectures.held_stricter(snap, each.sha256, each.capture['id']))}.</p>')
     parts = []
     for capture_id, seen in allowable.items():
         fields = "".join(hidden(f"{FROM}{attachment_id}", own) for attachment_id, own in seen.items())

@@ -3,6 +3,7 @@ the cloud provider from its session's page, and what it held back runs again int
 and photos, the fake provider."""
 
 import uuid
+from html import escape
 
 from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, SEGMENT_0, SEGMENT_1, admin_client, answering, form_of, lecture_hub, new_id
@@ -401,3 +402,24 @@ async def test_a_note_waiting_for_a_provider_points_to_the_provider_settings(tmp
     assert {job.state for job in heard} == {JobState.SUCCEEDED}
     assert [(job.state, job.outcome_code) for job in notes] == [(JobState.BLOCKED, OutcomeCode.NOT_SET_UP)]
     assert "No provider is set for generate" in main and "<button>클라우드 처리 허용</button>" not in main
+
+
+async def test_a_recording_its_captures_own_value_holds_back_says_so_on_the_session_page_and_when_allowed(tmp_path):
+    """#195 decision 2: the Capture's own cloud_policy (set through the API, #187 decision 2) is named as the reason, on
+    the session's page and in still_blocked, and no Hub page lets it go yet (#197)."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        shown = await hub.recording(session, segments=(SEGMENT_0,))
+        allowing = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        for capture in (shown, allowing):
+            [result] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "capture", "id": capture["id"],
+                                                            "set": {"cloud_policy": {"from": None, "to": "blocked"}}}], hub.core.hub_device)
+            assert result["result"] == "applied"
+        await hub.settle()
+        async with admin_client(hub) as client:
+            page = (await client.get(f"/lectures/{session}")).text
+        done = await allowed(hub, allowing, {allowing["attachments"][0]["id"]: "local_only"})
+
+    said = "this Capture's own cloud_policy is blocked (set through the API); no Hub page lets it go yet (#197)"
+    assert f"is still held back: {escape(said)}." in page
+    assert done.still_blocked == ((allowing["attachments"][0]["blob_sha256"], said),) and done.retried == ()

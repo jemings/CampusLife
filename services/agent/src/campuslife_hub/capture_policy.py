@@ -339,7 +339,7 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
     confirmation, a provider not set up) is the gateway's to judge when the job runs."""
     effective = policy.effective_policy(runner, [f"blob:{sha256}"])
     if _stricter(effective, to):
-        return _held_stricter(runner, sha256, capture_id, to)
+        return policy.held_stricter(runner, sha256, capture_id, to).said
     settings = provider_settings.read(runner)
     route = lectures._route_of(job) or settings.routes.get(lectures.CAPABILITY.get(job.job_type, Capability.GENERATE))
     local = None if gateway is None or route is None else gateway.adapter_local(route.provider)
@@ -349,39 +349,6 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
     if refused is None:
         return None
     return f"planned for {route.provider}, which needs {refused.needs}" if refused.needs else refused.reason
-
-
-def _keepers(runner: Tx | Snapshot, sha256: str) -> list[tuple[EntityRef, str, str | None]]:
-    """What keeps a policy over the Blob, each with its Capture and that policy: the Attachments holding it and their
-    Captures, with the Capture's own value (None without one, #187 decision 2), and the Captures it is a snapshot of,
-    each with the policy the Capture holds in effect (D2, #187 decision 6)."""
-    attachments = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY rowid", (sha256,))]
-    found: list[tuple[EntityRef, str, str | None]] = [
-        (EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["capture_id"], attachment["cloud_policy"]) for attachment in attachments]
-    for capture_id in dict.fromkeys(attachment["capture_id"] for attachment in attachments):
-        ref = EntityRef(Entity.CAPTURE, capture_id)
-        found.append((ref, capture_id, (store.get(runner, ref) or {}).get("cloud_policy")))
-    subjects = [subject for (subject,) in runner.execute(
-        "SELECT json_extract(data, '$.subject_ref') FROM artifacts WHERE content_blob = ? AND artifact_type = ? ORDER BY rowid", (sha256, WEB_SNAPSHOT))]
-    for subject in dict.fromkeys(subjects):
-        ref = EntityRef.parse(subject)
-        if ref is not None and store.get(runner, ref) is not None:
-            found.append((ref, ref.id, policy.effective_policy(runner, [subject])))
-    return found
-
-
-def _held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> str:
-    keepers = _keepers(runner, sha256)
-    for ref, _, _ in keepers:
-        asked = policy.asked_cloud_policy(runner, ref)
-        if asked is not None and _stricter(asked, to):
-            return f"an open conflict asks for {asked}; settle it on the Conflicts page"
-    for _, holder_capture, held in keepers:
-        if held is not None and _stricter(held, to):
-            if holder_capture == capture_id:
-                return f"it is still {held}"
-            return f"another Capture holds the same file as {held}"
-    return "what it was made into is held stricter"
 
 
 async def loosen(core: Core, gateway: ProviderGateway | None, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, *,

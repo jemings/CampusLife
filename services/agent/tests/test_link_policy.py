@@ -459,4 +459,5 @@ async def test_a_url_and_file_capture_whose_own_value_holds_its_file_back_says_s
             async with admin_client(hub) as client:
                 _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
 
-    assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: it is still local_only" in row for row in rows_of(shown))
+    assert any(row.startswith("notice.txt: made cloud_allowed")
+               and "held back: this Capture&#x27;s own cloud_policy is local_only (set through the API)" in row for row in rows_of(shown))
