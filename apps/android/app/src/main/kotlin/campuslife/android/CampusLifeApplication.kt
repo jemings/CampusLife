@@ -2,7 +2,10 @@ package campuslife.android
 
 import android.app.Application
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -11,6 +14,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -170,7 +174,13 @@ class AppGraph(
     val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
 
     /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
-    val agenda: AgendaModel by lazy { AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+    val agenda: AgendaModel by lazy {
+        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { model ->
+            // A clock, date or zone set on the device while the process lives turns the list's day at once (#117).
+            val changes = IntentFilter().apply { for (action in TIME_CHANGES) addAction(action) }
+            ContextCompat.registerReceiver(context, DayTurns(model), changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+    }
 
     val campus: CampusModel by lazy {
         CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
@@ -296,3 +306,10 @@ class AppGraph(
         private const val TAG = "AppGraph"
     }
 }
+
+/** The day of the "할 일" list read again when the device's clock, date or zone is set. */
+private class DayTurns(private val agenda: AgendaModel) : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = agenda.lookAgain()
+}
+
+private val TIME_CHANGES = listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)
