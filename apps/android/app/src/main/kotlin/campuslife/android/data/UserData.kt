@@ -218,7 +218,7 @@ internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {
         val patch = runCatching { wireJson.decodeFromString(MutationSerializer, answer.body) }.getOrNull() as? Patch ?: continue
         val result = answer.result?.let { runCatching { wireJson.decodeFromString(MutationResult.serializer(), it) }.getOrNull() }?.decided() ?: continue
         val keys = lost.getOrPut(answer.id) { HashSet() }
-        for (key in CONFLICT_KEYS) {
+        for (key in patch.set.keys intersect CONFLICT_KEYS) {
             if (result.lost(key)) keys += key else keys -= key
         }
     }
