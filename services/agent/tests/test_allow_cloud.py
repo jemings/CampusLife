@@ -643,3 +643,66 @@ async def test_the_own_value_of_another_capture_of_the_session_holding_the_same_
     assert "<small>Capture: blocked (명시값)</small>" in main_of(shown)
     assert sent.status_code == 303 and stored["cloud_policy"] == "cloud_allowed"
     assert heard and {job.state for job in heard} == {JobState.SUCCEEDED} and [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+# Fix 1 of the review of #197.
+
+async def test_a_captures_own_value_let_go_runs_again_each_of_its_recordings_and_the_note(tmp_path):
+    """#197 decision 3: a Capture's value is in the minimum over every input of it, so letting it go retries the held
+    jobs of each of its segments, not only the first's, and the note is written from both."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        recording = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1))
+        assert (await owned(hub, recording, None, "blocked"))["result"] == "applied"
+        await hub.settle()
+        held = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+        heard, notes = await hub.jobs(TRANSCRIBE), await hub.jobs(NOTE)
+
+    assert froms(form) == {recording["id"]: "blocked"} and sent.status_code == 303
+    assert len(held) == 2 and {(job.state, job.outcome_code) for job in held} == {(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)}
+    assert [(job.id, job.state) for job in heard] == [(job.id, JobState.SUCCEEDED) for job in held]
+    assert [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+async def test_captures_tied_by_the_same_bytes_through_another_are_let_go_by_one_form(tmp_path):
+    """#197 decision 5: A and C share no bytes, but each shares some with B, so the three are one Release and the page
+    draws one form for them, which lets every file go."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
+        middle = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1), policy="local_only")
+        last = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            form = form_of(shown, f"/lectures/{session}/allow-cloud")
+            sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            after = await client.get(f"/lectures/{session}")
+        files = [each["id"] for capture in (first, middle, last) for each in capture["attachments"]]
+        policies = [(await attachment(hub, each))["cloud_policy"] for each in files]
+
+    assert main_of(shown).count(f'action="/lectures/{session}/allow-cloud"') == 1
+    assert froms(form) == dict.fromkeys(files, "local_only")
+    assert sent.status_code == 303 and policies == ["cloud_allowed"] * len(files)
+    assert "Held back" not in main_of(after)
+
+
+async def test_a_file_of_another_capture_of_the_release_still_held_by_that_captures_value_says_it_is_its_own(tmp_path):
+    """still_blocked's reason is seen from the Capture holding the file, not the one the form names: the second
+    Capture's file let go is still held by the second Capture's own value, which is that file's Capture's value."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        first = await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
+        second = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1), policy="local_only")
+        assert (await owned(hub, second, None, "blocked"))["result"] == "applied"
+        await hub.settle()
+        only_second = second["attachments"][1]
+        done = await allowed(hub, first, {only_second["id"]: "local_only"})
+
+    assert [result["result"] for result in done.results] == ["applied"] and done.retried == ()
+    assert done.still_blocked == ((only_second["blob_sha256"], "this Capture's own cloud_policy is blocked (set through the API)"),)
