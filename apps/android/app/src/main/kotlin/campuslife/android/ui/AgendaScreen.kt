@@ -198,10 +198,10 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
         value?.let { Text("${stringResource(label)} · ${shown(it)}") }
     }
     val held = ItemEdits.held(item.fields)
-    val dated = editor
+    val dated = editor?.takeIf { view.kind in ItemEdits.DATED }
     // A reminders array with one this build cannot read is shown as far as it reads and edited on the Hub; the due time
     // still moves here, its reminders staying where they are (the contract lets due_at go alone).
-    val remindersEdited = dated
+    val remindersEdited = dated?.takeIf { held != null }
     item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
     if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
     val reminders = held ?: ItemEdits.readable(item.fields)
@@ -219,7 +219,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
             }
         }
     }
-    emptyList<java.time.Instant>().takeIf { it.isNotEmpty() }?.let { late ->
+    Reminders.late(item.dueAt, reminders).takeIf { it.isNotEmpty() }?.let { late ->
         Text(stringResource(R.string.item_late, late.sorted().joinToString(", ") { shown(DateValue.At(it)) }), color = MaterialTheme.colorScheme.error)
     }
     if (remindersEdited != null) ReminderAdd(view, remindersEdited)
@@ -279,6 +279,8 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         plan.reminders?.let { moved ->
             Text(stringResource(R.string.item_due_moved, moved.sorted().joinToString(", ") { shown(DateValue.At(it)) }))
         }
+        if (plan.notMoved) Text(stringResource(R.string.item_due_not_moved))
+        if (plan.merged) Text(stringResource(R.string.item_due_merged))
         if (plan.late.isNotEmpty()) {
             Text(
                 stringResource(R.string.item_due_late, plan.late.sorted().joinToString(", ") { shown(DateValue.At(it)) }),
