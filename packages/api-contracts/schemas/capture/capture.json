@@ -19,7 +19,7 @@
     "url": { "description": "No whitespace or control characters.", "type": "string", "pattern": "^https?://[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$", "x-owner": "client" },
     "timeline": { "$ref": "timeline.json", "x-owner": "client" },
     "cloud_policy": {
-      "description": "The user's policy for what is traced to the Capture itself, such as the page fetched for its url; with Attachments the effective policy is the minimum of theirs and this (D8). Absent, it is the default of the course the Capture is about, else the global default. capture.commit does not carry it; a patch writes it.",
+      "description": "The user's policy for what is traced to the Capture itself, such as the page fetched for its url; with Attachments the effective policy is the minimum of theirs and this (D8). Absent on a Capture without Attachments, it is the default of the course the Capture is about, else the global default; absent on one with Attachments, theirs decide. capture.commit does not carry it; a patch writes it.",
       "$ref": "../common/cloud_policy.json",
       "x-owner": "user"
     },
