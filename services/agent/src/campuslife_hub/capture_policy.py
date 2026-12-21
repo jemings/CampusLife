@@ -1,12 +1,15 @@
 """클라우드 전송 막기 and 클라우드 전송 허용 (#8 decisions 28 and 32(a), D8, #187): a Capture's policy made stricter,
 or looser, from the Captures page.
 
-What a change patches are the Capture's holders (holders_of, #187 decision 5): each of its files, or, for a link
-Capture without one, the Capture itself, whose own cloud_policy is absent until the user sets it and whose policy then
-is the default it takes (policy.default_policies). Below, a file stands for any holder; the page and the patches read a
-Capture only through its holders, so neither knows a link from a file. One difference: a Capture the page showed at its
-default is patched also when the default already is the choice, so the user's choice is kept as its own value and a
-course default that changes later does not change it (#187 Fix 1).
+What a change patches are the Capture's holders (holders_of, #187 decision 5): each of its files, and the Capture
+itself when it has no file or has a cloud_policy of its own (#195 decision 1). A link Capture without a file has no
+value of its own until the user sets it, and its policy then is the default it takes (policy.default_policies); a
+Capture with files is a holder only while it has one, set through the Mutation API, so the same form lets it go with
+the files. Below, a file stands for any holder; the page and the patches read a Capture only through its holders, so
+neither knows a link from a file. One difference: a Capture the page showed at its default is patched also when the
+default already is the choice, so the user's choice is kept as its own value and a course default that changes later
+does not change it (#187 Fix 1). A form drawn while the Capture had a value of its own names it; once that value is
+removed the Capture is no holder, and the form is refused like one naming a file that is not the Capture's.
 
 Restrict: every file of the Capture whose policy, as the page showed it or as it is now, is looser than the choice
 (local_only or blocked) is patched through the applier to it, from the policy the page showed (D18). A file that changed
@@ -135,17 +138,43 @@ class Change(enum.StrEnum):
 
 @dataclass(frozen=True)
 class Holder:
-    """What one change of a Capture's policy patches: one of its files, or the Capture itself when it has none."""
+    """What one change of a Capture's policy patches: one of its files, or the Capture itself (holders_of). Made by
+    file, link or own_value, so that one without a column of its own always has a default."""
 
     ref: EntityRef
     stored: str | None
     """The column as the applier compares it: the file's policy, or the Capture's own value, None while it has none."""
     default: str | None
-    """What a Capture without a value of its own takes (D8); None for a file, which always holds one."""
+    """What a link Capture without a file or a value of its own takes (D8); None for a holder that always has a
+    value: a file, or a Capture with files, which is a holder only while it has its own."""
     blobs: tuple[str, ...]
-    """The Blobs whose sends it decides and N counts: the file's; or every snapshot content the Capture was given, its
-    current one first, none before its page was fetched."""
+    """The Blobs whose sends it decides and N counts: the file's; for a link without a file, every snapshot content it
+    was given, its current one first, none before its page was fetched; none for a Capture with files, whose page
+    page_outcome counts."""
     name: str
+
+    def __post_init__(self) -> None:
+        if self.stored is None and self.default is None:
+            raise ValueError(f"{self.ref} holds no policy: it has no value of its own and no default")
+
+    @classmethod
+    def file(cls, attachment: dict) -> Holder:
+        return cls(EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, (attachment["blob_sha256"],),
+                   attachment.get("original_filename") or attachment["blob_sha256"][:12])
+
+    @classmethod
+    def link(cls, capture: dict, default: str, snapshots: tuple[str, ...]) -> Holder:
+        """A Capture without a file: its own value, or the default it takes."""
+        return cls(EntityRef(Entity.CAPTURE, capture["id"]), capture.get("cloud_policy"), default, snapshots, capture.get("url") or capture["id"])
+
+    @classmethod
+    def own_value(cls, capture_id: str, own: str) -> Holder:
+        """A Capture with files that has a value of its own (#195 decision 1)."""
+        return cls(EntityRef(Entity.CAPTURE, capture_id), own, None, (), "Capture")
+
+    def could_have(self, stored: str | None) -> bool:
+        """Whether stored is a column it can have had: a policy, or none for a holder with a default."""
+        return stored in CLOUD_POLICIES or (stored is None and self.default is not None)
 
     @property
     def current(self) -> str | None:
@@ -196,17 +225,16 @@ def holders_by_capture(runner: Tx | Snapshot, capture_ids: Collection[str]) -> d
     files: dict[str, list[Holder]] = {}
     for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id IN (SELECT value FROM json_each(?)) ORDER BY rowid", (wanted,)):
         attachment = json.loads(data)
-        files.setdefault(attachment["capture_id"], []).append(Holder(
-            EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, (attachment["blob_sha256"],),
-            attachment.get("original_filename") or attachment["blob_sha256"][:12]))
-    links = [json.loads(data) for (data,) in runner.execute("SELECT data FROM captures WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid", (wanted,))]
-    links = [capture for capture in links if capture["id"] not in files]
+        files.setdefault(attachment["capture_id"], []).append(Holder.file(attachment))
+    captures = [json.loads(data) for (data,) in runner.execute("SELECT data FROM captures WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid", (wanted,))]
+    links = [capture for capture in captures if capture["id"] not in files]
     snapshots = snapshot_blobs(runner, [capture["id"] for capture in links])
     defaults = policy.default_policies(runner, [capture["id"] for capture in links])
-    for capture in links:
-        files[capture["id"]] = [Holder(
-            EntityRef(Entity.CAPTURE, capture["id"]), capture.get("cloud_policy"), defaults[capture["id"]],
-            snapshots.get(capture["id"], ()), capture.get("url") or capture["id"])]
+    for capture in captures:
+        if capture["id"] not in files:
+            files[capture["id"]] = [Holder.link(capture, defaults[capture["id"]], snapshots.get(capture["id"], ()))]
+        elif (own := capture.get("cloud_policy")) is not None:
+            files[capture["id"]].append(Holder.own_value(capture["id"], own))
     return files
 
 
@@ -227,8 +255,9 @@ def snapshot_blobs(runner: Tx | Snapshot, capture_ids: Collection[str]) -> dict[
 
 
 def holders_of(runner: Tx | Snapshot, capture_id: str) -> list[Holder]:
-    """What a change of the Capture's policy patches: its files in the order they were committed, or, when it has
-    none, the Capture itself (#187 decision 5); none for a Capture the Hub does not hold."""
+    """What a change of the Capture's policy patches: its files in the order they were committed, then the Capture
+    itself when it has no file (#187 decision 5) or has a value of its own (#195 decision 1); none for a Capture the
+    Hub does not hold."""
     return holders_by_capture(runner, [capture_id]).get(capture_id, [])
 
 
@@ -284,11 +313,6 @@ def about_a_lecture(runner: Tx | Snapshot, capture_id: str) -> bool:
     return capture_id in about_lectures(runner, [capture_id])
 
 
-def _could_hold(holder: Holder | None, stored: str | None) -> bool:
-    """Whether stored is a column the holder can have had: a policy, or, for a Capture, none."""
-    return stored in CLOUD_POLICIES or (stored is None and holder is not None and holder.ref.entity is Entity.CAPTURE)
-
-
 async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, way: Way, refused: ValueError) -> _Patched:
     def look(snap: Snapshot) -> tuple[dict[str, Holder], list[str], bool]:
         holders = {holder.ref.id: holder for holder in holders_of(snap, capture_id)}
@@ -297,7 +321,7 @@ async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to
 
     held, gone, lecture = await core.db.read(look)
     if (to not in way.choices or not seen or any(each not in held and each not in gone for each in seen)
-            or any(not _could_hold(held.get(each), stored) for each, stored in seen.items()) or lecture):
+            or any(not (stored in CLOUD_POLICIES if each in gone else held[each].could_have(stored)) for each, stored in seen.items()) or lecture):
         raise refused
     shown = {each: held[each].in_effect(stored) for each, stored in seen.items() if each in held}
     chosen = [each for each, stored in seen.items() if each in held and stored is None and shown[each] == to]
@@ -319,7 +343,7 @@ async def restrict(core: Core, capture_id: str, seen: Mapping[str, str | None], 
         "Restrict from the Captures page: it names the files of one Capture, what each is now, and local_only or blocked."))
     def went(snap: Snapshot) -> dict[str, Sent]:
         shas = [blob for holder_id in done.order for blob in done.held[holder_id].blobs]
-        return of_blobs(snap, [*shas, *(snapshot_blobs(snap, [capture_id]).get(capture_id, ()) if shas else ())])
+        return of_blobs(snap, [*shas, *(snapshot_blobs(snap, [capture_id]).get(capture_id, ()) if done.order else ())])
 
     sent = await core.db.read(went)
     return Restricted(tuple(done.results), sent, tuple(done.gone))
