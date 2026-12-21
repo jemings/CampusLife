@@ -5,6 +5,8 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +17,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,11 +36,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.UserData
 import campuslife.wire.Agenda
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.InstantSerializer
+import campuslife.wire.Progress
+import campuslife.wire.Reminders
 import campuslife.wire.wireJson
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -73,6 +80,7 @@ fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
                 conflicted = id in conflicted,
                 onClose = model::close,
                 modifier = modifier,
+                editor = model.editor,
             )
         }
     }
@@ -156,8 +164,8 @@ private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (A
 }
 
 /**
- * The Item [shown], read only in this build (#117 PR2): its kind, progress, dates and reminders in Seoul, and its body.
- * Null while the Items are read.
+ * The Item [shown]: its kind, progress, dates and reminders in Seoul, and its body; with an [editor], its progress, its
+ * reminders and its due time change here (#117 decision 6). Null while the Items are read.
  */
 @Composable
 fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier, editor: ItemEditor? = null) {
@@ -169,30 +177,156 @@ fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modi
         when (shown) {
             null -> Text(stringResource(R.string.agenda_loading))
             ItemShown.Missing -> Text(stringResource(R.string.item_missing))
-            is ItemShown.Here -> ItemDetails(shown.view, conflicted)
+            is ItemShown.Here -> ItemDetails(shown.view, conflicted, editor)
         }
     }
 }
 
 @Composable
-private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean) {
+private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: ItemEditor?) {
     val item = AgendaList.itemOf(view)
     Text(view.title, style = MaterialTheme.typography.titleLarge)
     Text(kindName(view.kind))
     if (view.pending) Text(stringResource(R.string.agenda_pending))
     if (conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
     if (item == null) return
-    Agenda.progressOf(item.fields)?.let { Text("${stringResource(R.string.cell_progress)} · ${stringResource(InboxNames.progress(it))}") }
-    for ((label, value) in listOf(R.string.cell_starts_at to item.startsAt, R.string.cell_ends_at to item.endsAt, R.string.cell_due_at to item.dueAt)) {
+    val progress = Agenda.progressOf(item.fields)
+    val choices = ItemEdits.progressChoices(view.kind)
+    if (editor != null && choices.isNotEmpty()) {
+        ProgressChoices(choices, progress) { editor.setProgress(view, it) }
+    } else {
+        progress?.let { Text("${stringResource(R.string.cell_progress)} · ${stringResource(InboxNames.progress(it))}") }
+    }
+    for ((label, value) in listOf(R.string.cell_starts_at to item.startsAt, R.string.cell_ends_at to item.endsAt)) {
         value?.let { Text("${stringResource(label)} · ${shown(it)}") }
     }
-    val reminders = (item.fields["reminders"] as? JsonArray).orEmpty()
+    val held = ItemEdits.held(item.fields)
+    val dated = editor?.takeIf { view.kind in ItemEdits.DATED }
+    item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
+    if (dated != null && held != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && held.isNotEmpty(), dated)
+    // A reminder this build cannot read leaves the others shown, and the array unedited here.
+    val reminders = held ?: (item.fields["reminders"] as? JsonArray).orEmpty()
         .mapNotNull { runCatching { wireJson.decodeFromJsonElement(InstantSerializer, it) }.getOrNull() }
-    if (reminders.isNotEmpty()) {
-        Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
-        for (at in reminders) Text(shown(DateValue.At(at)))
+    if (reminders.isNotEmpty() || dated != null) Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
+    // Shown in time order; the array goes out as it is held (decision 9).
+    for (at in reminders.sorted()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(shown(DateValue.At(at)), Modifier.weight(1f))
+            if (dated != null) {
+                val named = stringResource(R.string.item_reminder_remove, shown(DateValue.At(at)))
+                TextButton(onClick = { dated.removeReminder(view, at) }, Modifier.semantics { contentDescription = named }) {
+                    Text(stringResource(R.string.item_remove))
+                }
+            }
+        }
     }
+    Reminders.late(item.dueAt, reminders).takeIf { it.isNotEmpty() }?.let { late ->
+        Text(stringResource(R.string.item_late, late.sorted().joinToString(", ") { shown(DateValue.At(it)) }), color = MaterialTheme.colorScheme.error)
+    }
+    if (dated != null && held != null) ReminderAdd(view, dated)
+    Refusal(view.id, editor)
     item.body?.let { Text(it) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProgressChoices(choices: List<Progress?>, chosen: Progress?, onChoose: (Progress?) -> Unit) {
+    Text(stringResource(R.string.cell_progress), style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (choice in choices) {
+            val name = choice?.let { stringResource(InboxNames.progress(it)) } ?: stringResource(R.string.item_progress_none)
+            FilterChip(selected = choice == chosen, onClick = { onChoose(choice) }, label = { Text(name) })
+        }
+    }
+}
+
+/** The due time typed in the Item's own shape, its reminders moved with it and the late ones warned of, as Wire reads them. */
+@Composable
+private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, editor: ItemEditor) {
+    val draft by editor.due.collectAsStateWithLifecycle()
+    val typing = draft?.takeIf { it.itemId == view.id }
+    if (typing == null) {
+        TextButton(onClick = { editor.startDue(view) }) { Text(stringResource(R.string.item_due_move)) }
+        return
+    }
+    OutlinedTextField(
+        value = typing.date,
+        onValueChange = { editor.typeDue(it, typing.time) },
+        label = { Text(stringResource(R.string.item_date)) },
+        singleLine = true,
+        modifier = Modifier.testTag(ITEM_DUE_DATE),
+    )
+    if (!allDay) {
+        OutlinedTextField(
+            value = typing.time,
+            onValueChange = { editor.typeDue(typing.date, it) },
+            label = { Text(stringResource(R.string.item_time)) },
+            singleLine = true,
+            modifier = Modifier.testTag(ITEM_DUE_TIME),
+        )
+    }
+    Text(stringResource(R.string.item_due_shape), style = MaterialTheme.typography.bodySmall)
+    if (canMove) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = typing.moveReminders,
+                onCheckedChange = editor::moveRemindersWithDue,
+                modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS),
+            )
+            Text(stringResource(R.string.item_due_move_reminders))
+        }
+    }
+    editor.plan(view)?.let { plan ->
+        plan.reminders?.let { moved ->
+            Text(stringResource(R.string.item_due_moved, moved.sorted().joinToString(", ") { shown(DateValue.At(it)) }))
+        }
+        if (plan.notMoved) Text(stringResource(R.string.item_due_not_moved))
+        if (plan.merged) Text(stringResource(R.string.item_due_merged))
+        if (plan.late.isNotEmpty()) {
+            Text(
+                stringResource(R.string.item_due_late, plan.late.sorted().joinToString(", ") { shown(DateValue.At(it)) }),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    Row {
+        TextButton(onClick = { editor.saveDue(view) }) { Text(stringResource(R.string.item_save)) }
+        TextButton(onClick = editor::cancelDue) { Text(stringResource(R.string.item_cancel)) }
+    }
+}
+
+@Composable
+private fun ReminderAdd(view: UserData.ItemView, editor: ItemEditor) {
+    val draft by editor.reminder.collectAsStateWithLifecycle()
+    val typing = draft?.takeIf { it.itemId == view.id } ?: ItemEditor.ReminderDraft(view.id, "", "")
+    OutlinedTextField(
+        value = typing.date,
+        onValueChange = { editor.typeReminder(view.id, it, typing.time) },
+        label = { Text(stringResource(R.string.item_date)) },
+        singleLine = true,
+        modifier = Modifier.testTag(ITEM_REMINDER_DATE),
+    )
+    OutlinedTextField(
+        value = typing.time,
+        onValueChange = { editor.typeReminder(view.id, typing.date, it) },
+        label = { Text(stringResource(R.string.item_time)) },
+        singleLine = true,
+        modifier = Modifier.testTag(ITEM_REMINDER_TIME),
+    )
+    TextButton(onClick = { editor.addReminder(view) }) { Text(stringResource(R.string.item_reminder_add)) }
+}
+
+@Composable
+private fun Refusal(itemId: String, editor: ItemEditor?) {
+    if (editor == null) return
+    val refused by editor.refusal.collectAsStateWithLifecycle()
+    val why = refused?.takeIf { it.itemId == itemId }?.why ?: return
+    val text = when (why) {
+        ItemEdits.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time
+        ItemEdits.Refusal.ALREADY_THERE -> R.string.item_refused_already_there
+        ItemEdits.Refusal.OUT_OF_YEARS -> R.string.item_refused_out_of_years
+    }
+    Text(stringResource(text), color = MaterialTheme.colorScheme.error)
 }
 
 @StringRes

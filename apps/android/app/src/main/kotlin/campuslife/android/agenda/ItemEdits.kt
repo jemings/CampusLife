@@ -1,10 +1,26 @@
 package campuslife.android.agenda
 
+import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
+import campuslife.wire.DateValueSerializer
+import campuslife.wire.InstantSerializer
 import campuslife.wire.ItemKind
+import campuslife.wire.LocalDay
 import campuslife.wire.Progress
+import campuslife.wire.Reminders
+import campuslife.wire.wireJson
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -54,23 +70,65 @@ object ItemEdits {
         val merged: Boolean,
     )
 
-    fun progressChoices(kind: ItemKind): List<Progress?> = TODO("#117 PR3")
+    /** The progress values [kind] takes, null for none: a task always has one, an assignment and an opportunity may not. */
+    fun progressChoices(kind: ItemKind): List<Progress?> = when (kind) {
+        ItemKind.TASK -> Progress.entries
+        ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY -> Progress.entries + null
+        else -> emptyList()
+    }
 
-    fun held(fields: JsonObject): List<Instant>? = TODO("#117 PR3")
+    /** The reminders [fields] holds, in their own order; null when they do not read. */
+    fun held(fields: JsonObject): List<Instant>? {
+        val listed = fields["reminders"]
+        if (listed == null || listed is JsonNull) return emptyList()
+        return runCatching { wireJson.decodeFromJsonElement(ListSerializer(InstantSerializer), listed) }.getOrNull()
+    }
 
-    fun typedInstant(date: String, time: String): Instant? = TODO("#117 PR3")
+    /** [date] (yyyy-MM-dd) at [time] (HH:mm) on Seoul's clock (D11); null when either does not read. */
+    fun typedInstant(date: String, time: String): Instant? = runCatching {
+        LocalDateTime.of(LocalDate.parse(date.trim()), LocalTime.parse(time.trim(), HH_MM)).atZone(SEOUL).toInstant()
+    }.getOrNull()
 
-    fun typedDue(allDay: Boolean, tz: String, date: String, time: String): DateValue? = TODO("#117 PR3")
+    /** The due time typed in the Item's own shape (decision 6): an all-day date in [tz], or a time on Seoul's clock. */
+    fun typedDue(allDay: Boolean, tz: String, date: String, time: String): DateValue? =
+        if (allDay) {
+            runCatching { DateValue.On(LocalDay(LocalDate.parse(date.trim()), tz)) }.getOrNull()
+        } else {
+            typedInstant(date, time)?.let(DateValue::At)
+        }
 
-    fun added(held: List<Instant>, at: Instant): Checked = TODO("#117 PR3")
+    /** [held] with [at] after them, in their own order. */
+    fun added(held: List<Instant>, at: Instant): Checked = checked(held + at)
 
-    fun removed(held: List<Instant>, at: Instant): Checked = TODO("#117 PR3")
+    /** [held] without [at], in their own order. */
+    fun removed(held: List<Instant>, at: Instant): Checked = checked(held.filter { it != at })
 
-    fun checked(reminders: List<Instant>): Checked = TODO("#117 PR3")
+    /** The one check before the Outbox: each moment once, as the contract writes it to the millisecond, within its years. */
+    fun checked(reminders: List<Instant>): Checked {
+        val written = reminders.map { it.truncatedTo(ChronoUnit.MILLIS) }
+        return when {
+            !written.all { it.atOffset(ZoneOffset.UTC).year in 1..9999 } -> Checked.Refused(Refusal.OUT_OF_YEARS)
+            written.toSet().size != written.size -> Checked.Refused(Refusal.ALREADY_THERE)
+            else -> Checked.Ok(written)
+        }
+    }
 
-    fun json(reminders: List<Instant>): JsonElement = TODO("#117 PR3")
+    /** The reminders as a patch writes them: the array, or none when there are none left. */
+    fun json(reminders: List<Instant>): JsonElement =
+        if (reminders.isEmpty()) JsonNull else JsonArray(reminders.map { wireJson.encodeToJsonElement(InstantSerializer, it) })
 
-    fun json(due: DateValue): JsonElement = TODO("#117 PR3")
+    fun json(due: DateValue): JsonElement = wireJson.encodeToJsonElement(DateValueSerializer, due)
 
-    fun dueMove(held: List<Instant>, from: DateValue?, to: DateValue, move: Boolean): DueMove = TODO("#117 PR3")
+    /**
+     * A move of the due time from [from] to [to], as the Hub's Item form makes it: when [move] asks and there are
+     * reminders [held], they move with it ([Reminders.moved]); the reminders that then ring after [to] are warned of.
+     */
+    fun dueMove(held: List<Instant>, from: DateValue?, to: DateValue, move: Boolean): DueMove {
+        val moving = move && from != null && held.isNotEmpty()
+        val moved = if (moving && from != null) Reminders.moved(held, from, to) else null
+        return DueMove(to, moved, Reminders.late(to, moved ?: held), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
+    }
+
+    private val SEOUL: ZoneId = ZoneId.of(DISPLAY_ZONE)
+    private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }
