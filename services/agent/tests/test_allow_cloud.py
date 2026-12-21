@@ -13,11 +13,12 @@ from test_inbox_producer import classifying
 from test_lectures import tightened_once_the_note_is_planned
 from test_link_policy import filed_into
 
-from campuslife_hub import artifacts, lectures, mutations, store
+from campuslife_hub import artifacts, jobs, lectures, mutations, purge, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, REPROCESS, SEE, TRANSCRIBE, plan_session
 from campuslife_hub.providers import Capability, Route
+from campuslife_hub.purge import PurgeHooks
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.store import Entity, EntityRef
 from fake_provider import FAKE, FakeProvider
@@ -736,3 +737,27 @@ async def test_a_file_held_back_in_the_inbox_and_filed_into_a_lecture_is_noted_o
     assert froms(form) == {capture["attachments"][0]["id"]: "blocked"} and posted.status_code == 303
     assert (classified.id, classified.state) == (held.id, JobState.FAILED)
     assert [job.state for job in notes] == [JobState.SUCCEEDED]
+
+
+async def test_a_note_job_released_by_a_purge_does_not_keep_the_allow_from_planning_the_note(tmp_path):
+    """#203 decision 4: a note job blocked by a photo made local_only stays BLOCKED once the photo is purged, under a
+    released: key; it writes no note, so a file let go from the session page later still gets the note planned."""
+    async with lecture_hub(tmp_path) as hub:
+        recording = await tightened_once_the_note_is_planned(hub)
+        session = session_of(recording)
+        await purge.purge_blob(hub.core.db, hub.core.blobs, recording["attachments"][1]["blob_sha256"], hooks=PurgeHooks())
+        await hub.settle()
+        await hub.document(session, "파일 본문 첫 줄\n\n둘째 단락".encode(), name="f.txt", mime="text/plain", policy="local_only")
+        await hub.settle()
+        stale, *_ = await hub.jobs(NOTE)
+        before = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+        await hub.settle()
+        notes = await hub.jobs(NOTE)
+
+    assert (stale.state, jobs.is_released(stale)) == (JobState.BLOCKED, True)
+    assert posted.status_code == 303 and len(notes) == len(before) + 1
+    planned = notes[-1]
+    assert (planned.state, planned.params["excluded"], jobs.is_released(planned)) == (JobState.SUCCEEDED, 0, False)

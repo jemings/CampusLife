@@ -755,3 +755,20 @@ async def test_a_session_with_a_note_says_nothing_of_a_note_not_planned(tmp_path
             page = await client.get(f"/lectures/{session}")
 
     assert note.state is JobState.SUCCEEDED and "No note is planned" not in main_text(page)
+
+
+async def test_a_session_with_an_input_its_policy_holds_back_and_one_still_being_read_says_its_note_is_written_once_it_is_read(tmp_path):
+    """#203 decision 1: still being read comes before held back by its policy, so the recording its policy keeps from
+    the cloud note does not make the session say its policy holds the note while another is still to be heard."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        await hub.recording(session, segments=(SEGMENT_0,))
+        planned = await hub.plan(session)
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    shown = main_text(page)
+    assert NOTE not in [spec.job_type for spec in planned]
+    assert WRITTEN_ONCE_READ in shown and HELD_BY_ITS_POLICY not in shown

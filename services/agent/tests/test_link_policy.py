@@ -1062,3 +1062,26 @@ async def test_a_form_drawn_before_the_web_snapshot_attachment_changed_is_a_conf
 
     assert froms(form) == {f"from:{snapshot['id']}": "local_only"}
     assert posted.status_code == 409 and CONFLICTS_PAGE in posted.text and now["cloud_policy"] == "blocked"
+
+
+async def test_letting_a_lecture_captures_own_value_go_runs_again_what_it_held_on_its_web_snapshot_attachment(tmp_path):
+    """#203 Fix 1: the Capture's own value is in the minimum over each of its Attachments, its web_snapshot one too, so
+    letting it go from the session page judges that Attachment's Blob again: its classify.inbox held back in the Inbox
+    runs again and ends FAILED (the Capture is filed). The web_snapshot Attachment is already cloud_allowed, so the
+    form does not name it."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture, snapshot = await url_file_and_snapshot(hub, "cloud_allowed")
+            [done] = await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked")], hub.core.hub_device)
+            assert done["result"] == "applied", done
+            await hub.settle()
+            attached = f"blob:{snapshot['blob_sha256']}"
+            [classifying_it] = [job for job in held(await hub.jobs(CLASSIFY)) if job.subject_ref == attached]
+            await filed_into(hub, capture, session)
+            form, posted = await allowed_from_the_session_page(hub, session)
+            [classified_it] = [job for job in await hub.jobs(CLASSIFY) if job.subject_ref == attached]
+            sent = classified(hub)
+
+    assert froms(form) == {f"from:{capture['id']}": "blocked"} and posted.status_code == 303
+    assert (classified_it.id, classified_it.state) == (classifying_it.id, JobState.FAILED) and sent == []
