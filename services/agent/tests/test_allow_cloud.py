@@ -668,14 +668,17 @@ async def test_a_captures_own_value_let_go_runs_again_each_of_its_recordings_and
     assert [job.state for job in notes] == [JobState.SUCCEEDED]
 
 
-async def test_captures_tied_by_the_same_bytes_through_another_are_let_go_by_one_form(tmp_path):
-    """#197 decision 5: A and C share no bytes, but each shares some with B, so the three are one Release and the page
-    draws one form for them, which lets every file go."""
+SEGMENT_2 = [(30_000, True)]
+
+
+async def test_captures_tied_by_the_same_bytes_through_others_are_let_go_by_one_form(tmp_path):
+    """#197 decision 5: a chain A-B-C-D, each sharing bytes with the next only, is one Release, so the page draws one
+    form for the four, which lets every file go. A chain of four, since no Capture of it reaches every other in one
+    step, whichever the session's order puts first."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
-        first = await hub.recording(session, segments=(SEGMENT_0,), policy="local_only")
-        middle = await hub.recording(session, segments=(SEGMENT_0, SEGMENT_1), policy="local_only")
-        last = await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        chain = [await hub.recording(session, segments=segments, policy="local_only")
+                 for segments in ((SEGMENT_0,), (SEGMENT_0, SEGMENT_1), (SEGMENT_1, SEGMENT_2), (SEGMENT_2,))]
         await hub.settle()
         async with admin_client(hub) as client:
             shown = await client.get(f"/lectures/{session}")
@@ -683,7 +686,7 @@ async def test_captures_tied_by_the_same_bytes_through_another_are_let_go_by_one
             sent = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
             await hub.settle()
             after = await client.get(f"/lectures/{session}")
-        files = [each["id"] for capture in (first, middle, last) for each in capture["attachments"]]
+        files = [each["id"] for capture in chain for each in capture["attachments"]]
         policies = [(await attachment(hub, each))["cloud_policy"] for each in files]
 
     assert main_of(shown).count(f'action="/lectures/{session}/allow-cloud"') == 1
