@@ -81,6 +81,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
 
     /** Adds the reminder typed for [view] after its own. */
     fun addReminder(view: UserData.ItemView) {
+        if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
         val draft = reminderDraft.value?.takeIf { it.itemId == view.id } ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val held = ItemEdits.held(fieldsOf(view)) ?: return
@@ -88,6 +89,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     }
 
     fun removeReminder(view: UserData.ItemView, at: Instant) {
+        if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
         val held = ItemEdits.held(fieldsOf(view)) ?: return
         writeReminders(view, ItemEdits.removed(held, at))
     }

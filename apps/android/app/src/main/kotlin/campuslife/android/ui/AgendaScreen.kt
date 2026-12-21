@@ -203,7 +203,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     // still moves here, its reminders staying where they are (the contract lets due_at go alone).
     // One form at a time: while the due time is typed, its reminders are edited by the move alone.
     val typingDue = editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == view.id
-    val remindersEdited = dated?.takeIf { held != null }
+    val remindersEdited = dated?.takeIf { held != null && !typingDue }
     item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
     if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
     val reminders = held ?: ItemEdits.readable(item.fields)
