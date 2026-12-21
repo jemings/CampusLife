@@ -133,19 +133,33 @@ class MainActivityTest {
     /** #117 decision 8 through onNewIntent, as a notification tapped while the app runs; an Item not here says so. */
     @Test
     fun `a reminder tapped while the app runs opens the 할 일 tab, and an item this device lacks says so until Back`() {
+        val watchdog = Thread {
+            try {
+                Thread.sleep(45_000)
+                for ((t, stack) in Thread.getAllStackTraces()) println("HANGDUMP ${t.name}\n" + stack.joinToString("\n") { "HANGDUMP   at $it" })
+            } catch (_: InterruptedException) {
+            }
+        }.apply { isDaemon = true; start() }
         val graph = (compose.activity.application as CampusLifeApplication).graph
+        println("HANGSTEP onNewIntent")
 
         compose.runOnUiThread { compose.activity.onNewIntent(showItem(ITEM)) }
+        println("HANGSTEP waitForIdle")
         compose.waitForIdle()
 
+        println("HANGSTEP shown")
         assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
+        println("HANGSTEP tab")
         agendaTab().assertIsSelected()
         assertEquals(ITEM, graph.agenda.openItem.value)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
+        println("HANGSTEP back")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        println("HANGSTEP afterBack")
         compose.waitForIdle()
         assertNull(graph.agenda.openItem.value)
         agendaTab().assertIsSelected()
+        watchdog.interrupt()
     }
 
     /** The "할 일" tab: a task's kind on the Item screen has the same name. */

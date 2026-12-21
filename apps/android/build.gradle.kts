@@ -29,7 +29,7 @@ class TestCountReporter(private val taskPath: String) : TestListener {
 subprojects {
     tasks.withType<Test>().configureEach {
         testLogging {
-            events(TestLogEvent.STARTED, TestLogEvent.FAILED)
+            events(TestLogEvent.STARTED, TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
             exceptionFormat = TestExceptionFormat.FULL
         }
         addTestListener(TestCountReporter(path))
