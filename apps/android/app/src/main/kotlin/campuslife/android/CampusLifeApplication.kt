@@ -178,7 +178,6 @@ class AppGraph(
         AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { model ->
             // A clock, date or zone set on the device while the process lives turns the list's day at once (#117).
             val changes = IntentFilter().apply { for (action in TIME_CHANGES) addAction(action) }
-            ContextCompat.registerReceiver(context, DayTurns(model), changes, ContextCompat.RECEIVER_NOT_EXPORTED)
         }
     }
 

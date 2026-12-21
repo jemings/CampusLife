@@ -84,7 +84,6 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(tab) {
                             if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                             // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
-                            if (tab != Destination.AGENDA) graph.agenda.forgetUndo()
                         }
                         // A cited page stays open while another tab shows; Back from it returns to the list's place.
                         val inboxList = rememberLazyListState()
@@ -116,6 +115,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        (application as CampusLifeApplication).graph.agenda.forgetUndo()
     }
 
     /** A screen lock the user set meanwhile, or copies a pass dropped, show as the app comes back. */

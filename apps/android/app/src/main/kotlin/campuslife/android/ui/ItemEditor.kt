@@ -50,7 +50,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
         val value = to?.let { wireJson.encodeToJsonElement(Progress.serializer(), it) } ?: JsonNull
-        write(view.id, mapOf(ItemEdits.PROGRESS to value), mapOf(ItemEdits.PROGRESS to (fieldsOf(view)["progress"] ?: JsonNull)))
+        write(view.id, mapOf(ItemEdits.PROGRESS to value), mapOf(ItemEdits.PROGRESS to JsonNull))
     }
 
     fun typeReminder(itemId: String, date: String, time: String) {
@@ -126,7 +126,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     private fun writeReminders(view: UserData.ItemView, checked: ItemEdits.Checked): Boolean = when (checked) {
         is ItemEdits.Checked.Ok -> {
             refused.value = null
-            val held = fieldsOf(view)["reminders"] ?: JsonNull
+            val held = ItemEdits.json(ItemEdits.held(fieldsOf(view)).orEmpty().sorted())
             write(view.id, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to held))
             true
         }

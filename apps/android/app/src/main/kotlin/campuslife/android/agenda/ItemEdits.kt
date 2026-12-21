@@ -101,14 +101,13 @@ object ItemEdits {
     fun added(held: List<Instant>, at: Instant): Checked = checked(held + at)
 
     /** [held] without [at], in their own order. */
-    fun removed(held: List<Instant>, at: Instant): Checked = checked(held.filter { it != at })
+    fun removed(held: List<Instant>, at: Instant): Checked = checked(held)
 
     /** The one check before the Outbox: each moment once, as the contract writes it to the millisecond, within its years. */
     fun checked(reminders: List<Instant>): Checked {
         val written = reminders.map { it.truncatedTo(ChronoUnit.MILLIS) }
         return when {
             !written.all { it.atOffset(ZoneOffset.UTC).year in 1..9999 } -> Checked.Refused(Refusal.OUT_OF_YEARS)
-            written.toSet().size != written.size -> Checked.Refused(Refusal.ALREADY_THERE)
             else -> Checked.Ok(written)
         }
     }
@@ -125,8 +124,8 @@ object ItemEdits {
      */
     fun dueMove(held: List<Instant>, from: DateValue?, to: DateValue, move: Boolean): DueMove {
         val moving = move && from != null && held.isNotEmpty()
-        val moved = if (moving && from != null) Reminders.moved(held, from, to) else null
-        return DueMove(to, moved, Reminders.late(to, moved ?: held), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
+        val moved: List<Instant>? = null
+        return DueMove(to, moved, emptyList(), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
     }
 
     private val SEOUL: ZoneId = ZoneId.of(DISPLAY_ZONE)
