@@ -70,7 +70,10 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * Items are queued together and replanned once (#117 decision 7).
      */
     fun createAll(list: List<ItemData>): List<String> {
-        TODO("#117 PR4: ${list.size}")
+        require(list.isNotEmpty()) { "no Item to create" }
+        val ids = db.inTransaction { list.map { db.queueCreate(it) } }
+        wrote()
+        return ids
     }
 
     /**

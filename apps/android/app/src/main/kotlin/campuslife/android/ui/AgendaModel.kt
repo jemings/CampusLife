@@ -94,6 +94,7 @@ class AgendaModel(
     fun leave() {
         forgetUndo()
         editor.clear()
+        creator.clear()
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */

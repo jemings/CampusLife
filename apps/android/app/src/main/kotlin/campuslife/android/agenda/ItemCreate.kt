@@ -78,10 +78,81 @@ object ItemCreate {
         data class Refused(val why: Refusal) : Checked
     }
 
-    fun check(draft: Draft): Checked = TODO("#117 PR4: $draft")
+    fun check(draft: Draft): Checked {
+        if (draft.kind !in KINDS) return Checked.Refused(Refusal.NOT_A_KIND)
+        val title = draft.title.trim()
+        if (title.isEmpty()) return Checked.Refused(Refusal.NO_TITLE)
+        return if (draft.repeat) repeat(draft, title) else single(draft, title)
+    }
+
+    private fun single(draft: Draft, title: String): Checked {
+        val reminders = when (val checked = ItemEdits.checked(draft.reminders)) {
+            is ItemEdits.Checked.Ok -> checked.reminders
+            is ItemEdits.Checked.Refused -> return Checked.Refused(
+                if (checked.why == ItemEdits.Refusal.ALREADY_THERE) Refusal.REMINDER_TWICE else Refusal.OUT_OF_YEARS,
+            )
+        }.takeIf { it.isNotEmpty() }
+        val fields = fieldsOf(draft.kind, reminders)
+        if (draft.date.isBlank()) {
+            // A task may have no date; it shows under "날짜 없음".
+            if (draft.kind == ItemKind.EVENT) return Checked.Refused(Refusal.NO_START)
+            if (draft.time.isNotBlank() || draft.endTime.isNotBlank()) return Checked.Refused(Refusal.NOT_A_TIME)
+            return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, fields = fields)))
+        }
+        val day = date(draft.date) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (day.year !in YEARS) return Checked.Refused(Refusal.OUT_OF_YEARS)
+        if (draft.time.isBlank()) {
+            if (draft.endTime.isNotBlank()) return Checked.Refused(Refusal.NOT_A_TIME)
+            val allDay = DateValue.On(LocalDay(day, DISPLAY_ZONE))
+            val data = if (draft.kind == ItemKind.TASK) {
+                ItemData(kind = draft.kind, title = title, dueAt = allDay, allDay = true, fields = fields)
+            } else {
+                ItemData(kind = draft.kind, title = title, startsAt = allDay, allDay = true, fields = fields)
+            }
+            return Checked.Ok(listOf(data))
+        }
+        val at = moment(day, draft.time) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (!holds(at)) return Checked.Refused(Refusal.OUT_OF_YEARS)
+        if (draft.kind == ItemKind.TASK) {
+            if (draft.endTime.isNotBlank()) return Checked.Refused(Refusal.NOT_A_TIME)
+            return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, dueAt = DateValue.At(at), fields = fields)))
+        }
+        val ends = if (draft.endTime.isBlank()) null else moment(day, draft.endTime) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (ends != null && !holds(ends)) return Checked.Refused(Refusal.OUT_OF_YEARS)
+        if (ends != null && ends.isBefore(at)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
+        return Checked.Ok(listOf(ItemData(kind = draft.kind, title = title, startsAt = DateValue.At(at), endsAt = ends?.let(DateValue::At), fields = fields)))
+    }
+
+    /** One Item for each day of the rule, as the Hub's repeat form: the days counted first, so a long rule is not walked. */
+    private fun repeat(draft: Draft, title: String): Checked {
+        if (draft.reminders.isNotEmpty()) return Checked.Refused(Refusal.REMINDERS_ON_REPEAT)
+        if (draft.weekdays.isEmpty() || !draft.weekdays.all { it in 1..7 }) return Checked.Refused(Refusal.NO_WEEKDAY)
+        val start = time(draft.start) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        val end = time(draft.end) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (!end.isAfter(start)) return Checked.Refused(Refusal.ENDS_BEFORE_START)
+        val from = date(draft.from) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (draft.until.isBlank()) return Checked.Refused(Refusal.NO_UNTIL)
+        val until = date(draft.until) ?: return Checked.Refused(Refusal.NOT_A_TIME)
+        if (from.year !in YEARS || until.year !in YEARS) return Checked.Refused(Refusal.OUT_OF_YEARS)
+        if (until.isBefore(from)) return Checked.Refused(Refusal.UNTIL_BEFORE_FROM)
+        val weekdays = draft.weekdays.sorted()
+        if (daysOf(weekdays, from, until) > REPEAT_LIMIT) return Checked.Refused(Refusal.TOO_MANY)
+        val rule = LocalTimeRule(weekdays, start, end, DISPLAY_ZONE, from, until)
+        val found = rule.occurrences()
+        if (found.isEmpty()) return Checked.Refused(Refusal.NO_DAY)
+        val fields = fieldsOf(draft.kind, null)
+        return Checked.Ok(
+            found.map { ItemData(kind = draft.kind, title = title, startsAt = DateValue.At(it.start), endsAt = DateValue.At(it.end), fields = fields) },
+        )
+    }
 
     /** The days from [from] to [until], both included, that fall on [weekdays], counted as the Hub counts them. */
-    fun daysOf(weekdays: List<Int>, from: LocalDate, until: LocalDate): Long = TODO("#117 PR4: $weekdays $from $until")
+    fun daysOf(weekdays: List<Int>, from: LocalDate, until: LocalDate): Long {
+        val length = until.toEpochDay() - from.toEpochDay() + 1
+        val weeks = length / 7
+        val rest = (0 until length % 7).count { from.plusDays(it).dayOfWeek.value in weekdays }
+        return weeks * weekdays.toSet().size + rest
+    }
 
     /** A new task's progress is planned (decision 7); an event has none. */
     private fun fieldsOf(kind: ItemKind, reminders: List<Instant>?) = when (kind) {
