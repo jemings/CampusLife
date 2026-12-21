@@ -10,9 +10,7 @@ import campuslife.wire.Progress
 import campuslife.wire.Reminders
 import campuslife.wire.wireJson
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -107,13 +105,13 @@ object ItemEdits {
 
     /** [date] (yyyy-MM-dd) at [time] (HH:mm) on Seoul's clock (D11); null when either does not read. */
     fun typedInstant(date: String, time: String): Instant? = runCatching {
-        LocalDateTime.of(LocalDate.parse(date.trim()), LocalTime.parse(time.trim(), HH_MM)).atZone(SEOUL).toInstant()
+        LocalDateTime.of(requireNotNull(Typed.date(date)), requireNotNull(Typed.time(time))).atZone(SEOUL).toInstant()
     }.getOrNull()
 
     /** The due time typed in the Item's own shape (decision 6): an all-day date in [tz], or a time on Seoul's clock. */
     fun typedDue(allDay: Boolean, tz: String, date: String, time: String): DateValue? =
         if (allDay) {
-            runCatching { DateValue.On(LocalDay(LocalDate.parse(date.trim()), tz)) }.getOrNull()
+            Typed.date(date)?.let { DateValue.On(LocalDay(it, tz)) }
         } else {
             typedInstant(date, time)?.let(DateValue::At)
         }
@@ -191,7 +189,6 @@ object ItemEdits {
     /** The years an instant or a date the contract writes holds. */
     private val YEARS = 1..9999
     private val SEOUL: ZoneId = ZoneId.of(DISPLAY_ZONE)
-    private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(SEOUL)
     private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(SEOUL)
 }
