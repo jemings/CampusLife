@@ -20,8 +20,10 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
+import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.INBOX_BADGE
 import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.cardKey
 import campuslife.wire.Material
@@ -327,6 +329,38 @@ class MainActivityTest {
         assertNull(graph.agenda.editor.due.value)
         assertNull(graph.agenda.editor.reminder.value)
         assertNull(graph.agenda.creator.draft.value)
+    }
+
+    /**
+     * Fix 1 row 1 (decision 8): a reminder's notification tapped while the create form is open shows the Item it names.
+     * One form at a time: opening the Item ends the create form.
+     */
+    @Test
+    fun `a reminder tapped while the create form is open shows its Item, and the form ends`() {
+        val activity = compose.activity
+        val launched = activity.intent
+        val graph = (activity.application as CampusLifeApplication).graph
+        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+        try {
+            agendaTab().performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle {
+                graph.agenda.creator.start()
+                graph.agenda.creator.type { it.copy(title = "과제 제출") }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(CREATE_SCREEN).fetchSemanticsNodes().isNotEmpty() }
+
+            compose.runOnUiThread { activity.onNewIntent(showItem(ITEM)) }
+            compose.waitForIdle()
+
+            assertEquals(ITEM, graph.agenda.openItem.value)
+            assertNull(graph.agenda.creator.draft.value)
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(ITEM_SCREEN).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(CREATE_SCREEN).assertDoesNotExist()
+            compose.onNodeWithText("보고서").assertExists()
+        } finally {
+            compose.runOnUiThread { activity.intent = launched }
+        }
     }
 
     /** Types a due time and a reminder for [ITEM] in its editor, and a title into the create form, which shows. */

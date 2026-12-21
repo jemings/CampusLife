@@ -122,10 +122,66 @@ class ItemCreateTest {
 
     private val weekly = Draft(kind = ItemKind.EVENT, title = "동아리", repeat = true, weekdays = setOf(5), start = "18:00", end = "20:00", from = "2026-03-02", until = "2026-03-31")
 
+    /** Fix 1 row 3: the form hides the single reminders while it repeats, so they neither go out nor stop the save. */
     @Test
-    fun `a repeat takes no reminders, as on the Hub`() {
+    fun `a repeat takes no reminders, as on the Hub, and ones left from the single form do not go out`() {
         assertEquals(4, repeat(weekly).size)
-        assertEquals(refused(Refusal.REMINDERS_ON_REPEAT), ItemCreate.check(weekly.copy(reminders = listOf(Instant.parse("2026-03-06T08:00:00Z")))))
+        val made = repeat(weekly.copy(reminders = listOf(Instant.parse("2026-03-06T08:00:00Z"))))
+        assertEquals(List(4) { json("{}") }, made.map { it.fields })
+    }
+
+    @Test
+    fun `what the kind or the repeat hides neither goes out nor decides the save`() {
+        val task = single(Draft(title = "보고서", date = "2026-03-05", time = "10:00", endDate = "2026-03-04", endTime = "9시"))
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T01:00:00Z")), task.dueAt)
+        assertEquals(null, task.endsAt)
+
+        val once = single(Draft(kind = ItemKind.EVENT, title = "세미나", date = "2026-03-05", time = "14:00", weekdays = setOf(9), start = "x", until = "y"))
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T05:00:00Z")), once.startsAt)
+
+        assertEquals(4, repeat(weekly.copy(date = "x", time = "25:00", endDate = "y", endTime = "z")).size)
+        assertEquals(weekly.copy(date = "", time = ""), ItemCreate.shown(weekly.copy(date = "2026-03-05", time = "10:00")))
+    }
+
+    @Test
+    fun `24 00 and 25 00 are no time, on a single Item, its end, a repeat or a reminder, and 23 59 is one`() {
+        for (time in listOf("24:00", "25:00", "23:60")) {
+            assertEquals(time, refused(Refusal.NOT_A_TIME), ItemCreate.check(Draft(title = "x", date = "2026-03-05", time = time)))
+            assertEquals(time, refused(Refusal.NOT_A_TIME), ItemCreate.check(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", time = "10:00", endTime = time)))
+            assertEquals(time, refused(Refusal.NOT_A_TIME), ItemCreate.check(weekly.copy(end = time)))
+            assertEquals(time, null, ItemEdits.typedInstant("2026-03-05", time))
+        }
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T14:59:00Z")), single(Draft(title = "x", date = "2026-03-05", time = "23:59")).dueAt)
+        assertEquals(4, repeat(weekly.copy(end = "23:59")).size)
+        assertEquals(refused(Refusal.NOT_A_TIME), ItemCreate.check(Draft(title = "x", date = "2026-02-30")))
+    }
+
+    /** Fix 1 row 4: the Hub's single form takes ends_at as a moment of its own, at or after the start. */
+    @Test
+    fun `an event's end may fall on a later day, at its start too, but not before it`() {
+        val night = single(Draft(kind = ItemKind.EVENT, title = "관측회", date = "2026-03-05", time = "23:00", endDate = "2026-03-06", endTime = "01:00"))
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T14:00:00Z")), night.startsAt)
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T16:00:00Z")), night.endsAt)
+        assertEquals(refused(Refusal.ENDS_BEFORE_START), ItemCreate.check(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", time = "23:00", endTime = "01:00")))
+        assertEquals(refused(Refusal.NOT_A_TIME), ItemCreate.check(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", time = "23:00", endDate = "2026-03-06")))
+
+        val instant = single(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", time = "14:00", endTime = "14:00"))
+        assertEquals(instant.startsAt, instant.endsAt)
+
+        val days = single(Draft(kind = ItemKind.EVENT, title = "축제", date = "2026-03-05", endDate = "2026-03-07"))
+        assertEquals(DateValue.On(LocalDay(LocalDate.parse("2026-03-07"), "Asia/Seoul")), days.endsAt)
+        assertEquals(true, days.allDay)
+        assertEquals(DateValue.On(LocalDay(LocalDate.parse("2026-03-05"), "Asia/Seoul")), single(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", endDate = "2026-03-05")).endsAt)
+        assertEquals(refused(Refusal.ENDS_BEFORE_START), ItemCreate.check(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", endDate = "2026-03-04")))
+        assertEquals(refused(Refusal.OUT_OF_YEARS), ItemCreate.check(Draft(kind = ItemKind.EVENT, title = "x", date = "2026-03-05", endDate = "+10000-01-01")))
+    }
+
+    /** The repeat's own rule (common/local_time_rule): until may be from, the end must be after the start. */
+    @Test
+    fun `a repeat of one day makes one Item, and one ending at its start is refused`() {
+        val made = repeat(weekly.copy(from = "2026-03-06", until = "2026-03-06"))
+        assertEquals(listOf(DateValue.At(Instant.parse("2026-03-06T09:00:00Z"))), made.map { it.startsAt })
+        assertEquals(refused(Refusal.ENDS_BEFORE_START), ItemCreate.check(weekly.copy(end = weekly.start)))
     }
 
     @Test

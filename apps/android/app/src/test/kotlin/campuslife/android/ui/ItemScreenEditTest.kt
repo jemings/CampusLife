@@ -36,6 +36,8 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -504,6 +506,50 @@ class ItemScreenEditTest {
         )
     }
 
+    /**
+     * Fix 1 row 6 (U1): a press on a new drawing that still shows what the first write went over, before that write is
+     * stored, goes over the first: no drawing can hold it yet. The store is held, as a busy IO thread holds it.
+     */
+    @Test
+    fun `a press before the first write is stored goes over it, though drawn anew with the value it went over`() {
+        val held = Held()
+        val editor = ItemEditor(UserData(store.db), store.scope(held))
+        val drawn = view(TASK)
+
+        editor.setProgress(drawn, Progress.IN_PROGRESS)
+        editor.setProgress(drawn.copy(), Progress.BLOCKED)
+        held.runAll()
+
+        assertEquals(
+            listOf(
+                SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("in_progress")),
+                SetEntry(Seen.Value(JsonPrimitive("in_progress")), JsonPrimitive("blocked")),
+            ),
+            sentPatches().map { it.set.getValue(PROGRESS) },
+        )
+    }
+
+    /** Fix 1 row 2: "24:00" is no time; a lenient read took it for 00:00 of the same day, a day early. */
+    @Test
+    fun `a due time or a reminder typed for 24 00 is refused on the Item screen and never queued`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "24:00")
+        model.editor.saveDue(drawn)
+        assertEquals(ItemEdits.Refusal.NOT_A_TIME, model.editor.refusal.value?.why)
+        model.editor.cancelDue()
+
+        model.editor.typeReminder(TASK, "2026-03-05", "24:00")
+        model.editor.addReminder(drawn)
+        assertEquals(ItemEdits.Refusal.NOT_A_TIME, model.editor.refusal.value?.why)
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "23:59")
+        model.editor.saveDue(drawn)
+        assertEquals(JsonPrimitive("2026-03-05T14:59:00.000Z"), sentPatches().single().set.getValue(DUE).to)
+    }
+
     /** Once stored, the write is drawn or answered: a drawing that shows the value it went over is then the Hub's answer. */
     @Test
     fun `after the Hub refuses an edit, the next one goes over the value drawn again, not over the refused one`() {
@@ -559,6 +605,19 @@ class ItemScreenEditTest {
         model.editor.typeReminder(drawn.id, "2026-03-05", "08:00")
         model.editor.addReminder(drawn)
         assertEquals(ItemEdits.Refusal.DUE_OPEN, model.editor.refusal.value?.why)
+    }
+
+    /** Runs what is dispatched to it only when told, as a store busy on another thread. */
+    private class Held : CoroutineDispatcher() {
+        private val blocks = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            blocks += block
+        }
+
+        fun runAll() {
+            while (blocks.isNotEmpty()) blocks.removeFirst().run()
+        }
     }
 
     private fun show(id: String) {

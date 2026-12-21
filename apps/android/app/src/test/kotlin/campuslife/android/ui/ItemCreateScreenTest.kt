@@ -151,21 +151,63 @@ class ItemCreateScreenTest {
         assertEquals(1, writes)
     }
 
+    /** Fix 1 row 3: a reminder left from the single form is hidden while the form repeats, so it does not stop the save. */
     @Test
-    fun `a repeat takes no reminder, typed on it or left from the single form, and queues nothing`() {
+    fun `a repeat takes no reminder typed on it, and one left from the single form neither goes out nor stops the save`() {
         model.creator.type { it.copy(title = "스터디") }
         model.creator.typeReminder("2026-03-05", "08:00")
         model.creator.addReminder()
         model.creator.type { it.copy(repeat = true, weekdays = setOf(1), start = "09:00", end = "10:00", from = "2026-03-02", until = "2026-03-30") }
 
-        assertEquals(false, model.creator.save())
-        assertEquals(ItemCreate.Refusal.REMINDERS_ON_REPEAT, model.creator.refusal.value)
-
         model.creator.typeReminder("2026-03-06", "08:00")
         model.creator.addReminder()
         assertEquals(ItemCreate.Refusal.REMINDERS_ON_REPEAT, model.creator.refusal.value)
         assertEquals(1, model.creator.draft.value?.reminders?.size)
-        assertEquals(emptyList<CreateItem>(), sentCreates())
+
+        assertEquals(true, model.creator.save())
+        compose.waitUntil(TIMEOUT) { sentCreates().size == 5 }
+        assertEquals(List(5) { Json.parseToJsonElement("""{"progress":"planned"}""") }, sentCreates().map { it.data.fields })
+    }
+
+    @Test
+    fun `an end time typed for an event and left as the form turns to a task does not stop the task's save`() {
+        compose.onNodeWithText(text(R.string.kind_event)).performClick()
+        type(CREATE_END, "11:00")
+        compose.onNodeWithText(text(R.string.kind_task)).performClick()
+        compose.onNodeWithTag(CREATE_END).assertDoesNotExist()
+        type(CREATE_TITLE, "보고서")
+        type(CREATE_DATE, "2026-03-05")
+        type(CREATE_TIME, "10:00")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentCreates().size == 1 }
+
+        assertEquals(null, sentCreates().single().data.endsAt)
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T01:00:00Z")), sentCreates().single().data.dueAt)
+    }
+
+    @Test
+    fun `an event typed across midnight on the form ends on the day typed for its end`() {
+        compose.onNodeWithText(text(R.string.kind_event)).performClick()
+        type(CREATE_TITLE, "관측회")
+        type(CREATE_DATE, "2026-03-05")
+        type(CREATE_TIME, "23:00")
+        type(CREATE_END_DATE, "2026-03-06")
+        type(CREATE_END, "01:00")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentCreates().size == 1 }
+
+        val made = sentCreates().single().data
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T14:00:00Z")) to DateValue.At(Instant.parse("2026-03-05T16:00:00Z")), made.startsAt to made.endsAt)
+    }
+
+    @Test
+    fun `a reminder typed for 24 00 is no time on the form`() {
+        type(CREATE_REMINDER_DATE, "2026-03-05")
+        type(CREATE_REMINDER_TIME, "24:00")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+
+        assertEquals(ItemCreate.Refusal.NOT_A_TIME, model.creator.refusal.value)
+        assertEquals(emptyList<Instant>(), model.creator.draft.value?.reminders)
     }
 
     private fun type(tag: String, value: String) {
