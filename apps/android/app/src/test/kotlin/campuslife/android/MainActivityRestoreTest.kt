@@ -41,7 +41,8 @@ class MainActivityRestoreTest {
 
     /**
      * #117 PR2 review: a screen turned or folded is made again, and "되돌리기" stays with the check it follows. Before PR3
-     * the tab's screen forgot it as it went away, so a turn took it.
+     * the tab's screen forgot it as it went away, so a turn took it. The system takes the old window away as it destroys
+     * the activity, which ends its screen; Robolectric's recreate leaves it attached, so the test takes it away first.
      */
     @Test
     fun `되돌리기 stays when the screen is made again on the 할 일 tab`() {
@@ -57,6 +58,8 @@ class MainActivityRestoreTest {
             agenda.check(row)
             assertEquals(ITEM, agenda.lastCheck.value?.itemId)
 
+            val old = controller.get()
+            old.windowManager.removeViewImmediate(old.window.decorView)
             controller.recreate()
             shadowOf(Looper.getMainLooper()).idle()
 
