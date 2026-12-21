@@ -48,6 +48,9 @@ object ItemEdits {
 
         /** An instant outside the years 0001–9999 the contract writes. */
         OUT_OF_YEARS,
+
+        /** The due time is being typed: the Item's dates change in one form at a time, as the Hub's Item form is one. */
+        DUE_OPEN,
     }
 
     /** A reminders array that may be queued, or why it may not. */

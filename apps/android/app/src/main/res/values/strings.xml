@@ -360,5 +360,6 @@
     <string name="item_refused_not_a_time">날짜는 yyyy-MM-dd, 시각은 HH:mm으로 적으세요.</string>
     <string name="item_refused_already_there">이미 있는 리마인더입니다.</string>
     <string name="item_refused_out_of_years">이 시각은 적을 수 없습니다.</string>
+    <string name="item_refused_due_open">마감을 저장하거나 취소한 뒤 리마인더를 고치세요.</string>
     <string name="inbox_open_item">항목 보기</string>
 </resources>

@@ -201,7 +201,9 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     val dated = editor?.takeIf { view.kind in ItemEdits.DATED }
     // A reminders array with one this build cannot read is shown as far as it reads and edited on the Hub; the due time
     // still moves here, its reminders staying where they are (the contract lets due_at go alone).
-    val remindersEdited = dated?.takeIf { held != null }
+    // One form at a time: while the due time is typed, its reminders are edited by the move alone.
+    val typingDue = editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == view.id
+    val remindersEdited = dated?.takeIf { held != null && !typingDue }
     item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
     if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
     val reminders = held ?: ItemEdits.readable(item.fields)
@@ -324,6 +326,7 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
         ItemEdits.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time
         ItemEdits.Refusal.ALREADY_THERE -> R.string.item_refused_already_there
         ItemEdits.Refusal.OUT_OF_YEARS -> R.string.item_refused_out_of_years
+        ItemEdits.Refusal.DUE_OPEN -> R.string.item_refused_due_open
     }
     Text(stringResource(text), color = MaterialTheme.colorScheme.error)
 }

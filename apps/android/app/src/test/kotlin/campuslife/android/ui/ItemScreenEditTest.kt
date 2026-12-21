@@ -302,6 +302,67 @@ class ItemScreenEditTest {
         )
     }
 
+    /**
+     * #117 PR3 re-review 3: the Item's dates change in one form at a time, as the Hub's Item form is one. A reminder
+     * edited beside an open due time would leave the save moving the array drawn before it, a conflict with this
+     * device's own write.
+     */
+    @Test
+    fun `while the due time is typed its reminders take no edit, and they do again once it is closed`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+
+        model.editor.removeReminder(drawn, Instant.parse("2026-03-04T12:00:00Z"))
+        model.editor.typeReminder(TASK, "2026-03-05", "08:00")
+        model.editor.addReminder(drawn)
+
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(ItemEditor.Refused(TASK, ItemEdits.Refusal.DUE_OPEN), model.editor.refusal.value)
+
+        model.editor.cancelDue()
+        model.editor.removeReminder(drawn, Instant.parse("2026-03-04T12:00:00Z"))
+        assertEquals(SetEntry(Seen.Value(json(HELD)), json("""["2026-03-05T00:00:00.000Z"]""")), sentPatches().single().set[REMINDERS])
+    }
+
+    @Test
+    fun `the screen draws no reminder edit while the due time is typed, and draws it again after cancel`() {
+        show(TASK)
+        val remove = context.getString(R.string.item_reminder_remove, "2026-03-04 21:00")
+        compose.onNodeWithContentDescription(remove).assertExists()
+
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        compose.onNodeWithContentDescription(remove).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).assertDoesNotExist()
+        compose.onNodeWithTag(ITEM_REMINDER_DATE).assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.item_cancel)).performScrollTo().performClick()
+
+        compose.onNodeWithContentDescription(remove).assertExists()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).assertExists()
+    }
+
+    /** As at ff4cc4f8: a reminder removed first, then the due time moved, moves the array as edited, over it. */
+    @Test
+    fun `a reminder removed before the due time is typed moves with it as edited`() {
+        show(TASK)
+        compose.onNodeWithContentDescription(context.getString(R.string.item_reminder_remove, "2026-03-04 21:00")).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("2026-03-04 21:00").fetchSemanticsNodes().isEmpty() }
+
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        type(ITEM_DUE_TIME, "12:00")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 2 }
+        assertEquals(
+            mapOf(
+                DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")),
+                REMINDERS to SetEntry(Seen.Value(json("""["2026-03-05T00:00:00.000Z"]""")), json("""["2026-03-05T02:00:00.000Z"]""")),
+            ),
+            sentPatches().last().set,
+        )
+    }
+
     @Test
     fun `a due time typed outside the years the contract writes is refused on the screen and never queued`() {
         show(TASK)
