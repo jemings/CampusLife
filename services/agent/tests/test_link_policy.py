@@ -617,3 +617,91 @@ async def test_letting_a_url_and_file_captures_own_value_go_leaves_its_file_held
     assert "notice.txt: already cloud_allowed; held back: another Capture holds the same file as local_only" in rows_of(shown)
     assert found == {f"blob:{attachment['blob_sha256']}": JobState.BLOCKED, f"blob:{page_blob}": JobState.SUCCEEDED}
 
+
+async def held_stricter(hub, sha256, capture):
+    why = await hub.core.db.read(lambda snap: policy.held_stricter(snap, sha256, capture["id"], "cloud_allowed"))
+    return why.holds, why.said
+
+
+async def test_what_holds_a_url_and_file_captures_file_and_page_back_is_named_by_what_it_is(tmp_path):
+    """#195 decision 2: the file's bytes are held by this file, the page by a file of this Capture; with the file let go,
+    by this Capture's own value, set through the API since the Capture has a file."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "local_only", "blocked")
+            [snapshot] = await hub.artifacts("web_snapshot")
+            by_file = [await held_stricter(hub, each, capture) for each in (attachment["blob_sha256"], snapshot["content_blob"])]
+            [let_go] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": attachment["id"],
+                                                            "set": {"cloud_policy": {"from": "local_only", "to": "cloud_allowed"}}}], hub.core.hub_device)
+            by_own = [await held_stricter(hub, each, capture) for each in (attachment["blob_sha256"], snapshot["content_blob"])]
+
+    assert by_file == [(policy.Holds.FILE, "this file is still local_only"), (policy.Holds.CAPTURE_FILE, "a file of this Capture is still local_only")]
+    assert let_go["result"] == "applied"
+    assert by_own == [(policy.Holds.OWN_VALUE, "this Capture's own cloud_policy is blocked (set through the API)")] * 2
+
+
+async def test_what_holds_a_links_page_back_is_its_default_its_own_value_or_another_capture(tmp_path):
+    """#195 decision 2: a link without a file takes its default, or its own value, which the Captures page sets; seen
+    from another link with the same page (D2), it is another Capture."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            same = await hub.link(SAME)
+            await hub.settle()
+            [page_blob] = {each["content_blob"] for each in await hub.artifacts("web_snapshot")}
+            by_default = await held_stricter(hub, page_blob, capture)
+            [own, other] = await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked"), capture_patch(same, None, "cloud_allowed")], hub.core.hub_device)
+            by_own = await held_stricter(hub, page_blob, capture)
+            from_same = await held_stricter(hub, page_blob, same)
+
+    assert by_default == (policy.Holds.DEFAULT, "this Capture takes local_only by default")
+    assert (own["result"], other["result"]) == ("applied", "applied")
+    assert by_own == (policy.Holds.OWN_VALUE, "this Capture's own cloud_policy is blocked")
+    assert from_same == (policy.Holds.ANOTHER_CAPTURE, "another Capture holds the same file as blocked")
+
+
+async def test_a_url_and_file_capture_whose_file_is_blocked_is_made_blocked_by_its_own_value_too(tmp_path):
+    """#195 decision 1: the restrict form is drawn while the Capture's own value is looser than blocked, though its file
+    already is blocked, and makes that value blocked."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await own_valued(hub, "blocked", "local_only")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                _, shown = await changed_from(client, page, capture, "restrict", "blocked")
+            stored = await capture_row(hub, capture)
+
+    assert f"/captures/{capture['id']}/restrict" in row_of(page, capture)
+    assert rows_of(shown) == ["notice.txt: already blocked", "Capture: made blocked"] and stored["cloud_policy"] == "blocked"
+
+
+async def test_restricting_only_a_url_and_file_captures_own_value_counts_what_its_page_sent(tmp_path):
+    """#8 decision 31: Restricted.sent counts the page when only the Capture's own value is made stricter."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await url_and_file(hub, "cloud_allowed")
+            await hub.settle()
+            [snapshot] = await hub.artifacts("web_snapshot")
+            await mutations.apply(hub.core.db, [
+                {"mutation_id": str(uuid.uuid4()), "op": "patch", "entity": "attachment", "id": attachment["id"],
+                 "set": {"cloud_policy": {"from": "cloud_allowed", "to": "blocked"}}},
+                capture_patch(capture, None, "local_only"),
+            ], hub.core.hub_device)
+            done = await capture_policy.restrict(hub.core, capture["id"], {attachment["id"]: "blocked", capture["id"]: "local_only"}, "blocked", new_id())
+
+    assert [result["result"] for result in done.results] == ["applied"]
+    assert done.sent[snapshot["content_blob"]].count == 1
+
+
+async def test_an_open_record_asking_a_url_and_file_capture_for_blocked_is_named_when_its_file_is_let_go(tmp_path):
+    """#18 decision 11: a Capture with files and no value of its own still keeps what its open records ask for."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, _ = await url_and_file(hub, "local_only")
+            [lost] = await mutations.apply(hub.core.db, [capture_patch(capture, "local_only", "blocked")], hub.core.hub_device)
+            await hub.settle()
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+
+    assert lost["result"] == "conflict"
+    assert any(row.startswith("notice.txt: made cloud_allowed") and "held back: an open conflict asks for blocked" in row for row in rows_of(shown))
