@@ -474,8 +474,7 @@ async def test_a_url_and_file_captures_own_value_is_shown_and_let_go_with_its_fi
             found = await hub.jobs(CLASSIFY)
 
     assert "Capture: blocked (명시값)" in row_of(page, capture)
-    assert [row.split(";")[0] for row in rows_of(shown)] == ["notice.txt: made cloud_allowed", "Capture: made cloud_allowed"]
-    assert not any("held back" in row for row in rows_of(shown))
+    assert rows_of(shown) == ["notice.txt: made cloud_allowed", "Capture: made cloud_allowed"]
     assert stored["cloud_policy"] == "cloud_allowed" and got == "cloud_allowed"
     assert "Capture: cloud_allowed (명시값)" in row_of(after, capture) and f"/captures/{capture['id']}/loosen" not in row_of(after, capture)
     assert {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
@@ -494,13 +493,15 @@ async def test_a_form_drawn_before_a_url_and_file_capture_had_its_own_value_name
                 _, first = await changed_from(client, earlier, capture, "loosen", "cloud_allowed")
                 again = await client.get("/")
                 _, second = await changed_from(client, again, capture, "loosen", "cloud_allowed")
+                await hub.settle()
             got = await effective(hub, [f"capture:{capture['id']}"])
+            found = await hub.jobs(CLASSIFY)
 
     assert any(row.startswith("notice.txt: made cloud_allowed")
                and "held back: this Capture&#x27;s own cloud_policy is blocked (set through the API)" in row for row in rows_of(first))
     assert "Capture: blocked (명시값)" in row_of(again, capture) and f"/captures/{capture['id']}/loosen" in row_of(again, capture)
-    assert [row.split(";")[0] for row in rows_of(second)] == ["notice.txt: already cloud_allowed", "Capture: made cloud_allowed"]
-    assert got == "cloud_allowed"
+    assert rows_of(second) == ["notice.txt: already cloud_allowed", "Capture: made cloud_allowed"]
+    assert got == "cloud_allowed" and {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
 
 
 async def test_the_form_of_a_url_and_file_captures_own_value_sent_twice_repeats_its_patches(tmp_path):
@@ -577,3 +578,42 @@ async def test_loosening_a_url_and_file_capture_whose_page_went_out_does_not_say
 
     assert any(row.startswith(f"page {URL}:") and "이미 1회 전송됨(회수 불가)" in row for row in rows_of(restricted))
     assert [": made cloud_allowed" in row for row in rows_of(loosened)] == [True] and "이미" not in loosened.text
+
+
+async def test_letting_only_a_url_and_file_captures_own_value_go_runs_what_it_held_back_on_its_file_again(tmp_path):
+    """#195 Fix 1: the Capture's own value is in the minimum over its file's bytes too, so letting only that value go
+    retries the file's held jobs as well as its page's (D38 decision 6)."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "cloud_allowed", "blocked")
+            before = held(await hub.jobs(CLASSIFY))
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+            found = await hub.jobs(CLASSIFY)
+            got = await effective(hub, [f"blob:{attachment['blob_sha256']}"])
+
+    assert len(before) == 2 and got == "cloud_allowed"
+    assert rows_of(shown) == ["notice.txt: already cloud_allowed", "Capture: made cloud_allowed"]
+    assert sorted(job.id for job in found) == sorted(job.id for job in before)
+    assert {job.state for job in found} == {JobState.SUCCEEDED} and len(classified(hub)) == 2
+
+
+async def test_letting_a_url_and_file_captures_own_value_go_leaves_its_file_held_while_another_capture_holds_it(tmp_path):
+    """#195 Fix 1: the file's jobs are retried only when nothing still holds them back (why_held): here another Capture
+    holds the same bytes at local_only, so the file's classification waits and the page's runs."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, attachment = await own_valued(hub, "cloud_allowed", "blocked")
+            await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:21:00.000Z", "origin": {"type": "share"}, "links": [],
+                                  "attachments": [{**attachment, "id": new_id(), "cloud_policy": "local_only"}]})
+            await hub.settle()
+            [page_blob] = [each["content_blob"] for each in await hub.artifacts("web_snapshot")]
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+            found = {job.subject_ref: job.state for job in await hub.jobs(CLASSIFY)}
+
+    assert "notice.txt: already cloud_allowed; held back: another Capture holds the same file as local_only" in rows_of(shown)
+    assert found == {f"blob:{attachment['blob_sha256']}": JobState.BLOCKED, f"blob:{page_blob}": JobState.SUCCEEDED}
+

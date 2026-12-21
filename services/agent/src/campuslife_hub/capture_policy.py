@@ -22,8 +22,9 @@ they are. What already went out cannot be taken back; the answer says how many t
 (decision 31), and the page of a Capture with files, every snapshot it was given (page_outcome).
 
 Loosen (decision 32(a)): the same, the other way (local_only or cloud_allowed), for a Capture about no lecture session:
-then, for the Blob of each file the applier let go, the jobs its policy held back (BLOCKED policy_blocked) are retried,
-each only when nothing still holds the Blob back from that job's provider: a stricter policy on the same bytes
+then, once the applier let any of its holders go, for every Blob the Capture's policy covers (covered: its files' and
+its page's, since the Capture's own value is in the minimum over each), the jobs its policy held back (BLOCKED
+policy_blocked) are retried, each only when nothing still holds the Blob back from that job's provider: a stricter policy on the same bytes
 (another Attachment, D2, or an open conflict) or a provider that does not take the policy. Such a Capture has no note
 planner; a lecture's recordings, photos and files are let go from their session's page (lectures.allow_cloud), which plans the
 note again. The jobs held back on the Capture's current snapshot are retried the same way, whatever was patched: the
@@ -261,6 +262,13 @@ def holders_of(runner: Tx | Snapshot, capture_id: str) -> list[Holder]:
     return holders_by_capture(runner, [capture_id]).get(capture_id, [])
 
 
+def covered(runner: Tx | Snapshot, capture_id: str) -> list[str]:
+    """Every Blob the Capture's policy is in the minimum of, now, each once: what each of its holders' jobs run on
+    (Holder.current: its files' Blobs, a link's current snapshot) and its current snapshot."""
+    holders = [holder.current for holder in holders_of(runner, capture_id)]
+    return [blob for blob in dict.fromkeys([*holders, snapshot_blob(runner, capture_id)]) if blob is not None]
+
+
 def snapshot_blob(runner: Tx | Snapshot, capture_id: str) -> str | None:
     """The content of the Capture's current snapshot, None before its page was fetched or without a url."""
     snapshot = artifacts.current(runner, f"{Entity.CAPTURE}:{capture_id}", WEB_SNAPSHOT)
@@ -378,17 +386,20 @@ def why_held(runner: Tx | Snapshot, gateway: ProviderGateway | None, job: Job, s
 async def loosen(core: Core, gateway: ProviderGateway | None, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, *,
                  now: datetime) -> Loosened:
     """클라우드 전송 허용: the holders of a Capture about no lecture session stricter than `to`, as shown or now, each
-    patched to it from what the page showed; then, in one transaction, each job their policy held back on a Blob the
-    applier let go, and on the Capture's current snapshot, is retried when nothing holds it back now (why_held). The
-    caller wakes the runner. Sent again, the patches are duplicates and a job still held back is retried then."""
+    patched to it from what the page showed; then, in one transaction, each job their policy held back is retried when
+    nothing holds it back now (why_held): on every Blob the Capture's policy covers (covered) once the applier let any
+    holder go, since the Capture's own value is in the minimum over all of them, and on its current snapshot whatever
+    was patched. The caller wakes the runner. Sent again, the patches are duplicates and a job still held back is
+    retried then."""
     done = await _patch(core, capture_id, seen, to, seed, LOOSEN, NotLoosenable(
         "Loosen from the Captures page a Capture about no lecture session: it names the Capture's files, what each is now, and local_only or "
         "cloud_allowed. A lecture's recordings, photos and files are let go from their session's page."))
-    let_go = [done.held[holder_id].current for holder_id, result in zip(done.order, done.results) if result["result"] in LET_GO]
+    let_go = any(result["result"] in LET_GO for result in done.results)
 
     def run_again(tx: Tx) -> list[str]:
         retried = []
-        for sha256 in dict.fromkeys(blob for blob in (*let_go, snapshot_blob(tx, capture_id)) if blob is not None):
+        candidates = covered(tx, capture_id) if let_go else [blob for blob in (snapshot_blob(tx, capture_id),) if blob is not None]
+        for sha256 in candidates:
             for job in held_back(tx, sha256):
                 if why_held(tx, gateway, job, sha256, capture_id, to) is None:
                     retried.append(jobs.retry(tx, job.id, now=now).id)
