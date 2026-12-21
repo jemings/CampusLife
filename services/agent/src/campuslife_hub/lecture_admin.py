@@ -212,22 +212,25 @@ def _regenerate_form(session_id: str, explained: str) -> str:
             f"<p><button>다시 만들기</button> <small>{explained}</small></p></form>")
 
 
-def _unplanned(admin: Admin, snap: Snapshot, session_id: str) -> bool:
-    """Whether the session's note would be planned now but nothing planned it (lectures.unplanned_note)."""
+def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.NoNote | None:
+    """Why the session has no note job (lectures.why_unplanned); None without a provider gateway, which writes none."""
     gateway = admin.gateway
     if gateway is None:
-        return False
+        return None
     takes = gateway.takes_in(snap, Capability.GENERATE)
-    return lectures.unplanned_note(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs) is not None
+    return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
-def _job_line(admin: Admin, session_id: str, job: Job | None, *, unplanned: bool = False) -> str:
-    """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, 다시 만들기 too when
-    nothing holds the note back any more (unplanned)."""
-    if job is None and unplanned:
+def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None) -> str:
+    """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, why there is none
+    (why_none), with 다시 만들기 too when nothing holds the note back any more."""
+    if job is None and why_none is lectures.NoNote.UNPLANNED:
         return ("<p>No note is planned yet, though nothing it waits for is left: an input it waited for left it (its policy "
                 "changed or it moved to another session), which plans nothing by itself.</p>"
                 + _regenerate_form(session_id, "Writes the note from what the session has now, one call to the note's provider."))
+    if job is None and why_none is lectures.NoNote.HELD_BY_POLICY:
+        return ("<p>No note is planned: what the session has read is held back from the note's provider by its policy, "
+                "as Held back below says.</p>")
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
@@ -397,7 +400,7 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
              _note_html(snap, seen, body, quotes), _inexact(snap, inexact)]
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
-    parts.append(_job_line(admin, session.id, seen.job, unplanned=seen.job is None and _unplanned(admin, snap, session.id)))
+    parts.append(_job_line(admin, session.id, seen.job, why_none=_why_unplanned(admin, snap, session.id) if seen.job is None else None))
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]

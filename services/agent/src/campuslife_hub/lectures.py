@@ -38,6 +38,7 @@ whatever is set when it runs; the Artifact records the one the gateway sent to.
 from __future__ import annotations
 
 import asyncio
+import enum
 import functools
 import hashlib
 import json
@@ -447,6 +448,52 @@ def revision_specs(runner: Tx | Snapshot, registry: JobRegistry, session: dict) 
     return specs
 
 
+class NoNote(enum.Enum):
+    """Why a session has no note to write now (#203 decision 1), found once by _survey for plan_session, why_unplanned,
+    다시 만들기 and the session page."""
+
+    READING = "reading"
+    """An input has yet to be read: its job has yet to end or to be planned, or a file is still being read."""
+    HELD_BY_POLICY = "held_by_policy"
+    """Every input is read, and what was read is held back from the note's provider by its policy (decision 7)."""
+    NOTHING_READ = "nothing_read"
+    """Every input is read and none of them made anything the note reads, or the session has none."""
+    UNPLANNED = "unplanned"
+    """The note would be planned now, but nothing planned it: the input it waited for left it (a policy tightened, a
+    move to another session), which the Mutation applier plans nothing on."""
+
+
+@dataclass(frozen=True)
+class _Survey:
+    """What planning finds of a session's inputs, before it plans the note."""
+
+    planned: tuple[JobSpec, ...]
+    """The jobs its inputs and the comparisons of its files need."""
+    settled: bool
+    """Whether every input's job has ended (holds_note) and every file is read."""
+    read: tuple[str, ...]
+    """The Artifacts the note reads, the recordings' and photos' first and then the files'."""
+    made_of: tuple[str, ...]
+    """The Blobs those Artifacts are about."""
+    excluded: int
+    """The inputs the note's provider may not take."""
+    unprocessed: int
+    """The inputs whose job ended without an Artifact."""
+
+    @property
+    def unwritten(self) -> NoNote | None:
+        """Why no note can be written from it; None when one can."""
+        if not self.settled:
+            return NoNote.READING
+        if self.read:
+            return None
+        return NoNote.HELD_BY_POLICY if self.excluded > 0 else NoNote.NOTHING_READ
+
+
+_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0)
+"""What planning finds of a session not in the Hub or in the trash."""
+
+
 def plan_session(
     runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
     reprocess: str | None = None, captures: Collection[str] = frozenset(), regenerate: str | None = None,
@@ -465,9 +512,18 @@ def plan_session(
     (#189 decision 4). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
     input's job is. The comparisons of its files with the course's (revision_specs, PR7a decision 9) come first; the
     note does not wait for them."""
+    survey = _survey(runner, registry, session_id, takes=takes, blobs=blobs, reprocess=reprocess, captures=captures)
+    note = _note_of(runner, session_id, survey, regenerate)
+    return [*survey.planned, *([note] if isinstance(note, JobSpec) else [])]
+
+
+def _survey(
+    runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
+    reprocess: str | None = None, captures: Collection[str] = frozenset(),
+) -> _Survey:
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
-        return []
+        return _NOTHING_ABOUT
     routes = provider_settings.read(runner).routes
     planned: list[JobSpec] = revision_specs(runner, registry, session)
     settled = True
@@ -536,15 +592,18 @@ def plan_session(
             continue
         (files_read if each.is_file else read).append(made["id"])
         (files_of if each.is_file else made_of).append(each.sha256)
-    read += files_read
-    made_of += files_of
-    if not settled or not read:
-        return planned
+    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed)
+
+
+def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
+    """The note of what the survey found, or why there is none."""
+    if (unwritten := survey.unwritten) is not None:
+        return unwritten
     params = {
-        "session": session_id, "inputs": read, "excluded": excluded, "unprocessed": unprocessed, "route": _route(routes, Capability.GENERATE),
-        **({REPROCESS: regenerate} if regenerate is not None else {}),
+        "session": session_id, "inputs": list(survey.read), "excluded": survey.excluded, "unprocessed": survey.unprocessed,
+        "route": _route(provider_settings.read(runner).routes, Capability.GENERATE), **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
-    return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
+    return JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", survey.made_of, params)
 
 
 def holds_note(runner: Tx | Snapshot, job: Job, takes: Collection[str]) -> bool:
@@ -594,23 +653,15 @@ class NotRegenerated:
     reason: str
 
 
-def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | None:
+def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | NoNote:
     """Plan the session and queue every job its inputs need (enqueue lands on a job its job_key names already), such
     as the page reading of a file that came before the Hub read pages; the note's spec, if one is planned, is returned
-    unqueued. The end hooks, 다시 만들기 and the cloud permission all plan through here, so none of them leaves an
-    input's job unplanned."""
-    note = None
-    for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=regenerate):
-        if spec.job_type == NOTE:
-            note = spec
-        else:
-            registry.enqueue(tx, spec)
-    return note
-
-
-def _being_read(tx: Tx, session_id: str, takes: Collection[str]) -> bool:
-    """Whether a job of one of the session's inputs still holds the note back (holds_note)."""
-    return any(holds_note(tx, job, takes) for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+    unqueued, and otherwise why there is none, as planning found it before it queued anything. The end hooks, 다시 만들기
+    and the cloud permission all plan through here, so none of them leaves an input's job unplanned."""
+    survey = _survey(tx, registry, session_id, takes=takes, blobs=blobs)
+    for spec in survey.planned:
+        registry.enqueue(tx, spec)
+    return _note_of(tx, session_id, survey, regenerate)
 
 
 def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
@@ -622,32 +673,32 @@ def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection
     )
 
 
-def unplanned_note(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> JobSpec | None:
-    """The note planning would write now that no job of it stands: what nothing planned once nothing held it back any
-    more, as when the input it waited for left the note by a policy tightened or a move to another session, which the
-    Mutation applier plans nothing on. None when a job of it stands or there is nothing to write."""
-    note = next((spec for spec in plan_session(runner, registry, session_id, takes=takes, blobs=blobs) if spec.job_type == NOTE), None)
-    if note is None or _keyed(runner, jobs.job_key(note, registry.pipeline(NOTE))) is not None:
-        return None
-    return note
+def why_unplanned(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> NoNote | None:
+    """Why the session has no note job: why planning writes no note now (NoNote), or UNPLANNED when it would write one
+    but nothing planned it, as when the input it waited for left the note by a policy tightened or a move to another
+    session, which the Mutation applier plans nothing on. None when a job of the note planning would write stands."""
+    note = _note_of(runner, session_id, _survey(runner, registry, session_id, takes=takes, blobs=blobs), None)
+    if isinstance(note, NoNote):
+        return note
+    return None if _keyed(runner, jobs.job_key(note, registry.pipeline(NOTE))) is not None else NoNote.UNPLANNED
 
 
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
     """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
     started. A session no note job was ever started for gets its first note, under no nonce, the job planning would
-    queue itself, so an input's end later plans no second one (unplanned_note). An input's job the session still needs
-    is queued (queue_plan); nothing is started while the session's note job is WRITING, or while an input still holds
-    the note back (holds_note), the job just queued among them."""
+    queue itself, so an input's end later plans no second one (why_unplanned). An input's job the session still needs
+    is queued (queue_plan); nothing is started while the session's note job is WRITING, or while an input is still
+    being read (NoNote.READING), the job just queued among them, and the answer says why, as the session page does."""
     first = note_job(tx, session_id) is None
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=None if first else nonce)
-    if note is None:
-        if _being_read(tx, session_id, takes):
-            waiting = awaiting_inputs(tx, session_id, takes=takes)
-            if waiting:
-                return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
-                                      "the Approvals page; try again once each is approved or skipped")
-            return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+    if note is NoNote.READING:
+        waiting = awaiting_inputs(tx, session_id, takes=takes)
+        if waiting:
+            return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
+                                  "the Approvals page; try again once each is approved or skipped")
+        return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+    if isinstance(note, NoNote):
         return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
     if started is not None:
@@ -833,7 +884,7 @@ def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collectio
     its note job is WRITING, or when its current note is the one planned; the planned note when it has no job yet; and
     the same note under nonce when its job_key names an earlier job."""
     planned = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
-    if planned is None:
+    if isinstance(planned, NoNote):
         return None
     key = jobs.job_key(planned, registry.pipeline(NOTE))
     current = artifacts.current(tx, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
@@ -1260,7 +1311,7 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None
     takes = context.gateway.takes_in(tx, Capability.GENERATE)
     for session_id in session_ids:
         note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
-        if note is not None:
+        if isinstance(note, JobSpec):
             context.registry.enqueue(tx, note)
 
 
