@@ -736,7 +736,8 @@ class Target:
     policy: str
     """Its cloud_policy, as the applier compares it."""
     attachments: tuple[dict, ...]
-    """The Attachments whose Blobs it lets go: the Attachment itself, or each input of the Capture (inputs_of)."""
+    """The Attachments whose Blobs it lets go: the Attachment itself, or each of the Capture's inputs and web_snapshot
+    Attachments, the minimum over each of which its own value is in (#203 Fix 1)."""
 
     @property
     def blobs(self) -> tuple[str, ...]:
@@ -819,11 +820,10 @@ def _release(runner: Tx | Snapshot, captures: list[dict]) -> Release:
     targets: dict[str, Target] = {}
     for capture in captures:
         held = _attachments_of(runner, capture["id"])
-        inputs = tuple(each for each in held if each.get("role") in INPUT_ROLES)
-        snapshots = [each for each in held if each.get("role") == SNAPSHOT_ROLE]
-        targets |= {each["id"]: Target(EntityRef(Entity.ATTACHMENT, each["id"]), each["cloud_policy"], (each,)) for each in (*inputs, *snapshots)}
+        patched = (*(each for each in held if each.get("role") in INPUT_ROLES), *(each for each in held if each.get("role") == SNAPSHOT_ROLE))
+        targets |= {each["id"]: Target(EntityRef(Entity.ATTACHMENT, each["id"]), each["cloud_policy"], (each,)) for each in patched}
         if (own := capture.get("cloud_policy")) is not None:
-            targets[capture["id"]] = Target(EntityRef(Entity.CAPTURE, capture["id"]), own, inputs)
+            targets[capture["id"]] = Target(EntityRef(Entity.CAPTURE, capture["id"]), own, patched)
     return Release(tuple(capture["id"] for capture in captures), targets)
 
 
@@ -840,9 +840,10 @@ async def allow_cloud(
     Attachment, its own value while it has one, and the same of the other Captures of the session holding the same
     bytes), each patched from the policy the page showed (D18) to cloud_allowed through the applier; then, in one
     transaction, the jobs that policy held back run again: the BLOCKED policy_blocked jobs of each Blob a let-go Target
-    is in (a Capture's: each of its inputs; a file's page reading among them), of the current snapshot of each
-    Capture a Target of which was let go (its page reading and classify.inbox planned in the Inbox, as the Captures
-    page runs them, capture_policy.covered), and those of the notes of the sessions they are about (a note planned again
+    is in (a Capture's: each of its inputs and web_snapshot Attachments; a file's page reading among them), of the
+    current snapshot of each Capture a Target of which was let go (its page reading and classify.inbox planned in the
+    Inbox, as the Captures page runs them, capture_policy.covered), and those of the notes of the sessions they are
+    about (a note planned again
     lands on its own blocked job_key, fact A). A session with no note job WRITING whose planned note is not its current
     note's job then plans the note, under a nonce when planning converges on an earlier note job of the same job_key
     (fact B): a job retried is no sign a note is coming, since one may end without planning any (a classify.inbox of a
