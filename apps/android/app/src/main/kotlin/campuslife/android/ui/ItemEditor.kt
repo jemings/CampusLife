@@ -194,13 +194,20 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
      * the tab left. A screen made again, as turned or folded, keeps them, as the model outlives it.
      */
     fun clear() {
+        dueDraft.value = null
+        reminderDraft.value = null
+        refused.value = null
     }
 
     private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
 
     /** What an edit of [key] pressed on [view] goes over ([own]). */
     private fun over(view: UserData.ItemView, key: String): JsonElement {
-        return ItemEdits.valueOf(view.row, key)
+        val drawn = ItemEdits.valueOf(view.row, key)
+        val mine = own[view.id to key] ?: return drawn
+        if (mine.pressedOn === view || (!mine.stored && drawn == mine.over)) return mine.wrote
+        own.remove(view.id to key, mine)
+        return drawn
     }
 
     private fun refuse(itemId: String, why: ItemEdits.Refusal) {
