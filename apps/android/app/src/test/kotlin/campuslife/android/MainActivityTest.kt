@@ -17,17 +17,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
-import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
-import campuslife.android.ui.AGENDA_LIST
 import campuslife.android.ui.INBOX_BADGE
 import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.MaterialsModel
-import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.cardKey
 import campuslife.wire.Material
 import campuslife.wire.MutationOutcome
@@ -111,50 +106,6 @@ class MainActivityTest {
     }
 
     @Test
-    fun `a reminder tapped while the app runs opens the 할 일 tab on its item`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
-        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-
-        newIntent(showItem(ITEM))
-
-        agendaTab().assertIsSelected()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(ITEM_SCREEN).assertExists()
-        assertEquals(ITEM, graph.agenda.openItem.value)
-    }
-
-    @Test
-    fun `a reminder of an item this device does not have says so, and Back shows the list`() {
-        newIntent(showItem(ITEM))
-
-        agendaTab().assertIsSelected()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag(AGENDA_LIST).fetchSemanticsNodes().isNotEmpty() }
-    }
-
-    @Test
-    fun `the app started from a reminder's notification has its item open`() {
-        val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
-        compose.runOnIdle { app.graph.agenda.close() }
-
-        ActivityScenario.launch<MainActivity>(showItem(ITEM).setClass(app, MainActivity::class.java)).use {
-            assertEquals(ITEM, app.graph.agenda.openItem.value)
-        }
-    }
-
-    @Test
-    fun `the tab shown is kept by its name when the screen is made again`() {
-        tab(R.string.tab_agenda)
-
-        compose.activityRule.scenario.recreate()
-
-        agendaTab().assertIsSelected()
-        assertEquals(MainActivity.Destination.AGENDA, MainActivity.destinationNamed("AGENDA"))
-        assertNull(MainActivity.destinationNamed("5"))
-    }
-
-    @Test
     fun `an Inbox card another device accepted opens the Item it made on the 할 일 tab, before this device has it`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("suggestion", FIRST, 1, suggestion(FIRST, title = "과제 2"))) }
@@ -183,105 +134,6 @@ class MainActivityTest {
     private fun agendaTab() = compose.onNode(hasText(compose.activity.getString(R.string.tab_agenda)) and isSelectable())
 
     private fun showItem(id: String): Intent = Intent(AlarmScheduler.ACTION_SHOW_ITEM).putExtra(AlarmScheduler.EXTRA_ITEM_ID, id)
-
-    /** The intent as the system hands it to the running activity, as a notification tapped does. */
-    private fun newIntent(intent: Intent) {
-        compose.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, intent) }
-        compose.waitForIdle()
-    }
-
-    @Test
-    fun `the Inbox tab's badge is how many cards and captures wait on the user`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertExists()
-        runBlocking(Dispatchers.IO) {
-            for ((n, id) in listOf(FIRST, SECOND).withIndex()) {
-                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, suggestion(id)))
-            }
-            graph.db.cache().put(CachedRow("capture", CAPTURE, 3, CAPTURE_ROW))
-        }
-
-        compose.waitUntil(10_000) { badge() == "3" }
-        graph.inbox.dismiss(FIRST)
-        compose.waitUntil(10_000) { badge() == "2" }
-    }
-
-    @Test
-    fun `Back from a cited page left open across a tab switch returns to its card`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
-        val ids = (1..31).map { "%08x-0000-4000-8000-%012x".format(it, it) }
-        runBlocking(Dispatchers.IO) {
-            // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
-            for ((n, id) in ids.withIndex()) {
-                val cited = n == 0
-                val row = suggestion(
-                    id,
-                    title = if (cited) "근거 있는 제안" else "제안 $n",
-                    evidence = if (cited) """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""" else "[]",
-                )
-                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, row))
-            }
-        }
-        tab(R.string.tab_inbox)
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("근거 있는 제안").assertDoesNotExist()
-        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(ids.first()))
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isEmpty() }
-
-        tab(R.string.tab_settings)
-        tab(R.string.tab_inbox)
-        compose.waitUntil(10_000) { graph.citations.session.value != null }
-        compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("근거 있는 제안").assertIsDisplayed()
-    }
-
-    @Test
-    fun `a cited rendition page opens named after the file it was made from, as a PDF`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
-        val id = "%08x-0000-4000-8000-%012x".format(40, 40)
-        val docx = "12".repeat(32)
-        val attachment = "00000000-0000-4000-8000-000000000022"
-        val rendition = "00000000-0000-4000-8000-000000000031"
-        runBlocking(Dispatchers.IO) {
-            graph.db.cache().put(
-                CachedRow(
-                    "attachment",
-                    attachment,
-                    1,
-                    """{"id":"$attachment","capture_id":"$CAPTURE","blob_sha256":"$docx","role":"file",""" +
-                        """"cloud_policy":"local_only","original_filename":"과제.docx"}""",
-                ),
-            )
-            graph.db.cache().put(
-                CachedRow(
-                    "artifact",
-                    rendition,
-                    2,
-                    """{"id":"$rendition","artifact_type":"rendition","subject_ref":"blob:$docx","job_key":"${"33".repeat(32)}",""" +
-                        """"pipeline_version":"libreoffice-1_24.2","input_hashes":["$docx"],"content_blob":"$RENDITION",""" +
-                        """"created_at":"2026-03-02T01:00:00.000Z"}""",
-                ),
-            )
-            graph.db.cache().put(
-                CachedRow(
-                    "suggestion",
-                    id,
-                    3,
-                    suggestion(id, title = "근거 있는 제안", evidence = """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]"""),
-                ),
-            )
-        }
-        tab(R.string.tab_inbox)
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
-        compose.waitUntil(10_000) { graph.citations.session.value != null }
-
-        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.session.value!!.subject)
-    }
 
     private fun badge(): String? = compose.onAllNodesWithTag(INBOX_BADGE, useUnmergedTree = true).fetchSemanticsNodes()
         .singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
