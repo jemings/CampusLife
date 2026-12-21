@@ -5,6 +5,8 @@ what its snapshot's policy held back. Synthetic pages from a test web server, th
 import re
 import uuid
 
+import pytest
+
 from fake_provider import LLM, PROMPT
 from lecture_harness import admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, Page, pdf_bytes
@@ -259,21 +261,45 @@ async def test_the_same_form_sent_again_repeats_its_patch_and_says_the_same(tmp_
     assert first.text == again.text
 
 
-async def test_a_link_about_a_lecture_is_let_go_from_its_session_page_not_here(tmp_path):
-    async with web_server(pages()) as server:
-        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
-            session = await hub.session(await hub.course())
-            capture = await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": URL,
-                                            "links": [{"type": "about", "to": f"item:{session}"}], "attachments": []})
-            async with admin_client(hub) as client:
-                page = await client.get("/")
-                refused = await client.post(f"/captures/{capture['id']}/loosen", headers=ORIGIN,
-                                            data={f"from:{capture['id']}": "", "seed": new_id(), "to": "cloud_allowed"})
-            stored = await capture_row(hub, capture)
+SCANNED = response(body=pdf_bytes([Page(text="모집 안내"), IMAGE]), headers=(("Content-Type", "application/pdf"),))
 
-    assert f'action="/captures/{capture["id"]}/loosen"' not in page.text
-    assert f'action="/captures/{capture["id"]}/restrict"' in page.text
-    assert refused.status_code == 400 and "cloud_policy" not in stored
+
+async def filed_into(hub, capture, session):
+    """The Capture made about the session by a Relation of its own, as a client files a shared link into a lecture."""
+    [done] = await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                                  "id": f"capture:{capture['id']}|about|item:{session}",
+                                                  "data": {"from": f"capture:{capture['id']}", "type": "about", "to": f"item:{session}"}}],
+                                     hub.core.hub_device)
+    assert done["result"] == "applied", done
+
+
+@pytest.mark.parametrize(("restricted_to", "shown"), [(None, "local_only (기본값)"), ("blocked", "blocked (명시값)")],
+                         ids=["at_its_default", "made_blocked"])
+async def test_a_link_about_a_lecture_is_let_go_from_the_captures_page(tmp_path, restricted_to, shown):
+    """#200: a link without a file feeds no note, so no session page names it; the Captures page lets it go, at its
+    default or made stricter, and the page reading its policy held back before it was filed into the lecture runs again."""
+    async with web_server(pages(**{"/notice": SCANNED})) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await hub.link(URL)
+            await hub.settle()
+            [reading] = held(await hub.jobs(OCR))
+            await filed_into(hub, capture, await hub.session(await hub.course()))
+            async with admin_client(hub) as client:
+                if restricted_to is not None:
+                    await changed_from(client, await client.get("/"), capture, "restrict", restricted_to)
+                page = await client.get("/")
+                posted, _ = await changed_from(client, page, capture, "loosen", "cloud_allowed")
+                await hub.settle()
+                after = await client.get("/")
+            [read] = await hub.jobs(OCR)
+            [snapshot] = await hub.artifacts("web_snapshot")
+            sent = await hub.gateway.generate([f"blob:{snapshot['content_blob']}"], PROMPT, route=LLM)
+
+    assert shown in row_of(page, capture)
+    assert posted.status_code == 303 and "cloud_allowed (명시값)" in row_of(after, capture)
+    assert (read.id, read.state) == (reading.id, JobState.SUCCEEDED)
+    assert not isinstance(sent, Denied)
+
 
 
 async def test_restricting_a_link_reports_how_many_times_its_snapshot_went_out(tmp_path):
