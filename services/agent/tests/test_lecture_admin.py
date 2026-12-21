@@ -4,10 +4,12 @@ its evidence played where it points, forked into a Note of the user's own, and w
 Every recording, photo and reply is synthetic, answered by the fake provider.
 """
 
+import html
 import json
 from decimal import Decimal
 
 import pytest
+from fake_provider import FakeProvider
 from jpeg_files import camera_photo
 from test_admin import ORIGIN
 from lecture_harness import PHOTO_AT_NS, PHOTO_TEXT, SEGMENT_0, SEGMENT_1, WHOLE_IMAGE, admin_client, answering, block, form_of, lecture_hub, new_id
@@ -21,7 +23,7 @@ from campuslife_hub.lecture_admin import fork_body
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, TRANSCRIBE
 from campuslife_hub.purge import PurgeHooks
 from campuslife_hub.store import Entity, EntityRef
-from campuslife_hub.providers import Capability, ProviderFailed
+from campuslife_hub.providers import Capability, ProviderFailed, Route
 from campuslife_hub.providers import settings as provider_settings
 
 EVIL = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
@@ -684,3 +686,89 @@ async def test_a_fork_names_a_note_of_the_session_it_is_posted_to(tmp_path):
 
     assert form["artifact"] == note["id"]
     assert forked.status_code == 404 and notes == []
+
+
+# #203 decision 1: why a session has no note is said by lectures in one place, and the page and 다시 만들기 read it.
+
+WRITTEN_ONCE_READ = "No note is planned yet: it is written once every recording and photo of the session has been read"
+HELD_BY_ITS_POLICY = "No note is planned: what the session has read is held back from the note's provider by its policy"
+
+
+def heard_here(capability, payload):
+    return f"연결리스트 {payload.duration_ms} ms" if capability is Capability.TRANSCRIBE else answering()(capability, payload)
+
+
+def main_text(page) -> str:
+    return html.unescape(page.text.split("<main>")[1])
+
+
+async def test_a_session_whose_one_recording_was_heard_here_but_may_not_go_to_the_cloud_note_says_its_policy_holds_the_note(tmp_path):
+    """R1: the recording is read, on this computer, and its local_only keeps it from the cloud note's provider, so no
+    note is planned; the page says that, not that the session is still being read, and 다시 만들기 answers the same."""
+    async with lecture_hub(tmp_path, answer=heard_here, others=[FakeProvider(name="local", local=True, answer=heard_here)],
+                           stt=Route("local", "fake-local-stt")) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        [heard] = await hub.jobs(TRANSCRIBE)
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+            regenerated = await client.post(f"/lectures/{session}/regenerate", data={"nonce": new_id()}, headers=ORIGIN)
+        notes = await hub.jobs(NOTE)
+
+    shown = main_text(page)
+    assert heard.state is JobState.SUCCEEDED and notes == []
+    assert HELD_BY_ITS_POLICY in shown and WRITTEN_ONCE_READ not in shown and "<h2>Held back</h2>" in shown
+    assert regenerated.status_code == 409 and "may go to the note's provider" in html.unescape(regenerated.text)
+
+
+async def test_a_session_still_being_read_says_its_note_is_written_once_it_is_read(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+            regenerated = await client.post(f"/lectures/{session}/regenerate", data={"nonce": new_id()}, headers=ORIGIN)
+
+    shown = main_text(page)
+    assert WRITTEN_ONCE_READ in shown and HELD_BY_ITS_POLICY not in shown
+    assert regenerated.status_code == 409 and "still being read" in regenerated.text
+
+
+async def test_a_session_nothing_of_which_is_read_says_its_note_is_written_once_it_is_read(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    shown = main_text(page)
+    assert WRITTEN_ONCE_READ in shown and HELD_BY_ITS_POLICY not in shown
+
+
+async def test_a_session_with_a_note_says_nothing_of_a_note_not_planned(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        [note] = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    assert note.state is JobState.SUCCEEDED and "No note is planned" not in main_text(page)
+
+
+async def test_a_session_with_an_input_its_policy_holds_back_and_one_still_being_read_says_its_note_is_written_once_it_is_read(tmp_path):
+    """#203 decision 1: still being read comes before held back by its policy, so the recording its policy keeps from
+    the cloud note does not make the session say its policy holds the note while another is still to be heard."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,), policy="local_only")
+        await hub.settle()
+        await hub.recording(session, segments=(SEGMENT_0,))
+        planned = await hub.plan(session)
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    shown = main_text(page)
+    assert NOTE not in [spec.job_type for spec in planned]
+    assert WRITTEN_ONCE_READ in shown and HELD_BY_ITS_POLICY not in shown

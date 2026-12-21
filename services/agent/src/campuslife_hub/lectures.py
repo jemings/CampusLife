@@ -38,6 +38,7 @@ whatever is set when it runs; the Artifact records the one the gateway sent to.
 from __future__ import annotations
 
 import asyncio
+import enum
 import functools
 import hashlib
 import json
@@ -447,6 +448,52 @@ def revision_specs(runner: Tx | Snapshot, registry: JobRegistry, session: dict) 
     return specs
 
 
+class NoNote(enum.Enum):
+    """Why a session has no note to write now (#203 decision 1), found once by _survey for plan_session, why_unplanned,
+    다시 만들기 and the session page."""
+
+    READING = "reading"
+    """An input has yet to be read: its job has yet to end or to be planned, or a file is still being read."""
+    HELD_BY_POLICY = "held_by_policy"
+    """Every input is read, and what was read is held back from the note's provider by its policy (decision 7)."""
+    NOTHING_READ = "nothing_read"
+    """Every input is read and none of them made anything the note reads, or the session has none."""
+    UNPLANNED = "unplanned"
+    """The note would be planned now, but nothing planned it: the input it waited for left it (a policy tightened, a
+    move to another session), which the Mutation applier plans nothing on."""
+
+
+@dataclass(frozen=True)
+class _Survey:
+    """What planning finds of a session's inputs, before it plans the note."""
+
+    planned: tuple[JobSpec, ...]
+    """The jobs its inputs and the comparisons of its files need."""
+    settled: bool
+    """Whether every input's job has ended (holds_note) and every file is read."""
+    read: tuple[str, ...]
+    """The Artifacts the note reads, the recordings' and photos' first and then the files'."""
+    made_of: tuple[str, ...]
+    """The Blobs those Artifacts are about."""
+    excluded: int
+    """The inputs the note's provider may not take."""
+    unprocessed: int
+    """The inputs whose job ended without an Artifact."""
+
+    @property
+    def unwritten(self) -> NoNote | None:
+        """Why no note can be written from it; None when one can."""
+        if not self.settled:
+            return NoNote.READING
+        if self.read:
+            return None
+        return NoNote.HELD_BY_POLICY if self.excluded > 0 else NoNote.NOTHING_READ
+
+
+_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0)
+"""What planning finds of a session not in the Hub or in the trash."""
+
+
 def plan_session(
     runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
     reprocess: str | None = None, captures: Collection[str] = frozenset(), regenerate: str | None = None,
@@ -465,9 +512,18 @@ def plan_session(
     (#189 decision 4). Under regenerate, a nonce, the note is another job of the same inputs (decision 24); no
     input's job is. The comparisons of its files with the course's (revision_specs, PR7a decision 9) come first; the
     note does not wait for them."""
+    survey = _survey(runner, registry, session_id, takes=takes, blobs=blobs, reprocess=reprocess, captures=captures)
+    note = _note_of(runner, session_id, survey, regenerate)
+    return [*survey.planned, *([note] if isinstance(note, JobSpec) else [])]
+
+
+def _survey(
+    runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
+    reprocess: str | None = None, captures: Collection[str] = frozenset(),
+) -> _Survey:
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
     if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
-        return []
+        return _NOTHING_ABOUT
     routes = provider_settings.read(runner).routes
     planned: list[JobSpec] = revision_specs(runner, registry, session)
     settled = True
@@ -536,15 +592,18 @@ def plan_session(
             continue
         (files_read if each.is_file else read).append(made["id"])
         (files_of if each.is_file else made_of).append(each.sha256)
-    read += files_read
-    made_of += files_of
-    if not settled or not read:
-        return planned
+    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed)
+
+
+def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
+    """The note of what the survey found, or why there is none."""
+    if (unwritten := survey.unwritten) is not None:
+        return unwritten
     params = {
-        "session": session_id, "inputs": read, "excluded": excluded, "unprocessed": unprocessed, "route": _route(routes, Capability.GENERATE),
-        **({REPROCESS: regenerate} if regenerate is not None else {}),
+        "session": session_id, "inputs": list(survey.read), "excluded": survey.excluded, "unprocessed": survey.unprocessed,
+        "route": _route(provider_settings.read(runner).routes, Capability.GENERATE), **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
-    return [*planned, JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", tuple(made_of), params)]
+    return JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", survey.made_of, params)
 
 
 def holds_note(runner: Tx | Snapshot, job: Job, takes: Collection[str]) -> bool:
@@ -584,6 +643,12 @@ def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
     return _latest(runner, NOTE, f"{Entity.ITEM}:{session_id}")
 
 
+def _note_writing(runner: Tx | Snapshot, session_id: str) -> bool:
+    """Whether any note job of the session is WRITING, not only its latest: an older one retried writes a note too."""
+    return any(job.job_type == NOTE and job.state in WRITING and not jobs.is_released(job)
+               for job in jobs.of_subject(runner, f"{Entity.ITEM}:{session_id}"))
+
+
 @dataclass(frozen=True)
 class Regenerated:
     job: Job
@@ -594,23 +659,15 @@ class NotRegenerated:
     reason: str
 
 
-def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | None:
+def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore, regenerate: str | None = None) -> JobSpec | NoNote:
     """Plan the session and queue every job its inputs need (enqueue lands on a job its job_key names already), such
     as the page reading of a file that came before the Hub read pages; the note's spec, if one is planned, is returned
-    unqueued. The end hooks, 다시 만들기 and the cloud permission all plan through here, so none of them leaves an
-    input's job unplanned."""
-    note = None
-    for spec in plan_session(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=regenerate):
-        if spec.job_type == NOTE:
-            note = spec
-        else:
-            registry.enqueue(tx, spec)
-    return note
-
-
-def _being_read(tx: Tx, session_id: str, takes: Collection[str]) -> bool:
-    """Whether a job of one of the session's inputs still holds the note back (holds_note)."""
-    return any(holds_note(tx, job, takes) for each in session_inputs(tx, session_id) for job in jobs.of_subject(tx, f"blob:{each.sha256}"))
+    unqueued, and otherwise why there is none, as planning found it before it queued anything. The end hooks, 다시 만들기
+    and the cloud permission all plan through here, so none of them leaves an input's job unplanned."""
+    survey = _survey(tx, registry, session_id, takes=takes, blobs=blobs)
+    for spec in survey.planned:
+        registry.enqueue(tx, spec)
+    return _note_of(tx, session_id, survey, regenerate)
 
 
 def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
@@ -622,32 +679,32 @@ def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection
     )
 
 
-def unplanned_note(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> JobSpec | None:
-    """The note planning would write now that no job of it stands: what nothing planned once nothing held it back any
-    more, as when the input it waited for left the note by a policy tightened or a move to another session, which the
-    Mutation applier plans nothing on. None when a job of it stands or there is nothing to write."""
-    note = next((spec for spec in plan_session(runner, registry, session_id, takes=takes, blobs=blobs) if spec.job_type == NOTE), None)
-    if note is None or _keyed(runner, jobs.job_key(note, registry.pipeline(NOTE))) is not None:
-        return None
-    return note
+def why_unplanned(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> NoNote | None:
+    """Why the session has no note job: why planning writes no note now (NoNote), or UNPLANNED when it would write one
+    but nothing planned it, as when the input it waited for left the note by a policy tightened or a move to another
+    session, which the Mutation applier plans nothing on. None when a job of the note planning would write stands."""
+    note = _note_of(runner, session_id, _survey(runner, registry, session_id, takes=takes, blobs=blobs), None)
+    if isinstance(note, NoNote):
+        return note
+    return None if _keyed(runner, jobs.job_key(note, registry.pipeline(NOTE))) is not None else NoNote.UNPLANNED
 
 
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
     """다시 만들기 (decision 24): the session's note written again, under nonce, from what its inputs' jobs made; the
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
     started. A session no note job was ever started for gets its first note, under no nonce, the job planning would
-    queue itself, so an input's end later plans no second one (unplanned_note). An input's job the session still needs
-    is queued (queue_plan); nothing is started while the session's note job is WRITING, or while an input still holds
-    the note back (holds_note), the job just queued among them."""
+    queue itself, so an input's end later plans no second one (why_unplanned). An input's job the session still needs
+    is queued (queue_plan); nothing is started while the session's note job is WRITING, or while an input is still
+    being read (NoNote.READING), the job just queued among them, and the answer says why, as the session page does."""
     first = note_job(tx, session_id) is None
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=None if first else nonce)
-    if note is None:
-        if _being_read(tx, session_id, takes):
-            waiting = awaiting_inputs(tx, session_id, takes=takes)
-            if waiting:
-                return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
-                                      "the Approvals page; try again once each is approved or skipped")
-            return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+    if note is NoNote.READING:
+        waiting = awaiting_inputs(tx, session_id, takes=takes)
+        if waiting:
+            return NotRegenerated(f"its recordings, photos and files are still being read: {waiting} wait for your approval on "
+                                  "the Approvals page; try again once each is approved or skipped")
+        return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+    if isinstance(note, NoNote):
         return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, registry.pipeline(NOTE)))
     if started is not None:
@@ -660,25 +717,35 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
 
 CLOUD = "cloud_allowed"
 LOOSENED_FROM = ("blocked", "local_only")
-"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session, or of the
-own value of its Capture."""
+"""The policies 클라우드 처리 허용 changes to cloud_allowed: of a recording, a photo or a file of a session, of the
+web_snapshot Attachment of its Capture, or of the own value of its Capture."""
+SNAPSHOT_ROLE = "web_snapshot"
+"""The role of the Attachment a share sends its page in: no session reads it (INPUT_ROLES), but it is in the policy of
+its Capture and of the Capture's page."""
 LET_GO = ("applied", "duplicate")
 
 
 @dataclass(frozen=True)
 class Target:
-    """What 클라우드 처리 허용 patches (#197 decision 2): an input Attachment of a lecture Capture, or the Capture itself
-    while it has a cloud_policy of its own, which is in the minimum over each of its inputs (#187 decision 2)."""
+    """What 클라우드 처리 허용 patches (#197 decision 2): an input Attachment of a lecture Capture, its web_snapshot
+    Attachment (#203 decision 6: the Captures page refuses the Capture whole, so the session page lets go every holder
+    of it), or the Capture itself while it has a cloud_policy of its own, which is in the minimum over each of its
+    Attachments (#187 decision 2)."""
 
     ref: EntityRef
     policy: str
     """Its cloud_policy, as the applier compares it."""
-    inputs: tuple[dict, ...]
-    """The input Attachments whose policy it is in: the file itself, or each of the Capture's."""
+    attachments: tuple[dict, ...]
+    """The Attachments whose Blobs it lets go: the Attachment itself, or each of the Capture's inputs and web_snapshot
+    Attachments, the minimum over each of which its own value is in (#203 Fix 1)."""
 
     @property
     def blobs(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(each["blob_sha256"] for each in self.inputs))
+        return tuple(dict.fromkeys(each["blob_sha256"] for each in self.attachments))
+
+    @property
+    def is_snapshot(self) -> bool:
+        return self.ref.entity is Entity.ATTACHMENT and self.attachments[0].get("role") == SNAPSHOT_ROLE
 
 
 @dataclass(frozen=True)
@@ -689,7 +756,8 @@ class Release:
     captures: tuple[str, ...]
     """Their ids in the session's order (_about_session); the first is the one the form names."""
     targets: Mapping[str, Target]
-    """Each Target by id: a Capture's input Attachments (inputs_of), then the Capture when it has a value of its own."""
+    """Each Target by id: a Capture's input Attachments (inputs_of), its web_snapshot Attachments, then the Capture
+    when it has a value of its own."""
 
     def holding(self, sha256: str) -> list[Target]:
         """The targets whose policy is in the minimum over the Blob."""
@@ -705,25 +773,28 @@ class NotAllowable(ValueError):
 class Allowed:
     results: tuple[dict, ...]
     """The applier's result of each patch, in the order of the ids the form named."""
-    patched: tuple[EntityRef, ...]
+    patched: tuple[Target, ...]
     """What each of results patched."""
     retried: tuple[str, ...]
-    """The jobs held back by a policy that run again: the Blobs' and their sessions' notes'."""
+    """The jobs held back by a policy that run again: the Blobs', their Captures' pages' and their sessions' notes'."""
     regenerated: tuple[str, ...]
     """The notes planned again, under a nonce when planning lands on an earlier note."""
     still_blocked: tuple[tuple[str, str], ...]
     """Each Blob a stricter policy still holds back, with why."""
 
     @property
-    def lost(self) -> list[EntityRef]:
+    def lost(self) -> list[Target]:
         """What changed since the page was drawn: its patch lost the compare-and-set."""
-        return [ref for ref, result in zip(self.patched, self.results) if result["result"] == "conflict"]
+        return [target for target, result in zip(self.patched, self.results) if result["result"] == "conflict"]
+
+
+def _attachments_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
+    return [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", (capture_id,))]
 
 
 def inputs_of(runner: Tx | Snapshot, capture_id: str) -> list[dict]:
     """The Attachments of a Capture a session reads: its audio_segment, photo and file (role file or text) ones."""
-    held = [json.loads(data) for (data,) in runner.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY rowid", (capture_id,))]
-    return [attachment for attachment in held if attachment.get("role") in INPUT_ROLES]
+    return [attachment for attachment in _attachments_of(runner, capture_id) if attachment.get("role") in INPUT_ROLES]
 
 
 def releases(runner: Tx | Snapshot, session_id: str) -> list[Release]:
@@ -748,10 +819,11 @@ def releases(runner: Tx | Snapshot, session_id: str) -> list[Release]:
 def _release(runner: Tx | Snapshot, captures: list[dict]) -> Release:
     targets: dict[str, Target] = {}
     for capture in captures:
-        inputs = tuple(inputs_of(runner, capture["id"]))
-        targets |= {each["id"]: Target(EntityRef(Entity.ATTACHMENT, each["id"]), each["cloud_policy"], (each,)) for each in inputs}
+        held = _attachments_of(runner, capture["id"])
+        patched = (*(each for each in held if each.get("role") in INPUT_ROLES), *(each for each in held if each.get("role") == SNAPSHOT_ROLE))
+        targets |= {each["id"]: Target(EntityRef(Entity.ATTACHMENT, each["id"]), each["cloud_policy"], (each,)) for each in patched}
         if (own := capture.get("cloud_policy")) is not None:
-            targets[capture["id"]] = Target(EntityRef(Entity.CAPTURE, capture["id"]), own, inputs)
+            targets[capture["id"]] = Target(EntityRef(Entity.CAPTURE, capture["id"]), own, patched)
     return Release(tuple(capture["id"] for capture in captures), targets)
 
 
@@ -763,15 +835,19 @@ def release_of(runner: Tx | Snapshot, session_id: str, capture_id: str) -> Relea
 async def allow_cloud(
     core: Core, context: JobContext, session_id: str, capture_id: str, seen: Mapping[str, str], seed: str, *, now: datetime | None = None,
 ) -> Allowed:
-    """클라우드 처리 허용 (decisions 10 and 23, PR6b for files, #197 for a Capture's own value): the Targets in seen of
-    the session's Release of the Capture (its recordings, photos and files, its own value while it has one, and the
-    same of the other Captures of the session holding the same bytes), each patched from the policy the page showed
-    (D18) to cloud_allowed through the applier; then, in one transaction, the jobs that policy held back run again: the
-    BLOCKED policy_blocked jobs of each Blob a let-go Target is in (a Capture's: each of its inputs; a file's page
-    reading among them), and those of the notes of the sessions they are about (a note planned again lands on its own
-    blocked job_key, fact A). When nothing is retried, a session whose planned note is not its current note's job plans
-    the note again under a nonce, since planning converges on an earlier note job of the same job_key (fact B). The
-    caller wakes the runner.
+    """클라우드 처리 허용 (decisions 10 and 23, PR6b for files, #197 for a Capture's own value, #203 for its page): the
+    Targets in seen of the session's Release of the Capture (its recordings, photos and files, its web_snapshot
+    Attachment, its own value while it has one, and the same of the other Captures of the session holding the same
+    bytes), each patched from the policy the page showed (D18) to cloud_allowed through the applier; then, in one
+    transaction, the jobs that policy held back run again: the BLOCKED policy_blocked jobs of each Blob a let-go Target
+    is in (a Capture's: each of its inputs and web_snapshot Attachments; a file's page reading among them), of the
+    current snapshot of each Capture a Target of which was let go (its page reading and classify.inbox planned in the
+    Inbox, as the Captures page runs them, capture_policy.covered), and those of the notes of the sessions they are
+    about (a note planned again
+    lands on its own blocked job_key, fact A). A session with no note job WRITING whose planned note is not its current
+    note's job then plans the note, under a nonce when planning converges on an earlier note job of the same job_key
+    (fact B): a job retried is no sign a note is coming, since one may end without planning any (a classify.inbox of a
+    Capture filed since, #203 decision 4). The caller wakes the runner.
 
     A patch that lost its compare-and-set (conflict) lets nothing go; a Blob an open conflict or anything outside the
     Release holds stricter stays blocked and is named in still_blocked, with why (policy.held_stricter). The patch and
@@ -788,7 +864,7 @@ async def allow_cloud(
         for index, target in enumerate(targets)
     ]
     results = await mutations.apply(core.db, patches, core.hub_device)
-    let_go = list({each["id"]: each for target, result in zip(targets, results) if result["result"] in LET_GO for each in target.inputs}.values())
+    let_go = list({each["id"]: each for target, result in zip(targets, results) if result["result"] in LET_GO for each in target.attachments}.values())
     at = now or datetime.now(UTC)
     gateway, registry = context.gateway, context.registry
 
@@ -799,6 +875,9 @@ async def allow_cloud(
         held_by: dict[str, str] = {}
         for each in let_go:
             held_by.setdefault(each["blob_sha256"], each["capture_id"])
+        for capture_id in dict.fromkeys(each["capture_id"] for each in let_go):
+            if (page := _page_of(tx, capture_id)) is not None:
+                held_by.setdefault(page, capture_id)
         for sha256, holder in held_by.items():
             if policy.effective_policy(tx, [f"blob:{sha256}"]) != CLOUD:
                 still.append((sha256, policy.held_stricter(tx, sha256, holder, CLOUD).said))
@@ -809,15 +888,21 @@ async def allow_cloud(
         for noted in sessions:
             retried += _retried(tx, f"{Entity.ITEM}:{noted}", lambda job: job.job_type == NOTE, at)
         regenerated: list[str] = []
-        if not retried and gateway is not None:
+        if gateway is not None:
             takes = gateway.takes_in(tx, Capability.GENERATE)
             for noted in sessions:
                 planned = _note_again(tx, registry, noted, takes, derived(seed, f"note:{noted}", 0), core.blobs)
                 if planned is not None:
                     regenerated.append(registry.enqueue(tx, planned).id)
-        return Allowed(tuple(results), tuple(target.ref for target in targets), tuple(retried), tuple(regenerated), tuple(still))
+        return Allowed(tuple(results), tuple(targets), tuple(retried), tuple(regenerated), tuple(still))
 
     return await core.db.write(run_again)
+
+
+def _page_of(runner: Tx | Snapshot, capture_id: str) -> str | None:
+    """The content Blob of the Capture's current web_snapshot; None before its page was fetched or without a url."""
+    snapshot = artifacts.current(runner, f"{Entity.CAPTURE}:{capture_id}", artifacts.WEB_SNAPSHOT)
+    return None if snapshot is None else snapshot["content_blob"]
 
 
 def _retried(tx: Tx, subject_ref: str, chosen, at: datetime) -> list[str]:
@@ -829,18 +914,17 @@ def _retried(tx: Tx, subject_ref: str, chosen, at: datetime) -> list[str]:
 
 def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collection[str], nonce: str, blobs: BlobStore) -> JobSpec | None:
     """The note to plan for the session now that more may go to its provider, once the jobs its inputs still need are
-    queued (queue_plan, such as a file's page reading never planned): none while its inputs are being read or
-    its note job is WRITING, or when its current note is the one planned; the planned note when it has no job yet; and
-    the same note under nonce when its job_key names an earlier job."""
+    queued (queue_plan, such as a file's page reading never planned): none while its inputs are being read or any of
+    its note jobs is WRITING (one just retried among them, fact A), or when its current note is the one planned; the
+    planned note when it has no job yet; and the same note under nonce when its job_key names an earlier job."""
     planned = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
-    if planned is None:
+    if isinstance(planned, NoNote):
         return None
     key = jobs.job_key(planned, registry.pipeline(NOTE))
     current = artifacts.current(tx, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
     if current is not None and current["job_key"] == key:
         return None
-    standing = note_job(tx, session_id)
-    if standing is not None and standing.state in WRITING:
+    if _note_writing(tx, session_id):
         return None
     if _keyed(tx, key) is None:
         return planned
@@ -1260,7 +1344,7 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None
     takes = context.gateway.takes_in(tx, Capability.GENERATE)
     for session_id in session_ids:
         note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
-        if note is not None:
+        if isinstance(note, JobSpec):
             context.registry.enqueue(tx, note)
 
 

@@ -2,6 +2,7 @@
 and 32(a)). Without an Attachment the Capture itself holds the policy; with one, loosening its files also runs again
 what its snapshot's policy held back. Synthetic pages from a test web server, the fake cloud provider."""
 
+import html
 import re
 import uuid
 from datetime import UTC, datetime
@@ -9,16 +10,17 @@ from datetime import UTC, datetime
 import pytest
 
 from fake_provider import LLM, PROMPT
-from lecture_harness import admin_client, form_of, lecture_hub, new_id
+from lecture_harness import SEGMENT_1, admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 from test_capture_policy import held_back, loosened_from, outside_a_lecture, patch_policy
 from test_inbox_producer import NOTICE, classified, classifying
+from test_lecture_admin import HELD_BY_ITS_POLICY, WRITTEN_ONCE_READ
 from test_lectures import tightened_once_the_note_is_planned
 from test_web_snapshots import fetching, response, text_page
 from web_server import web_server
 
-from campuslife_hub import capture_policy, mutations, policy, store
+from campuslife_hub import capture_policy, lectures, mutations, policy, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import NOTE, OCR, TRANSCRIBE
@@ -878,3 +880,208 @@ async def test_a_loosen_that_patches_nothing_runs_no_files_job_again(tmp_path):
 
     assert len(blocked) == 2 and posted.status_code == 303
     assert [(job.id, job.state, job.outcome_code) for job in after] == [(job.id, JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED) for job in blocked]
+
+
+# #203: the session page of a lecture link Capture, and what its 클라우드 처리 허용 runs again.
+
+async def test_a_session_whose_one_file_a_lecture_links_default_holds_back_says_its_policy_holds_the_note(tmp_path):
+    """P4 (#203 decision 1): the link's page is the same bytes as the session's one file (D2), so the link's default
+    keeps the file from the note's provider, and no note is planned; the page says so, not that the file is being read."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            await lecture_link(hub, session)
+            await hub.settle()
+            await hub.document(session, NOTICE, name="notice.txt", mime="text/plain")
+            await hub.settle()
+            async with admin_client(hub) as client:
+                page = await client.get(f"/lectures/{session}")
+            notes = await hub.jobs(NOTE)
+
+    shown = html.unescape(page.text)
+    assert notes == [] and HELD_BY_ITS_POLICY in shown and WRITTEN_ONCE_READ not in shown
+
+
+async def test_a_link_holding_back_a_sessions_file_beside_a_recording_leaves_it_out_of_the_note_and_let_go_offers_다시_만들기(tmp_path):
+    """D38 decision 5 with a recording: the note is written from the recording without the file the link's default
+    holds back, and none of the file's text is sent; let go from the Captures page, nothing plans the note again, and
+    the session page offers 다시 만들기, not "nothing it waits for is left"."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture = await lecture_link(hub, session)
+            await hub.settle()
+            await hub.document(session, NOTICE, name="notice.txt", mime="text/plain")
+            await hub.recording(session, segments=(SEGMENT_1,))
+            await hub.settle()
+            [before] = await hub.jobs(NOTE)
+            async with admin_client(hub) as client:
+                held_page = await client.get(f"/lectures/{session}")
+                posted, _ = await changed_from(client, await client.get("/"), capture, "loosen", "cloud_allowed")
+                await hub.settle()
+                let_go_page = await client.get(f"/lectures/{session}")
+            [after] = await hub.jobs(NOTE)
+            sent = hub.sent(Capability.GENERATE)
+
+    assert (before.state, before.params["excluded"], len(before.params["inputs"])) == (JobState.SUCCEEDED, 1, 1)
+    assert not any("장학금" in str(payload) for payload in sent)
+    assert "another Capture holds the same file as local_only" in held_page.text
+    assert posted.status_code == 303 and (after.id, after.state) == (before.id, JobState.SUCCEEDED)
+    assert "nothing it waits for is left" not in let_go_page.text and f'action="/lectures/{session}/regenerate"' in let_go_page.text
+    assert f'action="/lectures/{session}/allow-cloud"' not in let_go_page.text
+
+
+def froms(form):
+    return {name: value for name, value in form.items() if name.startswith("from:")}
+
+
+async def inbox_url_and_file_held_by_its_own_value(hub):
+    """A url and file Capture given blocked as its own value in the Inbox, so its page's jobs are held back there."""
+    capture, _ = await url_and_file(hub, "cloud_allowed")
+    [done] = await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked")], hub.core.hub_device)
+    assert done["result"] == "applied", done
+    await hub.settle()
+    return capture
+
+
+async def allowed_from_the_session_page(hub, session):
+    async with admin_client(hub) as client:
+        form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+        posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+    await hub.settle()
+    return form, posted
+
+
+async def test_the_page_reading_a_url_and_file_capture_held_back_in_the_inbox_runs_again_once_its_session_lets_it_go(tmp_path):
+    """#203 decision 3: the session's 클라우드 처리 허용 runs again the jobs held back on the current snapshot of the
+    Capture it let go, as the Captures page does (capture_policy.covered): its page reading, planned before the Capture
+    was filed into the lecture."""
+    async with web_server(pages(**{"/notice": SCANNED})) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture = await inbox_url_and_file_held_by_its_own_value(hub)
+            [reading] = held(await hub.jobs(OCR))
+            await filed_into(hub, capture, session)
+            form, posted = await allowed_from_the_session_page(hub, session)
+            [read] = await hub.jobs(OCR)
+
+    assert froms(form) == {f"from:{capture['id']}": "blocked"} and posted.status_code == 303
+    assert (read.id, read.state) == (reading.id, JobState.SUCCEEDED)
+
+
+async def test_the_inbox_classification_of_a_url_and_file_captures_page_ends_without_a_send_once_its_session_lets_it_go(tmp_path):
+    """#203 decision 3: the snapshot's classify.inbox held back in the Inbox runs again and ends FAILED by design, the
+    Capture being filed, sending nothing."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture = await inbox_url_and_file_held_by_its_own_value(hub)
+            [snapshot] = await hub.artifacts("web_snapshot")
+            page_of = f"blob:{snapshot['content_blob']}"
+            [classifying_page] = [job for job in held(await hub.jobs(CLASSIFY)) if job.subject_ref == page_of]
+            await filed_into(hub, capture, session)
+            _, posted = await allowed_from_the_session_page(hub, session)
+            [classified_page] = [job for job in await hub.jobs(CLASSIFY) if job.subject_ref == page_of]
+            sent = classified(hub)
+
+    assert posted.status_code == 303
+    assert (classified_page.id, classified_page.state) == (classifying_page.id, JobState.FAILED) and sent == []
+
+
+async def test_the_page_of_a_capture_the_session_lets_go_stays_held_while_another_capture_holds_its_bytes_stricter(tmp_path):
+    """#203 decision 3: a snapshot is retried only when nothing else holds it back; another Capture in the Inbox holding
+    the same bytes as local_only keeps it blocked, and still_blocked says why (policy.held_stricter)."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture = await inbox_url_and_file_held_by_its_own_value(hub)
+            await hub.unfiled(NOTICE, policy="local_only")
+            await hub.settle()
+            [snapshot] = await hub.artifacts("web_snapshot")
+            page_of = f"blob:{snapshot['content_blob']}"
+            await filed_into(hub, capture, session)
+            done = await lectures.allow_cloud(hub.core, hub.runner.context, session, capture["id"], {capture["id"]: "blocked"}, new_id())
+            await hub.settle()
+            page_jobs = [job for job in await hub.jobs(CLASSIFY) if job.subject_ref == page_of]
+
+    assert [result["result"] for result in done.results] == ["applied"]
+    assert (snapshot["content_blob"], "another Capture holds the same file as local_only") in done.still_blocked
+    assert page_jobs and all((job.state, job.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED) for job in page_jobs)
+
+
+async def url_file_and_snapshot(hub, snapshot_policy):
+    """A url and file Capture as a share that sends its page along makes: its file, then a web_snapshot Attachment."""
+    attachment = {"id": new_id(), "blob_sha256": await hub._put("첨부 파일 공지".encode()), "role": "file", "declared_mime": "text/plain",
+                  "original_filename": "notice.txt", "cloud_policy": "cloud_allowed"}
+    snapshot = {"id": new_id(), "blob_sha256": await hub._put("공유한 페이지 본문".encode()), "role": "web_snapshot", "declared_mime": "text/plain",
+                "cloud_policy": snapshot_policy}
+    capture = await hub._committed({"id": new_id(), "created_at": "2026-03-02T00:20:00.000Z", "origin": {"type": "share"}, "url": URL,
+                                    "links": [], "attachments": [attachment, snapshot]})
+    return capture, snapshot
+
+
+async def test_the_web_snapshot_attachment_of_a_url_and_file_lecture_capture_is_let_go_from_its_session_page(tmp_path):
+    """#203 decision 6: the Captures page refuses a lecture input Capture whole (#200 decision 7), so the session page's
+    form names its web_snapshot Attachment too, with the value it has; let go, what it held back runs again."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture, snapshot = await url_file_and_snapshot(hub, "local_only")
+            await hub.settle()
+            [page] = await hub.artifacts("web_snapshot")
+            page_of = f"blob:{page['content_blob']}"
+            [classifying_page] = [job for job in held(await hub.jobs(CLASSIFY)) if job.subject_ref == page_of]
+            await filed_into(hub, capture, session)
+            async with admin_client(hub) as client:
+                shown = await client.get(f"/lectures/{session}")
+                form = form_of(shown, f"/lectures/{session}/allow-cloud")
+                posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            await hub.settle()
+            now = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, snapshot["id"])))
+            [classified_page] = [job for job in await hub.jobs(CLASSIFY) if job.subject_ref == page_of]
+
+    assert froms(form) == {f"from:{snapshot['id']}": "local_only"} and "링크 스냅샷: local_only" in shown.text
+    assert posted.status_code == 303 and now["cloud_policy"] == "cloud_allowed"
+    assert (classified_page.id, classified_page.state) == (classifying_page.id, JobState.FAILED)
+
+
+async def test_a_form_drawn_before_the_web_snapshot_attachment_changed_is_a_conflict(tmp_path):
+    """#197 decision 1 for the web_snapshot Attachment too: changed since the page was drawn, its patch loses its
+    compare-and-set, and the answer is 409 with the way to the Conflicts page."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture, snapshot = await url_file_and_snapshot(hub, "local_only")
+            await hub.settle()
+            await filed_into(hub, capture, session)
+            async with admin_client(hub) as client:
+                form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+                await patch_policy(hub, snapshot["id"], "local_only", "blocked")
+                posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+            now = await hub.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ATTACHMENT, snapshot["id"])))
+
+    assert froms(form) == {f"from:{snapshot['id']}": "local_only"}
+    assert posted.status_code == 409 and CONFLICTS_PAGE in posted.text and now["cloud_policy"] == "blocked"
+
+
+async def test_letting_a_lecture_captures_own_value_go_runs_again_what_it_held_on_its_web_snapshot_attachment(tmp_path):
+    """#203 Fix 1: the Capture's own value is in the minimum over each of its Attachments, its web_snapshot one too, so
+    letting it go from the session page judges that Attachment's Blob again: its classify.inbox held back in the Inbox
+    runs again and ends FAILED (the Capture is filed). The web_snapshot Attachment is already cloud_allowed, so the
+    form does not name it."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            session = await hub.session(await hub.course())
+            capture, snapshot = await url_file_and_snapshot(hub, "cloud_allowed")
+            [done] = await mutations.apply(hub.core.db, [capture_patch(capture, None, "blocked")], hub.core.hub_device)
+            assert done["result"] == "applied", done
+            await hub.settle()
+            attached = f"blob:{snapshot['blob_sha256']}"
+            [classifying_it] = [job for job in held(await hub.jobs(CLASSIFY)) if job.subject_ref == attached]
+            await filed_into(hub, capture, session)
+            form, posted = await allowed_from_the_session_page(hub, session)
+            [classified_it] = [job for job in await hub.jobs(CLASSIFY) if job.subject_ref == attached]
+            sent = classified(hub)
+
+    assert froms(form) == {f"from:{capture['id']}": "blocked"} and posted.status_code == 303
+    assert (classified_it.id, classified_it.state) == (classifying_it.id, JobState.FAILED) and sent == []
