@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,6 +39,9 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +53,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -556,7 +561,7 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `a reminder the store fails is not taken and says so on the screen`() {
+    fun `a reminder the store fails is not taken and says so, keeps what was typed, and the next press stores it`() {
         show(TASK)
         store.fillDisk()
 
@@ -568,10 +573,19 @@ class ItemScreenEditTest {
         assertEquals(emptyList<Throwable>(), uncaught.toList())
         assertEquals(emptyList<Patch>(), sentPatches())
         assertEquals(json(HELD), ItemEdits.valueOf(view(TASK).row, REMINDERS))
+        assertEquals(ItemEditor.ReminderDraft(TASK, "2026-03-05", "08:00"), model.editor.reminder.value)
+        compose.onNodeWithText("2026-03-05").assertExists()
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        val added = """["2026-03-05T00:00:00.000Z","2026-03-04T12:00:00.000Z","2026-03-04T23:00:00.000Z"]"""
+        assertEquals(mapOf(REMINDERS to SetEntry(Seen.Value(json(HELD)), json(added))), sentPatches().single().set)
+        assertNull(model.editor.reminder.value)
     }
 
     @Test
-    fun `a due time the store fails is not taken and says so on the screen`() {
+    fun `a due time the store fails is not taken and says so, keeps what was typed, and the next press stores it`() {
         show(TASK)
         store.fillDisk()
 
@@ -583,6 +597,66 @@ class ItemScreenEditTest {
         assertEquals(emptyList<Throwable>(), uncaught.toList())
         assertEquals(emptyList<Patch>(), sentPatches())
         assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), ItemEdits.valueOf(view(TASK).row, DUE))
+        assertEquals("12:00", model.editor.due.value?.time)
+        compose.onNodeWithTag(ITEM_DUE_TIME).assertExists()
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")),
+            sentPatches().single().set.getValue(DUE),
+        )
+        assertNull(model.editor.due.value)
+    }
+
+    /** #205 decision 4 on the 할 일 tab itself, not on AgendaRows alone: a check the store fails says so above the list. */
+    @Test
+    fun `the 할 일 tab shows a check the store failed above its list`() {
+        compose.setContent { AgendaScreen(model) }
+        val check = context.getString(R.string.agenda_check_named, "보고서")
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(check).fetchSemanticsNodes().isNotEmpty() }
+        store.fillDisk()
+
+        compose.onNodeWithContentDescription(check).performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    /**
+     * #205 decision 1 on the 할 일 tab itself: a create form's save the store failed after the form closed shows above
+     * the list, and 닫기 there ends it. The store is held, as a busy IO thread holds it, so the form closes first.
+     */
+    @Test
+    fun `the 할 일 tab shows a save lost after its form closed, and 닫기 there ends it`() {
+        store.fillDisk()
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(store.db), clock, scope)
+            live.creator.start()
+            live.creator.type { it.copy(title = "새 일") }
+            live.creator.save()
+            live.creator.cancel()
+            compose.setContent { AgendaScreen(live) }
+            val line = context.getString(R.string.create_lost, "새 일", 1)
+
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+
+            assertNull(live.creator.lost.value)
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(line).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 
     /** Fix 1 row 2: "24:00" is no time; a lenient read took it for 00:00 of the same day, a day early. */
