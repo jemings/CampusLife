@@ -470,6 +470,33 @@ async def test_a_capture_about_a_lecture_is_loosened_from_its_session_page_not_h
     assert refused.status_code == 400 and policies == {"local_only"}
 
 
+async def lecture_photos(hub, session):
+    return await hub.photos(session, camera_photo(), policy="local_only")
+
+
+async def lecture_text(hub, session):
+    return await hub.document(session, "강의 메모".encode(), name="memo.txt", mime="text/plain", role="text", policy="local_only")
+
+
+@pytest.mark.parametrize("made", [lecture_photos, lecture_text], ids=["photo", "text"])
+async def test_a_lecture_photo_or_text_capture_is_loosened_from_its_session_page_not_here(tmp_path, made):
+    """#200 decision 2: a photo and a text are inputs of the session (lectures.INPUT_ROLES), so the Captures page refuses
+    their Capture and the session page names it."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        capture = await made(hub, session)
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            session_page = await client.get(f"/lectures/{session}")
+            form = {**{f"from:{each['id']}": "local_only" for each in capture["attachments"]}, "seed": new_id(), "to": "cloud_allowed"}
+            refused = await client.post(f"/captures/{capture['id']}/loosen", headers=ORIGIN, data=form)
+        policies = {await policy_of(hub, each["id"]) for each in capture["attachments"]}
+
+    assert f'action="/captures/{capture["id"]}/loosen"' not in page.text
+    assert form_of(session_page, f"/lectures/{session}/allow-cloud")["capture"] == capture["id"]
+    assert refused.status_code == 400 and policies == {"local_only"}
+
+
 async def test_a_file_loosened_short_of_what_its_provider_takes_keeps_its_jobs_held_back_and_says_so(tmp_path):
     """Decision 32(a): blocked to local_only, while the provider set takes only cloud_allowed: nothing is retried, and
     the answer says why the jobs still wait."""
@@ -619,7 +646,7 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
         def asked(snap, chosen):
             counting = Counting(snap)
-            return capture_policy.about_lectures(counting, chosen), counting.queries
+            return capture_policy.holding_lecture_inputs(counting, chosen), counting.queries
 
         few, few_queries = await hub.core.db.read(lambda snap: asked(snap, ids[:2] + ids[3:4]))
         every, every_queries = await hub.core.db.read(lambda snap: asked(snap, ids))
@@ -629,7 +656,7 @@ async def test_the_captures_page_finds_which_captures_are_about_a_lecture_in_a_f
 
 
 async def test_the_captures_page_asks_the_relations_the_same_number_of_times_however_many_captures_it_shows(tmp_path, monkeypatch):
-    """Fix 2 item 3: the page itself, not only capture_policy.about_lectures, asks once for its Captures; so does the
+    """Fix 2 item 3: the page itself, not only capture_policy.holding_lecture_inputs, asks once for its Captures; so does the
     default each link Capture without a value of its own shows (#187)."""
     asked, counting = [], [False]
     execute = Snapshot.execute
@@ -694,6 +721,28 @@ async def test_a_capture_tied_to_a_session_by_a_relation_other_than_about_is_loo
 
     assert tied == len(recording["attachments"])
     assert posted.status_code == 303
+
+
+async def test_a_capture_about_a_lecture_by_a_relation_of_its_own_is_loosened_from_its_session_page_not_here(tmp_path):
+    """#200 decision 2: a Capture filed into a session by an about Relation of its own feeds the note with its
+    recordings (lectures._about_session reads its link), so its session page names it and the Captures page does not."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session(await hub.course())
+        recording = await outside_a_lecture(hub, "local_only")
+        await mutations.apply(hub.core.db, [{"mutation_id": str(uuid.uuid4()), "op": "create", "entity": "relation",
+                                             "id": f"capture:{recording['id']}|about|item:{session}",
+                                             "data": {"from": f"capture:{recording['id']}", "type": "about", "to": f"item:{session}"}}],
+                              hub.core.hub_device)
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            session_page = await client.get(f"/lectures/{session}")
+            form = {**{f"from:{each['id']}": "local_only" for each in recording["attachments"]}, "seed": new_id(), "to": "cloud_allowed"}
+            refused = await client.post(f"/captures/{recording['id']}/loosen", headers=ORIGIN, data=form)
+        policies = {await policy_of(hub, each["id"]) for each in recording["attachments"]}
+
+    assert f'action="/captures/{recording["id"]}/loosen"' not in page.text
+    assert form_of(session_page, f"/lectures/{session}/allow-cloud")["capture"] == recording["id"]
+    assert refused.status_code == 400 and policies == {"local_only"}
 
 
 def test_a_holder_with_no_value_of_its_own_and_no_default_cannot_be_made():

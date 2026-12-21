@@ -15,7 +15,7 @@ CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정
 
 필드 이름은 `cloud_policy` 하나입니다. Attachment에 두고, Capture에도 사용자가 정하는 선택 열로 둡니다(아래). Capture를 만들 때 클라이언트가 `명시값 → 과목(Course)의 default_cloud_policy → 전역 기본 local_only` 순서로 해석해 기록합니다.
 
-Capture 자신의 선택 열 `cloud_policy`는 Mutation `patch`로만 씁니다(D38). Hub의 Captures 화면이 hub device로 쓰는 patch도, 기기나 스크립트가 Mutation API로 보내는 patch도 이 열을 씁니다. 파일 없는 링크 Capture는 이 열이 정책이고, 없으면 과목 기본값, 그다음 전역 기본 `local_only`입니다. 파일이 있는 Capture의 정책은 min(파일들, 이 열)이고, 그 min이 파일 바이트와 가져온 페이지에 모두 걸립니다. 파일이 있는 Capture의 이 열은 지금 API patch로만 생깁니다. 생기면 Captures 화면이 파일 줄 아래에 `Capture: <값> (명시값)`으로 보이고, 같은 막기·허용 폼이 파일과 함께 바꿉니다(#195). 강의에 about인 Capture의 이 값은 Captures 화면이 아니라 그 강의 세션 화면의 클라우드 처리 허용이 같은 폼으로 풉니다. 풀면 그 Capture의 녹음·사진·파일과 노트가 다시 처리됩니다(#197). 화면에서 링크를 막거나 허용하면 그 값이 기본값과 같아도 링크 자신의 값으로 남아, 나중에 과목 기본값이 바뀌어도 따라 바뀌지 않습니다. 링크를 `cloud_allowed`로 허용하면 가져온 페이지의 글이 Inbox 분류와 Q&A(Ask)로 Hub 밖 provider에 갈 수 있습니다.
+Capture 자신의 선택 열 `cloud_policy`는 Mutation `patch`로만 씁니다(D38). Hub의 Captures 화면이 hub device로 쓰는 patch도, 기기나 스크립트가 Mutation API로 보내는 patch도 이 열을 씁니다. 파일 없는 링크 Capture는 이 열이 정책이고, 없으면 과목 기본값, 그다음 전역 기본 `local_only`입니다. 파일이 있는 Capture의 정책은 min(파일들, 이 열)이고, 그 min이 파일 바이트와 가져온 페이지에 모두 걸립니다. 파일이 있는 Capture의 이 열은 지금 API patch로만 생깁니다. 생기면 Captures 화면이 파일 줄 아래에 `Capture: <값> (명시값)`으로 보이고, 같은 막기·허용 폼이 파일과 함께 바꿉니다(#195). 강의 세션이 읽는 녹음·사진·파일을 가진 강의 Capture의 이 값은 Captures 화면이 아니라 그 강의 세션 화면의 클라우드 처리 허용이 같은 폼으로 풉니다. 풀면 그 Capture의 녹음·사진·파일과 노트가 다시 처리됩니다(#197). 그런 입력이 없는 강의 Capture(파일 없는 링크, 웹 스냅샷만 가진 Capture)는 노트를 먹이지 않으므로 Captures 화면에서 풀고, 노트는 다시 처리하지 않습니다(#200). 화면에서 링크를 막거나 허용하면 그 값이 기본값과 같아도 링크 자신의 값으로 남아, 나중에 과목 기본값이 바뀌어도 따라 바뀌지 않습니다. 링크를 `cloud_allowed`로 허용하면 가져온 페이지의 글이 Inbox 분류와 Q&A(Ask)로 Hub 밖 provider에 갈 수 있습니다.
 
 | 정책 | 의미 |
 |---|---|
