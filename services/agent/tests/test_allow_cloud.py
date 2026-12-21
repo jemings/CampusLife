@@ -9,9 +9,12 @@ import pytest
 from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, SEGMENT_0, SEGMENT_1, admin_client, answering, form_of, lecture_hub, new_id
 from test_admin import ORIGIN
+from test_inbox_producer import classifying
 from test_lectures import tightened_once_the_note_is_planned
+from test_link_policy import filed_into
 
 from campuslife_hub import artifacts, lectures, mutations, store
+from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, REPROCESS, SEE, TRANSCRIBE, plan_session
 from campuslife_hub.providers import Capability, Route
@@ -709,3 +712,27 @@ async def test_a_file_of_another_capture_of_the_release_still_held_by_that_captu
 
     assert [result["result"] for result in done.results] == ["applied"] and done.retried == ()
     assert done.still_blocked == ((only_second["blob_sha256"], "this Capture's own cloud_policy is blocked (set through the API)"),)
+
+
+# #203 decision 4: a job retried is no stand-in for a note coming.
+
+async def test_a_file_held_back_in_the_inbox_and_filed_into_a_lecture_is_noted_once_its_session_lets_it_go(tmp_path):
+    """The file's classify.inbox, held back in the Inbox, runs again and ends FAILED by design (the Capture is filed),
+    which plans no note: the allow plans it itself, as a retried job no longer stands in for one."""
+    async with lecture_hub(tmp_path, answer=classifying(), inbox=True) as hub:
+        session = await hub.session(await hub.course())
+        capture = await hub.unfiled("강의 자료 첫째 줄\n\n둘째 단락".encode(), name="slides.txt", policy="blocked")
+        await hub.settle()
+        [held] = await hub.jobs(CLASSIFY)
+        await filed_into(hub, capture, session)
+        async with admin_client(hub) as client:
+            form = form_of(await client.get(f"/lectures/{session}"), f"/lectures/{session}/allow-cloud")
+            posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
+        await hub.settle()
+        [classified] = await hub.jobs(CLASSIFY)
+        notes = await hub.jobs(NOTE)
+
+    assert (held.state, held.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+    assert froms(form) == {capture["attachments"][0]["id"]: "blocked"} and posted.status_code == 303
+    assert (classified.id, classified.state) == (held.id, JobState.FAILED)
+    assert [job.state for job in notes] == [JobState.SUCCEEDED]
