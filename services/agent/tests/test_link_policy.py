@@ -20,7 +20,7 @@ from test_lectures import tightened_once_the_note_is_planned
 from test_web_snapshots import fetching, response, text_page
 from web_server import web_server
 
-from campuslife_hub import capture_policy, lectures, mutations, policy, store
+from campuslife_hub import capture_policy, conflict_records, lectures, mutations, policy, store
 from campuslife_hub.classify import CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import NOTE, OCR, TRANSCRIBE
@@ -549,6 +549,89 @@ async def test_a_link_let_go_as_far_as_local_only_keeps_that_though_the_conflict
             got = await effective(hub, [f"capture:{capture['id']}"])
 
     assert got == "local_only"
+
+
+@pytest.mark.parametrize("asked", ["blocked", "local_only", None])
+async def test_a_link_restricted_from_a_page_that_showed_its_own_value_is_kept_though_that_value_was_removed_since(tmp_path, asked):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            await hub.settle()
+            await mutations.apply(hub.core.db, [capture_patch(capture, None, "local_only")], hub.core.hub_device)
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await mutations.apply(hub.core.db, [capture_patch(capture, "local_only", None)], hub.core.hub_device)
+                await conflicting_course(hub, capture["links"][0]["to"], "cloud_allowed", asked)
+                _, shown = await changed_from(client, page, capture, "restrict", "local_only")
+                _, again = await changed_from(client, page, capture, "restrict", "local_only")
+            await settle_course(hub, capture["links"][0]["to"])
+            got = await effective(hub, [f"capture:{capture['id']}"])
+            [record] = await hub.core.db.read(lambda snap: conflict_records.submitted(snap, [f"capture:{capture['id']}"], "cloud_policy").values())
+
+    kept = "blocked" if asked == "blocked" else "local_only"
+    assert got == kept and record == [kept] and rows_of(again) == rows_of(shown)
+    [row] = rows_of(shown)
+    assert "its conflict</a>" in row and ("asks for blocked" in row and "stricter than the local_only chosen" in row) == (kept == "blocked")
+
+
+async def settle_course(hub, course):
+    """The open conflict over the course's default settled as the Hub has it."""
+    [record] = await hub.core.db.read(lambda snap: [row[0] for row in snap.execute(
+        "SELECT id FROM conflict_records WHERE json_type(data, '$.set') IS NOT NULL AND json_extract(data, '$.entity_ref') = ?", (course,))])
+    [result] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "conflict.resolve", "entity": "item", "conflict_record_id": record}], hub.core.hub_device)
+    assert result["result"] == "applied", result
+
+
+async def test_a_restrict_that_lost_says_when_its_conflict_asks_for_more_than_was_chosen(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "blocked")
+            await mutations.apply(hub.core.db, [capture_patch(capture, None, "cloud_allowed")], hub.core.hub_device)
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await mutations.apply(hub.core.db, [capture_patch(capture, "cloud_allowed", None)], hub.core.hub_device)
+                _, shown = await changed_from(client, page, capture, "restrict", "local_only")
+
+    [row] = rows_of(shown)
+    assert "its conflict</a> asks for blocked (stricter than the local_only chosen: its course's default was blocked" in row
+
+
+@pytest.mark.parametrize(("since", "to", "said"), [
+    ("stored", "cloud_allowed", True), ("conflict", "cloud_allowed", True), ("stored", "local_only", True), ("nothing", "cloud_allowed", True),
+    ("looser", "cloud_allowed", False),
+])
+async def test_a_link_let_go_past_its_courses_default_says_that_it_stays_let_go(tmp_path, since, to, said):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "local_only")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                if since == "stored":
+                    await course_default(hub, capture, "local_only", "blocked")
+                elif since == "looser":
+                    await course_default(hub, capture, "local_only", "cloud_allowed")
+                elif since == "conflict":
+                    await conflicting_course(hub, capture["links"][0]["to"], "local_only", "blocked")
+                _, shown = await changed_from(client, page, capture, "loosen", to)
+
+    [row] = rows_of(shown)
+    now = "local_only" if since == "nothing" else "blocked"
+    assert f": made {to}" in row
+    assert (f"the default it would take is {now} now" in row and f"it keeps {to} of its own" in row) == said == ("it would take" in row)
+    assert ("an open conflict over its course's default asks for that" in row) == (since == "conflict")
+
+
+async def test_a_link_with_a_value_of_its_own_is_restricted_to_the_choice_whatever_its_course_says(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "blocked")
+            await mutations.apply(hub.core.db, [capture_patch(capture, None, "cloud_allowed")], hub.core.hub_device)
+            async with admin_client(hub) as client:
+                _, shown = await changed_from(client, await client.get("/"), capture, "restrict", "local_only")
+            stored = await capture_row(hub, capture)
+
+    [row] = rows_of(shown)
+    assert stored["cloud_policy"] == "local_only" and ": made local_only" in row and "stricter than" not in row
 
 
 async def course_default(hub, capture, was, to):
