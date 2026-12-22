@@ -41,6 +41,8 @@ import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.FeedRead
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
+import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.Place
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesRig.Companion.block
@@ -413,6 +415,48 @@ class LecturesScreenTest {
 
         waitFor(text(R.string.lectures_trashed, TITLE))
         onPage("본문")
+    }
+
+    /** The page read is the file's that is open: neither the purge nor the prune after it takes that. */
+    @Test
+    fun `a material purged while it is viewed says so and stays, and only once the feed was read`() {
+        lectureWith(block("a", "본문"))
+        put(*pdf())
+        val copy = rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.files?.isNotEmpty() == true }
+        compose.onNodeWithContentDescription(text(R.string.materials_open_named, "과제.pdf")).performClick()
+        waitFor("page 1")
+
+        rig.feed.value = FeedRead.AGAIN
+        for (row in pdf()) store.db.cache().remove(row.entity, row.id)
+        copy.delete()
+        waitUntil { model.detail.value?.files?.isEmpty() == true }
+        compose.onNodeWithText(text(R.string.lectures_material_gone)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_material_gone))
+        compose.onNodeWithText("page 1").assertIsDisplayed()
+        onPage("본문")
+    }
+
+    /** #179 decision 8: what went while the process was gone is said, and the lecture stays. */
+    @Test
+    fun `a material that is not there when the process begins again is told of, and closing it leaves the lecture`() {
+        lectureWith(block("a", "본문"))
+        rig.feed.value = FeedRead.UNKNOWN
+        model.restore(OpenLecture(id(1), TITLE, material = OpenMaterial(id(31), "과제.pdf", Place.Page(6))))
+        show(ONE_PANE)
+
+        waitFor(text(R.string.lectures_material_not_here))
+        compose.onNodeWithText("과제.pdf").assertIsDisplayed()
+        rig.feed.value = FeedRead.AGAIN
+        waitFor(text(R.string.lectures_again))
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_material_gone))
+
+        compose.onNodeWithText(text(R.string.materials_close)).performClick()
+        waitFor("본문")
     }
 
     @Test
