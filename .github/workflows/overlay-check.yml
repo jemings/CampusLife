@@ -1,11 +1,15 @@
 # Whether Android's own PdfRenderer draws the Hub's handwriting overlays as they are meant (#17). It needs an emulator, so
-# it runs when the check itself changes, and by hand for a new Android.
+# it runs when the check, an overlay it draws or the app's viewer changes, and by hand for a new Android. The Hub's
+# test_overlay_fixtures.py turns red when the renderer no longer draws those overlays, so a change of it comes here too.
 name: overlay-check
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["apps/android/overlay-check/**", ".github/workflows/overlay-check.yml"]
+    paths:
+      - "apps/android/overlay-check/**"
+      - "apps/android/app/src/main/kotlin/campuslife/android/ui/PdfView.kt"
+      - ".github/workflows/overlay-check.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
