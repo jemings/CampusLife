@@ -233,11 +233,10 @@ def _named_elsewhere(runner: Tx | Snapshot, sha256: str, removed: dict[str, set[
     """Whether a row the purge keeps names the Blob through BLOB_REFERENCES. A Relation does not keep it, nor does a
     layer keep the PDF it is on: both go with a Blob the purge removes."""
     return any(
-        runner.execute(
-            f"SELECT 1 FROM {table} WHERE {column} = ? AND id NOT IN (SELECT value FROM json_each(?))", (sha256, _listed(removed.get(table, ())))
-        ).fetchone()
+        identifier not in removed.get(table, ())
         for table, column in BLOB_REFERENCES
         if table not in ("relations", "annotation_layers")
+        for (identifier,) in runner.execute(f"SELECT id FROM {table} WHERE {column} = ?", (sha256,))
     )
 
 
