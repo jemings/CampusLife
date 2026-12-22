@@ -228,7 +228,7 @@ class Classify:
         if source is None:
             return
         for spec in plan_source(tx, self.files, context.blobs, source):
-            if spec.job_type != CLASSIFY or lectures.follows(tx, context.blobs, job, spec, _reads):
+            if spec.job_type != CLASSIFY or lectures.follows(tx, job, spec, _reads):
                 context.registry.enqueue(tx, spec)
 
     async def classify(self, job: Job, context: JobContext) -> Finished:

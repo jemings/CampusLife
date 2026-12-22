@@ -21,10 +21,12 @@ OUTPUT_CUT = "output_cut"
 Not inputs_truncated, which counts the blocks a prompt had no room for."""
 PAGES_UNREAD = "pages_unread"
 """A warning of a page reading's body, payload {count, pages, reasons}: the pages whose answer ended without any text, and
-for each of them why (a Cut, or TRIES_RAN_OUT). A page whose whole answer is empty is blank, and read."""
+for each of them why (a Cut, TRIES_RAN_OUT or NOT_SENT). A page whose whole answer is empty is blank, and read."""
 TRIES_RAN_OUT = "tries_ran_out"
-"""Why a page is unread for which no answer came by the end of its job's last try."""
-type WhyUnread = Cut | Literal["tries_ran_out"]
+"""Why a page is unread that was sent and got no answer by the end of its job's last try."""
+NOT_SENT = "not_sent"
+"""Why a page is unread that its job never sent: its last try stopped before it (#233 decision 9)."""
+type WhyUnread = Cut | Literal["tries_ran_out", "not_sent"]
 INPUTS_CUT = "inputs_cut"
 """A warning of what was written from marked Artifacts, payload {count}: the cut blocks its prompt listed, and the
 pages those Artifacts could not read."""
@@ -51,6 +53,8 @@ def why_cut(cut: WhyUnread, limit: int | None = None) -> str:
     match cut:
         case "tries_ran_out":
             return "no answer came before the job's tries ran out"
+        case "not_sent":
+            return "not sent, since the provider failed on the pages before it"
         case Cut.OUTPUT_LIMIT:
             return "the provider's answer reached its output limit" + (f" ({limit} tokens)" if limit is not None else "")
         case Cut.CONTENT_FILTER:
@@ -88,8 +92,8 @@ def unread_pages(body: Mapping) -> dict[int, WhyUnread]:
     pages, reasons = payload.get("pages"), payload.get("reasons")
     if not isinstance(pages, list) or not isinstance(reasons, list):
         return {}
-    return {page: TRIES_RAN_OUT if reason == TRIES_RAN_OUT else Cut(reason) for page, reason in zip(pages, reasons, strict=False)
-            if isinstance(page, int) and (reason in Cut or reason == TRIES_RAN_OUT)}
+    return {page: Cut(reason) if reason in Cut else reason for page, reason in zip(pages, reasons, strict=False)
+            if isinstance(page, int) and (reason in Cut or reason in (TRIES_RAN_OUT, NOT_SENT))}
 
 
 def said_of(body: Mapping, block_id: str) -> str | None:

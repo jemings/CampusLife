@@ -89,5 +89,6 @@ async def read_pages_again(request: Request, sha256: str) -> Response:
     if job is None:
         return page("Not read again", "<p>Nothing is sent: the file was read since the page was drawn, or has no page left to read. "
                     'The <a href="/">Captures page</a> shows it as it is now.</p>', status=409)
+    await lectures.take_over(admin.runner.context, job)
     admin.runner.wake()
     return RedirectResponse("/jobs", status_code=303)

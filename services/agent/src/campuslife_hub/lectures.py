@@ -52,6 +52,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -77,6 +78,7 @@ from .jobs import MAX_ATTEMPTS, Blocked, Failed, Finished, Job, JobSpec, JobStat
 from .providers import Audio, Capability, Cut, Image, Prompt, Route
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied, DenyReason, ProviderGateway
+from .providers.spending import sent_under, unanswered_under
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -423,16 +425,34 @@ def text_reading(runner: Tx | Snapshot, blobs: BlobStore, subject_ref: str) -> d
     return next((reading for reading in made if _added_text(runner, blobs, reading)), made[0] if made else None)
 
 
-def follows(runner: Tx | Snapshot, blobs: BlobStore, ended: Job, spec: JobSpec, reads: Callable[[Mapping], Iterable[str]]) -> bool:
-    """Whether spec, planned as ended ended, is to be sent. After a job that read pages again and added no text (blank
-    pages, a failure, a block, a skip), only when it reads, by reads of its params, an Artifact no job of its kind read:
-    one that came while that reading held it back. A setting changed since makes no other send (#233 decision 2)."""
-    if READS_AGAIN not in ended.params:
+def _was_read(runner: Tx | Snapshot, job: Job) -> bool:
+    """Whether what the job reads has been read by it, or may yet be, so that no other job need read it (#233 decision
+    10). A job its policy holds back is not: what it was to write is not written while the policy stands, and nor is
+    what one ended for a later job, or one that failed before it sent anything. A job the user skipped or cancelled is:
+    the user said no to that send. So is one that was sent and failed: it was paid for, and its Retry sends it."""
+    if jobs.is_released(job) or jobs.is_superseded(job) or jobs.waits(job, {OutcomeCode.POLICY_BLOCKED}):
+        return False
+    return job.state is not JobState.FAILED or sent_under(runner, job.job_key) is not None
+
+
+def _overtaken(runner: Tx | Snapshot, job: Job) -> bool:
+    """Whether a later job read the whole PDF while this one, which was to, waited to be tried again: a Reprocess (#233
+    decision 14)."""
+    if READS_AGAIN in job.params:
+        return False
+    readings = [each for each in jobs.of_subject(runner, job.subject_ref) if each.job_type == OCR and READS_AGAIN not in each.params]
+    later = readings[[each.id for each in readings].index(job.id) + 1:]
+    return any(artifacts.made_by(runner, each.job_key, OCR_TEXT) is not None for each in later)
+
+
+def follows(runner: Tx | Snapshot, ended: Job, spec: JobSpec, reads: Callable[[Mapping], Iterable[str]]) -> bool:
+    """Whether spec, planned as ended ended, is to be sent. After a job that read pages again, or whose reading another
+    took the place of, only when it reads, by reads of its params, an Artifact no job of its kind read (_was_read): the
+    text just added, or what came while that reading held it back. A setting changed since makes no other send (#233
+    decision 2)."""
+    if READS_AGAIN not in ended.params and not (ended.job_type == OCR and _overtaken(runner, ended)):
         return True
-    made = artifacts.made_by(runner, ended.job_key, OCR_TEXT)
-    if made is not None and _added_text(runner, blobs, made):
-        return True
-    known = {read for job in jobs.of_subject(runner, spec.subject_ref) if job.job_type == spec.job_type for read in reads(job.params)}
+    known = {read for job in jobs.of_subject(runner, spec.subject_ref) if job.job_type == spec.job_type and _was_read(runner, job) for read in reads(job.params)}
     return not known.issuperset(reads(spec.params))
 
 
@@ -458,21 +478,10 @@ def read_again(tx: Tx, registry: JobRegistry, blobs: BlobStore, sha256: str, sta
     same = latest is not None and latest.state is JobState.BLOCKED and {**latest.params, "after": None} == {**params, "after": None}
     for job in jobs.of_subject(tx, f"blob:{sha256}"):
         if job.job_type == OCR and READS_AGAIN in job.params and job.state is JobState.BLOCKED and not jobs.is_released(job) and not (same and job.id == latest.id):
-            _supersede(tx, job, now=now)
+            jobs.supersede(tx, job.id, now=now)
     if same:
         return jobs.retry(tx, latest.id, now=now)
     return registry.enqueue(tx, JobSpec(OCR, f"blob:{sha256}", (sha256,), {**params, "after": None if latest is None else latest.id}))
-
-
-SUPERSEDED = "a later request took its place, so this one sends nothing"
-"""The error of a blocked job _supersede ended."""
-
-
-def _supersede(tx: Tx, job: Job, *, now: datetime) -> None:
-    """End a blocked job cancelled. No end hook runs: what took its place is planned already. It is pending first, since
-    a blocked job is cancelled only by the user's skip (jobs.GUARDED)."""
-    jobs.retry(tx, job.id, now=now)
-    jobs._change(tx, job.id, JobState.CANCELLED, now, sources=jobs.UNFINISHED, error=SUPERSEDED, next_attempt_at=None)
 
 
 def ocr_spec(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, *, reprocess: str | None = None) -> JobSpec | None:
@@ -741,14 +750,21 @@ def _survey(
 
 
 def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
-    """The note of what the survey found, or why there is none."""
+    """The note of what the survey found, or why there is none. One whose job ended for a later note's (jobs.supersede)
+    is another job, under that job's id as its nonce, unless a note that stands reads the same (#233 decision 12)."""
     if (unwritten := survey.unwritten) is not None:
         return unwritten
     params = {
         "session": session_id, "inputs": list(survey.read), "excluded": survey.excluded, "unprocessed": survey.unprocessed,
         "route": _route(provider_settings.read(runner).routes, Capability.GENERATE), **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
-    return JobSpec(NOTE, f"{Entity.ITEM}:{session_id}", survey.made_of, params)
+    subject = f"{Entity.ITEM}:{session_id}"
+    note = JobSpec(NOTE, subject, survey.made_of, params)
+    while (ended := _keyed(runner, jobs.job_key(note, NOTE_PIPELINE))) is not None and jobs.is_superseded(ended):
+        if any(job.job_type == NOTE and job.params["inputs"] == params["inputs"] and _was_read(runner, job) for job in jobs.of_subject(runner, subject)):
+            break
+        note = JobSpec(NOTE, subject, survey.made_of, {**params, REPROCESS: ended.id})
+    return note
 
 
 def holds_note(runner: Tx | Snapshot, job: Job, takes: Collection[str]) -> bool:
@@ -1459,19 +1475,39 @@ class _PageRead:
         return self.cut is not None and not self.text
 
 
+SENT_IN_TURN = {answers.NOT_SENT: 0, answers.TRIES_RAN_OUT: 2}
+"""Which unread pages are sent first when they are read again: those never sent, then those a model gave no text for,
+then those that failed."""
+
+
+def _failures_since(runner: Tx | Snapshot, job: Job, reading: str | None) -> int:
+    """How many sends got no answer in the job, and, for one that reads again the unread pages of reading, in each such
+    job: since every attempt starts that many pages on, a later one goes on behind the pages that failed however the
+    jobs before it ended, the Hub's stop among them. Read from the audit log, which outlives a job's work directory."""
+    keys = {job.job_key} | {each.job_key for each in jobs.of_subject(runner, job.subject_ref) if reading is not None and each.params.get(READS_AGAIN) == reading}
+    return sum(unanswered_under(runner, key) for key in keys)
+
+
+def _is_current(runner: Tx | Snapshot, reading: Mapping) -> bool:
+    current = artifacts.current(runner, reading["subject_ref"], reading["artifact_type"])
+    return current is not None and current["id"] == reading["id"]
+
+
 def _any_read(read: Mapping[int, _PageRead]) -> bool:
     return any(not each.unread for each in read.values())
 
 
-def _read_before(kept: Path, pages: list[int], route: Route | None) -> dict[int, _PageRead]:
+def _read_before(kept: Path, pages: list[int], route: Route, *, mixed: bool) -> dict[int, _PageRead]:
     """What earlier attempts read off the pages, by page, through route, with whether it was cut: a page another route
-    read, or whose file does not read, is sent again, so a reading is one model's. Without a route, whichever read it."""
+    read, or whose file does not read, is sent again, so a reading is one model's. Under mixed, for a reading that adds
+    to another, a page any route read is kept, and one another route gave no text for is asked again."""
     read = {}
     for page in pages:
         try:
             kept_page = json.loads((kept / f"{page}.json").read_text(encoding="utf-8"))
-            if route is None or kept_page["route"] == {"provider": route.provider, "model": route.model}:
-                read[page] = _PageRead(str(kept_page["text"]), None if kept_page["cut"] is None else Cut(kept_page["cut"]))
+            found = _PageRead(str(kept_page["text"]), None if kept_page["cut"] is None else Cut(kept_page["cut"]))
+            if kept_page["route"] == {"provider": route.provider, "model": route.model} or mixed and not found.unread:
+                read[page] = found
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return read
@@ -1484,6 +1520,34 @@ def _keep_read(kept: Path, page: int, read: _PageRead, route: Route) -> None:
     written.replace(kept / f"{page}.json")
 
 
+async def take_over(context: JobContext, job: Job) -> None:
+    """Keep, in the work directory of a job that reads pages again, the pages read by each such job that ended for a
+    later one, then remove those jobs' directories, as a job's end removes its own (#233 decisions 11 and 13). Run as
+    the later one is asked for and again as it starts, since it may start first; the pages a blocked reading of the
+    whole file holds are copied then too, and stay its own."""
+    if context.work_root is None or READS_AGAIN not in job.params:
+        return
+    ended = await context.db.read(lambda snap: [
+        each for each in jobs.of_subject(snap, job.subject_ref) if each.job_type == OCR and jobs.is_superseded(each) and each.id != job.id])
+
+    def moved() -> None:
+        for each in ended:
+            if (earlier := context.work_dir(each)).is_dir():
+                _copy_read(earlier / READ_PAGES, context.work_dir(job) / READ_PAGES)
+                shutil.rmtree(earlier, ignore_errors=True)
+    await asyncio.to_thread(moved)
+
+
+def _copy_read(earlier: Path, kept: Path) -> None:
+    """Copy each page with an answer to keep that kept lacks. A page that ended without text is not copied: the model
+    set now is asked."""
+    for path in sorted(earlier.glob("*.json")):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            page = json.loads(path.read_text(encoding="utf-8"))
+            if (page["cut"] is None or page["text"]) and not (kept / path.name).exists():
+                _keep_read(kept, page["page"], _PageRead(page["text"], page["cut"]), Route(page["route"]["provider"], page["route"]["model"]))
+
+
 def _held(context: JobContext, sha256: str) -> Path:
     path = context.blobs.path_of(sha256)
     if not path.is_file():
@@ -1492,20 +1556,19 @@ def _held(context: JobContext, sha256: str) -> Path:
 
 
 async def _recorded(
-    context: JobContext, job: Job, artifact_type: str, body: dict, schema: str, *, route: Route | None, then=None, adds_to: str | None = None,
+    context: JobContext, job: Job, artifact_type: str, body: dict, schema: str, *, route: Route | None, then=None,
+    stands: Callable[[Tx], bool] | None = None,
 ) -> Finished | None:
-    """Record body as the job's Artifact, and in the same transaction what then does with it. Under adds_to, nothing is
-    recorded and None returned when the subject's current Artifact is no longer that one."""
+    """Record body as the job's Artifact, and in the same transaction what then does with it. Nothing is recorded and
+    None returned when stands, asked there, says that what body was made for no longer does."""
     violations = validate(schema, body)
     if violations:
         return Failed(f"the {artifact_type} body breaks the contract: {violations}")
     content = await context.blobs.put_bytes(canonical_json(body))
 
     def record(tx: Tx) -> bool:
-        if adds_to is not None:
-            current = artifacts.current(tx, job.subject_ref, artifact_type)
-            if current is None or current["id"] != adds_to:
-                return False
+        if stands is not None and not stands(tx):
+            return False
         artifact = artifacts.record(tx, job, artifact_type, content.sha256, route=route)
         if then is not None:
             then(tx, artifact)
@@ -1590,18 +1653,28 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], ended: Job, context: JobCont
     takes = context.gateway.takes_in(tx, Capability.GENERATE)
     for session_id in session_ids:
         note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
-        if isinstance(note, JobSpec) and follows(tx, context.blobs, ended, note, _note_reads):
-            context.registry.enqueue(tx, note)
-            _one_note_waits(tx, session_id)
+        if isinstance(note, JobSpec) and follows(tx, ended, note, _note_reads):
+            planned_before = _keyed(tx, jobs.job_key(note, NOTE_PIPELINE)) is not None
+            planned = context.registry.enqueue(tx, note)
+            if not planned_before:
+                _supersede_waiting_notes(tx, session_id, planned)
 
 
-def _one_note_waits(tx: Tx, session_id: str) -> None:
-    """End each note job of the session that awaits approval but the latest note job (#233 decision 8): approved after
-    the later one was written, it would put a note of the earlier inputs in its place."""
-    latest = note_job(tx, session_id)
-    for job in jobs.of_subject(tx, f"{Entity.ITEM}:{session_id}"):
-        if job.job_type == NOTE and jobs.awaiting_approval(job) and job.id != latest.id:
-            _supersede(tx, job, now=datetime.now(UTC))
+NOTE_WAITS = frozenset({JobState.PENDING, JobState.RETRY_WAIT})
+
+
+def _waiting_notes(runner: Tx | Snapshot, session_id: str) -> list[Job]:
+    """The session's note jobs that will send without another plan: queued, to be tried again, or once approved."""
+    return [job for job in jobs.of_subject(runner, f"{Entity.ITEM}:{session_id}")
+            if job.job_type == NOTE and (job.state in NOTE_WAITS or jobs.awaiting_approval(job))]
+
+
+def _supersede_waiting_notes(tx: Tx, session_id: str, kept: Job) -> None:
+    """End each waiting note job of the session but kept (#233 decisions 8 and 14): written after kept's note, it would
+    put a note of the earlier inputs in its place."""
+    for job in _waiting_notes(tx, session_id):
+        if job.id != kept.id:
+            jobs.supersede(tx, job.id)
 
 
 class Lectures:
@@ -1649,11 +1722,23 @@ class Lectures:
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note blocked because an input's policy became stricter after it was planned: plan its session again, which
-        leaves that input out (decision 7: "그사이 정책이 엄격해졌으면 Blocked이고, 다시 계획합니다"). One that comes to
-        await approval beside another waits alone (_one_note_waits)."""
-        _one_note_waits(tx, job.params["session"])
-        if job.state is JobState.BLOCKED and job.outcome_code is OutcomeCode.POLICY_BLOCKED:
-            _plan_again(tx, [job.params["session"]], job, context)
+        leaves that input out (decision 7: "그사이 정책이 엄격해졌으면 Blocked이고, 다시 계획합니다"). So does one whose
+        file a purge took while it awaited approval in the place of another note (#233 decision 12). Of the others that
+        wait beside it, as when an ingest planned one or a policy let go ran an earlier one again, one stays: the one
+        planning would write now, none when this job just wrote it, else the latest."""
+        session_id = job.params["session"]
+        took_a_place = any(each.job_type == NOTE and jobs.is_superseded(each) for each in jobs.of_subject(tx, job.subject_ref))
+        if jobs.waits(job, {OutcomeCode.POLICY_BLOCKED}) or jobs.is_released(job) and took_a_place:
+            _plan_again(tx, [session_id], job, context)
+        waiting = _waiting_notes(tx, session_id)
+        if context.gateway is None or all(each.id == job.id for each in waiting):
+            return
+        survey = _survey(tx, context.registry, session_id, takes=context.gateway.takes_in(tx, Capability.GENERATE), blobs=context.blobs)
+        wanted = _note_of(tx, session_id, survey, None)
+        key = jobs.job_key(wanted, NOTE_PIPELINE) if isinstance(wanted, JobSpec) else None
+        beside = [each for each in jobs.of_subject(tx, job.subject_ref) if each.job_type == NOTE and (each.id == job.id or each in waiting)]
+        stands = (each for each in beside if each.job_key == key and (each in waiting or each.state is JobState.SUCCEEDED))
+        _supersede_waiting_notes(tx, session_id, next(stands, beside[-1]))
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
         """Decode the segment, cut it and send each piece to one route: the job's, or, for a job planned before one was
@@ -1793,14 +1878,21 @@ class Lectures:
         that read no page fails (#228 decisions 8 and 10). A page the child cannot draw fails the job as the child says
         (corrupt), and so does an image the Hub does not take for a page drawn (_page_image), before anything is sent.
 
-        A page that failed at every try is unread too (answers.TRIES_RAN_OUT) when the job read another: its last
-        attempt goes on past it, so the pages paid for are recorded and the ones after it are tried (#233 decision 7).
+        A page that got no answer is unread too (answers.TRIES_RAN_OUT, NOT_SENT) when the job read another: the pages
+        paid for are recorded (#233 decision 7). An attempt stops at the first page that fails, the last one at two in
+        a row, and the next starts at the page after them (_failures_since), so a bad page keeps no other from being
+        sent and a provider that is down gets few sends (decision 9).
 
-        A job that reads pages again (READS_AGAIN) sends those the PDF's current Artifact still names as unread, but
-        those the blocked request it took the place of had read, and records that Artifact's blocks and marks with what
-        it read; one that reads none of them fails, and the current Artifact stands."""
+        A job that reads pages again (READS_AGAIN) sends those the PDF's current Artifact still names as unread, the
+        ones never sent first and the ones that failed last, but those the requests it took the place of had read
+        (take_over), and records that Artifact's blocks and marks with what it read; one that reads none of them fails,
+        and the current Artifact stands. A job that waited while a Reprocess read the file sends and records nothing
+        (_overtaken)."""
         if (before := await _recorded_before(context, job, OCR_TEXT)) is not None:
             return before
+        if await context.db.read(lambda snap: _overtaken(snap, job)):
+            return Failed(READ_SINCE)
+        await take_over(context, job)
         last_try = asyncio.timeout(context.registry.timeout(OCR).total_seconds() * LAST_TRY_SHARE) if job.attempts >= MAX_ATTEMPTS else None
         route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.SEE))
         if route is None:
@@ -1818,15 +1910,16 @@ class Lectures:
             if not pages:
                 return Failed(READ_SINCE)
         work = context.work_dir(job)
-        read = await asyncio.to_thread(_read_before, work / READ_PAGES, pages, route)
         if again and job.params.get("after") is not None:
-            earlier = await asyncio.to_thread(_read_before, context.work_root / job.params["after"] / READ_PAGES, pages, None)
-            read = {page: each for page, each in earlier.items() if not each.unread} | read
-        left = [page for page in pages if page not in read]
+            await asyncio.to_thread(_copy_read, context.work_root / job.params["after"] / READ_PAGES, work / READ_PAGES)
+        read = await asyncio.to_thread(partial(_read_before, work / READ_PAGES, pages, route, mixed=again))
+        left = sorted((page for page in pages if page not in read), key=lambda page: SENT_IN_TURN.get(unread.get(page), 1) if again else 0)
         if left:
+            failures = await context.db.read(lambda snap: _failures_since(snap, job, held[0]["id"] if again else None))
+            tried, turn = set(left[:failures]), failures % len(left)
             try:
                 async with last_try or contextlib.nullcontext():
-                    stopped = await self._send_pages(job, context, source, left, read, route, last=last_try is not None)
+                    stopped = await self._send_pages(job, context, source, [*left[turn:], *left[:turn]], read, tried, route, last=last_try is not None)
             except Exception as error:
                 if last_try is None or not _any_read(read):
                     raise
@@ -1835,15 +1928,15 @@ class Lectures:
             if stopped is not None:
                 return stopped
             for page in left:
-                read.setdefault(page, _PageRead("", answers.TRIES_RAN_OUT))
+                read.setdefault(page, _PageRead("", answers.TRIES_RAN_OUT if page in tried else answers.NOT_SENT))
         if all(read[page].unread for page in pages):
             return Failed(f"{answers.why_cut(read[pages[0]].cut, OCR_MAX_OUTPUT_TOKENS)} without any text, on page {pages[0]}"
                           + (f" and {len(pages) - 1} more" if len(pages) > 1 else "")
                           + ("; the pages read before stay as they are" if again else "; no page of the PDF was read"))
         if not again:
             body = _pages_body(job, sha256, {page: read[page] for page in pages})
-            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route)
-            return _ended(job, body) if isinstance(made, Succeeded) else made
+            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route, stands=lambda tx: not _overtaken(tx, job))
+            return _ended(job, body) if isinstance(made, Succeeded) else made or Failed(READ_SINCE)
         made = None
         while made is None:
             held = await _reading_now(context, job.subject_ref)
@@ -1851,15 +1944,15 @@ class Lectures:
             if not any(page in unread and not read[page].unread for page in pages):
                 return Failed(READ_SINCE)
             body = _pages_body(job, sha256, {page: read[page] for page in pages if page in unread}, held[1])
-            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route, adds_to=held[0]["id"])
+            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route, stands=partial(_is_current, reading=held[0]))
         return _ended(job, body) if isinstance(made, Succeeded) else made
 
     async def _send_pages(
-        self, job: Job, context: JobContext, source: Path, left: list[int], read: dict[int, _PageRead], route: Route, *, last: bool,
+        self, job: Job, context: JobContext, source: Path, left: list[int], read: dict[int, _PageRead], tried: set[int], route: Route, *, last: bool,
     ) -> Finished | None:
-        """Draw the pages of left and send each, putting what it read in read and in the job's work directory; how the
-        job ends when it is to stop there. At the last try a page that fails is passed over, unless nothing was read
-        and a page before it failed too: then it is the provider that fails, not a page."""
+        """Draw the pages of left and send each in that order, naming it in tried and putting what it read in read and
+        in the job's work directory; how the job ends when it is to stop there. The last try passes over a page that
+        fails, and stops at the second in a row: then it is the provider that fails, not a page (#233 decision 9)."""
         gateway, inputs, work = _gateway(context), [job.subject_ref], context.work_dir(job)
         drawing = work / DRAWING
         shutil.rmtree(drawing, ignore_errors=True)
@@ -1881,24 +1974,26 @@ class Lectures:
                 return judged.blocked()
             if isinstance(judged, AlreadyMade):
                 return await _recorded_before(context, job, OCR_TEXT) or Succeeded()
-            failed = 0
+            failed, failure = 0, None
             for page, image in images:
+                tried.add(page)
                 try:
                     answered = await gateway.see(inputs, image, job_key=job.job_key, route=route)
                 except Exception as error:
                     failed += 1
-                    if not last or failed > 1 and not _any_read(read):
+                    if not last or failed > 1:
                         raise
                     log.warning("page %d of job %s failed at its last try: %s", page, job.id, type(error).__name__)
                     failure = error
                     continue
+                failed = 0
                 if isinstance(answered, Denied):
                     return answered.blocked()
                 if isinstance(answered, AlreadyMade):
                     return await _recorded_before(context, job, OCR_TEXT) or Succeeded()
                 read[page] = _PageRead(_text(answered.reply.text), answered.reply.cut)
                 await asyncio.to_thread(_keep_read, work / READ_PAGES, page, read[page], route)
-            if failed and not _any_read(read):
+            if failure is not None and not _any_read(read):
                 raise failure
             return None
         finally:
