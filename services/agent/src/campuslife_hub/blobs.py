@@ -23,7 +23,7 @@ import stat
 import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -421,6 +421,16 @@ class BlobStore:
             return None
         return stored, handle
 
+    def _held(self, runner: Tx | Snapshot, sha256: str) -> StoredBlob | None:
+        """The stored Blob, for an app that would else send its bytes; None when its file is gone too, so that they come
+        again."""
+        stored = _stored_blob(runner, sha256)
+        return stored if stored is not None and self.path_of(sha256).exists() else None
+
+    async def without_file(self, blobs: Iterable[str]) -> frozenset[str]:
+        """Those of blobs that have no file, whatever the rows say."""
+        return await asyncio.to_thread(lambda: frozenset(sha256 for sha256 in blobs if not self.path_of(sha256).exists()))
+
     def _session_dir(self, session_id: str) -> Path:
         return self._uploads_dir / session_id
 
@@ -465,7 +475,7 @@ class BlobStore:
         _refuse_outside_contract("blob/upload_request", {"sha256": sha256, "size": size})
 
         def open_or_resume(tx: Tx) -> tuple[StoredBlob | UploadSession, list[str]]:
-            stored = _stored_blob(tx, sha256)
+            stored = self._held(tx, sha256)
             if stored is not None:
                 if stored.size != size:
                     raise InvalidUpload(f"the stored Blob {sha256} is {stored.size} bytes, not {size}")
@@ -554,7 +564,7 @@ class BlobStore:
         _refuse_outside_contract("common/sha256", sha256)
 
         def settle(tx: Tx) -> tuple[StoredBlob | None, _Session | None]:
-            stored, session = _stored_blob(tx, sha256), _open_session(tx, device, sha256)
+            stored, session = self._held(tx, sha256), _open_session(tx, device, sha256)
             if stored is not None:
                 _restart_collection_clock(tx, sha256)
                 if session is not None:
@@ -580,7 +590,7 @@ class BlobStore:
             raise
         except FileNotFoundError:
             # Another finalize or a revoke ended the session and removed its chunks while they were read.
-            stored = await self._db.read(lambda snap: _stored_blob(snap, sha256))
+            stored = await self._db.read(lambda snap: self._held(snap, sha256))
             if stored is None:
                 raise NoUploadSession(f"the upload of {sha256} ended while it was finalized") from None
             return stored

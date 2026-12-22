@@ -176,6 +176,22 @@ async def test_opening_a_blob_another_device_stored_meanwhile_ends_this_devices_
         await store.put_chunk(phone, sha(DATA), 1, chunks(DATA)[1])
 
 
+async def test_a_blob_whose_file_is_gone_is_uploaded_again_like_a_new_one(tmp_path, store, phone, tablet):
+    """The row alone is no Blob: an app told that it is stored would send its Mutation for ever."""
+    await upload(store, phone, DATA)
+    store.path_of(sha(DATA)).unlink()
+
+    opened = await store.open_upload(phone, sha(DATA), len(DATA))
+    assert body("blob/upload_session", opened)["received"] == []
+    with pytest.raises(NoUploadSession):
+        await store.finalize(tablet, sha(DATA))
+    await put_all(store, phone, DATA)
+    assert body("blob/stored", await store.finalize(phone, sha(DATA))) == {"sha256": sha(DATA), "size": len(DATA)}
+    assert store.path_of(sha(DATA)).read_bytes() == DATA
+    assert session_dirs(tmp_path) == []
+    assert isinstance(await store.open_upload(tablet, sha(DATA), len(DATA)), StoredBlob)
+
+
 async def test_opening_a_blob_already_stored_with_another_size_is_an_invalid_request(store, phone):
     await upload(store, phone, DATA)
 

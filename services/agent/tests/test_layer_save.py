@@ -187,6 +187,42 @@ async def test_strokes_that_came_after_the_hub_looked_for_them_are_asked_for_aga
     assert await bench.send(pad, sent) == [APPLIED]
 
 
+async def test_a_batch_reads_each_strokes_blob_once(bench, monkeypatch):
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    (first, drawing), (second, _) = await bench.ink(1), await bench.ink(2)
+    unreadable = await bench.put(b"not strokes")
+    look, looked = mutations.strokes.look, []
+
+    async def counted(blobs, sha256):
+        looked.append(sha256)
+        return await look(blobs, sha256)
+
+    monkeypatch.setattr(mutations.strokes, "look", counted)
+    results = await bench.send(pad, *(save(new_id(), pdf, strokes, drawing) for strokes in (first, second, unreadable, unreadable, first, second)))
+    assert results == [APPLIED, APPLIED, rejected("schema"), rejected("schema"), APPLIED, APPLIED]
+    assert sorted(looked) == sorted([first, second, unreadable])
+    assert sorted((sorted(layer["ink"]), layer["has_ink"]) for layer in (await bench.layers()).values()) == [([1], True), ([1], True), ([2], True), ([2], True)]
+
+
+@pytest.mark.parametrize("which", ["strokes", "drawing", "pdf"])
+async def test_a_blob_whose_file_is_gone_is_asked_for_taken_and_the_save_applied(bench, which):
+    pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
+    strokes, drawing = await bench.ink(1)
+    lost = {"strokes": strokes, "drawing": drawing, "pdf": pdf}[which]
+    bench.blobs.path_of(lost).unlink()
+    sent = save(layer, pdf, strokes, drawing)
+
+    assert await bench.send(pad, sent, save(new_id(), pdf, strokes, drawing)) == [{"result": "retry", "missing_blobs": [lost]}, {"result": "not_attempted"}]
+    data = bench.stored[lost]
+    opened = await bench.blobs.open_upload(pad, lost, len(data))
+    assert opened.body()["received"] == []
+    await bench.blobs.put_chunk(pad, lost, 0, data)
+    await bench.blobs.finalize(pad, lost)
+
+    assert bench.blobs.path_of(lost).read_bytes() == data
+    assert await bench.send(pad, sent) == [APPLIED]
+
+
 async def test_strokes_that_cannot_be_read_are_refused_and_leave_the_layer_as_it_was(bench):
     pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
     await bench.write(pad, layer, pdf, 1)

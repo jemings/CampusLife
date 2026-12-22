@@ -6,8 +6,11 @@ import random
 import pytest
 from campuslife_contracts import contract_root, validate
 from campuslife_contracts.jsonio import NotStrictJson, loads_strict
+from test_capture_commit import blob_store
 
 from campuslife_hub import strokes
+
+__all__ = ["blob_store"]
 
 FIXTURES = contract_root() / "fixtures"
 WITHOUT_INK = {"nothing_drawn"}
@@ -53,6 +56,96 @@ EMPTY = '{"v":1,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[]%s}'
 )
 def test_a_file_no_client_could_read_is_refused(data):
     assert strokes.read(data) is None
+
+
+def nested(levels, opening="[", closing="]"):
+    """A strokes file whose unknown member goes levels deep, the file itself counted."""
+    return (EMPTY % (',"n":' + opening * (levels - 1) + closing * (levels - 1))).encode()
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"a":', "}"), ('[{"a":', "}]")])
+def test_a_file_is_read_64_levels_deep_and_not_one_deeper(opening, closing):
+    """HARNESS "strokes.v1의 좌표와 점": what is deeper costs more to read than it can say."""
+    closed = {"[": "[]", '{"a":': '{"a":{}}', '[{"a":': '[{"a":[]}]'}[opening]
+    levels = {"[": 1, '{"a":': 2, '[{"a":': 3}[opening]
+    step = opening.count("[") + opening.count("{")
+
+    def deep(total):
+        body = closed
+        for _ in range((total - 1 - levels) // step):
+            body = opening + body + closing
+        body = "[" * ((total - 1 - levels) % step) + body + "]" * ((total - 1 - levels) % step)
+        return (EMPTY % (',"n":' + body)).encode()
+
+    assert strokes.read(deep(64)) == strokes.Ink(False)
+    assert strokes.read(deep(65)) is None
+
+
+@pytest.mark.parametrize("text", ["[" * 500, "]" * 500, '\\"' + "[" * 500, "\\\\", '{"a":' .replace('"', '\\"') * 200], ids=["opening", "closing", "after a quote", "a backslash", "objects"])
+def test_brackets_in_text_are_no_levels(text):
+    data = (EMPTY % f',"n":"{text}","m":[[1]]').encode()
+    assert by_the_contract(data.decode()) == strokes.read(data) == strokes.Ink(False)
+
+
+SIZES = [0, strokes.INLINE_BYTES + 1]
+"""What a file is filled up to: read in the Hub, and in a process of its own."""
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["here", "in a child"])
+async def test_a_stored_file_says_the_same_wherever_it_is_read(blob_store, size):
+    async def said(data):
+        return await strokes.look(blob_store, (await blob_store.put_bytes(data.ljust(size))).sha256)
+
+    assert await said((EMPTY % "").encode()) == strokes.Ink(False)
+    assert await said((EMPTY % ',"n":"글"').encode()) == strokes.Ink(False)
+    assert await said((EMPTY % "").replace("1", "2", 1).encode()) == strokes.Ink(True)
+    for data in (b"", b"%PDF-1.7", nested(65), nested(200_000), (EMPTY % ',"v":1').encode(), (EMPTY % "").encode("utf-16")):
+        assert await said(data) is strokes.NoInk.UNREADABLE
+    assert await strokes.look(blob_store, "ab" * 32) is strokes.NoInk.ABSENT
+
+
+@pytest.mark.parametrize("member", [
+    '"n":["\u1100\u1161"]', '"n":[["\u1100\u1161"]]', '"n":[{"a":["\\ud800"]}]', '"n":[{"\u1100\u1161":1}]', '"n_raw":["\u1100\u1161"]', '"n_raw":"\u1100\u1161"',
+    '"n_raw":{"a":"\u1100\u1161"}', '"n":["\\u1100\\u1161"]', '"n_raw":"\\ud800"', '"\\ud800_raw":"a"', '"n":["글",["a"]]',
+], ids=ascii)
+def test_text_is_held_to_the_contract_however_deep_it_is(member):
+    text = EMPTY % f",{member}"
+    assert strokes.read(text.encode()) == by_the_contract(text)
+
+
+def filled(unit, head=(EMPTY % ',"n":[').removesuffix("}"), tail="]}"):
+    """A file of units as large as a strokes file may be."""
+    many = (strokes.MAX_BYTES - len(head.encode()) - len(tail.encode())) // (len(unit) + 1)
+    return (head + ",".join([unit] * many) + tail).encode()
+
+
+STROKE = '{"v":1,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[{"ink":"pen","color":"#000000ff","width":2,"points":['
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(lambda: filled('{"x":0.12345,"y":0.54321}', STROKE, "]}]}"), id="points"),
+        pytest.param(lambda: filled('{"x":0,"y":0}', STROKE, ']}],"title":"\U0001f58a"}'), id="the most points, and a character past the BMP"),
+        pytest.param(lambda: filled("[0.12345,0.54321]"), id="points as a later version may write them"),
+    ],
+)
+async def test_the_largest_honest_files_are_read_within_the_bounds(blob_store, data):
+    assert isinstance(await strokes.look(blob_store, (await blob_store.put_bytes(data())).sha256), strokes.Ink)
+
+
+async def test_a_file_that_needs_more_memory_than_the_bound_is_no_strokes(blob_store):
+    assert await strokes.look(blob_store, (await blob_store.put_bytes(filled("[]"))).sha256) is strokes.NoInk.UNREADABLE
+
+
+async def test_a_read_that_did_not_end_says_nothing_of_the_file(blob_store, monkeypatch):
+    """A slow or stopped Hub must not call handwriting unreadable: that answer is remembered."""
+    stored = await blob_store.put_bytes((EMPTY % "").encode().ljust(strokes.INLINE_BYTES + 1))
+    monkeypatch.setattr(strokes, "READ_SECONDS", 0.001)
+    with pytest.raises(strokes.ReadFailed):
+        await strokes.look(blob_store, stored.sha256)
+    monkeypatch.undo()
+    assert await strokes.look(blob_store, stored.sha256) == strokes.Ink(False)
 
 
 VALUES = [None, True, False, 0, 1, -1, 1.0, 0.5, -0.0, 100, 100.00001, -100, -100.5, 90, 360, 270, 1_000_000, 1_000_001, 2**63, 2**63 - 1, "", "pen", "Pen",

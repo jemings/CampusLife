@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from campuslife_contracts import Rule, RuleViolation, Violation, contract_root, validate
@@ -52,7 +53,6 @@ def reason_for(violations: Iterable[Violation]) -> Reason:
 Handler = Callable[[Tx, dict, DeviceId], Outcome]
 
 HANDLERS: dict[str, Handler] = {
-    "capture.commit": lambda tx, mutation, device: commit_capture(tx, mutation["capture"], device),
     "create": create,
     "patch": patch,
     "delete": delete,
@@ -63,14 +63,15 @@ HANDLERS: dict[str, Handler] = {
     "layer.adopt": handwriting.adopt,
     "layer.resolve": handwriting.resolve,
 }
-"""Every op this Hub applies but layer.save, whose handler takes what its strokes hold too (apply)."""
+"""The ops that need nothing but the database. LAYER_SAVE and CAPTURE_COMMIT take what _look saw of their Blobs too."""
 
 LAYER_SAVE = "layer.save"
+CAPTURE_COMMIT = "capture.commit"
 
 
 def applied_ops() -> list[str]:
     """The ops this Hub applies, which GET /v1/hub lists."""
-    return sorted([*HANDLERS, LAYER_SAVE])
+    return sorted([*HANDLERS, LAYER_SAVE, CAPTURE_COMMIT])
 
 
 CONTRACT_OPS = frozenset(
@@ -93,11 +94,30 @@ def _refuse_unapplied_op(raw_mutation: dict, blobs: BlobStore | None) -> None:
         raise UnsupportedOp(f"this caller of apply gave no Blob store to read the strokes of a {op} from")
 
 
-def _decide(tx: Tx, mutation: dict, violations: list[Violation], device: DeviceId, ink: strokes.Ink | strokes.NoInk | None) -> Outcome:
+@dataclass(frozen=True)
+class _Looked:
+    """What the Blob store held of a Mutation's Blobs before its transaction."""
+
+    no_file: frozenset[str] = frozenset()
+    ink: strokes.Ink | strokes.NoInk | None = None
+    """Of a layer.save alone."""
+
+
+def _blobs_of(mutation: dict) -> list[str]:
+    if mutation["op"] == LAYER_SAVE:
+        return [mutation["layer"][member] for member in ("target_blob_sha256", "drawing_blob", "strokes_blob")]
+    if mutation["op"] == CAPTURE_COMMIT:
+        return [attachment["blob_sha256"] for attachment in mutation["capture"]["attachments"]]
+    return []
+
+
+def _decide(tx: Tx, mutation: dict, violations: list[Violation], device: DeviceId, looked: _Looked) -> Outcome:
     if violations:
         return Rejected(reason_for(violations))
     if mutation["op"] == LAYER_SAVE:
-        return handwriting.save(tx, mutation, device, ink)
+        return handwriting.save(tx, mutation, device, looked.ink, looked.no_file)
+    if mutation["op"] == CAPTURE_COMMIT:
+        return commit_capture(tx, mutation["capture"], device, looked.no_file)
     return HANDLERS[mutation["op"]](tx, mutation, device)
 
 
@@ -108,13 +128,11 @@ def first_result(at: Snapshot | Tx, mutation_id: str) -> dict | None:
     return None if recorded is None else json.loads(recorded[0])
 
 
-def _apply_one(
-    tx: Tx, mutation_id: str, mutation: dict, violations: list[Violation], device: DeviceId, ink: strokes.Ink | strokes.NoInk | None
-) -> dict:
+def _apply_one(tx: Tx, mutation_id: str, mutation: dict, violations: list[Violation], device: DeviceId, looked: _Looked) -> dict:
     original = first_result(tx, mutation_id)
     if original is not None:
         return {"mutation_id": mutation_id, "result": "duplicate", "original": original}
-    result = {"mutation_id": mutation_id, **outcome_json(_decide(tx, mutation, violations, device, ink))}
+    result = {"mutation_id": mutation_id, **outcome_json(_decide(tx, mutation, violations, device, looked))}
     if result["result"] != "retry":
         tx.execute(
             "INSERT INTO applied_mutations (mutation_id, device_id, result, applied_at) VALUES (?, ?, ?, ?)",
@@ -126,21 +144,35 @@ def _apply_one(
 async def apply(db: Database, batch: Sequence[object], device: DeviceId, *, blobs: BlobStore | None = None) -> list[dict]:
     """One result per Mutation in order; after the first retry the rest are not_attempted.
 
-    A batch with an entry no result can describe raises before anything is written. blobs is where a layer.save's strokes
-    are read from; a caller that sends none leaves it out. They are read before the save's transaction, not in it: they
-    may be 32 MiB of a device's own, and the Hub has one writer.
+    A batch with an entry no result can describe raises before anything is written. blobs is where the files of a
+    layer.save and a capture.commit are looked for; a caller that sends no layer.save and stored the files itself leaves it
+    out. Strokes are read before the save's transaction, not in it: they may be 32 MiB of a device's own, and the Hub has
+    one writer. Each strokes Blob is read once for the whole batch, which may name one 200 times.
     """
     mutation_ids = [_mutation_id(mutation) for mutation in batch]
     for mutation in batch:
         _refuse_unapplied_op(mutation, blobs)
     results: list[dict] = []
+    read: dict[str, strokes.Ink | strokes.NoInk] = {}
+
+    async def look(mutation: dict) -> _Looked:
+        if blobs is None:
+            return _Looked()
+        no_file = await blobs.without_file(_blobs_of(mutation))
+        if mutation["op"] != LAYER_SAVE:
+            return _Looked(no_file)
+        named = mutation["layer"]["strokes_blob"]
+        if named not in read:
+            read[named] = await strokes.look(blobs, named)
+        return _Looked(no_file, read[named])
+
     for mutation_id, mutation in zip(mutation_ids, batch, strict=True):
         if results and results[-1]["result"] in ("retry", "not_attempted"):
             results.append({"mutation_id": mutation_id, "result": "not_attempted"})
             continue
         violations = validate("mutation/mutation", mutation)
-        ink = await strokes.look(blobs, mutation["layer"]["strokes_blob"]) if not violations and mutation["op"] == LAYER_SAVE else None
-        results.append(await db.write(lambda tx: _apply_one(tx, mutation_id, mutation, violations, device, ink)))
+        looked = _Looked() if violations else await look(mutation)
+        results.append(await db.write(lambda tx: _apply_one(tx, mutation_id, mutation, violations, device, looked)))
     return results
 
 
@@ -149,9 +181,11 @@ async def forget_old_results(db: Database, now: datetime) -> None:
 
     An older resend is judged again. A create of an Item, a Tag or a recall compares with its first payload
     and a patch with the row, so neither applies twice; a delete, a restore and a Relation create
-    have nothing to compare with and apply again. A layer.save of strokes that are not the layer's now is kept as a
-    sibling once more, and a layer.adopt is refused, as its copy exists; neither takes ink away. Accepted: on a single-user Hub an Outbox that
-    could not send for that long is rare.
+    have nothing to compare with and apply again. A layer.save that made or
+    changed its layer is judged by the layer as it is by then, which as a rule keeps the same strokes once more, as a
+    sibling. One that became a sibling is refused with id_reuse, as its mutation_id is that layer's id, and so is a
+    layer.adopt, whose copy exists: the app shows a refusal although the Hub has the handwriting. None takes ink away.
+    Accepted: on a single-user Hub an Outbox that could not send for that long is rare.
     """
     cutoff = instant(now - RESULT_RETENTION)
     await db.write(lambda tx: tx.execute("DELETE FROM applied_mutations WHERE applied_at < ?", (cutoff,)))

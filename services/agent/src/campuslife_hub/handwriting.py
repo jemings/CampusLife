@@ -8,7 +8,7 @@ is drawn when its row has no adopted_by; a root is a drawn layer without conflic
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from . import store
@@ -77,7 +77,7 @@ def _write_revision(tx: Tx, layer: dict) -> None:
     )
 
 
-def _refused(tx: Tx, sent: dict, ink: Ink | NoInk) -> Outcome | None:
+def _refused(tx: Tx, sent: dict, ink: Ink | NoInk, no_file: Collection[str]) -> Outcome | None:
     """Why a save is not applied, in the order HARNESS gives; None when it is."""
     if _was_purged(tx, sent["id"]):
         return Rejected(Reason.DELETED)
@@ -87,7 +87,7 @@ def _refused(tx: Tx, sent: dict, ink: Ink | NoInk) -> Outcome | None:
         return Rejected(Reason.ID_REUSE)
     if not has_blob(tx, target) and was_purged(tx, target):
         return Rejected(Reason.LINK_TARGET_MISSING)
-    missing = {sha256 for sha256 in (target, sent["drawing_blob"], sent["strokes_blob"]) if not has_blob(tx, sha256)}
+    missing = {sha256 for sha256 in (target, sent["drawing_blob"], sent["strokes_blob"]) if sha256 in no_file or not has_blob(tx, sha256)}
     if ink is NoInk.ABSENT:
         missing.add(sent["strokes_blob"])
     if missing:
@@ -108,12 +108,12 @@ def _continued(tx: Tx, layer_id: str, root: str, device: DeviceId, base_strokes:
     return next((layer for (data,) in rows if goes_on(layer := json.loads(data))), None)
 
 
-def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk) -> Outcome:
+def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk, no_file: Collection[str]) -> Outcome:
     """layer.save: a new layer for an id the Hub never held, the revision after base_strokes of a layer of the Device's, or
-    else a sibling of the root. ink is what strokes.look read before this transaction; a strokes_blob that came after it
-    looked is asked for again."""
+    else a sibling of the root. ink is what strokes.look read before this transaction, and no_file the Blobs that had no
+    file then; one that came since is asked for again."""
     sent = mutation["layer"]
-    refused = _refused(tx, sent, ink)
+    refused = _refused(tx, sent, ink, no_file)
     if refused is not None:
         return refused
     revision = {"drawing_blob": sent["drawing_blob"], "strokes_blob": sent["strokes_blob"], "has_ink": ink.any}
@@ -206,39 +206,44 @@ def resolve(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
 _ON_PAGES = "SELECT id, target_blob_sha256, page_number FROM annotation_layers UNION ALL SELECT id, target_blob_sha256, page_number FROM lost_annotation_layers"
 
 
+def _of_both(where: str) -> str:
+    """SQL for the pages of the drawn and the lost layers where holds of. It goes into each table's own query: SQLite reads
+    the whole table when it is put on _ON_PAGES."""
+    each = f"SELECT target_blob_sha256, page_number FROM {{}} WHERE {where}"
+    return " UNION ".join(each.format(table) for table in ("annotation_layers", "lost_annotation_layers"))
+
+
 def pages_on(runner: Tx | Snapshot, targets: Iterable[str]) -> set[Page]:
     """The pages of the PDFs that have, or had, handwriting."""
-    rows = runner.execute(
-        f"SELECT DISTINCT target_blob_sha256, page_number FROM ({_ON_PAGES}) WHERE target_blob_sha256 IN (SELECT value FROM json_each(?))", (_listed(targets),)
-    )
+    rows = runner.execute(_of_both("target_blob_sha256 IN (SELECT value FROM json_each(:targets))"), {"targets": _listed(targets)})
     return {Page(*row) for row in rows}
 
 
 def pages_holding(runner: Tx | Snapshot, sha256: str) -> set[Page]:
     """The pages a layer of which had the Blob as its strokes or drawing."""
-    rows = runner.execute(
-        f"SELECT DISTINCT target_blob_sha256, page_number FROM ({_ON_PAGES}) WHERE id IN"
-        " (SELECT id FROM annotation_layer_revisions WHERE strokes_blob = :sha256 OR drawing_blob = :sha256)", {"sha256": sha256}
-    )
+    held = "SELECT id FROM annotation_layer_revisions WHERE strokes_blob = :sha256 UNION SELECT id FROM annotation_layer_revisions WHERE drawing_blob = :sha256"
+    rows = runner.execute(_of_both(f"id IN ({held})"), {"sha256": sha256})
     return {Page(*row) for row in rows}
 
 
 @dataclass(frozen=True)
-class Unkept:
+class Written:
+    """A PDF with handwriting, for a list of them."""
+
     pdf: str
     pages: int
     last_saved_at: str
 
 
-def unkept_summaries(runner: Tx | Snapshot) -> list[Unkept]:
-    """The unkept_pdfs, the one last written on first."""
+def summaries(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[Written]:
+    """The PDFs, the one last written on first."""
     found = []
-    for pdf in unkept_pdfs(runner):
+    for pdf in pdfs:
         pages = pages_on(runner, [pdf])
         (last,) = runner.execute(
             "SELECT max(saved_at) FROM annotation_layer_revisions WHERE id IN (SELECT value FROM json_each(?))", (_listed(layers_on(runner, pages)),)
         ).fetchone()
-        found.append(Unkept(pdf, len(pages), last))
+        found.append(Written(pdf, len(pages), last))
     return sorted(found, key=lambda each: (each.last_saved_at, each.pdf), reverse=True)
 
 
@@ -250,6 +255,21 @@ def unkept_pdfs(runner: Tx | Snapshot) -> set[str]:
         " AND NOT EXISTS (SELECT 1 FROM artifacts WHERE content_blob = layer.target_blob_sha256)"
     )
     return {sha256 for (sha256,) in rows}
+
+
+def hidden_pdfs(runner: Tx | Snapshot) -> set[str]:
+    """The renditions with ink that no document opens: where two of a document have ink, a client opens the newer (HARNESS
+    "material vector")."""
+    rows = runner.execute(
+        "SELECT json_extract(data, '$.subject_ref'), content_blob FROM artifacts WHERE artifact_type = 'rendition' AND content_blob IN"
+        " (SELECT target_blob_sha256 FROM annotation_layers WHERE json_extract(data, '$.has_ink') AND json_extract(data, '$.adopted_by') IS NULL)"
+        " ORDER BY json_extract(data, '$.created_at'), id"
+    ).fetchall()
+    opened = dict(rows)
+    return {
+        pdf for _, pdf in rows
+        if pdf not in opened.values() and runner.execute("SELECT 1 FROM attachments WHERE blob_sha256 = ?", (pdf,)).fetchone() is None
+    }
 
 
 def pdfs_under(runner: Tx | Snapshot, sha256: str) -> set[str]:
