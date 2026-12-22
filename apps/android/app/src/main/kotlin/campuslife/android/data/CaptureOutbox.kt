@@ -2,8 +2,8 @@ package campuslife.android.data
 
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureCommit
-import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CaptureLink
+import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CommitAttachment
 import campuslife.wire.CommitCapture
@@ -48,8 +48,11 @@ class CaptureOutbox(
 
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
 
-    /** A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state. */
-    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer)
+    /**
+     * A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state, null
+     * while it is open and so on no way to the Hub.
+     */
+    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer?)
 
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
     enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION, PREVIOUS_HUB }
@@ -112,7 +115,7 @@ class CaptureOutbox(
                 queueSeal(id, timeline)
             }
         }
-        wrote()
+        afterCommit(wrote)
         return id
     }
 
@@ -129,7 +132,7 @@ class CaptureOutbox(
                 keep(captureId, kept, file)
             }
         }
-        wrote()
+        afterCommit(wrote)
         return id
     }
 
@@ -162,7 +165,7 @@ class CaptureOutbox(
      * A Capture with no file, url or note is refused, as the Hub would refuse it: [discard] it instead.
      */
     fun seal(captureId: String, timeline: Timeline? = null) {
-        if (db.inTransaction { queueSeal(captureId, timeline) }) wrote()
+        if (db.inTransaction { queueSeal(captureId, timeline) }) afterCommit(wrote)
     }
 
     /** Holding the transaction; false when the Capture was sealed already. */
@@ -215,10 +218,13 @@ class CaptureOutbox(
      */
     fun observeToSend(): Flow<Int> = db.captures().observeToSend()
 
-    /** The latest [limit] Captures, newest first, as they change. */
+    /** How many Captures wait on the user ([CaptureTransfer.NEEDS_ATTENTION]), as they change. */
+    fun observeNeedingAttention(): Flow<Int> = db.captures().observeNeedingAttention()
+
+    /** Every Capture that waits on the user, then the rest of the latest [limit], each newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
 
-    /** The latest [limit] Captures as they are now, newest first. */
+    /** What [observeRecent] follows, as it is now. */
     fun recent(limit: Int = RECENT): List<Listed> = db.captures().recent(limit).map(::listed)
 
     /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
@@ -233,7 +239,7 @@ class CaptureOutbox(
 
     private fun listed(row: CaptureSummary): Listed {
         val draft = wireJson.decodeFromString(CaptureCommit.serializer(), row.draft)
-        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row))
+        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row).takeIf { row.seal == Seal.SEALED.column })
     }
 
     private fun transferOf(row: CaptureSummary): CaptureTransfer {
@@ -249,7 +255,7 @@ class CaptureOutbox(
     }
 
     companion object {
-        /** How many Captures the capture screen lists. */
+        /** How many of the latest Captures the capture screen lists, besides the older ones that wait on the user. */
         const val RECENT = 50
 
         /** The id of a Capture to be made. */

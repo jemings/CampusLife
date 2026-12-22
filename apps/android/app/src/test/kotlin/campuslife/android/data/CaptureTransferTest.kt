@@ -89,6 +89,33 @@ class CaptureTransferTest {
         assertEquals(captures.recent(), runBlocking { captures.observeRecent().first() })
     }
 
+    /** "확인 필요" on home counts them all and leads to this list (#15 decision 5). */
+    @Test
+    fun `the captures that need the user come first in the list, and none is cut off however many came after`() {
+        fun note(text: String) = captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = text)
+        val refused = listOf(note("거절될 기록"), note("또 거절될 기록"))
+        sync.onResults(sync.nextBatch().map { MutationResult(it.mutationId, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA) })
+        val later = List(CaptureOutbox.RECENT + 1) { note("기록 $it") }
+
+        val listed = captures.recent()
+        assertEquals(refused.reversed() + later.drop(1).reversed(), listed.map { it.id })
+        assertEquals(runBlocking { captures.observeNeedingAttention().first() }, listed.count { it.transfer == CaptureTransfer.NEEDS_ATTENTION })
+        assertEquals(listed, runBlocking { captures.observeRecent().first() })
+    }
+
+    @Test
+    fun `what is stored is reported stored when the pass for it cannot be asked for`() {
+        val broken = CaptureOutbox(db, BlobFiles(blobDir), clock) { throw IllegalStateException("no WorkManager") }
+
+        val whole = broken.capture(Origin(OriginType.MANUAL), emptyList(), userNote = "내일 휴강")
+        val photographed = broken.open(Origin(OriginType.CAMERA))
+        broken.addFile(photographed, ABC.byteInputStream(), photo)
+        broken.seal(photographed)
+
+        assertEquals(listOf(whole to true, photographed to true), captures.views().map { it.id to it.sealed })
+        assertEquals(1, captures.fileCount(photographed))
+    }
+
     @Test
     fun `a sealed capture is committed once every blob is stored`() {
         val id = captures.open(Origin(OriginType.CAMERA), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$SESSION")))
@@ -614,6 +641,7 @@ class CaptureTransferTest {
     @Test
     fun `the captures to send are the pending, uploading and waiting ones, not one committed or refused`() {
         fun toSend() = runBlocking { captures.observeToSend().first() }
+        fun needingAttention() = runBlocking { captures.observeNeedingAttention().first() }
         assertEquals(0, toSend())
         sealedCapture(ABC)
         assertEquals(1, toSend())
@@ -629,9 +657,23 @@ class CaptureTransferTest {
         assertEquals(2, toSend())
         sync.onResults(listOf(applied(first)))
         assertEquals(1, toSend())
+        assertEquals(0, needingAttention())
         sync.onResults(listOf(MutationResult(second, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
 
         assertEquals(0, toSend())
+        assertEquals(1, needingAttention())
+    }
+
+    /** Its recording has the capture screen say so, as the status line does (#15). */
+    @Test
+    fun `a capture still open is listed as on no way to the Hub until it is sealed`() {
+        val recording = captures.open(Origin(OriginType.RECORD))
+        captures.addFile(recording, ABC.byteInputStream(), photo)
+        assertEquals(listOf<CaptureTransfer?>(null), captures.recent().map { it.transfer })
+
+        captures.seal(recording)
+
+        assertEquals(listOf<CaptureTransfer?>(CaptureTransfer.PENDING), captures.recent().map { it.transfer })
     }
 
     @Test
