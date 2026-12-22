@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +22,7 @@ class RecordStart(val refused: Boolean, val tap: () -> Unit)
 @Composable
 fun rememberRecordStart(start: () -> Unit): RecordStart {
     val context = LocalContext.current
-    var asking by rememberSaveable { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         asking = false
