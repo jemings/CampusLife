@@ -107,6 +107,7 @@
     <string name="campus_gone">다른 곳에서 지워져 고친 것을 저장할 수 없습니다.</string>
     <string name="campus_edit_gone">‘%1$s’ 항목은 다른 곳에서 지워져 고치던 것을 저장할 수 없습니다.</string>
     <string name="campus_edit_lost">‘%1$s’에 한 것을 저장하지 못했습니다. 열면 적은 것이 그대로 있습니다.</string>
+    <string name="campus_edit_awaited">‘%1$s’에 적던 것이 있습니다. Hub에서 다시 받으면 저장할 수 있습니다.</string>
     <string name="campus_awaited">Hub에서 다시 받는 중이라 아직 저장할 수 없습니다. 적은 것은 그대로 있습니다.</string>
     <string name="campus_term_gone">고른 학기가 지워졌습니다. 다른 학기나 ‘없음’을 고르면 저장할 수 있습니다.</string>
     <string name="campus_edit_kept">적던 것이 있습니다. 누르면 그대로 돌아옵니다.</string>
@@ -262,6 +263,8 @@
     <string name="inbox_gone">이 제안은 이미 결정되었거나 사라져 고친 것을 보낼 수 없습니다.</string>
     <string name="inbox_decision_lost">‘%1$s’의 결정을 저장하지 못했습니다. 다시 누르세요.</string>
     <string name="inbox_dismiss_lost">‘%1$s’의 기각을 저장하지 못했습니다. 다시 누르세요.</string>
+    <string name="inbox_edit_awaited">‘%1$s’에 고치던 것이 있습니다. Hub에서 제안을 다시 받으면 이어서 고칠 수 있습니다.</string>
+    <string name="inbox_make_awaited">‘%1$s’ 항목을 만들던 수집을 Hub에서 다시 받으면 이어서 만들 수 있습니다.</string>
     <string name="inbox_awaited">이 제안을 아직 Hub에서 다시 받지 못했습니다. 고친 것은 그대로 있고, 받으면 이어서 고칠 수 있습니다.</string>
     <string name="inbox_refused_edits">그때 고친 것은 남아 있지 않습니다. ‘다시 결정’은 처음 제안에서 시작합니다.</string>
     <string name="inbox_make_lost">‘%1$s’ 항목을 저장하지 못했습니다. 다시 누르세요.</string>
@@ -425,6 +428,8 @@
     <string name="create_lost">닫은 새 항목 ‘%1$s’ %2$d개를 이 휴대폰에 저장하지 못했습니다. 다시 만드세요.</string>
     <string name="create_lost_dismiss">닫기</string>
     <string name="told_dismiss_named">‘%1$s’ 알림 닫기</string>
+    <string name="told_discard">버리기</string>
+    <string name="told_discard_named">‘%1$s’에 적던 것 버리기</string>
     <string name="told_open">열기</string>
     <string name="told_open_named">‘%1$s’ 열기</string>
     <string name="create_repeat_start">시작 시각 (HH:mm)</string>

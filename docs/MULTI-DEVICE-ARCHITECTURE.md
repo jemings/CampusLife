@@ -169,7 +169,8 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 - Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
 - 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다. 15분 주기 pass와 변경 뒤에 요청하는 pass가 있습니다. 50 MB가 넘는 Blob은 사용자가 허락하지 않으면 요금제 없는 네트워크를 기다립니다(D7).
 - 알림은 각 기기의 AlarmManager에 예약합니다. 수업 전 알림의 리드 시간은 장치 설정이고, 정확 알람 권한이 없으면 근사 알람 두 개를 겁니다(D19, D25). 완료한 Item의 리마인더는 걸지 않습니다(D39).
-- "할 일" 탭은 날짜가 있는 Item의 목록, 체크와 되돌리기, Item 화면의 진행·리마인더·마감 편집, task·event 생성(한 번 또는 매주 반복)입니다. 모든 쓰기는 Outbox의 Mutation이고 `seen`은 화면이 그린 값입니다. 반복의 N개는 로컬 트랜잭션 하나로 넣고, Hub가 거절할 값은 큐에 넣기 전에 거절합니다(D18, D39).
+- "할 일" 목적지는 날짜가 있는 Item의 목록, 체크와 되돌리기, Item 화면의 진행·리마인더·마감 편집, task·event 생성(한 번 또는 매주 반복)입니다. 모든 쓰기는 Outbox의 Mutation이고 `seen`은 화면이 그린 값입니다. 반복의 N개는 로컬 트랜잭션 하나로 넣고, Hub가 거절할 값은 큐에 넣기 전에 거절합니다(D18, D39).
+- 화면 배치는 기기가 아니라 창의 크기와 자세로 정합니다. 좁거나 낮은 창은 아래 바와 한 칸, 넓은 창은 Rail과 두 칸이고, 두 칸은 책처럼 반쯤 접은 힌지에서 갈라집니다(D40).
 - 장치 토큰은 백업에서 빠지는 vault 파일에 Keystore 키로 봉인하고, 앱 데이터는 클라우드 백업과 기기 이전에서 모두 뺍니다. 앱 잠금은 없습니다(D25).
 - 사용자에게 보이는 설정, 이 기기에 남는 데이터, 보존 동작은 `apps/android/README.md`에 있습니다.
 
@@ -217,7 +218,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
   - `NavigationSplitView` 사이드바: Inbox, 수집, 강의, Hub의 자료, 노트, 충돌, 확인 필요, 알림, Hub 연결, 동기화. 창마다 고른 줄과 자료 화면의 과목·문서·쪽을 `SceneStorage`로 보존합니다.
   - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진으로 갑니다. 녹음 재생 옆에 그 세그먼트의 전사가 있습니다.
 - 이어서 할 것:
-  - 3-pane study workspace(중앙 PDF viewer, 우측 AI 노트·근거 inspector, 하단 transcript timeline), 키보드, 포인터, 접근성: #15
+  - 3-pane study workspace(중앙 PDF viewer, 우측 AI 노트·근거 inspector, 하단 transcript timeline), 키보드, 포인터, 접근성: #178
   - Pencil toolbar와 필기 레이어: #17
 
 iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Manager에 반응해야 합니다. 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 [사내] #115가 정합니다. #16은 그것 없이 시뮬레이터로 마쳤습니다(DECISIONS O7, D37).
