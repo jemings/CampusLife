@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.content.Context
+import android.view.View
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -70,6 +72,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +95,7 @@ class LecturesScreenTest {
     private lateinit var rig: LecturesRig
     private lateinit var model: LecturesModel
     private lateinit var back: OnBackPressedDispatcher
+    private lateinit var view: View
     private var layout by mutableStateOf(ONE_PANE)
 
     private val unfound = text(R.string.lectures_unfound, 7)
@@ -116,6 +120,7 @@ class LecturesScreenTest {
         layout = panes
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            view = LocalView.current
             LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier ->
                 viewings += viewing
                 val first = viewing.first(PAGES)
@@ -383,9 +388,12 @@ class LecturesScreenTest {
         waitUntil { compose.onAllNodesWithContentDescription(cited).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(cited).performScrollTo().performClick()
         waitFor(text(R.string.player_pause))
+        // A dark screen would stop it.
+        assertTrue(compose.runOnIdle { view.keepScreenOn })
 
         compose.runOnIdle { rig.sounds.lost!!(Stop.HEADPHONES) }
         waitFor(text(R.string.player_headphones))
+        assertFalse(compose.runOnIdle { view.keepScreenOn })
 
         rig.recording.value = true
         waitFor(text(R.string.player_recording))
