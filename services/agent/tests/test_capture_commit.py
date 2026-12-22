@@ -2,6 +2,7 @@ import copy
 import uuid
 
 import pytest
+from blob_files import lose_file
 from campuslife_contracts import Rule, RuleViolation, SchemaViolation, validate
 from conftest import contract_fixture
 
@@ -156,7 +157,7 @@ async def test_a_commit_naming_a_blob_whose_file_is_gone_asks_for_it_again(db, d
     capture = await text_capture(blob_store, tmp_path)
     lost = capture["attachments"][0]["blob_sha256"]
     data = blob_store.path_of(lost).read_bytes()
-    blob_store.path_of(lost).unlink()
+    lose_file(blob_store, lost)
     mutation = commit(capture)
 
     [asked] = await mutations.apply(db, [mutation], device, blobs=blob_store)
