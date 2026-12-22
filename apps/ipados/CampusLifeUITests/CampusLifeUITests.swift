@@ -301,7 +301,7 @@ final class CampusLifeUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
         let progress = element(app, "item.progress")
         XCTAssertTrue(progress.waitForExistence(timeout: Self.wait), "the Item does not open")
-        XCTAssertTrue(eventually { progress.label.contains("끝냄") }, progress.label)
+        XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("끝냄") }, progress.debugDescription)
 
         open(app, section: "inbox")
         let accept = element(app, "inbox.accept")
