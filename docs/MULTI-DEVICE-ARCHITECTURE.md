@@ -192,10 +192,10 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 ## 6. 불변 데이터와 Annotation
 
 - Capture, Attachment, Blob, Artifact는 불변입니다. 파일 교체는 새 Blob + `supersedes` Relation입니다.
-- 필기는 `AnnotationLayer(target_blob, page_number, author_device)` 단위이고 작성자가 하나라서 정상 경로에서는 충돌이 없습니다. 화면에서는 같은 페이지의 레이어를 겹쳐 그립니다(D12).
-- 기기를 바꾸면 `layer.adopt`로 이어 씁니다. 예외적으로 rev가 맞지 않으면 형제 레이어(`conflict_of`)로 보존하고 사용자가 고릅니다.
+- 필기는 `AnnotationLayer(target_blob, page_number, author_device)` 단위이고 작성자가 하나라서 정상 경로에서는 충돌이 없습니다. 화면에서는 같은 페이지의 레이어를 adopt된 원본만 빼고 겹쳐 그립니다(D12·D42). 한 장치가 한 페이지에 둘 이상 가질 수 있어 레이어는 id로 구별합니다.
+- 기기를 바꾸면 `layer.adopt`로 이어 씁니다. 예외적으로 `base_strokes`가 지금 strokes와 맞지 않으면 형제 레이어(`conflict_of`)로 보존하고 사용자가 고릅니다(D42).
 - payload는 PencilKit 원본과 `strokes.v1.json`(정규화 좌표) 두 가지입니다. overlay PDF는 Hub가 strokes로 렌더링합니다.
-- PPT·DOCX·HWP는 Hub가 만든 PDF 렌디션 위에 필기하며, 필기가 붙은 렌디션은 pin됩니다.
+- PPT·DOCX·HWP는 Hub가 만든 PDF 렌디션 위에 필기하며, 필기가 남아 있는 동안 새 렌디션보다 그 렌디션을 먼저 엽니다(D42).
 
 ## 7. iPadOS Native Study Client
 

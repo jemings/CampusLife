@@ -156,12 +156,12 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 - `fixtures/material/*.json`: `{"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...], "layers": [<annotation_layer/annotation_layer>, ...], "expected": {"material": <이름>, "blob": <sha256>}}`. `artifacts`와 `layers`는 계약에 맞는 행이고 각각 id가 겹치지 않습니다. `layers`는 클라이언트가 가진 레이어 행 전부이고, tombstone이 된 레이어는 행이 없으므로 들어가지 않습니다. `blob`은 Blob을 여는 `original`·`rendition`에만 있습니다.
 - 규칙(위에서부터 처음 맞는 것):
   1. `detected_mime`이 `application/pdf`면 `original`이고, `blob`은 Attachment의 `blob_sha256`입니다. 렌디션이 있어도 원본입니다(`a_pdf_opens_itself_beside_a_rendition`).
-  2. 그 Blob의 렌디션, 곧 subject_ref `blob:<blob_sha256>`·artifact_type `rendition`인 Artifact가 있으면 `rendition`이고, `blob`은 고른 것의 `content_blob`입니다. 그 가운데 필기가 있는 것, 곧 `target_blob_sha256`이 그 `content_blob`이고 `has_ink`가 참인 레이어가 있는 것이 하나라도 있으면 그것들 가운데서, 없으면 전부 가운데서 current(위 "current vector")를 고릅니다(#17 결정 4·13). 변환기가 바뀌어 새 렌디션이 와도 옛 렌디션에 쓴 필기가 보이게 하기 위해서입니다(`a_rendition_written_on_opens_over_a_newer_one`). 획을 모두 지운 레이어는 렌디션을 붙잡지 않고(`an_erased_layer_does_not_hold_a_rendition`), 다시 쓰면 붙잡습니다(`a_layer_written_again_holds_its_rendition`). 형제 레이어(`conflict_of`)와 adopt된 원본(`adopted_by`)도 똑같이 셉니다. 형식은 보지 않습니다. 더 새 Hub가 더 많은 형식을 렌디션할 수 있기 때문입니다(`a_rendition_of_a_type_this_build_does_not_render`, `a_rendition_opens_before_the_type_is_known`). 렌디션 사이의 순서는 current vector가 맡고 여기서 다시 다루지 않습니다.
+  2. 그 Blob의 렌디션, 곧 subject_ref `blob:<blob_sha256>`·artifact_type `rendition`인 Artifact가 있으면 `rendition`이고, `blob`은 고른 것의 `content_blob`입니다. 그 가운데 필기가 있는 것, 곧 `target_blob_sha256`이 그 `content_blob`이고 `has_ink`가 참이고 `adopted_by`가 없는 레이어가 있는 것이 하나라도 있으면 그것들 가운데서, 없으면 전부 가운데서 current(위 "current vector")를 고릅니다(#17 결정 4·14). 변환기가 바뀌어 새 렌디션이 와도 옛 렌디션에 쓴 필기가 보이게 하기 위해서입니다(`a_rendition_written_on_opens_over_a_newer_one`). 획을 모두 지운 레이어는 렌디션을 붙잡지 않고(`an_erased_layer_does_not_hold_a_rendition`), 다시 쓰면 붙잡습니다(`a_layer_written_again_holds_its_rendition`). 형제 레이어(`conflict_of`)도 똑같이 셉니다. adopt된 원본(`adopted_by`)은 세지 않습니다(`an_adopted_layer_holds_nothing`): 복사본이 같은 Blob에 있어 대신 붙잡고(`the_copy_of_an_adopted_layer_holds_its_rendition`), 복사본에서 획을 모두 지우면 놓습니다(`an_adopted_layer_erased_in_its_copy_holds_nothing`). 형식은 보지 않습니다. 더 새 Hub가 더 많은 형식을 렌디션할 수 있기 때문입니다(`a_rendition_of_a_type_this_build_does_not_render`, `a_rendition_opens_before_the_type_is_known`). 렌디션 사이의 순서는 current vector가 맡고 여기서 다시 다루지 않습니다.
   3. `detected_mime`이 없으면 `identifying`입니다. `declared_mime`은 보낸 쪽의 말이라 보지 않습니다(`a_declared_pdf_is_identifying`).
   4. `detected_mime`이 Hub 변환기가 렌디션하는 형식이면 `no_rendition`입니다: DOCX, PPTX, XLSX(`application/vnd.openxmlformats-officedocument.{wordprocessingml.document, presentationml.presentation, spreadsheetml.sheet}`), DOC(`application/msword`), PPT(`application/vnd.ms-powerpoint`), XLS(`application/vnd.ms-excel`), HWP(`application/x-hwp`), HWPX(`application/hwp+zip`). 형식마다 vector가 하나씩 있습니다(`no_rendition_of_<형식>_yet`). 목록 자체는 `fixtures/rendered_media_types/converters.json` 하나에 둡니다(아래).
   5. 그 밖은 `unsupported`입니다(`an_image_is_unsupported`, `unknown_bytes_are_unsupported`, `an_archive_is_unsupported`).
 - 렌디션이 없는 이유(job이 blocked·failed인지, 변환기가 없는지)는 이 규칙이 말하지 않습니다. #8의 `processing_summary`가 맡습니다.
-- Python 참조 함수: `campuslife_contracts.material(attachment, artifacts, layers=()) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts, layers)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:layers:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. `layers`는 typed `AnnotationLayer`이고 기본값이 빈 목록이라, 레이어를 아직 읽지 않는 화면은 전처럼 current를 엽니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
+- Python 참조 함수: `campuslife_contracts.material(attachment, artifacts, layers) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts, layers)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:layers:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. `layers`는 typed `AnnotationLayer`이고 기본값이 없습니다. 레이어를 아직 읽지 않는 화면은 빈 목록을 적어 넘기고 전처럼 current를 엽니다. 기본값이 있으면 호출 자리 하나를 빠뜨려도 컴파일되고 필기가 가려집니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
 - 하네스는 모든 vector에 대해 결과의 `material`과 `blob`이 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 - `fixtures/rendered_media_types/converters.json`: `{"types": [<detected_mime>, ...]}`, 위 4번의 형식 목록입니다. 정렬돼 있고 겹치지 않습니다. 세 언어는 각자 상수로 목록을 들고(Python `RENDERED_MEDIA_TYPES`, Kotlin `Material.RENDERED_MEDIA_TYPES`, Swift `Material.renderedMediaTypes`), 하네스가 그 상수와 이 파일이 같은 집합인지 봅니다. 그래서 한 언어에만 형식을 더하거나 빼면 그 언어의 시험이 실패합니다. Hub 시험(`test_extractors.py`)은 soffice와 H2Orestart를 찾은 probe로 `default_registry`를 부르고, 그것이 `build_registry`에 넘긴 추출기 가운데 `kind == "render"`인 것의 입력 형식이 Python 상수와 같은지 봅니다. 그래서 레지스트리에 변환기를 더하면 그 형식도 목록에 있어야 합니다.
 
@@ -239,24 +239,108 @@ Hub는 거절을 `mutation_id`로 기억합니다. 그래서 거절된 Mutation�
 
 PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 셋입니다.
 
-- **레이어 행** `annotation_layer/annotation_layer`: changes의 entity `annotation_layer`. 쪽은 1부터 셉니다. `has_ink`·`author_device_id`·`conflict_of`·`adopted_by`는 Hub가 적습니다. `layer.resolve`에서 진 레이어는 tombstone으로 옵니다.
+- **레이어 행** `annotation_layer/annotation_layer`: changes의 entity `annotation_layer`. 쪽은 1부터 셉니다. `has_ink`·`author_device_id`·`conflict_of`·`adopted_by`는 Hub가 적습니다. `layer.resolve`에서 진 레이어는 tombstone으로 옵니다. 레이어는 id로만 구별합니다. adopt한 뒤나 `both`를 고른 뒤에는 한 장치가 한 쪽에 레이어를 둘 이상 가질 수 있습니다.
 - **`strokes.v1`** `annotation_layer/strokes`: `strokes_blob`이 가리키는 JSON 파일의 내용입니다. 좌표와 굵기를 읽는 데 필요한 `page_box`가 이 안에만 있으므로, 그리는 쪽은 레이어 행을 보지 않습니다.
-- **op 셋** `layer.save`·`layer.adopt`·`layer.resolve`(`mutation/mutation`). `annotation_layer`는 `create`·`patch`·`delete`·`restore`의 entity가 아닙니다. 형제 레이어가 생겨도 결과는 `applied`이고, 클라이언트는 피드에서 id = `mutation_id`인 행으로 압니다. `base_strokes`는 필수이고 첫 저장이면 `null`이므로, 멤버를 빼지 않고 `null`을 씁니다.
+- **op 셋** `layer.save`·`layer.adopt`·`layer.resolve`(`mutation/mutation`). `annotation_layer`는 `create`·`patch`·`delete`·`restore`의 entity가 아닙니다. `base_strokes`는 필수이고 첫 저장이면 `null`이므로, 멤버를 빼지 않고 `null`을 씁니다.
 
-`strokes.v1`의 좌표는 PDF 사용자 공간의 점 `(X, Y)`(원점 좌하단)를 CropBox `[left, bottom, right, top]`와 쪽의 `/Rotate`로 옮긴 표시 방향 좌표입니다. `u = (X - left) / (right - left)`, `v = (top - Y) / (top - bottom)`일 때:
+### 레이어 op의 적용 규칙
+
+세 op의 규칙 전부를 여기에만 적습니다(#17 결정 1·13·14). 스키마의 설명과 D42는 이 절을 가리킵니다.
+
+**쓰는 말.**
+- _그리는 레이어_: tombstone이 아니고 `adopted_by`가 없는 행.
+- _뿌리_: `conflict_of`가 없는 그리는 레이어. **`conflict_of`는 언제나 뿌리를 가리킵니다.** 형제의 형제는 없습니다. 어떤 레이어의 뿌리는 `adopted_by`, `layer.resolve`에서 남은 쪽, `conflict_of`를 끝까지 따라가서 찾습니다.
+- _purge한 id_: purge로 행이 지워진 레이어의 id와, purge한 레이어를 adopt하려다 거절된 복사본의 id. Hub는 이 id를 기억합니다.
+
+**`layer.save`**는 위에서부터 처음 맞는 것으로 답합니다.
+
+| | 조건 | 답 |
+|---|---|---|
+| 거절 | `layer.id`가 purge한 id. 같은 PDF가 다시 들어와 있어도 같음 | `rejected{deleted}` |
+| 거절 | 그 id의 레이어가 있는데 `target_blob_sha256`이나 `page_number`가 첫 save와 다름 | `rejected{id_reuse}` |
+| 거절 | 대상 PDF Blob을 purge했음 | `rejected{link_target_missing}` |
+| 보류 | `drawing_blob`·`strokes_blob`이나, purge한 적 없는 대상 PDF Blob이 Hub에 없음 | `retry{missing_blobs}`, 없는 것을 모두 적음 |
+| 거절 | `strokes_blob`이 `strokes`로 읽히지 않거나 32 MiB를 넘음 | `rejected{schema}` |
+| ① | Hub가 그 id를 가진 적이 없음(`base_strokes`가 무엇이든) | 그 id로 만듦. `applied` |
+| ② | 호출자가 작성자이고, 그리는 레이어이고, `base_strokes`가 지금 `strokes_blob`과 같음 | 그 레이어를 바꿈. `applied` |
+| ③ | 뿌리와 그 형제 가운데, 호출자가 썼고 지금 `strokes_blob`이 `base_strokes`와 같은 것이 있음 | 그것을 바꿈. 둘 이상이면 id가 가장 작은 것. `applied` |
+| ④ | 그 밖 | id가 `mutation_id`, 작성자가 호출자, `conflict_of`가 뿌리인 형제를 만듦. `applied`. 단 Hub가 그 `mutation_id`를 레이어 id로 가진 적이 있으면 `rejected{id_reuse}` |
+
+- ①이 없으면 레이어가 없던 백업으로 복원한 Hub가, 다시 온 save를 모두 거절하고 그 답을 기억합니다. ③이 없으면 형제가 된 save 뒤의 save마다 형제가 하나씩 더 생깁니다.
+
+**`layer.adopt`**는 `id`(복사본의 id)를 먼저 봅니다.
+
+| 조건 | 답 |
+|---|---|
+| `id`를 Hub가 레이어 id로 가진 적이 있음 | `rejected{id_reuse}` |
+| `source_id`가 purge한 id | `rejected{deleted}`. **`id`도 purge한 id로 기억함** |
+| `source_id`를 Hub가 가진 적이 없음 | `rejected{link_target_missing}`. 다음 `layer.save`가 ①로 복사본을 만듦 |
+| 원본이 그리는 레이어 | 복사본을 만들고 원본에 `adopted_by`를 적음. 원본을 가리키던 형제는 복사본을 가리킴. 원본이 형제였으면 복사본이 그 `conflict_of`를 잇고 원본의 것은 없어짐. `applied` |
+| 원본이 이미 adopt됐거나 `layer.resolve`에서 졌음 | 원본의 마지막 strokes를 뿌리의 형제로 복사함. `applied` |
+
+**`layer.resolve`**는 언제나 `applied`입니다. 다음이 모두 맞을 때만 바꿉니다: `sibling_id`와 `original_id`가 모두 그리는 레이어이고, 형제의 `conflict_of`가 `original_id`이고, 두 레이어의 지금 `strokes_blob`이 `sibling_strokes`·`original_strokes`와 같습니다. 하나라도 다르면 아무것도 바꾸지 않습니다. `conflict_of`가 남아 있으므로 앱이 지금 모습으로 다시 묻습니다.
+- `both`: 형제의 `conflict_of`를 없앱니다.
+- `sibling`·`original`: 고른 쪽이 `conflict_of` 없이 남고 다른 쪽은 tombstone이 됩니다. 진 레이어를 가리키던 형제는 남은 레이어를 가리킵니다.
+
+**전수 표.** op마다, 대상 레이어가 있을 수 있는 여섯 상태의 답입니다. 규칙 모형(#17 PR1)이 만든 표이고, PR2의 시험이 한 칸씩 확인합니다. _맞음_ 은 호출자가 작성자이고 `base_strokes`가 지금(진 레이어면 마지막) strokes와 같은 것, _다름_ 은 작성자나 `base_strokes`가 다른 것입니다. 두 Blob은 있고 읽힌다고 봅니다. 다른 형제는 없다고 봅니다.
+
+| `layer.id`의 상태 | PDF 있음, 맞음 | PDF 있음, 다름 | PDF가 없고 purge한 적 없음 | PDF를 purge했음 |
+|---|---|---|---|---|
+| 가진 적 없음 | ① | ① | `retry` | `link_target_missing` |
+| 뿌리 | ② | ④ | 없는 경우 | 없는 경우 |
+| 형제 | ② | ④ | 없는 경우 | 없는 경우 |
+| adopt된 원본 | ④ | ④ | 없는 경우 | 없는 경우 |
+| resolve에서 진 레이어 | ④ | ④ | 없는 경우 | 없는 경우 |
+| purge함 | `deleted` | `deleted` | `deleted` | `deleted` |
+
+_없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 함께 지웁니다. _다름_ 이라도 `base_strokes`가 뿌리나 형제 가운데 호출자의 것과 같으면 ③입니다.
+
+| 상태 | `layer.adopt`의 `source_id`(`id`는 새것) | `layer.resolve`의 `sibling_id`(나머지는 본 대로) |
+|---|---|---|
+| 가진 적 없음 | `link_target_missing` | `applied`, 바꾸지 않음 |
+| 뿌리 | `applied`, 복사본에 `conflict_of` 없음 | `applied`, 바꾸지 않음 |
+| 형제 | `applied`, 복사본이 `conflict_of`를 이음 | `applied`, 바꿈 |
+| adopt된 원본 | `applied`, 복사본이 뿌리의 형제 | `applied`, 바꾸지 않음 |
+| resolve에서 진 레이어 | `applied`, 복사본이 뿌리의 형제 | `applied`, 바꾸지 않음 |
+| purge함 | `deleted`, `id`도 purge한 id | `applied`, 바꾸지 않음 |
+
+`layer.adopt`의 `id`가 가진 적 있는 것이면 원본의 상태와 상관없이 `id_reuse`입니다.
+
+**무작위 순서로 지킬 조건.** PR2는 세 장치가 쓰고, 나눠 보내고, 받고, adopt하고, resolve하고, Hub가 복원하고 PDF를 purge하는 순서를 무작위로 만들어 op마다 확인합니다.
+1. 그리는 레이어에 있던 획은, 그 save가 `base_strokes`에서 지웠거나 그 resolve가 보고 고른 쪽의 것일 때만 화면에서 사라집니다.
+2. `applied`인 save의 획은 모두 그리는 레이어에 있습니다.
+3. 형식이 맞고 대상과 쪽이 첫 save와 같은 save는, 대상 PDF가 Hub에 있으면 purge한 id이거나 `mutation_id`가 이미 쓰인 레이어 id일 때만 거절됩니다. PDF가 없어도 purge한 적이 없으면 거절되지 않습니다.
+4. `conflict_of`는 뿌리를 가리키고, `adopted_by`가 있는 행에는 `conflict_of`가 없습니다. `adopted_by`를 따라가면 언제나 뿌리에 닿습니다.
+5. 앞의 save의 strokes를 `base_strokes`로 잇는 save의 줄은 형제를 많아야 하나 만듭니다.
+6. 같은 op를 다시 보내면 아무것도 바뀌지 않습니다.
+7. 보관한 Mutation을 모두 다시 보낸 뒤에는, `applied`였던 획이 1번의 까닭 없이 빠져 있지 않습니다.
+8. **지운 획은 되살아나지 않습니다.** purge한 레이어에 있던 획이 뒤의 save나 adopt로 돌아오지 않습니다. 예외는 하나입니다. 그 레이어가 없던 백업으로 복원한 Hub는 나중에 온 획이 지운 내용인지 알 수 없습니다(D42).
+
+**앱이 지킬 것.**
+- 형제가 생겨도 결과는 `applied`이므로 피드로 압니다. id가 `mutation_id`인 행만 찾으면 ③을 놓칩니다. 자기가 쓴 레이어 가운데 `strokes_blob`이 방금 보낸 것과 같은 행이 이어 쓸 레이어입니다.
+- 거절된 save의 `drawing_blob`과 `strokes_blob`은 지우지 않습니다.
+- 모르는 `v`나 모르는 멤버가 든 레이어는 그리기만 하고 고쳐 저장하지 않습니다. 고쳐 저장하면 모르는 내용이 사라집니다.
+- `retry{missing_blobs}`에 대상 PDF가 있으면 두 Blob과 똑같이 올립니다.
+
+이 계약만 있고 op를 적용하지 않는 Hub(#17 PR1 뒤, PR2 전)는 세 op 가운데 하나라도 든 배치를 400으로 거부하고 아무것도 쓰지 않습니다. 앱은 400을 받은 Mutation도 거절함으로 옮기고 스스로 다시 보내지 않습니다. 이 계약보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억합니다. 그래서 앱은 Hub가 op를 적용한다고 `GET /v1/hub`로 말할 때부터 보냅니다. 그 목록은 PR2가 더합니다.
+
+### `strokes.v1`의 좌표와 점
+
+좌표는 PDF 사용자 공간의 점 `(X, Y)`(원점 좌하단)를 쪽 상자 `[left, bottom, right, top]`와 회전으로 옮긴 표시 방향 좌표입니다. **쪽 상자는 CropBox와 MediaBox의 교집합이고, CropBox가 없으면 MediaBox입니다.** 회전은 `/Rotate`를 360으로 나눈 나머지(0 이상)입니다. -90은 270, 450은 90입니다. `u = (X - left) / (right - left)`, `v = (top - Y) / (top - bottom)`일 때:
 
 | `rotation` | `x` | `y` | `page_box` |
 |---|---|---|---|
-| 0 | `u` | `v` | CropBox의 너비, 높이 |
+| 0 | `u` | `v` | 쪽 상자의 너비, 높이 |
 | 90 | `1 - v` | `u` | 높이, 너비 |
 | 180 | `1 - u` | `1 - v` | 너비, 높이 |
 | 270 | `v` | `1 - u` | 높이, 너비 |
 
-- fixture `annotation_layer/strokes/cropped_page_turned_<회전>` 넷은 CropBox가 있는 한 쪽의 같은 자리 셋을 네 회전으로 담고, `tests/test_strokes.py`가 위 식과 맞춥니다. 셋째 점은 쪽 밖입니다. 쪽 밖의 점은 double이 담는 값이면 그대로 두고 그릴 때 자릅니다.
-- 점의 `width`는 그 점에서 획의 `width`를 대신합니다(필압). 단위는 `page_box`의 pt입니다.
+- 이 식을 `tests/test_strokes.py`가 fixture와 맞춥니다. `cropped_page_turned_<회전>` 넷은 CropBox가 있는 한 쪽을 네 회전으로 담고, `page_turned_by_minus_90`은 `/Rotate -90`, `page_whose_crop_box_passes_its_media_box`는 MediaBox보다 큰 CropBox, `page_without_a_crop_box`는 원점이 0이 아닌 MediaBox만 있는 쪽입니다. 각 fixture의 마지막 점은 쪽 밖입니다. 쪽 밖의 점은 그대로 두고 그릴 때 자릅니다.
+- **점은 곡선 위의 점입니다.** 읽는 쪽은 이웃한 점을 선분으로 잇고, 굵기와 `opacity`는 두 점 사이에서 직선으로 변하며, 끝은 둥급니다. 점 하나는 그 굵기의 둥근 점입니다. PencilKit의 `PKStrokePath`가 담는 control point는 곡선 위에 있지 않으므로 그대로 적지 않고, 곡선에서 촘촘히 뽑아 적습니다.
+- 점의 `width`는 그 점에서 획의 `width`를 대신합니다(필압). 단위는 `page_box`의 pt입니다. 점의 `opacity`(0–1)는 `color`의 알파에 곱하고, 없으면 1입니다.
+- 상한: 좌표는 ±100, 굵기와 쪽 크기는 1,000,000 pt, 파일은 32 MiB입니다. 넓힐 수는 있어도 좁힐 수는 없습니다. 쓰는 쪽은 좌표를 소수 5자리로 반올림합니다. 파일 크기는 스키마가 보지 못하므로 Hub가 봅니다.
 - 모르는 `ink`는 `pen`처럼 그립니다. 모르는 멤버는 무시하고, `v`가 더 큰 파일도 아는 멤버로 읽습니다.
-
-이 계약만 있고 op를 적용하지 않는 Hub(#17 PR1 뒤, PR2 전)는 세 op 가운데 하나라도 든 배치를 400으로 거부하고 아무것도 쓰지 않습니다. 이 계약보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억하므로, 클라이언트는 Hub가 op를 적용하는 버전이 된 뒤에 보내기 시작합니다.
+- **획이 아닌 내용을 담는 쓰는 쪽은 `v`를 올립니다.** 글만 있는 쪽을 `v: 1`로 쓰면 옛 Hub가 `has_ink`를 거짓으로 적어, 그 쪽의 렌디션이 새 렌디션에 가려집니다(`forward/annotation_layer/strokes/text_notes_in_a_newer_version`).
 
 ## Artifact 본문
 
