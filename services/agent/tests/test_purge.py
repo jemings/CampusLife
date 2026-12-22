@@ -977,6 +977,23 @@ async def test_content_two_artifacts_share_reaches_what_was_made_of_it_only_when
     assert seen == [[fork], [], [fork]]
 
 
+async def test_content_that_stays_with_another_artifact_is_not_traced_to_what_the_removed_one_was_made_of(db, device, blob_store, tmp_path):
+    """As while the note is there: the purge of a source of content another Artifact keeps does not take what was made of it."""
+    a, b, e = [await store_bytes(blob_store, tmp_path, name) for name in (b"file a", b"file b", b"file e")]
+    await commit_files(db, device, a, b, e)
+    one = await made(db, blob_store, tmp_path, "see.a", f"blob:{a}", [a, e], b"nothing on it")
+    await made(db, blob_store, tmp_path, "see.b", f"blob:{b}", [b], b"nothing on it")
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{one['id']}", [one["content_blob"], a], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+
+    seen = []
+    for sha in (a, e, b):
+        seen.append([each.id for each in (await db.read(lambda snap, sha=sha: purge.plan(snap, sha))).dependents])
+        await purge.purge_blob(db, blob_store, sha, hooks=PurgeHooks())
+
+    assert seen == [[fork], [], [fork]]
+
+
 async def test_the_journal_keeps_ids_and_hashes_of_what_went_and_the_rest_reads_as_before(db, device, blob_store, tmp_path):
     made_ = await chain(db, device, blob_store, tmp_path)
     purged = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=PurgeHooks())
