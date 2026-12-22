@@ -123,6 +123,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
   - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
   - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
 ### 3.4 동기화 시점
@@ -233,7 +234,7 @@ iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Mana
 장치별로 다음을 보여 줍니다(heartbeat 기반).
 - last_seen_at, last_successful_sync_at
 - pending_upload_count, pending_mutation_count, rejected_mutation_count(클라이언트의 rejected 목록에 있는 Mutation 수, §3.3, D24)
-  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`이 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
+  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`, 달라는 Blob이 없어 포기한 `layer.save`가 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
   - 열린 ConflictRecord 수는 클라이언트가 보내지 않습니다. Hub가 세어 admin `/api/status`의 `conflicts.open`, 장치 화면, 로컬 UI의 `Conflicts (N)`에 보입니다(D1).
 - last_error, retry_after
 - app_version, platform

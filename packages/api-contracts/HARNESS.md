@@ -250,15 +250,16 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 **쓰는 말.**
 - _그리는 레이어_: tombstone이 아니고 `adopted_by`가 없는 행.
 - _뿌리_: `conflict_of`가 없는 그리는 레이어. **`conflict_of`는 언제나 뿌리를 가리킵니다.** 형제의 형제는 없습니다. 어떤 레이어의 뿌리는 `adopted_by`, `layer.resolve`에서 남은 쪽, `conflict_of`를 끝까지 따라가서 찾습니다.
-- _purge한 id_: purge로 행이 지워진 레이어의 id와, purge한 레이어를 adopt하려다 거절된 복사본의 id. Hub는 이 id를 기억합니다.
+- _purge한 id_: purge로 지운 레이어(adopt된 원본과 진 레이어도 포함)의 id와, purge한 레이어를 adopt하려다 거절된 복사본의 id. Hub는 이 id를 기억합니다.
+- _가진 적이 있음_: 그 id의 행(adopt된 원본도 포함)이나 tombstone이 있거나, purge한 id임. 복원하면 이 기억도 백업의 것으로 돌아갑니다.
 
 **`layer.save`**는 위에서부터 처음 맞는 것으로 답합니다.
 
 | | 조건 | 답 |
 |---|---|---|
 | 거절 | `layer.id`가 purge한 id. 같은 PDF가 다시 들어와 있어도 같음 | `rejected{deleted}` |
-| 거절 | 그 id의 레이어가 있는데 `target_blob_sha256`이나 `page_number`가 첫 save와 다름 | `rejected{id_reuse}` |
-| 거절 | 대상 PDF Blob을 purge했음 | `rejected{link_target_missing}` |
+| 거절 | 그 id를 가진 적이 있는데 `target_blob_sha256`이나 `page_number`가 그 레이어의 것과 다름. adopt된 원본과 tombstone도 봄 | `rejected{id_reuse}` |
+| 거절 | 대상 PDF Blob이 지금 Hub에 없고, purge한 적이 있음. purge한 뒤 다시 넣은 PDF면 해당 없음 | `rejected{link_target_missing}` |
 | 보류 | `drawing_blob`·`strokes_blob`이나, purge한 적 없는 대상 PDF Blob이 Hub에 없음 | `retry{missing_blobs}`, 없는 것을 모두 적음 |
 | 거절 | `strokes_blob`이 `strokes`로 읽히지 않거나 32 MiB를 넘음 | `rejected{schema}` |
 | ① | Hub가 그 id를 가진 적이 없음(`base_strokes`가 무엇이든) | 그 id로 만듦. `applied` |
@@ -266,7 +267,7 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 | ③ | 뿌리와 그 형제 가운데, 호출자가 썼고 지금 `strokes_blob`이 `base_strokes`와 같은 것이 있음 | 그것을 바꿈. 둘 이상이면 id가 가장 작은 것. `applied` |
 | ④ | 그 밖 | id가 `mutation_id`, 작성자가 호출자, `conflict_of`가 뿌리인 형제를 만듦. `applied`. 단 Hub가 그 `mutation_id`를 레이어 id로 가진 적이 있으면 `rejected{id_reuse}` |
 
-- ①이 없으면 레이어가 없던 백업으로 복원한 Hub가, 다시 온 save를 모두 거절하고 그 답을 기억합니다. ③이 없으면 형제가 된 save 뒤의 save마다 형제가 하나씩 더 생깁니다.
+- ①이 없으면 레이어가 없던 백업으로 복원한 Hub가, 다시 온 save를 모두 거절하고 그 답을 기억합니다. ③이 없으면 형제가 된 save 뒤의 save마다 형제가 하나씩 더 생깁니다. ③이 있어도, 이어 쓰던 레이어가 그사이 resolve되거나 adopt되면 형제가 또 생길 수 있습니다(아래 조건 5). 획이 겹칠 뿐 잃지는 않습니다.
 
 **`layer.adopt`**는 `id`(복사본의 id)를 먼저 봅니다.
 
@@ -274,7 +275,7 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 |---|---|
 | `id`를 Hub가 레이어 id로 가진 적이 있음 | `rejected{id_reuse}` |
 | `source_id`가 purge한 id | `rejected{deleted}`. **`id`도 purge한 id로 기억함** |
-| `source_id`를 Hub가 가진 적이 없음 | `rejected{link_target_missing}`. 다음 `layer.save`가 ①로 복사본을 만듦 |
+| `source_id`를 Hub가 가진 적이 없음 | `rejected{link_target_missing}`. 복사본은 생기지 않음. 앱이 `layer.save`로 보내야 함(아래 "앱이 지킬 것") |
 | 원본이 그리는 레이어 | 복사본을 만들고 원본에 `adopted_by`를 적음. 원본을 가리키던 형제는 복사본을 가리킴. 원본이 형제였으면 복사본이 그 `conflict_of`를 잇고 원본의 것은 없어짐. `applied` |
 | 원본이 이미 adopt됐거나 `layer.resolve`에서 졌음 | 원본의 마지막 strokes를 뿌리의 형제로 복사함. `applied` |
 
@@ -284,7 +285,7 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 
 **전수 표.** op마다, 대상 레이어가 있을 수 있는 여섯 상태의 답입니다. 규칙 모형(#17 PR1)이 만든 표이고, PR2의 시험이 한 칸씩 확인합니다. _맞음_ 은 호출자가 작성자이고 `base_strokes`가 지금(진 레이어면 마지막) strokes와 같은 것, _다름_ 은 작성자나 `base_strokes`가 다른 것입니다. 두 Blob은 있고 읽힌다고 봅니다. 다른 형제는 없다고 봅니다.
 
-| `layer.id`의 상태 | PDF 있음, 맞음 | PDF 있음, 다름 | PDF가 없고 purge한 적 없음 | PDF를 purge했음 |
+| `layer.id`의 상태 | PDF 있음, 맞음 | PDF 있음, 다름 | PDF가 없고 purge한 적 없음 | PDF가 없고 purge한 적 있음 |
 |---|---|---|---|---|
 | 가진 적 없음 | ① | ① | `retry` | `link_target_missing` |
 | 뿌리 | ② | ④ | 없는 경우 | 없는 경우 |
@@ -293,7 +294,7 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 | resolve에서 진 레이어 | ④ | ④ | 없는 경우 | 없는 경우 |
 | purge함 | `deleted` | `deleted` | `deleted` | `deleted` |
 
-_없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 함께 지웁니다. _다름_ 이라도 `base_strokes`가 뿌리나 형제 가운데 호출자의 것과 같으면 ③입니다.
+_없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 함께 지웁니다. ④인 칸은 _맞음_ 이든 _다름_ 이든, 뿌리와 그 형제 가운데 호출자가 썼고 지금 strokes가 `base_strokes`와 같은 것이 있으면 ③입니다.
 
 | 상태 | `layer.adopt`의 `source_id`(`id`는 새것) | `layer.resolve`의 `sibling_id`(나머지는 본 대로) |
 |---|---|---|
@@ -306,19 +307,28 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 `layer.adopt`의 `id`가 가진 적 있는 것이면 원본의 상태와 상관없이 `id_reuse`입니다.
 
+**표와 모형이 보지 않은 것.** 모형은 PDF 하나의 한 쪽만 다룹니다. 다음은 PR2가 따로 시험합니다.
+- 대상이나 쪽이 그 레이어의 것과 다른 save(`id_reuse`). adopt된 원본, tombstone의 id로 온 것도 봅니다.
+- `strokes`로 읽히지 않거나 32 MiB를 넘는 `strokes_blob`(`schema`).
+- `drawing_blob`이나 `strokes_blob`이 없는 save(`retry`)와, 여러 거절 조건이 겹칠 때의 순서.
+- PDF나 쪽이 둘 이상인 경우: ③과 뿌리가 다른 쪽의 레이어를 건드리지 않고, 한 PDF의 purge가 다른 PDF의 레이어를 지우지 않습니다.
+
 **무작위 순서로 지킬 조건.** PR2는 세 장치가 쓰고, 나눠 보내고, 받고, adopt하고, resolve하고, Hub가 복원하고 PDF를 purge하는 순서를 무작위로 만들어 op마다 확인합니다.
-1. 그리는 레이어에 있던 획은, 그 save가 `base_strokes`에서 지웠거나 그 resolve가 보고 고른 쪽의 것일 때만 화면에서 사라집니다.
+1. 그리는 레이어에 있던 획은, 그 save의 `base_strokes`에 있고 새 strokes에 없거나, 그 resolve가 적은 strokes 가운데 고르지 않은 쪽의 것일 때만 화면에서 사라집니다.
 2. `applied`인 save의 획은 모두 그리는 레이어에 있습니다.
-3. 형식이 맞고 대상과 쪽이 첫 save와 같은 save는, 대상 PDF가 Hub에 있으면 purge한 id이거나 `mutation_id`가 이미 쓰인 레이어 id일 때만 거절됩니다. PDF가 없어도 purge한 적이 없으면 거절되지 않습니다.
-4. `conflict_of`는 뿌리를 가리키고, `adopted_by`가 있는 행에는 `conflict_of`가 없습니다. `adopted_by`를 따라가면 언제나 뿌리에 닿습니다.
-5. 앞의 save의 strokes를 `base_strokes`로 잇는 save의 줄은 형제를 많아야 하나 만듭니다.
-6. 같은 op를 다시 보내면 아무것도 바뀌지 않습니다.
-7. 보관한 Mutation을 모두 다시 보낸 뒤에는, `applied`였던 획이 1번의 까닭 없이 빠져 있지 않습니다.
-8. **지운 획은 되살아나지 않습니다.** purge한 레이어에 있던 획이 뒤의 save나 adopt로 돌아오지 않습니다. 예외는 하나입니다. 백업으로 복원해 purge할 때 Hub에 없던 레이어는 그 id가 기억되지 않으므로, 앱이 다시 보내면 ①로 만들어지고 뒤의 save가 이어집니다(D42).
+3. 형식이 맞고 대상과 쪽이 그 레이어의 것과 같은 save는, 대상 PDF가 Hub에 있으면 purge한 id이거나 `mutation_id`가 이미 쓰인 레이어 id일 때만 거절됩니다. PDF가 없어도 purge한 적이 없으면 거절되지 않습니다.
+4. `conflict_of`는 뿌리를 가리키고, `adopted_by`가 있는 행에는 `conflict_of`가 없습니다. 행이나 tombstone에서 `adopted_by`, resolve에서 남은 쪽, `conflict_of`를 따라가면 언제나 뿌리에 닿습니다.
+5. 같은 장치가 앞 save의 strokes를 `base_strokes`로 적어 이어 보낸 save는, 앞 save를 받은 레이어가 그대로이면 새 형제를 만들지 않습니다. _그대로_ 는 그 레이어가 그리는 레이어이고, strokes가 앞 save의 것이고, 뿌리가 `layer.id`의 뿌리와 같다는 뜻입니다. 줄 내내 그대로이면 줄 전체가 만드는 형제는 많아야 하나입니다. 줄 사이에 그 레이어나 `layer.id`의 레이어, 또는 그 복사본이 resolve되거나 adopt되면 이 조건이 깨져 형제가 또 생길 수 있습니다.
+6. Hub가 결과를 기억하는 Mutation을 다시 보내면 아무것도 바뀌지 않습니다.
+7. 모든 장치가 돌아와 보관한 Mutation을 다시 보낸 뒤에는, `applied`였던 획이 1번의 까닭 없이 빠져 있지 않습니다. purge한 획과, 다시 보낸 것이 거절되거나 앱이 포기한 save의 획은 뺍니다.
+8. **지운 획은 되살아나지 않습니다.** **마지막 복원 뒤에** purge한 레이어에 있던 획이 뒤의 save나 adopt로 돌아오지 않습니다. 시험은 복원할 때 지운 획의 목록을 비우고 다시 셉니다. purge보다 앞선 백업으로 복원하면 그 purge와 그 기억이 함께 사라지기 때문입니다(D24). 목록을 비우고 세어도 남는 예외가 있습니다. 복원으로 잃어 purge할 때 Hub에 없던 레이어와 그 복사본은 id가 기억되지 않으므로, 앱이 다시 보내면 만들어집니다. 복원이 없으면 예외가 없습니다(D42).
 
 **앱이 지킬 것.**
 - 형제가 생겨도 결과는 `applied`이므로 피드로 압니다. id가 `mutation_id`인 행만 찾으면 ③을 놓칩니다. 자기가 쓴 레이어 가운데 `strokes_blob`이 방금 보낸 것과 같은 행이 이어 쓸 레이어입니다.
 - 거절된 save의 `drawing_blob`과 `strokes_blob`은 지우지 않습니다.
+- 아직 답받지 못했거나 보관하는(MULTI-DEVICE-ARCHITECTURE "보낸 Mutation과 rejected 목록") `layer.save`의 두 Blob과 대상 PDF는 보관이 끝날 때까지 지우지 않습니다. `layer.adopt`도 복사본의 두 Blob과 대상 PDF를 그렇게 둡니다. 복원한 Hub가 다시 달라고 할 수 있습니다.
+- `retry{missing_blobs}`가 달라는 것을 앱이 더는 갖고 있지 않으면, 그 Mutation을 거절함으로 옮기고 다음으로 갑니다. 그러지 않으면 뒤의 전송이 모두 멈춥니다. 빠진 것이 그 save의 두 Blob이면, 자기 Blob이 있는 뒤의 save는 ①–④ 가운데 하나로 받아집니다. 빠진 것이 대상 PDF면 그 PDF에 쓴 뒤의 save도 PDF가 Hub에 돌아올 때까지 같은 답을 받습니다.
+- `layer.adopt`가 `link_target_missing`이면 앱은 복사본을 `layer.save`(`base_strokes: null`)로 바로, 기다리는 Mutation보다 먼저 보냅니다. 새 획을 쓰지 않은 쪽은 다른 save가 없어, 이렇게 하지 않으면 필기가 Hub에 없습니다. 두 Blob은 피드로 마지막에 받은 복사본 행의 것이고, 받은 적이 없으면 adopt할 때 본 원본의 것입니다. 그 복사본의 다른 save가 이미 받아졌거나 기다리고 있으면 보내지 않습니다. 그 save가 ①로 만들고, 더 보내면 같은 획의 형제가 생깁니다.
 - 모르는 `v`나 모르는 멤버가 든 레이어는 그리기만 하고 고쳐 저장하지 않습니다. 고쳐 저장하면 모르는 내용이 사라집니다.
 - `retry{missing_blobs}`에 대상 PDF가 있으면 두 Blob과 똑같이 올립니다.
 
@@ -326,7 +336,7 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 ### `strokes.v1`의 좌표와 점
 
-좌표는 PDF 사용자 공간의 점 `(X, Y)`(원점 좌하단)를 쪽 상자 `[left, bottom, right, top]`와 회전으로 옮긴 표시 방향 좌표입니다. **쪽 상자는 CropBox와 MediaBox의 교집합이고, CropBox가 없으면 MediaBox입니다.** 회전은 `/Rotate`를 360으로 나눈 나머지(0 이상)입니다. -90은 270, 450은 90입니다. `u = (X - left) / (right - left)`, `v = (top - Y) / (top - bottom)`일 때:
+좌표는 PDF 사용자 공간의 점 `(X, Y)`(원점 좌하단)를 쪽 상자 `[left, bottom, right, top]`와 회전으로 옮긴 표시 방향 좌표입니다. **쪽 상자는 CropBox와 MediaBox의 교집합이고, CropBox가 없으면 MediaBox입니다.** PDF의 상자는 두 모서리를 어느 순서로든 적을 수 있으므로, 먼저 `left < right`, `bottom < top`이 되게 바로잡은 뒤 교집합을 구합니다. 교집합의 너비나 높이가 0 이하면 그 쪽에는 필기하지 않습니다. 회전은 `/Rotate`를 360으로 나눈 나머지(0 이상)입니다. -90은 270, 450은 90입니다. `u = (X - left) / (right - left)`, `v = (top - Y) / (top - bottom)`일 때:
 
 | `rotation` | `x` | `y` | `page_box` |
 |---|---|---|---|
@@ -338,7 +348,7 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 - 이 식을 `tests/test_strokes.py`가 fixture와 맞춥니다. `cropped_page_turned_<회전>` 넷은 CropBox가 있는 한 쪽을 네 회전으로 담고, `page_turned_by_minus_90`은 `/Rotate -90`, `page_whose_crop_box_passes_its_media_box`는 MediaBox보다 큰 CropBox, `page_without_a_crop_box`는 원점이 0이 아닌 MediaBox만 있는 쪽입니다. 각 fixture의 마지막 점은 쪽 밖입니다. 쪽 밖의 점은 그대로 두고 그릴 때 자릅니다.
 - **점은 곡선 위의 점입니다.** 읽는 쪽은 이웃한 점을 선분으로 잇고, 굵기와 `opacity`는 두 점 사이에서 직선으로 변하며, 끝은 둥급니다. 점 하나는 그 굵기의 둥근 점입니다. PencilKit의 `PKStrokePath`가 담는 control point는 곡선 위에 있지 않으므로 그대로 적지 않고, 곡선에서 촘촘히 뽑아 적습니다.
 - 점의 `width`는 그 점에서 획의 `width`를 대신합니다(필압). 단위는 `page_box`의 pt입니다. 점의 `opacity`(0–1)는 `color`의 알파에 곱하고, 없으면 1입니다.
-- 상한: 좌표는 ±100, 굵기와 쪽 크기는 1,000,000 pt, 파일은 32 MiB입니다. 넓힐 수는 있어도 좁힐 수는 없습니다. 쓰는 쪽은 좌표를 소수 5자리로 반올림합니다. 파일 크기는 스키마가 보지 못하므로 Hub가 봅니다.
+- 상한: 좌표는 ±100, 굵기와 쪽 크기는 1,000,000 pt, 파일은 32 MiB입니다. 넓힐 수는 있어도 좁힐 수는 없습니다. 쓰는 쪽은 저장하기 전에 좌표를 소수 5자리로 반올림하고 ±100 안으로 자르고, 굵기를 0보다 크고 1,000,000 이하로, `opacity`를 0–1로 맞춥니다. 점 하나만 벗어나도 그 쪽의 save 전체가 `rejected{schema}`이고 그 답이 기억되며, 두 앱의 codec은 상한을 검사하지 않습니다. 파일 크기는 스키마가 보지 못하므로 Hub가 봅니다.
 - 모르는 `ink`는 `pen`처럼 그립니다. 모르는 멤버는 무시하고, `v`가 더 큰 파일도 아는 멤버로 읽습니다.
 - **획이 아닌 내용을 담는 쓰는 쪽은 `v`를 올립니다.** 글만 있는 쪽을 `v: 1`로 쓰면 옛 Hub가 `has_ink`를 거짓으로 적어, 그 쪽의 렌디션이 새 렌디션에 가려집니다(`forward/annotation_layer/strokes/text_notes_in_a_newer_version`).
 
