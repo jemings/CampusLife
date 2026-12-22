@@ -15,6 +15,10 @@ public final class AgendaModel: @unchecked Sendable {
         public fileprivate(set) var today: CalendarDate
         /// The Items with a write asked for that has not ended yet, as while a pass holds the store.
         public fileprivate(set) var storing: Set<String> = []
+        /// Any write has not ended yet, one of new Items too.
+        public fileprivate(set) var isStoring = false
+        /// The new Items whose save failed after their form was closed, in that order: until one is opened again or thrown away.
+        public fileprivate(set) var lost: [NewItem] = []
         /// The presses that were not stored, as on a full disk, in their order (#205).
         fileprivate(set) var failures: [Failure] = []
         /// Why the last read failed; what was read before still shows.
@@ -120,8 +124,9 @@ public final class AgendaModel: @unchecked Sendable {
     private var current: State
     /// This device's presses on each key: an edit may have begun from a drawing any number of them ago.
     private var own: [Place: OwnPresses] = [:]
-    /// The presses whose writes have not ended, by number: the Item of each, and what it tells as it ends.
-    private var waiting: [Int: (itemID: String, ended: Ended)] = [:]
+    /// The presses whose writes have not ended, by number: the Item of each, none for one that makes some, and what it tells as
+    /// it ends.
+    private var waiting: [Int: (itemID: String?, ended: Ended)] = [:]
     /// How many reads and writes were asked for: the number of the last.
     private var asked = 0
     private var looks = 0
@@ -232,21 +237,20 @@ public final class AgendaModel: @unchecked Sendable {
             waiting[number] = (shown.itemID, ended)
             state.failures.removeAll { $0.itemID == shown.itemID }
             derive(&state)
-            ask(number, Failure(itemID: shown.itemID, press: Press(title: shown.title, number: number), asked: changes, isCheck: isCheck))
+            let lost = Failure(itemID: shown.itemID, press: Press(title: shown.title, number: number), asked: changes, isCheck: isCheck)
+            ask(number, lost) { [self] in
+                try learn(as: lost.press.number)
+                try store(lost)
+            }
         }
         return number
     }
 
-    /// Holding the lock, so the numbers are in the order of the work. lost names what the write asks for, and is what it
-    /// leaves if it is not stored; nil for a read alone.
-    private func ask(_ number: Int, _ lost: Failure? = nil) {
+    /// Holding the lock, so the numbers are in the order of the work: runs write, if any, and reads the Items again. lost is
+    /// what a press leaves if it is not stored.
+    private func ask(_ number: Int, _ lost: Failure? = nil, _ write: (@Sendable () throws -> Void)? = nil) {
         work.perform({ [self] in
-            let written = lost.map { lost in
-                Self.written {
-                    try learn(as: number)
-                    try store(lost)
-                }
-            }
+            let written = write.map(Self.written)
             let items = Result {
                 if lost == nil { try learn(as: number) }
                 return try data.items()
@@ -255,7 +259,7 @@ public final class AgendaModel: @unchecked Sendable {
         }, then: { [weak self] result in
             switch result {
             case .success(let done): self?.landed(number, done.written, lost, done.items)
-            case .failure(let error): self?.landed(number, lost == nil ? nil : .failed, lost, .failure(error))
+            case .failure(let error): self?.landed(number, write == nil ? nil : .failed, lost, .failure(error))
             }
         })
     }
@@ -292,7 +296,7 @@ public final class AgendaModel: @unchecked Sendable {
         for place in places { own[place]?.stored(number, as: mutation) }
     }
 
-    /// written and lost are nil for a read alone.
+    /// written is nil for a read alone, and lost for any but a press.
     private func landed(_ number: Int, _ written: Written?, _ lost: Failure?, _ items: Result<[UserData.ItemView], any Error>) {
         var ended: Ended?
         update { state in
@@ -331,7 +335,7 @@ public final class AgendaModel: @unchecked Sendable {
 
     /// Holding the lock: what this device's presses say of the Items.
     private func derive(_ state: inout State) {
-        state.storing = Set(waiting.values.map(\.itemID))
+        state.storing = Set(waiting.values.compactMap(\.itemID))
         state.lastActs = Set(own.values.compactMap { $0.undo?.press })
     }
 

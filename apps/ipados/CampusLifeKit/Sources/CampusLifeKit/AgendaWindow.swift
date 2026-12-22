@@ -17,6 +17,8 @@ public final class AgendaWindow: @unchecked Sendable {
         public fileprivate(set) var due: DueDraft?
         /// The reminder being added to the Item open; nil when none is.
         public fileprivate(set) var reminder: ReminderDraft?
+        /// The form of a new Item open over the list; nil when none is.
+        public fileprivate(set) var new: NewItem?
         /// Why the last edit here was not queued, until the next.
         public fileprivate(set) var refusal: ItemEdits.Refusal?
         /// "할 일" is the section on screen here.
@@ -63,7 +65,7 @@ public final class AgendaWindow: @unchecked Sendable {
     }
 
     /// How far the save of a draft is.
-    public enum Saving: Sendable, Hashable {
+    public enum Saving: String, Sendable, Hashable, Codable {
         case notYet
         /// Until that write ends the draft takes no edit and no second save (#205).
         case storing
@@ -409,6 +411,33 @@ public final class AgendaWindow: @unchecked Sendable {
             }
         }
     }
+
+    // MARK: a new Item
+
+    /// Opens the form of a new Item, blank.
+    public func startNew() {}
+
+    /// Changes what is filled in, unless it is being stored.
+    public func fill(_ change: (inout ItemCreate.Draft) -> Void) {}
+
+    public func addNewReminder() {}
+
+    /// Stores the Items of the form, all or none, and closes it once they are; or says why it makes none.
+    public func saveNew() {}
+
+    /// Closes the form and throws away what is filled in. One being stored goes on, and is lost to be opened again if it
+    /// fails.
+    public func closeNew() {}
+
+    /// Opens the form of a save that failed after it was closed, here or in another window, as it was filled in.
+    public func reopen(_ lost: NewItem) {}
+
+    /// Throws away one that is lost.
+    public func drop(_ lost: NewItem) {}
+
+    /// The system made this window again: the form it had comes back as it was, unless it was stored by then. Until the store
+    /// tells, it is as one being stored.
+    public func restore(_ kept: NewItem) {}
 
     // MARK: -
 

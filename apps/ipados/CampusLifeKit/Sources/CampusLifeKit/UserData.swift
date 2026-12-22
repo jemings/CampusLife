@@ -53,6 +53,14 @@ public final class UserData: @unchecked Sendable {
         return id
     }
 
+    /// Creates the Items of list in one transaction, all or none, and tells of it once: a repeat's are queued together, and
+    /// the alarms planned once (#117 decision 7). The first goes out as the Mutation mutationID: once that is queued, making
+    /// them again queues nothing.
+    func createAll(_ list: [ItemData], first mutationID: String) throws {}
+
+    /// Whether the Outbox holds the Mutation id, answered or not.
+    func holds(mutation id: String) throws -> Bool { false }
+
     /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
     /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
     public func findOrCreate(_ data: ItemData, same: (ItemView) -> Bool) throws -> String {

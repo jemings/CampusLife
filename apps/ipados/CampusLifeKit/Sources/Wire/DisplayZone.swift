@@ -15,7 +15,7 @@ extension Instant {
 }
 
 /// A minute as the clock of the display zone shows it, and as a screen's date input gives it back (D11).
-public struct DisplayedMinute: Sendable, Hashable {
+public struct DisplayedMinute: Sendable, Hashable, Codable {
     public var date: CalendarDate
     public var time: WallTime
 
