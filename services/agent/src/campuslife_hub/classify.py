@@ -30,14 +30,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import artifacts, citations, inbox, jobs, lectures, store, suggestions
+from . import answers, artifacts, citations, inbox, jobs, lectures, store, suggestions
 from .artifacts import WEB_SNAPSHOT
 from .db import Snapshot, Tx
 from .extract.framework import IDENTIFY, Source, attachment_source, snapshot_source
 from .ingest import CaptureView
 from .jobs import Failed, Finished, Job, JobSpec, JobState, Pipeline, Succeeded
 from .lectures import EXTRACTION, OCR, OCR_PIPELINE, OCR_TEXT, SETTLED, UNREAD_BLOCK_TYPES
-from .providers import Capability, Prompt, text_even_if_cut
+from .providers import Capability, Prompt
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied
 from .store import Entity, EntityRef
@@ -238,22 +238,20 @@ class Classify:
         if isinstance(read, str):
             return Failed(read)
 
-        def read_blocks() -> list[tuple[str, dict, str]]:
-            held = []
+        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]], int]:
+            held, cut, unread = [], set(), 0
             for artifact in read:
                 body = json.loads(context.blobs.path_of(artifact["content_blob"]).read_bytes())
-                held += [(artifact["id"], block, "") for block in body["blocks"] if _read_off(block)]
-            return held
+                cut |= {(artifact["id"], each) for each in answers.cut_blocks(body)}
+                unread += answers.warned(body, answers.PAGES_UNREAD)
+                held += [(artifact["id"], block, lectures.shown(block, (artifact["id"], block["id"]) in cut)) for block in body["blocks"] if _read_off(block)]
+            return held, cut, unread
 
-        blocks = await asyncio.to_thread(read_blocks)
+        blocks, cut, unread = await asyncio.to_thread(read_blocks)
         if not blocks:
             return Failed("nothing read off the file holds any text to classify")
 
-        def shown(block: Mapping) -> str:
-            text = block["text"] if len(block["text"]) <= lectures.BLOCK_CHARS else block["text"][:lectures.BLOCK_CHARS] + "…"
-            return citations.unmarked(text)
-
-        blocks, truncated = lectures.bounded([(artifact_id, block, shown(block)) for artifact_id, block, _ in blocks], CLASSIFY_PROMPT_CHARS)
+        blocks, truncated = lectures.bounded(blocks, CLASSIFY_PROMPT_CHARS)
         if not blocks:
             return Failed(f"not even the first block fits the bound of a classification's prompt ({CLASSIFY_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
@@ -264,8 +262,10 @@ class Classify:
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
             return Succeeded()
+        if answered.reply.cut is not None:
+            return Failed(f"{answers.why_cut(answered.reply.cut, CLASSIFY_MAX_OUTPUT_TOKENS)}; a cut classification is not kept")
         try:
-            written = json.loads(text_even_if_cut(answered.reply))
+            written = json.loads(answered.reply.text, strict=False)
         except ValueError:
             return Failed("the model's classification is not JSON")
         if not isinstance(written, Mapping) or not isinstance(written.get("suggestions"), list):
@@ -276,7 +276,8 @@ class Classify:
             refused_citations += refused
             if proposed is not None:
                 proposals.append((proposed, evidence))
-        counted = [("citations_refused", refused_citations), ("inputs_truncated", truncated)]
+        inputs_cut = unread + sum((artifact_id, block["id"]) in cut for artifact_id, block, _ in blocks)
+        counted = [("citations_refused", refused_citations), ("inputs_truncated", truncated), (answers.INPUTS_CUT, inputs_cut)]
         warnings = [{"code": code, "payload": {"count": count}} for code, count in counted if count]
         body = {"v": 1, "blocks": [], **({"warnings": warnings} if warnings else {})}
 

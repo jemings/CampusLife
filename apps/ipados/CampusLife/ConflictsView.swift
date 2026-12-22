@@ -124,6 +124,7 @@ struct ConflictSheet: View {
                     }
                 }
             }
+            .keepsText(Self.typed(written, over: record))
             .navigationTitle("충돌 비교")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -165,6 +166,11 @@ struct ConflictSheet: View {
             get: { written[unit.unit] ?? Self.submittedText(unit) },
             set: { written[unit.unit] = $0 }
         )
+    }
+
+    /// Whether "새로 쓰기" holds text other than what it starts with, chosen just now or not.
+    static func typed(_ written: [Conflicts.Unit: String], over record: Conflicts.Record) -> Bool {
+        record.units.contains { unit in written[unit.unit].map { $0 != submittedText(unit) } ?? false }
     }
 
     private static func submittedText(_ unit: Conflicts.UnitView) -> String {

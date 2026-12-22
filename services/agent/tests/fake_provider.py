@@ -47,8 +47,8 @@ class FakeProvider:
     name: str = FAKE
     local: bool = False
     text: str = "fake reply"
-    answer: Callable[[Capability, object], str] | None = None
-    """The reply to each call, from its capability and payload, in place of text."""
+    answer: Callable[[Capability, object], str | Reply] | None = None
+    """The reply to each call, from its capability and payload, in place of text: its text, or the whole Reply."""
     usage: Mapping[str, int] | None = None
     """What the reply says was used; the payload's own bound when None."""
     cut: Cut | None = None
@@ -65,6 +65,8 @@ class FakeProvider:
         if self.fail is not None:
             raise self.fail
         text = self.text if self.answer is None else self.answer(capability, payload)
+        if isinstance(text, Reply):
+            return text
         return Reply(text, dict(self.usage if self.usage is not None else payload.units()), self.cut)
 
 

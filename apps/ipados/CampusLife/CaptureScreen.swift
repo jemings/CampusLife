@@ -83,11 +83,12 @@ final class CaptureScreen: ObservableObject {
     }
 
     /// "Open in": each file the system put in the Inbox folder is a Capture of its own, and leaves the folder once it
-    /// is one. A file left there by a launch that ended first is taken as the app starts.
-    func takeInbox() {
+    /// is one. A file left there by a launch that ended first is taken as the app starts. told is given how it went; nil
+    /// when the folder was empty.
+    func takeInbox(told: @escaping @MainActor @Sendable (Notice?) -> Void = { _ in }) {
         let inbox = inbox
         let shares = shares
-        keep(quietWhenNothing: true) { try Self.take(inbox, into: shares) }
+        keep(quietWhenNothing: true, told: told) { try Self.take(inbox, into: shares) }
     }
 
     func paste(_ texts: [String]) {
@@ -124,21 +125,21 @@ final class CaptureScreen: ObservableObject {
     }
 
     /// The copy runs in time the system gives the app, so leaving the app during a large copy does not cut it.
-    private func keep(quietWhenNothing: Bool, _ making: @escaping @Sendable () throws -> String?) {
-        let held = Held(time)
-        held.id = time.begin(expired: { held.end() })
+    private func keep(
+        quietWhenNothing: Bool, told: @escaping @MainActor @Sendable (Notice?) -> Void = { _ in },
+        _ making: @escaping @Sendable () throws -> String?
+    ) {
+        let held = AskedTime(time)
         work.perform(making, then: { result in
             held.end()
-            switch result {
-            case .success(nil):
-                if !quietWhenNothing { self.notice = .nothing }
-            case .success:
-                self.notice = .kept
-            case .failure(let error) where error is Folder:
-                self.notice = .folder
-            case .failure(let error):
-                self.notice = .failed("\(error)")
+            let notice: Notice? = switch result {
+            case .success(nil): quietWhenNothing ? nil : .nothing
+            case .success: .kept
+            case .failure(let error) where error is Folder: .folder
+            case .failure(let error): .failed("\(error)")
             }
+            if let notice { self.notice = notice }
+            told(notice)
             self.reload()
         })
     }
@@ -202,23 +203,6 @@ final class CaptureScreen: ObservableObject {
             }
         }
         if let error = coordination ?? failure { throw error }
-    }
-}
-
-/// The time asked for a copy, ended once: when the copy ends, or when the system says the time is up.
-@MainActor
-private final class Held {
-    private let time: any BackgroundTime
-    var id = UIBackgroundTaskIdentifier.invalid
-
-    init(_ time: any BackgroundTime) {
-        self.time = time
-    }
-
-    func end() {
-        guard id != .invalid else { return }
-        time.end(id)
-        id = .invalid
     }
 }
 

@@ -20,7 +20,7 @@ import java.time.format.DateTimeParseException
 internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
     out.putString(OPEN, open)
     out.putStringArrayList(AGAIN, ArrayList(again))
-    out.putStringArrayList(ASKED, ArrayList(asked + storing))
+    out.putBundle(ASKED, Bundle().apply { for ((id, at) in asked + storing) putLong(id, at) })
     out.putBundle(
         EDITS,
         bundled(edits) { edit ->
@@ -42,7 +42,7 @@ internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
 internal fun begunOf(saved: Bundle): Begun = Begun(
     open = saved.getString(OPEN),
     again = saved.getStringArrayList(AGAIN).orEmpty().toSet(),
-    asked = saved.getStringArrayList(ASKED).orEmpty().toSet(),
+    asked = saved.getBundle(ASKED)?.let { asked -> asked.keySet().associateWith { asked.getLong(it) } }.orEmpty(),
     edits = unbundled(saved.getBundle(EDITS)) {
         Edit(
             getString(NAME).orEmpty(),

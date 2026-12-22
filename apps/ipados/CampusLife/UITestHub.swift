@@ -18,8 +18,12 @@ import Wire
 /// Relations of its links (#16 PR6 6b). With -UITestHubTrouble it makes one trouble: "refuses-decisions" rejects every
 /// suggestion.accept and dismiss; "drops-first-excerpt" adds to the Suggestion's evidence a web page whose extraction
 /// it has, and answers the first fetch of that extraction's body 503; "refuses-captures" rejects every capture.commit;
-/// "takes-no-uploads" answers every upload request 404, as before it took any. With -UITestHubPicks pdf the import
-/// takes a synthetic two-page PDF in place of the system's file picker.
+/// "takes-no-uploads" answers every upload request 404, as before it took any; "conflicts-on-task" adds an open conflict
+/// on the task's progress; "full-disk" is this device's: once paired, nothing more goes into its Outbox. With
+/// -UITestHubPicks pdf the import takes a synthetic two-page PDF in place of the system's file picker. With
+/// -UITestHubLater the app does one thing each time the test posts the Darwin notification laterName: "tap" is a tap on
+/// the notification of the task's reminder, "open" another app's synthetic PDF opened in this one, and "pass" the start of
+/// a pass that holds the store and, the next time, its end.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -31,7 +35,38 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case dropsFirstExcerpt = "drops-first-excerpt"
         case refusesCaptures = "refuses-captures"
         case takesNoUploads = "takes-no-uploads"
+        case conflictsOnTask = "conflicts-on-task"
+        case fullDisk = "full-disk"
     }
+
+    enum Later: String {
+        case tap
+        case open
+        case pass
+    }
+
+    /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
+    /// alone.
+    private final class LongPass: @unchecked Sendable {
+        var link: DeviceLink?
+        private let end = DispatchSemaphore(value: 0)
+        private var holds = false
+
+        func toggle() {
+            holds.toggle()
+            guard holds else {
+                end.signal()
+                return
+            }
+            guard let link else { return }
+            DispatchQueue.global().async { [end] in try? link.betweenPasses { end.wait() } }
+        }
+    }
+
+    /// The UI test runs in a process of its own: a Darwin notification is what reaches this one when the test says.
+    static let laterName = "campuslife.uitest.later"
+    /// Posted with the URL the system would have handed onOpenURL.
+    static let fileOpened = Notification.Name("campuslife.uitest.file-opened")
 
     static let url = URL(string: "https://fake-hub.invalid")!
     static let hubID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
@@ -55,6 +90,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let fork = "d4f6b8d0-2e4a-4c6e-a8c0-e2a4c6e8a0c2"
     static let currentFork = "e5a7c9e1-3f5b-4d7f-9b1d-3f5b7d9f1b3d"
     static let photo = "f6b8d0f2-4a6c-4e8a-8c2e-4a6c8e0a2c4e"
+    static let taskRecord = "18d0f2b4-6c8e-4a0c-9e4a-6c8e0a2c4e6a"
+    static let task = "07c9e1a3-5b7d-4f9b-8d3f-5b7d9f1b3d5f"
 
     private struct Row {
         let entity: String
@@ -92,7 +129,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
     /// transport, and for "seeded" a pairing as soon as the passes can run.
     /// day (-UITestHubDay, YYYY-MM-DD): the day the import sheet starts on, noon of it in Asia/Seoul.
-    static func launch(_ name: String, trouble named: String?, picks: String? = nil, day: String? = nil) throws -> Launch {
+    /// now (-UITestHubNow, an instant): what the clock of "할 일" reads at the launch; it goes on from there.
+    static func launch(
+        _ name: String, trouble named: String?, picks: String? = nil, day: String? = nil, now: String? = nil, later: String? = nil
+    ) throws -> Launch {
         guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
         let trouble = try named.map { named in
             guard let trouble = Trouble(rawValue: named) else { throw OpenFailure(description: "no UI test trouble \(named)") }
@@ -112,18 +152,61 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             guard let noon = Self.noon(day) else { throw OpenFailure(description: "no UI test day \(day)") }
             return noon
         }
+        var clock: @Sendable () -> Instant = { Instant.current() }
+        if let now {
+            let ahead = try Instant(parsing: now).millisecondsSinceEpoch - Instant.current().millisecondsSinceEpoch
+            clock = { (try? Instant(millisecondsSinceEpoch: Instant.current().millisecondsSinceEpoch + ahead)) ?? .current() }
+        }
+        let inbox = directory.appending(path: "Inbox", directoryHint: .isDirectory)
+        let pass = LongPass()
+        if let later {
+            guard let later = Later(rawValue: later) else { throw OpenFailure(description: "no UI test later \(later)") }
+            listen(for: later, inbox: inbox, pass: pass)
+        }
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
             transports: Transports(pairing: hub, hub: { hub }),
             started: { parts in
+                pass.link = parts.link
                 guard scenario == .seeded else { return }
                 _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
+                if trouble == .fullDisk { try? parts.link.betweenPasses { try fillTheDisk(in: directory) } }
             },
             took: { hub.tookEdits() },
-            inbox: directory.appending(path: "Inbox", directoryHint: .isDirectory),
+            inbox: inbox,
             picks: picked,
-            firstDay: firstDay
+            firstDay: firstDay,
+            now: clock
+        )
+    }
+
+    /// Each write to the Outbox of the store in directory fails from now on, as on a full disk; what the Hub sends is kept.
+    static func fillTheDisk(in directory: URL) throws {
+        try SQLiteConnection(path: directory.appending(path: "store.db").path).execute(script: """
+            PRAGMA busy_timeout = 5000;
+            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+    }
+
+    private static func listen(for later: Later, inbox: URL, pass: LongPass) {
+        NotificationCenter.default.addObserver(forName: Notification.Name(laterName), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                switch later {
+                case .tap: AlarmPresenter.shared.tapped("reminder:\(task):1772665200000")
+                case .pass: pass.toggle()
+                case .open:
+                    let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)
+                    try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+                    try? pages(2).write(to: file)
+                    NotificationCenter.default.post(name: fileOpened, object: file)
+                }
+            }
+        }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in NotificationCenter.default.post(name: Notification.Name(UITestHub.laterName), object: nil) },
+            laterName as CFString, nil, .deliverImmediately
         )
     }
 
@@ -440,12 +523,23 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "id": .string(Self.note), "kind": .string("note"), "schema_version": .integer(1), "title": .string("트리 정리"),
             "body": .string("트리는 비선형 구조다."), "fields": .object([:]),
         ])
+        write("item", Self.task, [
+            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
+            "due_at": .string("2026-03-05T01:00:00.000Z"),
+            "fields": .object(["progress": .string("in_progress"), "reminders": .array([.string("2026-03-04T23:00:00.000Z")])]),
+        ])
         write("conflict_record", Self.record, [
             "id": .string(Self.record), "entity_ref": .string("item:\(Self.note)"),
             "set": .object(["body": .object([
                 "from_hash": .string(textHash("트리는 계층 구조다.")), "to": .string("트리는 계층을 이루는 비선형 구조다."),
             ])]),
         ])
+        if trouble == .conflictsOnTask {
+            write("conflict_record", Self.taskRecord, [
+                "id": .string(Self.taskRecord), "entity_ref": .string("item:\(Self.task)"),
+                "set": .object(["fields.progress": .object(["from": .string("planned"), "to": .string("blocked")])]),
+            ])
+        }
         var evidence: [JSONValue] = [.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])]
         if trouble == .dropsFirstExcerpt { evidence.append(page()) }
         suggest(citing: sha, evidence: evidence)

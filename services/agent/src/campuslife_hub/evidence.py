@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 from campuslife_contracts import canonical_json
 from campuslife_contracts.timeline import segment_at, segment_starts
 
-from . import artifacts, media, store
+from . import answers, artifacts, media, store
 from .db import Snapshot
 from .store import Entity, EntityRef
 
@@ -227,15 +227,16 @@ def _files(snap: Snapshot, locator: dict, placed: Placement) -> str:
             return ""
 
 
-def html(snap: Snapshot, locators: Sequence[dict], quotes: Mapping[str, list[str]] | None = None) -> str:
+def html(snap: Snapshot, locators: Sequence[dict], quotes: Mapping[str, list[Quote]] | None = None) -> str:
     """Each Locator as a person reads it, with the file it is in, played or shown where it can be, and the text of the
-    blocks quotes has for it."""
+    blocks quotes has for it, one that was cut saying so under it."""
     if not locators:
         return "<p><small>No evidence.</small></p>"
     lines = []
     for locator in locators:
         placed = place(snap, locator)
-        quoted = "".join(f"<blockquote>{escape(text)}</blockquote>" for text in (quotes or {}).get(said(locator), ()))
+        quoted = "".join(f"<blockquote>{escape(quote.text)}</blockquote>" + (f'<small class="fact">{answers.CUT_SOURCE}</small>' if quote.cut else "")
+                         for quote in (quotes or {}).get(said(locator), ()))
         lines.append(f"<li>{escape(locator_text(locator))}{_files(snap, locator, placed)}{player(placed)}{quoted}</li>")
     return f'<ul class="evidence">{"".join(lines)}</ul>'
 
@@ -283,7 +284,14 @@ def _meets(ref: Mapping, place: Mapping) -> bool:
             return said(ref) == said(place)
 
 
-async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[str]]:
+@dataclass(frozen=True)
+class Quote:
+    text: str
+    cut: bool = False
+    """The model that read it did not finish: its end is missing (answers.cut_blocks)."""
+
+
+async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[Quote]]:
     """For each Locator, the text of each block of its file's current extraction, page reading, transcript or photo description
     resting on a place that meets it (#10 decision 7, #8 decision 22); a Locator no block meets has none, and the page
     shows where it points and the file."""
@@ -295,17 +303,18 @@ async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[str]]:
         return places, bodies
 
     places, bodies = await core.db.read(found)
-    quoted: dict[str, list[str]] = {}
+    quoted: dict[str, list[Quote]] = {}
     for artifact_type, content in bodies:
         rests = _meets if artifact_type in MET else lambda ref, place: said(ref) == said(place)
         try:
             body = json.loads(await asyncio.to_thread(core.blobs.path_of(content).read_bytes))
         except (OSError, ValueError):
             continue
+        cut = answers.cut_blocks(body)
         for block in body.get("blocks", []):
             if not isinstance(block.get("text"), str):
                 continue
             met = {key for key, on_blob in places for ref in block.get("refs", []) if isinstance(ref, Mapping) and rests(ref, on_blob)}
             for key in sorted(met):
-                quoted.setdefault(key, []).append(block["text"])
+                quoted.setdefault(key, []).append(Quote(block["text"], block.get("id") in cut))
     return quoted

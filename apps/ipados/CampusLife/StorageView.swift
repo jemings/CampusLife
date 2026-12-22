@@ -28,7 +28,13 @@ struct StorageView: View {
                     }
                 }
                 Button("공간 확보", role: .destructive) { screen.ask() }
+                    .disabled(screen.freeing != .idle)
                     .accessibilityIdentifier("storage.free")
+                if screen.waits {
+                    Text("처리 중입니다. 동기화 중이면 동기화가 끝난 뒤에 이어집니다.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("storage.waiting")
+                }
                 if let notice = screen.notice {
                     Text(Self.text(notice)).accessibilityIdentifier("storage.notice")
                 }

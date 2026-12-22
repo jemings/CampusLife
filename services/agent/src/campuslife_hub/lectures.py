@@ -53,12 +53,13 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, revisions, store, suggestions
+from . import answers, artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, revisions, store, suggestions
 from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .db import Snapshot, Tx
@@ -73,7 +74,7 @@ from .image_time import LOW, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
-from .providers import Audio, Capability, Image, Prompt, Route, text_even_if_cut
+from .providers import Audio, Capability, Cut, Image, Prompt, Route
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied, DenyReason, ProviderGateway
 from .store import Entity, EntityRef
@@ -232,7 +233,8 @@ def block_id(job_key: str, ordinal: int) -> str:
 
 
 def _text(value: object) -> str:
-    return unicodedata.normalize("NFC", value).strip() if isinstance(value, str) else ""
+    """A text a model wrote, as the Hub stores it; empty for what is no text."""
+    return unicodedata.normalize("NFC", answers.storable(value)).strip() if isinstance(value, str) else ""
 
 
 def _whole(sha256: str) -> dict:
@@ -329,6 +331,74 @@ def _textless(path: Path) -> tuple[int, ...]:
         for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page" and isinstance(ref.get("page"), int)
     ]
     return tuple(dict.fromkeys(pages))
+
+
+READ_SINCE = "another reading of the PDF holds these pages since, or its reading is gone; nothing is added"
+READS_AGAIN = "reads_again"
+"""The param of an ocr.pdf job that reads again only the pages an ocr Artifact says were not read: that Artifact's id
+(read_again, #228 decision 10). What it reads is added to the pages the current Artifact holds."""
+
+
+@functools.lru_cache(maxsize=1024)
+def _pages_unread(path: Path) -> Mapping[int, Cut]:
+    """answers.unread_pages of a page reading's body. A body is a Blob and never changes."""
+    return MappingProxyType(answers.unread_pages(json.loads(path.read_bytes())))
+
+
+@dataclass(frozen=True)
+class Unread:
+    """The pages a PDF's current page reading could not read."""
+
+    artifact: dict
+    pages: Mapping[int, Cut]
+    latest: Job | None
+    """The latest page reading job of the PDF."""
+
+    @property
+    def stamp(self) -> str:
+        """Names how the latest job stood, so a form drawn before it ran again starts nothing."""
+        return "" if self.latest is None else f"{self.latest.id} {self.latest.updated_at}"
+
+    @property
+    def under_way(self) -> bool:
+        """Whether a reading of the PDF has yet to end, or awaits the user's approval."""
+        return self.latest is not None and (self.latest.state not in SETTLED or jobs.awaiting_approval(self.latest))
+
+
+def unread_of(runner: Tx | Snapshot, blobs: BlobStore, shas: Collection[str]) -> dict[str, Unread]:
+    """The pages not read of each Blob whose current page reading names some, by Blob, in the order given."""
+    current = artifacts.current_of(runner, [f"blob:{sha256}" for sha256 in shas], OCR_TEXT)
+    found = {}
+    for sha256 in shas:
+        artifact = current.get(f"blob:{sha256}")
+        with contextlib.suppress(FileNotFoundError):
+            if artifact is not None and (pages := _pages_unread(blobs.path_of(artifact["content_blob"]))):
+                found[sha256] = Unread(artifact, pages, _latest(runner, OCR, f"blob:{sha256}"))
+    return found
+
+
+def read_again(tx: Tx, registry: JobRegistry, blobs: BlobStore, sha256: str, stamp: str, *, now: datetime) -> Job | None:
+    """The job that reads again the pages the PDF's current page reading could not, and no other, by the route set now:
+    a new one, the one under way, or, when that is what it stands blocked as, the latest one tried again. None when
+    nothing is unread any more, or a job ran since the page that drew stamp (Unread.stamp): the form sent twice sends
+    once."""
+    unread = unread_of(tx, blobs, [sha256]).get(sha256)
+    if unread is None:
+        return None
+    if unread.under_way:
+        return unread.latest
+    if unread.stamp != stamp:
+        return None
+    reader = _keyed(tx, unread.artifact["job_key"])
+    left_out = None if reader is None else reader.params.get("left_out")
+    params = {
+        "pages": list(unread.pages), **({"left_out": left_out} if left_out else {}),
+        "route": _route(provider_settings.read(tx).routes, Capability.SEE), READS_AGAIN: unread.artifact["id"],
+    }
+    latest = unread.latest
+    if latest is not None and latest.state is JobState.BLOCKED and {**latest.params, "after": None} == {**params, "after": None}:
+        return jobs.retry(tx, latest.id, now=now)
+    return registry.enqueue(tx, JobSpec(OCR, f"blob:{sha256}", (sha256,), {**params, "after": None if latest is None else latest.id}))
 
 
 def ocr_spec(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, *, reprocess: str | None = None) -> JobSpec | None:
@@ -1080,6 +1150,13 @@ def bounded(blocks: list[tuple[str, dict, str]], bound: int | None = None) -> tu
     return blocks, 0
 
 
+def shown(block: Mapping, cut: bool) -> str:
+    """A block's text as a prompt lists it: its first BLOCK_CHARS, nothing in it to be read as a mark, and after it
+    that it was cut, when a model's answer was."""
+    text = block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…"
+    return citations.unmarked(text) + (answers.CUT_IN_PROMPT if cut else "")
+
+
 def _note_block(written: object) -> tuple[str, str, dict | None] | None:
     """A block the model wrote as (block_type, text, payload), or None when it is not one a note holds."""
     if not isinstance(written, Mapping) or written.get("type") not in NOTE_BLOCK_TYPES:
@@ -1296,24 +1373,36 @@ def _page_image(work: Path, page: int) -> bytes | Failed:
     return data
 
 
-def _read_before(kept: Path, pages: list[int], route: Route) -> dict[int, str]:
-    """What earlier attempts read off the pages, by page, through route: a page another route read, or whose file does
-    not read, is sent again, so a reading is one model's."""
+@dataclass(frozen=True)
+class _PageRead:
+    text: str
+    cut: Cut | None
+    """Why the text ends early; None: it is the whole page."""
+
+    @property
+    def unread(self) -> bool:
+        """Its answer ended before any text; a page whose whole answer is empty is blank."""
+        return self.cut is not None and not self.text
+
+
+def _read_before(kept: Path, pages: list[int], route: Route) -> dict[int, _PageRead]:
+    """What earlier attempts read off the pages, by page, through route, with whether it was cut: a page another route
+    read, or whose file does not read, is sent again, so a reading is one model's."""
     read = {}
     for page in pages:
         try:
             kept_page = json.loads((kept / f"{page}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if kept_page["route"] == {"provider": route.provider, "model": route.model}:
+                read[page] = _PageRead(str(kept_page["text"]), None if kept_page["cut"] is None else Cut(kept_page["cut"]))
+        except (OSError, ValueError, KeyError, TypeError):
             continue
-        if isinstance(kept_page, dict) and kept_page.get("route") == {"provider": route.provider, "model": route.model} and isinstance(kept_page.get("text"), str):
-            read[page] = kept_page["text"]
     return read
 
 
-def _keep_read(kept: Path, page: int, text: str, route: Route) -> None:
+def _keep_read(kept: Path, page: int, read: _PageRead, route: Route) -> None:
     kept.mkdir(parents=True, exist_ok=True)
     written = kept / f"{page}.json.part"
-    written.write_text(json.dumps({"page": page, "text": text, "route": {"provider": route.provider, "model": route.model}}, ensure_ascii=False), encoding="utf-8")
+    written.write_text(json.dumps({"page": page, "text": read.text, "cut": read.cut, "route": {"provider": route.provider, "model": route.model}}, ensure_ascii=False), encoding="utf-8")
     written.replace(kept / f"{page}.json")
 
 
@@ -1324,23 +1413,91 @@ def _held(context: JobContext, sha256: str) -> Path:
     return path
 
 
-async def _recorded(context: JobContext, job: Job, artifact_type: str, body: dict, schema: str, *, route: Route | None, then=None) -> Finished:
-    """Record body as the job's Artifact, and in the same transaction what then does with it."""
+async def _recorded(
+    context: JobContext, job: Job, artifact_type: str, body: dict, schema: str, *, route: Route | None, then=None, adds_to: str | None = None,
+) -> Finished | None:
+    """Record body as the job's Artifact, and in the same transaction what then does with it. Under adds_to, nothing is
+    recorded and None returned when the subject's current Artifact is no longer that one."""
     violations = validate(schema, body)
     if violations:
         return Failed(f"the {artifact_type} body breaks the contract: {violations}")
     content = await context.blobs.put_bytes(canonical_json(body))
 
-    def record(tx: Tx) -> None:
+    def record(tx: Tx) -> bool:
+        if adds_to is not None:
+            current = artifacts.current(tx, job.subject_ref, artifact_type)
+            if current is None or current["id"] != adds_to:
+                return False
         artifact = artifacts.record(tx, job, artifact_type, content.sha256, route=route)
         if then is not None:
             then(tx, artifact)
+        return True
 
     try:
-        await context.db.write(record)
+        if not await context.db.write(record):
+            return None
     except artifacts.BreaksContract as error:
         return Failed(str(error), OutcomeCode.UNSUPPORTED)
     return Succeeded()
+
+
+async def _recorded_before(context: JobContext, job: Job, artifact_type: str) -> Succeeded | None:
+    """How a job that recorded its Artifact already ends, as it would have when it did, partial for one marked cut or
+    with pages left out: the Hub stopped before it wrote the end down. None while there is no Artifact."""
+    made = await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, artifact_type))
+    if made is None:
+        return None
+    try:
+        body = json.loads(await asyncio.to_thread(context.blobs.path_of(made["content_blob"]).read_bytes))
+    except OSError:
+        body = {}
+    return _ended(job, body)
+
+
+async def _reading_now(context: JobContext, subject_ref: str) -> tuple[dict, dict] | None:
+    """The PDF's current page reading and its body; None when it has none any more."""
+    current = await context.db.read(lambda snap: artifacts.current(snap, subject_ref, OCR_TEXT))
+    if current is None:
+        return None
+    try:
+        return current, json.loads(await asyncio.to_thread(context.blobs.path_of(current["content_blob"]).read_bytes))
+    except FileNotFoundError:
+        return None
+
+
+def _page_number(block: Mapping) -> int:
+    return next((ref["page"] for ref in block.get("refs", ()) if ref.get("kind") == "pdf_page"), 0)
+
+
+def _pages_body(job: Job, sha256: str, read: Mapping[int, _PageRead], held: Mapping | None = None) -> dict:
+    """The body of a page reading: a block for each page of read with text, and the marks of those that were cut or not
+    read; under held, the body of an earlier reading, its blocks as they are, its marks and what read adds, by page."""
+    blocks = [] if held is None else list(held["blocks"])
+    cut = set() if held is None else set(answers.cut_blocks(held))
+    unread = {} if held is None else answers.unread_pages(held)
+    added = 0
+    for page, each in read.items():
+        if each.text:
+            blocks.append({"id": block_id(job.job_key, added), "block_type": "page", "text": each.text,
+                           "refs": [{"v": 1, "kind": "pdf_page", "blob": sha256, "page": page}]})
+            added += 1
+            if each.cut is not None:
+                cut.add(blocks[-1]["id"])
+        if each.unread:
+            unread[page] = each.cut
+        else:
+            unread.pop(page, None)
+    blocks.sort(key=_page_number)
+    return _marked({"v": 1, "blocks": blocks}, answers.cut_warnings([block["id"] for block in blocks if block["id"] in cut], dict(sorted(unread.items()))))
+
+
+def _marked(body: dict, warnings: list[dict]) -> dict:
+    return body | ({"warnings": warnings} if warnings else {})
+
+
+def _ended(job: Job, body: Mapping) -> Succeeded:
+    part = job.params.get("left_out") or answers.warned(body, answers.OUTPUT_CUT) or answers.warned(body, answers.PAGES_UNREAD)
+    return Succeeded(OutcomeCode.PARTIAL) if part else Succeeded()
 
 
 def _plan_again(tx: Tx, session_ids: Iterable[str], context: JobContext) -> None:
@@ -1490,7 +1647,9 @@ class Lectures:
                 return answered.blocked()
             if isinstance(answered, AlreadyMade):
                 return Succeeded()
-            heard[index] = _Heard(_text(text_even_if_cut(answered.reply)), answered.route)
+            if answered.reply.cut is not None:
+                return Failed(f"{answers.why_cut(answered.reply.cut)} in a piece of the recording; a cut transcript is not kept")
+            heard[index] = _Heard(_text(answered.reply.text), answered.route)
             await asyncio.to_thread(_keep_heard, kept, index, piece, heard[index])
         spans = [(offset + piece.start_ms, offset + piece.end_ms, heard[index].text) for index, piece in enumerate(cut)]
         if window is not None:
@@ -1500,9 +1659,10 @@ class Lectures:
     async def see(self, job: Job, context: JobContext) -> Finished:
         """Describe a photo, or an image file of a session (PR6c decision 7): a JPEG with only the segments a decoder
         reads, or a PNG with only the chunks that draw it, checked whole before it goes (_sendable); HEIC and its kin
-        wait for a conversion, and anything else is unsupported."""
-        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, IMAGE_DESCRIPTION)) is not None:
-            return Succeeded()
+        wait for a conversion, and anything else is unsupported. A description that was cut is kept and marked, the job
+        ending partial; one cut before any text fails the job, which sends once (#228 decisions 8 and 10)."""
+        if (before := await _recorded_before(context, job, IMAGE_DESCRIPTION)) is not None:
+            return before
         gateway = _gateway(context)
         sha256 = job.inputs[0]
         source = _held(context, sha256)
@@ -1518,10 +1678,14 @@ class Lectures:
         if isinstance(answered, Denied):
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
-            return Succeeded()
-        text = _text(text_even_if_cut(answered.reply))
+            return await _recorded_before(context, job, IMAGE_DESCRIPTION) or Succeeded()
+        text, cut = _text(answered.reply.text), answered.reply.cut
+        if cut is not None and not text:
+            return Failed(f"{answers.why_cut(cut, SEE_MAX_OUTPUT_TOKENS)} without any text")
         blocks = [{"id": block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [_whole(sha256)]}] if text else []
-        return await _recorded(context, job, IMAGE_DESCRIPTION, {"v": 1, "blocks": blocks}, "artifact/body", route=answered.route)
+        body = _marked({"v": 1, "blocks": blocks}, answers.cut_warnings([blocks[0]["id"]] if cut is not None else []))
+        made = await _recorded(context, job, IMAGE_DESCRIPTION, body, "artifact/body", route=answered.route)
+        return _ended(job, body) if isinstance(made, Succeeded) else made
 
     async def read_pages(self, job: Job, context: JobContext) -> Finished:
         """Read the pages job.params names off the PDF (decision 6) through one route: the job's, or, for a job planned
@@ -1529,10 +1693,16 @@ class Lectures:
         each page that route has not read yet (kept in the job's work directory between attempts, READ_PAGES) as a PNG;
         the user confirms, or the budget turns down, those pages as one send (judge), and each goes as an image. Its
         ocr Artifact holds a page block for each page read with text, citing its pdf_page; a job that left pages out
-        (left_out) ends partial. A page the child cannot draw fails the job as the child says (corrupt), and so does an
-        image the Hub does not take for a page drawn (_page_image), before anything is sent."""
-        if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, OCR_TEXT)) is not None:
-            return Succeeded()
+        (left_out) ends partial, and so does one with a page whose answer was cut: its text is kept and marked, or, when
+        it ended before any text, the page is named as unread, so that the pages paid for beside it are kept; a reading
+        that read no page fails (#228 decisions 8 and 10). A page the child cannot draw fails the job as the child says
+        (corrupt), and so does an image the Hub does not take for a page drawn (_page_image), before anything is sent.
+
+        A job that reads pages again (READS_AGAIN) sends those the PDF's current Artifact still names as unread, and
+        records that Artifact's blocks and marks with what it read; one that reads none of them fails, and the current
+        Artifact stands."""
+        if (before := await _recorded_before(context, job, OCR_TEXT)) is not None:
+            return before
         gateway = _gateway(context)
         route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.SEE))
         if route is None:
@@ -1542,6 +1712,13 @@ class Lectures:
         if source.stat().st_size > OCR_LIMITS.input_max_bytes:
             return Failed(f"the PDF holds more than {OCR_LIMITS.input_max_bytes} bytes", OutcomeCode.UNSAFE_INPUT)
         pages = [int(page) for page in job.params["pages"]]
+        again = READS_AGAIN in job.params
+        if again:
+            held = await _reading_now(context, job.subject_ref)
+            unread = {} if held is None else answers.unread_pages(held[1])
+            pages = [page for page in pages if page in unread]
+            if not pages:
+                return Failed(READ_SINCE)
         work = context.work_dir(job)
         read = await asyncio.to_thread(_read_before, work / READ_PAGES, pages, route)
         left = [page for page in pages if page not in read]
@@ -1566,24 +1743,34 @@ class Lectures:
                 if isinstance(judged, Denied):
                     return judged.blocked()
                 if isinstance(judged, AlreadyMade):
-                    return Succeeded()
+                    return await _recorded_before(context, job, OCR_TEXT) or Succeeded()
                 for page, image in images:
                     answered = await gateway.see(inputs, image, job_key=job.job_key, route=route)
                     if isinstance(answered, Denied):
                         return answered.blocked()
                     if isinstance(answered, AlreadyMade):
-                        return Succeeded()
-                    read[page] = _text(text_even_if_cut(answered.reply))
+                        return await _recorded_before(context, job, OCR_TEXT) or Succeeded()
+                    read[page] = _PageRead(_text(answered.reply.text), answered.reply.cut)
                     await asyncio.to_thread(_keep_read, work / READ_PAGES, page, read[page], route)
         finally:
             shutil.rmtree(drawing, ignore_errors=True)
-        blocks = []
-        for page in pages:
-            if read[page]:
-                ref = {"v": 1, "kind": "pdf_page", "blob": sha256, "page": page}
-                blocks.append({"id": block_id(job.job_key, len(blocks)), "block_type": "page", "text": read[page], "refs": [ref]})
-        made = await _recorded(context, job, OCR_TEXT, {"v": 1, "blocks": blocks}, "artifact/body", route=route)
-        return Succeeded(OutcomeCode.PARTIAL) if isinstance(made, Succeeded) and job.params.get("left_out") else made
+        if all(read[page].unread for page in pages):
+            return Failed(f"{answers.why_cut(read[pages[0]].cut, OCR_MAX_OUTPUT_TOKENS)} without any text, on page {pages[0]}"
+                          + (f" and {len(pages) - 1} more" if len(pages) > 1 else "")
+                          + ("; the pages read before stay as they are" if again else "; no page of the PDF was read"))
+        if not again:
+            body = _pages_body(job, sha256, {page: read[page] for page in pages})
+            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route)
+            return _ended(job, body) if isinstance(made, Succeeded) else made
+        made = None
+        while made is None:
+            held = await _reading_now(context, job.subject_ref)
+            unread = {} if held is None else answers.unread_pages(held[1])
+            if not any(page in unread and not read[page].unread for page in pages):
+                return Failed(READ_SINCE)
+            body = _pages_body(job, sha256, {page: read[page] for page in pages if page in unread}, held[1])
+            made = await _recorded(context, job, OCR_TEXT, body, "artifact/body", route=route, adds_to=held[0]["id"])
+        return _ended(job, body) if isinstance(made, Succeeded) else made
 
     async def note(self, job: Job, context: JobContext) -> Finished:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, LECTURE_NOTE)) is not None:
@@ -1593,26 +1780,24 @@ class Lectures:
         if isinstance(session, str):
             return Failed(session)
 
-        def read_blocks() -> list[tuple[str, dict, str]]:
-            held = []
+        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]], int]:
+            held, cut, unread = [], set(), 0
             for source in session.sources:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
+                cut |= {(source.artifact["id"], each) for each in answers.cut_blocks(body)}
+                unread += answers.warned(body, answers.PAGES_UNREAD)
                 places = []
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
                     places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
                 held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block, source.artifact["artifact_type"] == TRANSCRIPT)) for block in body["blocks"]
                          if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
-            return held
+            return held, cut, unread
 
-        blocks = await asyncio.to_thread(read_blocks)
+        blocks, cut, unread = await asyncio.to_thread(read_blocks)
         if not blocks:
             return Failed("no transcript, photo description or file of the session holds any text to write a note from")
 
-        def shown(block: Mapping) -> str:
-            text = block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…"
-            return citations.unmarked(text)
-
-        blocks, truncated = bounded([(artifact_id, block, f"{label}{shown(block)}") for artifact_id, block, label in blocks])
+        blocks, truncated = bounded([(artifact_id, block, f"{label}{shown(block, (artifact_id, block['id']) in cut)}") for artifact_id, block, label in blocks])
         if not blocks:
             return Failed(f"not even the first block fits the bound of a note's prompt ({NOTE_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
@@ -1636,8 +1821,10 @@ class Lectures:
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
             return Succeeded()
+        if answered.reply.cut is not None:
+            return Failed(f"{answers.why_cut(answered.reply.cut, NOTE_MAX_OUTPUT_TOKENS)}; a cut note is not kept")
         try:
-            written = json.loads(text_even_if_cut(answered.reply))
+            written = json.loads(answered.reply.text, strict=False)
         except ValueError:
             return Failed("the model's note is not JSON")
         if not isinstance(written, Mapping) or not isinstance(written.get("blocks"), list) or not isinstance(written.get("suggestions"), list):
@@ -1662,6 +1849,7 @@ class Lectures:
         counted = [
             ("inputs_excluded", job.params.get("excluded", 0)), ("inputs_unprocessed", job.params.get("unprocessed", 0)),
             ("citations_refused", refused_citations), ("blocks_refused", refused_blocks), ("inputs_truncated", truncated),
+            (answers.INPUTS_CUT, unread + sum((artifact_id, block["id"]) in cut for artifact_id, block, _ in blocks)),
         ]
         warnings = [{"code": code, "payload": {"count": count}} for code, count in counted if count]
         body = {"v": 1, "blocks": note_blocks, **({"warnings": warnings} if warnings else {})}

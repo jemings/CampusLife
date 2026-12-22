@@ -57,14 +57,15 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import campuslife.android.R
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
+import campuslife.android.ui.CampusModel.Bar
 import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CampusModel.Notice
 import campuslife.wire.Semester
 
 /**
  * Terms, courses and their weekly slots, and the pre-class alarm, and beside them or in their place the editor open. Back
- * closes the editor. One that failed to save after another was opened, and one whose term or course is gone, is told of
- * above the lists.
+ * closes the editor. One that failed to save after another was opened, and one whose term or course is gone or not here
+ * again yet, is told of above the lists.
  */
 @Composable
 fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Modifier) {
@@ -98,7 +99,7 @@ fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Mod
                 Text(stringResource(R.string.campus_none_open), Modifier.padding(16.dp))
             } else {
                 // Each from its top, its fields its own.
-                key(open.began.key) { Editor(open, timetable, model) }
+                key(open.began.key) { Editor(open, timetable.barOf(open, forms.removed), timetable, model) }
             }
         },
     )
@@ -110,40 +111,28 @@ private fun nameOf(editing: Editing): String = editing.title.ifBlank {
     stringResource(if (editing is Editing.Term) R.string.campus_add_term else R.string.campus_add_course)
 }
 
-/** What keeps an editor from being stored whatever is typed on it. */
-private enum class Bar(@param:StringRes val text: Int) {
-    /** Its term or course is deleted, here or on another device. */
-    GONE(R.string.campus_gone),
-
-    /** The term chosen for the course is. */
-    TERM_GONE(R.string.campus_term_gone),
-
-    /** One of the two is not here, and may only not have come from the Hub again yet. */
-    AWAITED(R.string.campus_awaited),
-}
-
-private fun Campus.Timetable.barOf(form: CampusModel.Form): Bar? {
-    if (form.storing) return null
-    val id = form.began.id
-    val here = id == null || if (form.began is Editing.Term) terms.any { it.id == id } else courses.any { it.id == id }
-    val term = (form.typed as? Editing.Course)?.draft?.termId
-    return when {
-        here && (term == null || terms.any { it.id == term }) -> null
-        !whole -> Bar.AWAITED
-        here -> Bar.TERM_GONE
-        else -> Bar.GONE
+private val Bar.text: Int
+    @StringRes get() = when (this) {
+        Bar.GONE -> R.string.campus_gone
+        Bar.TERM_GONE -> R.string.campus_term_gone
+        Bar.AWAITED -> R.string.campus_awaited
     }
-}
 
-/** The editors not open that have something to say: a save that failed since, or that what they change is gone. */
+/** The editors not open that have something to say: a save that failed since, or that what they change is gone or not here yet. */
 @Composable
 private fun toldOf(forms: CampusModel.Forms, timetable: Campus.Timetable, model: CampusModel): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp)
     return buildList {
         for ((key, form) in forms.all) {
-            val gone = timetable.barOf(form) == Bar.GONE
-            if (key == forms.open || (!gone && form.notice == null)) continue
+            if (key == forms.open) continue
+            val bar = timetable.barOf(form, forms.removed)
+            val gone = bar == Bar.GONE
             val name = nameOf(form.typed)
+            if (bar == Bar.AWAITED && form.changed) {
+                add(awaited(key, R.string.campus_edit_awaited, name, { model.forget(form) }, onOpen = { model.edit(form.began) }))
+                continue
+            }
+            if (!gone && form.notice == null) continue
             val text = stringResource(if (gone) R.string.campus_edit_gone else R.string.campus_edit_lost, name)
             val end = if (gone) model::forget else model::dismiss
             add(StatusLine("$key:$gone") { ToldLine(text, name, { end(form) }, line, onOpen = { model.edit(form.began) }) })
@@ -152,8 +141,7 @@ private fun toldOf(forms: CampusModel.Forms, timetable: Campus.Timetable, model:
 }
 
 @Composable
-private fun Editor(form: CampusModel.Form, timetable: Campus.Timetable, model: CampusModel) {
-    val bar = timetable.barOf(form)
+private fun Editor(form: CampusModel.Form, bar: Bar?, timetable: Campus.Timetable, model: CampusModel) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -171,7 +159,7 @@ private fun Editor(form: CampusModel.Form, timetable: Campus.Timetable, model: C
             deletes = !form.storing && (bar == null || bar == Bar.TERM_GONE),
             onSave = model::save,
             onDelete = if (form.began.id != null) model::remove else null,
-            onCancel = model::close,
+            onCancel = model::cancel,
         )
         if (bar == null) form.notice?.let { BroughtNotice(stringResource(it.text)) }
     }

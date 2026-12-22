@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,14 +51,32 @@ class StatusLine(val key: String, val content: @Composable () -> Unit)
  * What the user began that was not stored, or can no longer be, until [onDismiss]; [onOpen] shows it again. Its buttons are
  * told apart by [named], what it is of, as one such line may stand below another.
  */
+@Composable
+internal fun ToldLine(text: String, named: String, onDismiss: () -> Unit, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) =
+    Line(text, MaterialTheme.colorScheme.error, named, modifier, onOpen) {
+        ToldButton(R.string.create_lost_dismiss, R.string.told_dismiss_named, named, onDismiss)
+    }
+
+/** The line [key] of what was typed on what has not come from the Hub again yet, called [named]: it waits, or is dropped. */
+@Composable
+internal fun awaited(key: String, @StringRes text: Int, named: String, onDiscard: () -> Unit, onOpen: (() -> Unit)? = null): StatusLine {
+    val told = stringResource(text, named)
+    return StatusLine("$key:awaited") {
+        Line(told, Color.Unspecified, named, Modifier.padding(horizontal = 16.dp), onOpen) {
+            ToldButton(R.string.told_discard, R.string.told_discard_named, named, onDiscard)
+        }
+    }
+}
+
+/** [text], and below it "열기" with [onOpen] and [end], the button that ends the line. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ToldLine(text: String, named: String, onDismiss: () -> Unit, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+private fun Line(text: String, color: Color, named: String, modifier: Modifier, onOpen: (() -> Unit)?, end: @Composable () -> Unit) {
     Column(modifier.fillMaxWidth()) {
-        Text(text, color = MaterialTheme.colorScheme.error)
+        Text(text, color = color)
         FlowRow(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onOpen != null) ToldButton(R.string.told_open, R.string.told_open_named, named, onOpen)
-            ToldButton(R.string.create_lost_dismiss, R.string.told_dismiss_named, named, onDismiss)
+            end()
         }
     }
 }

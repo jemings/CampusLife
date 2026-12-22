@@ -42,6 +42,7 @@ struct CampusLifeApp: App {
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
     case inbox
+    case agenda
     case capture
     case lectures
     case materials
@@ -58,6 +59,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .inbox: "Inbox"
+        case .agenda: "할 일"
         case .capture: "수집"
         case .lectures: "강의"
         case .materials: "Hub의 자료"
@@ -74,6 +76,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .inbox: "tray"
+        case .agenda: "checklist"
         case .capture: "square.and.arrow.down"
         case .lectures: "graduationcap"
         case .materials: "folder"
@@ -105,12 +108,21 @@ struct RootView: View {
     @ObservedObject var notes: NotesScreen
     @ObservedObject var inbox: InboxScreen
     @ObservedObject var lectures: LecturesScreen
+    @ObservedObject var routes: ItemRoutes
+    /// This window's part of "할 일".
+    @StateObject private var agenda: AgendaWindowScreen
+    /// This window's own phase: two windows on screen may both be active.
+    @Environment(\.scenePhase) private var phase
+    /// The Item open in "할 일", kept for when the system makes this window again; a draft is not (#176 decision 9).
+    @SceneStorage("agenda.item") private var keptItem: String?
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
+    /// The unsaved text of this window's editors.
+    @StateObject private var text: WindowText
 
     init(services: AppServices) {
         self.services = services
@@ -119,6 +131,9 @@ struct RootView: View {
         notes = services.notes
         inbox = services.inbox
         lectures = services.lectures
+        routes = services.routes
+        _agenda = StateObject(wrappedValue: services.agenda.window())
+        _text = StateObject(wrappedValue: WindowText(routes: services.routes, announcer: services.announcer))
     }
 
     var body: some View {
@@ -135,7 +150,15 @@ struct RootView: View {
                 InboxView(screen: services.inbox, jump: { locator in
                     services.open(locator)
                     go(.materials)
-                })
+                }, toItem: open(item:))
+            case .agenda:
+                AgendaView(
+                    screen: services.agenda, window: agenda, conflicts: services.conflicts, announcer: services.announcer,
+                    toConflict: { id in
+                        conflictFocus = id
+                        go(.conflicts)
+                    }
+                )
             case .lectures:
                 LecturesView(
                     screen: services.lectures, focus: $lectureFocus,
@@ -200,6 +223,7 @@ struct RootView: View {
                 StorageView(screen: services.storage)
             }
         }
+        .environmentObject(text)
         .overlay(alignment: .bottomLeading) {
             // Read as RootView draws again, which it does as the Inbox reads again after a pass.
             if let took = services.took?(), !took.isEmpty {
@@ -210,18 +234,51 @@ struct RootView: View {
             services.pairing.load()
             services.reload()
         }
-        // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
-        .onOpenURL { url in
-            services.opened(url)
-            go(.capture)
+        .onAppear {
+            agenda.restore(keptItem)
         }
+        .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
+        .onChange(of: chosen, initial: true) { _, section in
+            if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
+        }
+        .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
+        .onChange(of: routes.route) { takeRoute() }
+        // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
+        .onOpenURL { arrived($0) }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: UITestHub.fileOpened)) { note in
+            if let url = note.object as? URL { arrived(url) }
+        }
+        #endif
     }
 
+    private func arrived(_ url: URL) {
+        if text.open(url, with: services) { show(.capture) }
+    }
+
+    /// Opens the Item a tapped notification led to, unless it waits for this window's text or another window took it.
+    private func takeRoute() {
+        guard let itemID = text.take(inFront: phase == .active) else { return }
+        agenda.open(itemID)
+        show(.agenda)
+    }
+
+    private func open(item itemID: String) {
+        agenda.open(itemID)
+        go(.agenda)
+    }
+
+    /// The user goes to section on their own: a way that waited is no longer theirs.
     private func go(_ section: SidebarSection) {
+        routes.drop()
+        show(section)
+    }
+
+    private func show(_ section: SidebarSection) {
         chosen = section.rawValue
     }
 
     private var selection: Binding<String?> {
-        Binding(get: { chosen }, set: { chosen = $0 ?? SidebarSection.link.rawValue })
+        Binding(get: { chosen }, set: { go($0.flatMap(SidebarSection.init(rawValue:)) ?? .link) })
     }
 }

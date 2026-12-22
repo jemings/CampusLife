@@ -120,7 +120,8 @@ Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문,
 | Sync | [#18 충돌 보존·해소와 Hub 복원 처리](https://github.com/jemings/CampusLife/issues/18) | #4, #19 |
 | iPadOS | [#16 Native Study Companion](https://github.com/jemings/CampusLife/issues/16) | #18 |
 | iPadOS | [#17 Apple Pencil·PDF Annotation](https://github.com/jemings/CampusLife/issues/17) | #16 |
-| UI | [#15 Fold8/iPad 적응형 UX](https://github.com/jemings/CampusLife/issues/15) | #3, #16과 병행 |
+| UI | [#15 Fold8 적응형 UX](https://github.com/jemings/CampusLife/issues/15) | #3 |
+| UI | [#178 iPad 3-pane 학습 화면·키보드·접근성](https://github.com/jemings/CampusLife/issues/178) | #16 |
 | Security | [#12 파일 안전·cloud policy·백업](https://github.com/jemings/CampusLife/issues/12) | 각 Phase와 병행 |
 | Quality | [#14 E2E 테스트·운영 가이드](https://github.com/jemings/CampusLife/issues/14) | 각 Phase와 병행 |
 

@@ -48,7 +48,7 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, cards, citations, created, evidence, jobs, lectures, mutations, policy, purge, qa, store
+from . import artifacts, cards, citations, created, evidence, jobs, lectures, mutations, pages_admin, policy, purge, qa, store
 from .admin_page import page
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
@@ -94,6 +94,9 @@ WARNINGS = {
         "{n} recordings, photos and files whose cloud_policy does not let them go to the note's provider are not in this note."),
     "inputs_truncated": lambda n: _plural(
         n, "{n} block past what one note's prompt holds is not in this note.", "{n} blocks past what one note's prompt holds are not in this note."),
+    "inputs_cut": lambda n: _plural(
+        n, "잘린 입력 {n}개: the model that read {n} photo or page did not finish, so what followed is not in this note.",
+        "잘린 입력 {n}개: the model that read {n} photos or pages did not finish them, so what followed is not in this note."),
     "inputs_unprocessed": lambda n: _plural(n, "{n} input the Hub could not read is not in this note.", "{n} inputs the Hub could not read are not in this note."),
     "citations_refused": lambda n: _plural(
         n, "{n} citation the Hub could not check was taken out.", "{n} citations the Hub could not check were taken out."),
@@ -124,7 +127,7 @@ def _quiz(block: Mapping) -> str:
     return f"<p>{escape(block.get('text', ''))}</p><ol>{listed}</ol>{revealed}"
 
 
-def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[str]]) -> str:
+def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     text = escape(str(block.get("text", "")))
     match block.get("block_type"):
         case "heading":
@@ -274,7 +277,7 @@ def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
             f'{_plural(waiting, "this input", "these inputs")} is approved or skipped on the <a href="/approvals">Approvals page</a>.</p>')
 
 
-def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
+def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     shown = seen.shown
     if shown is None:
         return "<p>No note yet.</p>"
@@ -452,7 +455,7 @@ def _inexact(snap: Snapshot, images: Sequence[lectures.Input]) -> str:
             "vouch for, so its place on the recording may be off.</small></p>")
 
 
-def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]],
+def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[evidence.Quote]],
                   inexact: Sequence[lectures.Input] = ()) -> str:
     session = seen.session
     parts = [f"<p>{escape(' · '.join(part for part in (session.date, session.course) if part))}</p>", "<h2>AI note</h2>",
@@ -463,6 +466,10 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     parts.append(_job_line(admin, session.id, seen.job, why_none=_why_unplanned(admin, snap, session.id) if seen.job is None else None))
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
+    files = list(dict.fromkeys(each.sha256 for each in lectures.session_inputs(snap, session.id) if each.is_file))
+    if unread := lectures.unread_of(snap, admin.core.blobs, files):
+        parts.append("<h2>Pages not read</h2>" + "".join(
+            f"<p>{files_of(snap, sha256)}</p>{pages_admin.unread_html(admin, each)}" for sha256, each in unread.items()))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
     if older:
         parts.append("<h2>Older notes</h2><ul>" + "".join(

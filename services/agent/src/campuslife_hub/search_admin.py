@@ -13,9 +13,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING
@@ -23,10 +24,11 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from . import store
+from . import answers, artifacts, store
 from .admin_page import page
 from .db import Snapshot
 from .evidence import locator_text
+from .lectures import LECTURE_NOTE, OCR_TEXT
 from .review_admin import UUID
 from .search.analyzer import QueryTooLong
 from .search.index import ANALYZER, Hit, Page, Query
@@ -37,6 +39,7 @@ from .suggestions import KIND_FIELDS
 
 if TYPE_CHECKING:
     from .admin import Admin
+    from .core import Core
 
 router = APIRouter()
 
@@ -155,12 +158,35 @@ def _holder(snap: Snapshot, hit: Hit) -> str:
     return files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
 
 
-def _results(found: Page, holders: list[str], snippets: list[str]) -> str:
+async def _cut(core: Core, hits: Sequence[Hit]) -> list[str | None]:
+    """For each hit, what to say when a model did not finish what the hit's block holds or was written from
+    (answers.said_of), as the current Artifact of its source says; the index holds no such mark."""
+    marked = {(hit.source, hit.artifact_type) for hit in hits if hit.artifact_type in (OCR_TEXT, LECTURE_NOTE) and hit.block_id is not None}
+    if not marked:
+        return [None] * len(hits)
+    current = await core.db.read(lambda snap: {
+        (source, artifact_type): artifact for artifact_type in (OCR_TEXT, LECTURE_NOTE)
+        for source, artifact in artifacts.current_of(snap, sorted(source for source, each in marked if each == artifact_type), artifact_type).items()
+    })
+
+    def read() -> dict[tuple[str, str], dict]:
+        bodies = {}
+        for key, artifact in current.items():
+            with contextlib.suppress(OSError):
+                bodies[key] = json.loads(core.blobs.path_of(artifact["content_blob"]).read_bytes())
+        return bodies
+
+    bodies = await asyncio.to_thread(read)
+    return [None if (body := bodies.get((hit.source, hit.artifact_type))) is None or hit.block_id is None else answers.said_of(body, hit.block_id) for hit in hits]
+
+
+def _results(found: Page, holders: list[str], snippets: list[str], cut: list[str | None]) -> str:
     if not found.hits:
         return "<p>Nothing found.</p>"
     rows = [
-        f'<li><p>{holder} <small>{escape(PARTS.get(hit.part, hit.part))}</small></p><p class="snippet">{shown}</p></li>'
-        for hit, holder, shown in zip(found.hits, holders, snippets, strict=True)
+        f'<li><p>{holder} <small>{escape(PARTS.get(hit.part, hit.part))}</small></p><p class="snippet">{shown}</p>'
+        + (f'<p><small class="fact">{ends_early}</small></p>' if ends_early else "") + "</li>"
+        for hit, holder, shown, ends_early in zip(found.hits, holders, snippets, cut, strict=True)
     ]
     more = f"<p><small>Only the first {len(found.hits)} are shown; add a word or a filter to narrow it.</small></p>" if found.more else ""
     return f'<ol class="results">{"".join(rows)}</ol>{more}'
@@ -183,4 +209,4 @@ async def search_page(request: Request) -> Response:
         return page("Search", form)
     found = await core.search.query(core.db, query)
     holders = await core.db.read(lambda snap: [_holder(snap, hit) for hit in found.hits])
-    return page("Search", form + _results(found, holders, await asyncio.to_thread(_snippets, found, query)))
+    return page("Search", form + _results(found, holders, await asyncio.to_thread(_snippets, found, query), await _cut(core, found.hits)))

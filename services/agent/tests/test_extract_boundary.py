@@ -188,10 +188,22 @@ def test_only_the_gateway_reaches_a_provider_adapter():
     assert hub_importers_of("campuslife_hub.providers.openai") == {"providers/gateway.py"}
 
 
-def test_a_replys_text_is_read_only_where_its_cut_is_told_or_passed_over_by_name():
-    """A cut answer must not pass for a whole one: a caller reads Reply.cut, or takes text_even_if_cut."""
-    reading = {path.relative_to(PACKAGE).as_posix() for path in PACKAGE.rglob("*.py") if "reply.text" in path.read_text(encoding="utf-8")}
-    assert reading == {"qa.py", "providers/__init__.py"}
+def replies_read(member: str) -> set[tuple[str, str]]:
+    """The functions of the Hub that read member of a call's reply (….reply.member), as (module, function)."""
+    return {
+        (path.relative_to(PACKAGE).as_posix(), function.name)
+        for path in PACKAGE.rglob("*.py")
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute) and node.attr == member and isinstance(node.value, ast.Attribute) and node.value.attr == "reply"
+    }
+
+
+def test_whoever_reads_a_replys_text_reads_why_it_was_cut():
+    """A cut answer must not pass for a whole one (#228): no caller may take the text and leave the cut."""
+    reading = replies_read("text")
+    assert reading == {("qa.py", "answered"), ("classify.py", "classify"), ("lectures.py", "_hear"), ("lectures.py", "see"), ("lectures.py", "read_pages"), ("lectures.py", "note")}
+    assert reading <= replies_read("cut")
 
 
 def test_the_check_sees_an_adapter_imported_past_the_gateway(monkeypatch, tmp_path):

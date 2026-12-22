@@ -296,10 +296,17 @@ final class AcceptEditor: ObservableObject {
         return false
     }
 
-    /// Whether what goes out differs from the proposal.
+    /// Whether the user changed what goes out: a proposal that breaks a rule as it came is no change of theirs.
     var isChanged: Bool {
+        guard changes.contains(where: { differs($0, $1) }) else { return false }
         if case .ok(nil)? = judged { return false }
         return true
+    }
+
+    /// Whether value is other than what cell opened with. A text field writes back the text it shows as it is entered.
+    private func differs(_ cell: Cell, _ value: CellValue) -> Bool {
+        let opened = try? form.proposed(cell)
+        return value != opened && !(value == .text("") && opened == .empty)
     }
 
     /// Gives a date cell date, at the time it shows, or at midnight when it shows none ("날짜 고르기").

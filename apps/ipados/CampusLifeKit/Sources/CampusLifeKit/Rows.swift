@@ -95,12 +95,14 @@ public enum StoreError: Error, Equatable, CustomStringConvertible {
     case corrupt(String)
     /// The call does not hold for the store as it is now, as a page before the Hub is known.
     case notNow(String)
-    /// The call names what is not there or is not allowed, as a patch of an Item not shown.
+    /// The call is not allowed, or names what is not there.
     case refused(String)
+    /// A write names a row not shown here, as an Item another device moved to the trash since it was drawn.
+    case gone(String)
 
     public var description: String {
         switch self {
-        case .corrupt(let text), .notNow(let text), .refused(let text):
+        case .corrupt(let text), .notNow(let text), .refused(let text), .gone(let text):
             text
         }
     }

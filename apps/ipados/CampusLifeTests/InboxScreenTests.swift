@@ -240,6 +240,33 @@ final class InboxScreenTests {
         #expect(left == 3)
     }
 
+    /// #219 re-review 8: a proposal that breaks a rule is not the user's change; the cell it breaks, mended, is.
+    @Test func anAcceptFormOfAProposalThatBreaksARuleIsNotChangedUntilTheUserChangesIt() throws {
+        let id = try suggestion([
+            "kind": .string("event"), "title": .string("박람회"), "starts_at": .string("2026-03-09T04:00:00.000Z"),
+            "ends_at": .string("2026-03-09T03:00:00.000Z"), "fields": .object([:]),
+        ])
+        let screen = screen()
+        screen.reload()
+        var left = 0
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: { left += 1 }))
+        #expect(!editor.sends)
+
+        #expect(!editor.isChanged)
+        // A text field hands back the text it has as the user only enters it.
+        editor.changes[.title] = .text("박람회")
+        editor.changes[.placeText] = .text("")
+        #expect(!editor.isChanged)
+        editor.requestClose()
+        #expect(left == 1)
+
+        editor.changes[.title] = .text("박람회 (고침)")
+        #expect(editor.isChanged)
+        editor.requestClose()
+        #expect(editor.asking)
+        #expect(left == 1)
+    }
+
     /// The accept form shows what goes out of each cell, and the rule a change breaks.
     @Test func theAcceptFormShowsWhatGoesOutAndWhyItCannot() throws {
         let id = try suggestion([

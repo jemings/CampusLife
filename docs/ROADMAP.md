@@ -67,7 +67,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - Room 기반 Outbox·entity cache, pairing
 - WorkManager 기반 Blob 업로드·`capture.commit`·Mutation 재시도, ACK 표시
 - 동기화된 Item의 `fields.reminders[]`(task·assignment·exam·event·opportunity·announcement)로 로컬 알림 예약 (D19, D35)
-- Cover/Inner 적응형 화면의 캡처 동선 (#15 Android 부분)
+- Cover/Inner 적응형 화면의 캡처 동선 (#15, D40)
 
 완료 기준: 앱 재시작, 네트워크 변경, 노트북 오프라인 상황에서도 로컬 원본이 보존되고, 한 Capture의 녹음 세그먼트·사진·타임라인이 같은 Capture ID로 commit됩니다.
 
@@ -158,7 +158,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
 - 파일 가져오기·"다음으로 열기"·붙여넣기 기반 자료 수집 (#16). Share Extension(App Group 공유 인계 폴더)은 #167
 - 강의 세션별 자료, PDF(렌디션 포함), 강의 노트 브라우징 (#16)
 - PencilKit 필기, (Blob, page, device) AnnotationLayer, `strokes.v1.json` 표준 payload, Hub 렌더링 overlay (#17)
-- AI 노트와 원본 자료의 split-view 학습 workspace (#15 iPad 부분)
+- AI 노트와 원본 자료의 split-view 학습 workspace (#178)
 - Stage Manager, Split View, 외부 키보드, orientation 대응
 - background URLSession(파일 기반 chunk 업로드) 및 relaunch reconciliation (#16)
 
@@ -193,7 +193,7 @@ README와 Epic #1의 MVP 기준은 이 목록을 따릅니다.
                     └── #18 충돌 보존·복원 처리 ── #16 iPad ── #17 Annotation
                          (#4, #19 필요)
 
-    #12 Security, #14 Quality, #15 Adaptive UI: 각 클라이언트·Phase와 병행
+    #12 Security, #14 Quality, #15 Android 적응형 UI, #178 iPad 학습 화면: 각 클라이언트·Phase와 병행
 
 Phase 6 이후(Inbox, Planner, Search, iPad)의 순서는 우선순위에 따라 바꿀 수 있습니다. 위 의존 화살표만 지키면 됩니다.
 

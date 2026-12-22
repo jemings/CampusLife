@@ -1,0 +1,415 @@
+import CampusLifeKit
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+import Wire
+
+@testable import CampusLife
+
+/// "할 일" in the app (#176 PR1): its windows over one list, the day read from the clock again, and the way from a tapped
+/// notification to one window. The rules are the kit's, tested there.
+@MainActor
+@Suite(.serialized)
+final class AgendaAppTests {
+    /// A clock set by hand.
+    final class SetClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var at: Instant
+
+        init(_ text: String) throws { at = try Instant(parsing: text) }
+
+        var now: Instant {
+            lock.lock()
+            defer { lock.unlock() }
+            return at
+        }
+
+        func set(_ text: String) throws {
+            let next = try Instant(parsing: text)
+            lock.lock()
+            at = next
+            lock.unlock()
+        }
+    }
+
+    /// A timer that has not come to its time, as on an iPad asleep.
+    struct AsleepTimer: PassTimer {
+        func soon(_ work: @escaping @Sendable () -> Void) {}
+        func after(milliseconds: Int64, _ work: @escaping @Sendable () -> Void) {}
+    }
+
+    /// The background time asked for, in order.
+    final class CheckTime: BackgroundTime, @unchecked Sendable {
+        @MainActor private(set) var steps: [String] = []
+        @MainActor private(set) var expired: (@MainActor @Sendable () -> Void)?
+
+        @MainActor func begin(expired: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier {
+            steps.append("begin")
+            self.expired = expired
+            return UIBackgroundTaskIdentifier(rawValue: 7)
+        }
+
+        @MainActor func end(_ id: UIBackgroundTaskIdentifier) { steps.append("end \(id.rawValue)") }
+    }
+
+    /// What VoiceOver was told, in order.
+    @MainActor
+    final class Told {
+        private(set) var texts: [String] = []
+
+        func tell(_ text: String) { texts.append(text) }
+    }
+
+    static let task = UITestHub.task
+
+    let checkTime = CheckTime()
+    let told = Told()
+    let inbox: URL
+    let directory: URL
+    let parts: Parts
+    let clock: SetClock
+    let presenter: AlarmPresenter
+    let services: AppServices
+
+    /// The seeded Hub's Items pulled, on 2026-03-05 in Seoul, the day the task is due.
+    init() throws {
+        let launch = try UITestHub.launch("seeded", trouble: nil)
+        directory = launch.directory
+        inbox = launch.inbox
+        parts = try StorageScreenTests.parts(launch)
+        launch.started(parts)
+        _ = try parts.link.sync(allowLarge: true)
+        let clock = try SetClock("2026-03-05T00:00:00.000Z")
+        self.clock = clock
+        presenter = AlarmPresenter(routes: ItemRoutes())
+        services = AppServices(
+            parts: parts, opened: launch.inbox, wake: Wake(), routes: presenter.routes, now: { clock.now }, timer: AsleepTimer(),
+            checkTime: checkTime, announcer: Announcer(post: { [told] in told.tell($0) }), permission: { .refused }
+        )
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func bucket() -> AgendaList.Bucket? {
+        services.agenda.state.list?.buckets.first { $0.value.contains { $0.itemID == Self.task } }?.key
+    }
+
+    /// Asks check until it holds, 10 seconds at most unless times says fewer turns of 50 ms.
+    func eventually(times: Int = 200, _ check: () -> Bool) async throws -> Bool {
+        for _ in 0..<times {
+            if check() { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return check()
+    }
+
+    @Test func twoWindowsShareTheListAndEachKeepsItsOwnItemAndCheck() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+
+        first.open(Self.task)
+        first.check(row)
+
+        #expect(first.state.openItem == Self.task)
+        #expect(first.state.lastCheck?.row == row)
+        #expect(try await eventually { services.agenda.state.list?.rows.first { $0.itemID == Self.task }?.checked == true })
+        #expect(second.state.openItem == nil)
+        #expect(second.state.lastCheck == nil)
+
+        first.undoCheck()
+        #expect(try await eventually {
+            services.agenda.state.list?.rows.first { $0.itemID == Self.task }?.progress == .inProgress
+        })
+        #expect(first.state.openItem == Self.task)
+    }
+
+    @Test(arguments: [
+        Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange, UIApplication.significantTimeChangeNotification,
+    ])
+    func theDayIsReadAgainWhenTheClockIsSetAndWhenTheAppComesToTheFront(_ told: Notification.Name) async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+
+        try clock.set("2026-03-05T15:00:00.000Z")
+        NotificationCenter.default.post(name: told, object: nil)
+        #expect(try await eventually { bucket() == .past })
+
+        try clock.set("2026-03-03T01:00:00.000Z")
+        await services.becameActive()
+        #expect(try await eventually { bucket() == .thisWeek })
+    }
+
+    /// A tap that launched the app waits until a window is in front; the second window finds nothing left to open.
+    @Test func aTappedRemindersItemIsTakenByOneWindowInFrontAndAClasssLeadsNowhere() {
+        let first = WindowText(routes: services.routes, announcer: services.announcer)
+        let second = WindowText(routes: services.routes, announcer: services.announcer)
+        presenter.tapped("class:\(Self.task):1772496000000")
+        #expect(first.take(inFront: true) == nil)
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+
+        #expect(first.take(inFront: false) == nil)
+        #expect(second.take(inFront: true) == Self.task)
+        #expect(first.take(inFront: true) == nil)
+    }
+
+    /// The text typed in one window holds back that window alone.
+    @Test func theItemWaitsForTheTextOfTheWindowItIsTypedInAndAnotherWindowTakesIt() {
+        let writing = WindowText(routes: services.routes, announcer: services.announcer)
+        let other = WindowText(routes: services.routes, announcer: services.announcer)
+        let note = UUID()
+        writing.changed(note)
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(writing.take(inFront: true) == nil)
+        #expect(other.take(inFront: true) == Self.task)
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(writing.take(inFront: true) == nil)
+        writing.closed(note)
+        #expect(writing.take(inFront: true) == Self.task)
+    }
+
+    /// The file is taken in either way; the window with text says so and stays.
+    @Test func aFileOpenedInAWindowWithTextIsTakenInAndTheWindowSaysSoAndStays() async throws {
+        let window = WindowText(routes: services.routes, announcer: services.announcer)
+        let editor = UUID()
+        let file = inbox.appending(path: "합성.txt", directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        window.changed(editor)
+
+        try Data("synthetic".utf8).write(to: file)
+        #expect(!window.open(file, with: services))
+        #expect(try await eventually { window.received == .kept })
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(told.texts == ["다른 앱에서 연 파일을 담았습니다. \"수집\"에 있습니다."])
+
+        try Data("synthetic 1".utf8).write(to: file)
+        #expect(!window.open(file, with: services))
+        #expect(try await eventually { told.texts.count == 2 })
+        window.closed(editor)
+        #expect(window.received == nil)
+
+        try Data("synthetic 2".utf8).write(to: file)
+        #expect(window.open(file, with: services))
+        #expect(try await eventually { !FileManager.default.fileExists(atPath: file.path) })
+        #expect(window.received == nil)
+    }
+
+    /// The system made the window again: the Item it had open opens, and an Item opened by then stays.
+    @Test func aWindowMadeAgainOpensTheItemItHadOpenUnlessOneIsOpenByThen() {
+        let window = services.agenda.window()
+        window.restore(nil)
+        #expect(window.state.openItem == nil)
+        window.restore(Self.task)
+        #expect(window.state.openItem == Self.task)
+        window.restore(UITestHub.note)
+        #expect(window.state.openItem == Self.task)
+    }
+
+    /// A check made while a pass holds the store asks for time in the background until it is stored.
+    @Test func aCheckThatWaitsForAPassHoldsBackgroundTimeUntilItIsStored() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        let window = services.agenda.window()
+        window.enter()
+        let link = parts.link
+        let taken = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? link.betweenPasses {
+                taken.signal()
+                release.wait()
+            }
+        }
+        #expect(await Task.detached { Self.wait(for: taken) }.value)
+        #expect(checkTime.steps.isEmpty)
+
+        window.check(row)
+        #expect(says(window) == "'트리 복습' 저장하는 중")
+        #expect(try await eventually { checkTime.steps == ["begin"] })
+        checkTime.expired?()
+        #expect(checkTime.steps == ["begin", "end 7"])
+        services.agenda.lookAgain()
+        #expect(try await eventually { checkTime.steps == ["begin", "end 7", "begin"] })
+
+        release.signal()
+        #expect(try await eventually { checkTime.steps == ["begin", "end 7", "begin", "end 7"] })
+        #expect(try await eventually { says(window) == "'트리 복습' 끝냄으로 표시했습니다." })
+    }
+
+    static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
+
+    /// What window says under its list.
+    func says(_ window: AgendaWindowScreen) -> String? {
+        window.state.line(over: services.agenda.state).map(AgendaRows.text)
+    }
+
+    /// Whether window says failed and drew it since before: a window keeps the failures it drew in its state.
+    func drew(_ failed: String, in window: AgendaWindowScreen, since before: AgendaWindow.State) -> Bool {
+        says(window) == failed && window.state != before
+    }
+
+    /// "할 일" of window drawn on the simulator's screen, as in a window of the app in phase.
+    func draw(_ window: AgendaWindowScreen, in phase: ScenePhase) -> AnyView {
+        AnyView(
+            AgendaView(
+                screen: services.agenda, window: window, conflicts: services.conflicts, announcer: services.announcer, toConflict: { _ in }
+            )
+            .environment(\.scenePhase, phase)
+        )
+    }
+
+    func show(_ view: AnyView) throws -> (UIWindow, UIHostingController<AnyView>) {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let shown = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: view)
+        shown.rootViewController = host
+        shown.isHidden = false
+        return (shown, host)
+    }
+
+    /// #219 re-review 7: two windows show the line of one check not stored, and VoiceOver is told once; the same check
+    /// failing again is told again. The window that drew it shows it no more once left.
+    @Test func eachFailureIsToldOnceThoughTwoWindowsShowItAndItsLineGoesWithTheWindowThatDrewIt() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        first.enter()
+        second.enter()
+        let shown = [try show(draw(first, in: .active)), try show(draw(second, in: .active))]
+        defer { shown.forEach { $0.0.isHidden = true } }
+        let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
+
+        for times in 1...2 {
+            let before = (first.state, second.state)
+            first.check(row)
+            #expect(try await eventually { drew(failed, in: first, since: before.0) && drew(failed, in: second, since: before.1) })
+            #expect(told.texts == Array(repeating: failed, count: times))
+        }
+
+        // The list takes that the failure was seen in a later turn.
+        first.leave()
+        first.enter()
+        #expect(try await eventually { says(first) == nil })
+        #expect(says(second) == failed)
+    }
+
+    /// Nobody hears what is said while the app is behind: it is told as the window comes to the front.
+    @Test func aFailureThatCameWhileTheAppWasBehindIsToldAsItComesToTheFront() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .background))
+        defer { shown.isHidden = true }
+        // Drawn from the start, so what it draws next is the failure.
+        host.view.layoutIfNeeded()
+
+        window.check(row)
+        #expect(try await eventually { says(window) == "'트리 복습' 저장하지 못했습니다. 다시 누르세요." })
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
+
+        host.rootView = draw(window, in: .active)
+        #expect(try await eventually { !told.texts.isEmpty })
+        #expect(told.texts == ["'트리 복습' 저장하지 못했습니다. 다시 누르세요."])
+    }
+
+    /// #219 re-review 6: VoiceOver is told that an Item waits, once for each reminder tapped, by a window in front alone.
+    @Test func anItemThatWaitsIsToldOnceForEachTapThoughTwoWindowsKeepItWaiting() async throws {
+        let first = WindowText(routes: services.routes, announcer: services.announcer)
+        let second = WindowText(routes: services.routes, announcer: services.announcer)
+        first.changed(UUID())
+        second.changed(UUID())
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(first.take(inFront: false) == nil)
+        await turn()
+        #expect(told.texts.isEmpty)
+        #expect(first.take(inFront: true) == nil)
+        #expect(second.take(inFront: true) == nil)
+        await turn()
+        #expect(first.take(inFront: true) == nil)
+        await turn()
+        #expect(told.texts == ["알림의 항목이 기다립니다. 저장하거나 버리면 엽니다."])
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(first.take(inFront: true) == nil)
+        await turn()
+        #expect(told.texts.count == 2)
+    }
+
+    /// An Item another window opens at once does not wait, so nobody is told so.
+    @Test func anItemAnotherWindowTakesIsNotToldToWait() async throws {
+        let writing = WindowText(routes: services.routes, announcer: services.announcer)
+        let other = WindowText(routes: services.routes, announcer: services.announcer)
+        writing.changed(UUID())
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(writing.take(inFront: true) == nil)
+        #expect(other.take(inFront: true) == Self.task)
+        await turn()
+
+        #expect(told.texts.isEmpty)
+    }
+
+    /// What the main actor was asked to do by now is done.
+    func turn() async {
+        await Task { @MainActor in }.value
+    }
+
+    nonisolated static func wait(for semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now() + 10) == .success
+    }
+
+    @Test func theLineNamesTheItemAndVoiceOverHearsItOnceTheCheckIsStoredOrFailed() {
+        #expect(AgendaRows.text(.storing(Self.press("보고서"))) == "'보고서' 저장하는 중")
+        #expect(AgendaRows.announcement(.storing(Self.press("보고서"))) == nil)
+        #expect(AgendaRows.text(.stored(Self.press("보고서"))) == "'보고서' 끝냄으로 표시했습니다.")
+        #expect(AgendaRows.announcement(.stored(Self.press("보고서")))?.contains("되돌리기") == true)
+        #expect(AgendaRows.text(.failed(Self.press("보고서"))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.announcement(.failed(Self.press("보고서"))) == AgendaRows.text(.failed(Self.press("보고서"))))
+    }
+
+    @Test func theRowSaysWhatItIsWhenAndThatItIsCancelled() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() != nil })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+
+        #expect(AgendaRows.line(row) == "마감 · 2026-03-05 10:00")
+
+        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: false, data: [
+            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
+            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string("cancelled")]), "rev": .integer(1_000),
+        ]))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == Self.task && $0.cancelled } == true })
+        let cancelled = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
+    }
+
+    /// Pulls change into the store the services opened, on a connection of its own.
+    private func pull(_ change: Change) throws {
+        let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
+        let sync = SyncStore(
+            db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
+            copies: HubCopies(directory: directory.appending(path: "hub-copies", directoryHint: .isDirectory), now: { 0 }),
+            now: { Instant.current() }
+        )
+        try sync.beginPull()
+        let page = ChangesPage(hubID: UITestHub.hubID, epoch: UITestHub.epoch, changes: [change], nextSince: change.rev, hasMore: false)
+        try sync.applyPage(try ReceivedPage(try WireJSON.encode(page)))
+    }
+}

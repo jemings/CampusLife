@@ -214,7 +214,10 @@ private fun said(value: CellValue): String = when (value) {
     is CellValue.OfPriority -> stringResource(InboxNames.priority(value.priority))
 }
 
-/** What [begun] holds that is not in sight: a decision the store failed, and what was typed on what is gone. */
+/**
+ * What [begun] holds that is not in sight: a decision the store failed, and what was typed on what is gone, or is not here
+ * again yet, which on a device whose sync has stopped it may never be.
+ */
 @Composable
 private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxActions, onEdit: (String, String) -> Unit): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp)
@@ -222,6 +225,11 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         for ((id, edit) in begun.edits) {
             if (id == begun.open || id in begun.storing) continue
             val gone = begun.isGone(id, shown)
+            if (shown.awaits(id)) {
+                if (edit.changes.isEmpty()) continue
+                add(awaited("edit:$id", R.string.inbox_edit_awaited, edit.name, { actions.forget(id) }, onOpen = { onEdit(id, edit.name) }))
+                continue
+            }
             if (!gone && begun.failed[id] != Press.ACCEPT) continue
             val text = stringResource(if (gone) R.string.inbox_edit_gone else R.string.inbox_edit_lost, edit.name)
             val end = if (gone) actions::forget else actions::dismissFailed
@@ -230,6 +238,10 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         for ((id, make) in begun.makes) {
             if (id in begun.storing || make.title.isBlank()) continue
             val gone = begun.isGone(id, shown)
+            if (shown.awaits(id)) {
+                add(awaited("make:$id", R.string.inbox_make_awaited, make.title, { actions.forget(id) }))
+                continue
+            }
             if (!gone && id !in begun.failed) continue
             val text = stringResource(if (gone) R.string.inbox_capture_gone else R.string.inbox_make_lost, make.title)
             val end = if (gone) actions::forget else actions::dismissFailed
@@ -459,7 +471,7 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, begun: InboxMod
                 stringResource(R.string.inbox_refused, stringResource(InboxNames.reason(decision.reason))),
                 color = MaterialTheme.colorScheme.error,
             )
-            if (decision.edited) Text(stringResource(R.string.inbox_refused_edits))
+            if (decision.edited && begun.edits[id]?.changes.isNullOrEmpty()) Text(stringResource(R.string.inbox_refused_edits))
             if (id in begun.again) {
                 decisions()
             } else {

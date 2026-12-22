@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 from campuslife_contracts import canonical_json
 
-from . import artifacts, citations, lectures, policy, qa, store
+from . import answers, artifacts, citations, lectures, policy, qa, store
 from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
@@ -102,6 +102,8 @@ class Plan:
     """The sends of the very same, the first first."""
     estimate: Estimate
     denied: Denied | None
+    resting_on_cut: int = 0
+    """The notes that go whose own inputs were cut (answers.INPUTS_CUT)."""
 
     @property
     def left_out(self) -> int:
@@ -147,14 +149,18 @@ def _found(snap: Snapshot, gateway: ProviderGateway, period: Period) -> _Found |
     return _Found(course["title"], names, names_conflict, tuple(notes), excluded, without_note, route)
 
 
-def _blocks(core: Core, found: _Found) -> list[tuple[str, Mapping, str]]:
-    """The notes' blocks that hold text, in the order of their lectures, each with the line a prompt lists it in."""
-    listed = []
+def _blocks(core: Core, found: _Found) -> tuple[list[tuple[str, Mapping, str]], set[str]]:
+    """The notes' blocks that hold text, in the order of their lectures, each with the line a prompt lists it in, and
+    the notes that say an input of theirs was cut."""
+    listed, resting_on_cut = [], set()
     for session, note, _ in found.notes:
         name = f" {session.title[:lectures.LABEL_NAME_CHARS]}" if found.names else ""
         label = citations.unmarked(f"({session.date}{name}) ")
-        listed += [(note["id"], block, label + citations.unmarked(block["text"])) for block in qa.body_of(core, note)["blocks"] if block.get("text")]
-    return listed
+        body = qa.body_of(core, note)
+        if answers.warned(body, answers.INPUTS_CUT):
+            resting_on_cut.add(note["id"])
+        listed += [(note["id"], block, label + citations.unmarked(block["text"])) for block in body["blocks"] if block.get("text")]
+    return listed, resting_on_cut
 
 
 def _key(named: Mapping[str, object], time: int) -> str:
@@ -184,7 +190,7 @@ async def _planned(core: Core, gateway: ProviderGateway, period: Period) -> Plan
     unset = await gateway.unset(Capability.GENERATE)
     if found is None or unset is not None:
         return qa.NotSetUp(unset or f"no provider is set for {Capability.GENERATE}")
-    blocks = await asyncio.to_thread(_blocks, core, found)
+    blocks, resting_on_cut = await asyncio.to_thread(_blocks, core, found)
     of_note = Counter(artifact_id for artifact_id, _, _ in blocks)
     without_note = found.without_note + sum(1 for _, note, _ in found.notes if note["id"] not in of_note)
     listed, _ = lectures.bounded(blocks, SUMMARY_PROMPT_CHARS)
@@ -212,9 +218,10 @@ async def _planned(core: Core, gateway: ProviderGateway, period: Period) -> Plan
     return Plan(
         found.course, found.names, found.names_conflict, tuple(Going(session, rewriting, of_note[note["id"]], sent[note["id"]]) for session, note, rewriting in found.notes if note["id"] in of_note),
         found.excluded, without_note, prompt, held, inputs, found.route, key, before, denied.estimate if denied else judged, denied,
+        len(resting_on_cut & sent.keys()),
     )
 
 
-async def send(gateway: ProviderGateway, planned: Plan) -> qa.Answer | qa.Withheld:
+async def send(gateway: ProviderGateway, planned: Plan) -> qa.Answer | qa.NoText | qa.Withheld:
     """The summary the provider writes; raises what qa.answered does."""
     return await qa.answered(gateway, planned.inputs, planned.prompt, planned.held, planned.excluded, planned.key, route=planned.route)

@@ -130,6 +130,131 @@ class ReadAgainTest {
         waitFor(text(R.string.campus_gone))
     }
 
+    /** A device whose sync has stopped, as one revoked, reads no page any more: what was typed is still there to read or drop. */
+    @Test
+    fun `an accept left while its card is not here is told above the cards, to be opened or dropped`() = inApp(CARD, OTHER_CARD) { scenario ->
+        compose.goTo(Destination.INBOX)
+        waitFor(FIRST)
+        edit(FIRST)
+        field(FIRST).performTextReplacement("고친 제목")
+        readAgain()
+        waitForNo(SECOND)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+        waitFor(app.getString(R.string.inbox_edit_awaited, FIRST))
+        press(R.string.told_open_named, FIRST)
+        compose.onNodeWithText("고친 제목", substring = true).assertIsDisplayed()
+
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        press(R.string.told_discard_named, FIRST)
+        compose.onNodeWithText(app.getString(R.string.inbox_edit_awaited, FIRST)).assertDoesNotExist()
+        page(CARD, last = true)
+        waitFor(FIRST)
+        compose.onNodeWithText(text(R.string.inbox_edit_kept)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an editor left with nothing changed is told of nowhere, though its card is gone`() = inApp(CARD, OTHER_CARD) { scenario ->
+        compose.goTo(Destination.INBOX)
+        waitFor(FIRST)
+        edit(FIRST)
+        readAgain()
+        waitForNo(SECOND)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+        page(OTHER_CARD, last = true)
+        waitFor(SECOND)
+        // The cards come before the end of the feed is known, and until then no line would say that one is gone.
+        waitUntil { app.graph.inbox.shown.value?.awaits(HubRows.id(1)) == false }
+
+        compose.onNodeWithText(app.getString(R.string.inbox_edit_gone, FIRST)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an Item being made is told above the cards while its capture is not here, to be dropped`() = inApp(HubRows.capture(3, "칠판 사진"), OTHER_CARD) {
+        compose.goTo(Destination.INBOX)
+        waitFor("칠판 사진")
+        compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차 판서")
+        readAgain()
+
+        waitFor(app.getString(R.string.inbox_make_awaited, "3주차 판서"))
+        press(R.string.told_discard_named, "3주차 판서")
+
+        page(HubRows.capture(3, "칠판 사진"), last = true)
+        waitFor("칠판 사진")
+        compose.onNodeWithText("3주차 판서").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a course being typed is not dropped by back while its row is not here yet`() = inApp(COURSE, OTHER_COURSE) { scenario ->
+        openCourse()
+        readAgain()
+        page(OTHER_COURSE, last = false)
+        waitForNo("자료구조")
+
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor(app.getString(R.string.campus_edit_awaited, "고친 이름"))
+        page(COURSE, last = true)
+        waitFor("자료구조")
+        compose.onNode(hasText("자료구조") and hasClickAction()).performScrollTo().performClick()
+
+        field("고친 이름").assertExists()
+    }
+
+    @Test
+    fun `a course being typed is dropped from its line while its row is not here yet`() = inApp(COURSE, OTHER_COURSE) { scenario ->
+        openCourse()
+        readAgain()
+        waitForNo("선형대수")
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        val line = app.getString(R.string.campus_edit_awaited, "고친 이름")
+        waitFor(line)
+
+        press(R.string.told_discard_named, "고친 이름")
+
+        compose.onNodeWithText(line).assertDoesNotExist()
+    }
+
+    /** The button says so, and it is the way out when nothing more is read. */
+    @Test
+    fun `a course being typed is dropped by 취소 while its row is not here yet`() = inApp(COURSE, OTHER_COURSE) {
+        openCourse()
+        readAgain()
+        waitForNo("선형대수")
+
+        compose.onNodeWithText(text(R.string.campus_cancel)).performScrollTo().performClick()
+        page(COURSE, last = true)
+        waitFor("자료구조")
+        compose.onNode(hasText("자료구조") and hasClickAction()).performScrollTo().performClick()
+
+        field("자료구조").assertExists()
+        compose.onNodeWithText("고친 이름").assertDoesNotExist()
+    }
+
+    /** The process before was killed between two pages: the course is here and its term is not. */
+    @Test
+    fun `a course whose term may only not be here yet does not say it is deleted, and is stored`() = inApp(TERM_COURSE) {
+        openCourse()
+
+        compose.onNodeWithText(text(R.string.campus_term_gone)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsEnabled().performClick()
+        waitUntil { "고친 이름" in sentOfCourse() }
+    }
+
+    /** As offline since the app started: no pull has ended, and the deletion is this device's. */
+    @Test
+    fun `a course whose term was deleted here says so before any pull ended`() = inApp(TERM_COURSE, HubRows.term(8, TERM)) {
+        compose.goTo(Destination.CAMPUS)
+        waitFor(TERM)
+        compose.onNode(hasText(TERM) and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.campus_delete)).performScrollTo().performClick()
+        waitForNo(TERM)
+
+        compose.onNode(hasText("자료구조") and hasClickAction()).performScrollTo().performClick()
+
+        waitFor(text(R.string.campus_term_gone))
+    }
+
     @Test
     fun `a material open is not told as gone from the Hub until all is read`() = inApp(HubRows.material(4, "1주차.pdf"), HubRows.material(5, "2주차.pdf")) {
         compose.goTo(Destination.CAPTURE)
@@ -185,6 +310,10 @@ class ReadAgainTest {
         compose.waitForIdle()
     }
 
+    /** The last Mutation of the course the Outbox holds. */
+    private fun sentOfCourse(): String =
+        runBlocking(Dispatchers.IO) { app.graph.db.outbox().lastOf("item", HubRows.id(6))?.body.orEmpty() }
+
     /** The Hub answered that its epoch changed: the cache is empty, and stays so until the uploads and the pushes are through. */
     private fun readAgain() = onStore { app.graph.store.epochChanged(EPOCH_2) }
 
@@ -203,6 +332,12 @@ class ReadAgainTest {
             rows.forEach(app.graph.db.cache()::put)
         }
         ActivityScenario.launch(MainActivity::class.java).use(test)
+    }
+
+    /** A button named after what it is of. */
+    private fun press(named: Int, of: String) {
+        compose.onNodeWithContentDescription(app.getString(named, of)).performScrollTo().performClick()
+        compose.waitForIdle()
     }
 
     private fun edit(title: String) {
@@ -240,6 +375,13 @@ class ReadAgainTest {
         val CARD = HubRows.suggestion(1, FIRST)
         val OTHER_CARD = HubRows.suggestion(2, SECOND)
         val COURSE = HubRows.course(6, "자료구조")
+        const val TERM = "2026년 1학기"
+        val TERM_COURSE = CachedRow(
+            "item",
+            HubRows.id(6),
+            1,
+            """{"id":"${HubRows.id(6)}","kind":"course","schema_version":1,"title":"자료구조","fields":{"term_id":"${HubRows.id(8)}"},"rev":1}""",
+        )
         val OTHER_COURSE = HubRows.course(7, "선형대수")
     }
 }
