@@ -159,11 +159,11 @@ class HingeTest {
         folds()
         compose.goTo(Destination.AGENDA)
         compose.waitForIdle()
-        compose.onNodeWithTag(DETAIL_PANE).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.agenda_none_open)).assertIsDisplayed()
 
         folds(FoldingFeature(Rect(0, 0, 1664, 1500), center = 524, size = 64, orientation = FoldingFeature.Orientation.VERTICAL))
 
-        compose.onNodeWithTag(DETAIL_PANE).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.agenda_none_open)).assertDoesNotExist()
         assertEquals(556f to 1664f, side(LIST_PANE).let { it.left to it.right })
     }
 

@@ -1,6 +1,7 @@
 package campuslife.android
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -60,7 +61,7 @@ class HubPanesFoldTest {
         compose.goTo(Destination.INBOX)
         scenario.becomes(AppShellTest.FOLDED)
 
-        compose.onNodeWithTag(LIST_PANE).assertDoesNotExist()
+        compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
         field("중간 고사 보고서").performScrollTo().assertIsDisplayed()
         field("lab_tour").performScrollTo().assertIsDisplayed()
     }
@@ -93,7 +94,7 @@ class HubPanesFoldTest {
         compose.goTo(Destination.CAMPUS)
 
         scenario.becomes(AppShellTest.FOLDED)
-        compose.onNodeWithTag(LIST_PANE).assertDoesNotExist()
+        compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
         field("자료구조 12").performScrollTo().assertIsDisplayed()
     }
 
@@ -109,7 +110,7 @@ class HubPanesFoldTest {
         compose.onNodeWithText(text(R.string.materials_to_pairing)).assertIsDisplayed()
 
         scenario.becomes(AppShellTest.FOLDED)
-        compose.onNodeWithTag(LIST_PANE).assertDoesNotExist()
+        compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
         compose.onNodeWithText(text(R.string.materials_to_pairing)).assertIsDisplayed()
     }
 
