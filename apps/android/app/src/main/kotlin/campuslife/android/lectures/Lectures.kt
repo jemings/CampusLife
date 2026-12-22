@@ -60,7 +60,7 @@ data class LectureDetail(
      * After a purge it is whatever note is left.
      */
     fun latestAfter(version: NoteVersion, purged: Boolean): NoteVersion? = current?.takeIf {
-        if (purged) read == FeedRead.WHOLE && it != version else read != FeedRead.AGAIN && it > version
+        if (purged) it != version else read != FeedRead.AGAIN && it != version
     }
 }
 

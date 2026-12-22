@@ -209,7 +209,7 @@ class MaterialsModel(
     private fun closePurged(blob: String) {
         synchronized(lock) {
             val now = current.value ?: return
-            if (now.step is Step.Showing && blobOf(now) == blob) current.value = now.copy(step = Step.Purged)
+            if (now.step is Step.Showing && now.subject is Subject.Shelved && blobOf(now) == blob) current.value = now.copy(step = Step.Purged)
         }
     }
 

@@ -168,7 +168,7 @@ class LecturesModel(
             val now = reading.value?.takeIf { it.version == version } ?: return
             if (purged) {
                 fetching?.cancel()
-                reading.value = Reading(version, Text.Purged)
+                Unit
             } else if (now.step == Text.Purged) {
                 load(version)
             }
@@ -210,7 +210,7 @@ class LecturesModel(
     override fun read(version: NoteVersion?) {
         synchronized(lock) {
             if (now.value == null) return
-            val chosen = version ?: latest() ?: return
+            val chosen = version ?: latest() ?: return on(LectureEvent.Opened(now.value!!.session, now.value!!.title))
             on(LectureEvent.NoteChosen(chosen))
             bring(chosen)
         }
@@ -271,7 +271,7 @@ class LecturesModel(
     /** A viewer on its way out for another open tells of the page it had, which is not the one to show. */
     override fun turned(attempt: Int, page: Int) {
         synchronized(lock) {
-            val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
+            val shown = opener.session.value?.takeIf { it.step is Step.Showing } ?: return
             on(LectureEvent.Turned(shown.subject.key, page))
         }
     }

@@ -94,7 +94,6 @@ class SyncStore(
     fun changeHub() {
         reading.value = FeedRead.AGAIN
         db.inTransaction(::forgetHub)
-        moved.update { it + 1 }
         copies.clear()
     }
 
