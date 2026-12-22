@@ -25,8 +25,10 @@ import campuslife.wire.Progress
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -349,18 +351,14 @@ class MainActivityRestoreTest {
         }
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         val lectures = app.graph.lectures
-        runBlocking {
-            withTimeout(TIMEOUT) {
-                lectures.open(lectures.list.first { it?.courses?.isNotEmpty() == true }!!.courses.single().lectures.single())
-                lectures.note.first { it?.step is LecturesModel.Text.Shown }
-            }
-        }
+        runBlocking { withTimeout(TIMEOUT) { lectures.open(lectures.list.first { it?.courses?.isNotEmpty() == true }!!.courses.single().lectures.single()) } }
+        lectures.showsItsNote()
         val open = lectures.open.value
         val saved = first.stopped()
 
         startProcessAgain()
         val same = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
-        runBlocking { withTimeout(TIMEOUT) { app.graph.lectures.note.first { it?.step is LecturesModel.Text.Shown } } }
+        app.graph.lectures.showsItsNote()
         assertEquals(open, app.graph.lectures.open.value)
         same.pause().stop().destroy()
 
@@ -391,6 +389,13 @@ class MainActivityRestoreTest {
     }
 
     /** What the process held goes, and its files stay. */
+    /** Waits for the note of the lecture open, followed as "강의" follows it: another destination shows here. */
+    private fun LecturesModel.showsItsNote() = runBlocking {
+        val screen = launch(start = CoroutineStart.UNDISPATCHED) { detail.collect {} }
+        withTimeout(TIMEOUT) { note.first { it?.step is LecturesModel.Text.Shown } }
+        screen.cancel()
+    }
+
     private fun startProcessAgain() = ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app)))
 
     private fun cached(row: CachedRow) = runBlocking(Dispatchers.IO) { app.graph.db.cache().put(row) }
