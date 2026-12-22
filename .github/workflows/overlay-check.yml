@@ -1,16 +1,21 @@
-# Temporary (#17 PR4): what PdfRenderer shows of an overlay, on emulators. Removed once it has answered.
-name: probe-pdf-renderer
+# Whether Android's own PdfRenderer draws the Hub's handwriting overlays as they are meant (#17). It needs an emulator, so
+# it runs when the check itself changes, and by hand for a new Android.
+name: overlay-check
 
 on:
-  push:
-    branches: [issue-17-pr4]
-    paths: ["tools/probe/**", ".github/workflows/probe-pdf-renderer.yml"]
+  workflow_dispatch:
+  pull_request:
+    paths: ["apps/android/overlay-check/**", ".github/workflows/overlay-check.yml"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  probe:
+  overlay-check:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -20,7 +25,6 @@ jobs:
       matrix:
         include:
           - { api: 31, image: "system-images;android-31;default;x86_64" }
-          - { api: 34, image: "system-images;android-34;default;x86_64" }
           - { api: 35, image: "system-images;android-35;google_apis;x86_64" }
           - { api: 36, image: "system-images;android-36;google_apis;x86_64" }
     steps:
@@ -29,7 +33,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: Emulator and the probe's dex
+      - name: Emulator and the check's dex
         env:
           IMAGE: ${{ matrix.image }}
         run: |
@@ -37,20 +41,20 @@ jobs:
           yes | "$tools/sdkmanager" --licenses > /dev/null || true
           "$tools/sdkmanager" "platform-tools" "emulator" "platforms;android-36" "$IMAGE" > sdk.log 2>&1 || { tail -20 sdk.log; exit 1; }
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$tools/avdmanager" create avd -n probe -k "$IMAGE" --force > /dev/null
+          echo no | "$tools/avdmanager" create avd -n overlays -k "$IMAGE" --force > /dev/null
           "$ANDROID_HOME/emulator/emulator" -version | head -1
           mkdir -p classes dex
-          javac --release 17 -cp "$ANDROID_HOME/platforms/android-36/android.jar" -d classes tools/probe/Probe.java
+          javac --release 17 -cp "$ANDROID_HOME/platforms/android-36/android.jar" -d classes apps/android/overlay-check/OverlayCheck.java
           d8="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)d8"
           "$d8" --min-api 31 --output dex --lib "$ANDROID_HOME/platforms/android-36/android.jar" classes/*.class
       - name: Draw
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
-          "$ANDROID_HOME/emulator/emulator" -avd probe -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
-          sleep 5; pgrep -f "avd probe" > /dev/null || { tail -30 emulator.log; exit 1; }
+          "$ANDROID_HOME/emulator/emulator" -avd overlays -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          sleep 5; pgrep -f "avd overlays" > /dev/null || { tail -30 emulator.log; exit 1; }
           timeout 600 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
-          "$adb" shell mkdir -p /data/local/tmp/probe
-          "$adb" push dex/classes.dex /data/local/tmp/probe/classes.dex
-          "$adb" push tools/probe/fixtures/. /data/local/tmp/probe/
-          "$adb" shell 'CLASSPATH=/data/local/tmp/probe/classes.dex timeout 120 app_process / Probe /data/local/tmp/probe' | tee out.txt
-          grep -q "^PROBE turned:" out.txt || { "$adb" logcat -d | grep -i "AndroidRuntime\|pdf\|DEBUG" | tail -60; exit 1; }
+          "$adb" shell mkdir -p /data/local/tmp/overlays
+          "$adb" push dex/classes.dex /data/local/tmp/overlays/classes.dex
+          "$adb" push apps/android/overlay-check/fixtures/. /data/local/tmp/overlays/
+          "$adb" shell 'CLASSPATH=/data/local/tmp/overlays/classes.dex timeout 120 app_process / OverlayCheck /data/local/tmp/overlays' | tee out.txt
+          grep -q "as the Hub means them" out.txt || { "$adb" logcat -d | grep -i "AndroidRuntime\|pdf\|DEBUG" | tail -60; exit 1; }
