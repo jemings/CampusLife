@@ -1,8 +1,6 @@
 package campuslife.android
 
 import android.graphics.Rect
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -18,7 +16,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,6 +38,7 @@ import campuslife.android.ui.LEAST_PANE
 import campuslife.android.ui.LECTURES_LIST
 import campuslife.android.ui.LECTURE_MATERIALS
 import campuslife.android.ui.LIST_PANE
+import campuslife.android.ui.assertNoTextCut
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -295,14 +293,9 @@ class HingeTest {
 
     /** No text of [pane] runs out of its place, and nothing to press there is narrower than a finger. */
     private fun assertUncut(pane: String) {
-        val inPane = hasAnyAncestor(hasTestTag(pane))
-        val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and inPane, useUnmergedTree = true)
-            .fetchSemanticsNodes()
-            .map { node -> mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single() }
-        assertTrue(texts.isNotEmpty())
-        assertEquals(emptyList<String>(), texts.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }.map { it.layoutInput.text.text })
+        compose.assertNoTextCut(pane)
         // What is scrolled out of sight takes no touch, and has its size.
-        val narrow = compose.onAllNodes(hasClickAction() and inPane).fetchSemanticsNodes()
+        val narrow = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(pane))).fetchSemanticsNodes()
             .filter { (if (it.touchBoundsInRoot.isEmpty) it.size.width.toFloat() else it.touchBoundsInRoot.width) < 48f }
         assertEquals(emptyList<String>(), narrow.map { "${it.touchBoundsInRoot} ${it.config}" })
     }

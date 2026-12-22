@@ -1,6 +1,5 @@
 package campuslife.android
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,7 +14,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.MainActivity.Destination
@@ -23,11 +21,10 @@ import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LECTURES_LIST
 import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.LIST_PANE
+import campuslife.android.ui.assertNoTextCut
 import campuslife.android.ui.assertTouchAreasApart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,7 +64,7 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
         RuntimeEnvironment.setFontScale(2f)
         inApp(window) {
             compose.onNodeWithTag(LECTURES_LIST).performScrollToNode(hasText(LectureRows.TITLE))
-            assertUncut(LECTURES_LIST)
+            compose.assertNoTextCut(LECTURES_LIST)
             openLecture()
             val page = listOf(
                 app.getString(R.string.lectures_warn_excluded, 2), LectureRows.FIRST, LectureRows.LONG, app.getString(R.string.lectures_answer_show),
@@ -76,7 +73,7 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
             val has = listOf(LectureRows.FILE, app.getString(R.string.lectures_recording_later), app.getString(R.string.lectures_photo_later))
             for (text in if (twoPanes) page else page + has) {
                 onPage(hasText(text)).assertIsDisplayed()
-                assertUncut(LECTURE_PAGE)
+                compose.assertNoTextCut(LECTURE_PAGE)
             }
         }
     }
@@ -100,15 +97,6 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
         compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(matcher)
         compose.waitForIdle()
         return compose.onNode(matcher and hasAnyAncestor(hasTestTag(LECTURE_PAGE)))
-    }
-
-    /** No text of what is tagged [tag] runs out of its place, to the side or down. */
-    private fun assertUncut(tag: String) {
-        val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
-            .fetchSemanticsNodes()
-            .map { node -> mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single() }
-        assertTrue(texts.isNotEmpty())
-        assertEquals(emptyList<String>(), texts.filter { it.hasVisualOverflow }.map { it.layoutInput.text.text })
     }
 
     private fun waitFor(text: String) {
