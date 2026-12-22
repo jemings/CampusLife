@@ -240,7 +240,7 @@ class AgendaPanesTest {
         waitFor(context.getString(R.string.create_lost, "새 일", 1))
 
         compose.onNodeWithText(context.getString(R.string.create_lost, "새 일", 1)).assertIsDisplayed()
-        compose.onNodeWithText(title(ROWS - 1)).assertIsDisplayed()
+        compose.onNode(hasText(title(ROWS - 1)) and hasAnyAncestor(hasTestTag(AGENDA_LIST))).assertIsDisplayed()
     }
 
     @Test

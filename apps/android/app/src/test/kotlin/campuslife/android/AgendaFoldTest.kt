@@ -21,7 +21,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
-import campuslife.android.data.inTransaction
 import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.AGENDA_LIST
 import campuslife.android.ui.CREATE_REMINDER_DATE
@@ -30,8 +29,6 @@ import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.ITEM_DUE_DATE
 import campuslife.android.ui.ITEM_SCREEN
-import java.util.concurrent.CountDownLatch
-import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -77,16 +74,7 @@ class AgendaFoldTest {
     fun `an item being saved as the window unfolds is made once, and its form closes`() = onAgenda { scenario ->
         compose.onNodeWithTag(AGENDA_CREATE).performClick()
         compose.onNodeWithTag(CREATE_TITLE).performTextInput("새 일")
-        val holding = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val holder = thread {
-            app.graph.db.inTransaction {
-                holding.countDown()
-                release.await()
-            }
-        }
-        try {
-            holding.await()
+        app.graph.db.whileBusy {
             compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
             compose.waitForIdle()
 
@@ -94,9 +82,6 @@ class AgendaFoldTest {
 
             compose.onNodeWithTag(CREATE_SCREEN).assertIsDisplayed()
             assertEquals(agenda.creator.form.value!!.id, agenda.creator.savingForm.value)
-        } finally {
-            release.countDown()
-            holder.join()
         }
 
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(CREATE_SCREEN).fetchSemanticsNodes().isEmpty() }

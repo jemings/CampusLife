@@ -78,12 +78,14 @@ class AgendaWindowsTest(private val window: String, private val twoPanes: Boolea
                     .execSQL("CREATE TRIGGER disk_full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END")
             }
             val title = TITLE.repeat(3)
-            compose.runOnIdle {
-                agenda.creator.start()
-                agenda.creator.type { it.copy(title = title) }
-                agenda.creator.save()
-                agenda.creator.cancel()
-                agenda.check(agenda.list.value!!.rows.single())
+            app.graph.db.whileBusy {
+                compose.runOnIdle {
+                    agenda.creator.start()
+                    agenda.creator.type { it.copy(title = title) }
+                    agenda.creator.save()
+                    agenda.creator.cancel()
+                    agenda.check(agenda.list.value!!.rows.single())
+                }
             }
             compose.waitUntil(TIMEOUT) { agenda.creator.lost.value != null && agenda.checkFailed.value }
             compose.waitForIdle()
