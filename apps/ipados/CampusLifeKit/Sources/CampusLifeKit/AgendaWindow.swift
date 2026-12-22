@@ -39,7 +39,7 @@ public final class AgendaWindow: @unchecked Sendable {
 
         /// The check "되돌리기" takes back: the last one here, for as long as list says that it may.
         func check(over list: AgendaModel.State) -> Check? {
-            lastCheck.flatMap { list.checks.contains($0.number) ? $0 : nil }
+            lastCheck.flatMap { list.lastActs.contains($0.number) ? $0 : nil }
         }
 
         /// The failure the screen of the Item open says: the last of that Item not seen yet, a check of its row too.
@@ -135,7 +135,7 @@ public final class AgendaWindow: @unchecked Sendable {
             case stored(until: Int64?)
         }
 
-        /// The row as it was pressed: its progress is what "되돌리기" puts back.
+        /// The row as it was pressed. What "되돌리기" puts back is what the check went over as it was stored, drawn there or not.
         public let row: AgendaList.Row
         /// The number of the write that ends the press.
         let number: Int

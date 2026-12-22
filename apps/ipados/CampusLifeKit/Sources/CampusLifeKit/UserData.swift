@@ -116,12 +116,27 @@ public final class UserData: @unchecked Sendable {
         return queued
     }
 
-    /// What the Hub answered to those of mutations it decided, by id.
-    func answers(to mutations: Set<String>) throws -> [String: FirstResult] {
-        var answers: [String: FirstResult] = [:]
+    /// What the Hub made of a Mutation.
+    enum Answer {
+        /// None yet, or none any more: it goes out again, as after an epoch change.
+        case waits
+        /// The Hub never had its values: it refused the Mutation, or any batch with it, which leaves no answer.
+        case refused
+        /// It took the keys applied, and kept another device's value of the others.
+        case decided(FirstResult)
+    }
+
+    /// The answers to those of mutations the Outbox still holds, by id.
+    func answers(to mutations: Set<String>) throws -> [String: Answer] {
+        var answers: [String: Answer] = [:]
         for id in mutations {
-            guard let result = try db.outbox(mutationID: id)?.result else { continue }
-            answers[id] = try jsonValue(MutationResult.self, from: result).decided()
+            guard let row = try db.outbox(mutationID: id) else { continue }
+            guard row.state != TransferState.rejected.column else {
+                answers[id] = .refused
+                continue
+            }
+            let result = try row.result.map { try jsonValue(MutationResult.self, from: $0).decided() }
+            answers[id] = result.map { $0.result == .rejected ? .refused : .decided($0) } ?? .waits
         }
         return answers
     }
