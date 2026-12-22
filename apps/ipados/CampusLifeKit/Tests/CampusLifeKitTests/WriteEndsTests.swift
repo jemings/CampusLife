@@ -189,6 +189,25 @@ extension AgendaModelTests {
         #expect(try sent().isEmpty)
     }
 
+    /// The row was checked with that value on it: the check is offered back at once, as it waits.
+    @Test func aCheckOverAnotherDevicesValueIsTakenBackAsItWaits() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        window.check(try row(Self.task))
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "completed"))
+        try pull(task(Self.task, "보고서", "blocked"))
+        gate.hold()
+        window.check(try row(Self.task))
+        #expect(says(window) == .storing("보고서"))
+        window.undoCheck()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("blocked", "completed"), set("completed", "blocked")])
+    }
+
     // MARK: a value is told from another by who wrote it, not by what it says
 
     /// This device's 6th was refused, another device wrote the 6th, and this one went over that. A draft begun at the 5th
@@ -455,6 +474,24 @@ extension AgendaModelTests {
         work.idle()
 
         #expect(try sent() == [due("2026-03-06T01:00:00.000Z", "2026-03-05T01:00:00.000Z")])
+        #expect(window.state.due == nil)
+    }
+
+    /// The same of a due time the Item had none of: the input's own, saved as it came, is what this device wrote elsewhere.
+    @Test func aDueTimeSavedAsTheInputOfferedItGoesOutOverAnotherDevicesValue() throws {
+        try open(change([:]))
+        let first = try drawn()
+        window.startDue(of: first)
+        let second = model.window()
+        second.startDue(of: first)
+        second.saveDue()
+        work.idle()
+        try answerAll()
+        try pull(change(["due_at": .string("2026-03-09T01:00:00.000Z")]))
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [[ItemEdits.due: SetEntry(seen: .value(.null), to: .string("2026-03-04T02:00:00.000Z"))]])
         #expect(window.state.due == nil)
     }
 
