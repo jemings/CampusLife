@@ -55,7 +55,7 @@ sealed interface Material {
          * word, not the bytes), one of a type the Hub renders has [NoRendition], and any other is [Unsupported].
          * Throws an IllegalArgumentException when the current rendition is not an Artifact.
          */
-        fun of(attachment: Attachment, artifacts: List<JsonObject>): Material {
+        fun of(attachment: Attachment, artifacts: List<JsonObject>, layers: List<AnnotationLayer> = emptyList()): Material {
             val detected = attachment.detectedMime
             if (detected == PDF) return Original(attachment.blobSha256)
             currentArtifact(artifacts, "blob:${attachment.blobSha256}", ArtifactType.RENDITION.value)

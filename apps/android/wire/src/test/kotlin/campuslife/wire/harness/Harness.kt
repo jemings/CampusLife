@@ -3,6 +3,7 @@
 package campuslife.wire.harness
 
 import campuslife.wire.Agenda
+import campuslife.wire.AnnotationLayer
 import campuslife.wire.Attachment
 import campuslife.wire.CachedEntity
 import campuslife.wire.CalendarDateSerializer
@@ -165,7 +166,12 @@ private class LocatorTextVector(val locator: JsonObject, val text: String)
 private class InboxVector(val rows: List<CachedEntity>, val suggestions: List<String>, val captures: List<String>)
 
 @Serializable
-private class MaterialVector(val attachment: Attachment, val artifacts: List<JsonObject>, val expected: JsonObject)
+private class MaterialVector(
+    val attachment: Attachment,
+    val artifacts: List<JsonObject>,
+    val layers: List<AnnotationLayer>,
+    val expected: JsonObject,
+)
 
 @Serializable
 private class RenderedTypesVector(val types: List<String>)
@@ -261,7 +267,9 @@ private fun vectorChecks(root: Path): List<() -> String?> =
             Pair(inbox.suggestions.map { it.id }, inbox.captures.map { it.id }) to Pair(vector.suggestions, vector.captures)
         }
     } + jsonFiles(root.resolve("material")).map { path ->
-        agrees(root, path, MaterialVector.serializer()) { Material.of(it.attachment, it.artifacts).toVector() to it.expected }
+        agrees(root, path, MaterialVector.serializer()) {
+            Material.of(it.attachment, it.artifacts, it.layers).toVector() to it.expected
+        }
     } + jsonFiles(root.resolve("rendered_media_types")).map { path ->
         agrees(root, path, RenderedTypesVector.serializer()) { Material.RENDERED_MEDIA_TYPES to it.types.toSet() }
     } + jsonFiles(root.resolve("agenda").resolve("entries")).map { path ->

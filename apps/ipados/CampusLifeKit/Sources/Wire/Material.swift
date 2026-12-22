@@ -33,7 +33,9 @@ public enum Material: Sendable, Hashable {
     /// Without one, an Attachment the Hub has not identified is `identifying` (a declared type is the sender's word,
     /// not the bytes), one of a type the Hub renders has `noRendition`, and any other is `unsupported`. Throws when the
     /// current rendition has no content Blob.
-    public static func of(_ attachment: Attachment, artifacts: [[String: JSONValue]]) throws -> Material {
+    public static func of(
+        _ attachment: Attachment, artifacts: [[String: JSONValue]], layers: [AnnotationLayer] = []
+    ) throws -> Material {
         let detected = attachment.detectedMime
         if detected == pdf { return .original(blob: attachment.blobSHA256) }
         if let rendition = currentArtifact(artifacts, subjectRef: "blob:\(attachment.blobSHA256)", artifactType: "rendition") {

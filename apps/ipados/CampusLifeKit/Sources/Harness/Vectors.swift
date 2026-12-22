@@ -86,6 +86,7 @@ private struct InboxVector: Decodable {
 private struct MaterialVector: Decodable {
     let attachment: Attachment
     let artifacts: [[String: JSONValue]]
+    let layers: [AnnotationLayer]
     let expected: [String: JSONValue]
 }
 
@@ -246,7 +247,7 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
         return (actual, expected)
     }
     all += checks(root, "material", MaterialVector.self) { vector in
-        (vectorMembers(try Material.of(vector.attachment, artifacts: vector.artifacts)), vector.expected)
+        (vectorMembers(try Material.of(vector.attachment, artifacts: vector.artifacts, layers: vector.layers)), vector.expected)
     }
     all += checks(root, "rendered_media_types", RenderedTypesVector.self) { vector in
         (Material.renderedMediaTypes, Set(vector.types))
