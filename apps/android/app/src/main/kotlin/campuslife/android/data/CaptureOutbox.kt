@@ -87,6 +87,8 @@ class CaptureOutbox(
         links: List<CaptureLink> = emptyList(),
         url: String? = null,
     ): String {
+        // A database made here lists the copies it finds as ones that lost their rows (#209): none of these is there yet.
+        db.openHelper.writableDatabase
         val id = this.files.put(files.map { it.open }) { kept ->
             db.inTransaction {
                 val id = add(origin, links, categoryHint = null, userNote = null, url = url)
