@@ -600,7 +600,8 @@ class ItemScreenEditTest {
         assertEquals(emptyList<Patch>(), sentPatches())
         assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), ItemEdits.valueOf(view(TASK).row, DUE))
         assertEquals("12:00", model.editor.due.value?.time)
-        compose.onNodeWithTag(ITEM_DUE_TIME).assertExists()
+        assertEquals(false, model.editor.due.value?.saving)
+        compose.onNodeWithTag(ITEM_DUE_TIME).assertIsEnabled()
 
         store.freeDisk()
         compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
