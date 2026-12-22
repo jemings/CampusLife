@@ -128,10 +128,14 @@ def first_result(at: Snapshot | Tx, mutation_id: str) -> dict | None:
     return None if recorded is None else json.loads(recorded[0])
 
 
+def _duplicate(mutation_id: str, original: dict) -> dict:
+    return {"mutation_id": mutation_id, "result": "duplicate", "original": original}
+
+
 def _apply_one(tx: Tx, mutation_id: str, mutation: dict, violations: list[Violation], device: DeviceId, looked: _Looked) -> dict:
     original = first_result(tx, mutation_id)
     if original is not None:
-        return {"mutation_id": mutation_id, "result": "duplicate", "original": original}
+        return _duplicate(mutation_id, original)
     result = {"mutation_id": mutation_id, **outcome_json(_decide(tx, mutation, violations, device, looked))}
     if result["result"] != "retry":
         tx.execute(
@@ -147,7 +151,8 @@ async def apply(db: Database, batch: Sequence[object], device: DeviceId, *, blob
     A batch with an entry no result can describe raises before anything is written. blobs is where the files of a
     layer.save and a capture.commit are looked for; a caller that sends no layer.save and stored the files itself leaves it
     out. Strokes are read before the save's transaction, not in it: they may be 32 MiB of a device's own, and the Hub has
-    one writer. Each strokes Blob is read once for the whole batch, which may name one 200 times.
+    one writer. Each strokes Blob is read once for the whole batch, which may name one 200 times. A Mutation with a
+    remembered result reads nothing, so a batch that outlasts the app's patience gets further each time it is sent.
     """
     mutation_ids = [_mutation_id(mutation) for mutation in batch]
     for mutation in batch:
@@ -169,6 +174,10 @@ async def apply(db: Database, batch: Sequence[object], device: DeviceId, *, blob
     for mutation_id, mutation in zip(mutation_ids, batch, strict=True):
         if results and results[-1]["result"] in ("retry", "not_attempted"):
             results.append({"mutation_id": mutation_id, "result": "not_attempted"})
+            continue
+        original = await db.read(lambda snap: first_result(snap, mutation_id))
+        if original is not None:
+            results.append(_duplicate(mutation_id, original))
             continue
         violations = validate("mutation/mutation", mutation)
         looked = _Looked() if violations else await look(mutation)

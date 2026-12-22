@@ -1,9 +1,11 @@
 """layer.save on the Hub (#17 decision 14, HARNESS "레이어 op의 적용 규칙"): the order of its answers, one test a row of the
 table, and what the rules' model leaves out."""
 
+import asyncio
 import hashlib
 
 import pytest
+from blob_files import lose_file
 from handwriting_bench import Bench, add_device, drawn, new_id, save
 from test_capture_commit import blob_store
 
@@ -187,10 +189,9 @@ async def test_strokes_that_came_after_the_hub_looked_for_them_are_asked_for_aga
     assert await bench.send(pad, sent) == [APPLIED]
 
 
-async def test_a_batch_reads_each_strokes_blob_once(bench, monkeypatch):
-    pad, pdf = await add_device(bench.db), await bench.pdf()
-    (first, drawing), (second, _) = await bench.ink(1), await bench.ink(2)
-    unreadable = await bench.put(b"not strokes")
+@pytest.fixture
+def looked(monkeypatch):
+    """The strokes Blobs the Hub read, in order."""
     look, looked = mutations.strokes.look, []
 
     async def counted(blobs, sha256):
@@ -198,10 +199,68 @@ async def test_a_batch_reads_each_strokes_blob_once(bench, monkeypatch):
         return await look(blobs, sha256)
 
     monkeypatch.setattr(mutations.strokes, "look", counted)
+    return looked
+
+
+async def test_a_batch_reads_each_strokes_blob_once(bench, looked):
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    (first, drawing), (second, _) = await bench.ink(1), await bench.ink(2)
+    unreadable = await bench.put(b"not strokes")
     results = await bench.send(pad, *(save(new_id(), pdf, strokes, drawing) for strokes in (first, second, unreadable, unreadable, first, second)))
     assert results == [APPLIED, APPLIED, rejected("schema"), rejected("schema"), APPLIED, APPLIED]
     assert sorted(looked) == sorted([first, second, unreadable])
     assert sorted((sorted(layer["ink"]), layer["has_ink"]) for layer in (await bench.layers()).values()) == [([1], True), ([1], True), ([2], True), ([2], True)]
+
+
+async def test_a_batch_cut_off_and_sent_again_reads_only_what_has_no_result(bench, looked, monkeypatch):
+    """An app gives up on an answer after 60 s and sends the whole batch again: a batch that takes longer would never end if
+    each send read all of it from the start."""
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    inks = [await bench.ink(each) for each in range(1, 5)]
+    batch = [save(new_id(), pdf, *ink, page=page) for page, ink in enumerate(inks, 1)]
+    counted = mutations.strokes.look
+
+    async def cut_off_at_the_third(blobs, sha256):
+        if sha256 == inks[2][0]:
+            raise asyncio.CancelledError
+        return await counted(blobs, sha256)
+
+    monkeypatch.setattr(mutations.strokes, "look", cut_off_at_the_third)
+    with pytest.raises(asyncio.CancelledError):
+        await bench.send(pad, *batch)
+    assert looked == [inks[0][0], inks[1][0]]
+    looked.clear()
+    monkeypatch.setattr(mutations.strokes, "look", counted)
+
+    results = await bench.send(pad, *batch)
+
+    assert [result["result"] for result in results] == ["duplicate", "duplicate", "applied", "applied"]
+    assert looked == [inks[2][0], inks[3][0]]
+    assert len(await bench.layers()) == 4
+
+
+async def test_a_mutation_id_the_same_batch_has_answered_reads_nothing(bench, looked):
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    (first, drawing), (second, _) = await bench.ink(1), await bench.ink(2)
+    sent = save(new_id(), pdf, first, drawing)
+
+    results = await bench.send(pad, sent, save(new_id(), pdf, second, drawing, mutation_id=sent["mutation_id"]))
+
+    assert results == [APPLIED, {"result": "duplicate", "original": {"mutation_id": sent["mutation_id"], **APPLIED}}]
+    assert looked == [first]
+
+
+async def test_a_save_answered_before_its_files_were_lost_is_a_duplicate(bench, looked):
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    strokes, drawing = await bench.ink(1)
+    sent = save(new_id(), pdf, strokes, drawing)
+    assert await bench.send(pad, sent) == [APPLIED]
+    looked.clear()
+    for sha256 in (strokes, drawing, pdf):
+        lose_file(bench.blobs, sha256)
+
+    assert await bench.send(pad, sent) == [{"result": "duplicate", "original": {"mutation_id": sent["mutation_id"], **APPLIED}}]
+    assert looked == []
 
 
 @pytest.mark.parametrize("which", ["strokes", "drawing", "pdf"])
@@ -209,7 +268,7 @@ async def test_a_blob_whose_file_is_gone_is_asked_for_taken_and_the_save_applied
     pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
     strokes, drawing = await bench.ink(1)
     lost = {"strokes": strokes, "drawing": drawing, "pdf": pdf}[which]
-    bench.blobs.path_of(lost).unlink()
+    lose_file(bench.blobs, lost)
     sent = save(layer, pdf, strokes, drawing)
 
     assert await bench.send(pad, sent, save(new_id(), pdf, strokes, drawing)) == [{"result": "retry", "missing_blobs": [lost]}, {"result": "not_attempted"}]
