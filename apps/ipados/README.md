@@ -2,7 +2,7 @@
 
 iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를 읽고, Inbox를 검토하고, 충돌을 풀고, 노트를 고치고, 파일을 담아 Windows Hub로 보냅니다. 결정의 근거는 [DECISIONS](../../docs/DECISIONS.md) D37, sync 규칙과 구성은 [MULTI-DEVICE §3·§5·§7](../../docs/MULTI-DEVICE-ARCHITECTURE.md)에 있습니다. 이 문서는 빌드 방법과 이 iPad에 남는 데이터, 설정, 보존 동작을 적습니다.
 
-아직 없는 것: Apple Pencil 필기(#17), 3-pane 학습 화면과 키보드·접근성(#15), Share Extension(#167).
+아직 없는 것: Apple Pencil 필기(#17), 3-pane 학습 화면과 키보드·접근성(#178), Share Extension(#167).
 
 ## 빌드
 
