@@ -34,7 +34,7 @@ internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { 
                 putString(NAME, material.name)
                 material.unfound?.let { putLong(UNFOUND, it) }
                 material.taken?.let {
-                    putBoolean(TAKEN, false)
+                    putBoolean(TAKEN, true)
                     putString(AT, it.at?.toString())
                 }
                 when (val place = material.place) {

@@ -101,7 +101,7 @@ fun LecturesScreen(
     val material by model.material.collectAsStateWithLifecycle()
     val refused by model.refused.collectAsStateWithLifecycle()
     val heard by model.heard.collectAsStateWithLifecycle()
-    KeepLit(heard.let { it != null && it.playing !is Playing.Silent })
+    KeepLit(heard?.playing == Playing.Sounding)
     MaterialExport(model, material)
     BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = model::back)
     val lecture = open

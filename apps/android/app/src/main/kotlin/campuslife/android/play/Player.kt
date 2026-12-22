@@ -114,7 +114,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
             happened(PlayEvent.Asked(ready = sound != null))
             // Not before it is asked for: a file that kills the player each time would do so without end.
             val was = source
-            if (was is Source.Spent && was.attempt < 0 && now.value?.playing is Playing.Waiting) open(was.file, was.attempt)
+            if (was is Source.Spent && now.value?.playing is Playing.Waiting) open(was.file, was.attempt)
         }
     }
 
@@ -140,7 +140,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /** Sounds from [ms] of the file, silent as it was or not. */
     fun playFrom(ms: Long) {
         // The place first: it would sound from where it was till then, and from its start when there is no such place.
-        synchronized(lock) { seek(ms); play() }
+        synchronized(lock) { if (seek(ms)) play() }
     }
 
     /** No recording is open any more. */
@@ -209,7 +209,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     private fun turn(was: Heard, wanted: Playing) {
         val why = when {
             wanted is Playing.Silent -> null
-            wanted == Playing.Sounding && !speaker.focus.take(::stop) -> Stop.OTHER_SOUND
+            speaker.recording.value -> Stop.RECORDING
+            !speaker.focus.take(::stop) -> Stop.OTHER_SOUND
             else -> null
         }
         val playing = if (why == null) wanted else wanted.after(PlayEvent.Stopped(why))

@@ -215,7 +215,7 @@ private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: Lect
     val goes = if (startMs == null) {
         Modifier.semantics(mergeDescendants = true) {}
     } else {
-        Modifier.clickable(onClickLabel = stringResource(R.string.transcript_go)) { actions.seek(startMs) }
+        Modifier.clickable(onClickLabel = stringResource(R.string.transcript_go)) { actions.playFrom(startMs) }
     }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(shown).then(goes).padding(vertical = 4.dp)) {
         if (startMs != null) Text(clock(fromMs + startMs), style = MaterialTheme.typography.bodySmall)

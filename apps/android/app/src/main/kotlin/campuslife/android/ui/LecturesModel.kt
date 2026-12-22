@@ -418,8 +418,8 @@ class LecturesModel(
             val blob = playedBlob() ?: return
             val of = recordingOf(blob) ?: return
             val at = of.place(ms) ?: return player.nowhere()
-            if (at.blob == blob) return playFrom(at.offsetMs)
-            val rests = player.heard.value?.playing is Playing.Paused
+            if (at.blob == blob) return seek(at.offsetMs)
+            val rests = player.heard.value?.playing is Playing.Silent
             turnTo(at.blob, at.offsetMs, of, if (rests) Playing.Paused() else Playing.Waiting())
         }
     }
@@ -436,7 +436,7 @@ class LecturesModel(
         val blob = playedBlob() ?: return
         val of = recordingOf(blob)
         // Nothing follows a file; and of a recording whose rows are not here nothing tells.
-        val next = of?.next(blob) ?: if (detail.value?.files?.any { it.attachment.blobSha256 == blob } == true) Next.End else Next.Unknown
+        val next = of?.next(blob) ?: if (now.value?.material?.taken == null) Next.End else Next.Unknown
         player.ended(next)
         if (of != null && next is Next.Part) turnTo(next.blob, 0, of, Playing.Waiting(goingOn = true))
     }
