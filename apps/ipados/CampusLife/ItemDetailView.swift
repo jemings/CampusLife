@@ -14,7 +14,7 @@ struct ItemDetailView: View {
 
     var body: some View {
         // A container, not a Group: the sheet is of the screen, and stays as the Item under it goes.
-        Group {
+        ZStack {
             switch screen.state.shown(itemID) {
             case .reading:
                 Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
@@ -190,6 +190,7 @@ struct ItemEditSheet: View {
                 }
                 answer
             }
+            .keepsText(edit.isChanged)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -210,6 +211,7 @@ struct ItemEditSheet: View {
             }
         }
         // Held on the sheet's root, around its NavigationStack.
+        .interactiveDismissDisabled(edit.isChanged)
     }
 
     private var title: String {

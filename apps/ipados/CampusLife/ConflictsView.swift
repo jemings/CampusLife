@@ -131,7 +131,7 @@ struct ConflictSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기", action: close)
+                    Button("닫기") { if isTyped { asking = true } else { close() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(record.target == .gone ? "기록 닫기" : "해소", action: resolve)
@@ -148,6 +148,7 @@ struct ConflictSheet: View {
             }
         }
         // Held on the sheet's root, around its NavigationStack.
+        .interactiveDismissDisabled(isTyped)
     }
 
     private var isTyped: Bool { Self.typed(written, over: record) }

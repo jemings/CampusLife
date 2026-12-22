@@ -266,6 +266,7 @@ final class AcceptEditor: ObservableObject {
     /// cleared is one, though the proposal's goes out until another is typed.
     var isChanged: Bool {
         let changed = changes.filter { differs($0, $1) }
+        if changed.values.contains(.text("")) { return true }
         if case .ok(nil)? = judged { return false }
         return !changed.isEmpty
     }

@@ -43,6 +43,7 @@ struct InboxView: View {
                 }
             }
         }
+        .keepsText(while: window.isTitling(focused: titled))
         .navigationTitle("Inbox")
         .onAppear { screen.reload() }
         .sheet(isPresented: editorOpen, onDismiss: { window.dismissed() }) {
