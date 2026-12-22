@@ -392,7 +392,10 @@ class MainActivityRestoreTest {
     /** Waits for the note of the lecture open, followed as "강의" follows it: another destination shows here. */
     private fun LecturesModel.showsItsNote() = runBlocking {
         val screen = launch(start = CoroutineStart.UNDISPATCHED) { detail.collect {} }
-        withTimeout(TIMEOUT) { note.first { it?.step is LecturesModel.Text.Shown } }
+        withTimeout(TIMEOUT) {
+            note.first { it?.step is LecturesModel.Text.Shown }
+            open.first { it?.note != null }
+        }
         screen.cancel()
     }
 
