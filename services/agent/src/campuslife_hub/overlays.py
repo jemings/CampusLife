@@ -24,11 +24,10 @@ from .extract.framework import run_on_blob, written_pdf
 from .jobs import Finished, Job, JobSpec, Pipeline
 
 if TYPE_CHECKING:
-    from .ingest import CaptureView
     from .job_runner import JobContext, JobRegistry
 
 OVERLAY = "overlay"
-"""The job's type, its planner's name and the Artifact's type."""
+"""The job's type and the Artifact's."""
 PIPELINE = Pipeline(f"overlay-{overlay.VERSION}+L{overlay.LIMITS.hash8()}")
 _FILE = "overlay.pdf"
 _SLACK = timedelta(seconds=60)
@@ -93,10 +92,6 @@ def of_strokes(runner: Tx | Snapshot, strokes: Iterable[str]) -> dict[str, Overl
     return found
 
 
-async def _no_capture(view: CaptureView, context: JobContext) -> list[JobSpec]:
-    return []
-
-
 def register(registry: JobRegistry) -> None:
     registry.handle(OVERLAY, PIPELINE, _draw, timeout=timedelta(seconds=overlay.LIMITS.timeout_s) + _SLACK)
-    registry.plan(OVERLAY, _no_capture, catch_up=lambda context: plan(context.db))
+    registry.at_start(OVERLAY, lambda context: plan(context.db))

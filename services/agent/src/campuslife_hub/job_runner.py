@@ -126,9 +126,15 @@ class JobRegistry:
         if status is not None:
             self._statuses[name] = status
         if catch_up is not None:
-            self._catch_ups[name] = catch_up
+            self.at_start(name, catch_up)
         if capture_status is not None:
             self._capture_statuses[name] = capture_status
+
+    def at_start(self, name: str, catch_up: CatchUp) -> None:
+        """Run catch_up when the runner starts: for jobs no Capture brings."""
+        if name in self._catch_ups:
+            raise ValueError(f"{name} already catches up")
+        self._catch_ups[name] = catch_up
 
     @property
     def planners(self) -> tuple[tuple[str, Planner], ...]:
@@ -147,7 +153,7 @@ class JobRegistry:
 
     @property
     def catch_ups(self) -> tuple[tuple[str, CatchUp], ...]:
-        """The planners that catch up when the runner starts, in the order they were registered."""
+        """What catches up when the runner starts, in the order it was registered."""
         return tuple(self._catch_ups.items())
 
     def on_end(self, job_type: str, hook: EndHook) -> None:
