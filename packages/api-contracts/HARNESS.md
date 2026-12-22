@@ -284,7 +284,7 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 - `both`: 형제의 `conflict_of`를 없앱니다.
 - `sibling`·`original`: 고른 쪽이 `conflict_of` 없이 남고 다른 쪽은 tombstone이 됩니다. 진 레이어를 가리키던 형제는 남은 레이어를 가리킵니다.
 
-**전수 표.** op마다, 대상 레이어가 있을 수 있는 여섯 상태의 답입니다. 규칙 모형(#17 PR1)이 만든 표이고, PR2의 시험이 한 칸씩 확인합니다. _맞음_ 은 호출자가 작성자이고 `base_strokes`가 지금(진 레이어면 마지막) strokes와 같은 것, _다름_ 은 작성자나 `base_strokes`가 다른 것입니다. 두 Blob은 있고 읽힌다고 봅니다. 다른 형제는 없다고 봅니다.
+**전수 표.** op마다, 대상 레이어가 있을 수 있는 여섯 상태의 답입니다. 규칙 모형(#17 PR1)이 만든 표이고, `services/agent/tests/test_layer_orders.py`가 Hub를 한 칸씩 확인합니다. _맞음_ 은 호출자가 작성자이고 `base_strokes`가 지금(진 레이어면 마지막) strokes와 같은 것, _다름_ 은 작성자나 `base_strokes`가 다른 것입니다. 두 Blob은 있고 읽힌다고 봅니다. 다른 형제는 없다고 봅니다.
 
 | `layer.id`의 상태 | PDF 있음, 맞음 | PDF 있음, 다름 | PDF가 없고 purge한 적 없음 | PDF가 없고 purge한 적 있음 |
 |---|---|---|---|---|
@@ -308,13 +308,13 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 `layer.adopt`의 `id`가 가진 적 있는 것이면 원본의 상태와 상관없이 `id_reuse`입니다.
 
-**표와 모형이 보지 않은 것.** 모형은 PDF 하나의 한 쪽만 다룹니다. 다음은 PR2가 따로 시험합니다.
+**표와 모형이 보지 않은 것.** 모형은 PDF 하나의 한 쪽만 다룹니다. 다음은 `services/agent/tests/test_layer_save.py`와 `test_layer_purge.py`가 따로 시험합니다.
 - 대상이나 쪽이 그 레이어의 것과 다른 save(`id_reuse`). adopt된 원본, tombstone의 id로 온 것도 봅니다.
 - `strokes`로 읽히지 않거나 32 MiB를 넘는 `strokes_blob`(`schema`).
 - `drawing_blob`이나 `strokes_blob`이 없는 save(`retry`)와, 여러 거절 조건이 겹칠 때의 순서.
 - PDF나 쪽이 둘 이상인 경우: ③과 뿌리가 다른 쪽의 레이어를 건드리지 않고, 한 PDF의 purge가 다른 PDF의 레이어를 지우지 않습니다.
 
-**무작위 순서로 지킬 조건.** PR2는 세 장치가 쓰고, 나눠 보내고, 받고, adopt하고, resolve하고, Hub가 복원하고 PDF를 purge하는 순서를 무작위로 만들어 op마다 확인합니다.
+**무작위 순서로 지킬 조건.** `services/agent/tests/layer_orders.py`는 세 장치가 쓰고, 나눠 보내고, 받고, adopt하고, resolve하고, Hub가 복원하고 PDF를 purge하는 순서를 무작위로 만들어 op마다 확인합니다.
 1. 그리는 레이어에 있던 획은, 그 save의 `base_strokes`에 있고 새 strokes에 없거나, 그 resolve가 적은 strokes 가운데 고르지 않은 쪽의 것일 때만 화면에서 사라집니다.
 2. `applied`인 save의 획은 모두 그리는 레이어에 있습니다.
 3. 형식이 맞고 대상과 쪽이 그 레이어의 것과 같은 save는, 대상 PDF가 Hub에 있으면 purge한 id이거나 `mutation_id`가 이미 쓰인 레이어 id일 때만 거절됩니다. PDF가 없어도 purge한 적이 없으면 거절되지 않습니다.
@@ -333,7 +333,7 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 - 모르는 `v`나 모르는 멤버가 든 레이어는 그리기만 하고 고쳐 저장하지 않습니다. 고쳐 저장하면 모르는 내용이 사라집니다.
 - `retry{missing_blobs}`에 대상 PDF가 있으면 두 Blob과 똑같이 올립니다.
 
-이 계약만 있고 op를 적용하지 않는 Hub(#17 PR1 뒤, PR2 전)는 세 op 가운데 하나라도 든 배치를 400으로 거부하고 아무것도 쓰지 않습니다. 앱은 400을 받은 Mutation도 거절함으로 옮기고 스스로 다시 보내지 않습니다. 이 계약보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억합니다. 그래서 앱은 Hub가 op를 적용한다고 `GET /v1/hub`로 말할 때부터 보냅니다. 그 목록은 PR2가 더합니다.
+Hub는 적용하는 op의 이름을 모두 `GET /v1/hub`의 `applied_ops`에 적습니다(#17 PR2). 앱은 세 op를 거기에 있을 때부터 보내고, 그때까지는 Outbox에 둡니다. `applied_ops`가 없는 Hub는 세 op를 적용하지 않는 옛 Hub입니다: #17 PR1과 PR2 사이의 Hub는 세 op 가운데 하나라도 든 배치를 400으로 거부하고, 그보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억합니다. 앱은 400을 받은 Mutation도 거절함으로 옮기고 스스로 다시 보내지 않으므로, 먼저 보내면 안 됩니다. 모르는 이름은 건너뜁니다.
 
 ### `strokes.v1`의 좌표와 점
 
@@ -357,7 +357,7 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 텍스트 계열 Artifact의 `content_blob`은 `artifact/body` envelope JSON `{v, blocks:[{id, block_type, text?, payload?, refs:[Locator]}]}`입니다(D13, #5 결정 8). `artifact_type`마다 본문 스키마가 envelope을 좁힙니다: `extraction`(`artifact/extraction`), `identify`(`artifact/identify`), `transcript`(`artifact/transcript`), `lecture_note`(`artifact/lecture_note`). 하네스는 이 스키마들을 다른 Hub 송신 모양처럼 왕복하고 forward를 디코드합니다. 앱이 본문을 여는 함수(Kotlin `ArtifactBody.read`, Swift `ArtifactBody.read`)를 거칩니다: Kotlin은 다섯 본문 스키마 모두, Swift는 `body`·`lecture_note`·`transcript`입니다. 이 함수는 1 MiB를 넘는 본문을 읽지 않습니다.
 
-`rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다.
+`rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다. Hub가 만든 렌디션은 마지막 줄이 원본을 적은 PDF 주석(`%CampusLife-rendition-of:<원본 sha256>`)입니다. 복원 뒤 Hub가 스스로 읽어 필기를 이어 주는 데만 씁니다(D42). 클라이언트는 읽지 않습니다.
 
 `web_snapshot`도 envelope을 쓰지 않습니다. `content_blob`은 Hub가 `url`이 있는 Capture(subject `capture:<id>`)의 페이지를 가져와 받은 응답 본문 바이트 그대로이고, `web_snapshot` Locator가 가리키는 Blob도 이것입니다(D13). 입력 Blob이 없으므로 `input_hashes`는 빈 배열입니다. Blob에서 파생하는 `extraction`·`rendition`·`identify`는 `input_hashes`가 1개 이상이어야 합니다. purge가 파생 Artifact를 `input_hashes`와 `content_blob`으로 찾기 때문입니다(D2). 유효 정책은 입력이 없으므로 subject Capture의 것을 씁니다(#8). 가져온 시각은 `created_at`, 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type은 Hub 소유 멤버 `fetched{final_url, media_type}`에 있고, 200 응답만 저장하므로 상태 코드는 없습니다. `artifact_type`이 `web_snapshot`이면 `fetched`가 필수입니다. 다른 객체처럼 `fetched`도 열려 있어 모르는 멤버를 무시합니다.
 
