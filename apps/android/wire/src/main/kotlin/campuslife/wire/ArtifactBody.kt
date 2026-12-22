@@ -56,9 +56,6 @@ data class ArtifactBody(val blocks: List<Block>, val warnings: List<Warning>) {
     }
 }
 
-/** The arrays and objects a body may nest, as many as Foundation's reader allows: the JSON reader calls itself for each. */
-private const val MAX_DEPTH = 512
-
 private fun notABody(why: String): Nothing = throw SerializationException("not an artifact/body: $why")
 
 private fun InputStream.readAtMost(limit: Int): ByteArray {
@@ -78,27 +75,7 @@ private fun parsed(bytes: ByteArray): JsonElement {
     } catch (_: CharacterCodingException) {
         notABody("its bytes are not UTF-8")
     }
-    if (nestsPast(MAX_DEPTH, text)) notABody("nested past $MAX_DEPTH")
     return wireJson.parseToJsonElement(text)
-}
-
-private fun nestsPast(limit: Int, json: String): Boolean {
-    var depth = 0
-    var inString = false
-    var escaped = false
-    for (char in json) {
-        when {
-            escaped -> escaped = false
-            inString -> when (char) {
-                '\\' -> escaped = true
-                '"' -> inString = false
-            }
-            char == '"' -> inString = true
-            char == '[' || char == '{' -> if (++depth > limit) return true
-            char == ']' || char == '}' -> depth--
-        }
-    }
-    return false
 }
 
 private fun block(json: JsonElement): ArtifactBody.Block {
