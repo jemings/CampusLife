@@ -18,7 +18,7 @@ from test_summary_admin import WEEK, writing
 from web_server import response
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_hub import answers, artifacts, audit, evidence, lectures, mutations, qa
+from campuslife_hub import answers, artifacts, audit, evidence, lectures, mutations, qa, summaries
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY, CLASSIFY_MAX_OUTPUT_TOKENS
 from campuslife_hub.jobs import JobState, OutcomeCode
@@ -614,6 +614,23 @@ async def test_reading_the_pages_again_goes_by_the_policy_and_the_route_set_now(
     assert old.state is JobState.FAILED and old.error == lectures.READ_SINCE
 
 
+async def test_reading_the_pages_again_tries_a_blocked_reading_of_them_again_rather_than_starting_another(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), "둘째 쪽"), inbox=True) as hub:
+        await scanned(hub, "inbox", 2)
+        await hub.core.db.write(lambda tx: provider_settings.allow(tx, VISION.provider, False))
+        async with admin_client(hub) as client:
+            for _ in range(2):
+                await read_again(client, await client.get("/"))
+                await hub.settle()
+            blocked, sent = await hub.jobs(OCR), len(hub.sent(Capability.SEE))
+            await hub.core.db.write(lambda tx: provider_settings.allow(tx, VISION.provider, True))
+            await read_again(client, await client.get("/"))
+            await hub.settle()
+        after = await hub.jobs(OCR)
+    assert [job.state for job in blocked] == [JobState.SUCCEEDED, JobState.BLOCKED] and sent == 2
+    assert [(job.id, job.state) for job in after] == [(job.id, JobState.SUCCEEDED) for job in blocked] and len(hub.sent(Capability.SEE)) == 3
+
+
 async def test_what_is_read_again_is_added_to_the_reading_that_is_current_when_it_is_recorded(tmp_path):
     """A Reprocess that ends while the pages are read again: neither's text is lost."""
     async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), ("", Cut.REFUSED), "둘째 쪽", "셋째 쪽", "다시 읽은 첫 쪽", ("", Cut.REFUSED), "나중의 셋째 쪽")) as hub:
@@ -678,6 +695,23 @@ async def test_a_body_whose_unread_pages_name_no_known_reason_names_none():
 
 
 # The rules the review found no test for.
+
+async def test_a_note_a_summary_has_no_room_for_is_not_counted_among_those_that_rest_on_a_cut_input(tmp_path, monkeypatch):
+    other = writing("요약[B:1].")
+    async with lecture_hub(tmp_path, answer=lambda capability, payload: Reply("칠판의 글은", USED, Cut.OUTPUT_LIMIT) if capability is Capability.SEE else other(capability, payload)) as hub:
+        course = await hub.course()
+        await hub.document(await hub.session(course), "온전한 글".encode(), name="notes.txt", mime="text/plain")
+        await hub.photos(await hub.session(course, title="4주차", date="2026-03-04"), camera_photo())
+        await hub.settle()
+        async with admin_client(hub) as client:
+            whole = await client.get("/summary", params={"course": course, **WEEK})
+            for bound in range(20, 2000, 20):
+                monkeypatch.setattr(summaries, "SUMMARY_PROMPT_CHARS", bound)
+                short = await client.get("/summary", params={"course": course, **WEEK})
+                if 'action="/summary"' in short.text:
+                    break
+    assert "잘린 입력으로 쓴 노트 1개" in whole.text and 'action="/summary"' in short.text and "잘린 입력으로 쓴 노트" not in short.text
+
 
 @pytest.mark.parametrize(("job_type", "limit"), [(SEE, lectures.SEE_MAX_OUTPUT_TOKENS), (CLASSIFY, CLASSIFY_MAX_OUTPUT_TOKENS)])
 async def test_a_job_that_fails_at_the_output_limit_names_it(tmp_path, job_type, limit):

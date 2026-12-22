@@ -209,9 +209,11 @@ async def test_an_answer_without_text_that_names_no_known_end_is_a_failure(body)
     ({"type": "message", "status": "incomplete", "content": []}, Cut.UNFINISHED), ({"type": "message", "status": "completed", "content": [REFUSAL]}, Cut.REFUSED),
     ({"type": "message", "status": "completed", "content": []}, None), ({"type": "message", "content": []}, None),
 ])
-async def test_one_message_that_is_refused_or_incomplete_keeps_the_answer_from_being_whole(second, cut):
-    """#228 decision 11."""
-    backend = RecordingBackend(answer({**TEXT_ANSWER, "output": [*TEXT_ANSWER["output"], second]}))
+@pytest.mark.parametrize("place", ["last", "first"])
+async def test_one_message_that_is_refused_or_incomplete_keeps_the_answer_from_being_whole(second, cut, place):
+    """#228 decision 11: any one message, wherever it stands."""
+    whole = TEXT_ANSWER["output"]
+    backend = RecordingBackend(answer({**TEXT_ANSWER, "output": [*whole, second] if place == "last" else [second, *whole]}))
 
     reply = await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
 
