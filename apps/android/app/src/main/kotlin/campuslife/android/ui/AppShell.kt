@@ -64,7 +64,7 @@ fun AppShell(
         navigationItems = {
             if (layout.rail) {
                 // Material's rail does not scroll, and a low window or large type leaves no room for all of them.
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
+                Column(verticalArrangement = Arrangement.spacedBy(-RAIL_ITEM_GAP)) {
                     for (each in Destination.entries) {
                         NavigationItem(layout, each, shown, onGo, awaiting, Modifier.heightIn(min = RAIL_ITEM_HEIGHT))
                     }
@@ -77,7 +77,7 @@ fun AppShell(
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             if (!layout.rail) TopRow(shown, onGo)
             status()
-            content()
+            if (layout.rail) content() else content()
         }
     }
 }
@@ -102,7 +102,7 @@ private fun NavigationItem(
         onClick = { onGo(destination) },
         icon = { Icon(painterResource(destination.icon), contentDescription = null) },
         label = {
-            Text(stringResource(destination.label), textAlign = TextAlign.Center, maxLines = if (layout.rail) Int.MAX_VALUE else 1)
+            Text(stringResource(destination.label), textAlign = TextAlign.Center, maxLines = 1)
         },
         modifier = modifier,
         navigationSuiteType = layout.navigation,
@@ -123,7 +123,7 @@ private fun TopRow(shown: Destination, onGo: (Destination) -> Unit) {
         Box {
             IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.nav_more)) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                for (each in Destination.entries.filterNot { it.inBar }) {
+                for (each in Destination.entries.filterNot { it.inBar || it == Destination.SETTINGS }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(each.label)) },
                         onClick = {

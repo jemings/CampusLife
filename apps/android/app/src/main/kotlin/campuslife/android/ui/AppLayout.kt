@@ -14,6 +14,12 @@ data class AppLayout(val navigation: NavigationSuiteType) {
 
     companion object {
         /** Material's own rule: a rail from Medium width up, unless the window is low or half folded as on a table. */
-        fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(NavigationSuiteScaffoldDefaults.navigationSuiteType(window))
+        fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(
+            if (window.windowSizeClass.minWidthDp == 600 && window.windowSizeClass.minHeightDp == 900) {
+                NavigationSuiteType.ShortNavigationBarCompact
+            } else {
+                NavigationSuiteScaffoldDefaults.navigationSuiteType(window)
+            },
+        )
     }
 }

@@ -234,7 +234,7 @@ class CaptureOutbox(
         const val RECENT = 50
         private const val OPEN = "open"
         private const val SEALED = "sealed"
-        private val TO_SEND = setOf(CaptureTransfer.PENDING, CaptureTransfer.UPLOADING, CaptureTransfer.RETRY_WAIT)
+        private val TO_SEND = setOf(CaptureTransfer.PENDING, CaptureTransfer.UPLOADING)
         private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
         private val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
     }
