@@ -149,6 +149,20 @@ async def test_purging_a_blob_removes_its_attachments_what_was_made_from_it_and_
     assert purged.target.blobs == tuple(sorted(doomed_blobs))
 
 
+async def test_a_capture_whose_only_file_is_purged_keeps_its_row_in_the_feed(db, device, blob_store, tmp_path):
+    """The apps tell a purge by it: the Capture's row with none of its Attachment, once their pull after the commit ended (#218)."""
+    sha = await store_bytes(blob_store, tmp_path, b"file")
+    await commit_files(db, device, sha)
+    before = await feed(db)
+
+    await purge.purge_blob(db, blob_store, sha, hooks=PurgeHooks())
+
+    changes = await feed(db)
+    assert live(changes, "capture").keys() == live(before, "capture").keys() and len(live(changes, "capture")) == 1
+    assert live(changes, "attachment") == {}
+    assert tombstones(changes) == {("attachment", attachment_id) for attachment_id in live(before, "attachment")}
+
+
 async def test_a_note_forked_from_a_purged_artifact_stays_and_is_marked(db, device, blob_store, tmp_path):
     lecture_ = await lecture(db, device, blob_store, tmp_path)
     before = live(await feed(db), "item")

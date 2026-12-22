@@ -893,6 +893,18 @@ async def test_the_purge_page_shows_what_goes_asks_about_fork_notes_and_says_bac
     assert "backup generations" in page.text.lower()
 
 
+async def test_the_purge_page_says_the_originals_on_the_devices_go_too_and_what_stays_there(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        sha, _ = await a_fork_note(admin, tmp_path)
+
+        page = await client.get(f"/blobs/{sha}/purge")
+
+    assert (
+        "이 파일을 담은 휴대폰과 iPad의 원본도 다음 동기화 때 지워집니다. 사용자가 따로 저장한 파일과 아직 보내지 않은 Capture는 남습니다." in page.text
+    )
+
+
 @pytest.mark.parametrize("chosen", [True, False], ids=["notes chosen", "notes kept"])
 async def test_purging_from_the_local_ui_removes_the_blob_and_the_notes_chosen(tmp_path, chosen):
     async with hub(tmp_path) as (client, admin):
