@@ -23,6 +23,8 @@ data class StudyCard(
     val mcq: Mcq?,
     val evidence: List<Locator>,
     val recalls: List<Recall>,
+    /** Those of this phone the Hub refused: they are none of [recalls]. */
+    val refused: List<RefusedRecall> = emptyList(),
 ) {
     /** Null for a card never recalled. */
     val schedule: Srs.Schedule? = Srs.schedule(recalls)
@@ -39,7 +41,12 @@ data class StudyCard(
     }
 
     fun counts(recallId: String): Boolean = recalls.any { it.id == recallId }
+
+    fun refusalOf(recallId: String): RefusedRecall? = refused.firstOrNull { it.id == recallId }
 }
+
+/** One recall of this phone the Hub refused, for [reason]. */
+data class RefusedRecall(val id: String, val reason: RejectReason?)
 
 /** An exam to come, on [day]; null when it has no date yet. */
 data class Exam(val id: String, val title: String, val courseId: String, val day: LocalDate?, val lastDay: LocalDate? = day)
