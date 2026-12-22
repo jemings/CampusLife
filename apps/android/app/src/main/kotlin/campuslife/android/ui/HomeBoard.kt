@@ -43,7 +43,7 @@ data class HomeBoard(
         fun of(timetable: Campus.Timetable, agenda: AgendaList, now: Instant): HomeBoard {
             val day = now.atZone(SEOUL).toLocalDate()
             val monday = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            val sunday = day.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+            val sunday = day.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
             // A slot in another zone may meet on the day before or after its day in Seoul.
             val week = meetings(timetable) { slot -> slot.occurrences(monday.minusDays(1), sunday.plusDays(1)) }
                 .filter { dayOf(it) in monday..sunday }
@@ -56,8 +56,8 @@ data class HomeBoard(
                 today = week.filter { dayOf(it) == day },
                 thisWeek = week.size,
                 agenda = agenda,
-                remaining = agenda.rows.filter { it.checkable && !it.checked }.size,
-                until = next?.let { minOf(midnight, it.end) } ?: midnight,
+                remaining = agenda.rows.filter { it.checkable && !it.checked }.distinctBy { it.itemId }.size,
+                until = next?.let { minOf(midnight, if (it.start > now) it.start else it.end) } ?: midnight,
             )
         }
 

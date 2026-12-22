@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                                 graph.capture.import(it)
                                 tab = Destination.CAPTURE
                             },
-                            onOpenItem = { tab = Destination.AGENDA },
+                            onOpenItem = ::openItem,
                             onGo = { tab = it },
                         )
                         Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }

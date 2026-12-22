@@ -39,6 +39,7 @@ class HomeModel(
     /** Home shows again, or the device's clock was set: the time is read again, as a sleeping phone's timer runs late. */
     fun lookAgain() {
         agenda.lookAgain()
+        looks.value += 1
     }
 
     private companion object {

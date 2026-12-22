@@ -32,7 +32,7 @@ fun rememberRecordStart(start: () -> Unit): RecordStart {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             refused = false
             start()
-        } else {
+        } else if (!asking) {
             asking = true
             ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
         }

@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -102,6 +103,7 @@ fun HomeScreen(
     val start = rememberRecordStart(record::start)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) onImport(it) }
     if (typing.open) {
+        BackHandler(onBack = note::close)
         QuickNoteScreen(typing, note::type, note::save, note::close, modifier)
         return
     }
@@ -110,6 +112,7 @@ fun HomeScreen(
         HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, awaiting, typing.kept),
         HomeActions(
             onRecord = { courseId ->
+                record.choose(courseId)
                 start.tap()
             },
             onPhoto = onPhoto,
@@ -150,8 +153,8 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
                 quickActions(shown, actions)
                 counts(shown, actions)
                 rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
-                item { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
             }
+            RecordButton(shown, actions, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         }
     }
 }
@@ -163,7 +166,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
 @Composable
 private fun First(shown: HomeShown, actions: HomeActions) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (shown.linked != true) {
+        if (shown.linked == false) {
             HomeCard {
                 Text(stringResource(R.string.pairing_not_linked))
                 Button(onClick = { actions.onGo(Destination.LINK) }) { Text(stringResource(R.string.home_connect)) }
@@ -185,7 +188,7 @@ private fun NextClass(shown: HomeShown) = HomeCard {
         next == null -> Text(stringResource(R.string.home_no_class))
         else -> {
             Text(next.title, style = MaterialTheme.typography.titleLarge, maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis)
-            val from = TIME.format(next.start)
+            val from = (if (next in board.today) TIME else DAY_AND_TIME).format(next.start)
             Text(listOfNotNull("$from ~ ${TIME.format(next.end)}", next.room).joinToString(" · "))
         }
     }
@@ -195,7 +198,7 @@ private fun NextClass(shown: HomeShown) = HomeCard {
 @Composable
 private fun RecordButton(shown: HomeShown, actions: HomeActions, modifier: Modifier) {
     val next = shown.board?.next
-    if (shown.recording && next == null) {
+    if (shown.recording) {
         Button(onClick = { actions.onGo(Destination.RECORD) }, modifier) { Text(stringResource(R.string.home_recording)) }
     } else if (next != null) {
         Column(modifier) {
@@ -287,7 +290,7 @@ private fun LazyListScope.rows(shown: HomeShown, buckets: List<AgendaList.Bucket
         item(key = "bucket:${bucket.name}") { Heading(if (buckets.size > 1) bucketName(bucket) else R.string.home_today) }
         items(rows, key = { agendaRowKey(it) }) { row ->
             val pressed = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { actions.onOpenItem(row.itemId) }
-            AgendaRowText(row, pressed.padding(vertical = 4.dp))
+            AgendaRowText(row, pressed.padding(vertical = 4.dp), done = true)
         }
     }
 }
