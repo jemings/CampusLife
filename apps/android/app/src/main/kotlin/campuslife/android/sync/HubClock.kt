@@ -28,7 +28,7 @@ class HubClock(private val clock: Clock, private val elapsedMs: () -> Long) {
     /** Whether the Hub would refuse a recall made now, had it come by now. */
     fun phoneAhead(): Boolean {
         val heard = last.value ?: return false
-        return clock.instant() > heard.at.plusMillis(elapsedMs() - heard.elapsedMs) + FARTHEST_AHEAD
+        return clock.instant() >= heard.at.plusMillis(0) + FARTHEST_AHEAD
     }
 
     companion object {

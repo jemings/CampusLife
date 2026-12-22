@@ -288,7 +288,6 @@ private fun LazyListScope.quickActions(shown: HomeShown, actions: HomeActions) {
 
 /** The cards to review today, in a line that is there only when there are some (#66), and leads to them. */
 private fun LazyListScope.cards(shown: HomeShown, actions: HomeActions) {
-    if (shown.cardsDue == 0) return
     item(key = "cards") {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { actions.onGo(Destination.CARDS) }, contentAlignment = Alignment.CenterStart) {
             Text(stringResource(R.string.home_cards_due, shown.cardsDue))
