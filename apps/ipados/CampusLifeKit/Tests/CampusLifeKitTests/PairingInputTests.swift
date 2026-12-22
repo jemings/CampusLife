@@ -132,6 +132,28 @@ struct PairingInputTests {
         #expect(Array(PairingInput.deviceName("cafe\u{202E}\u{301}").unicodeScalars) == Array("caf\u{E9}".unicodeScalars))
     }
 
+    /// #176: a reminder took the window from the address cleared to be typed again. The view that shows the draft is made
+    /// again each time the window comes back to it, and a text may go in one change, so the draft knows that it was typed.
+    @Test(arguments: [\PairingDraft.hubURL, \PairingDraft.code] as [WritableKeyPath<PairingDraft, String> & Sendable])
+    func aDraftClearedAtOnceIsTypedWhileItsFieldIsFocused(_ field: WritableKeyPath<PairingDraft, String> & Sendable) {
+        var draft = PairingDraft()
+        draft[keyPath: field] = "other-hub.invalid"
+        #expect(draft.isTyped(focused: false))
+
+        draft[keyPath: field] = ""
+        #expect(draft.isTyped(focused: true))
+        #expect(!draft.isTyped(focused: false))
+    }
+
+    /// A field entered is not one typed in, though it writes back what it shows.
+    @Test func aDraftNobodyTypedInHoldsNoWindow() {
+        var draft = PairingDraft()
+        draft.hubURL = ""
+        draft.code = ""
+        draft.sent = true
+        #expect(!draft.isTyped(focused: true))
+    }
+
     static func offers(_ kind: String) throws -> [URL] {
         let directory = ContractFixturesTests.fixturesRoot.appending(path: "\(kind)/device/pairing_offer", directoryHint: .isDirectory)
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)

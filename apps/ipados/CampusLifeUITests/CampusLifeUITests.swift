@@ -790,6 +790,7 @@ final class CampusLifeUITests: XCTestCase {
         address.tap()
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "other-hub.invalid".count))
         XCTAssertTrue(eventually { !((address.value as? String) ?? "").contains("other") }, "the address is not cleared")
+        expect(app, app.keyboards.firstMatch, "the address is no longer being typed")
         comes()
         expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
         XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way took the window from the address")
