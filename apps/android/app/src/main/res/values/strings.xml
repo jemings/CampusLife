@@ -496,7 +496,7 @@
     <string name="cards_how">얼마나 떠올렸나요?</string>
     <string name="cards_again_rating">다시</string>
     <string name="cards_hard">어려움</string>
-    <string name="cards_good">알맞음</string>
+    <string name="cards_good">보통</string>
     <string name="cards_easy">쉬움</string>
     <string name="cards_rate_named">%1$s, 다음 복습 %2$s</string>
     <string name="cards_next_never">없음</string>
