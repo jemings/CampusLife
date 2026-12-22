@@ -263,7 +263,7 @@ class HingeTest {
             compose.onNode(hasText(LectureRows.TITLE) and hasClickAction()).performClick()
             compose.waitUntil(10_000) { app.graph.lectures.detail.value?.photos?.isNotEmpty() == true }
             compose.waitForIdle()
-            for (text in listOf(LectureRows.FILE, app.getString(R.string.lectures_photo_later))) {
+            for (text in listOf(LectureRows.FILE, app.getString(R.string.lectures_photo, "2026-03-02 10:00"))) {
                 compose.onNodeWithTag(LECTURE_MATERIALS).performScrollToNode(hasText(text))
                 compose.waitForIdle()
                 assertUncut(LIST_PANE)

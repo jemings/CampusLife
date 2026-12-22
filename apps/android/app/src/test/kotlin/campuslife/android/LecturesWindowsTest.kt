@@ -13,14 +13,20 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.MainActivity.Destination
+import campuslife.android.lectures.Playing
+import campuslife.android.play.Sounds
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LECTURES_LIST
+import campuslife.android.ui.LECTURE_MATERIALS
 import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.LIST_PANE
+import campuslife.android.ui.LecturesModel
+import campuslife.android.ui.TRANSCRIPT
 import campuslife.android.ui.assertNoTextCut
 import campuslife.android.ui.assertTouchAreasApart
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /** "강의" in each window the app may have (#15 decisions 2, 10 and 12, #179 decision 2), with letters as wide as they are. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -70,12 +77,36 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
                 app.getString(R.string.lectures_warn_excluded, 2), LectureRows.FIRST, LectureRows.LONG, app.getString(R.string.lectures_answer_show),
                 "문단 ${LectureRows.PARAGRAPHS}", app.getString(R.string.lectures_notes_earlier),
             )
-            val has = listOf(LectureRows.FILE, app.getString(R.string.lectures_recording_later), app.getString(R.string.lectures_photo_later))
+            val has = listOf(LectureRows.FILE, app.getString(R.string.lectures_recording, "2026-03-02 10:00"), app.getString(R.string.lectures_photo, "2026-03-02 10:00"))
             for (text in if (twoPanes) page else page + has) {
                 onPage(hasText(text)).assertIsDisplayed()
                 compose.assertNoTextCut(LECTURE_PAGE)
             }
         }
+    }
+
+    @Test
+    fun `what plays and all of its transcript is reached at a font scale of 2, and no text is cut`() {
+        RuntimeEnvironment.setFontScale(2f)
+        inApp(window) {
+            listen()
+            val pause = hasText(app.getString(R.string.player_pause))
+            // In a low window the player scrolls with the transcript.
+            val scrolls = compose.onAllNodes(pause and hasAnyAncestor(hasTestTag(TRANSCRIPT))).fetchSemanticsNodes().isNotEmpty()
+            if (scrolls) compose.onNode(pause).performScrollTo()
+            compose.onNode(pause).assertIsDisplayed()
+            for (text in listOf(LectureRows.SPOKEN, "29. ${LectureRows.LONG}")) {
+                compose.onNodeWithTag(TRANSCRIPT).performScrollToNode(hasText(text))
+                compose.waitForIdle()
+                compose.assertNoTextCut(LIST_PANE)
+            }
+        }
+    }
+
+    @Test
+    fun `touch areas stay apart where a recording plays`() = inApp(window.replace(Regex("h\\d+dp(-land)?"), "h6000dp")) {
+        listen()
+        compose.assertTouchAreasApart()
     }
 
     /** In a window as wide and tall enough to show it all, as [assertTouchAreasApart] asks. */
@@ -84,6 +115,17 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
         compose.assertTouchAreasApart()
         openLecture()
         compose.assertTouchAreasApart()
+    }
+
+    private fun listen() {
+        openLecture()
+        val list = if (twoPanes) LECTURE_MATERIALS else LECTURE_PAGE
+        val row = hasContentDescription(app.getString(R.string.lectures_listen_named, app.getString(R.string.lectures_recording, "2026-03-02 10:00")))
+        compose.waitUntil(TIMEOUT) { app.graph.lectures.detail.value?.recordings?.isNotEmpty() == true }
+        compose.onNodeWithTag(list).performScrollToNode(row)
+        compose.onNode(row).performClick()
+        compose.waitUntil(TIMEOUT) { app.graph.lectures.heard.value?.playing == Playing.Sounding && app.graph.lectures.transcriptText.value?.step is LecturesModel.Text.Shown }
+        compose.waitForIdle()
     }
 
     private fun openLecture() {
@@ -106,6 +148,8 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
 
     private fun inApp(window: String, test: () -> Unit) {
         RuntimeEnvironment.setQualifiers(window)
+        val silent = AppGraph(app, openSound = Sounds()::open)
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(silent))
         runBlocking(Dispatchers.IO) { LectureRows.put(app) }
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.goTo(Destination.LECTURES)

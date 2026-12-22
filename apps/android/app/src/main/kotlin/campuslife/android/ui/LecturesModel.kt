@@ -2,20 +2,32 @@ package campuslife.android.ui
 
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
+import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LectureEvent
 import campuslife.android.lectures.LectureList
+import campuslife.android.lectures.LecturePhoto
+import campuslife.android.lectures.LectureRecording
+import campuslife.android.lectures.Next
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Place
+import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Slides
+import campuslife.android.lectures.Stop
 import campuslife.android.lectures.after
+import campuslife.android.lectures.first
+import campuslife.android.lectures.holds
+import campuslife.android.lectures.next
 import campuslife.android.lectures.noteOf
+import campuslife.android.lectures.place
+import campuslife.android.play.Player
+import campuslife.android.play.Speaker
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
@@ -25,8 +37,7 @@ import campuslife.wire.ArtifactBody
 import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
-import java.io.File
-import java.io.IOException
+import campuslife.wire.MediaAnchor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,9 +47,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -69,8 +81,26 @@ interface LectureActions : MaterialActions {
     /** Fetches the text of the note again. */
     fun readAgain()
 
-    /** Opens the page, the slide or the file [locator] names, and nothing for another kind ([opens]). */
+    /** Opens the page, the slide, the time, the photo or the file [locator] names, or tells why it does not. */
     fun cite(locator: Locator)
+
+    /** Plays [recording] from its start. */
+    fun listen(recording: LectureRecording)
+
+    fun see(photo: LecturePhoto)
+
+    /** Sounds on from where the recording open rests; after its end from its start. */
+    fun play()
+
+    fun pause()
+
+    /** To [ms] into the file that plays, sounding or not as it was. */
+    fun seek(ms: Long)
+
+    /** To [ms] of the recording as a whole, in whichever part of it that is. */
+    fun goTo(ms: Long)
+
+    fun readTranscriptAgain()
 
     /** The document [slide] is in has [pages] pages. */
     fun placed(slide: Place.Slide, pages: Int)
@@ -79,11 +109,8 @@ interface LectureActions : MaterialActions {
     fun dismissRefused()
 }
 
-/** Where [locator] opens among the materials; null when it is a place in a recording or a photo, or names nothing. */
-internal fun opens(locator: Locator): Jump? = when (val jump = Jump.of(locator) { null }) {
-    is Jump.Page, is Jump.Slide, is Jump.Document -> jump
-    is Jump.Media, is Jump.Picture, null -> null
-}
+/** Where [locator] opens; null when it names nothing, or a time of a recording, which its session's rows place ([LecturesModel.cite]). */
+internal fun opens(locator: Locator): Jump? = Jump.of(locator) { null }
 
 /**
  * "강의" (#179): the lectures as [data] has them, and what is open, which [OpenLecture] is and this alone changes. The text
@@ -91,12 +118,14 @@ internal fun opens(locator: Locator): Jump? = when (val jump = Jump.of(locator) 
  * pruned nor the cache read again takes it from the reader. A purge does, whatever screen shows, and a move to another Hub
  * ([moves], as SyncStore counts them) closes all. [fetch] is MaterialFiles.open; [materials] makes the model
  * that opens this session's files, given the shelf to find them on, and holds how far each came; which one is open and
- * where in it is [open]'s. [named] is MaterialShelf.named. The work runs in [scope], off the main thread in the app.
+ * where in it is [open]'s. A recording open is one of its parts at a time, played with [speaker]. [named] is
+ * MaterialShelf.named. The work runs in [scope], off the main thread in the app.
  */
 class LecturesModel(
     private val data: Lectures,
     private val fetch: (sha256: String, large: Boolean) -> Flow<Opened>,
     private val named: (sha256: String) -> MaterialShelf.Named,
+    private val speaker: Speaker,
     materials: (Flow<List<MaterialShelf.Entry>>) -> MaterialsModel,
     moves: StateFlow<Int>,
     private val scope: CoroutineScope,
@@ -118,8 +147,26 @@ class LecturesModel(
         data object Purged : Text
     }
 
-    /** A citation whose file does not open, and what it is here ([material]); null when it is not among the session's. */
-    data class Refused(val material: Material?)
+    /** Why what was pressed opened nothing. */
+    enum class Refused {
+        /** What it names is not among the session's here. */
+        NOT_HERE,
+
+        /** None of the recording is here. */
+        NO_RECORDING,
+
+        /** Its file does not open now ([OpensAs]). */
+        NOT_OPENING,
+
+        /** Its recording is here, and has no such time: the part it was in was purged, or its timeline does not tell. */
+        NO_TIME,
+
+        /** It is a time in a file that is no sound, as a subtitle's. */
+        NO_SOUND,
+    }
+
+    /** The transcript of the audio file [blob]: the [version] read, null when there is none in as much of the feed as [read]. */
+    data class Spoken(val blob: String, val version: NoteVersion?, val read: FeedRead)
 
     private val now = MutableStateFlow<OpenLecture?>(null)
 
@@ -133,10 +180,18 @@ class LecturesModel(
     val detail: StateFlow<LectureDetail?> = details().onEach { it?.let(::settle) }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    private val reading = MutableStateFlow<Reading?>(null)
+    /**
+     * Guards [now] with what goes with it: the material [opener] has open is the one of [now], [player] plays it, and the
+     * jobs and the texts are for it.
+     */
+    private val lock = Any()
+
+    private val reader = ArtifactText(fetch, data::observePurged, scope, lock) { version ->
+        now.value?.let { on(LectureEvent.NoteShown(it.session, version)) }
+    }
 
     /** The note of the session open; null while there is none to read. */
-    val note: StateFlow<Reading?> = reading.asStateFlow()
+    val note: StateFlow<Reading?> get() = reader.reading
 
     private val refusal = MutableStateFlow<Refused?>(null)
 
@@ -147,40 +202,48 @@ class LecturesModel(
     /** How far the material open came; null while none is, or the one that was is not found again yet. */
     val material: StateFlow<MaterialsModel.Session?> get() = opener.session
 
-    /** Guards [now] with what goes with it: the material [opener] has open is the one of [now], and these jobs are for it. */
-    private val lock = Any()
+    private val player: Player = Player(
+        speaker,
+        scope,
+        lock,
+        object : Player.Owner {
+            override fun rests(ms: Long) = rested(ms)
+
+            override fun ended() = partEnded()
+
+            override fun lost() = opener.lost()
+        },
+    )
+
+    /** How the recording open plays; null while none is. */
+    val heard: StateFlow<Player.Heard?> get() = player.heard
+
+    /** Whether this phone records now: nothing plays meanwhile. */
+    val recording: StateFlow<Boolean> get() = speaker.recording
+
+    private val spoken = ArtifactText(fetch, data::observePurged, scope, lock)
+    private val spokenOf = MutableStateFlow<Spoken?>(null)
+
+    /** What is known of the transcript of the audio file open; null while none is open. */
+    val transcript: StateFlow<Spoken?> = spokenOf.asStateFlow()
+
+    /** Its text, when it is of [transcript]'s version. */
+    val transcriptText: StateFlow<Reading?> get() = spoken.reading
+
+    /** The Hub now; null until one is known. */
     private val hub: StateFlow<String?> = data.observeHub().stateIn(scope, SharingStarted.Eagerly, null)
 
     /** The Hub of what a process before this one left open, and whether it is known to be the one now: until then no row is read for it. */
     private var restoredOf: String? = null
     private val ours = MutableStateFlow(true)
-    private var fetching: Job? = null
     private var naming: Job? = null
     private var counting: Job? = null
 
     init {
         val begun = moves.value
         scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
-        scope.launch { readPurged().collect { (version, purged) -> judge(version, purged) } }
-    }
-
-    /** The note being read and whether the Hub purged it: followed whatever screen shows, and only while there is one. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun readPurged(): Flow<Pair<NoteVersion, Boolean>> =
-        reading.map { it?.version }.distinctUntilChanged()
-            .flatMapLatest { version -> if (version == null) emptyFlow() else data.observePurged(version).map { version to it } }
-
-    /** Drops the text of [version] once it is [purged]; and reads it again if the Hub has it after all, as restored. */
-    private fun judge(version: NoteVersion, purged: Boolean) {
-        synchronized(lock) {
-            val now = reading.value?.takeIf { it.version == version } ?: return
-            if (purged) {
-                fetching?.cancel()
-                reading.value = Reading(version, Text.Purged)
-            } else if (now.step == Text.Purged) {
-                load(version)
-            }
-        }
+        scope.launch { opener.session.collect { hand() } }
+        scope.launch { followTranscript() }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -190,10 +253,16 @@ class LecturesModel(
         }
 
     /** What is open, for the process after this one ([restore]). */
-    fun saved(): Bundle? = synchronized(lock) { now.value?.toBundle(of = hub.value ?: restoredOf) }
+    fun saved(): Bundle? = synchronized(lock) {
+        // What sounds as the window folds is saved where it is, though it does not rest there.
+        player.heard.value?.let { rested(it.ms) }
+        now.value?.toBundle(of = hub.value ?: restoredOf)
+    }
 
     /** What a process before this one left open; what it shows is found again as the screen reads the rows. */
-    fun restore(saved: Bundle) = restore(lectureOf(saved), hubOf(saved))
+    fun restore(saved: Bundle) {
+        restore(lectureOf(saved), hubOf(saved))
+    }
 
     /**
      * [saved] was open on the lectures of the Hub [of]. With another one now it is dropped, as a move in this process
@@ -229,8 +298,7 @@ class LecturesModel(
     /** Drops all that is open. */
     private fun forget() = synchronized(lock) {
         closing()
-        fetching?.cancel()
-        reading.value = null
+        reader.drop()
         refusal.value = null
         on(LectureEvent.Left)
     }
@@ -240,7 +308,7 @@ class LecturesModel(
             if (now.value == null) return
             val chosen = version ?: latest() ?: return
             on(LectureEvent.NoteChosen(chosen))
-            bring(chosen)
+            reader.bring(chosen)
         }
     }
 
@@ -248,16 +316,169 @@ class LecturesModel(
     private fun latest(): NoteVersion? {
         val open = now.value ?: return null
         val read = open.note ?: return null
-        return detail.value?.takeIf { it.id == open.session }?.latestAfter(read, purged = reading.value == Reading(read, Text.Purged))
+        return detail.value?.takeIf { it.id == open.session }?.latestAfter(read, purged = note.value == Reading(read, Text.Purged))
     }
 
-    override fun readAgain() = synchronized(lock) { reading.value?.let { load(it.version) } ?: Unit }
+    override fun readAgain() = reader.again()
+
+    override fun readTranscriptAgain() = spoken.again()
 
     override fun cite(locator: Locator) {
+        val lecture = detail.value
+        if (locator is Locator.MediaTime) return citeTime(locator, lecture)
         when (val jump = opens(locator)) {
             is Jump.Page -> cite(jump.blob) { name -> OpenMaterial(Subject.Cited.keyOf(jump.blob), name, Place.Page(jump.page)) }
             is Jump.Slide -> citeFile(jump.blob, Place.Slide(jump.blob, jump.slide))
+            is Jump.Picture -> lecture?.photos?.firstOrNull { it.blob == jump.blob }?.let(::see) ?: citeFile(jump.blob, Place.Page(0))
             else -> jump?.let { citeFile(it.blob, Place.Page(0)) }
+        }
+    }
+
+    /** Plays from the time [cited], of a recording as a whole or of one file; or tells why it does not. */
+    private fun citeTime(cited: Locator.MediaTime, lecture: LectureDetail?) {
+        val named = (cited.anchor as? MediaAnchor.Capture)?.let { anchor -> lecture?.recordings?.firstOrNull { it.capture == anchor.id } }
+        val jump = Jump.of(cited) { named?.recording } as? Jump.Media
+        val file = lecture?.files?.firstOrNull { it.attachment.blobSha256 == jump?.blob }
+        val held = jump?.let { recordingOf(it.blob) }
+        when {
+            jump != null && held != null -> hear(jump.blob, jump.offsetMs, held)
+            jump != null && file != null && OpensAs.of(file) == OpensAs.SOUND -> hear(file, jump.offsetMs)
+            file != null -> refusal.value = Refused.NO_SOUND
+            named?.first != null -> refusal.value = Refused.NO_TIME
+            else -> refusal.value = Refused.NOT_HERE
+        }
+    }
+
+    override fun listen(recording: LectureRecording) {
+        val first = recording.first
+        if (first != null) hear(first, 0, recording) else refusal.value = Refused.NO_RECORDING
+    }
+
+    override fun see(photo: LecturePhoto) {
+        view(Subject.Cited(photo.blob, null), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, at = photo.at))
+    }
+
+    /** Plays the part [blob] of [of] from [ms]: at once when it is the one open, and else once its file is here. */
+    private fun hear(blob: String, ms: Long, of: LectureRecording, playing: Playing = player.asked()) {
+        sound(Subject.Cited(blob, null), OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(ms), at = of.at), playing)
+    }
+
+    /** Plays the audio file [file] from [ms]. */
+    private fun hear(file: MaterialShelf.Entry, ms: Long) {
+        val attachment = file.attachment
+        val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+        sound(subject, OpenMaterial(subject.key, subject.name, Place.Time(ms)), player.asked())
+    }
+
+    private fun sound(subject: Subject, material: OpenMaterial, playing: Playing) {
+        synchronized(lock) {
+            val session = opener.session.value
+            val open = session?.step is Step.Showing && session.subject.key == subject.key && now.value?.material?.key == subject.key
+            if (!open || player.heard.value == null) return view(subject, material, playing)
+            refusal.value = null
+            player.seek((material.place as Place.Time).ms)
+            if (playing != Playing.Paused()) player.play()
+        }
+    }
+
+    override fun play() {
+        synchronized(lock) {
+            val blob = playedBlob() ?: return
+            val why = (player.heard.value?.playing as? Playing.Paused)?.why
+            val of = recordingOf(blob)
+            when {
+                why == Stop.END && of != null -> listen(of)
+                why == Stop.END -> {
+                    player.seek(0)
+                    player.play()
+                }
+                // What follows may be here by now.
+                why == Stop.GAP -> when (val next = nextOf(blob)) {
+                    is Next.Part -> goOn(next.blob, player.asked())
+                    else -> Unit
+                }
+                else -> player.play()
+            }
+        }
+    }
+
+    override fun pause() = player.pause()
+
+    override fun seek(ms: Long) = player.seek(ms)
+
+    override fun goTo(ms: Long) {
+        synchronized(lock) {
+            val blob = playedBlob() ?: return
+            val of = recordingOf(blob) ?: return
+            val at = of.place(ms) ?: return player.nowhere()
+            if (at.blob == blob) return player.seek(at.offsetMs)
+            val rests = player.heard.value?.playing is Playing.Paused
+            hear(at.blob, at.offsetMs, of, if (rests) Playing.Paused() else player.asked())
+        }
+    }
+
+    /** The screen went from what plays (#179 decision 4): to the back, or to another destination. */
+    fun hush() = player.stop(Stop.AWAY)
+
+    private fun rested(ms: Long) {
+        now.value?.material?.let { on(LectureEvent.Rested(it.key, ms)) }
+    }
+
+    /** Holding [lock]: it goes on into the next part, or stops and says why (#179 decision 4). */
+    private fun partEnded() {
+        val next = playedBlob()?.let(::nextOf) ?: Next.Unknown
+        player.ended(next)
+        if (next is Next.Part) goOn(next.blob, Playing.Waiting(goingOn = true))
+    }
+
+    /** Holding [lock]: from the part that ended into [blob], the next one. */
+    private fun goOn(blob: String, playing: Playing) {
+        val at = now.value?.material?.at
+        view(Subject.Cited(blob, null), OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(0), at = at), playing)
+    }
+
+    /** The audio file open; null while none is. */
+    private fun playedBlob(): String? = playedOf(now.value)
+
+    private fun playedOf(open: OpenLecture?): String? =
+        open?.material?.takeIf { it.place is Place.Time }?.let { Subject.Cited.blobOf(it.key) }
+
+    private fun recordingOf(blob: String): LectureRecording? = detail.value?.recordings?.firstOrNull { it.holds(blob) }
+
+    /** What follows [blob]: nothing after a file that is no recording's part, as one that has a name is. */
+    private fun nextOf(blob: String): Next =
+        recordingOf(blob)?.next(blob) ?: if (now.value?.material?.name != null) Next.End else Next.Unknown
+
+    /** Holding [lock]: [player] is given the file the material open came as, or told that there is none. */
+    private fun hand() {
+        synchronized(lock) {
+            val session = opener.session.value
+            when (val step = session?.takeIf { it.purpose == Purpose.View && playedBlob() != null }?.step) {
+                is Step.Showing -> player.load(step.file, step.attempt)
+                is Step.Unavailable -> player.notHere()
+                is Step.Fetching, is Step.Large -> Unit
+                else -> player.drop()
+            }
+        }
+    }
+
+    /**
+     * Reads the transcript of the audio file open, as soon as there is one. One made anew does not replace the one read,
+     * as with the note, until it is opened again; after a purge what is left is read.
+     */
+    private suspend fun followTranscript() {
+        now.map { playedOf(it) }.distinctUntilChanged().collectLatest { blob ->
+            spoken.drop()
+            spokenOf.value = null
+            if (blob == null) return@collectLatest
+            val purged = spoken.reading.map { it?.step == Text.Purged }.distinctUntilChanged()
+            combine(data.observeTranscript(blob), purged) { found, _ -> found }.collect { (version, read) ->
+                synchronized(lock) {
+                    val reads = spoken.reading.value?.takeIf { it.step != Text.Purged }?.version ?: version
+                    if (reads != null) spoken.bring(reads)
+                    spokenOf.value = Spoken(blob, reads, read)
+                }
+            }
         }
     }
 
@@ -265,11 +486,26 @@ class LecturesModel(
         refusal.value = null
     }
 
-    override fun view(entry: MaterialShelf.Entry) = view(Subject.Shelved(entry), Place.Page(0))
+    override fun view(entry: MaterialShelf.Entry) {
+        view(entry, Place.Page(0))
+    }
+
+    /** Opens [entry] as what it is here, a document at [place]. */
+    private fun view(entry: MaterialShelf.Entry, place: Place) {
+        val attachment = entry.attachment
+        when (OpensAs.of(entry)) {
+            OpensAs.PAGES -> view(Subject.Shelved(entry), OpenMaterial(attachment.id, attachment.originalFilename, place))
+            OpensAs.SOUND -> hear(entry, 0)
+            OpensAs.PICTURE -> Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+                .let { view(it, OpenMaterial(it.key, it.name, Place.Whole)) }
+            null -> refusal.value = Refused.NOT_OPENING
+        }
+    }
 
     override fun export(subject: Subject) {
         synchronized(lock) {
             if (saving() || now.value == null) return
+            player.pause()
             naming?.cancel()
             val shown = now.value?.material?.takeIf { it.key == subject.key }
             on(LectureEvent.MaterialOpened(shown ?: OpenMaterial(subject.key, subject.name)))
@@ -285,7 +521,16 @@ class LecturesModel(
 
     override fun fetchLarge() = opener.fetchLarge()
 
-    override fun retry() = opener.retry()
+    override fun retry() {
+        synchronized(lock) {
+            val was = player.heard.value
+            if (was?.playing == Playing.Paused(Stop.NEXT)) player.goOn()
+            // A purge took the player with the file.
+            val place = now.value?.material?.place
+            if (was == null && place is Place.Time) player.begin(place.ms, Playing.Paused())
+            opener.retry()
+        }
+    }
 
     override fun lost() = opener.lost()
 
@@ -313,6 +558,7 @@ class LecturesModel(
     private fun closing() {
         naming?.cancel()
         counting?.cancel()
+        player.drop()
         opener.close()
     }
 
@@ -320,7 +566,10 @@ class LecturesModel(
     private fun settle(found: LectureDetail) {
         synchronized(lock) {
             val open = now.value?.takeIf { it.session == found.id } ?: return
-            noteOf(open, found)?.let(::bring)
+            noteOf(open, found)?.let(reader::bring)
+            // What is left of a lecture deleted plays no more: its page says that it is.
+            val deleted = found.lecture == null && !found.trashed && found.read == FeedRead.WHOLE
+            if (deleted && open.material?.place is Place.Time && !saving()) return close()
             val material = open.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
             when (val blob = Subject.Cited.blobOf(material.key)) {
                 null -> found.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }
@@ -351,20 +600,22 @@ class LecturesModel(
     /** Opens the file of the session whose Blob is [blob] as its row does, or tells why it does not. */
     private fun citeFile(blob: String, place: Place) {
         val entry = detail.value?.files?.firstOrNull { it.attachment.blobSha256 == blob }
-        if (entry?.material is Material.Opens) view(Subject.Shelved(entry), place) else refusal.value = Refused(entry?.material)
+        if (entry != null) view(entry, place) else refusal.value = Refused.NOT_HERE
     }
 
-    private fun view(subject: Subject, place: Place) = view(subject, OpenMaterial(subject.key, subject.name, place))
-
-    /** Opens [subject] as [material] has it: one a process before had open keeps all that was known of it. */
-    private fun view(subject: Subject, material: OpenMaterial) {
+    /**
+     * Opens [subject] as [material] has it: one a process before had open keeps all that was known of it, and a recording
+     * among them rests, as [playing] is.
+     */
+    private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused()) {
         synchronized(lock) {
             if (saving() || now.value == null) return
             naming?.cancel()
             refusal.value = null
             on(LectureEvent.MaterialOpened(material))
-            opener.view(subject)
             val place = material.place
+            if (place is Place.Time) player.begin(place.ms, playing) else player.drop()
+            opener.view(subject)
             if (place is Place.Slide && place.counted == null) count(place.deck)
         }
     }
@@ -382,63 +633,11 @@ class LecturesModel(
     private suspend fun slidesOf(deck: String): Long? {
         val body = data.extractionOf(deck) ?: return null
         val file = (fetch(body, false).firstOrNull { it !is Opened.Progress } as? Opened.Ready)?.file ?: return null
-        val read = (bodyOf(file) as? Text.Shown)?.body ?: return null
+        val read = (ArtifactText.bodyOf(file) as? Text.Shown)?.body ?: return null
         return read.blocks.flatMap { it.refs }.filterIsInstance<Locator.Slide>().filter { it.blob == deck }.maxOfOrNull { it.slide }
     }
 
-    /** Holding [lock]: reads [version], unless it is the one read already or that did not come. */
-    private fun bring(version: NoteVersion) {
-        if (reading.value?.version != version) load(version)
-    }
-
-    /** Holding [lock]. A copy gone before it was read is fetched again once, as MaterialFiles' Ready says. */
-    private fun load(version: NoteVersion) {
-        val session = now.value?.session ?: return
-        fetching?.cancel()
-        reading.value = Reading(version, Text.Coming(null))
-        fetching = scope.launch(start = CoroutineStart.LAZY) {
-            val job = coroutineContext.job
-            repeat(2) { again ->
-                var gone = false
-                fetch(version.body, false).collect { opened ->
-                    val text = when (opened) {
-                        is Opened.Progress -> Text.Coming(opened)
-                        is Opened.Unavailable -> Text.Unavailable(opened.reason)
-                        // No note is near the size that is asked about: ArtifactBody would not read it.
-                        is Opened.Large -> Text.Unreadable
-                        is Opened.Ready -> bodyOf(opened.file)
-                    }
-                    gone = text == null
-                    if (text != null) show(job, session, version, text)
-                }
-                if (!gone) return@launch
-                if (again == 1) show(job, session, version, Text.Unavailable(Reason.CLEARED))
-            }
-        }.also { it.start() }
-    }
-
-    /** Shows [text] while [job] is the one that reads: one that comes after another note or session was opened is dropped. */
-    private fun show(job: Job, session: String, version: NoteVersion, text: Text) {
-        synchronized(lock) {
-            if (!job.isActive) return
-            reading.value = Reading(version, text)
-            if (text is Text.Shown) on(LectureEvent.NoteShown(session, version))
-        }
-    }
-
-    /** The Artifact body [file] holds; null when the file went before it was read. */
-    private fun bodyOf(file: File): Text? = try {
-        Text.Shown(file.inputStream().use(ArtifactBody::read))
-    } catch (gone: IOException) {
-        null
-    } catch (unreadable: IllegalArgumentException) {
-        // Not the exception itself: what it says may quote the body.
-        Log.w(TAG, "an Artifact body cannot be read: ${unreadable.javaClass.simpleName}")
-        Text.Unreadable
-    }
-
     private companion object {
-        const val TAG = "LecturesModel"
         const val STOP_AFTER_MS = 5_000L
         const val COUNTS_IN_MS = 5_000L
     }

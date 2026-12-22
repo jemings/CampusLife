@@ -1,0 +1,126 @@
+package campuslife.android.lectures
+
+import campuslife.wire.Jump
+import campuslife.wire.segmentStarts
+
+/** Why the sound stopped, or did not begin, when it is not that the user stopped it. */
+enum class Stop {
+    /** This phone records: what it played would be in the recording. */
+    RECORDING,
+
+    /** A call or another app has the sound now. */
+    OTHER_SOUND,
+
+    /** The headphones came out: what follows would sound aloud. */
+    HEADPHONES,
+
+    /** The screen went from what plays: it does not sound with nothing there to stop it. */
+    AWAY,
+
+    /** It played to its end. */
+    END,
+
+    /** The part of the recording that follows is not among the rows here. */
+    GAP,
+
+    /** The part that follows is known, and its file did not come. */
+    NEXT,
+
+    /** The time asked for is past the end of the file. */
+    PAST_END,
+
+    /** The place the user went to is in no part of the recording here. */
+    ABSENT,
+
+    /** The phone cannot play the file. */
+    UNPLAYABLE,
+}
+
+/**
+ * How the recording open on "강의" stands (#179 decision 4); where in it is OpenMaterial's [Place.Time]. Only [after]
+ * changes it. A process that begins again, or a recording opened while the phone records, begins [Paused].
+ */
+sealed interface Playing {
+    /** Silent until the user asks; [why] is null when the user stopped it, or nothing was asked yet. */
+    data class Paused(val why: Stop? = null) : Playing
+
+    /** Asked for, and its file is not ready; [goingOn] when it is the part after one that played. */
+    data class Waiting(val goingOn: Boolean = false) : Playing
+
+    data object Sounding : Playing
+}
+
+/** What follows a part of a recording that played to its end. */
+sealed interface Next {
+    data class Part(val blob: String) : Next
+
+    data object End : Next
+
+    /** What is here does not tell: a part between was purged, or its row did not come yet. */
+    data object Unknown : Next
+}
+
+sealed interface PlayEvent {
+    /** The user asked for sound: its file is [ready] or not, and the phone is [recording] or not. */
+    data class Asked(val ready: Boolean, val recording: Boolean) : PlayEvent
+
+    /** The file came and was opened. */
+    data object Ready : PlayEvent
+
+    /** The user stopped it. */
+    data object Held : PlayEvent
+
+    data class Stopped(val why: Stop) : PlayEvent
+
+    /** The file played to its end. */
+    data class Ended(val next: Next) : PlayEvent
+
+    /** The user went to another place in the file. */
+    data object Moved : PlayEvent
+
+    /** The user went to a place of the recording that no part here has. */
+    data object Nowhere : PlayEvent
+
+    /** The file did not come. */
+    data object NotHere : PlayEvent
+}
+
+/** How it stands once [event] happened. Nothing but the user's asking takes it out of [Playing.Paused]. */
+fun Playing.after(event: PlayEvent): Playing = this
+
+/** Where [ms] of the recording is; null when no part here has it (Recording.place). */
+fun LectureRecording.place(ms: Long): Jump.Media? = recording.place(ms)
+
+/** The seq of the part [blob]; null when it is none of this recording. */
+private fun LectureRecording.seqOf(blob: String): Long? = recording.segments.entries.firstOrNull { it.value == blob }?.key
+
+fun LectureRecording.holds(blob: String): Boolean = seqOf(blob) != null
+
+/** The first part here. */
+val LectureRecording.first: String? get() = recording.segments.minByOrNull { it.key }?.value
+
+/** Where each part begins on the recording; null when its timeline does not tell, and then each part has a clock of its own. */
+private fun LectureRecording.starts(): List<Long>? = recording.timeline?.segmentStarts(0)
+
+/** Where the part [blob] begins on the recording; null when nothing here tells. */
+fun LectureRecording.startOf(blob: String): Long? = seqOf(blob)?.let { seq -> starts()?.getOrNull(seq.toInt()) }
+
+/** How long the recording is; null when nothing here tells. */
+val LectureRecording.lengthMs: Long? get() = if (starts() == null) null else recording.timeline?.events?.maxOfOrNull { it.mediaPosMs }
+
+/** Which part [blob] is of how many, from 1; null for the only one. */
+fun LectureRecording.partOf(blob: String): Pair<Long, Long>? {
+    val seq = seqOf(blob) ?: return null
+    val last = recording.segments.keys.max()
+    return if (last == 0L) null else seq + 1 to last + 1
+}
+
+/**
+ * What follows [blob] (#179 decision 4): the part of the next seq. The last one here is the end unless the timeline
+ * counts another number of parts, as after a purge of the last.
+ */
+fun LectureRecording.next(blob: String): Next {
+    val seq = seqOf(blob) ?: return Next.Unknown
+    val last = seq == recording.segments.keys.max()
+    return if (last && (recording.timeline == null || starts() != null)) Next.End else Next.Unknown
+}

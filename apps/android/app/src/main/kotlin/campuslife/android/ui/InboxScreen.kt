@@ -457,7 +457,8 @@ internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
         is Jump.Page -> R.string.inbox_open_page to stringResource(R.string.inbox_open_page_named, cited.page + 1L)
         is Jump.Slide -> R.string.inbox_open_slide to stringResource(R.string.inbox_open_slide_named, cited.slide)
         is Jump.Document -> R.string.inbox_open_file to stringResource(R.string.inbox_open_file_named)
-        is Jump.Media, is Jump.Picture -> return
+        is Jump.Picture -> R.string.inbox_open_photo to stringResource(R.string.inbox_open_photo_named)
+        is Jump.Media -> return
     }
     OutlinedButton(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(label)) }
 }

@@ -178,6 +178,11 @@ class MainActivity : ComponentActivity() {
         (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
+    /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
+    override fun onStop() {
+        super.onStop()
+    }
+
     /**
      * A notification's intent while there is an activity, which every one comes to (launchMode); after the process is gone,
      * once [onCreate] has taken what was saved. The launcher's changes nothing shown. Public so a test hands it an intent

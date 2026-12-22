@@ -16,6 +16,7 @@ import campuslife.wire.CaptureLinkType
 import campuslife.wire.Material
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.Recording
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,11 +82,11 @@ class LecturesTest {
         put(
             HubRows.lecture(SESSION, "3주차"),
             HubRows.captured(10, "2026-03-02T01:00:00.000Z"),
-            HubRows.attachment(11, 10, blob(11), "audio_segment"),
-            HubRows.attachment(12, 10, blob(12), "audio_segment"),
+            HubRows.part(11, 10, blob(11), 0),
+            HubRows.part(12, 10, blob(12), 1),
             about("capture:${id(10)}"),
             HubRows.captured(20, "2026-03-02T00:30:00.000Z"),
-            HubRows.attachment(21, 20, blob(21), "audio_segment"),
+            HubRows.part(21, 20, blob(21), 0),
             HubRows.attachment(22, 20, blob(22), "photo", more = ""","captured_at":"2026-03-02T00:40:00.000Z""""),
             HubRows.attachment(23, 20, blob(23), "photo"),
             about("attachment:${id(21)}"),
@@ -99,10 +100,13 @@ class LecturesTest {
         val detail = detail()
 
         assertEquals(
-            listOf(LectureRecording(id(20), Instant.parse("2026-03-02T00:30:00Z")), LectureRecording(id(10), Instant.parse("2026-03-02T01:00:00Z"))),
+            listOf(
+                LectureRecording(id(20), Instant.parse("2026-03-02T00:30:00Z"), Recording(null, mapOf(0L to blob(21)))),
+                LectureRecording(id(10), Instant.parse("2026-03-02T01:00:00Z"), Recording(null, mapOf(0L to blob(11), 1L to blob(12)))),
+            ),
             detail.recordings,
         )
-        assertEquals(listOf(LecturePhoto(id(22), Instant.parse("2026-03-02T00:40:00Z"))), detail.photos)
+        assertEquals(listOf(LecturePhoto(id(22), Instant.parse("2026-03-02T00:40:00Z"), blob(22))), detail.photos)
         assertTrue(detail.files.isEmpty())
     }
 

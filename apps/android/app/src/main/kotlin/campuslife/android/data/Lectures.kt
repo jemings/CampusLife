@@ -18,6 +18,7 @@ import campuslife.wire.EntityName
 import campuslife.wire.ItemKind
 import campuslife.wire.LectureSessionFields
 import campuslife.wire.OriginType
+import campuslife.wire.Recording
 import campuslife.wire.RelationType
 import campuslife.wire.currentArtifact
 import campuslife.wire.wireJson
@@ -64,6 +65,14 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
     /** Whether the Hub purged [note], as far as the feed tells ([purged]). */
     fun observePurged(note: NoteVersion): Flow<Boolean> = feed.purged(db.cache().observeHas(EntityName.ARTIFACT.value, note.id))
 
+    /** The current transcript of the audio file [blob], as the cache changes, and how much of the feed that is of. */
+    fun observeTranscript(blob: String): Flow<Pair<NoteVersion?, FeedRead>> {
+        val ref = "$BLOB$blob"
+        return feed.over(db.cache().observeArtifactsOf(item = "", listOf(ref))) { rows, read ->
+            currentArtifact(artifacts(rows), ref, ArtifactType.TRANSCRIPT.value)?.let(::artifactOf)?.let(::versionOf) to read
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
+
     /** The content Blob of the current extraction of [blob]; off the main thread. */
     fun extractionOf(blob: String): String? =
         currentArtifact(artifacts(db.cache().artifactsOf(item = "", listOf("$BLOB$blob"))), "$BLOB$blob", ArtifactType.EXTRACTION.value)
@@ -106,10 +115,14 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             current = currentArtifact(artifacts, ref, ArtifactType.LECTURE_NOTE.value)?.let(::artifactOf)?.let(::versionOf),
             files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows),
             photos = inputs.filter { it.role == AttachmentRole.PHOTO }
-                .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt) }
+                .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
                 .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id }),
             recordings = inputs.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }.distinct()
-                .map { LectureRecording(it, captures[it]?.createdAt) }
+                .map { id ->
+                    val capture = captures[id]
+                    // Without its Capture's row nothing tells how its parts follow each other; the row may still come.
+                    LectureRecording(id, capture?.createdAt, capture?.let { Recording.of(it, attachments) } ?: Recording(null, emptyMap()))
+                }
                 .sortedWith(compareBy<LectureRecording, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.capture }),
         )
     }

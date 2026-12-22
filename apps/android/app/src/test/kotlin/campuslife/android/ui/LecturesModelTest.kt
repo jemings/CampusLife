@@ -25,7 +25,6 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Locator
 import campuslife.wire.Material
-import campuslife.wire.MediaAnchor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -38,8 +37,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -410,24 +407,15 @@ class LecturesModelTest {
         detail { it.files.isNotEmpty() }
 
         model.cite(Locator.Slide(1, NEWER, 7))
-        assertEquals(LecturesModel.Refused(null), model.refused.value)
+        assertEquals(LecturesModel.Refused.NOT_HERE, model.refused.value)
         model.dismissRefused()
         assertNull(model.refused.value)
 
         gone(HubRows.artifact(12, "rendition", "blob:$DECK", RENDITION))
         detail { it.files.single().material == Material.NoRendition }
         model.cite(Locator.Document(1, DECK))
-        assertEquals(LecturesModel.Refused(Material.NoRendition), model.refused.value)
+        assertEquals(LecturesModel.Refused.NOT_OPENING, model.refused.value)
         assertNull(model.open.value?.material)
-    }
-
-    /** A place in a recording has no player here yet (#179 PR3). */
-    @Test
-    fun `a time and a photo open nothing`() {
-        openLecture()
-
-        assertNull(opens(Locator.MediaTime(1, MediaAnchor.Capture(id(10)), 1, 2)))
-        assertNull(opens(Locator.ImageRegion(1, NEWER, JsonArray(listOf(0, 0, 1, 1).map(::JsonPrimitive)))))
     }
 
     @Test

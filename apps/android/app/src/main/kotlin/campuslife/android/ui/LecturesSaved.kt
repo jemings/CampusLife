@@ -32,12 +32,15 @@ internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { 
                 putString(KEY, material.key)
                 putString(NAME, material.name)
                 material.unfound?.let { putLong(UNFOUND, it) }
+                putString(AT, material.at?.toString())
                 when (val place = material.place) {
                     is Place.Page -> putInt(PAGE, place.page)
                     is Place.Slide -> {
                         putString(DECK, place.deck)
                         putLong(SLIDE, place.slide)
                     }
+                    is Place.Time -> putLong(TIME, place.ms)
+                    Place.Whole -> putBoolean(WHOLE, true)
                 }
             },
         )
@@ -58,8 +61,15 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
     }
     val material = saved.getBundle(MATERIAL)?.let { of ->
         of.getString(KEY)?.let { key ->
-            val place = of.getString(DECK)?.let { Place.Slide(it, of.getLong(SLIDE)) } ?: Place.Page(of.getInt(PAGE))
-            OpenMaterial(key, of.getString(NAME), place, unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null)
+            val deck = of.getString(DECK)
+            val place = when {
+                deck != null -> Place.Slide(deck, of.getLong(SLIDE))
+                of.containsKey(TIME) -> Place.Time(of.getLong(TIME))
+                of.getBoolean(WHOLE) -> Place.Whole
+                else -> Place.Page(of.getInt(PAGE))
+            }
+            val unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null
+            OpenMaterial(key, of.getString(NAME), place, unfound, of.getString(AT)?.let(Instant::parse))
         }
     }
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
@@ -79,3 +89,6 @@ private const val UNFOUND = "unfound"
 private const val PAGE = "page"
 private const val DECK = "deck"
 private const val SLIDE = "slide"
+private const val TIME = "time"
+private const val WHOLE = "whole"
+private const val AT = "at"
