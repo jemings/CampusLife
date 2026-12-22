@@ -351,11 +351,26 @@ class InboxPanesTest {
     fun `an accept being stored as the process went is told, with what was typed, when its card is gone`() {
         val gone = HubRows.id(9)
         val edit = InboxModel.Edit("지워진 제안", mapOf(Cell.TITLE to CellValue.Text("고친 제목")))
-        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = setOf(gone)))
+        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = mapOf(gone to 0L)))
         compose.setContent { InboxScreen(ONE_PANE, model) }
 
         waitFor(context.getString(R.string.inbox_edit_gone, "지워진 제안"))
         assertEquals(edit, model.begun.value.edits[gone])
+    }
+
+    /** The accept was stored as the process went, and the Hub refused it since: the process has what was typed back. */
+    @Test
+    fun `a refused accept whose changes are here again does not say that they are not`() {
+        val id = HubRows.id(1)
+        val changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))
+        val review = Review(store.db, SEOUL)
+        assertTrue(review.accept(id, changes))
+        store.db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
+        model.restore(InboxModel.Begun(edits = mapOf(id to InboxModel.Edit(FIRST, changes))))
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+        waitFor(text(R.string.inbox_decide_again))
+
+        compose.onNodeWithText(text(R.string.inbox_refused_edits)).assertDoesNotExist()
     }
 
     private fun pressOf(button: Int): () -> Boolean =

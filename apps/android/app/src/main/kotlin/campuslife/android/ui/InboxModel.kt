@@ -75,12 +75,12 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
         val makes: Map<String, Make> = emptyMap(),
         /** The refused cards that offer their decisions again. */
         val again: Set<String> = emptySet(),
-        /** Pressed, and the Outbox has not answered: they take no typing. */
-        val storing: Set<String> = emptySet(),
+        /** Pressed, and the Outbox has not answered: they take no typing. Each with the [Review.Shown.seqOf] it was pressed at. */
+        val storing: Map<String, Long> = emptyMap(),
         /** The last press on each that the store failed, as on a full disk, or that the Outbox did not take as edited. */
         val failed: Map<String, Press> = emptyMap(),
-        /** Those the process before this one was storing as it was saved: the Inbox, once read, tells which were stored. */
-        val asked: Set<String> = emptySet(),
+        /** What the process before this one was [storing] as it was saved: the Inbox, once read, tells which were stored. */
+        val asked: Map<String, Long> = emptyMap(),
     )
 
     private val pressedNow = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -138,12 +138,13 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     }
 
     /**
-     * An edit being stored is not ended, as it goes back to the card if the Outbox does not take it; nor one whose card is
-     * not here again yet, which the user cannot go on with.
+     * An edit being stored is not ended, as it goes back to the card if the Outbox does not take it; nor what was changed on
+     * a card that is not here again yet, which the user cannot go on with.
      */
     override fun close() = beginning.update { now ->
         val id = now.open
-        val stays = id == null || id in now.storing || shown.value?.awaits(id) == true
+        val stays = id == null || id in now.storing ||
+            (shown.value?.awaits(id) == true && !now.edits[id]?.changes.isNullOrEmpty())
         if (stays) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
     }
 
@@ -171,7 +172,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     private fun press(id: String, what: Press, decide: (held: Begun) -> Boolean) {
         val at = shown.value?.seqOf(id) ?: 0L
         pressedNow.update { it + (id to at) }
-        val held = beginning.getAndUpdate { it.copy(storing = it.storing + id, failed = it.failed - id) }
+        val held = beginning.getAndUpdate { it.copy(storing = it.storing + (id to at), failed = it.failed - id) }
         scope.launch {
             var taken = false
             val stored = written { taken = decide(held) } == Written.STORED
@@ -192,15 +193,18 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     /**
      * What is still begun over the Inbox [now] shows. What was asked of the store before the process went ends, untold,
-     * once its card or Capture is seen decided, and is as it was typed when it still takes a decision or is gone. A cell
-     * the card does not have, as one another build saved, is left out.
+     * once its card is seen decided and the Outbox holds a Mutation of it queued since the press; else it was not stored,
+     * and is as it was typed, to go on with or to be told of. For a Capture the Outbox shows only what the Hub has not
+     * answered, so one no longer unclassified ends it. A cell the card does not have, as one another build saved, is left
+     * out.
      */
     private fun Begun.over(now: Review.Shown): Begun {
         val kept = copy(edits = edits.mapValues { (id, edit) -> edit.within(now.card(id)?.form) })
-        return asked.fold(kept) { begun, id ->
+        return asked.entries.fold(kept) { begun, (id, at) ->
             when {
                 now.awaits(id) -> begun
                 now.takesDecision(id) || !now.holds(id) -> begun.copy(asked = begun.asked - id)
+                now.card(id) != null && now.seqOf(id) <= at -> begun.copy(asked = begun.asked - id)
                 else -> begun.without(id)
             }
         }

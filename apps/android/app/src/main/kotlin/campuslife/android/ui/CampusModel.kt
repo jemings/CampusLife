@@ -97,6 +97,25 @@ data class CourseDraft(
 }
 
 /**
+ * What keeps [form] from being stored over what is shown; [removed] is what was deleted here in this process. The term or
+ * the course of an editor was here as it opened, in this process, so before a pull has ended it is missing because it is
+ * gone. The term a course names may never have been here, so then it is not said to be gone unless it was deleted here.
+ */
+internal fun Campus.Timetable.barOf(form: CampusModel.Form, removed: Set<String>): CampusModel.Bar? {
+    if (form.storing) return null
+    val id = form.began.id
+    val here = id == null || if (form.began is CampusModel.Editing.Term) terms.any { it.id == id } else courses.any { it.id == id }
+    val term = (form.typed as? CampusModel.Editing.Course)?.draft?.termId
+    return when {
+        here && (term == null || terms.any { it.id == term }) -> null
+        read == FeedRead.AGAIN -> CampusModel.Bar.AWAITED
+        !here -> CampusModel.Bar.GONE
+        read == FeedRead.WHOLE || term in removed -> CampusModel.Bar.TERM_GONE
+        else -> null
+    }
+}
+
+/**
  * What the terms and courses screen shows, and the writes it starts in [scope]. What is typed on a term or a course is one
  * of [forms], here and not on the screen, so a row pressed beside it, a fold or another tab leaves it as it was (#15
  * decision 9).
@@ -128,6 +147,18 @@ class CampusModel(
         val key: String get() = "${if (this is Term) "term" else "course"}:${id.orEmpty()}"
     }
 
+    /** What keeps an editor from being stored whatever is typed on it. */
+    enum class Bar {
+        /** Its term or course is deleted, here or on another device. */
+        GONE,
+
+        /** The term chosen for the course is. */
+        TERM_GONE,
+
+        /** One of the two is not here, and may only not have come from the Hub again yet. */
+        AWAITED,
+    }
+
     enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
 
     /** An editor: what it [began] with, and what is typed since. */
@@ -149,6 +180,8 @@ class CampusModel(
         val all: Map<String, Form> = emptyMap(),
         /** How the last save or removal stored ended. */
         val done: Notice? = null,
+        /** The terms and the courses deleted here in this process: missing, they are known to be gone whatever was read. */
+        val removed: Set<String> = emptySet(),
     ) {
         val shown: Form? get() = open?.let { all[it] }
     }
@@ -157,8 +190,7 @@ class CampusModel(
 
     val forms: StateFlow<Forms> = editors.asStateFlow()
 
-    /** An editor's term or course was here as it opened, in this process, so it is missing for no reading an earlier one began. */
-    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(whole = read != FeedRead.AGAIN) }
+    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(read = read) }
         .stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
 
     private val leading = MutableStateFlow(classAlarms().leadMinutes.toString())
@@ -184,10 +216,21 @@ class CampusModel(
         if (form == null || form.storing || to.key != now.open) now else now.with(form.copy(typed = to))
     }
 
-    /** Closes the editor and ends what was typed on it, as the back key does; one being stored is told of if it fails. */
+    /**
+     * Closes the editor and ends what was typed on it, as the back key does; one being stored is told of if it fails. What
+     * was typed stays while its term or course is not here again yet, as the user cannot store it.
+     */
     fun close() = editors.update { now ->
         val form = now.shown
-        now.copy(open = null, all = if (form == null || form.storing) now.all else now.all - form.began.key)
+        if (form?.changed == true && timetable.value.barOf(form, now.removed) == Bar.AWAITED) now.copy(open = null) else now.closed()
+    }
+
+    /** Closes the editor and ends what was typed on it, whatever it waits for. */
+    fun cancel() = editors.update { it.closed() }
+
+    private fun Forms.closed(): Forms {
+        val form = shown
+        return copy(open = null, all = if (form == null || form.storing) all else all - form.began.key)
     }
 
     /** Ends what is told of an editor not open: that its save failed. */
@@ -281,7 +324,9 @@ class CampusModel(
                 Written.BROKEN -> Notice.BROKEN
             }
             editors.update { now ->
-                if (why == null) now.without(form.began.key).copy(done = stored) else now.with(form.copy(notice = why))
+                if (why != null) return@update now.with(form.copy(notice = why))
+                val removed = if (stored == Notice.REMOVED) now.removed + setOfNotNull(form.began.id) else now.removed
+                now.without(form.began.key).copy(done = stored, removed = removed)
             }
         }
     }

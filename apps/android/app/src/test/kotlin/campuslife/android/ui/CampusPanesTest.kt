@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -261,6 +262,21 @@ class CampusPanesTest {
         compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
 
         assertTermGone()
+    }
+
+    @Test
+    fun `a course whose term is gone can still be deleted`() {
+        show(ONE_PANE)
+        press(FIRST)
+        chooseTerm(TERM)
+        store.db.cache().put(HubRows.term(1, TERM, deleted = true))
+        compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(text(R.string.campus_delete)).performScrollTo().assertIsEnabled().performClick()
+
+        compose.waitUntil(TIMEOUT) { model.forms.value.done == CampusModel.Notice.REMOVED }
+        assertTrue(courses().none { it.title == FIRST })
     }
 
     private fun assertTermGone() {

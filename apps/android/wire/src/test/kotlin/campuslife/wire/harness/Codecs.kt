@@ -2,6 +2,7 @@ package campuslife.wire.harness
 
 import campuslife.wire.AnnotationLayer
 import campuslife.wire.Artifact
+import campuslife.wire.ArtifactBody
 import campuslife.wire.Attachment
 import campuslife.wire.Capture
 import campuslife.wire.CaptureCommit
@@ -49,6 +50,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 /** How the harness reads and writes one schema_id: the model's serializer, then the typed view the app reads. */
@@ -58,10 +61,10 @@ class Codec<T>(private val serializer: KSerializer<T>, private val view: (T) -> 
     fun roundTrip(text: String): String = wireJson.encodeToString(serializer, read(text))
 }
 
-/** A shape the app passes along without reading it (#3 decision 3): Artifact bodies, ConflictRecords, headers. */
+/** A shape the app passes along without reading it (#3 decision 3): ConflictRecords, headers. */
 private val kept = Codec(JsonObject.serializer())
 
-private val keptGroups = setOf("artifact", "conflict_record")
+private val keptGroups = setOf("conflict_record")
 
 /** The model for a schema_id: a typed one, or [kept] for the shapes decision 3 leaves unread; anything else has none. */
 fun codecFor(schemaId: String): Codec<*> =
@@ -69,15 +72,23 @@ fun codecFor(schemaId: String): Codec<*> =
         ?: kept.takeIf { schemaId.substringBefore('/') in keptGroups || schemaId.endsWith("_headers") }
         ?: error("no Kotlin model for $schemaId")
 
+/** An Artifact body: its blocks and warning codes as [ArtifactBody.read] gives them, its other members as they came. */
+private val body = Codec(JsonObject.serializer(), ::typedBody)
+
 /**
  * Every typed schema_id and the Kotlin model that reads it (#3 decision 3). The views put JSON the
- * models keep (Item fields, a Suggestion's proposal and evidence, Locators, changes rows) through the typed reading the
- * app uses (#64).
+ * models keep (Item fields, a Suggestion's proposal and evidence, Locators, Artifact bodies, changes
+ * rows) through the typed reading the app uses (#64).
  */
 private val typed: Map<String, Codec<*>> = mapOf(
     "annotation_layer/annotation_layer" to Codec(AnnotationLayer.serializer()),
     "annotation_layer/strokes" to Codec(Strokes.serializer()),
     "artifact/artifact" to Codec(Artifact.serializer()),
+    "artifact/body" to body,
+    "artifact/extraction" to body,
+    "artifact/identify" to body,
+    "artifact/lecture_note" to body,
+    "artifact/transcript" to body,
     "blob/stored" to Codec(StoredBlob.serializer()),
     "blob/upload_request" to Codec(UploadRequest.serializer()),
     "blob/upload_session" to Codec(UploadSession.serializer()),
@@ -129,6 +140,24 @@ private val typed: Map<String, Codec<*>> = mapOf(
 private fun itemFieldsCodecs(): Map<String, Codec<*>> = ItemFields.knownKinds.associate { kind ->
     "item/fields/${kind.value}" to Codec(JsonObject.serializer()) { ItemFields.read(kind, it).toJson() }
 }
+
+private fun typedBody(json: JsonObject): JsonObject {
+    val read = ArtifactBody.read(json.toString().byteInputStream())
+    val warnings = json["warnings"]?.jsonArray?.zip(read.warnings) { written, warning ->
+        JsonObject(written.jsonObject + ("code" to JsonPrimitive(warning.code)))
+    }
+    return JsonObject(json + ("blocks" to JsonArray(read.blocks.map(::written))) + listOfNotNull(warnings?.let { "warnings" to JsonArray(it) }))
+}
+
+private fun written(block: ArtifactBody.Block) = JsonObject(
+    listOfNotNull(
+        "id" to JsonPrimitive(block.id),
+        "block_type" to JsonPrimitive(block.type),
+        block.text?.let { "text" to JsonPrimitive(it) },
+        block.payload?.let { "payload" to it },
+        "refs" to JsonArray(block.refs.map { it.toJson() }),
+    ).toMap(),
+)
 
 private fun typedItem(item: Item): Item = item.copy(fields = item.typedFields().toJson())
 

@@ -33,6 +33,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -139,6 +140,18 @@ class ReviewTest {
         assertEquals(MutationOutcome.CONFLICT to listOf("state"), resultOf(row).let { it.result to it.conflictedFields })
         assertEquals(Review.Decision.Dismissed, shown().card(id)!!.decision)
         assertEquals(emptyList<Review.Card>(), shown().cards)
+    }
+
+    /** A process before this one may have ended as the cache was read again. */
+    @Test
+    fun `a card missing before any pull of this process ended is not known to be gone`() = runBlocking {
+        val gone = uuid(9, 9)
+        val feed = MutableStateFlow(FeedRead.UNKNOWN)
+        val review = Review(db, SEOUL, feed)
+
+        assertTrue(review.observe().first().awaits(gone))
+        feed.value = FeedRead.WHOLE
+        assertFalse(review.observe().first().awaits(gone))
     }
 
     @Test
