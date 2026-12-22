@@ -59,6 +59,19 @@ public class Probe {
                 failed.printStackTrace(System.out);
             }
         }
+        try {
+            Bitmap turned = Bitmap.createBitmap(100 * K, 200 * K, Bitmap.Config.ARGB_8888);
+            turned.eraseColor(Color.WHITE);
+            draw(dir + "/turned-page.pdf", turned);
+            draw(dir + "/turned.pdf", turned);
+            StringBuilder said = new StringBuilder();
+            for (int[] p : new int[][] {{30, 160}, {23, 153}, {37, 167}, {23, 167}, {17, 160}, {30, 147}, {70, 40}})
+                said.append(' ').append(p[0]).append(',').append(p[1]).append('=').append(Integer.toHexString(turned.getPixel(p[0] * K, p[1] * K)));
+            System.out.println("PROBE turned:" + said);
+            png("turned", turned);
+        } catch (Throwable failed) {
+            System.out.println("PROBE turned FAILED " + failed);
+        }
         System.exit(0);
     }
 }

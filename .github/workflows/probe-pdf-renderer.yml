@@ -13,6 +13,8 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +36,7 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" --licenses > /dev/null || true
           "$tools/sdkmanager" "platform-tools" "emulator" "platforms;android-36" "$IMAGE" > sdk.log 2>&1 || { tail -20 sdk.log; exit 1; }
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n probe -k "$IMAGE" --force > /dev/null
           "$ANDROID_HOME/emulator/emulator" -version | head -1
           mkdir -p classes dex
@@ -44,9 +47,10 @@ jobs:
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
           "$ANDROID_HOME/emulator/emulator" -avd probe -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          sleep 5; pgrep -f "avd probe" > /dev/null || { tail -30 emulator.log; exit 1; }
           timeout 600 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
           "$adb" shell mkdir -p /data/local/tmp/probe
           "$adb" push dex/classes.dex /data/local/tmp/probe/classes.dex
           "$adb" push tools/probe/fixtures/. /data/local/tmp/probe/
           "$adb" shell 'CLASSPATH=/data/local/tmp/probe/classes.dex timeout 120 app_process / Probe /data/local/tmp/probe' | tee out.txt
-          grep -q "^PROBE empty on the page" out.txt || { "$adb" logcat -d | grep -i "AndroidRuntime\|pdf\|DEBUG" | tail -60; exit 1; }
+          grep -q "^PROBE turned:" out.txt || { "$adb" logcat -d | grep -i "AndroidRuntime\|pdf\|DEBUG" | tail -60; exit 1; }
