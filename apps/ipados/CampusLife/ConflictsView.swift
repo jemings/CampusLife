@@ -81,6 +81,8 @@ struct ConflictSheet: View {
     @State private var picks: [Conflicts.Unit: Pick] = [:]
     @State private var written: [Conflicts.Unit: String] = [:]
     @State private var sending = false
+    /// The user closes the sheet over a text written anew.
+    @State private var asking = false
 
     var body: some View {
         NavigationStack {
@@ -124,12 +126,12 @@ struct ConflictSheet: View {
                     }
                 }
             }
-            .keepsText(Self.typed(written, over: record))
+            .keepsText(isTyped)
             .navigationTitle("충돌 비교")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기", action: close)
+                    Button("닫기") { if isTyped { asking = true } else { close() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(record.target == .gone ? "기록 닫기" : "해소", action: resolve)
@@ -137,11 +139,19 @@ struct ConflictSheet: View {
                         .accessibilityIdentifier("conflict.resolve")
                 }
             }
+            .confirmationDialog("새로 쓴 내용을 버릴까요?", isPresented: $asking, titleVisibility: .visible) {
+                Button("버리기", role: .destructive, action: close)
+                Button("취소", role: .cancel) {}
+            }
             .alert(notice ?? "", isPresented: noticed) {
                 Button("확인") { screen.notice = nil }
             }
         }
+        // Held on the sheet's root, around its NavigationStack.
+        .interactiveDismissDisabled(isTyped)
     }
+
+    private var isTyped: Bool { Self.typed(written, over: record) }
 
     private var notice: String? {
         switch screen.notice {
