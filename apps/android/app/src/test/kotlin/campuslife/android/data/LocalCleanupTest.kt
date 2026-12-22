@@ -606,6 +606,30 @@ class LocalCleanupTest {
         assertTrue(files.verify(ABC_SHA))
     }
 
+    /** #209: another thread may be making the database while a put, holding the lock, waits for it to open. */
+    @Test
+    fun `the copies are listed as kept while a put holds the store`() {
+        files.put(listOf({ ABC.byteInputStream() })) {
+            val opening = thread { files.keepUnnamed() }
+            opening.join(WINDOW_MS)
+            assertFalse("listing the copies waits for the put, which may wait for the database", opening.isAlive)
+        }
+    }
+
+    /** #209: a database made anew twice; what the first list kept is still here, so the second names it too. */
+    @Test
+    fun `the copies kept once stay when the database is made anew again`() {
+        unnamed(ABC)
+        assertEquals(1, files.keepUnnamed())
+        unnamed(OTHER)
+        assertEquals(2, files.keepUnnamed())
+        val before = stored()
+
+        assertEquals(BlobFiles.Swept(left = emptyMap(), listUnread = null), files.sweep { emptySet() })
+
+        assertEquals(before, stored())
+    }
+
     @Test
     fun `the part of a copy whose source fails to close goes`() {
         val source = object : FilterInputStream(ABC.byteInputStream()) {

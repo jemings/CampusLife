@@ -16,6 +16,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.agenda.AgendaList
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.ClassAlarms
+import campuslife.android.campus.Campus
 import campuslife.android.data.BlobEvent
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CaptureOutbox
@@ -25,6 +26,9 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.inTransaction
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
+import campuslife.android.record.AndroidRecordingClock
+import campuslife.android.record.Recordings
+import campuslife.android.record.SegmentRecorder
 import campuslife.android.sync.FakeHub
 import campuslife.android.sync.LARGE_BLOB_BYTES
 import campuslife.android.sync.MaterialFiles
@@ -38,6 +42,7 @@ import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
+import campuslife.wire.CourseFields
 import campuslife.wire.DateValue
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
@@ -77,6 +82,7 @@ import okio.Buffer
 import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -271,11 +277,8 @@ class AppGraphTest {
     @Test
     fun `originals outlive a database that was corrupt and made anew, and the captures made since`() {
         linked("https://127.0.0.1:9/")
-        val original = offMain { photographed("칠판").also { graph.db.close() } }
-        val database = app.getDatabasePath(AppGraph.DATABASE)
-        for (suffix in listOf("-wal", "-shm", "-journal")) File(database.path + suffix).delete()
-        database.writeBytes(ByteArray(8192) { 'x'.code.toByte() })
-        graph = AppGraph(app) { key }
+        val original = offMain { photographed("칠판") }
+        openAgainWithCorruptDatabase()
 
         assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
 
@@ -286,6 +289,36 @@ class AppGraphTest {
         assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
 
         assertTrue("the original went once a capture was made", blob(original).isFile)
+    }
+
+    /** #215: the recording's Capture went with the database, and its folder may hold the only copy of its sound. */
+    @Test
+    fun `a dead recording outlives a database that was corrupt and made anew`() {
+        val folder = File(app.filesDir, AppGraph.RECORDINGS)
+        val lost = offMain {
+            val campus = Campus(graph.items)
+            val dying = Recordings(folder, campus, graph.captures, { OneSegment("강의") }, AndroidRecordingClock(app))
+            dying.start(campus.addCourse("자료구조", CourseFields()))
+        }
+        openAgainWithCorruptDatabase()
+
+        offMain { graph.recordings.recover() }
+
+        val revived = offMain { graph.captures.views() }.single()
+        assertNotEquals("the database was not made anew", lost, revived.id)
+        assertTrue(revived.sealed)
+        assertEquals(1, revived.attachments)
+        assertFalse(File(folder, lost).exists())
+    }
+
+    /** #209: a first share makes the database; its copies have rows, so they are none a lost database left. */
+    @Test
+    fun `the copies of the capture that first opens the store are not listed as kept`() {
+        val file = CaptureOutbox.NewFile(AttachmentRole.FILE, CloudPolicy.LOCAL_ONLY)
+
+        offMain { graph.captures.capture(Origin(OriginType.SHARE), listOf(CaptureOutbox.Incoming({ "공유".byteInputStream() }, file))) }
+
+        assertFalse("the copies of a first capture are kept for good", blob(KEPT_UNNAMED).exists())
     }
 
     @Test
@@ -338,6 +371,15 @@ class AppGraphTest {
         val journal = database.query("PRAGMA journal_mode").use { rows -> rows.moveToFirst().let { rows.getString(0) } }
         val synchronous = database.query("PRAGMA synchronous").use { rows -> rows.moveToFirst().let { rows.getInt(0) } }
         journal to synchronous
+    }
+
+    /** The app's next process, whose database file was corrupted since. */
+    private fun openAgainWithCorruptDatabase() {
+        offMain { graph.db.close() }
+        val database = app.getDatabasePath(AppGraph.DATABASE)
+        for (suffix in listOf("-wal", "-shm", "-journal")) File(database.path + suffix).delete()
+        database.writeBytes(ByteArray(8192) { 'x'.code.toByte() })
+        graph = AppGraph(app) { key }
     }
 
     /** An open Capture of one photo; returns the sha256 of its copy. */
@@ -514,6 +556,20 @@ class AppGraphTest {
             assertTrue("timed out", System.nanoTime() < until)
             Thread.sleep(20)
         }
+    }
+
+    /** Writes [sound] into its first segment and goes on, as until its process dies. */
+    private class OneSegment(private val sound: String) : SegmentRecorder {
+        override fun start(first: File, next: () -> File, listener: SegmentRecorder.Listener) {
+            first.writeText(sound)
+            listener.onSegmentOpened(first)
+        }
+
+        override fun pause() = Unit
+
+        override fun resume() = Unit
+
+        override fun stop() = Unit
     }
 
     private companion object {
