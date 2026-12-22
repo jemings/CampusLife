@@ -208,7 +208,7 @@ async def test_the_read_pages_are_found_by_search_quoted_on_their_page_and_given
     assert sorted((hit.source, hit.text, hit.artifact_type) for hit in scanned.hits) == sorted(
         [(f"blob:{pdf}", READ[0], OCR_TEXT), (f"blob:{pdf}", READ[1], OCR_TEXT)])
     assert [(hit.source, hit.text, hit.artifact_type) for hit in typed.hits] == [(f"blob:{pdf}", TYPED[1], "extraction")]
-    assert quotes == {evidence.said(page_2): [READ[0]], evidence.said(page_3): [TYPED[1]]}
+    assert quotes == {evidence.said(page_2): [evidence.Quote(READ[0])], evidence.said(page_3): [evidence.Quote(TYPED[1])]}
     assert sorted((each.artifact_id, each.block["text"]) for each in gathered) == sorted(
         [(read["id"], READ[0]), (read["id"], READ[1]), (extraction["id"], TYPED[1])])
 

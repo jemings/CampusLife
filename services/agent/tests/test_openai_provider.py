@@ -190,6 +190,34 @@ async def test_an_answer_without_text_is_a_failure():
         await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
 
 
+REFUSAL = {"type": "refusal", "refusal": "I can't help with that."}
+
+
+@pytest.mark.parametrize("body", [
+    {"status": "failed", "output": [{"type": "message", "status": "completed", "content": [REFUSAL]}]},
+    {"status": "incomplete", "incomplete_details": {"reason": "something_new"}, "output": [{"type": "message", "content": [{"type": "output_text", "text": " \n"}]}]},
+    {"status": "completed", "output": [{"type": "message", "status": "incomplete", "content": []}]},
+])
+async def test_an_answer_without_text_that_names_no_known_end_is_a_failure(body):
+    backend = RecordingBackend(answer(body))
+
+    with pytest.raises(ProviderFailed):
+        await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+
+
+@pytest.mark.parametrize(("second", "cut"), [
+    ({"type": "message", "status": "incomplete", "content": []}, Cut.UNFINISHED), ({"type": "message", "status": "completed", "content": [REFUSAL]}, Cut.REFUSED),
+    ({"type": "message", "status": "completed", "content": []}, None), ({"type": "message", "content": []}, None),
+])
+async def test_one_message_that_is_refused_or_incomplete_keeps_the_answer_from_being_whole(second, cut):
+    """#228 decision 11."""
+    backend = RecordingBackend(answer({**TEXT_ANSWER, "output": [*TEXT_ANSWER["output"], second]}))
+
+    reply = await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+
+    assert (reply.text, reply.cut) == ("노트 끝", cut)
+
+
 async def test_an_answer_past_the_bound_is_a_failure():
     backend = RecordingBackend(answer({"output": [{"type": "message", "content": [{"type": "output_text", "text": "x" * 4096}]}]}))
 

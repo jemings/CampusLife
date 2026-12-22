@@ -491,7 +491,7 @@ async def test_what_a_model_heard_and_a_files_name_are_escaped_beside_the_eviden
     async with lecture_hub(tmp_path) as hub:
         capture = await committed(hub, ("file", "audio/wav", b"RIFF synthetic"), filename=EVIL)
         place = media_time(0, 1_000, blob=blobs(capture)[0])
-        drawn = await hub.core.db.read(lambda snap: evidence.html(snap, [place], {evidence.said(place): [EVIL]}))
+        drawn = await hub.core.db.read(lambda snap: evidence.html(snap, [place], {evidence.said(place): [evidence.Quote(EVIL)]}))
 
     assert "<script>" not in drawn and "<img src=x" not in drawn, drawn
     assert drawn.count("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;") == 2
@@ -506,7 +506,7 @@ async def test_a_transcript_block_is_quoted_where_a_place_overlaps_it_and_not_wh
         up_to_a_cut = media_time(20_000, 45_990, blob=blobs(recording)[0])
         quotes = await evidence.quotes(hub.core, [inside, up_to_a_cut])
 
-    assert quotes == {evidence.said(inside): ["40000 ms 동안 말한 내용"], evidence.said(up_to_a_cut): ["45990 ms 동안 말한 내용"]}
+    assert quotes == {evidence.said(inside): [evidence.Quote("40000 ms 동안 말한 내용")], evidence.said(up_to_a_cut): [evidence.Quote("45990 ms 동안 말한 내용")]}
 
 
 async def test_an_extraction_block_is_quoted_only_where_it_rests_on_the_very_same_place(tmp_path):
@@ -527,7 +527,7 @@ async def test_an_extraction_block_is_quoted_only_where_it_rests_on_the_very_sam
         boxless = {"v": 1, "kind": "image_region", "blob": sha}
         quotes = await evidence.quotes(hub.core, [same, overlapping, boxless])
 
-    assert quotes == {evidence.said(same): ["왼쪽 위"]}
+    assert quotes == {evidence.said(same): [evidence.Quote("왼쪽 위")]}
 
 
 async def test_a_fork_of_a_quiz_the_contract_lets_go_without_choices_writes_its_question_alone(tmp_path):
@@ -665,7 +665,7 @@ async def test_a_part_of_a_photo_quotes_the_description_of_the_whole_photo(tmp_p
         part = {"v": 1, "kind": "image_region", "blob": blobs(recording)[2], "box": [0.25, 0.25, 0.5, 0.5]}
         quotes = await evidence.quotes(hub.core, [part])
 
-    assert quotes == {evidence.said(part): [PHOTO_TEXT]}
+    assert quotes == {evidence.said(part): [evidence.Quote(PHOTO_TEXT)]}
 
 
 async def test_a_point_on_a_recording_quotes_the_transcript_block_it_falls_in(tmp_path):
@@ -676,7 +676,7 @@ async def test_a_point_on_a_recording_quotes_the_transcript_block_it_falls_in(tm
         point = media_time(120_000, 120_000, capture=recording["id"])
         quotes = await evidence.quotes(hub.core, [point])
 
-    assert quotes == {evidence.said(point): ["40000 ms 동안 말한 내용"]}
+    assert quotes == {evidence.said(point): [evidence.Quote("40000 ms 동안 말한 내용")]}
 
 
 def test_a_footnote_mark_a_model_wrote_in_a_quizs_choice_or_explanation_is_taken_out_of_the_fork():
