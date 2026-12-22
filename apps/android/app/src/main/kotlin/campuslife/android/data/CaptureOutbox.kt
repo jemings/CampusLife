@@ -10,6 +10,7 @@ import campuslife.wire.CommitCapture
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Timeline
+import campuslife.wire.isUuid
 import campuslife.wire.wireJson
 import java.io.InputStream
 import java.time.Clock
@@ -75,7 +76,7 @@ class CaptureOutbox(
         userNote: String?,
         url: String?,
     ): String {
-        for (link in links) require(ITEM_REF.matches(link.to)) { "a link names an item, not ${link.to}" }
+        for (link in links) require(isItemRef(link.to)) { "a link names an item, not ${link.to}" }
         val draft = CaptureCommit(
             id = id,
             createdAt = createdAt ?: clock.instant(),
@@ -261,11 +262,9 @@ class CaptureOutbox(
         /** The id of a Capture to be made. */
         fun newId(): String = UUID.randomUUID().toString()
 
-        /** Whether [text] is an id, as [newId] makes them. */
-        fun isId(text: String): Boolean = ID.matches(text)
-
         private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
-        private val ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-        private val ITEM_REF = Regex("item:${ID.pattern}")
+        private const val ITEM_REF = "item:"
+
+        private fun isItemRef(ref: String): Boolean = ref.startsWith(ITEM_REF) && isUuid(ref.removePrefix(ITEM_REF))
     }
 }
