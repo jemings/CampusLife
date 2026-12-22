@@ -371,9 +371,9 @@ final class CampusLifeUITests: XCTestCase {
     }
 
     /// #176 decision 3: a due time picked goes only as the user says so. The sheet is not pulled down, nothing beside it
-    /// takes the window, and a reminder tapped meanwhile waits until the edit is closed.
-    func testADueTimeBeingPickedIsNotSwipedAwayAndAReminderTappedMeanwhileWaits() {
-        let app = launch(later: "tap")
+    /// takes the window, and it asks as it is closed.
+    func testADueTimeBeingPickedIsNotSwipedAwayAndItsCloseAsksFirst() {
+        let app = launch()
         let inbox = app.staticTexts.matching(identifier: "sidebar.inbox").firstMatch
         expect(app, inbox, "no sidebar")
         // Where it is on the screen: with the sheet over it, it may not be asked for.
@@ -387,10 +387,6 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertFalse(eventually(within: 5) { !moved.exists }, "the edit was swiped away")
         beside.tap()
         XCTAssertFalse(eventually(within: 5) { !moved.exists }, "a section beside the sheet took the window")
-
-        comes()
-        let waiting = element(app, "window.waiting")
-        expect(app, waiting, "the window does not say an Item waits")
         element(app, "edit.close").tap()
         let discard = showing(app, "버리기")
         expect(app, discard, "the edit closes without asking")
@@ -398,9 +394,27 @@ final class CampusLifeUITests: XCTestCase {
         discard.tap()
 
         XCTAssertTrue(gone(moved), "the edit does not close")
-        XCTAssertTrue(gone(waiting), "the way was lost")
         let due = element(app, "item.due")
         XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-05 10:00") }, due.debugDescription)
+    }
+
+    /// #176 decision 3: a reminder tapped while a due time is picked waits until the edit is closed.
+    func testAReminderTappedWhileADueTimeIsPickedWaitsForTheEdit() {
+        let app = launch(later: "tap")
+        editDue(app)
+        pick(app, day: 6)
+        expect(app, element(app, "edit.moved"), "the day is not picked")
+
+        comes()
+
+        let waiting = element(app, "window.waiting")
+        expect(app, waiting, "the window does not say an Item waits")
+        element(app, "edit.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the edit closes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(waiting), "the way was lost")
+        expect(app, element(app, "item.title"), "the Item does not show")
     }
 
     /// #176 PR2: the progress and the reminders, each edited where it shows.
