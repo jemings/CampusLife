@@ -120,7 +120,7 @@ public final class AgendaModel: @unchecked Sendable {
     func set(_ progress: ItemProgress, of row: AgendaList.Row, ended: @escaping @Sendable (Written) -> Void) {
         update { state in
             let last = own[row.itemID].flatMap { row.drawing < $0.number && $0.over.contains(row.shownProgress) ? $0 : nil }
-            write(.string(progress.rawValue), to: row.itemID, over: row.shownProgress, after: last, &state, ended: ended)
+            write(.string(progress.rawValue), to: row.itemID, over: last?.wrote ?? row.shownProgress, after: last, &state, ended: ended)
         }
     }
 
@@ -128,7 +128,8 @@ public final class AgendaModel: @unchecked Sendable {
     func putBack(_ row: AgendaList.Row, ended: @escaping @Sendable (Written) -> Void) {
         update { state in
             let last = own[row.itemID]
-            write(row.shownProgress, to: row.itemID, over: row.shownProgress, after: last, &state, ended: ended)
+            let completed = JSONValue.string(ItemProgress.completed.rawValue)
+            write(row.shownProgress, to: row.itemID, over: last?.wrote ?? completed, after: last, &state, ended: ended)
         }
     }
 
