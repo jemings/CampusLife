@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,7 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,8 +48,12 @@ import campuslife.android.lectures.NoteStatus
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Place
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.holds
 import campuslife.android.lectures.noteOf
+import campuslife.android.play.Player.Heard
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Refused
 import campuslife.android.ui.MaterialsModel.Session
@@ -54,6 +62,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import campuslife.wire.clock
 import campuslife.wire.text
 import java.time.Instant
 import java.time.ZoneId
@@ -91,6 +100,8 @@ fun LecturesScreen(
     val note by model.note.collectAsStateWithLifecycle()
     val material by model.material.collectAsStateWithLifecycle()
     val refused by model.refused.collectAsStateWithLifecycle()
+    val heard by model.heard.collectAsStateWithLifecycle()
+    KeepLit(heard?.playing == Playing.Sounding)
     MaterialExport(model, material)
     BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = model::back)
     val lecture = open
@@ -104,14 +115,14 @@ fun LecturesScreen(
         modifier,
         detailTitle = lecture?.title,
         listTitle = when {
-            shown != null -> shown.name ?: stringResource(R.string.materials_unnamed)
+            shown != null -> titleOf(shown)
             lecture != null -> stringResource(R.string.lectures_materials)
             else -> null
         },
         list = {
             when {
                 lecture == null -> Listed(lectures, model, list)
-                shown != null -> MaterialPane(shown, material, detail, model, onPair, onSettings, viewer)
+                shown != null -> MaterialPane(shown, material, detail, model, heard, onPair, onSettings, viewer)
                 else -> Beside(detail, material, model, beside)
             }
         },
@@ -166,7 +177,7 @@ private fun Beside(detail: LectureDetail?, material: Session?, actions: LectureA
     }
 }
 
-/** The files, recordings and photos of [detail]. A recording and a photo do not open here yet, and say so. */
+/** The files, recordings and photos of [detail], each with what opens it. */
 private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions: LectureActions) {
     item(key = "files") { Heading(stringResource(R.string.lectures_files)) }
     if (detail.files.isEmpty()) {
@@ -182,29 +193,49 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
             )
         }
     }
-    items(detail.files, key = { "file:${it.attachment.id}" }) { MaterialRow(it, actions::view, { entry -> actions.export(Subject.Shelved(entry)) }, material) }
-    later(detail.recordings, "recording", R.string.lectures_recordings, R.string.lectures_recording, R.string.lectures_recording_later, { it.capture }) { it.at }
-    later(detail.photos, "photo", R.string.lectures_photos, R.string.lectures_photo, R.string.lectures_photo_later, { it.id }) { it.at }
-}
-
-/** The rows [of] what is named by when it was taken and does not open yet, which [why] says. */
-private fun <T> LazyListScope.later(
-    of: List<T>,
-    part: String,
-    @StringRes title: Int,
-    @StringRes named: Int,
-    @StringRes why: Int,
-    id: (T) -> String,
-    at: (T) -> Instant?,
-) {
-    if (of.isEmpty()) return
-    item(key = part) { Heading(stringResource(title)) }
-    items(of, key = { "$part:${id(it)}" }) { row ->
-        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-            Text(stringResource(named, at(row)?.let(MADE_AT::format) ?: stringResource(R.string.lectures_time_unknown)))
-            Text(stringResource(why), style = MaterialTheme.typography.bodySmall)
+    items(detail.files, key = { "file:${it.attachment.id}" }) { file ->
+        val opens = OpensAs.of(file)
+        val (view, named) = when (opens) {
+            OpensAs.SOUND -> R.string.lectures_listen to R.string.lectures_listen_named
+            else -> R.string.materials_open to R.string.materials_open_named
+        }
+        MaterialRow(file, opens != null, actions::view, { entry -> actions.export(Subject.Shelved(entry)) }, material, view, named)
+    }
+    val free = material?.exporting != true
+    if (detail.recordings.isNotEmpty()) {
+        item(key = "recordings") { Heading(stringResource(R.string.lectures_recordings)) }
+        items(detail.recordings, key = { "recording:${it.capture}" }) { recording ->
+            val name = stringResource(R.string.lectures_recording, takenAt(recording.at))
+            Taken(name, R.string.lectures_listen, R.string.lectures_listen_named, free) { actions.listen(recording) }
         }
     }
+    if (detail.photos.isNotEmpty()) {
+        item(key = "photos") { Heading(stringResource(R.string.lectures_photos)) }
+        items(detail.photos, key = { "photo:${it.id}" }) { photo ->
+            val name = stringResource(R.string.lectures_photo, takenAt(photo.at))
+            Taken(name, R.string.materials_open, R.string.materials_open_named, free) { actions.see(photo) }
+        }
+    }
+}
+
+/** The row of what is called [name] after when it was taken, and the button that opens it. */
+@Composable
+private fun Taken(name: String, @StringRes open: Int, @StringRes openNamed: Int, enabled: Boolean, onOpen: () -> Unit) {
+    val named = stringResource(openNamed, name)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(name, style = MaterialTheme.typography.bodyLarge)
+        Button(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(open)) }
+    }
+}
+
+@Composable
+private fun takenAt(at: Instant?): String = at?.let(MADE_AT::format) ?: stringResource(R.string.lectures_time_unknown)
+
+/** What the material [open] is called: what was taken by what it is and when, and a file by its name. */
+@Composable
+private fun titleOf(open: OpenMaterial): String = when (val taken = open.taken) {
+    null -> open.name ?: stringResource(R.string.materials_unnamed)
+    else -> stringResource(if (open.place is Place.Time) R.string.lectures_recording else R.string.lectures_photo, takenAt(taken.at))
 }
 
 /** The material open, once its row is found; and until then, or without one, what is known of it. */
@@ -213,11 +244,13 @@ private fun MaterialPane(
     open: OpenMaterial,
     session: Session?,
     detail: LectureDetail?,
-    actions: LectureActions,
+    model: LecturesModel,
+    heard: Heard?,
     onPair: () -> Unit,
     onSettings: () -> Unit,
     viewer: MaterialViewer,
 ) {
+    val recordingNow by model.recording.collectAsStateWithLifecycle()
     val row = detail?.files?.firstOrNull { it.attachment.id == open.key }
     val cited = Subject.Cited.blobOf(open.key) != null
     if (session != null) {
@@ -232,12 +265,21 @@ private fun MaterialPane(
             if (open.unfound != null && session.step is Step.Showing) {
                 Text(stringResource(R.string.lectures_unfound, open.unfound), Modifier.padding(horizontal = 16.dp))
             }
-            MaterialOpen(session, actions, onPair, onSettings, Modifier.weight(1f), viewer = { viewing, room -> Placed(open.place, viewing, actions, room, viewer) })
+            // Said beside the file being fetched, or that did not come, as beside one that plays.
+            val said = saidOf(heard?.playing, recordingNow)
+            Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
+            MaterialOpen(session, model, onPair, onSettings, Modifier.weight(1f), title = titleOf(open), viewer = { viewing, room ->
+                when (val place = open.place) {
+                    is Place.InPages -> Placed(place, viewing, model, room, viewer)
+                    is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, detail, model, onPair, onSettings, viewing.onSave, room) }
+                    Place.Whole -> PhotoView(viewing.file, titleOf(open), viewing.onLost, viewing.onSave, room)
+                }
+            })
         }
         return
     }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(open.name ?: stringResource(R.string.materials_unnamed), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Text(titleOf(open), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         Text(
             stringResource(
                 when {
@@ -249,13 +291,33 @@ private fun MaterialPane(
                 },
             ),
         )
-        OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
+        OutlinedButton(onClick = model::close) { Text(stringResource(R.string.materials_close)) }
     }
+}
+
+/** The recording [open] as it plays, with its transcript. */
+@Composable
+private fun HeardPane(
+    open: OpenMaterial,
+    heard: Heard,
+    recordingNow: Boolean,
+    detail: LectureDetail?,
+    model: LecturesModel,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    onSave: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    val blob = Subject.Cited.blobOf(open.key) ?: return
+    val spoken by model.transcript.collectAsStateWithLifecycle()
+    val reading by model.transcriptText.collectAsStateWithLifecycle()
+    val recording = detail?.recordings?.firstOrNull { it.holds(blob) }
+    Listening(blob, heard, recording, recordingNow, spoken, reading, model, onPair, onSettings, onSave, modifier)
 }
 
 /** [viewer] from [place]; for a slide once the slides are counted, as only then its page is known. */
 @Composable
-private fun Placed(place: Place, viewing: Viewing, actions: LectureActions, modifier: Modifier, viewer: MaterialViewer) {
+private fun Placed(place: Place.InPages, viewing: Viewing, actions: LectureActions, modifier: Modifier, viewer: MaterialViewer) {
     if (place is Place.Slide && place.counted == null) {
         Column(modifier) {
             Text(stringResource(R.string.lectures_counting))
@@ -271,7 +333,7 @@ private fun Placed(place: Place, viewing: Viewing, actions: LectureActions, modi
     }
     val first = { count: Int ->
         pages[0] = count
-        (place as? Place.InPages)?.first(count) ?: 0
+        place.first(count)
     }
     viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.onSave), modifier)
 }
@@ -326,7 +388,13 @@ private fun Page(
             itemsIndexed(body?.blocks.orEmpty(), key = { at, _ -> "note:${version?.id}:$at" }) { _, block ->
                 NoteBlock(block) { locator ->
                     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-                    opens(locator)?.let { jump -> OpenCited(jump, enabled = material?.exporting != true) { actions.cite(locator) } }
+                    val free = material?.exporting != true
+                    if (locator is Locator.MediaTime) {
+                        val named = stringResource(R.string.inbox_play_named, clock(locator.startMs))
+                        OutlinedButton({ actions.cite(locator) }, Modifier.semantics { contentDescription = named }, free) { Text(stringResource(R.string.inbox_play)) }
+                    } else {
+                        opens(locator)?.let { jump -> OpenCited(jump, free) { actions.cite(locator) } }
+                    }
                 }
             }
             if (detail != null && detail.earlier.isNotEmpty()) {
@@ -381,10 +449,12 @@ private fun toldOf(
         if (refused != null) {
             add(
                 StatusLine("refused") {
-                    val why = when {
-                        refused.material != null -> R.string.lectures_material_not_opening
-                        detail?.read == FeedRead.WHOLE -> R.string.lectures_cite_gone
-                        else -> R.string.lectures_cite_not_here
+                    val why = when (refused) {
+                        Refused.NO_RECORDING -> R.string.lectures_recording_not_here
+                        Refused.NOT_OPENING -> R.string.lectures_material_not_opening
+                        Refused.NO_TIME -> R.string.lectures_cite_no_time
+                        Refused.NO_SOUND -> R.string.lectures_cite_no_sound
+                        Refused.NOT_HERE -> if (detail?.read == FeedRead.WHOLE) R.string.lectures_cite_gone else R.string.lectures_cite_not_here
                     }
                     ToldLine(stringResource(why), stringResource(R.string.lectures_cite_named), actions::dismissRefused, Modifier.padding(horizontal = 16.dp))
                 },

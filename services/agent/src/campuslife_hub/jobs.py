@@ -270,9 +270,15 @@ def summary(runner: Tx | Snapshot, subject_refs: Iterable[str]) -> dict | None:
     return {**counted, "blocked_reasons": reasons} if reasons else counted
 
 
-def latest(runner: Tx | Snapshot, limit: int) -> list[Job]:
-    """The limit jobs enqueued last, the last first."""
-    return [_job(row) for row in runner.execute(f"SELECT {COLUMNS} FROM processing_jobs ORDER BY rowid DESC LIMIT ?", (limit,))]
+def latest(runner: Tx | Snapshot, limit: int, *, quiet: Iterable[str] = ()) -> list[Job]:
+    """The limit jobs enqueued last, the last first; of the types in quiet only those the user may retry."""
+    retried = [state.value for state in TRANSITIONS[JobState.PENDING]]
+    rows = runner.execute(
+        f"SELECT {COLUMNS} FROM processing_jobs WHERE job_type NOT IN (SELECT value FROM json_each(?))"
+        f" OR state IN ({_placeholders(retried)}) AND NOT job_key GLOB ? ORDER BY rowid DESC LIMIT ?",
+        (json.dumps(list(quiet)), *retried, RELEASED + "*", limit),
+    )
+    return [_job(row) for row in rows]
 
 
 def counts(runner: Tx | Snapshot) -> dict[JobState, int]:

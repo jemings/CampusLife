@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import errno
 import hashlib
 import os
@@ -489,7 +490,8 @@ async def test_a_finalize_that_ended_too_late_does_not_answer_for_a_blob_whose_f
 
 
 async def test_a_purge_ends_the_open_uploads_of_what_it_takes(tmp_path, db, store, phone, tablet):
-    """The Hub had lost the file and asked for it again. What the user deletes meanwhile does not come back by itself."""
+    """The Hub had lost the file and asked for it again. An upload under way does not bring back what the user deletes
+    meanwhile; a new one does."""
     other = b"another blob"
     await upload(store, phone, DATA)
     lose_file(store, sha(DATA))
@@ -524,6 +526,73 @@ async def test_a_purge_while_the_chunks_are_combined_leaves_neither_row_nor_file
     assert not await db.read(lambda snap: has_blob(snap, sha(DATA)))
     assert not store.path_of(sha(DATA)).exists()
     assert staging_files(tmp_path) == [] and session_dirs(tmp_path) == []
+
+
+async def test_a_file_in_use_that_a_late_finalize_placed_goes_with_the_next_collection(tmp_path, db, store, phone, monkeypatch):
+    """Windows: a scanner opens a file as it appears. What the user deleted must not stay where only fsck finds it."""
+    await upload(store, phone, DATA)
+    lose_file(store, sha(DATA))
+    await store.open_upload(phone, sha(DATA), len(DATA))
+    await put_all(store, phone, DATA)
+    finalize_first(monkeypatch, lambda: purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks()), once_combined=True)
+    placed, real = store.path_of(sha(DATA)), FileOps().replace
+
+    def scanned(src, dst):
+        if src == placed:
+            raise WindowsError_(32)
+        real(src, dst)
+
+    monkeypatch.setattr(store, "_files", FileOps(replace=scanned))
+    with pytest.raises(NoUploadSession):
+        await store.finalize(phone, sha(DATA))
+    assert placed.exists()
+    assert [kept.path for kept in await store.collect_garbage(datetime.now(UTC))] == [placed]
+    monkeypatch.setattr(store, "_files", FileOps())
+
+    assert await store.collect_garbage(datetime.now(UTC)) == []
+    assert not placed.exists() and not await db.read(lambda snap: has_blob(snap, sha(DATA)))
+
+
+async def test_a_finalize_and_the_maintenance_that_remove_one_ended_upload_at_once_both_end(tmp_path, db, phone):
+    loop, maintenance = asyncio.get_running_loop(), []
+
+    def rmdir(path):
+        if not maintenance:
+            maintenance.append(asyncio.run_coroutine_threadsafe(store.expire_sessions(datetime.now(UTC)), loop))
+            with contextlib.suppress(TimeoutError):
+                maintenance[0].result(timeout=0.5)
+        path.rmdir()
+
+    store = uploads_in(tmp_path, db, FileOps(rmdir=rmdir))
+    await store.open_upload(phone, sha(DATA), len(DATA))
+    await put_all(store, phone, DATA)
+
+    assert await store.finalize(phone, sha(DATA)) == StoredBlob(sha(DATA), len(DATA))
+    assert await asyncio.wrap_future(maintenance[0]) == []
+    assert session_dirs(tmp_path) == []
+
+
+async def test_a_purge_removes_the_chunks_of_its_own_uploads_and_waits_for_no_other(tmp_path, db, store, phone, tablet):
+    """An unrelated folder that cannot go yet must not keep the purge unfinished; a chunk of what it took must."""
+    other = b"another blob"
+    await upload(store, phone, DATA)
+    lose_file(store, sha(DATA))
+    for device, data in ((phone, DATA), (tablet, other)):
+        await store.open_upload(device, sha(data), len(data))
+        await put_all(store, device, data)
+    mine, unrelated = (await db.read(lambda snap: [
+        snap.execute("SELECT id FROM upload_sessions WHERE sha256 = ?", (sha(data),)).fetchone()[0] for data in (DATA, other)]))
+    await db.write(lambda tx: tx.execute("DELETE FROM upload_sessions WHERE id = ?", (unrelated,)))
+    uploads = tmp_path / "uploads"
+    (uploads / mine / "held").mkdir()
+
+    purged = await purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks())
+
+    assert [kept.path for kept in purged.kept] == [uploads / mine / "held"] and not purged.finished
+    assert len(session_dirs(tmp_path)) == 2
+    (uploads / mine / "held").rmdir()
+    assert [finish.finished for finish in await purge.finish_unfinished(db, store, PurgeHooks())] == [True]
+    assert session_dirs(tmp_path) == [unrelated]
 
 
 async def test_chunks_that_combine_to_another_sha256_are_discarded_and_nothing_is_stored(tmp_path, db, store, phone):
@@ -706,15 +775,13 @@ class RunsAfterTheFirstRead:
         return await self._db.write(fn)
 
 
-async def test_a_chunk_placed_after_its_session_ended_is_refused_and_swept_as_an_orphan(tmp_path, db, store, phone):
+async def test_a_chunk_placed_after_its_session_ended_is_refused_and_removed(tmp_path, db, store, phone):
     await store.open_upload(phone, sha(DATA), len(DATA))
     racing = uploads_in(tmp_path, RunsAfterTheFirstRead(db, lambda: store.drop_sessions(phone)))
 
     with pytest.raises(NoUploadSession):
         await racing.put_chunk(phone, sha(DATA), 0, chunks(DATA)[0])
 
-    assert len(session_dirs(tmp_path)) == 1
-    assert await store.expire_sessions(datetime.now(UTC)) == []
     assert session_dirs(tmp_path) == []
     assert staging_files(tmp_path) == []
 

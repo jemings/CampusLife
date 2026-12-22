@@ -4,11 +4,13 @@ Every file is synthetic."""
 import json
 
 import pytest
+from blob_files import lose_file
 from handwriting_bench import Bench, add_device, adopt, new_id, resolve, save
 from test_capture_commit import apply, blob_store, commit, device
 from test_purge import made
 
 from campuslife_hub import purge
+from campuslife_hub.blobs import NoUploadSession
 from campuslife_hub.purge import PurgeHooks
 
 __all__ = ["blob_store", "device"]
@@ -93,6 +95,23 @@ async def test_a_purge_of_a_document_takes_the_handwriting_on_its_renditions(ben
 
 async def made_rendition(bench, tmp_path, office, content):
     return await made(bench.db, bench.blobs, tmp_path, "rendition." + content.decode().rsplit(" ")[-1], f"blob:{office}", [office], content)
+
+
+async def test_a_purge_of_a_document_ends_the_upload_of_its_rendition(bench, device, tmp_path):
+    """The Hub had lost the rendition's file and asked a tablet for it."""
+    office = await bench.put(b"PK synthetic deck")
+    await attached(bench, device, office)
+    content = b"%PDF-1.7 rendition one"
+    pdf = (await made_rendition(bench, tmp_path, office, content))["content_blob"]
+    lose_file(bench.blobs, pdf)
+    await bench.blobs.open_upload(device, pdf, len(content))
+    await bench.blobs.put_chunk(device, pdf, 0, content)
+
+    await purged(bench, office)
+
+    with pytest.raises(NoUploadSession):
+        await bench.blobs.finalize(device, pdf)
+    assert not await bench.holds(pdf)
 
 
 async def test_a_rendition_another_document_also_has_stays_with_its_handwriting(bench, device, tmp_path):

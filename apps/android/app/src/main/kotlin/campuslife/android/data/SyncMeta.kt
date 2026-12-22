@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Where this device stands against its Hub (D3): the Hub's id, the base epoch and the changes-feed cursor. One row.
@@ -27,6 +28,10 @@ interface SyncMetaDao {
 
     @Query("SELECT * FROM meta")
     fun get(): SyncMeta?
+
+    /** The Hub this store syncs with, again each time it changes; null before the first is known. */
+    @Query("SELECT (SELECT hub_id FROM meta)")
+    fun observeHub(): Flow<String?>
 
     @Query("DELETE FROM meta")
     fun clear()

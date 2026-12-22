@@ -224,7 +224,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 - payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표, 잉크만). `page_box{w, h, rotation}`은 `strokes.v1.json`에만 있습니다(D42).
 - 레이어는 `layer.save`·`layer.adopt`·`layer.resolve`로만 바뀝니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
 - `has_ink`는 Hub가 strokes에서 셉니다. 획을 모두 지운 레이어는 거짓입니다.
-- overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다.
+- overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다. 그리는 레이어 가운데 `has_ink`가 참인 것의 지금 strokes마다 하나이고, 앱은 그것을 쪽 위에 겹쳐 그립니다. 앱이 믿어도 되는 것은 HARNESS "Artifact 본문"의 `overlay`에 있습니다.
 - Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다. pin은 저장하는 표시가 아니라, 그리는 레이어 가운데 `has_ink`가 참인 것이 있는 렌디션을 먼저 고르고 지우지 않는다는 규칙입니다(D42).
 - 클라이언트가 Attachment에서 여는 자료: `detected_mime`이 PDF면 원본, 아니면 그 Blob의 렌디션이고, `adopted_by`가 없고 `has_ink`가 참인 레이어가 있는 렌디션이 있으면 그 가운데서, 없으면 전부 가운데서 current 규칙(#8 결정 4)으로 고릅니다. 렌디션이 없으면 판별 전(`detected_mime` 없음), 렌디션 대기(Hub 변환기가 렌디션하는 형식), 지원하지 않는 형식으로 나뉩니다(#76 결정 1, 계약 `fixtures/material`과 형식 목록 `fixtures/rendered_media_types`, HARNESS "material vector").
 

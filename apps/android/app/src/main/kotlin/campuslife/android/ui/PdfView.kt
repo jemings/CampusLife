@@ -227,15 +227,15 @@ private fun opening(file: File, open: (File) -> PdfDocument, held: AtomicReferen
 }
 
 @Composable
-private fun Waiting(modifier: Modifier) {
+internal fun Waiting(modifier: Modifier, said: Int = R.string.pdf_opening) {
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         CircularProgressIndicator()
-        Text(stringResource(R.string.pdf_opening))
+        Text(stringResource(said))
     }
 }
 
 @Composable
-private fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
+internal fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(said)
         if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
@@ -258,19 +258,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
                 .fillMaxWidth()
                 .testTag(PDF_PAGES_TAG)
                 .semantics { stateDescription = zoomSaid }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.changes.count { it.pressed } >= 2) {
-                                zoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                                event.changes.forEach { it.consume() }
-                            }
-                        } while (event.changes.any { it.pressed })
-                    }
-                }
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > MIN_ZOOM) MIN_ZOOM else DOUBLE_TAP_ZOOM }) },
+                .zooms { change -> zoom = change(zoom) },
         ) {
             val zoomed = maxWidth * zoom
             val width = with(LocalDensity.current) { zoomed.roundToPx() }
@@ -282,6 +270,23 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
         }
     }
 }
+
+/** Pinch and double tap: [onZoom] is told how each changes the zoom there is, from 1, all of it shown, to 4. */
+internal fun Modifier.zooms(onZoom: ((Float) -> Float) -> Unit): Modifier = this
+    .pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    val by = event.calculateZoom()
+                    onZoom { (it * by).coerceIn(MIN_ZOOM, MAX_ZOOM) }
+                    event.changes.forEach { it.consume() }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onZoom { if (it > MIN_ZOOM) MIN_ZOOM else DOUBLE_TAP_ZOOM } }) }
 
 /** "N / M" and, past one page, a slider that moves the column to a page. */
 @Composable

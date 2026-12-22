@@ -417,7 +417,7 @@ class CardsScreenTest {
 
     private fun show(layout: AppLayout) {
         val file: File = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
-        val citations = MaterialsModel(MutableStateFlow(emptyList()), { _, _ -> flowOf(Opened.Ready(file)) }, { _, _ -> }, {}, store.scope(), MaterialShelf(store.db)::named, { flowOf(true) })
+        val citations = MaterialsModel(MutableStateFlow(emptyList()), { _, _ -> flowOf(Opened.Ready(file)) }, { _, _ -> }, {}, store.scope(), MaterialShelf(store.db)::named, { flowOf(true) }, MutableStateFlow(0))
         val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

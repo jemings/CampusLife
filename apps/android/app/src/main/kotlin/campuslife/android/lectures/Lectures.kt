@@ -2,6 +2,8 @@ package campuslife.android.lectures
 
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
+import campuslife.wire.Material
+import campuslife.wire.Recording
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonObject
@@ -27,11 +29,36 @@ data class LectureList(val courses: List<CourseLectures>, val read: FeedRead) {
     }
 }
 
-/** A photo about a session, taken at [at]. */
-data class LecturePhoto(val id: String, val at: Instant?)
+/** A photo about a session, taken at [at]; [blob] is its bytes. */
+data class LecturePhoto(val id: String, val at: Instant?, val blob: String)
 
 /** A recording about a session: the Capture's audio, however many files it is kept in, begun at [at]. */
-data class LectureRecording(val capture: String, val at: Instant?)
+data class LectureRecording(val capture: String, val at: Instant?, val recording: Recording)
+
+/** What a file of a session opens as here. */
+enum class OpensAs {
+    PAGES,
+    SOUND,
+    PICTURE,
+    ;
+
+    companion object {
+        /**
+         * As pages what Material opens, and beside it, by the type the Hub found in the bytes, an audio file (#179 decision
+         * 7) and a picture. Null for the rest: a video among them, of which nothing is recorded or cited (D33).
+         */
+        fun of(file: MaterialShelf.Entry): OpensAs? {
+            val type = file.attachment.detectedMime
+            return when {
+                file.material is Material.Opens -> PAGES
+                type == null -> null
+                type.startsWith("audio/") -> SOUND
+                type.startsWith("image/") -> PICTURE
+                else -> null
+            }
+        }
+    }
+}
 
 /** The page of one session, as far as the rows here tell. */
 data class LectureDetail(
