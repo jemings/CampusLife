@@ -3,15 +3,12 @@ package campuslife.android.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -61,22 +58,6 @@ class LabelOverflowProbeTest {
     @Config(qualifiers = "w411dp-h960dp")
     fun `native graphics, the bar's own labels`() = labels("native", BAR)
 
-    @Test
-    @Config(qualifiers = "w411dp-h960dp")
-    fun `window of a Compact portrait`() = window("w411dp-h960dp")
-
-    @Test
-    @Config(qualifiers = "w411dp-h400dp-land")
-    fun `window of a low Compact`() = window("w411dp-h400dp-land")
-
-    @Test
-    @Config(qualifiers = "w750dp-h832dp")
-    fun `window of a Medium`() = window("w750dp-h832dp")
-
-    @Test
-    @Config(qualifiers = "w960dp-h411dp-land")
-    fun `window of a low Expanded`() = window("w960dp-h411dp-land")
-
     /** Draws [labels] in a five-place bar at a font scale of 2 and asks each for one line that shows whole. */
     private fun labels(mode: String, labels: List<String>) {
         compose.setContent {
@@ -107,22 +88,14 @@ class LabelOverflowProbeTest {
             println(
                 "PROBE $mode '${each.layoutInput.text}' size=${each.size} max=${each.layoutInput.constraints.maxWidth} " +
                     "lines=${each.lineCount} right=${each.getLineRight(0)} intrinsic=${each.multiParagraph.maxIntrinsicWidth} " +
-                    "overflow=${each.hasVisualOverflow}",
+                    "overflow=${each.hasVisualOverflow} exceeds=${each.multiParagraph.didExceedMaxLines} width=${each.multiParagraph.width} " +
+                    "height=${each.multiParagraph.height}",
             )
         }
         assertEquals(labels.size, results.size)
-        assertEquals(emptyList<String>(), results.filter { it.hasVisualOverflow }.map { it.layoutInput.text.text })
-    }
-
-    private fun window(named: String) {
-        var seen = ""
-        compose.setContent {
-            val info = currentWindowAdaptiveInfo()
-            seen = "size=${LocalWindowInfo.current.containerSize} density=${LocalDensity.current.density} class=${info.windowSizeClass} " +
-                "type=${NavigationSuiteScaffoldDefaults.navigationSuiteType(info)}"
-        }
-        compose.waitForIdle()
-        println("PROBE window $named $seen")
+        // Not hasVisualOverflow: the layout semantics gives is as wide as its place, so every label "overflows" its own size.
+        val cut = results.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }
+        assertEquals(emptyList<String>(), cut.map { it.layoutInput.text.text })
     }
 
     private companion object {
