@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,8 @@ import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.FeedRead
+import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.OpenLecture
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesRig.Companion.block
@@ -49,7 +52,9 @@ import campuslife.wire.CaptureLinkType
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.time.Clock
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,11 +95,11 @@ class LecturesScreenTest {
 
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
-    private fun show(panes: AppLayout) {
+    private fun show(panes: AppLayout, page: LazyListState = LazyListState()) {
         layout = panes
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            LecturesScreen(layout, model, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.first(12) + 1}") } })
+            LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.first(12) + 1}") } })
         }
         waitUntil { model.list.value != null }
     }
@@ -296,6 +301,25 @@ class LecturesScreenTest {
 
         waitFor("문단 40")
         compose.onNodeWithText("문단 40").assertIsDisplayed()
+    }
+
+    /** As after the process was gone: the place is there before the text it is in. */
+    @Test
+    fun `the place in the note waits for a note that is read again`() {
+        lectureWith(*(1..60).map { block("p$it", "문단 $it") }.toTypedArray())
+        val coming = MutableSharedFlow<Opened>(replay = 1)
+        val file = rig.here(NOTE, body(*(1..60).map { block("p$it", "문단 $it") }.toTypedArray()))
+        rig.on(NOTE) { coming }
+        model.restore(OpenLecture(id(1), TITLE, NoteVersion(id(41), NOTE, Instant.parse("2026-03-02T05:00:00Z"))))
+        // "문단 40" comes after the head, the note's own line and 39 others.
+        show(ONE_PANE, LazyListState(firstVisibleItemIndex = 41))
+        waitFor(text(R.string.lectures_note_reading))
+
+        coming.tryEmit(Opened.Ready(file))
+
+        waitFor("문단 40")
+        compose.onNodeWithText("문단 40").assertIsDisplayed()
+        compose.onNodeWithText("문단 1").assertDoesNotExist()
     }
 
     @Test
