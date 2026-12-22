@@ -5,11 +5,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import campuslife.android.MainActivity.Destination
 import campuslife.android.ui.assertTouchAreasApart
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +39,20 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
             compose.onAllNodes(isPlace).assertCountEquals(if (rail) 8 else 5)
             compose.onAllNodes(more()).assertCountEquals(if (rail) 0 else 1)
             compose.assertTouchAreasApart()
+        }
+    }
+
+    @Test
+    fun `a bar lies along the bottom, a rail down the side`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val places = compose.onAllNodes(isPlace).fetchSemanticsNodes().map { it.positionInRoot }
+            if (rail) {
+                assertEquals(setOf(0f), places.map { it.x }.toSet())
+                assertEquals(places.map { it.y }.distinct().sorted(), places.map { it.y })
+            } else {
+                assertEquals(1, places.map { it.y }.distinct().size)
+                assertTrue("the bar is at ${places.first().y}", places.first().y > compose.onRoot().fetchSemanticsNode().size.height / 2)
+            }
         }
     }
 
