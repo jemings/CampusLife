@@ -70,3 +70,18 @@ public enum PairingInput {
     private static let offLine: [ClosedRange<UInt32>] = [0x00...0x1f, 0x7f...0x9f, 0x2028...0x202e, 0x2066...0x2069]
     private static let nameLength = 64
 }
+
+/// The address and the code typed in one window, kept there while it shows another section and gone once they paired.
+public struct PairingDraft: Sendable, Equatable {
+    public var hubURL = "" { didSet { if hubURL != oldValue { sent = false } } }
+    public var code = "" { didSet { if code != oldValue { sent = false } } }
+    /// "연결" was pressed on them as they are.
+    public var sent = false
+
+    public init() {}
+
+    public var isEmpty: Bool { hubURL.isEmpty && code.isEmpty }
+
+    /// Whether the window stays with it, given whether one of its fields is focused.
+    public func isTyped(focused: Bool) -> Bool { !isEmpty }
+}

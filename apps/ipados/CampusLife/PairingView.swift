@@ -1,16 +1,6 @@
 import CampusLifeKit
 import SwiftUI
 
-/// The address and the code typed in one window, kept there while it shows another section and gone once they paired.
-struct PairingDraft: Equatable {
-    var hubURL = "" { didSet { if hubURL != oldValue { sent = false } } }
-    var code = "" { didSet { if code != oldValue { sent = false } } }
-    /// "연결" was pressed on them as they are.
-    var sent = false
-
-    var isEmpty: Bool { hubURL.isEmpty && code.isEmpty }
-}
-
 /// Pairing with the Hub: the QR code the Hub shows, or its address and code typed, and a new token for the Device.
 struct PairingView: View {
     @ObservedObject var screen: PairingScreen
