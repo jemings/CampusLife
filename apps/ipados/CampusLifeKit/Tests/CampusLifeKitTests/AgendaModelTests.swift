@@ -227,14 +227,161 @@ final class AgendaModelTests {
         #expect(try sent() == [set("blocked", "completed")])
     }
 
+    /// A value another device wrote is drawn while this device's check still waits: the next check goes over what shows.
+    @Test func anotherDevicesValueDrawnWhileACheckWaitsIsTheSeenOfTheNextCheck() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let drawn = try row(Self.task)
+        gate.hold()
+        model.reload()
+        window.check(drawn)
+        let theirs = AgendaList.Row(
+            itemID: drawn.itemID, title: drawn.title, kind: drawn.kind, role: drawn.role, start: drawn.start, end: drawn.end,
+            shownProgress: .string("blocked"), pending: false, drawing: drawn.drawing + 1
+        )
+        window.check(theirs)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed"), set("blocked", "completed")])
+    }
+
+    /// 되돌리기 after another window took the check back goes over that write.
+    @Test func undoAfterAnotherWindowsUncheckGoesOverThatWrite() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        let second = model.window()
+        window.check(try row(Self.task))
+        work.idle()
+        second.uncheck(try row(Self.task))
+        work.idle()
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("in_progress", "completed"), set("completed", "planned"), set("planned", "in_progress")])
+    }
+
+    @Test func threeTapsOfARowNotDrawnAgainAskForOneThing() throws {
+        try pull(task(Self.task, "보고서", "completed"))
+        let drawn = try row(Self.task)
+        gate.hold()
+
+        window.uncheck(drawn)
+        window.uncheck(drawn)
+        window.uncheck(drawn)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("completed", "planned")])
+    }
+
+    /// The row still shows what the write before the last went over, which is this device's to write over too.
+    @Test func aRowThatShowsWhatAnEarlierWaitingWriteWentOverIsWrittenOverTheLastOne() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        let second = model.window()
+        second.check(try row(Self.task))
+        work.idle()
+        let drawn = try row(Self.task)
+        gate.hold()
+
+        window.uncheck(drawn)
+        second.undoCheck()
+        window.uncheck(drawn)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [
+            set("in_progress", "completed"), set("completed", "planned"), set("planned", "in_progress"), set("in_progress", "planned"),
+        ])
+    }
+
+    /// #219 review 3: the ten seconds are the user's to see, so they begin once the check is stored; before that it can be
+    /// taken back for as long as it waits.
+    @Test func aCheckThatWaitsCanBeTakenBackHoweverLongAndItsWhileBeginsOnceItIsStored() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        gate.hold()
+        window.check(try row(Self.task))
+        try pass(milliseconds: 60_000)
+        #expect(window.state.lastCheck?.row.itemID == Self.task)
+
+        gate.release()
+        work.idle()
+        try pass(milliseconds: 9_999)
+        #expect(window.state.lastCheck?.row.itemID == Self.task)
+        try pass(milliseconds: 1)
+        #expect(window.state.lastCheck == nil)
+    }
+
+    @Test func aCheckThatWaitedLongerThanItsWhileIsTakenBackInOrder() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        gate.hold()
+        window.check(try row(Self.task))
+        try pass(milliseconds: 60_000)
+
+        window.undoCheck()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("in_progress", "completed"), set("completed", "in_progress")])
+        #expect(window.state.lastCheck == nil)
+    }
+
     // MARK: a write that is not stored (#205)
+
+    /// #219 review 6: the second press asks for what already waits, so it ends as that does.
+    @Test func aCheckPressedTwiceWhileItWaitsFailsOnceAndLeavesNothingToTakeBack() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let drawn = try row(Self.task)
+        let second = model.window()
+        try fillTheDisk()
+        gate.hold()
+
+        window.check(drawn)
+        window.check(drawn)
+        second.check(drawn)
+        gate.release()
+        work.idle()
+
+        #expect(fails(in: window))
+        #expect(window.state.lastCheck == nil)
+        #expect(second.state.lastCheck == nil)
+        #expect(try sent().isEmpty)
+        #expect(try !row(Self.task).checked)
+    }
+
+    /// #219 review 7: as on Android, the line goes as the user leaves; another window that shows it keeps it.
+    @Test func theLineOfACheckNotStoredGoesWithTheWindowThatIsLeft() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let second = model.window()
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(fails(in: window))
+
+        window.leave()
+
+        #expect(!fails(in: window))
+        #expect(fails(in: second))
+    }
+
+    /// A read that fails keeps the list and says why; the next one that ends takes the line away.
+    @Test func aReadThatFailsKeepsTheListAndSaysSoUntilOneSucceeds() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try store.db.connection.execute(script: "ALTER TABLE entity_cache RENAME TO hidden_cache;")
+        model.reload()
+        work.idle()
+        #expect(model.state.unread != nil)
+        #expect(try row(Self.task).title == "보고서")
+
+        try store.db.connection.execute(script: "ALTER TABLE hidden_cache RENAME TO entity_cache;")
+        model.reload()
+        work.idle()
+        #expect(model.state.unread == nil)
+    }
 
     @Test func aCheckTheStoreFailsLeavesTheRowAsItWasTakesUndoAwayAndSaysSoAndTheNextCheckEndsTheLine() throws {
         try pull(task(Self.task, "보고서", "planned"))
         let drawn = try row(Self.task)
-        try store.db.connection.execute(script: """
-            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
-            """)
+        try fillTheDisk()
 
         window.check(drawn)
         work.idle()
@@ -392,6 +539,18 @@ final class AgendaModelTests {
     }
 
     // MARK: -
+
+    /// Whether window says a check was not stored.
+    private func fails(in window: AgendaWindow) -> Bool {
+        model.state.checkFailed
+    }
+
+    /// Each write to the Outbox fails, as on a full disk.
+    private func fillTheDisk() throws {
+        try store.db.connection.execute(script: """
+            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+    }
 
     /// The clock and the timer both go on.
     private func pass(milliseconds: Int64) throws {

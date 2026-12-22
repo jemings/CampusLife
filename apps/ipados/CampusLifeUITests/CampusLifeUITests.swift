@@ -318,6 +318,162 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
     }
 
+    /// The app against the seeded Hub, on the day the task is due, doing later each time comes(_:) says.
+    func launch(later: String? = nil, trouble: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubNow", "2026-03-05T00:00:00.000Z"]
+            + (later.map { ["-UITestHubLater", $0] } ?? []) + (trouble.map { ["-UITestHubTrouble", $0] } ?? [])
+        app.launch()
+        return app
+    }
+
+    /// What the launch's -UITestHubLater names happens now.
+    func comes() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("campuslife.uitest.later" as CFString), nil, nil, true
+        )
+    }
+
+    func expect(_ app: XCUIApplication, _ element: XCUIElement, _ message: String) {
+        if !element.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail(message)
+        }
+    }
+
+    /// The seeded note open in its editor.
+    func openNote(_ app: XCUIApplication) -> XCUIElement {
+        open(app, section: "notes")
+        let note = showing(app, "트리는 비선형 구조다.")
+        expect(app, note, "the note is not on the list")
+        note.tap()
+        let title = element(app, "note.title")
+        expect(app, title, "the note does not open")
+        return title
+    }
+
+    /// #219 review 1: a reminder tapped while a conflict is written anew leaves the text, says its Item waits, and opens
+    /// it once the text is gone.
+    func testAReminderTappedWhileAConflictIsWrittenAnewWaitsForTheText() {
+        let app = launch(later: "tap")
+        open(app, section: "conflicts")
+        let record = showing(app, "트리 정리")
+        expect(app, record, "the record is not on the list")
+        record.tap()
+        let anew = app.buttons["새로 쓰기"]
+        expect(app, anew, "the record does not open")
+        anew.tap()
+        let text = app.textViews.firstMatch
+        expect(app, text, "there is nothing to write in")
+        text.tap()
+        text.typeText("merged ")
+
+        comes()
+
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+        XCTAssertTrue((text.value as? String ?? "").contains("merged "), "the text is gone")
+        app.buttons["닫기"].firstMatch.tap()
+        expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    func testAReminderTappedWhileASuggestionIsEditedWaitsForTheEdits() {
+        let app = launch(later: "tap")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+
+        comes()
+
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+        element(app, "accept.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the editor does not ask")
+        discard.tap()
+        expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    /// #219 review 2: a note merely open has nothing to lose.
+    func testAReminderTappedWhileANoteIsOnlyReadOpensItsItem() {
+        let app = launch(later: "tap")
+        _ = openNote(app)
+
+        comes()
+
+        expect(app, element(app, "item.title"), "the reminder does nothing")
+        XCTAssertFalse(element(app, "note.title").exists)
+    }
+
+    /// A way declined, and one left behind by going elsewhere, moves the window no more.
+    func testAWayDeclinedOrLeftBehindDoesNotMoveTheWindow() {
+        let app = launch(later: "tap")
+        let title = openNote(app)
+        title.tap()
+        title.typeText(" 2")
+        let waiting = element(app, "window.waiting")
+
+        comes()
+        expect(app, waiting, "the window does not say an Item waits")
+        element(app, "window.decline").tap()
+        XCTAssertTrue(eventually { !waiting.exists }, "the declined way still waits")
+
+        comes()
+        expect(app, waiting, "a second reminder does not wait")
+        showing(app, "이 노트에 열린 충돌이 있습니다").tap()
+        let discard = showing(app, "저장 안 함")
+        expect(app, discard, "the editor does not ask")
+        discard.tap()
+        expect(app, element(app, "conflict.resolve"), "the conflict does not open")
+        XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way left behind moved the window")
+    }
+
+    /// #219 review 11: a file another app opens here is taken in, and the window stays with the text typed in it.
+    func testAFileOpenedInTheAppWhileANoteIsWrittenKeepsTheText() {
+        let app = launch(later: "open")
+        open(app, section: "notes")
+        app.buttons["새 노트"].tap()
+        let title = element(app, "note.title")
+        expect(app, title, "no new note opens")
+        title.tap()
+        title.typeText("draft")
+
+        comes()
+
+        expect(app, element(app, "window.received"), "the window does not say the file came")
+        XCTAssertEqual(title.value as? String, "draft")
+        app.buttons["닫기"].firstMatch.tap()
+        let discard = showing(app, "저장 안 함")
+        expect(app, discard, "the editor does not ask")
+        discard.tap()
+        XCTAssertFalse(element(app, "capture.import").waitForExistence(timeout: 3), "the file took the window")
+        open(app, section: "capture")
+        expect(app, showing(app, "합성 공유자료.pdf"), "the file was not taken in")
+    }
+
+    func testAFileOpenedInTheAppWithNothingTypedShowsWhereItWent() {
+        let app = launch(later: "open")
+        open(app, section: "agenda")
+
+        comes()
+
+        expect(app, showing(app, "합성 공유자료.pdf"), "\"수집\" does not show the file")
+    }
+
+    func testAnItemWithAnOpenConflictLeadsToItsRecord() {
+        let app = launch(trouble: "conflicts-on-task")
+        open(app, section: "agenda")
+        expect(app, showing(app, "다른 기기의 값과 충돌함"), "the row says nothing of the conflict")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
+        let conflict = element(app, "item.conflict")
+        expect(app, conflict, "the Item says nothing of the conflict")
+        conflict.tap()
+        expect(app, element(app, "conflict.resolve"), "the conflict does not open")
+    }
+
     /// #16 PR8c review: the accept editor with a change is not swiped away, its close asks first, and a pdf_page
     /// evidence opens that page in "Hub의 자료".
     func testAnEditedSuggestionIsNotSwipedAwayAndItsEvidenceOpensItsPage() {

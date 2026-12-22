@@ -1,6 +1,7 @@
 import CampusLifeKit
 import Foundation
 import Testing
+import UIKit
 import Wire
 
 @testable import CampusLife
@@ -100,12 +101,15 @@ final class AgendaAppTests {
         #expect(first.state.openItem == Self.task)
     }
 
-    @Test func theDayIsReadAgainWhenTheClockIsSetAndWhenTheAppComesToTheFront() async throws {
+    @Test(arguments: [
+        Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange, UIApplication.significantTimeChangeNotification,
+    ])
+    func theDayIsReadAgainWhenTheClockIsSetAndWhenTheAppComesToTheFront(_ told: Notification.Name) async throws {
         services.agenda.reload()
         #expect(try await eventually { bucket() == .today })
 
         try clock.set("2026-03-05T15:00:00.000Z")
-        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        NotificationCenter.default.post(name: told, object: nil)
         #expect(try await eventually { bucket() == .past })
 
         try clock.set("2026-03-03T01:00:00.000Z")
@@ -131,5 +135,10 @@ final class AgendaAppTests {
         let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
 
         #expect(AgendaRows.line(row) == "마감 · 2026-03-05 10:00")
+        let cancelled = AgendaList.Row(
+            itemID: row.itemID, title: row.title, kind: row.kind, role: row.role, start: row.start, end: row.end,
+            shownProgress: .string("cancelled"), pending: false, drawing: row.drawing
+        )
+        #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
     }
 }

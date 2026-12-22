@@ -240,10 +240,17 @@ struct RootView: View {
         .onChange(of: takesRoute, initial: true) { takeRoute() }
         .onChange(of: routes.route.waiting) { takeRoute() }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
-        .onOpenURL { url in
-            services.opened(url)
-            go(.capture)
+        .onOpenURL { arrived($0) }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: UITestHub.fileOpened)) { note in
+            if let url = note.object as? URL { arrived(url) }
         }
+        #endif
+    }
+
+    private func arrived(_ url: URL) {
+        services.opened(url)
+        go(.capture)
     }
 
     /// This window is in front, with no text typed that leaving its section would lose: the way waits for the note or the
