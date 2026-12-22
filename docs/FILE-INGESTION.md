@@ -75,7 +75,7 @@ locator는 공통 Locator 스키마(D13)를 씁니다: `pdf_page`(page, 선택 b
 
 FileExtractor 계약을 정의하고 형식별 adapter를 등록합니다. 각 extractor는 읽기 전용 원본 경로를 입력받아 document metadata, ordered ContentBlock 목록, warnings, extraction state, tool/version을 반환합니다.
 
-변환기(descriptor `kind: render`, job type `render.<id>`)는 **PDF 렌디션**을 만듭니다. 변환기는 작업 디렉터리에 PDF를 쓰고, Hub는 그 파일을 그대로 rendition Artifact(`subject_ref: blob:<원본>`)의 `content_blob`으로 저장합니다. Relation은 만들지 않습니다(D26). iPad·Android 뷰어는 PDF 렌더링만 구현하고, PPT/PPTX/DOCX/HWP 등은 Hub가 만든 렌디션 Blob을 보여줍니다. 변환기 버전이 바뀌어 다시 만들어도 옛 렌디션은 남고, 지우는 것은 원본의 purge뿐입니다. 렌디션은 원본이 아니며, AI 근거 Locator는 원본 형식의 위치(slide, doc_path 등)를 가리킵니다. 필기는 렌디션 Blob에 고정되고, 레이어가 생긴 렌디션은 pin되어 재생성·정리 대상에서 빠집니다(D12).
+변환기(descriptor `kind: render`, job type `render.<id>`)는 **PDF 렌디션**을 만듭니다. 변환기는 작업 디렉터리에 PDF를 쓰고, Hub는 그 파일에 원본을 적은 주석 한 줄만 더해(D42, HARNESS의 `rendition`) rendition Artifact(`subject_ref: blob:<원본>`)의 `content_blob`으로 저장합니다. Relation은 만들지 않습니다(D26). iPad·Android 뷰어는 PDF 렌더링만 구현하고, PPT/PPTX/DOCX/HWP 등은 Hub가 만든 렌디션 Blob을 보여줍니다. 변환기 버전이 바뀌어 다시 만들어도 옛 렌디션은 남고, 지우는 것은 원본의 purge뿐입니다. 렌디션은 원본이 아니며, AI 근거 Locator는 원본 형식의 위치(slide, doc_path 등)를 가리킵니다. 필기는 렌디션 Blob에 고정되고, 레이어가 생긴 렌디션은 pin되어 재생성·정리 대상에서 빠집니다(D12).
 
 extractor는 형식 판별 결과(magic bytes + MIME)로 선택합니다. 확장자만으로 선택하지 않습니다. identify job이 child에서 Blob 바이트만으로 형식 계열을 판별하고, Attachment마다 확장자·신고 MIME이 그 계열 안에서만 좁힙니다(`refine`). extractor는 subprocess로 실행하고 timeout·Windows Job Object 메모리 상한을 두며, 결과는 stdout JSON으로 받습니다. parser 크래시나 무한 루프가 Hub 본체를 멈추지 않습니다(D16).
 

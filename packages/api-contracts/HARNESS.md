@@ -261,8 +261,8 @@ PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 �
 | 거절 | `layer.id`가 purge한 id. 같은 PDF가 다시 들어와 있어도 같음 | `rejected{deleted}` |
 | 거절 | 그 id를 가진 적이 있는데 `target_blob_sha256`이나 `page_number`가 그 레이어의 것과 다름. adopt된 원본과 tombstone도 봄 | `rejected{id_reuse}` |
 | 거절 | 대상 PDF Blob이 지금 Hub에 없고, purge한 적이 있음. purge한 뒤 다시 넣은 PDF면 해당 없음 | `rejected{link_target_missing}` |
-| 보류 | `drawing_blob`·`strokes_blob`이나, purge한 적 없는 대상 PDF Blob이 Hub에 없음 | `retry{missing_blobs}`, 없는 것을 모두 적음 |
-| 거절 | `strokes_blob`이 `strokes`로 읽히지 않거나 32 MiB를 넘음 | `rejected{schema}` |
+| 보류 | `drawing_blob`·`strokes_blob`이나, purge한 적 없는 대상 PDF Blob이 Hub에 없음(행만 있고 파일이 없는 것도 없는 것) | `retry{missing_blobs}`, 없는 것을 모두 적음 |
+| 거절 | `strokes_blob`이 `strokes`로 읽히지 않거나, 32 MiB나 깊이 64를 넘음 | `rejected{schema}` |
 | ① | Hub가 그 id를 가진 적이 없음(`base_strokes`가 무엇이든) | 그 id로 만듦. `applied` |
 | ② | 호출자가 작성자이고, 그리는 레이어이고, `base_strokes`가 지금 `strokes_blob`과 같음 | 그 레이어를 바꿈. `applied` |
 | ③ | 뿌리와 그 형제 가운데, 호출자가 썼고 지금 `strokes_blob`이 `base_strokes`와 같은 것이 있음 | 그것을 바꿈. 둘 이상이면 id가 가장 작은 것. `applied` |
@@ -310,7 +310,7 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 **표와 모형이 보지 않은 것.** 모형은 PDF 하나의 한 쪽만 다룹니다. 다음은 `services/agent/tests/test_layer_save.py`와 `test_layer_purge.py`가 따로 시험합니다.
 - 대상이나 쪽이 그 레이어의 것과 다른 save(`id_reuse`). adopt된 원본, tombstone의 id로 온 것도 봅니다.
-- `strokes`로 읽히지 않거나 32 MiB를 넘는 `strokes_blob`(`schema`).
+- `strokes`로 읽히지 않거나 32 MiB나 깊이 64를 넘는 `strokes_blob`(`schema`).
 - `drawing_blob`이나 `strokes_blob`이 없는 save(`retry`)와, 여러 거절 조건이 겹칠 때의 순서.
 - PDF나 쪽이 둘 이상인 경우: ③과 뿌리가 다른 쪽의 레이어를 건드리지 않고, 한 PDF의 purge가 다른 PDF의 레이어를 지우지 않습니다.
 
@@ -349,7 +349,7 @@ Hub는 적용하는 op의 이름을 모두 `GET /v1/hub`의 `applied_ops`에 적
 - 이 식을 `tests/test_strokes.py`가 fixture와 맞춥니다. `cropped_page_turned_<회전>` 넷은 CropBox가 있는 한 쪽을 네 회전으로 담고, `page_turned_by_minus_90`은 `/Rotate -90`, `page_whose_crop_box_passes_its_media_box`는 MediaBox보다 큰 CropBox, `page_without_a_crop_box`는 원점이 0이 아닌 MediaBox만 있는 쪽입니다. 각 fixture의 마지막 점은 쪽 밖입니다. 쪽 밖의 점은 그대로 두고 그릴 때 자릅니다.
 - **점은 곡선 위의 점입니다.** 읽는 쪽은 이웃한 점을 선분으로 잇고, 굵기와 `opacity`는 두 점 사이에서 직선으로 변하며, 끝은 둥급니다. 점 하나는 그 굵기의 둥근 점입니다. PencilKit의 `PKStrokePath`가 담는 control point는 곡선 위에 있지 않으므로 그대로 적지 않고, 곡선에서 촘촘히 뽑아 적습니다.
 - 점의 `width`는 그 점에서 획의 `width`를 대신합니다(필압). 단위는 `page_box`의 pt입니다. 점의 `opacity`(0–1)는 `color`의 알파에 곱하고, 없으면 1입니다.
-- 상한: 좌표는 ±100, 굵기와 쪽 크기는 1,000,000 pt, 파일은 32 MiB입니다. 넓힐 수는 있어도 좁힐 수는 없습니다. 쓰는 쪽은 저장하기 전에 좌표를 소수 5자리로 반올림하고 ±100 안으로 자르고, 굵기를 0보다 크고 1,000,000 이하로, `opacity`를 0–1로 맞춥니다. 점 하나만 벗어나도 그 쪽의 save 전체가 `rejected{schema}`이고 그 답이 기억되며, 두 앱의 codec은 상한을 검사하지 않습니다. 파일 크기는 스키마가 보지 못하므로 Hub가 봅니다.
+- 상한: 좌표는 ±100, 굵기와 쪽 크기는 1,000,000 pt, 파일은 32 MiB, 객체와 배열이 겹친 깊이는 파일 자신을 세어 64입니다(점은 5). 넓힐 수는 있어도 좁힐 수는 없습니다. 쓰는 쪽은 저장하기 전에 좌표를 소수 5자리로 반올림하고 ±100 안으로 자르고, 굵기를 0보다 크고 1,000,000 이하로, `opacity`를 0–1로 맞춥니다. 점 하나만 벗어나도 그 쪽의 save 전체가 `rejected{schema}`이고 그 답이 기억되며, 두 앱의 codec은 상한을 검사하지 않습니다. 파일 크기와 깊이는 스키마가 보지 못하므로 Hub가 봅니다. 32 MiB 안이어도 읽는 데 메모리가 768 MiB보다 더 드는 파일(빈 배열 천만 개 같은 것)은 Hub가 읽지 못한 것으로 답합니다. 점으로 채운 32 MiB는 228 MiB가 들었습니다(로컬, 합성).
 - 모르는 `ink`는 `pen`처럼 그립니다. 모르는 멤버는 무시하고, `v`가 더 큰 파일도 아는 멤버로 읽습니다.
 - **획이 아닌 내용을 담는 쓰는 쪽은 `v`를 올립니다.** 글만 있는 쪽을 `v: 1`로 쓰면 옛 Hub가 `has_ink`를 거짓으로 적어, 그 쪽의 렌디션이 새 렌디션에 가려집니다(`forward/annotation_layer/strokes/text_notes_in_a_newer_version`).
 
@@ -357,7 +357,7 @@ Hub는 적용하는 op의 이름을 모두 `GET /v1/hub`의 `applied_ops`에 적
 
 텍스트 계열 Artifact의 `content_blob`은 `artifact/body` envelope JSON `{v, blocks:[{id, block_type, text?, payload?, refs:[Locator]}]}`입니다(D13, #5 결정 8). `artifact_type`마다 본문 스키마가 envelope을 좁힙니다: `extraction`(`artifact/extraction`), `identify`(`artifact/identify`), `transcript`(`artifact/transcript`), `lecture_note`(`artifact/lecture_note`). 하네스는 이 스키마들을 다른 Hub 송신 모양처럼 왕복하고 forward를 디코드합니다. 앱이 본문을 여는 함수(Kotlin `ArtifactBody.read`, Swift `ArtifactBody.read`)를 거칩니다: Kotlin은 다섯 본문 스키마 모두, Swift는 `body`·`lecture_note`·`transcript`입니다. 이 함수는 1 MiB를 넘는 본문을 읽지 않습니다.
 
-`rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다. Hub가 만든 렌디션은 마지막 줄이 원본을 적은 PDF 주석(`%CampusLife-rendition-of:<원본 sha256>`)입니다. 복원 뒤 Hub가 스스로 읽어 필기를 이어 주는 데만 씁니다(D42). 클라이언트는 읽지 않습니다.
+`rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다. Hub가 만든 렌디션에는 마지막 `startxref` 바로 앞에 원본을 적은 PDF 주석 한 줄이 있습니다(`%CampusLife-rendition-of:<원본 sha256> <이 줄을 뺀 PDF의 sha256> <MAC>`). 복원 뒤 Hub가 스스로 읽어 필기를 이어 주는 데만 쓰고, 자기가 바로 그 바이트에 쓴 줄만 믿습니다(D42). 클라이언트는 읽지 않습니다.
 
 `web_snapshot`도 envelope을 쓰지 않습니다. `content_blob`은 Hub가 `url`이 있는 Capture(subject `capture:<id>`)의 페이지를 가져와 받은 응답 본문 바이트 그대로이고, `web_snapshot` Locator가 가리키는 Blob도 이것입니다(D13). 입력 Blob이 없으므로 `input_hashes`는 빈 배열입니다. Blob에서 파생하는 `extraction`·`rendition`·`identify`는 `input_hashes`가 1개 이상이어야 합니다. purge가 파생 Artifact를 `input_hashes`와 `content_blob`으로 찾기 때문입니다(D2). 유효 정책은 입력이 없으므로 subject Capture의 것을 씁니다(#8). 가져온 시각은 `created_at`, 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type은 Hub 소유 멤버 `fetched{final_url, media_type}`에 있고, 200 응답만 저장하므로 상태 코드는 없습니다. `artifact_type`이 `web_snapshot`이면 `fetched`가 필수입니다. 다른 객체처럼 `fetched`도 열려 있어 모르는 멤버를 무시합니다.
 
