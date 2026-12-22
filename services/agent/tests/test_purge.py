@@ -227,7 +227,7 @@ async def test_fork_notes_the_user_chose_go_with_the_purge(db, device, blob_stor
     kept = {"mutation_id": new_id(), "op": "patch", "entity": "item", "id": lecture_.note, "set": {"body": stale}}
     assert (await apply(db, device, kept))[0]["conflict_record_ids"] == [kept["mutation_id"]]
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
 
     changes = await feed(db)
     assert ("item", lecture_.note) in tombstones(changes)
@@ -237,12 +237,69 @@ async def test_fork_notes_the_user_chose_go_with_the_purge(db, device, blob_stor
     assert ("conflict_record", kept["mutation_id"]) in tombstones(changes)
 
 
+def card(forked_from, title="스택의 연산은?"):
+    card_id = new_id()
+    data = {"kind": "flashcard", "title": title, "fields": {"forked_from_artifact": forked_from}}
+    return card_id, {"mutation_id": new_id(), "op": "create", "entity": "item", "id": card_id, "data": data}
+
+
+def recall(card_id, rating="good"):
+    data = {"item_id": card_id, "rating": rating, "at": "2026-03-02T00:30:00.000Z"}
+    return {"mutation_id": new_id(), "op": "create", "entity": "recall", "id": new_id(), "data": data}
+
+
+async def test_a_purge_takes_the_cards_the_user_chose_with_their_recalls_and_marks_the_others(db, device, blob_store, tmp_path):
+    """#66 decision 7: a card forked from what goes is asked about and marked as a Note is."""
+    lecture_ = await lecture(db, device, blob_store, tmp_path)
+    (chosen, create_chosen), (kept, create_kept), (other, create_other) = (
+        card(lecture_.summary["id"]), card(lecture_.summary["id"], "큐의 연산은?"), card(lecture_.audio_notes["id"], "힙이란?"))
+    gone, stays = [recall(chosen), recall(chosen, "again")], recall(kept)
+    await apply(db, device, create_chosen, create_kept, create_other, *gone, stays)
+    plan = await db.read(lambda snap: purge.plan(snap, lecture_.pdf))
+    assert [(fork.id, fork.kind) for fork in plan.forks] == [(lecture_.note, "note"), (chosen, "flashcard"), (kept, "flashcard")]
+
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[chosen], hooks=PurgeHooks())
+
+    changes = await feed(db)
+    ids = {each["id"] for each in gone}
+    assert {identifier for entity, identifier in tombstones(changes) if entity == "recall"} == ids
+    assert ("item", chosen) in tombstones(changes)
+    assert set(live(changes, "recall")) == {stays["id"]}
+    items = live(changes, "item")
+    assert "evidence_purged_at" in items[kept] and "evidence_purged_at" not in items[other]
+    assert (purged.target.items, set(purged.target.recalls), purged.marked) == ((chosen,), ids, (lecture_.note, kept))
+
+
+async def test_a_card_a_purge_took_takes_no_more_recalls_and_its_old_ones_do_not_come_back(db, device, blob_store, tmp_path):
+    lecture_ = await lecture(db, device, blob_store, tmp_path)
+    card_id, create = card(lecture_.summary["id"])
+    sent = recall(card_id)
+    await apply(db, device, create, sent)
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[card_id], hooks=PurgeHooks())
+    before = await feed(db)
+
+    late, again = await apply(db, device, recall(card_id), {**sent, "mutation_id": new_id()})
+
+    assert (late["result"], late["reason"], again["result"]) == ("rejected", "link_target_missing", "applied")
+    assert await feed(db) == before
+
+
+async def test_a_card_made_offline_from_an_artifact_a_purge_removed_arrives_marked(db, device, blob_store, tmp_path):
+    lecture_ = await lecture(db, device, blob_store, tmp_path)
+    await purge.purge_blob(db, blob_store, lecture_.pdf, hooks=PurgeHooks())
+    card_id, create = card(lecture_.summary["id"])
+
+    await apply(db, device, create)
+
+    assert "evidence_purged_at" in live(await feed(db), "item")[card_id]
+
+
 async def test_a_note_the_purge_does_not_reach_cannot_be_chosen_and_nothing_is_purged(db, device, blob_store, tmp_path):
     lecture_ = await lecture(db, device, blob_store, tmp_path)
     before = await feed(db)
 
     with pytest.raises(PurgeRefused):
-        await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.kept_note], hooks=PurgeHooks())
+        await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.kept_note], hooks=PurgeHooks())
 
     assert await feed(db) == before
     assert blob_store.path_of(lecture_.pdf).exists()
@@ -263,7 +320,7 @@ async def test_the_plan_shows_what_a_purge_removes_and_the_notes_it_would_mark(d
     assert set(plan.target.artifacts) == {lecture_.transcript["id"], lecture_.summary["id"]}
     assert plan.target.suggestions == (lecture_.suggestion["id"],)
     assert len(plan.target.relations) == 4
-    assert [(note_.id, note_.title, note_.deleted) for note_ in plan.fork_notes] == [(lecture_.note, "정리", False)]
+    assert [(note_.id, note_.title, note_.deleted) for note_ in plan.forks] == [(lecture_.note, "정리", False)]
     assert plan.filenames == ("3주차.pdf",)
     assert await feed(db) == before
 
@@ -699,7 +756,7 @@ async def test_a_purge_leaves_no_deleted_text_in_the_database_file_or_its_wal(de
     held_before = database_file_bytes(Layout(tmp_path).database)
     assert SECRET_BODY.encode() in held_before and SECRET_FILENAME.encode() in held_before
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
 
     assert purged.finished
     left = database_file_bytes(Layout(tmp_path).database)
@@ -716,7 +773,7 @@ async def test_a_purge_leaves_no_text_of_the_conflict_records_it_takes_in_the_da
     assert outcome["conflict_record_ids"] == [stale["mutation_id"]]
     assert kept_aside.encode() in database_file_bytes(Layout(tmp_path).database)
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
 
     assert purged.finished
     assert kept_aside.encode() not in database_file_bytes(Layout(tmp_path).database)
@@ -726,7 +783,7 @@ async def test_an_edit_made_before_the_purge_and_sent_after_it_is_refused_and_ke
     """D24 decision 2: the user destroyed the Note, so another Mutation that reaches the Hub after the purge brings
     none of its text back, not even in a record no purge could reach."""
     lecture_ = await lecture(db, device, blob_store, tmp_path)
-    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
     before = await feed(db)
     offline = "퍼지뒤도착한오프라인편집ZXCV"
 
@@ -748,7 +805,7 @@ async def test_an_edit_sent_while_the_purge_is_unfinished_keeps_nothing(db, devi
         raise OSError("index locked")
 
     hooks.register("index", failing)
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=hooks)
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=hooks)
     assert not purged.finished
     before = await feed(db)
 
@@ -787,7 +844,7 @@ async def test_a_purge_a_reader_keeps_from_emptying_the_wal_stays_unfinished_unt
     reader = read_holding_the_wal(database)
     try:
         started = time.monotonic()
-        purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+        purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
         assert time.monotonic() - started < 3
         assert purged.wal_kept and not purged.finished
         assert await db.read(lambda snap: snap.execute("SELECT finished_at FROM purge_journal").fetchall()) == [(None,)]

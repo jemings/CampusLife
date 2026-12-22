@@ -7,8 +7,8 @@
   "required": ["id", "item_id", "rating", "at"],
   "properties": {
     "id": { "$ref": "../common/uuid.json", "x-owner": "client" },
-    "item_id": { "description": "id of the flashcard Item.", "$ref": "../common/uuid.json", "x-owner": "client" },
+    "item_id": { "description": "id of the flashcard Item. The Hub refuses a recall of a card it does not hold as link_target_missing; it holds a card in the trash.", "$ref": "../common/uuid.json", "x-owner": "client" },
     "rating": { "description": "again: not recalled; hard, good, easy: recalled. Closed.", "enum": ["again", "hard", "good", "easy"], "x-owner": "client" },
-    "at": { "description": "When the user rated it, by the device's clock.", "$ref": "../common/instant.json", "x-owner": "client" }
+    "at": { "description": "When the user rated it, by the device's clock. The Hub refuses one more than 24 hours past its own clock as schema (HARNESS).", "$ref": "../common/instant.json", "x-owner": "client" }
   }
 }

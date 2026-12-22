@@ -137,7 +137,7 @@ async def test_a_resolve_of_a_record_purged_with_its_note_writes_nothing(db, dev
     lecture_ = await lecture(db, device, blob_store, tmp_path)
     stale = {"mutation_id": new_id(), "op": "patch", "entity": "item", "id": lecture_.note, "set": {"body": {"from_hash": None, "to": "다른 장치에서 쓴 글"}}}
     await apply(db, device, stale)
-    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_notes=[lecture_.note], hooks=PurgeHooks())
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
     before = await feed(db)
     again = "퍼지뒤해소로들여온글ZXCV"
 
