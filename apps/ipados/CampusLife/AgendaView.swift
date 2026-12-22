@@ -22,12 +22,12 @@ struct AgendaView: View {
             )
             .navigationTitle("할 일")
             .navigationDestination(for: String.self) { id in
-                ItemDetailView(screen: screen, conflicts: conflicts, itemID: id, toConflict: toConflict)
+                ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
             }
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
-        .onChange(of: phase == .active ? line : nil, initial: true) { _, line in
+        .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
             window.showed(line)
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
@@ -86,9 +86,10 @@ struct AgendaRows: View {
     /// down.
     private func answer(_ line: AgendaWindow.Line) -> some View {
         HStack {
-            if case .failed = line.answer {
+            switch line.answer {
+            case .failed, .unsaved:
                 Text(Self.text(line)).foregroundStyle(.red).accessibilityIdentifier("agenda.failed")
-            } else {
+            case .storing, .stored:
                 Text(Self.text(line)).accessibilityIdentifier("agenda.answer")
                 Spacer()
                 Button("되돌리기", action: onUndo)
@@ -142,8 +143,8 @@ struct AgendaRows: View {
         return switch line.answer {
         case .storing(let press): "'\(press.title)' 저장하는 중" + (more ? "." : "") + others
         case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다." + others
-        case .unsaved: ""
         case .failed(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 저장하지 못했습니다. 다시 누르세요."
+        case .unsaved(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 고친 것을 저장하지 못했습니다. 다시 고치세요."
         }
     }
 
@@ -208,6 +209,16 @@ enum ItemText {
     /// A kind this build does not know goes by the name the Hub gives it.
     static func name(_ kind: ItemKind) -> String {
         kinds[kind] ?? kind.rawValue
+    }
+
+    static func times(_ instants: [Instant]) -> String { instants.sorted().map(\.displayed).joined(separator: ", ") }
+
+    static func why(_ refusal: ItemEdits.Refusal) -> String {
+        switch refusal {
+        case .alreadyThere: "이미 있는 리마인더입니다."
+        case .outOfYears: "이 시각은 적을 수 없습니다."
+        case .dueOpen: "마감을 저장하거나 취소한 뒤 리마인더를 고치세요."
+        }
     }
 
     private static let kinds: [ItemKind: String] = [
