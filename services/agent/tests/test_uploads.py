@@ -435,8 +435,8 @@ async def test_a_chunk_is_moved_into_place_while_the_database_writer_stays_free(
     assert (await store.open_upload(phone, sha(DATA), len(DATA))).received == (0,)
 
 
-def finalize_first(monkeypatch, step):
-    """Run `step` once, as the next combine of chunks is about to read them."""
+def finalize_first(monkeypatch, step, *, once_combined=False):
+    """Run `step` once, as the next combine of chunks is about to read them, or once it has and nothing is stored yet."""
     import campuslife_hub.blobs as blobs_module
 
     loop = asyncio.get_running_loop()
@@ -444,16 +444,18 @@ def finalize_first(monkeypatch, step):
 
     def step_then_combine(sources, staging):
         monkeypatch.setattr(blobs_module, "copy_hashing", real)
+        combined = real(sources, staging) if once_combined else None
         asyncio.run_coroutine_threadsafe(step(), loop).result(timeout=5)
-        return real(sources, staging)
+        return combined or real(sources, staging)
 
     monkeypatch.setattr(blobs_module, "copy_hashing", step_then_combine)
 
 
-async def test_a_finalize_whose_chunks_another_finalize_removed_answers_stored(tmp_path, store, phone, monkeypatch):
+@pytest.mark.parametrize("once_combined", [False, True])
+async def test_a_finalize_whose_chunks_another_finalize_removed_answers_stored(tmp_path, store, phone, monkeypatch, once_combined):
     await store.open_upload(phone, sha(DATA), len(DATA))
     await put_all(store, phone, DATA)
-    finalize_first(monkeypatch, lambda: store.finalize(phone, sha(DATA)))
+    finalize_first(monkeypatch, lambda: store.finalize(phone, sha(DATA)), once_combined=once_combined)
 
     assert body("blob/stored", await store.finalize(phone, sha(DATA))) == {"sha256": sha(DATA), "size": len(DATA)}
 
@@ -510,21 +512,12 @@ async def test_a_purge_ends_the_open_uploads_of_what_it_takes(tmp_path, db, stor
 
 
 async def test_a_purge_while_the_chunks_are_combined_leaves_neither_row_nor_file(tmp_path, db, store, phone, monkeypatch):
-    import campuslife_hub.blobs as blobs_module
-
     await upload(store, phone, DATA)
     lose_file(store, sha(DATA))
     await store.open_upload(phone, sha(DATA), len(DATA))
     await put_all(store, phone, DATA)
-    loop, real = asyncio.get_running_loop(), blobs_module.copy_hashing
+    finalize_first(monkeypatch, lambda: purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks()), once_combined=True)
 
-    def combine_then_purge(sources, staging):
-        combined = real(sources, staging)
-        purged = asyncio.run_coroutine_threadsafe(purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks()), loop).result(timeout=5)
-        assert purged.finished
-        return combined
-
-    monkeypatch.setattr(blobs_module, "copy_hashing", combine_then_purge)
     with pytest.raises(NoUploadSession):
         await store.finalize(phone, sha(DATA))
 
