@@ -186,11 +186,14 @@ struct OwnPresses {
     }
 
     /// The press to take back as those before end stand, what it left there and what to put back: the last act of this
-    /// device on the Item alone, in whichever window (decision 3 of 2026-12-23), and only while what it left stands.
+    /// device on the Item alone, in whichever window (decision 3 of 2026-12-23), and only while what it left stands
+    /// and shows.
     private func undo(before end: Int) -> (press: Int, left: Stood, putsBack: JSONValue)? {
         guard let last = presses[..<end].last(where: { $0.end != .undone }) else { return nil }
         // One that changed nothing says again what the press under it wrote.
         guard let left = lastStanding(before: end), last.changes ? presses[left].number == last.number : last.over.isPress(left) else { return nil }
+        // Another device's value came over it.
+        if let drew = drew.last, drew.press == nil, drew.read >= presses[left].since { return nil }
         let before = root(presses[left].over).value
         return before == presses[left].wrote ? nil : (last.number, wrote(left), before)
     }
