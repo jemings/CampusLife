@@ -68,7 +68,7 @@ sealed interface Material {
         }
 
         private fun renditionToOpen(artifacts: List<JsonObject>, layers: List<AnnotationLayer>, subjectRef: String): JsonObject? {
-            val writtenOn = layers.map { it.targetBlobSha256 }.toSet()
+            val writtenOn = layers.filter { it.hasInk }.map { it.targetBlobSha256 }.toSet()
             val withInk = artifacts.filter { it.text("content_blob") in writtenOn }
             return currentArtifact(withInk, subjectRef, ArtifactType.RENDITION.value)
                 ?: currentArtifact(artifacts, subjectRef, ArtifactType.RENDITION.value)
