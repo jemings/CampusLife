@@ -43,12 +43,9 @@ def spent(runner: Tx | Snapshot, *, since: str | None = None, job_key: str | Non
     return total
 
 
-SENT_BETWEEN = (
-    "SELECT sent.at, sent.details_json, (SELECT result.details_json FROM audit_log AS result"
-    f" WHERE result.event = '{AuditEvent.PROVIDER_RESULT.value}'"
-    "   AND json_extract(result.details_json, '$.call_id') = json_extract(sent.details_json, '$.call_id'))"
-    f" FROM audit_log AS sent WHERE sent.event = '{AuditEvent.PROVIDER_SEND.value}' AND sent.at >= ? AND sent.at < ? ORDER BY sent.at DESC, sent.seq DESC"
-)
+SENT = "SELECT sent.at, " + SENDS.removeprefix("SELECT ")
+SENT_BETWEEN = SENT + "sent.at >= ? AND sent.at < ? ORDER BY sent.at DESC, sent.seq DESC"
+SENT_UNDER = SENT + "json_extract(sent.details_json, '$.job_key') = ? ORDER BY sent.seq DESC LIMIT 1"
 
 
 @dataclass(frozen=True)
@@ -62,6 +59,16 @@ class Send:
         return cost(self.sent, self.result)
 
 
+def _send(at: str, sent: str, result: str | None) -> Send:
+    return Send(at, json.loads(sent), None if result is None else json.loads(result))
+
+
+def sent_under(runner: Tx | Snapshot, job_key: str) -> Send | None:
+    """The latest send under job_key, or None when nothing went."""
+    row = runner.execute(SENT_UNDER, (job_key,)).fetchone()
+    return None if row is None else _send(*row)
+
+
 def sends_between(runner: Tx | Snapshot, since: str, until: str) -> list[Send]:
     """The sends from since up to until, the latest first, each with its result."""
-    return [Send(at, json.loads(sent), None if result is None else json.loads(result)) for at, sent, result in runner.execute(SENT_BETWEEN, (since, until))]
+    return [_send(*row) for row in runner.execute(SENT_BETWEEN, (since, until))]
