@@ -28,13 +28,25 @@ sealed interface Jump {
          * Where [locator] opens; [recording] gives a Capture's recording. Null when it names nothing this device can
          * open: a kind it does not know without a Blob, or a place its recording does not have.
          */
-        fun of(locator: Locator, recording: (capture: String) -> Recording?): Jump? = null
+        fun of(locator: Locator, recording: (capture: String) -> Recording?): Jump? = when (locator) {
+            is Locator.PdfPage -> Page(locator.blob, pageFromZero(locator.page))
+            is Locator.Slide -> Slide(locator.blob, locator.slide)
+            is Locator.MediaTime -> when (val anchor = locator.anchor) {
+                is MediaAnchor.Blob -> Media(anchor.sha256, maxOf(0, locator.startMs))
+                is MediaAnchor.Capture -> recording(anchor.id)?.place(locator.startMs)
+            }
+            is Locator.ImageRegion -> Picture(locator.blob)
+            else -> locator.blob?.let(::Document)
+        }
 
         /**
          * The page, from 0, of [slide] in a rendition of [pages] pages, when the deck has [slides] slides and the
          * rendition as many pages: the Hub exports hidden slides too, so then slide N is page N. Null otherwise, and the
          * rendition opens at its start.
          */
-        fun slidePage(slide: Long, slides: Long?, pages: Int): Int? = null
+        fun slidePage(slide: Long, slides: Long?, pages: Int): Int? =
+            if (slides == pages.toLong() && slide in 1..slides) (slide - 1).toInt() else null
+
+        private fun pageFromZero(page: Long): Int = (page.coerceIn(1, Int.MAX_VALUE + 1L) - 1).toInt()
     }
 }

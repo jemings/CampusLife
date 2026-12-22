@@ -22,7 +22,7 @@ fun JsonElement.withExactNumbers(): JsonElement = when (this) {
     is JsonPrimitive -> if (isString || content == "true" || content == "false") this else JsonUnquotedLiteral(jsonNumber(content))
 }
 
-private val JSON_INTEGER = Regex("-?(0|[1-9][0-9]*)")
+internal val JSON_INTEGER = Regex("-?(0|[1-9][0-9]*)")
 
 private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 
