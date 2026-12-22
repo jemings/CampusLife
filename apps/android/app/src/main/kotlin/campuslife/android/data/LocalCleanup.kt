@@ -96,8 +96,8 @@ class LocalCleanup(
     fun free(plan: Plan): Int = drop { row ->
         row.sha256 in plan.copies && when (standing(row)) {
             Standing.Unsent -> false
-            Standing.PreviousHubOnly -> row.sha256 in plan.previousHubOnly
-            Standing.NotBackedUp -> row.sha256 in plan.notBackedUp
+            Standing.PreviousHubOnly -> row.sha256 in plan.previousHubOnly + plan.notBackedUp
+            Standing.NotBackedUp -> row.sha256 in plan.previousHubOnly + plan.notBackedUp
             is Standing.BackedUp, Standing.Purged -> true
         }
     }
@@ -116,7 +116,7 @@ class LocalCleanup(
      * and brought the Capture but left no row of the Attachment, which only a purge takes from the feed.
      */
     private fun purged(row: KeptAttachment): Boolean =
-        row.commitState == TransferState.SETTLED.column && row.captureCached && row.feedRow == null
+        row.commitState in COMMITTED && row.feedRow == null
 
     /** The copies here whose every Attachment [qualifies], by sha256. */
     private fun chosen(qualifies: (KeptAttachment) -> Boolean): Map<String, List<KeptAttachment>> =

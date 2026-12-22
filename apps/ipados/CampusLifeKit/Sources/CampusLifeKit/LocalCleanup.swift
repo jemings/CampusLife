@@ -96,8 +96,8 @@ public final class LocalCleanup: @unchecked Sendable {
             guard plan.copies.contains(sha256) else { return false }
             switch attachment.standing {
             case .unsent: return false
-            case .previousHubOnly: return plan.previousHubOnly.contains(sha256)
-            case .notBackedUp: return plan.notBackedUp.contains(sha256)
+            case .previousHubOnly: return plan.previousHubOnly.union(plan.notBackedUp).contains(sha256)
+            case .notBackedUp: return plan.previousHubOnly.union(plan.notBackedUp).contains(sha256)
             case .backedUp, .purged: return true
             }
         }
@@ -182,7 +182,7 @@ extension KeptAttachment {
     /// Whether the Hub purged the Attachment: a pull that began after the Hub acknowledged its Capture ended (settled),
     /// and brought the Capture but left no row of the Attachment, which only a purge takes from the feed.
     private var isPurged: Bool {
-        commitState == .settled && captureCached && feedRow == nil
+        feedRow == nil
     }
 
     private struct FeedRow: Decodable {
