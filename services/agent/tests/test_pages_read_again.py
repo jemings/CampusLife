@@ -19,8 +19,9 @@ from test_page_tries import Pages
 from test_web_snapshots import fetching, response
 from web_server import web_server
 
-from campuslife_hub import answers, artifacts, jobs, lectures, mutations, purge
+from campuslife_hub import answers, artifacts, capture_policy, jobs, lectures, mutations, purge
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
+from campuslife_hub.extract.framework import IDENTIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, OCR_TEXT
 from campuslife_hub.providers import Capability, Cut, Route
@@ -318,6 +319,30 @@ async def test_the_approvals_page_names_what_reads_the_pages_of_a_skipped_readin
     assert READ_PAGES.search(after.text)
 
 
+@pytest.mark.parametrize("model", ["the model as it was", "another model"])
+async def test_a_classification_its_policy_holds_goes_once_when_the_policy_lets_it(tmp_path, model):
+    """What it reads is one file, so holding it back leaves nothing else to write: a reading that adds no text plans no
+    second one beside it, whatever model is set by then (#233 decision 15)."""
+    async with lecture_hub(tmp_path, answer=reader(*ONE_REFUSED, REFUSED), inbox=True) as hub:
+        await hub.unfiled(pdf_bytes([IMAGE] * 2), name="scan.pdf", mime="application/pdf")
+        while not await hub.jobs(CLASSIFY):
+            assert await hub.runner.run_one() is not None
+        await policy(hub, "cloud_allowed", "local_only")
+        await hub.settle()
+        [held] = await hub.jobs(CLASSIFY)
+        if model == "another model":
+            await another_model(hub)
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get("/"))
+            await hub.settle()
+        file = await attachment(hub)
+        done = await capture_policy.loosen(hub.core, hub.gateway, file["capture_id"], {file["id"]: "local_only"}, "cloud_allowed", new_id(), now=hub.clock())
+        await hub.settle(retries=1)
+        made = await hub.artifacts(CLASSIFICATION)
+    assert held.outcome_code is OutcomeCode.POLICY_BLOCKED and held.id in done.retried
+    assert [each["job_key"] for each in made] == [held.job_key] and len(hub.sent(Capability.GENERATE)) == 1
+
+
 # A page whose tries ran out.
 
 @pytest.mark.parametrize("where", WRITES)
@@ -374,6 +399,31 @@ async def test_the_last_try_that_runs_out_of_time_keeps_the_pages_read(tmp_path)
         [job], (_, body) = await hub.jobs(OCR), await current(hub)
     assert (job.state, job.outcome_code, job.attempts) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, jobs.MAX_ATTEMPTS)
     assert texts(body) == [(1, "첫 쪽")] and answers.unread_pages(body) == {2: answers.TRIES_RAN_OUT}
+
+
+async def test_the_pages_the_last_try_had_no_time_for_are_not_laid_to_the_provider(tmp_path):
+    """The provider answers every page, slowly: the page says the job stopped before the rest."""
+    async with lecture_hub(tmp_path, answer=reader(*["글"] * 4)) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE] * 4))
+        while not await hub.jobs(OCR):
+            assert await hub.runner.run_one() is not None
+        [job] = await hub.jobs(OCR)
+        await hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET attempts = ? WHERE id = ?", (jobs.MAX_ATTEMPTS - 1, job.id)))
+        call = hub.provider.call
+
+        async def then_hangs(capability, *sent):
+            if len(hub.sent(Capability.SEE)) == 1:
+                await asyncio.sleep(60)
+            return await call(capability, *sent)
+        hub.provider.call = then_hangs
+        hub.registry._timeouts[OCR] = timedelta(seconds=8)
+        await hub.settle()
+        _, body = await current(hub)
+        async with admin_client(hub) as client:
+            page = await client.get(f"/lectures/{session}")
+    assert answers.unread_pages(body) == {2: answers.TRIES_RAN_OUT, 3: answers.NOT_SENT, 4: answers.NOT_SENT}
+    assert "3, 4 (not sent, since the job stopped before it)" in page.text and "provider failed" not in page.text
 
 
 async def test_a_block_at_the_last_try_is_still_a_block(tmp_path):
@@ -623,6 +673,46 @@ async def test_the_pages_read_are_taken_over_through_each_model_asked_and_the_en
     assert len(hub.sent(Capability.SEE)) == 8
 
 
+@pytest.mark.parametrize("fails", ["at the press", "until the second try"])
+async def test_a_page_that_cannot_be_taken_over_stays_and_is_taken_as_the_job_starts(tmp_path, monkeypatch, fails):
+    """The disk is full as the later request copies page 2: its answer was paid for, and is not asked for again."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, REFUSED, "둘째 쪽", "셋째 쪽"), inbox=True) as hub:
+        await scanned(hub, "inbox")
+        call, keep = hub.provider.call, lectures._keep_read
+
+        async def then_stricter(capability, *sent):
+            reply = await call(capability, *sent)
+            hub.provider.call = call
+            await policy(hub, "cloud_allowed", "local_only")
+            return reply
+
+        def full(*page):
+            raise OSError(28, "No space left on device")
+
+        def left():
+            return [(path.parent.parent.name, path.name) for path in hub.core.layout.work.rglob("*.json")]
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            hub.provider.call = then_stricter
+            await read_again(client, page)
+            await hub.settle()
+            blocked = latest(await hub.jobs(OCR))
+            await policy(hub, "local_only", "cloud_allowed")
+            await another_model(hub, Capability.SEE, VISION)
+            page = await client.get("/")
+            monkeypatch.setattr(lectures, "_keep_read", full)
+            assert (await read_again(client, page)).status_code == 303
+            assert left() == [(blocked.id, "2.json")]
+            if fails == "until the second try":
+                await hub.settle()
+                assert left() == [(blocked.id, "2.json")] and len(hub.sent(Capability.SEE)) == 4
+            monkeypatch.setattr(lectures, "_keep_read", keep)
+            await hub.settle(retries=1)
+        _, body = await current(hub)
+        assert left() == []
+    assert texts(body) == [(1, "첫 쪽"), (2, "둘째 쪽"), (3, "셋째 쪽")] and len(hub.sent(Capability.SEE)) == 5
+
+
 async def test_a_page_refused_in_an_earlier_asking_is_asked_again_when_the_model_is_set_back(tmp_path):
     async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, REFUSED, REFUSED, "둘째 쪽", "셋째 쪽"), inbox=True) as hub:
         await scanned(hub, "inbox", 3)
@@ -701,10 +791,11 @@ async def test_a_model_set_back_makes_no_second_note_of_what_the_later_one_wrote
         await text_file(hub, session, "가", "a.txt")
         await hub.settle()
         [old] = await hub.jobs(NOTE)
+        [read] = await hub.jobs(IDENTIFY)
         for route in ("another-model", LLM.model):
             await another_model(hub, was=Route(LLM.provider, route)) if route != LLM.model else await hub.core.db.write(
                 lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
-            await hub.core.db.write(lambda tx: lectures._plan_again(tx, [session], old, hub.runner.context))
+            await hub.core.db.write(lambda tx: lectures._plan_again(tx, [session], read, hub.runner.context))
             await hub.settle()
             async with admin_client(hub) as client:
                 for job in await hub.jobs(NOTE):
@@ -782,6 +873,30 @@ async def test_a_first_reading_that_wakes_after_a_reprocess_sends_and_records_no
     assert (first.state, first.error) == (JobState.FAILED, lectures.READ_SINCE) and now["id"] == read["id"]
     assert texts(body) == [(1, "다시 첫 쪽"), (2, "다시 둘째 쪽")]
     assert len(hub.sent(Capability.SEE)) == 4 and len(notes) == len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_a_first_reading_still_going_as_a_reprocess_records_the_file_records_nothing(tmp_path):
+    """The runner leaves behind a job that does not stop, and runs the next: whether a later reading stands is asked
+    again as this one records."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", "늦은 둘째 쪽", "다시 첫 쪽", "다시 둘째 쪽")) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE] * 2))
+        call = hub.provider.call
+        async with admin_client(hub) as client:
+            async def overtaken(capability, *sent):
+                reply = await call(capability, *sent)
+                if len(hub.sent(Capability.SEE)) == 2:
+                    hub.provider.call = call
+                    assert (await client.post(f"/captures/{(await attachment(hub))['capture_id']}/reprocess", headers=ORIGIN)).status_code == 303
+                    while not await hub.artifacts(OCR_TEXT):
+                        assert await hub.runner.run_one() is not None
+                return reply
+            hub.provider.call = overtaken
+            await hub.settle()
+        (first, again), (_, body) = await hub.jobs(OCR), await current(hub)
+        assert len(await hub.artifacts(OCR_TEXT)) == 1
+    assert (first.state, first.error) == (JobState.FAILED, lectures.READ_SINCE) and again.state is JobState.SUCCEEDED
+    assert texts(body) == [(1, "다시 첫 쪽"), (2, "다시 둘째 쪽")]
 
 
 async def test_a_blocked_reprocess_stands_beside_a_pressed_reading_and_still_reads_the_file(tmp_path):
