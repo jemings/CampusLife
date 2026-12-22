@@ -135,10 +135,27 @@ final class AgendaAppTests {
         let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
 
         #expect(AgendaRows.line(row) == "마감 · 2026-03-05 10:00")
-        let cancelled = AgendaList.Row(
-            itemID: row.itemID, title: row.title, kind: row.kind, role: row.role, start: row.start, end: row.end,
-            shownProgress: .string("cancelled"), pending: false, drawing: row.drawing
-        )
+
+        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: false, data: [
+            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
+            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string("cancelled")]), "rev": .integer(1_000),
+        ]))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == Self.task && $0.cancelled } == true })
+        let cancelled = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
         #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
+    }
+
+    /// Pulls change into the store the services opened, on a connection of its own.
+    private func pull(_ change: Change) throws {
+        let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
+        let sync = SyncStore(
+            db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
+            copies: HubCopies(directory: directory.appending(path: "hub-copies", directoryHint: .isDirectory), now: { 0 }),
+            now: { Instant.current() }
+        )
+        try sync.beginPull()
+        let page = ChangesPage(hubID: UITestHub.hubID, epoch: UITestHub.epoch, changes: [change], nextSince: change.rev, hasMore: false)
+        try sync.applyPage(try ReceivedPage(try WireJSON.encode(page)))
     }
 }
