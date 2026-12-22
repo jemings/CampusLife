@@ -861,6 +861,37 @@ extension AgendaModelTests {
         #expect(try sent() == [set("blocked", "in_progress")])
     }
 
+    /// The value drawn is that of the last write it shows, so one before it that the Hub refused says nothing of it.
+    @Test func aProgressDrawnFromTheLastOfSeveralWritesIsTheSeenThoughAnEarlierOneIsRefusedSince() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        for progress in [ItemProgress.blocked, .planned, .blocked] {
+            window.setProgress(progress, of: try drawn())
+            work.idle()
+        }
+        try refuseTheFirstAndApplyTheRest()
+
+        window.setProgress(.inProgress, of: try drawn())
+        work.idle()
+
+        #expect(try sent() == [set("blocked", "in_progress")])
+    }
+
+    /// Another screen of this device wrote over it since, as a conflict's: that is what was drawn.
+    @Test func aProgressDrawnFromAnotherScreensWriteIsTheSeenThoughTheOneUnderItIsRefusedSince() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try store.items.patch(EntityRef(entity: .item, id: Self.task), [ItemEdits.progress: .string("inbox")])
+        model.reload()
+        work.idle()
+        try refuseTheFirstAndApplyTheRest()
+
+        window.setProgress(.inProgress, of: try drawn())
+        work.idle()
+
+        #expect(try sent() == [set("inbox", "in_progress")])
+    }
+
     /// The Item was in the trash as the other window saved: nothing was written, so nothing is written over.
     @Test func aDueTimeSavedAfterAnotherWindowsSaveFoundTheItemGoneGoesOverTheValueDrawn() throws {
         try open(report(reminders: []))
@@ -990,6 +1021,12 @@ extension AgendaModelTests {
     /// The Hub answers all that waits with a refusal, and no list is read again for it.
     func refuseAll() throws {
         try store.sync.onResults(try store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+    }
+
+    func refuseTheFirstAndApplyTheRest() throws {
+        try store.sync.onResults(try store.batch().enumerated().map { index, id in
+            index == 0 ? MutationResult(mutationID: id, result: .rejected, reason: .schema) : MutationResult(mutationID: id, result: .applied)
+        })
     }
 
     func emptyTheDisk() throws {

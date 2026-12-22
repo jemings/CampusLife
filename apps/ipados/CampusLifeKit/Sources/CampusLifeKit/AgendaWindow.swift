@@ -11,7 +11,7 @@ public final class AgendaWindow: @unchecked Sendable {
     public struct State: Sendable, Hashable {
         /// The Item open over the list; nil for the list.
         public fileprivate(set) var openItem: String?
-        /// The check just made here, which "되돌리기" takes back; nil when there is none.
+        /// The check just made here; check(over:) says whether "되돌리기" still takes it back.
         public fileprivate(set) var lastCheck: Check?
         /// The due time being edited for the Item open; nil when none is.
         public fileprivate(set) var due: DueDraft?
@@ -37,6 +37,12 @@ public final class AgendaWindow: @unchecked Sendable {
             refusal = nil
         }
 
+        /// The check "되돌리기" takes back: the last one here, unless it does not stand or a progress was chosen on the Item's
+        /// screen since, in any window (#238 review F1).
+        func check(over list: AgendaModel.State) -> Check? {
+            lastCheck.flatMap { list.checks[$0.row.itemID]?.contains($0.number) == true ? $0 : nil }
+        }
+
         /// The failure the screen of the Item open says: the last of that Item not seen yet, a check of its row too.
         public func itemLine(over list: AgendaModel.State) -> Line? {
             guard isEntered, let openItem else { return nil }
@@ -49,10 +55,11 @@ public final class AgendaWindow: @unchecked Sendable {
         public func line(over list: AgendaModel.State) -> Line? {
             guard isEntered, openItem == nil else { return nil }
             let failures = list.failures.filter { !$0.seen || shown.contains($0.press.number) }
-            if let last = failures.last, last.press.number > lastCheck?.number ?? 0 {
+            let check = check(over: list)
+            if let last = failures.last, last.press.number > check?.number ?? 0 {
                 return Line(last.answer, others: failures.count - 1)
             }
-            return lastCheck.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press), others: failures.count) }
+            return check.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press), others: failures.count) }
         }
     }
 
@@ -69,22 +76,22 @@ public final class AgendaWindow: @unchecked Sendable {
     public struct DueDraft: Sendable, Hashable {
         public let itemID: String
         public let allDay: Bool
+        /// The Item had a due time already as the draft began, which its reminders can move with.
+        public let isMove: Bool
+        /// It had reminders this build can move.
+        public let hasReminders: Bool
         /// What the input shows; of an all-day date the time says nothing.
         public fileprivate(set) var picked: DisplayedMinute
         public fileprivate(set) var movesReminders = true
         public fileprivate(set) var saving = Saving.notYet
         /// What the input showed as the draft began.
         let start: DisplayedMinute
-        /// The due time and the reminders the draft began from. A value another device wrote since is not taken in: the
-        /// save goes out over these, and the Hub answers it with a conflict.
+        /// The due time and the reminders the screen drew as the draft began. A value another device wrote since is not
+        /// taken in: the save goes out over these, and the Hub answers it with a conflict.
         let drawn: AgendaModel.Shown
 
         /// Whether closing the draft would lose something picked.
         public var isChanged: Bool { picked != start }
-        /// The Item has a due time already, which its reminders can move with.
-        public var isMove: Bool { drawn[ItemEdits.due] != .null }
-        /// The Item has reminders this build can move.
-        public var hasReminders: Bool { ItemEdits.held(drawn[ItemEdits.reminders])?.isEmpty == false }
     }
 
     /// A reminder being added to an Item.
@@ -237,7 +244,7 @@ public final class AgendaWindow: @unchecked Sendable {
     public func undoCheck() {
         var last: Check?
         update { state in
-            last = state.lastCheck
+            last = state.check(over: model.state)
             state.lastCheck = nil
         }
         guard let last else { return }
@@ -247,10 +254,9 @@ public final class AgendaWindow: @unchecked Sendable {
 
     // MARK: the Item open
 
-    /// Sets the progress of item, none for nil. A check of it is none to take back any more.
+    /// Sets the progress of item, none for nil.
     public func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {
         update { state in
-            if state.lastCheck?.row.itemID == item.view.id { state.lastCheck = nil }
             state.refusal = nil
             model.edit([ItemEdits.progress: progress.map { .string($0.rawValue) } ?? .null], over: item.shown(ItemEdits.progress))
         }
@@ -260,6 +266,7 @@ public final class AgendaWindow: @unchecked Sendable {
     public func startReminder(of item: AgendaModel.ItemDrawn) {
         update { state in
             guard state.free(item.view.id) else { return }
+            state.refusal = nil
             let now = now()
             let due = ItemEdits.dateValue(model.standing(item.shown(ItemEdits.due))[ItemEdits.due])
             let first = if case .at(let at)? = due, at > now { ItemEdits.minute(.at(at)) } else { ItemEdits.nextHour(after: now) }
@@ -332,11 +339,15 @@ public final class AgendaWindow: @unchecked Sendable {
     /// Begins to edit the due time of item from the one it shows, its reminders moving with it.
     public func startDue(of item: AgendaModel.ItemDrawn) {
         update { state in
-            let drawn = model.standing(item.shown(ItemEdits.due, ItemEdits.reminders))
+            let drawn = item.shown(ItemEdits.due, ItemEdits.reminders)
+            let standing = model.standing(drawn)
             let allDay = item.view.item?.allDay == true
-            guard var start = ItemEdits.dateValue(drawn[ItemEdits.due]).flatMap(ItemEdits.minute) ?? ItemEdits.nextHour(after: now()) else { return }
+            guard var start = ItemEdits.dateValue(standing[ItemEdits.due]).flatMap(ItemEdits.minute) ?? ItemEdits.nextHour(after: now()) else { return }
             if allDay { start.time = .midnight }
-            state.due = DueDraft(itemID: item.view.id, allDay: allDay, picked: start, start: start, drawn: drawn)
+            state.due = DueDraft(
+                itemID: item.view.id, allDay: allDay, isMove: standing[ItemEdits.due] != .null,
+                hasReminders: ItemEdits.held(standing[ItemEdits.reminders])?.isEmpty == false, picked: start, start: start, drawn: drawn
+            )
             state.reminder = nil
             state.refusal = nil
         }

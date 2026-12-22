@@ -81,16 +81,17 @@ public final class UserData: @unchecked Sendable {
 
     /// Sets each key (a column or fields.<key>) to its value; null removes it. A key in seen goes out with the value
     /// the user saw there, null for absent, as its from (D18), so a value another device wrote since is a conflict at
-    /// the Hub; any other key goes out over what is shown now. A key already at its value is left out. Throws
-    /// StoreError.gone when ref is not shown.
-    public func patch(_ ref: EntityRef, _ changes: [String: JSONValue], seen: [String: JSONValue] = [:]) throws {
+    /// the Hub; any other key goes out over what is shown now. A key already at its value is left out. Gives the id of
+    /// the Mutation queued, nil when nothing was left to queue. Throws StoreError.gone when ref is not shown.
+    @discardableResult
+    public func patch(_ ref: EntityRef, _ changes: [String: JSONValue], seen: [String: JSONValue] = [:]) throws -> String? {
         for key in changes.keys where key.wholeMatch(of: #/[a-z][a-z_]*|fields\.[a-z][a-z_]*/#) == nil || key == fieldsKey {
             throw StoreError.refused("\(key) is not a set key")
         }
         guard Set(changes.keys).isSuperset(of: seen.keys) else {
             throw StoreError.refused("a seen value for a key not set")
         }
-        let queued = try db.inTransaction {
+        let queued = try db.inTransaction { () throws -> String? in
             let shown = try requireShown(ref).row
             let hashed = textColumns[ref.entity] ?? []
             var set: [String: SetEntry] = [:]
@@ -106,11 +107,19 @@ public final class UserData: @unchecked Sendable {
                 }
                 set[key] = SetEntry(seen: check, to: to)
             }
-            if set.isEmpty { return false }
-            try db.enqueue(.patch(Patch(mutationID: newID(), entity: ref.entity, id: ref.id, set: set)), state: .pending)
-            return true
+            if set.isEmpty { return nil }
+            let mutationID = newID()
+            try db.enqueue(.patch(Patch(mutationID: mutationID, entity: ref.entity, id: ref.id, set: set)), state: .pending)
+            return mutationID
         }
-        if queued { wrote() }
+        if queued != nil { wrote() }
+        return queued
+    }
+
+    /// Those of mutations that the Hub refused, until the user discards them.
+    func refused(_ mutations: Set<String>) throws -> Set<String> {
+        if mutations.isEmpty { return [] }
+        return mutations.intersection(try db.outboxRows(in: [.rejected]).map(\.mutationID))
     }
 
     public func delete(_ ref: EntityRef) throws {
