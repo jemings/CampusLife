@@ -331,17 +331,21 @@ class LecturesModel(
     }
 
     /** Opens the PDF Blob [blob] a citation names, itself, once its file's name is read, as [material] has it of that name. */
-    private fun cite(blob: String, material: (name: String?) -> OpenMaterial) = synchronized(lock) {
-        naming?.cancel()
-        naming = scope.launch(start = CoroutineStart.LAZY) {
-            val job = coroutineContext.job
-            val file = named(blob)
-            synchronized(lock) {
-                if (naming !== job || !job.isActive) return@launch
-                naming = null
-                view(Subject.Cited(blob, file.name, file.mediaType), material(file.name))
-            }
-        }.also { it.start() }
+    private fun cite(blob: String, material: (name: String?) -> OpenMaterial) {
+        synchronized(lock) {
+            // Not only when the name came: the original may be saved by then, and its saying so be covered.
+            if (saving()) return
+            naming?.cancel()
+            naming = scope.launch(start = CoroutineStart.LAZY) {
+                val job = coroutineContext.job
+                val file = named(blob)
+                synchronized(lock) {
+                    if (naming !== job || !job.isActive) return@launch
+                    naming = null
+                    view(Subject.Cited(blob, file.name, file.mediaType), material(file.name))
+                }
+            }.also { it.start() }
+        }
     }
 
     /** Opens the file of the session whose Blob is [blob] as its row does, or tells why it does not. */
