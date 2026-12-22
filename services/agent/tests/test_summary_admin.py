@@ -97,6 +97,15 @@ async def patched(lecture, item_id, changes):
     assert result["result"] == "applied", result
 
 
+async def asking(lecture, course, stored, asked):
+    """An open conflict that asks for asked as the course's default, which stays stored."""
+    lost = next(each for each in ("blocked", "local_only", "cloud_allowed") if each not in (stored, asked))
+    [result] = await mutations.apply(lecture.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "item", "id": course,
+                                                        "set": {"fields.default_cloud_policy": {"from": lost, "to": asked}}}], lecture.core.hub_device)
+    assert result["result"] == "conflict", result
+    assert (await lecture.item(course))["fields"].get("default_cloud_policy") == stored
+
+
 async def previewed(client, course, **period):
     return await client.get("/summary", params={"course": course.id, **WEEK, **period})
 
@@ -167,9 +176,10 @@ async def test_a_confirmed_summary_sends_the_notes_blocks_and_shows_the_answer_w
     assert "2026-03-02 to 2026-03-08" in prompt.text and "자료구조" in prompt.text
     assert answer.status_code == 200 and "첫 강의는 삽입을 다룬다<sup>" in answer.text and answer.text.count('<li id="cite-') == 2
     assert (send.event, result.event) == (AuditEvent.PROVIDER_SEND, AuditEvent.PROVIDER_RESULT)
-    assert send.details["inputs"] == [f"artifact:{note}" for note in ids]
+    assert send.details["inputs"] == [*(f"artifact:{note}" for note in ids), f"item:{course.id}"]
     assert send.details["job_key"] == form_of(page, "/summary")["key"]
-    assert "주차" not in json.dumps([send.details, result.details], ensure_ascii=False)
+    logs = json.dumps([send.details, result.details], ensure_ascii=False)
+    assert "주차" not in logs and "자료구조" not in logs
     assert re.search(r"<td>Period summaries</td><td>1</td>", costs.text)
 
 
@@ -542,6 +552,83 @@ async def test_a_default_narrowed_after_the_page_was_drawn_is_asked_about_anew(t
     assert "changed since" in answer.text and "이름은 보내지 않습니다" in answer.text
 
 
+async def test_the_page_says_a_name_written_in_a_note_goes_though_the_names_do_not(tmp_path):
+    note = {"blocks": [block("paragraph", "비밀 과목의 첫 시간", "B:1")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note, qa="요약[B:1].")) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목", "local_only"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await sent(client, page)
+        [prompt] = asked(lecture)
+    assert "이름은 보내지 않습니다" in page.text and "노트의 글에 적힌 이름은 그대로 갑니다" in page.text
+    assert "(2026-03-02) 비밀 과목의 첫 시간" in prompt.text and "Course:" not in prompt.text and "비밀 강의" not in prompt.text
+
+
+@pytest.mark.parametrize("asks", ["blocked", "local_only", None])
+async def test_an_open_conflict_that_asks_for_a_stricter_default_keeps_the_names_in_and_the_page_says_it_is_why(tmp_path, asks):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN, qa="요약[B:1].")) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        await asking(lecture, course.id, "cloud_allowed", asks)
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await sent(client, page)
+        [prompt] = asked(lecture)
+    assert "비밀" not in prompt.text and "[B:1] (2026-03-02) 본문" in prompt.text
+    assert "이름은 보내지 않습니다" in page.text and f"an open conflict asks for {asks or 'local_only'}" in page.text
+    assert '<a href="/conflicts">Conflicts page</a>' in page.text
+
+
+async def test_the_page_names_no_conflict_when_the_default_itself_keeps_the_names_in(tmp_path):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN)) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목", "local_only"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+    assert "이름은 보내지 않습니다" in page.text and "conflict asks" not in page.text
+
+
+async def test_a_default_narrowed_as_the_summary_goes_sends_nothing_and_is_asked_about_anew(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN, qa="요약[B:1].")) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        generate = lecture.gateway.generate
+
+        async def late(*args, **kwargs):
+            await patched(lecture, course.id, {"fields.default_cloud_policy": {"from": "cloud_allowed", "to": "blocked"}})
+            return await generate(*args, **kwargs)
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            monkeypatch.setattr(lecture.gateway, "generate", late)
+            anew = await sent(client, page)
+            assert asked(lecture) == [] and await logged(lecture) == []
+            monkeypatch.setattr(lecture.gateway, "generate", generate)
+            answer = await sent(client, anew)
+        [prompt] = asked(lecture)
+    assert "changed since" in anew.text and "이름은 보내지 않습니다" in anew.text
+    assert "요약" in answer.text and "비밀" not in prompt.text
+
+
+async def test_a_default_narrowed_as_the_page_is_drawn_draws_the_page_without_the_names(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN, qa="요약[B:1].")) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        judge, judged = lecture.gateway.judge, []
+
+        async def late(*args, **kwargs):
+            if not judged:
+                await patched(lecture, course.id, {"fields.default_cloud_policy": {"from": "cloud_allowed", "to": "blocked"}})
+            judged.append(args)
+            return await judge(*args, **kwargs)
+        async with admin_client(lecture) as client:
+            monkeypatch.setattr(lecture.gateway, "judge", late)
+            page = await previewed(client, course)
+            await sent(client, page)
+        [prompt] = asked(lecture)
+    assert "이름은 보내지 않습니다" in page.text and "비밀" not in prompt.text
+
+
 # Rule 3: citations.
 
 async def test_a_block_the_model_made_up_is_taken_out_of_the_answer(tmp_path):
@@ -696,7 +783,7 @@ async def test_what_does_not_fit_the_cap_is_named_before_the_send_and_never_goes
     for each in (page, answer):
         assert "5 of the 6 blocks" in each.text
     assert line in prompt.text and "본문줄" not in prompt.text and "2주차" not in prompt.text
-    assert send.details["inputs"] == [f"artifact:{note['id']}"]
+    assert send.details["inputs"] == [f"artifact:{note['id']}", f"item:{course.id}"]
 
 
 async def test_when_not_even_the_first_block_fits_nothing_is_offered_to_send(tmp_path, monkeypatch):

@@ -168,6 +168,18 @@ async def test_the_strictest_default_of_several_linked_courses_wins(root, tmp_pa
     assert policies == {strict_first.capture_id: "blocked", strict_last.capture_id: "blocked"}
 
 
+@pytest.mark.parametrize(("explicit", "kept"), [(None, "blocked"), ("cloud_allowed", "cloud_allowed")])
+async def test_an_open_conflict_that_asks_for_a_stricter_course_default_is_what_an_import_keeps(root, tmp_path, explicit, kept):
+    record = {"id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "entity_ref": f"item:{COURSE}",
+              "set": {"fields.default_cloud_policy": {"from": "local_only", "to": "blocked"}}}
+    async with open_core(root, create=True, sync_roots=[]) as core:
+        await core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ITEM, COURSE), course_item(COURSE, "cloud_allowed")))
+        await core.db.write(lambda tx: store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), record))
+        await import_files(core, [source(tmp_path, "a.txt")], links=[f"item:{COURSE}"], cloud_policy=explicit)
+        [attachment] = of(await feed_rows(core), "attachment")
+    assert attachment["cloud_policy"] == kept
+
+
 async def blob_count(core):
     return await core.db.read(lambda snap: snap.execute("SELECT count(*) FROM blobs").fetchone()[0])
 
