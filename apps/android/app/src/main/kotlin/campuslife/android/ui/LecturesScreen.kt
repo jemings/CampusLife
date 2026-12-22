@@ -266,8 +266,8 @@ private fun MaterialPane(
                 Text(stringResource(R.string.lectures_unfound, open.unfound), Modifier.padding(horizontal = 16.dp))
             }
             // Said beside the file being fetched, or that did not come, as beside one that plays.
-            val silent = saidOf(heard?.playing, recordingNow)
-            Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) { silent?.let { Text(stringResource(it)) } }
+            val said = saidOf(heard?.playing, recordingNow)
+            Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
             MaterialOpen(session, model, onPair, onSettings, Modifier.weight(1f), title = titleOf(open), viewer = { viewing, room ->
                 when (val place = open.place) {
                     is Place.InPages -> Placed(place, viewing, model, room, viewer)

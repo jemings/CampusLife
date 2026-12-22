@@ -46,18 +46,38 @@ internal val SPEECH: AudioAttributes =
     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
 /**
+ * Where a sound is, by what the platform's player answers. One whose server died answers 0 and throws nothing, so a 0 is
+ * no place it is at, but where it was put ([put]) or where it began.
+ */
+internal class Position {
+    @Volatile
+    private var ms = 0L
+
+    fun put(at: Long) {
+        ms = at
+    }
+
+    /** The place, as the player [answered]. */
+    fun read(answered: Long): Long {
+        ms = answered
+        return ms
+    }
+}
+
+/**
  * The platform's MediaPlayer over a file opened read-only. The player keeps a descriptor of its own, so a copy deleted
  * meanwhile still plays to its end, as [PlatformPdf][campuslife.android.ui.PlatformPdf] still draws.
  */
 class PlatformSound private constructor(private val player: MediaPlayer) : Sound {
-    private var lastMs = 0L
+    private val position = Position()
 
     override val lengthMs: Long? = player.duration.toLong().takeIf { it > 0 }
 
     override val atMs: Long
         get() {
-            unlessFailed { lastMs = player.currentPosition.toLong() }
-            return lastMs
+            var answered = 0L
+            unlessFailed { answered = player.currentPosition.toLong() }
+            return position.read(answered)
         }
 
     override fun play() = unlessFailed { player.start() }
@@ -67,12 +87,15 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
     /** To the time itself and not the key frame before it, as a transcript's line begins between two. */
     override fun seek(ms: Long) = unlessFailed {
         player.seekTo(ms, MediaPlayer.SEEK_CLOSEST)
-        lastMs = ms
+        position.put(ms)
     }
 
     override fun close() = player.release()
 
-    /** A player that failed throws at every call until its listener, which comes later on another thread, has told of it. */
+    /**
+     * A player that failed throws at what plays, stops or moves it until its listener, which comes later on another thread,
+     * has told of it. Asked where it is, it may answer all the same ([Position]).
+     */
     private fun unlessFailed(call: () -> Unit) = try {
         call()
     } catch (failed: IllegalStateException) {

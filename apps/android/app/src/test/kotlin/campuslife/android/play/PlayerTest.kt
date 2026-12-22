@@ -95,6 +95,9 @@ class PlayerTest {
         player.load(folder.newFile(), 1)
         val first = sounding()
         player.playFrom(20_000)
+        first.loseServer()
+        shortly()
+        assertEquals("the place is asked for before the news of it", 20_000L, player.heard.value?.ms)
         first.die()
 
         assertEquals(Playing.Paused(Stop.BROKE_OFF), player.heard.value?.playing)

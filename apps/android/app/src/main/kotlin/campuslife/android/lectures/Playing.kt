@@ -47,8 +47,17 @@ sealed interface Playing {
     /** Silent until the user asks; [why] is null when the user stopped it, or nothing was asked yet. */
     data class Paused(val why: Stop? = null) : Silent
 
-    /** The phone cannot play the file, whoever asks: only another one in its place sounds. */
-    data object Unplayable : Silent
+    /**
+     * The phone did not play the file and will not, whoever asks: only another one in its place sounds. [absent] when the
+     * user went from it to a place of the recording that no part here has.
+     */
+    data class Unplayable(val absent: Boolean = false) : Silent
+
+    /**
+     * Asked for, and the user is asked in turn whether to fetch a file so large. It waits for them and not for the file, so
+     * the phone's sound is not held meanwhile; [goingOn] as in [Waiting].
+     */
+    data class Undecided(val goingOn: Boolean = false) : Silent
 
     /** Asked for, and its file is not ready; [goingOn] when it is the part after one that played. */
     data class Waiting(val goingOn: Boolean = false) : Playing
@@ -69,6 +78,12 @@ sealed interface Next {
 sealed interface PlayEvent {
     /** The user asked for sound: its file is [ready] or not. */
     data class Asked(val ready: Boolean) : PlayEvent
+
+    /** The file is large, and the user is asked whether to fetch it. */
+    data object Questioned : PlayEvent
+
+    /** The user said yes to that. */
+    data object Agreed : PlayEvent
 
     /** The file came and was opened. */
     data object Ready : PlayEvent
@@ -101,8 +116,10 @@ sealed interface PlayEvent {
 }
 
 /** How it stands once [event] happened. Nothing but the user's asking takes it out of [Playing.Silent]. */
-fun Playing.after(event: PlayEvent): Playing = if (this == Playing.Unplayable) this else when (event) {
+fun Playing.after(event: PlayEvent): Playing = if (this is Playing.Unplayable) stays(event) else when (event) {
     is PlayEvent.Asked -> if (event.ready) Playing.Sounding else Playing.Waiting()
+    PlayEvent.Questioned -> if (this is Playing.Waiting) Playing.Undecided(goingOn) else this
+    PlayEvent.Agreed -> if (this is Playing.Undecided) Playing.Waiting(goingOn) else this
     PlayEvent.Ready -> if (this is Playing.Waiting) Playing.Sounding else this
     PlayEvent.Held -> if (this is Playing.Paused) this else Playing.Paused()
     is PlayEvent.Stopped -> if (this is Playing.Paused) this else Playing.Paused(event.why)
@@ -115,9 +132,14 @@ fun Playing.after(event: PlayEvent): Playing = if (this == Playing.Unplayable) t
     PlayEvent.PastEnd -> Playing.Paused(Stop.PAST_END)
     PlayEvent.Nowhere -> Playing.Paused(Stop.ABSENT)
     PlayEvent.NotHere -> if (this is Playing.Waiting) Playing.Paused(if (goingOn) Stop.NEXT else null) else this
-    PlayEvent.Failed -> Playing.Unplayable
+    PlayEvent.Failed -> Playing.Unplayable()
     // One that rests has nothing to be told: it plays when asked.
-    PlayEvent.Died -> if (this is Playing.Paused) this else Playing.Paused(Stop.BROKE_OFF)
+    PlayEvent.Died -> if (this is Playing.Silent) this else Playing.Paused(Stop.BROKE_OFF)
+}
+
+private fun Playing.Unplayable.stays(event: PlayEvent): Playing = when (event) {
+    PlayEvent.Moved -> Playing.Unplayable()
+    else -> this
 }
 
 /** Where [ms] of the recording is; null when no part here has it (Recording.place). */

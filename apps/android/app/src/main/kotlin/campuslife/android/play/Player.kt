@@ -106,6 +106,12 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         }
     }
 
+    /** The file is large, and the user is asked whether to fetch it. */
+    fun questioned() = happened(PlayEvent.Questioned)
+
+    /** The user said yes to that. */
+    fun agreed() = happened(PlayEvent.Agreed)
+
     /** The file did not come. */
     fun notHere() = happened(PlayEvent.NotHere)
 
@@ -204,7 +210,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /**
      * Holding [lock]: from [was] to [wanted], or to silence and why when the phone does not let it. All that sounds or is
      * to sound comes through here, so none does while the phone records, and the phone's sound is held from the asking
-     * on: headphones pulled out while the file is awaited are told of too (#179 decision 4).
+     * on, but while the user is asked in turn: headphones pulled out while the file is awaited are told of too (#179
+     * decision 4).
      */
     private fun turn(was: Heard, wanted: Playing) {
         val why = when {

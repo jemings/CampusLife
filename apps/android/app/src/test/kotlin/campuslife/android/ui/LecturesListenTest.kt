@@ -41,6 +41,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -324,6 +325,35 @@ class LecturesListenTest {
         sounding(A)
     }
 
+    /** Another app is not to be silent for as long as the user thinks it over. */
+    @Test
+    fun `while the user is asked whether to fetch a large file the phone's sound is let go, and is taken as they say yes`() {
+        val large = { rig.on(A) { flow { emit(Opened.Large(60_000_000)) } } }
+        val comes = { rig.on(A) { flow { delay(300); emit(Opened.Ready(folder.root.resolve(A))) } } }
+        large()
+        listen()
+        until(Playing.Undecided())
+        assertNull(sounds.lost)
+        comes()
+        model.fetchLarge()
+        assertEquals(Playing.Waiting(), model.heard.value?.playing)
+        assertNotNull(sounds.lost)
+        sounding(A)
+
+        // Who left meanwhile hears nothing for their yes.
+        model.close()
+        large()
+        listen()
+        until(Playing.Undecided())
+        model.hush()
+        comes()
+        model.fetchLarge()
+        eventually(model.material) { it?.step is Step.Showing }
+        shortly()
+        stopped(Stop.AWAY)
+        assertNull(sounds.lost)
+    }
+
     @Test
     fun `a time cited plays from there, in whichever part it is, and in the one open at once`() {
         detail { it.recordings.isNotEmpty() }
@@ -473,17 +503,17 @@ class LecturesListenTest {
     fun `a file the phone does not play, or that fails as it plays, says so and stays so`() {
         sounds.unplayable += A
         listen()
-        assertNull(until(Playing.Unplayable))
+        assertNull(until(Playing.Unplayable()))
         model.play()
         model.playFrom(1_000)
-        assertNull(until(Playing.Unplayable))
+        assertNull(until(Playing.Unplayable()))
 
         model.goTo(61_000)
         eventually(model.heard) { it?.lengthMs != null }
         model.play()
         val sound = sounding(B)
         sound.fail()
-        assertNull(until(Playing.Unplayable))
+        assertNull(until(Playing.Unplayable()))
         assertTrue(sound.closed)
         assertNull(sounds.lost)
     }

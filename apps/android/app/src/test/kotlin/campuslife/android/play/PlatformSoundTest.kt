@@ -88,6 +88,25 @@ class PlatformSoundTest {
         assertEquals(listOf("died", "failed"), told)
     }
 
+    /** With no server behind it the platform answers 0, and throws nothing. */
+    @Test
+    fun `a player that died under it does not lose the place, and 0 is one where it was put`() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(10_000, 0) }
+        var platform: ShadowMediaPlayer? = null
+        ShadowMediaPlayer.setCreateListener { _, shadow -> platform = shadow }
+        val sound = PlatformSound.open(folder.newFile(), events)
+        assertEquals(0L, sound.atMs)
+        platform!!.setCurrentPosition(4_000)
+        assertEquals(4_000L, sound.atMs)
+
+        platform!!.setCurrentPosition(0)
+        assertEquals(4_000L, sound.atMs)
+
+        sound.seek(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0L, sound.atMs)
+    }
+
     @Test
     fun `it is silent once another app has the sound, or the headphones come out, and not for a moment's notice`() {
         val lost = mutableListOf<Stop>()

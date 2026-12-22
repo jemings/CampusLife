@@ -408,6 +408,32 @@ class LecturesScreenTest {
         assertEquals("blob:$NEXT", model.open.value?.material?.key)
     }
 
+    @Test
+    fun `from a part that does not play to one that is gone the bar goes back and says why`() {
+        lectureWith(block("a", "본문"))
+        put(
+            HubRows.captured(20, "2026-03-02T01:00:00.000Z", timeline = HubRows.timeline(0, 60_000, 120_000, end = 180_000)),
+            HubRows.part(21, 20, AUDIO, 0),
+            HubRows.part(23, 20, NEXT, 2),
+            HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
+        )
+        rig.here(AUDIO, "소리")
+        rig.sounds.unplayable += AUDIO
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        pressNamed(text(R.string.lectures_listen_named, text(R.string.lectures_recording, "2026-03-02 10:00")))
+        waitFor(text(R.string.player_unplayable))
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(70_000f) }
+        waitFor(text(R.string.player_absent))
+        compose.onNodeWithText(text(R.string.player_unplayable)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.player_at, "00:00:00", "00:03:00")).assertIsDisplayed()
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(5_000f) }
+        waitFor(text(R.string.player_at, "00:00:05", "00:03:00"))
+        compose.onNodeWithText(text(R.string.player_absent)).assertDoesNotExist()
+    }
+
     /** One whose name the app that shared it did not give. */
     @Test
     fun `an audio file without a name is called that, and the screen is let go dark until it sounds`() {
@@ -431,6 +457,14 @@ class LecturesScreenTest {
         waitUntil { rig.sounds.sounding() != null }
         compose.onNode(hasText(unnamed) and isHeading).assertIsDisplayed()
         waitUntil { view.keepScreenOn }
+
+        // The bar of a file alone starts nothing either.
+        press(text(R.string.player_pause))
+        waitFor(text(R.string.player_play))
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(5_000f) }
+        waitFor(text(R.string.player_at, "00:00:05", "00:01:00"))
+        compose.onNodeWithText(text(R.string.player_play)).assertIsDisplayed()
+        assertNull(rig.sounds.sounding())
     }
 
     @Test

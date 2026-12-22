@@ -10,8 +10,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** What a recording plays with in a test: files that make no sound and move only when told to, and the phone's sound. */
 internal class Sounds : SoundFocus {
     class Made(val file: File, private val events: SoundEvents, override val lengthMs: Long) : Sound {
+        /** What the platform's player answers when asked where it is, which its last breath makes 0. */
         @Volatile
-        override var atMs = 0L
+        private var answers = 0L
+        private val position = Position()
+
+        override var atMs: Long
+            get() = position.read(answers)
+            set(ms) {
+                answers = ms
+            }
 
         @Volatile
         var sounds = false
@@ -30,7 +38,8 @@ internal class Sounds : SoundFocus {
 
         override fun seek(ms: Long) {
             check(!closed)
-            atMs = ms
+            answers = ms
+            position.put(ms)
         }
 
         override fun close() {
@@ -47,8 +56,15 @@ internal class Sounds : SoundFocus {
 
         fun fail() = events.onFailed()
 
-        /** What the phone plays with dies under it. */
-        fun die() = events.onDied()
+        /** What the phone plays with died under it; the news of that comes later ([die]). */
+        fun loseServer() {
+            answers = 0
+        }
+
+        fun die() {
+            loseServer()
+            events.onDied()
+        }
     }
 
     val made = CopyOnWriteArrayList<Made>()

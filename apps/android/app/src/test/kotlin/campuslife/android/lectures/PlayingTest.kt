@@ -15,7 +15,7 @@ class PlayingTest {
     @Test
     fun `every state answers every event`() {
         val rests = Playing.Paused()
-        val refused = Playing.Unplayable
+        val refused = Playing.Unplayable()
         val waits = Playing.Waiting()
         val goesOn = Playing.Waiting(goingOn = true)
         val sounds = Playing.Sounding
@@ -32,13 +32,30 @@ class PlayingTest {
             PlayEvent.Stopped(Stop.HEADPHONES) to listOf(rests, away, refused) + List(3) { Playing.Paused(Stop.HEADPHONES) },
             PlayEvent.Moved to listOf(rests, rests, refused, waits, goesOn, sounds),
             PlayEvent.PastEnd to listOf(past, past, refused, past, past, past),
-            PlayEvent.Nowhere to listOf(absent, absent, refused, absent, absent, absent),
+            PlayEvent.Nowhere to listOf(absent, absent, Playing.Unplayable(absent = true), absent, absent, absent),
             PlayEvent.NotHere to listOf(rests, away, refused, rests, Playing.Paused(Stop.NEXT), sounds),
             PlayEvent.Failed to List(6) { refused },
             PlayEvent.Died to listOf(rests, away, refused) + List(3) { Playing.Paused(Stop.BROKE_OFF) },
         )
 
+        assertEquals(refused, Playing.Unplayable(absent = true).after(PlayEvent.Moved))
         for ((event, then) in table) assertEquals("$event", then, states.map { it.after(event) })
+    }
+
+    /** Decided by the user alone: nothing sounds, or is awaited, until they said yes. */
+    @Test
+    fun `while the user is asked whether to fetch a large file it is silent, and their yes is what it goes on by`() {
+        for (goingOn in listOf(false, true)) {
+            val asks = Playing.Undecided(goingOn)
+            assertEquals(asks, Playing.Waiting(goingOn).after(PlayEvent.Questioned))
+            assertEquals(Playing.Waiting(goingOn), asks.after(PlayEvent.Agreed))
+            assertEquals(asks, asks.after(PlayEvent.Ready))
+            assertEquals(Playing.Paused(Stop.AWAY), asks.after(PlayEvent.Stopped(Stop.AWAY)))
+        }
+        for (other in listOf(Playing.Paused(Stop.AWAY), Playing.Unplayable(), Playing.Sounding)) {
+            assertEquals(other, other.after(PlayEvent.Questioned))
+            assertEquals(other, other.after(PlayEvent.Agreed))
+        }
     }
 
     @Test

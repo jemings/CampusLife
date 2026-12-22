@@ -138,7 +138,7 @@ private fun Controls(
         val said = if (length == null) clock(at) else stringResource(R.string.player_at, clock(at), clock(length))
         if (!whole && part != null) Text(stringResource(R.string.player_part, part.first, part.second))
         Text(said)
-        if (length != null && length > 0 && (whole || playing != Playing.Unplayable)) {
+        if (length != null && length > 0 && (whole || playing !is Playing.Unplayable)) {
             val named = stringResource(R.string.player_slider)
             Slider(
                 value = at.toFloat().coerceIn(0f, length.toFloat()),
@@ -156,9 +156,9 @@ private fun Controls(
         }
         if (playing is Playing.Waiting) Text(stringResource(R.string.player_opening))
         when (playing) {
-            is Playing.Paused -> Button(onClick = actions::play, enabled = !recordingNow) { Text(stringResource(R.string.player_play)) }
+            is Playing.Paused, is Playing.Undecided -> Button(onClick = actions::play, enabled = !recordingNow) { Text(stringResource(R.string.player_play)) }
             // The pane says that it does not play.
-            Playing.Unplayable -> if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
+            is Playing.Unplayable -> if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
             is Playing.Waiting, Playing.Sounding -> Button(onClick = actions::pause) { Text(stringResource(R.string.player_pause)) }
         }
     }
@@ -223,25 +223,27 @@ private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: Lect
     }
 }
 
-/** Why it does not sound, when the user did not stop it; null when there is nothing to say. */
-internal fun saidOf(playing: Playing?, recordingNow: Boolean): Int? = when {
-    playing == null -> null
-    playing == Playing.Unplayable -> R.string.player_unplayable
-    recordingNow -> R.string.player_recording
-    playing !is Playing.Paused -> null
-    else -> when (playing.why) {
-        null -> null
-        Stop.RECORDING -> R.string.player_recorded
-        Stop.OTHER_SOUND -> R.string.player_other_sound
-        Stop.HEADPHONES -> R.string.player_headphones
-        Stop.AWAY -> R.string.player_away
-        Stop.END -> R.string.player_end
-        Stop.GAP -> R.string.player_gap
-        Stop.NEXT -> R.string.player_next
-        Stop.PAST_END -> R.string.player_past_end
-        Stop.ABSENT -> R.string.player_absent
-        Stop.BROKE_OFF -> R.string.player_broke_off
-    }
+/** Why it does not sound, when the user did not stop it; empty when there is nothing to say. */
+internal fun saidOf(playing: Playing?, recordingNow: Boolean): List<Int> = when {
+    playing == null -> emptyList()
+    playing is Playing.Unplayable -> listOfNotNull(R.string.player_absent.takeIf { playing.absent }, R.string.player_unplayable)
+    recordingNow -> listOf(R.string.player_recording)
+    playing !is Playing.Paused -> emptyList()
+    else -> listOfNotNull(
+        when (playing.why) {
+            null -> null
+            Stop.RECORDING -> R.string.player_recorded
+            Stop.OTHER_SOUND -> R.string.player_other_sound
+            Stop.HEADPHONES -> R.string.player_headphones
+            Stop.AWAY -> R.string.player_away
+            Stop.END -> R.string.player_end
+            Stop.GAP -> R.string.player_gap
+            Stop.NEXT -> R.string.player_next
+            Stop.PAST_END -> R.string.player_past_end
+            Stop.ABSENT -> R.string.player_absent
+            Stop.BROKE_OFF -> R.string.player_broke_off
+        },
+    )
 }
 
 /** Keeps the screen lit while there is sound ([lit]): a dark screen stops it, as one that is left does. */

@@ -602,7 +602,7 @@
     <string name="player_past_end">그 시각은 이 파일의 길이를 넘습니다. 이 파일의 처음부터 들을 수 있습니다.</string>
     <string name="player_absent">그 시각의 녹음이 이 휴대폰에 없습니다. 그 부분이 지워졌거나 아직 오지 않았을 수 있습니다.</string>
     <string name="player_broke_off">휴대폰의 재생 기능이 끊겨 멈췄습니다. 재생을 누르면 멈춘 곳부터 다시 들을 수 있습니다.</string>
-    <string name="player_unplayable">이 휴대폰이 재생할 수 없는 파일입니다. 원본을 저장할 수 있습니다.</string>
+    <string name="player_unplayable">이 파일을 재생하지 못했습니다. 닫고 다시 열거나 원본을 저장할 수 있습니다.</string>
     <string name="transcript">전사</string>
     <string name="transcript_none">전사가 아직 없습니다.</string>
     <string name="transcript_none_here">이 녹음의 전사가 지금 이 휴대폰에 없습니다.</string>

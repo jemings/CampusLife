@@ -456,7 +456,8 @@ class LecturesModel(
             when (val step = session?.takeIf { it.purpose == Purpose.View && playedBlob() != null }?.step) {
                 is Step.Showing -> player.load(step.file, step.attempt)
                 is Step.Unavailable -> player.notHere()
-                is Step.Fetching, is Step.Large -> Unit
+                is Step.Large -> Unit
+                is Step.Fetching -> Unit
                 else -> player.drop()
             }
         }
@@ -519,7 +520,10 @@ class LecturesModel(
         if (to != null) opener.chosen(subject, to) else if (ours) close()
     }
 
-    override fun fetchLarge() = opener.fetchLarge()
+    override fun fetchLarge() = synchronized(lock) {
+        player.agreed()
+        opener.fetchLarge()
+    }
 
     override fun retry() {
         synchronized(lock) {
