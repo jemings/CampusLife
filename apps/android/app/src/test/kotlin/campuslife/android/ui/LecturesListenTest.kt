@@ -333,6 +333,8 @@ class LecturesListenTest {
         large()
         listen()
         until(Playing.Undecided())
+        // It is let go right after that is told, on another thread.
+        shortly()
         assertNull(sounds.lost)
         comes()
         model.fetchLarge()
