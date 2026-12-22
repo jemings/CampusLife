@@ -77,11 +77,7 @@ fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier, onPhoto: () 
                 ) { Text(stringResource(R.string.record_start)) }
             }
             is Recordings.State.Recording -> {
-                val title = timetable.courses.firstOrNull { it.id == now.courseId }?.title.orEmpty()
-                Text(
-                    stringResource(if (now.paused) R.string.record_paused else R.string.record_recording, title),
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                Text(recordingLine(now, timetable), style = MaterialTheme.typography.titleMedium)
                 if (now.paused) {
                     OutlinedButton(onClick = model::resume) { Text(stringResource(R.string.record_resume)) }
                 } else {

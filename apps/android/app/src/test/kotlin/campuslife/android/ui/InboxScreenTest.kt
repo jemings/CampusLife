@@ -5,7 +5,6 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.unit.dp
 import campuslife.wire.SuggestionState
@@ -569,10 +568,6 @@ class InboxScreenTest {
         assertEquals(listOf("suggestion.accept" to id), sent().map { it.op to it.entityId })
     }
 
-    /**
-     * Compose widens each clickable's touch bounds to 48dp, so what can go wrong is two of them widened over each other.
-     * On a screen tall enough to show it all, as touch bounds are clipped to what is in sight.
-     */
     @Test
     @Config(qualifiers = "w411dp-h3000dp")
     fun `the touch areas of a card's, a capture's and the editor's buttons and chips keep apart`() {
@@ -581,21 +576,11 @@ class InboxScreenTest {
         val model = model()
         compose.setContent { InboxScreen(model) }
         waitFor("칠판 사진")
-        assertTouchAreasApart()
+        compose.assertTouchAreasApart()
 
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
-        assertTouchAreasApart()
-    }
-
-    private fun assertTouchAreasApart() {
-        val clickable = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
-        assertTrue(clickable.size > 3)
-        for ((at, one) in clickable.withIndex()) {
-            for (other in clickable.drop(at + 1)) {
-                assertFalse("${one.config} and ${other.config} share a touch area", one.touchBoundsInRoot.overlaps(other.touchBoundsInRoot))
-            }
-        }
+        compose.assertTouchAreasApart()
     }
 
     private fun cardIdTitled(title: String): String = madeTitled.getValue(title)

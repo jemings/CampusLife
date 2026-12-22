@@ -2,51 +2,45 @@ package campuslife.android
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.AgendaScreen
+import campuslife.android.ui.AppLayout
+import campuslife.android.ui.AppShell
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
-import campuslife.android.ui.DeviceNotSecure
 import campuslife.android.ui.EvidenceSources
+import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
-import campuslife.android.ui.InboxTabLabel
 import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
+import campuslife.android.ui.StatusLines
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
-    private var tab by mutableStateOf(Destination.LINK)
+    private var tab by mutableStateOf(Destination.HOME)
 
     /** The tab shown, for the tests of what an intent or a restore opens. */
     internal val shown: Destination get() = tab
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -65,53 +59,49 @@ class MainActivity : ComponentActivity() {
         thread(name = "alarm-plan") { graph.alarms.replan() }
         setContent {
             val settings by graph.settingsModel.state.collectAsState()
-            val secure = settings.deviceSecure
             val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
+            val recording by graph.record.state.collectAsStateWithLifecycle()
+            val timetable by graph.record.timetable.collectAsStateWithLifecycle()
+            val toSend by remember { graph.captures.observeToSend() }.collectAsStateWithLifecycle(0)
             MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        // Decision 12: the data is protected at rest only under a screen lock.
-                        if (!secure) DeviceNotSecure(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                        PrimaryScrollableTabRow(selectedTabIndex = tab.ordinal) {
-                            for (destination in Destination.entries) {
-                                Tab(
-                                    selected = tab == destination,
-                                    onClick = { tab = destination },
-                                    text = { if (destination == Destination.INBOX) InboxTabLabel(awaiting) else Text(stringResource(destination.label)) },
-                                )
-                            }
-                        }
-                        LaunchedEffect(tab) {
-                            if (tab != Destination.CAPTURE) graph.capture.closeCamera()
-                            // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
-                            if (tab != Destination.AGENDA) graph.agenda.leave()
-                        }
-                        // A cited page stays open while another tab shows; Back from it returns to the list's place.
-                        val inboxList = rememberLazyListState()
-                        when (tab) {
-                            Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
-                            Destination.CAMPUS -> CampusScreen(graph.campus)
-                            Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
-                            Destination.CAPTURE -> CaptureScreen(
-                                graph.capture,
-                                graph.materialsModel,
+                AppShell(
+                    AppLayout.of(currentWindowAdaptiveInfo()),
+                    shown = tab,
+                    onGo = { tab = it },
+                    awaiting = awaiting,
+                    status = { StatusLines(settings.deviceSecure, recording, timetable, toSend) },
+                ) {
+                    LaunchedEffect(tab) {
+                        if (tab != Destination.CAPTURE) graph.capture.closeCamera()
+                        // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
+                        if (tab != Destination.AGENDA) graph.agenda.leave()
+                    }
+                    // A cited page stays open while another tab shows; Back from it returns to the list's place.
+                    val inboxList = rememberLazyListState()
+                    when (tab) {
+                        Destination.HOME -> HomeScreen()
+                        Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
+                        Destination.CAMPUS -> CampusScreen(graph.campus)
+                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
+                        Destination.CAPTURE -> CaptureScreen(
+                            graph.capture,
+                            graph.materialsModel,
+                            onPair = { tab = Destination.LINK },
+                            onSettings = { tab = Destination.SETTINGS },
+                        )
+                        Destination.SETTINGS -> SettingsScreen(graph.settingsModel)
+                        Destination.INBOX -> InboxScreen(
+                            graph.inbox,
+                            sources = EvidenceSources(
+                                graph.citations,
+                                graph.excerpts,
                                 onPair = { tab = Destination.LINK },
                                 onSettings = { tab = Destination.SETTINGS },
-                            )
-                            Destination.SETTINGS -> SettingsScreen(graph.settingsModel)
-                            Destination.INBOX -> InboxScreen(
-                                graph.inbox,
-                                sources = EvidenceSources(
-                                    graph.citations,
-                                    graph.excerpts,
-                                    onPair = { tab = Destination.LINK },
-                                    onSettings = { tab = Destination.SETTINGS },
-                                ),
-                                list = inboxList,
-                                onOpenItem = ::openItem,
-                            )
-                            Destination.AGENDA -> AgendaScreen(graph.agenda)
-                        }
+                            ),
+                            list = inboxList,
+                            onOpenItem = ::openItem,
+                        )
+                        Destination.AGENDA -> AgendaScreen(graph.agenda)
                     }
                 }
             }
@@ -169,17 +159,18 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The tabs, in the order they show. The one shown is kept by name, not by place, so a tab added between two releases
-     * does not move what a restored screen shows (#117, #15).
+     * The destinations, in the order they show; those [inBar] have a place in the bar (#15 decision 3). The one shown is
+     * kept by name, not by place, so one added between two releases does not move what a restored screen shows (#117).
      */
-    enum class Destination(@param:StringRes val label: Int) {
-        LINK(R.string.tab_link),
-        CAMPUS(R.string.tab_campus),
-        RECORD(R.string.tab_record),
-        CAPTURE(R.string.tab_capture),
-        SETTINGS(R.string.tab_settings),
-        INBOX(R.string.tab_inbox),
-        AGENDA(R.string.tab_agenda),
+    enum class Destination(@param:StringRes val label: Int, @param:DrawableRes val icon: Int, val inBar: Boolean) {
+        HOME(R.string.tab_home, R.drawable.ic_home, inBar = true),
+        RECORD(R.string.tab_record, R.drawable.ic_record, inBar = true),
+        CAPTURE(R.string.tab_capture, R.drawable.ic_capture, inBar = true),
+        AGENDA(R.string.tab_agenda, R.drawable.ic_agenda, inBar = true),
+        INBOX(R.string.tab_inbox, R.drawable.ic_inbox, inBar = true),
+        CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
+        LINK(R.string.tab_link, R.drawable.ic_link, inBar = false),
+        SETTINGS(R.string.tab_settings, R.drawable.ic_settings, inBar = false),
     }
 
     companion object {
@@ -192,12 +183,12 @@ class MainActivity : ComponentActivity() {
 
         /**
          * The tab an intent opens: a pre-class notification and a recording's notification open recording, a reminder's
-         * the "할 일" tab.
+         * the "할 일" tab, anything else home (#15 decision 4).
          */
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
             AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
-            else -> Destination.LINK
+            else -> Destination.HOME
         }
 
         /** The Item a reminder's notification names, read once here; null for another intent or an id that is no UUID. */

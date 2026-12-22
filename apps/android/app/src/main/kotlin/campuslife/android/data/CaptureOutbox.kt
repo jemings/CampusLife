@@ -192,6 +192,12 @@ class CaptureOutbox(
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
+    /**
+     * How many sealed Captures a pass has still to send, as they change: not those that wait on the user, nor an open one,
+     * whose capture.commit goes only after its seal.
+     */
+    fun observeToSend(): Flow<Int> = db.captures().observeToSend()
+
     /** The latest [limit] Captures, newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
 
