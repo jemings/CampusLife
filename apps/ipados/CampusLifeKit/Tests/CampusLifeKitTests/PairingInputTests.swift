@@ -154,6 +154,19 @@ struct PairingInputTests {
         #expect(!draft.isTyped(focused: true))
     }
 
+    /// What is typed after "연결" was not sent, so it stays as that one pairs.
+    @Test(arguments: [\PairingDraft.hubURL, \PairingDraft.code] as [WritableKeyPath<PairingDraft, String> & Sendable])
+    func aDraftChangedAfterItWasSentIsNotTheOneSent(_ field: WritableKeyPath<PairingDraft, String> & Sendable) {
+        var draft = PairingDraft()
+        draft[keyPath: field] = "a"
+        draft.sent = true
+        draft[keyPath: field] = "a"
+        #expect(draft.sent)
+
+        draft[keyPath: field] = "ab"
+        #expect(!draft.sent)
+    }
+
     static func offers(_ kind: String) throws -> [URL] {
         let directory = ContractFixturesTests.fixturesRoot.appending(path: "\(kind)/device/pairing_offer", directoryHint: .isDirectory)
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
