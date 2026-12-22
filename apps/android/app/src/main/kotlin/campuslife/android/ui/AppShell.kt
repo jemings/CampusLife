@@ -96,7 +96,7 @@ fun AppShell(
     ) {
         var sides by remember { mutableStateOf<Pair<Float, Float>?>(null) }
         val place = Modifier.onGloballyPositioned { at -> sides = at.positionInWindow().x.let { it to it + at.size.width } }
-        val least = with(LocalDensity.current) { LEAST_PANE.toPx() }
+        val least = with(LocalDensity.current) { LEAST_PANE.value.also { density } }
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current).then(place)) {
             if (!layout.rail) TopRow(shown, onGo)
@@ -119,10 +119,10 @@ fun AppShell(
 internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val scroll = rememberScrollState()
     val keys = lines.map { it.key }
-    var had by rememberSaveable { mutableStateOf(keys) }
+    var had by remember { mutableStateOf(keys) }
     val tops = remember { mutableStateMapOf<String, Int>() }
     LaunchedEffect(keys) {
-        val begins = (if (each) keys else keys.take(1)).firstOrNull { it !in had }
+        val begins = keys.take(1).firstOrNull { it !in had }
         had = keys
         tops.keys.retainAll(keys.toSet())
         if (begins != null) scroll.scrollTo(snapshotFlow { tops[begins] }.filterNotNull().first())
@@ -130,7 +130,7 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val focus = remember { MutableInteractionSource() }
     // Before it is measured its end is not known, and maxValue is not 0.
     val more = scroll.viewportSize > 0 && scroll.maxValue > 0
-    val told = if (each) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+    val told = Modifier.semantics { if (each && lines.size > 99) liveRegion = LiveRegionMode.Polite }
     Box(Modifier.atMostHalf().then(told).indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) {
         Column {
             for (line in lines) {

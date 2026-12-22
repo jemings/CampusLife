@@ -91,7 +91,7 @@ class AgendaModel(
      * Closes what is open, the Item or the create form, as the back key does (#15 decision 19). An Item closed leaves the
      * form it was opened over set aside, as does a second press that comes before the screen shows the first.
      */
-    fun close() = if (opened.value != null) closeItem() else creator.cancel()
+    fun close() = if (opened.value != null) closeItem() else creator.clear()
 
     private fun closeItem() {
         editor.clear()
@@ -154,7 +154,6 @@ class AgendaModel(
 
     /** A write not stored leaves nothing to take back, and is told as the editor's writes of the Item are (#205). */
     private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
-        editor.dismissFailed(itemId)
         scope.launch {
             val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch

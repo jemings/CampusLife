@@ -252,7 +252,7 @@ class CampusModel(
     private fun store(stored: Notice, write: (Editing) -> Unit) {
         var pressed: Form? = null
         editors.update { now ->
-            val form = now.shown?.takeUnless { it.storing }
+            val form = now.shown
             pressed = form
             if (form == null) now else now.with(form.copy(storing = true, notice = null))
         }
@@ -272,7 +272,7 @@ class CampusModel(
                 Written.FAILED -> Notice.FAILED
             }
             editors.update { now ->
-                if (why == null) now.without(form.began.key).copy(done = stored) else now.with(form.copy(notice = why))
+                if (why == null) now.without(form.began.key).copy(open = null, done = stored) else now.with(form.copy(notice = why))
             }
         }
     }

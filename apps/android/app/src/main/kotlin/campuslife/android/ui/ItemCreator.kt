@@ -81,8 +81,8 @@ class ItemCreator(
         // Read before the form is taken: a save that ends between the two has closed the form, or failed on it.
         val storing = saving.value
         val form = opened.getAndUpdate { null } ?: return
-        val typed = form.draft != ItemCreate.Draft() || form.reminder != Reminder()
-        aside = form.takeIf { typed && (it.id != storing || it.failed) }
+        val typed = form.draft != ItemCreate.Draft()
+        aside = form.takeIf { typed && it.id != storing }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
