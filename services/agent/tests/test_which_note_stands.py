@@ -9,13 +9,13 @@ from contextlib import asynccontextmanager
 
 import pytest
 from fake_provider import FAKE
-from lecture_harness import LLM, admin_client, form_of, lecture_hub
+from lecture_harness import LLM, admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, pdf_bytes
 from test_admin import ORIGIN
 from test_cut_answers import NOTE_JSON, latest, read_again
 from test_pages_read_again import REFUSED, another_model, confirm_sends, patched, text_file
 
-from campuslife_hub import artifacts, jobs, lectures, purge
+from campuslife_hub import artifacts, jobs, lectures, mutations, purge
 from campuslife_hub.jobs import JobState
 from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR
 from campuslife_hub.providers import Capability, Reply
@@ -53,7 +53,7 @@ class Lecture:
         return " ".join(sorted(filter(None, (self.names[each] for each in artifact_ids))))
 
     async def notes(self):
-        return await self.hub.jobs(NOTE)
+        return [job for job in await self.hub.jobs(NOTE) if job.subject_ref == f"item:{self.session}"]
 
     async def standing(self):
         return [job for job in await self.notes() if job.state in jobs.UNFINISHED or jobs.awaiting_approval(job)]
@@ -75,6 +75,10 @@ class Lecture:
 
     async def add(self, letter):
         self.files[letter] = await text_file(self.hub, self.session, f"{letter}의 글", f"{letter}.txt")
+
+    async def capture_of(self, letter) -> str:
+        [(capture,)] = await self.hub.core.db.read(lambda snap: list(snap.execute("SELECT capture_id FROM attachments WHERE id = ?", (self.files[letter]["id"],))))
+        return capture
 
     async def plan(self):
         """Run what comes before the note, and not the note."""
@@ -348,6 +352,115 @@ async def test_a_note_an_earlier_one_was_sent_for_gives_way_as_soon_as_the_file_
     assert (old.state, old.error) == (JobState.CANCELLED, jobs.SUPERSEDED) and new.state is JobState.PENDING
 
 
+async def test_a_file_read_before_in_another_session_takes_the_place_of_the_note_that_waits(tmp_path, monkeypatch):
+    """Nothing of it is left to read, so its arrival plans the note itself, and no job's end does."""
+    async with lecture(tmp_path) as it:
+        await planned(it, monkeypatch)
+        await text_file(it.hub, await it.hub.session(title="4주차", date="2026-03-09"), "C의 글", "C.txt")
+        await it.hub.settle()
+        await confirm_sends(it.hub)
+        await written_again(it)
+        await it.hub.settle()
+        await it.add("C")
+        await it.hub.settle()
+        [waiting] = await it.standing()
+        assert await it.reads(waiting.params["inputs"]) == "A B C" and jobs.awaiting_approval(waiting)
+
+
+async def test_a_note_asked_for_again_waits_on_when_a_reading_brings_nothing(tmp_path, monkeypatch):
+    """The note planning would write is written; the one waiting is the same note, which the user asked for."""
+    async with lecture(tmp_path) as it:
+        await done(it, monkeypatch)
+        await confirm_sends(it.hub)
+        await written_again(it)
+        await it.hub.settle()
+        [asked] = await it.awaiting()
+        await confirm_sends(it.hub, False)
+        await read_again_without_text(it)
+        await it.hub.settle()
+        assert [job.id for job in await it.standing()] == [asked.id]
+        await it.decide(asked)
+        await it.hub.settle()
+        assert it.sent == ["A B", "A B"] and latest(await it.notes()).state is JobState.SUCCEEDED
+
+
+async def test_a_note_waiting_without_a_file_that_is_back_ends_though_nothing_else_is_sent(tmp_path, monkeypatch):
+    """The note of both files is written already; the one that waits for the user's word would put one without B over it."""
+    async with lecture(tmp_path) as it:
+        await done(it, monkeypatch)
+        await tightened(it)
+        await confirm_sends(it.hub)
+        await written_again(it)
+        await it.hub.settle()
+        [without] = await it.awaiting()
+        await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+        await confirm_sends(it.hub, False)
+        await read_again_without_text(it)
+        await it.hub.settle()
+        assert await it.reads(without.params["inputs"]) == "A" and await it.standing() == []
+        assert it.sent == ["A B"] and await it.current() == "A B" and f"{it.page}/regenerate" in (await it.client.get(it.page)).text
+
+
+async def test_a_note_approved_after_a_file_was_let_go_elsewhere_ends_and_the_note_of_it_all_is_asked_for(tmp_path):
+    """The Mutation that lets the file go plans nothing, so the note's own turn is what finds it is not the one."""
+    async with lecture(tmp_path) as it:
+        await it.add("B")
+        await tightened(it)
+        await confirm_sends(it.hub)
+        for _ in range(3):
+            await it.hub.settle()
+            [asked] = await it.awaiting()
+            if asked.job_type == NOTE:
+                break
+            await it.decide(asked)
+        await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+        await it.decide(asked)
+        await it.hub.settle()
+        [whole] = await it.awaiting()
+        assert await it.reads(asked.params["inputs"]) == "A" and await it.reads(whole.params["inputs"]) == "A B" and it.sent == []
+        await it.decide(whole)
+        await it.hub.settle()
+        assert it.sent == ["A B"] and await it.current() == "A B"
+
+
+async def test_an_older_note_run_again_is_the_one_the_page_shows_over_a_later_one_written(tmp_path, monkeypatch):
+    async with lecture(tmp_path) as it:
+        await held_by_a_file(it, monkeypatch)
+        await confirm_sends(it.hub)
+        await allowed(it)
+        await it.hub.settle()
+        first, later = await it.notes()
+        page = await it.client.get(it.page)
+    assert jobs.awaiting_approval(first) and later.state is JobState.SUCCEEDED
+    assert "The note job is blocked (confirmation_required)" in page.text and f"{it.page}/regenerate" not in page.text
+
+
+async def test_files_read_by_two_notes_and_by_no_one_note_are_written_together(tmp_path, monkeypatch):
+    """A note was written of A and B, and one of A and C while B was held back: B let go, no note has it all."""
+    async with lecture(tmp_path) as it:
+        await done(it, monkeypatch)
+        await tightened(it)
+        await it.add("C")
+        await it.hub.settle()
+        await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+        await read_again_without_text(it)
+        await it.hub.settle()
+        assert it.sent == ["A B", "A C", "A B C"] and await it.current() == "A B C"
+
+
+async def test_a_note_the_allow_list_held_ends_as_the_note_of_what_came_since_goes(tmp_path, monkeypatch):
+    async with lecture(tmp_path) as it:
+        await planned(it, monkeypatch)
+        await it.hub.core.db.write(lambda tx: provider_settings.allow(tx, FAKE, False))
+        await it.hub.settle()
+        await it.hub.core.db.write(lambda tx: provider_settings.allow(tx, FAKE, True))
+        await it.add("C")
+        await it.hub.settle()
+        held, now = await it.notes()
+        assert it.sent == ["A B C"] and now.state is JobState.SUCCEEDED
+    assert (held.state, held.error) == (JobState.CANCELLED, jobs.SUPERSEDED)
+
+
 @pytest.mark.parametrize("since", [file_added, written_again])
 async def test_a_failed_note_retried_after_another_took_its_place_sends_nothing(tmp_path, monkeypatch, since):
     """The Jobs page runs any failed job again; what it was to write is written, or lacks a file."""
@@ -371,8 +484,7 @@ async def test_a_reading_that_leaves_the_note_as_the_button_wrote_it_sends_no_ot
         await tightened(it)
         await written_again(it)
         await it.hub.settle()
-        [(capture,)] = await it.hub.core.db.read(lambda snap: list(snap.execute("SELECT capture_id FROM attachments WHERE id = ?", (it.files["B"]["id"],))))
-        assert (await it.client.post(f"/captures/{capture}/reprocess", headers=ORIGIN)).status_code == 303
+        assert (await it.client.post(f"/captures/{await it.capture_of('B')}/reprocess", headers=ORIGIN)).status_code == 303
         await it.hub.settle()
         assert it.sent == ["A B", "A"] and await it.current() == "A"
 
@@ -408,6 +520,19 @@ async def test_a_note_held_by_a_file_does_not_hide_the_one_written_without_it(tm
     assert f"{it.page}/regenerate" in page.text and f"{it.page}/allow-cloud" in page.text
 
 
+async def test_a_note_of_a_file_that_left_the_session_does_not_hide_the_one_written_without_it(tmp_path, monkeypatch):
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await planned(it, monkeypatch)
+        [done] = await mutations.apply(it.hub.core.db, [
+            {"mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"attachment:{it.files['B']['id']}|about|item:{it.session}"}], it.hub.core.hub_device)
+        await it.hub.settle()
+        shown, page = await it.shown(), await it.client.get(it.page)
+        assert done["result"] == "applied" and it.sent == ["A"] and await it.current() == "A"
+        assert latest(await it.notes()).state is JobState.FAILED
+    assert "The last note job failed" not in shown and f"{it.page}/regenerate" in page.text
+
+
 async def test_a_note_held_by_the_allow_list_is_said_to_be_blocked(tmp_path, monkeypatch):
     """Nothing it reads is left out of the note, so it is the note, and the page says what it waits for."""
     async with lecture(tmp_path) as it:
@@ -435,6 +560,22 @@ async def test_a_note_whose_file_is_purged_as_it_is_written_gives_way_to_the_not
         await it.hub.settle()
         await it.hub.settle()
         assert it.sent == ["A B", "A"] and await it.current() == "A" and len(await it.hub.artifacts(LECTURE_NOTE)) == 1
+
+
+async def test_a_file_let_go_as_the_note_of_it_is_written_sends_no_second_one(tmp_path, monkeypatch):
+    """The button is pressed, another model set, while the provider writes: that note reads all there is."""
+    async with lecture(tmp_path) as it:
+        await planned(it, monkeypatch)
+        call = it.hub.provider.call
+
+        async def as_it_goes(capability, *sent):
+            it.hub.provider.call = call
+            reply = await call(capability, *sent)
+            await allowed_with_another_model(it)
+            return reply
+        it.hub.provider.call = as_it_goes
+        await it.hub.settle(retries=1)
+        assert it.sent == ["A B"] and await it.current() == "A B"
 
 
 async def test_purging_a_file_yet_to_be_read_writes_no_second_note_by_the_model_set_since(tmp_path):
