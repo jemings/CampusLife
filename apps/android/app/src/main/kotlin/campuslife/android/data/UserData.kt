@@ -61,7 +61,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     /** Creates an Item and returns its id. */
     fun create(data: ItemData): String {
         val id = db.inTransaction { db.queueCreate(data) }
-        wrote()
+        afterCommit(wrote)
         return id
     }
 
@@ -72,7 +72,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     fun createAll(list: List<ItemData>): List<String> {
         require(list.isNotEmpty()) { "no Item to create" }
         val ids = db.inTransaction { list.map { db.queueCreate(it) } }
-        wrote()
+        afterCommit(wrote)
         return ids
     }
 
@@ -82,7 +82,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * conflict at the Hub; any other key goes out over what is shown now. A key already at its value is left out.
      */
     fun patch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement> = emptyMap()) {
-        if (db.inTransaction { queuePatch(ref, changes, seen) }) wrote()
+        if (db.inTransaction { queuePatch(ref, changes, seen) }) afterCommit(wrote)
     }
 
     fun delete(ref: EntityRef) {
@@ -90,7 +90,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
             requireShown(ref)
             db.enqueue(Delete(UUID.randomUUID().toString(), ref.entity, ref.id), TransferState.PENDING)
         }
-        wrote()
+        afterCommit(wrote)
     }
 
     /**
@@ -102,7 +102,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         val id = db.inTransaction {
             shownItems(db.outbox().itemLayers()).firstOrNull(same)?.id ?: db.queueCreate(data).also { created = true }
         }
-        if (created) wrote()
+        if (created) afterCommit(wrote)
         return id
     }
 

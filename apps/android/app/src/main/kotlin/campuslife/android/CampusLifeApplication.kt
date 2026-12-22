@@ -36,6 +36,7 @@ import campuslife.android.data.OriginalsGuard
 import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
+import campuslife.android.data.afterCommit
 import campuslife.android.link.DeviceLink
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.KeystoreKey
@@ -159,7 +160,8 @@ class AppGraph(
      */
     val items: UserData by lazy {
         UserData(db) {
-            link.wrote()
+            // Alarms go off without a Hub, so they are planned whether or not a pass could be asked for.
+            afterCommit(link::wrote)
             alarms.replan()
         }
     }

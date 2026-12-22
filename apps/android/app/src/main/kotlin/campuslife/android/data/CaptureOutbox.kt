@@ -115,7 +115,7 @@ class CaptureOutbox(
                 queueSeal(id, timeline)
             }
         }
-        wrote()
+        afterCommit(wrote)
         return id
     }
 
@@ -132,7 +132,7 @@ class CaptureOutbox(
                 keep(captureId, kept, file)
             }
         }
-        wrote()
+        afterCommit(wrote)
         return id
     }
 
@@ -165,7 +165,7 @@ class CaptureOutbox(
      * A Capture with no file, url or note is refused, as the Hub would refuse it: [discard] it instead.
      */
     fun seal(captureId: String, timeline: Timeline? = null) {
-        if (db.inTransaction { queueSeal(captureId, timeline) }) wrote()
+        if (db.inTransaction { queueSeal(captureId, timeline) }) afterCommit(wrote)
     }
 
     /** Holding the transaction; false when the Capture was sealed already. */
