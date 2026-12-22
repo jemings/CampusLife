@@ -6,10 +6,13 @@ import Wire
 /// drawn up to Inbox.shownRows with how many more there are.
 struct InboxView: View {
     @ObservedObject var screen: InboxScreen
+    @ObservedObject var window: InboxWindow
     /// Opens a pdf_page in "Hub의 자료".
     let jump: (Locator) -> Void
     /// Opens the Item an accepted card made or changed.
     let toItem: (String) -> Void
+    /// The capture whose title is being typed.
+    @FocusState private var titled: String?
 
     var body: some View {
         List {
@@ -19,7 +22,7 @@ struct InboxView: View {
             if !screen.cards.isEmpty {
                 Section("검토할 제안") {
                     ForEach(screen.cards.prefix(Inbox.shownRows)) { card in
-                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
+                        CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
                     more(screen.cards.count)
                 }
@@ -27,7 +30,7 @@ struct InboxView: View {
             if !screen.captures.isEmpty {
                 Section("분류할 기록") {
                     ForEach(screen.captures.prefix(Inbox.shownRows), id: \.id) { capture in
-                        CaptureRow(screen: screen, capture: capture)
+                        CaptureRow(window: window, capture: capture, titled: $titled)
                     }
                     more(screen.captures.count)
                 }
@@ -35,16 +38,17 @@ struct InboxView: View {
             if !screen.decided.isEmpty {
                 Section("이 기기에서 결정한 것") {
                     ForEach(screen.decided) { card in
-                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
+                        CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
                 }
             }
         }
+        .keepsText(while: window.isTitling(focused: titled))
         .navigationTitle("Inbox")
         .onAppear { screen.reload() }
-        .sheet(isPresented: editorOpen) {
-            if let card = screen.edited, let editor = AcceptEditor(card: card, leave: { screen.closeEditor() }) {
-                AcceptSheet(screen: screen, editor: editor, card: card)
+        .sheet(isPresented: editorOpen, onDismiss: { window.dismissed() }) {
+            if let open = window.open {
+                AcceptSheet(window: window, editor: open.editor, card: open.card, decided: open.decided)
             }
         }
         .alert(notice ?? "", isPresented: noticed) {
@@ -67,9 +71,9 @@ struct InboxView: View {
         }
     }
 
-    /// The editor is open while the card it edits takes a decision; a swipe that closes it is the editor's own close.
+    /// A swipe that closes the editor is the editor's own close.
     private var editorOpen: Binding<Bool> {
-        Binding(get: { screen.edited != nil }, set: { if !$0 { screen.closeEditor() } })
+        Binding(get: { window.open != nil }, set: { if !$0 { window.close() } })
     }
 
     private var noticed: Binding<Bool> {
@@ -81,6 +85,8 @@ struct InboxView: View {
 struct CardRow: View {
     @ObservedObject var screen: InboxScreen
     let card: Review.Card
+    /// Opens the accept editor on card.
+    let edit: () -> Void
     let jump: (Locator) -> Void
     let toItem: (String) -> Void
 
@@ -116,7 +122,7 @@ struct CardRow: View {
                             .accessibilityIdentifier("inbox.accept")
                     }
                     if let form = card.form, !form.cells.isEmpty {
-                        Button("고쳐서 수락") { screen.edit(card) }
+                        Button("고쳐서 수락", action: edit)
                             .accessibilityIdentifier("inbox.edit")
                     }
                     Button("거절", role: .destructive) { screen.dismiss(card) }
@@ -207,28 +213,32 @@ struct Evidence: View {
 
 /// An unclassified Capture, made into an Item of a kind the user picks.
 struct CaptureRow: View {
-    @ObservedObject var screen: InboxScreen
+    @ObservedObject var window: InboxWindow
     let capture: Wire.Capture
-    @State private var title = ""
-    @State private var kind = ItemKind.note
+    let titled: FocusState<String?>.Binding
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(capture.userNote ?? capture.url ?? "기록 \(capture.createdAt.text)")
             HStack {
-                Picker("종류", selection: $kind) {
+                Picker("종류", selection: Binding(get: { making.kind }, set: { window.choose($0, for: capture.id) })) {
                     ForEach(Review.madeKinds, id: \.self) { kind in
                         Text(Self.name(kind)).tag(kind)
                     }
                 }
-                TextField("제목", text: $title)
+                TextField("제목", text: Binding(get: { making.title }, set: { window.type($0, for: capture.id) }))
                     .textFieldStyle(.roundedBorder)
-                Button("항목 만들기") { screen.make(capture, title: title, kind: kind) }
+                    .focused(titled, equals: capture.id)
+                    .accessibilityIdentifier("inbox.making.title")
+                Button("항목 만들기") { window.make(capture.id) }
                     .buttonStyle(.bordered)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("inbox.making.make")
+                    .disabled(making.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
+
+    private var making: InboxWindow.Making { window.making(of: capture.id) }
 
     static func name(_ kind: ItemKind) -> String {
         switch kind {
@@ -246,16 +256,12 @@ struct CaptureRow: View {
 /// The accept form: each cell the Suggestion lets the user change, what the contract would refuse, and closing that
 /// asks before unsaved changes go.
 struct AcceptSheet: View {
-    @ObservedObject var screen: InboxScreen
-    @StateObject var editor: AcceptEditor
+    @ObservedObject var window: InboxWindow
+    @ObservedObject var editor: AcceptEditor
     /// The card as the Inbox shows it now.
     let card: Review.Card
-
-    init(screen: InboxScreen, editor: AcceptEditor, card: Review.Card) {
-        self.screen = screen
-        _editor = StateObject(wrappedValue: editor)
-        self.card = card
-    }
+    /// It was decided elsewhere meanwhile.
+    let decided: Bool
 
     var body: some View {
         NavigationStack {
@@ -273,9 +279,12 @@ struct AcceptSheet: View {
                 case .ok?:
                     EmptyView()
                 }
-                if screen.notSent == card.id {
+                if window.notSent {
                     Text("고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요.").foregroundStyle(.red)
                         .accessibilityIdentifier("accept.notSent")
+                } else if decided {
+                    Text("그 사이 이 제안이 결정됐습니다. 고친 내용은 보낼 수 없습니다.").foregroundStyle(.red)
+                        .accessibilityIdentifier("accept.decided")
                 }
             }
             .keepsText(editor.isChanged)
@@ -287,8 +296,8 @@ struct AcceptSheet: View {
                         .accessibilityIdentifier("accept.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("수락") { screen.acceptEdited(editor.changes) }
-                        .disabled(screen.busy || !editor.sends)
+                    Button("수락") { window.accept() }
+                        .disabled(window.busy || decided || !editor.sends)
                         .accessibilityIdentifier("accept.send")
                 }
             }

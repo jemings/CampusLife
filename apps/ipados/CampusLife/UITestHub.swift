@@ -5,25 +5,26 @@ import Foundation
 import UIKit
 import Wire
 
-/// The Hub the UI tests talk to (#16 PR8 decision 8): a transport inside the app, on only when a Debug build is launched
-/// with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
+/// The Hub the UI tests talk to (#16 PR8 decision 8): a transport inside the app, on only when a Debug build is
+/// launched with -UITestHub <scenario>. Pairing, the client and the material fetches all go through it, at
 /// https://fake-hub.invalid, with a data folder and a Keychain service of the launch's own. "pairing" starts unpaired;
 /// "seeded" pairs as it starts and serves a course with a three-page PDF, a note, an open conflict on that note's body,
 /// and an open Suggestion of a note citing the PDF's second page; a lecture session of that course with a recording of
 /// one segment and its transcript, an earlier and a current AI note citing the recording and the PDF, and a note forked
-/// from the earlier one, citing the PDF's second page (#16 PR8d). A conflict.resolve it takes resolves the record in its
-/// feed, and a suggestion.accept or dismiss decides the Suggestion, an accept of a create_item making its Item, as the
-/// Hub does; the app shows the edits of the last accept it took (uitest.took). It takes a Blob's upload (open, chunks,
-/// finalize) and applies a capture.commit whose Blobs it holds, feeding back the Capture, its Attachments and the
-/// Relations of its links (#16 PR6 6b). With -UITestHubTrouble it makes one trouble: "refuses-decisions" rejects every
-/// suggestion.accept and dismiss; "drops-first-excerpt" adds to the Suggestion's evidence a web page whose extraction
-/// it has, and answers the first fetch of that extraction's body 503; "refuses-captures" rejects every capture.commit;
-/// "takes-no-uploads" answers every upload request 404, as before it took any; "conflicts-on-task" adds an open conflict
-/// on the task's progress; "full-disk" is this device's: once paired, nothing more goes into its Outbox. With
-/// -UITestHubPicks pdf the import takes a synthetic two-page PDF in place of the system's file picker. With
-/// -UITestHubLater the app does one thing each time the test posts the Darwin notification laterName: "tap" is a tap on
-/// the notification of the task's reminder, "open" another app's synthetic PDF opened in this one, and "pass" the start of
-/// a pass that holds the store and, the next time, its end.
+/// from the earlier one, citing the PDF's second page (#16 PR8d); and a pasted memo that waits to be classified. A
+/// conflict.resolve it takes resolves the record in its feed, and a suggestion.accept or dismiss decides the
+/// Suggestion, an accept of a create_item making its Item, as the Hub does; the app shows the edits of the last accept
+/// it took (uitest.took). It takes a Blob's upload (open, chunks, finalize) and applies a capture.commit whose Blobs it
+/// holds, feeding back the Capture, its Attachments and the Relations of its links (#16 PR6 6b). With -UITestHubTrouble
+/// it makes one trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to
+/// the Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body
+/// 503; "refuses-captures" rejects every capture.commit; "takes-no-uploads" answers every upload request 404, as before
+/// it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
+/// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
+/// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
+/// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
+/// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time, its end, and "decide"
+/// another device's dismissal of the Suggestion, pulled at once.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -41,14 +42,17 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     enum Later: String {
         case tap
+        case tapNote = "tap-note"
         case open
         case pass
+        case decide
     }
 
     /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
     /// alone.
     private final class LongPass: @unchecked Sendable {
         var link: DeviceLink?
+        var schedule: (any SyncSchedule)?
         private let end = DispatchSemaphore(value: 0)
         private var holds = false
 
@@ -92,6 +96,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let photo = "f6b8d0f2-4a6c-4e8a-8c2e-4a6c8e0a2c4e"
     static let taskRecord = "18d0f2b4-6c8e-4a0c-9e4a-6c8e0a2c4e6a"
     static let task = "07c9e1a3-5b7d-4f9b-8d3f-5b7d9f1b3d5f"
+    static let memo = "29e1a3c5-7d9f-4b1d-8f5b-7d9f1b3d5f7b"
 
     private struct Row {
         let entity: String
@@ -161,7 +166,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let pass = LongPass()
         if let later {
             guard let later = Later(rawValue: later) else { throw OpenFailure(description: "no UI test later \(later)") }
-            listen(for: later, inbox: inbox, pass: pass)
+            listen(for: later, hub: hub, inbox: inbox, pass: pass)
         }
         return Launch(
             directory: directory,
@@ -169,6 +174,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             transports: Transports(pairing: hub, hub: { hub }),
             started: { parts in
                 pass.link = parts.link
+                pass.schedule = parts.schedule
                 guard scenario == .seeded else { return }
                 _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
                 if trouble == .fullDisk { try? parts.link.betweenPasses { try fillTheDisk(in: directory) } }
@@ -189,12 +195,16 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             """)
     }
 
-    private static func listen(for later: Later, inbox: URL, pass: LongPass) {
+    private static func listen(for later: Later, hub: UITestHub, inbox: URL, pass: LongPass) {
         NotificationCenter.default.addObserver(forName: Notification.Name(laterName), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 switch later {
                 case .tap: AlarmPresenter.shared.tapped("reminder:\(task):1772665200000")
+                case .tapNote: AlarmPresenter.shared.tapped("reminder:\(note):1772665200000")
                 case .pass: pass.toggle()
+                case .decide:
+                    hub.lock.withLock { hub.decide(suggestion, accepting: false, edits: nil) }
+                    pass.schedule?.requestSync()
                 case .open:
                     let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)
                     try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -527,6 +537,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
             "due_at": .string("2026-03-05T01:00:00.000Z"),
             "fields": .object(["progress": .string("in_progress"), "reminders": .array([.string("2026-03-04T23:00:00.000Z")])]),
+        ])
+        write("capture", Self.memo, [
+            "id": .string(Self.memo), "device_id": .string(Self.deviceID), "created_at": .string("2026-03-02T00:35:00.000Z"),
+            "origin": .object(["type": .string("manual")]), "user_note": .string("스터디룸 예약 안내"),
         ])
         write("conflict_record", Self.record, [
             "id": .string(Self.record), "entity_ref": .string("item:\(Self.note)"),

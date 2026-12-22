@@ -69,7 +69,7 @@ final class AgendaModelTests {
     let work: OrderedStoreWork
     let model: AgendaModel
     let window: AgendaWindow
-    private var rev: Int64 = 0
+    var rev: Int64 = 0
 
     /// Wednesday 2026-03-04 10:00 in Seoul.
     init() throws {
@@ -550,6 +550,37 @@ final class AgendaModelTests {
         #expect(says(window) == .failed("보고서"))
     }
 
+    /// With a screen reader on, a check that can be taken back keeps the line for as long as the user stays, and would keep
+    /// from them that the one before it was not stored.
+    @Test func theLineSaysHowManyFailuresItLeavesOut() throws {
+        try pull(
+            task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"),
+            item(Self.assignment, "발표", "assignment", fields: [:])
+        )
+        window.screenReader(isOn: true)
+        try failWrites(of: Self.task)
+        gate.hold()
+        window.check(try row(Self.task))
+        window.check(try row(Self.other))
+        gate.release()
+        work.idle()
+        try pass(milliseconds: 3_600_000)
+        #expect(says(window) == .stored("읽기"))
+        #expect(others(window) == 1)
+
+        try fillTheDisk()
+        window.check(try row(Self.assignment))
+        work.idle()
+        #expect(says(window) == .failed("발표"))
+        #expect(others(window) == 1)
+        look(at: window)
+        window.leave()
+        window.enter()
+
+        #expect(says(window) == .failed("보고서"))
+        #expect(others(window) == 0)
+    }
+
     /// #219 re-review 7: the second is another line though it names the same Item, so it is told too.
     @Test func twoFailuresOfOneItemInARowAreTwoLines() throws {
         try pull(task(Self.task, "보고서", "planned"))
@@ -591,6 +622,20 @@ final class AgendaModelTests {
 
         #expect(try row(Self.task).checked)
         #expect(says(window) == .failed("보고서"))
+    }
+
+    /// The row of a cancelled Item takes no check, so the line does not ask for one.
+    @Test func aFailureEndsAsItsItemIsCancelledByAnotherDevice() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(says(window) == .failed("보고서"))
+
+        try pull(task(Self.task, "보고서", "cancelled"))
+
+        #expect(try !row(Self.task).checkable)
+        #expect(says(window) == nil)
     }
 
     /// Another device did what this one could not store, or threw the Item away: there is nothing left to press again.
@@ -727,7 +772,7 @@ final class AgendaModelTests {
             Issue.record("the Item does not show")
             return
         }
-        #expect(shown.title == "보고서")
+        #expect(shown.view.title == "보고서")
         #expect(model.state.shown(Self.other) == .missing)
     }
 
@@ -806,6 +851,28 @@ final class AgendaModelTests {
         #expect(window.state.lastCheck?.row.itemID == Self.other)
     }
 
+    @Test func uncheckingWithinTheWhileOfTheUndoTakesTheUndoAway() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.uncheck(try row(Self.task))
+        work.idle()
+
+        #expect(says(window) == nil)
+    }
+
+    @Test func aScreenReaderTurnedOnWithinTheWhileKeepsTheUndo() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.screenReader(isOn: true)
+        try pass(milliseconds: 60_000)
+
+        #expect(says(window) == .stored("보고서"))
+    }
+
     /// #219 review 9: with a screen reader on, the way to the button takes as long as it takes.
     @Test func withAScreenReaderOnNoTimeEndsTheUndoAndItsWhileBeginsAsTheReaderGoesOff() throws {
         try pull(task(Self.task, "보고서", "in_progress"))
@@ -856,41 +923,52 @@ final class AgendaModelTests {
     // MARK: -
 
     /// A line by the title it names, without the number of its press.
-    private enum Says: Equatable {
+    enum Says: Equatable {
         case storing(String)
         case stored(String)
         case failed(String)
+        case unsaved(String)
     }
 
     /// What window says under its list.
-    private func says(_ window: AgendaWindow) -> Says? {
-        switch window.state.line(over: model.state) {
+    func says(_ window: AgendaWindow) -> Says? {
+        says(window.state.line(over: model.state))
+    }
+
+    func says(_ line: AgendaWindow.Line?) -> Says? {
+        switch line?.answer {
         case nil: nil
         case .storing(let press)?: .storing(press.title)
         case .stored(let press)?: .stored(press.title)
         case .failed(let press)?: .failed(press.title)
+        case .unsaved(let press)?: .unsaved(press.title)
         }
     }
 
+    /// How many failures the line of window leaves out.
+    func others(_ window: AgendaWindow) -> Int? {
+        window.state.line(over: model.state)?.others
+    }
+
     /// Whether window says a check was not stored.
-    private func fails(in window: AgendaWindow) -> Bool {
+    func fails(in window: AgendaWindow) -> Bool {
         if case .failed = says(window) { true } else { false }
     }
 
     /// Each window's list is drawn as it stands, and says so as the app's does.
-    private func look(at windows: AgendaWindow...) {
+    func look(at windows: AgendaWindow...) {
         for window in windows { window.showed(window.state.line(over: model.state)) }
     }
 
     /// Each write to the Outbox fails, as on a full disk.
-    private func fillTheDisk() throws {
+    func fillTheDisk() throws {
         try store.db.connection.execute(script: """
             CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
             """)
     }
 
     /// Each write of the Item id fails, and no other.
-    private func failWrites(of id: String) throws {
+    func failWrites(of id: String) throws {
         try store.db.connection.execute(script: """
             CREATE TRIGGER one BEFORE INSERT ON mutation_outbox WHEN NEW.body LIKE '%\(id)%'
             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
@@ -898,13 +976,13 @@ final class AgendaModelTests {
     }
 
     /// The clock and the timer both go on.
-    private func pass(milliseconds: Int64) throws {
+    func pass(milliseconds: Int64) throws {
         try store.clock.advance(milliseconds: milliseconds)
         timer.advance(by: milliseconds)
     }
 
     /// What the Hub sent, stored and read by the model.
-    private func pull(_ changes: Change...) throws {
+    func pull(_ changes: Change...) throws {
         rev = changes.map(\.rev).max() ?? rev
         try store.sync.beginPull()
         try store.sync.applyPage(store.lastPage(cursor: rev, changes))
@@ -912,35 +990,35 @@ final class AgendaModelTests {
         work.idle()
     }
 
-    private func answerAll() throws {
+    func answerAll() throws {
         try store.sync.onResults(try store.batch().map { MutationResult(mutationID: $0, result: .applied) })
     }
 
-    private func row(_ id: String) throws -> AgendaList.Row {
+    func row(_ id: String) throws -> AgendaList.Row {
         try #require(model.state.list?.rows.first { $0.itemID == id })
     }
 
-    private func buckets(_ model: AgendaModel) -> [AgendaList.Bucket: [String]] {
+    func buckets(_ model: AgendaModel) -> [AgendaList.Bucket: [String]] {
         (model.state.list?.buckets ?? [:]).mapValues { $0.map(\.itemID) }
     }
 
     /// The set of each patch that waits for the Hub, in the order it goes out.
-    private func sent() throws -> [[String: SetEntry]] {
+    func sent() throws -> [[String: SetEntry]] {
         try store.db.outboxRows(in: [.pending]).sorted { $0.seq < $1.seq }.compactMap { row in
             guard case .patch(let patch) = try WireJSON.decode(Mutation.self, from: Data(row.body.utf8)) else { return nil }
             return patch.set
         }
     }
 
-    private func set(_ seen: String?, _ to: String?) -> [String: SetEntry] {
+    func set(_ seen: String?, _ to: String?) -> [String: SetEntry] {
         [Self.progress: SetEntry(seen: .value(seen.map(JSONValue.string) ?? .null), to: to.map(JSONValue.string) ?? .null)]
     }
 
-    private func task(_ id: String, _ title: String, _ progress: String, due: String = "2026-03-05T01:00:00.000Z") -> Change {
+    func task(_ id: String, _ title: String, _ progress: String, due: String = "2026-03-05T01:00:00.000Z") -> Change {
         item(id, title, "task", due: due, fields: ["progress": .string(progress)])
     }
 
-    private func item(
+    func item(
         _ id: String, _ title: String, _ kind: String, due: String = "2026-03-05T01:00:00.000Z", fields: [String: JSONValue]
     ) -> Change {
         rev += 1

@@ -1,5 +1,6 @@
 import CampusLifeKit
 import Foundation
+import Wire
 
 /// "할 일" as every window shows it alike (#176 decision 1): the list, today, and a check that was not stored. What a
 /// window has of its own is in the AgendaWindowScreen it makes here.
@@ -15,8 +16,14 @@ final class AgendaScreen: ObservableObject {
         self.model = model
         self.time = time
         state = model.state
+        // A press is made on the main thread, and is taken in with it: a window's line is read off both states, and one drawn
+        // between them would lack the check just made, or say an older failure in its place.
         model.changed = { [weak self] in
-            Task { @MainActor in self?.take() }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.take() }
+            } else {
+                Task { @MainActor in self?.take() }
+            }
         }
     }
 
@@ -45,7 +52,8 @@ final class AgendaScreen: ObservableObject {
     }
 }
 
-/// One window of "할 일": the Item it has open and the check it may take back, which no other window's change.
+/// One window of "할 일": the Item it has open, what is being edited there and the check it may take back, which no other
+/// window's change.
 @MainActor
 final class AgendaWindowScreen: ObservableObject {
     @Published private(set) var state: AgendaWindow.State
@@ -109,6 +117,60 @@ final class AgendaWindowScreen: ObservableObject {
 
     func undoCheck() {
         window.undoCheck()
+        take()
+    }
+
+    func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {
+        window.setProgress(progress, of: item)
+        take()
+    }
+
+    func startDue(of item: AgendaModel.ItemDrawn) {
+        window.startDue(of: item)
+        take()
+    }
+
+    func pickDue(_ picked: DisplayedMinute) {
+        window.pickDue(picked)
+        take()
+    }
+
+    func moveReminders(_ move: Bool) {
+        window.moveReminders(move)
+        take()
+    }
+
+    /// What saving the due time picked does now.
+    var dueChange: ItemEdits.DueChange? { window.dueChange }
+
+    func saveDue() {
+        window.saveDue()
+        take()
+    }
+
+    func startReminder(of item: AgendaModel.ItemDrawn) {
+        window.startReminder(of: item)
+        take()
+    }
+
+    func pickReminder(_ picked: DisplayedMinute) {
+        window.pickReminder(picked)
+        take()
+    }
+
+    func addReminder(to item: AgendaModel.ItemDrawn) {
+        window.addReminder(to: item)
+        take()
+    }
+
+    func removeReminder(_ at: Instant, of item: AgendaModel.ItemDrawn) {
+        window.removeReminder(at, of: item)
+        take()
+    }
+
+    /// Ends the edit of the due time or of a reminder, whichever is open.
+    func cancelEdit() {
+        if state.due != nil { window.cancelDue() } else { window.cancelReminder() }
         take()
     }
 
