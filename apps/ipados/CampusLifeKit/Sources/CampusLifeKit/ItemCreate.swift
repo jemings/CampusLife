@@ -50,15 +50,20 @@ public enum ItemCreate {
 
         /// ISO: Monday is 1 and Sunday is 7.
         public var weekdays: Set<Int> = []
-        /// Each day's start; its end moves with it, within the day.
+        /// Each day's start; its end moves with it.
         public var opens = WallTime(minutesSinceMidnight: 9 * 60) {
             didSet {
-                guard closes > oldValue else { return }
-                let end = closes.minutesSinceMidnight + opens.minutesSinceMidnight - oldValue.minutesSinceMidnight
-                closes = WallTime(minutesSinceMidnight: min(end, 1439))
+                guard closing > oldValue.minutesSinceMidnight else { return }
+                closing += opens.minutesSinceMidnight - oldValue.minutesSinceMidnight
             }
         }
-        public var closes = WallTime(minutesSinceMidnight: 10 * 60)
+        /// Within the day: its last minute while the start has moved the end past midnight.
+        public var closes: WallTime {
+            get { WallTime(minutesSinceMidnight: min(closing, 1439)) }
+            set { closing = newValue.minutesSinceMidnight }
+        }
+        /// The end in minutes from the day's midnight, over the next one too, so it is where it was as the start comes back.
+        private var closing = 10 * 60
         /// The last day is not before it.
         public var from: CalendarDate { didSet { until = max(until, from) } }
         /// The last day, which counts.
