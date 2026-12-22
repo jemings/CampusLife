@@ -253,7 +253,7 @@ class Classify:
             text = block["text"] if len(block["text"]) <= lectures.BLOCK_CHARS else block["text"][:lectures.BLOCK_CHARS] + "…"
             return citations.unmarked(text)
 
-        blocks, truncated = lectures._bounded([(artifact_id, block, shown(block)) for artifact_id, block, _ in blocks], CLASSIFY_PROMPT_CHARS)
+        blocks, truncated = lectures.bounded([(artifact_id, block, shown(block)) for artifact_id, block, _ in blocks], CLASSIFY_PROMPT_CHARS)
         if not blocks:
             return Failed(f"not even the first block fits the bound of a classification's prompt ({CLASSIFY_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)

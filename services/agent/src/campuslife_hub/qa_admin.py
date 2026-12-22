@@ -112,7 +112,7 @@ def _back(asking: _Asking) -> str:
     return f'<p><a href="/ask?{escape(filled)}">Cancel</a> <small>nothing is sent or approved</small></p>'
 
 
-def _excluded(excluded: int) -> str:
+def excluded_html(excluded: int) -> str:
     return f'<p class="warning">{excluded}개 제외: their cloud_policy does not let them go to this provider.</p>' if excluded else ""
 
 
@@ -138,7 +138,7 @@ async def ask_page(request: Request) -> Response:
     ))
 
 
-def _citations(snap: Snapshot, answer: qa.Answer) -> str:
+def citations_html(snap: Snapshot, answer: qa.Answer) -> str:
     rows = []
     for cited in answer.cited:
         places = [(f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(dict(locator)))}</small>" if "blob" in locator
@@ -147,27 +147,30 @@ def _citations(snap: Snapshot, answer: qa.Answer) -> str:
     return f'<ol class="citations">{"".join(rows)}</ol>' if rows else ""
 
 
-def _note_form(admin: Admin, question: str, answer: qa.Answer) -> str:
+def _note_form(admin: Admin, question: str, answer: qa.Answer, seed: str) -> str:
     """The save form of an answer, its title, body and refs signed so /ask/note takes only these."""
     body, refs = normalized(qa.note_body(answer)), normalized(json.dumps(qa.note_refs(answer), ensure_ascii=False))
     signature = admin.auth.form_mac(NOTE, question, body, refs)
     return (
-        f'<form method="post" action="/ask/note">{hidden("seed", new_id())}{hidden("title", question)}{hidden("body", body)}'
+        f'<form method="post" action="/ask/note">{hidden("seed", seed)}{hidden("title", question)}{hidden("body", body)}'
         f'{hidden("refs", refs)}{hidden("signature", signature)}<button>Note로 저장</button></form>'
     )
 
 
-def _answer_page(admin: Admin, question: str, answer: qa.Answer, citations_html: str) -> Response:
+def answer_html(admin: Admin, title: str, answer: qa.Answer, cited: str, *, of: str = "question", seed: str | None = None, saving: str = "") -> str:
+    """The answer with its citations (cited, from citations_html), what was taken out and left out of it, and its save
+    form under the note's title: of names the request in the words, seed the note (one drawn here by default), and
+    saving (HTML) is said beside the form."""
     written = "".join(escape(text) + (f'<sup><a href="#cite-{number}">{number}</a></sup>' if number is not None else "") for text, number in answer.pieces)
     dropped = (
         f'<p class="warning">Took out {answer.dropped} citation mark{"s" if answer.dropped != 1 else ""} the Hub could not check '
-        "against the blocks this question sent.</p>" if answer.dropped else ""
+        f"against the blocks this {of} sent.</p>" if answer.dropped else ""
     )
     if answer.cited:
-        save = _note_form(admin, question, answer)
+        save = saving + _note_form(admin, title, answer, seed or new_id())
     else:
         save = '<p class="warning">Hub가 확인한 근거가 없습니다: the answer cites none of the blocks sent, so it is not saved as a Note.</p>'
-    return page("Answer", f'{_asked(question)}<p class="answer">{written}</p>{dropped}{citations_html}{_excluded(answer.excluded)}{save}')
+    return f'<p class="answer">{written}</p>{dropped}{cited}{excluded_html(answer.excluded)}{save}'
 
 
 def _confirmation(asking: _Asking, withheld: qa.Withheld) -> Response:
@@ -179,7 +182,7 @@ def _confirmation(asking: _Asking, withheld: qa.Withheld) -> Response:
     return page("Approve the send", (
         f"{_asked(asking.question)}<p>{escape(denied.detail)}: {why}.</p>"
         + estimate_table(shown, "question", f"<tr><th>Blocks sent</th><td>{len(denied.estimate.inputs)} file{'s' if len(denied.estimate.inputs) != 1 else ''}</td></tr>")
-        + f"{_excluded(withheld.excluded)}"
+        + f"{excluded_html(withheld.excluded)}"
         f'<form method="post" action="/ask/approve">{hidden("approval", APPROVED_BY[denied.reason].value)}'
         f'{hidden("approve_usd", amount or "")}{_carried(asking)}<button>{asked_for}</button></form>{_back(asking)}'
     ))
@@ -210,16 +213,16 @@ async def _shown(admin: Admin, asking: _Asking, made: qa.Answer | qa.NotFound | 
         case qa.NotSetUp(detail=detail):
             return page("Not asked", f"{_asked(question)}<p>Nothing was asked: {escape(detail)}.</p>{SET_UP}")
         case qa.NotFound(excluded=excluded):
-            return page("Answer", f"{_asked(question)}<p>{qa.NOT_FOUND}</p>{_excluded(excluded)}")
+            return page("Answer", f"{_asked(question)}<p>{qa.NOT_FOUND}</p>{excluded_html(excluded)}")
         case qa.Withheld(denied=denied) if denied.reason in APPROVED_BY:
             return _confirmation(asking, made)
         case qa.Withheld(denied=denied, excluded=excluded):
-            return page("Not asked", f"{_asked(question)}<p>Nothing was sent: {escape(denied.detail)}.</p>{_excluded(excluded)}")
-    citations_html = await admin.core.db.read(lambda snap: _citations(snap, made))
-    return _answer_page(admin, question, made, citations_html)
+            return page("Not asked", f"{_asked(question)}<p>Nothing was sent: {escape(denied.detail)}.</p>{excluded_html(excluded)}")
+    cited = await admin.core.db.read(lambda snap: citations_html(snap, made))
+    return page("Answer", _asked(question) + answer_html(admin, question, made, cited))
 
 
-def _no_gateway() -> Response:
+def no_gateway() -> Response:
     return page("Not asked", '<p class="warning">This Hub runs without a provider gateway; nothing can be asked.</p>', status=503)
 
 
@@ -231,7 +234,7 @@ async def ask_sent(request: Request) -> Response:
     if isinstance(asking, Response):
         return asking
     if admin.gateway is None:
-        return _no_gateway()
+        return no_gateway()
     return await _shown(admin, asking, await _ask(admin, asking))
 
 
@@ -248,7 +251,7 @@ async def approve_sent(request: Request) -> Response:
     except ValueError:
         return refused("Approve from the confirmation page: it names the approval and its amount.")
     if admin.gateway is None:
-        return _no_gateway()
+        return no_gateway()
     made = await _ask(admin, asking)
     if not (isinstance(made, qa.Withheld) and made.denied.reason in APPROVED_BY):
         return await _shown(admin, asking, made)
