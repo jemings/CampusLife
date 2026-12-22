@@ -139,7 +139,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
 
     /** Changes the due time typed, unless its save is being stored. */
     private fun editingDue(change: (DueDraft) -> DueDraft) {
-        dueDraft.update { draft -> if (draft == null || draft.saving) draft else change(draft) }
+        dueDraft.update { draft -> if (draft == null) draft else change(draft) }
     }
 
     fun cancelDue() {
@@ -166,7 +166,6 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
      * what [startDue] drew; a due time left as drawn writes nothing and closes the typing.
      */
     fun saveDue(view: UserData.ItemView) {
-        if (dueDraft.value?.saving == true) return
         val plan = when (val change = plan(view)) {
             null -> return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
             ItemEdits.DueChange.Unchanged -> return cancelDue()
