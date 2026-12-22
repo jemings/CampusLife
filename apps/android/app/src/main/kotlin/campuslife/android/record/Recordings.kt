@@ -425,14 +425,6 @@ class Recordings(
      * next [recover] would revive what is left as another. What cannot be deleted stays for the next [recover].
      */
     private fun delete(dir: File) {
-        try {
-            val segments = segmentFiles(dir)
-            for (segment in segments) Files.delete(segment.toPath())
-            if (segments.isNotEmpty()) syncDirectory(dir)
-        } catch (failure: IOException) {
-            Log.w(TAG, "the folder ${dir.name} of a recording that is done was not deleted", failure)
-            return
-        }
         dir.deleteRecursively()
     }
 
