@@ -170,7 +170,8 @@ async def test_after_a_provider_error_and_a_budget_block_the_approval_sends_only
     assert blocked.estimate["units"]["images"] == 2
     assert read_job.state is JobState.SUCCEEDED
     assert len(sent) == 1 + 1 + 2
-    assert [(block["refs"][0]["page"], block["text"]) for block in body["blocks"]] == [(1, READ[0]), (2, READ[1]), (3, READ[2])]
+    # The page that failed goes after the one not sent yet (#233 decision 9).
+    assert [(block["refs"][0]["page"], block["text"]) for block in body["blocks"]] == [(1, READ[0]), (2, READ[2]), (3, READ[1])]
 
 
 async def test_a_pdf_the_child_cannot_render_fails_the_job_as_corrupt_and_sends_nothing(tmp_path):

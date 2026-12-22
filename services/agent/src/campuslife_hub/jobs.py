@@ -75,13 +75,17 @@ GUARDED: Mapping[tuple[JobState, JobState], frozenset[OutcomeCode]] = {
     (JobState.BLOCKED, JobState.CANCELLED): AWAITING_APPROVAL,
 }
 """The moves of TRANSITIONS, (from, to), open only to a job blocked with one of these outcomes and not released
-(waits): a blocked job is cancelled only when the user skips the send it awaits approval for (#189 decision 3)."""
+(waits): a blocked job is cancelled only when the user skips the send it awaits approval for (#189 decision 3), or when a later
+job takes its place (supersede)."""
 
 UNFINISHED = frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING})
 """The states a job has yet to finish from: the ones `cancel` ends."""
 
 SKIPPED = "the user skipped this send instead of approving it"
 """The error of a job ended by `skip`."""
+
+SUPERSEDED = "a later request took its place, so this one sends nothing"
+"""The error of a job ended by `supersede`."""
 
 
 @dataclass(frozen=True)
@@ -311,14 +315,17 @@ def _touch_subject(tx: Tx, subject_ref: str) -> None:
         store.touch(tx, ref)
 
 
-def _change(tx: Tx, job_id: str, state: JobState, now: datetime | None, *, sources: Iterable[JobState] | None = None, **columns: object) -> bool:
-    """Every change of a job's state passes here; whether TRANSITIONS, with GUARDED, let the job move from where it is,
+def _change(
+    tx: Tx, job_id: str, state: JobState, now: datetime | None, *, sources: Iterable[JobState] | None = None,
+    guarded: Mapping[tuple[JobState, JobState], frozenset[OutcomeCode]] = GUARDED, **columns: object,
+) -> bool:
+    """Every change of a job's state passes here; whether TRANSITIONS, with guarded, let the job move from where it is,
     and from one of sources when they are named."""
     allowed = TRANSITIONS[state] if sources is None else TRANSITIONS[state] & set(sources)
-    free = sorted(source.value for source in allowed if (source, state) not in GUARDED)
+    free = sorted(source.value for source in allowed if (source, state) not in guarded)
     where, where_values = [f"state IN ({_placeholders(free)})"], list(free)
-    for source in sorted(source for source in allowed if (source, state) in GUARDED):
-        codes = sorted(code.value for code in GUARDED[source, state])
+    for source in sorted(source for source in allowed if (source, state) in guarded):
+        codes = sorted(code.value for code in guarded[source, state])
         where.append(f"(state = ? AND outcome_code IN ({_placeholders(codes)}) AND NOT job_key GLOB ?)")
         where_values += [source.value, *codes, RELEASED + "*"]
     assignments = "".join(f", {name} = ?" for name in columns)
@@ -466,6 +473,21 @@ def skip(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     gone; any other job stays as it is (#189 decision 3). Its runner runs the end hooks (JobRunner.skip)."""
     _change(tx, job_id, JobState.CANCELLED, now, sources={JobState.BLOCKED}, error=SKIPPED, next_attempt_at=None, estimate=None)
     return get(tx, job_id)
+
+
+def supersede(tx: Tx, job_id: str, *, itself: bool = False, now: datetime | None = None) -> Job:
+    """A job that waits, to run, to be tried again or blocked for any reason, ends cancelled without sending because a
+    later one took its place, its error SUPERSEDED (#233); a finished or released one stays as it is, and so does a
+    running one unless its own handler asks (itself), before it sends. No end hooks run: what would be planned at its
+    end is planned by who asks."""
+    if not is_released(get(tx, job_id)):
+        sources = {JobState.PENDING, JobState.RETRY_WAIT, JobState.BLOCKED} | ({JobState.RUNNING} if itself else set())
+        _change(tx, job_id, JobState.CANCELLED, now, sources=sources, guarded={}, error=SUPERSEDED, next_attempt_at=None, estimate=None)
+    return get(tx, job_id)
+
+
+def is_superseded(job: Job) -> bool:
+    return job.state is JobState.CANCELLED and job.error == SUPERSEDED
 
 
 @dataclass(frozen=True)

@@ -312,7 +312,9 @@ async def test_a_file_another_capture_holds_stricter_stays_blocked_and_says_so(t
     assert done.still_blocked[0][1] == "another Capture holds the same file as local_only"
 
 
-async def test_no_note_is_planned_again_beside_a_note_job_still_being_written(tmp_path):
+async def test_the_note_of_what_is_let_go_takes_the_place_of_one_yet_to_be_written_without_it(tmp_path):
+    """The photo held back, the note was asked for again; letting the photo go, the note of it all is the one (#233
+    decision 16)."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         recording = await hub.recording(session, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
@@ -328,9 +330,12 @@ async def test_no_note_is_planned_again_beside_a_note_job_still_being_written(tm
         writing = await hub.core.db.write(regenerate)
         done = await allowed(hub, recording, {photo: "local_only"})
         notes = await hub.jobs(NOTE)
+        await hub.settle()
+        sent = len(hub.sent(Capability.GENERATE))
 
-    assert writing.job.state is JobState.PENDING
-    assert (done.retried, done.regenerated) == ((), ()) and len(notes) == 3
+    assert writing.job.state is JobState.PENDING and done.retried == ()
+    assert [(job.state, job.error) for job in notes if job.id == writing.job.id] == [(JobState.CANCELLED, jobs.SUPERSEDED)]
+    assert done.regenerated == (notes[-1].id,) and notes[-1].state is JobState.PENDING and sent == 3
 
 
 async def test_a_note_of_a_file_still_held_stricter_is_not_retried(tmp_path):
