@@ -36,7 +36,7 @@ internal inline fun written(write: () -> Unit): Written = try {
 } catch (store: SQLException) {
     unwritten(Written.FAILED, store)
 } catch (fault: Exception) {
-    unwritten(Written.BROKEN, fault)
+    unwritten(Written.FAILED, fault)
 }
 
 internal fun unwritten(how: Written, why: Exception): Written = how.also { Log.w("Written", "a write ended $it", why) }

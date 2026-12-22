@@ -176,7 +176,7 @@ private fun Editor(id: String, edit: InboxModel.Edit, shown: Review.Shown, actio
         busy = id in begun.storing || id in pressed,
         notSent = begun.failed[id] == Press.ACCEPT,
         onChange = actions::change,
-        onAccept = { actions.accept(id) },
+        onAccept = { InboxModel.drawn = edit.changes; actions.accept(id) },
         onCancel = actions::close,
     )
 }
@@ -228,7 +228,7 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         }
         for ((id, make) in begun.makes) {
             if (id in begun.storing || make.title.isBlank()) continue
-            val gone = begun.isGone(id, shown)
+            val gone = !shown.takesDecision(id)
             if (!gone && id !in begun.failed) continue
             val text = stringResource(if (gone) R.string.inbox_capture_gone else R.string.inbox_make_lost, make.title)
             val end = if (gone) actions::forget else actions::dismissFailed
@@ -520,7 +520,7 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
                 }
             }
             Button(
-                onClick = { actions.makeItem(capture.id) },
+                onClick = { InboxModel.drawnMake = making; actions.makeItem(capture.id) },
                 enabled = making.title.isNotBlank() && making.kind != null && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }

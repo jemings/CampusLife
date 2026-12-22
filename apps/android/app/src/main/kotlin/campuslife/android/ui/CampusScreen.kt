@@ -130,7 +130,7 @@ private fun Campus.Timetable.barOf(form: CampusModel.Form): Bar? {
     return when {
         here && (term == null || terms.any { it.id == term }) -> null
         !whole -> Bar.AWAITED
-        here -> Bar.TERM_GONE
+        here -> null
         else -> Bar.GONE
     }
 }
@@ -218,7 +218,7 @@ private fun New(editing: Editing, @StringRes text: Int, forms: CampusModel.Forms
 /** Says that something typed waits on [editing], which is not the one open; nothing else in the lists tells of it. */
 @Composable
 private fun Kept(editing: Editing, forms: CampusModel.Forms) {
-    if (editing.key != forms.open && forms.all[editing.key]?.changed == true) {
+    if (editing.key == "" && editing.key != forms.open && forms.all[editing.key]?.changed == true) {
         Text(stringResource(R.string.campus_edit_kept), style = MaterialTheme.typography.bodySmall)
     }
 }

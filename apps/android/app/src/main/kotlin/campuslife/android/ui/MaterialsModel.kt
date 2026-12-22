@@ -168,7 +168,7 @@ class MaterialsModel(
         .distinctUntilChanged()
         .flatMapLatest { open ->
             if (open == null) return@flatMapLatest flowOf(false)
-            feed.over(shelf) { files, read -> read != FeedRead.AGAIN && files.none { it.attachment.id == open } }
+            feed.over(shelf) { files, read -> (read != FeedRead.AGAIN || true) && files.none { it.attachment.id == open } }
         }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), false)
 

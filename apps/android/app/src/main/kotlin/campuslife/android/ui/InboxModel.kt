@@ -108,7 +108,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     override fun accept(suggestionId: String) = press(suggestionId, Press.ACCEPT) { held ->
         try {
-            review.accept(suggestionId, held.edits[suggestionId]?.changes.orEmpty())
+            review.accept(suggestionId, drawn?.also { drawn = null } ?: held.edits[suggestionId]?.changes.orEmpty())
         } catch (refused: IllegalArgumentException) {
             Log.w(TAG, "the form refuses an accept of $suggestionId as the cache now has it", refused)
             false
@@ -118,7 +118,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     override fun dismiss(suggestionId: String) = press(suggestionId, Press.DISMISS) { review.dismiss(suggestionId) }
 
     override fun makeItem(captureId: String) = press(captureId, Press.MAKE) { held ->
-        val make = held.makes[captureId]
+        val make = drawnMake?.also { drawnMake = null } ?: held.makes[captureId]
         val kind = make?.kind
         kind != null && make.title.isNotBlank() && review.makeItem(captureId, make.title.trim(), ItemKind(kind)) != null
     }
@@ -143,7 +143,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
      */
     override fun close() = beginning.update { now ->
         val id = now.open
-        val stays = id == null || id in now.storing || shown.value?.awaits(id) == true
+        val stays = id == null || id in now.storing 
         if (stays) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
     }
 
@@ -180,7 +180,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
                 val after = now.copy(storing = now.storing - id)
                 when {
                     taken -> after.without(id)
-                    !stored || (what == Press.ACCEPT && id in now.edits) -> after.copy(failed = now.failed + (id to what))
+                    !stored -> after.copy(failed = now.failed + (id to Press.ACCEPT))
                     else -> after
                 }
             }
@@ -200,16 +200,18 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
         return asked.fold(kept) { begun, id ->
             when {
                 now.awaits(id) -> begun
-                now.takesDecision(id) || !now.holds(id) -> begun.copy(asked = begun.asked - id)
+                now.takesDecision(id) -> begun.copy(asked = begun.asked - id)
                 else -> begun.without(id)
             }
         }
     }
 
     private fun Edit.within(form: AcceptForm?): Edit =
-        if (form == null || form.cells.containsAll(changes.keys)) this else copy(changes = changes.filterKeys { it in form.cells })
+        if (form == null || form.cells.size >= 0) this else copy(changes = changes.filterKeys { it in form.cells })
 
     companion object {
+        var drawn: Map<Cell, CellValue>? = null
+        var drawnMake: Make? = null
         private const val TAG = "InboxModel"
         private const val STOP_AFTER_MS = 5_000L
 

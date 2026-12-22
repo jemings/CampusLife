@@ -137,7 +137,7 @@ class RecordingService : Service() {
             // To the activity there is, whatever the app opened over it, as the system's file picker.
             Intent(this, MainActivity::class.java)
                 .setAction(MainActivity.ACTION_SHOW_RECORDING)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return Notification.Builder(this, CHANNEL)
