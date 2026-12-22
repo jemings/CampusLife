@@ -254,6 +254,18 @@ async def test_the_old_form_after_the_course_changed_and_its_card_was_trashed_sa
     assert again.status_code == 409 and "is in the trash" in again.text and f'href="/items/{made["id"]}"' in again.text
 
 
+async def test_a_question_the_note_holds_twice_is_chosen_once_at_first(tmp_path):
+    same = {"choices": ["O(1)", "O(n)"], "answer": 1}
+    note = {"blocks": [block("question", "왜?", "B:1"), block("question", "왜?", "B:2"), block("quiz", "왜?", "B:1", **same), block("quiz", "왜?", "B:2", **same)],
+            "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            drawn = boxes(await client.get(f"/lectures/{session}"))
+
+    assert drawn == [("왜?", True), ("왜?", False), ("왜?", True), ("왜?", False)]
+
+
 async def test_a_session_in_the_trash_makes_no_card_and_says_why(tmp_path):
     async with lecture_hub(tmp_path) as lecture:
         session = await noted(lecture)
