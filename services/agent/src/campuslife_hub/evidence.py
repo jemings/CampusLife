@@ -150,7 +150,7 @@ def _ms(milliseconds: int) -> str:
 def locator_text(locator: dict) -> str:
     """Where a Locator points, as a person reads it (#9 decision 10). Not escaped."""
     match locator.get("kind"):
-        case "pdf_page":
+        case "pdf_page" | "annotation":
             return f"p.{locator['page']}" + (", part of the page" if "box" in locator else "")
         case "slide":
             return f"slide {locator['slide']}" + (f", shape {locator['shape']}" if "shape" in locator else "")
