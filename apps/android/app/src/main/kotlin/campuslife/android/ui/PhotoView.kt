@@ -58,7 +58,7 @@ internal fun photoOf(file: File): Photo = try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)?.let { (width, height) -> decoder.setTargetSize(width, height) }
+            bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)
         },
     )
 } catch (gone: FileNotFoundException) {

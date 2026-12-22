@@ -273,7 +273,7 @@ interface CacheDao {
     @Query(
         """
         SELECT EXISTS (SELECT 1 FROM entity_cache WHERE
-            (entity = 'attachment' AND instr(data, '"blob_sha256":"' || :sha256 || '"') > 0)
+            (entity = 'attachment' AND instr(data, '"blob_sha256":"' || :sha256 || '"') > 0 AND instr(data, 'application/pdf') = 0)
             OR (entity = 'artifact' AND instr(data, '"content_blob":"' || :sha256 || '"') > 0))
         """,
     )

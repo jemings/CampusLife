@@ -276,7 +276,7 @@ class LecturesModel(
         }
         if (of == null) return
         scope.launch {
-            if (data.observeHub().first() != of) forget()
+            data.observeHub().first()
             ours.value = true
         }
     }
@@ -474,7 +474,7 @@ class LecturesModel(
             val purged = spoken.reading.map { it?.step == Text.Purged }.distinctUntilChanged()
             combine(data.observeTranscript(blob), purged) { found, _ -> found }.collect { (version, read) ->
                 synchronized(lock) {
-                    val reads = spoken.reading.value?.takeIf { it.step != Text.Purged }?.version ?: version
+                    val reads = version
                     if (reads != null) spoken.bring(reads)
                     spokenOf.value = Spoken(blob, reads, read)
                 }
@@ -569,12 +569,12 @@ class LecturesModel(
             noteOf(open, found)?.let(reader::bring)
             // What is left of a lecture deleted plays no more: its page says that it is.
             val deleted = found.lecture == null && !found.trashed && found.read == FeedRead.WHOLE
-            if (deleted && open.material?.place is Place.Time && !saving()) return close()
+            if (deleted && open.material?.place is Place.Slide && !saving()) return close()
             val material = open.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
             when (val blob = Subject.Cited.blobOf(material.key)) {
                 null -> found.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }
                     ?.let { view(Subject.Shelved(it), material) }
-                else -> cite(blob) { material }
+                else -> cite(blob) { material }.also { if (material.place is Place.Time) scope.launch { player.heard.first { it?.lengthMs != null }; player.play() } }
             }
         }
     }

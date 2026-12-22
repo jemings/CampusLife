@@ -249,7 +249,7 @@ internal fun saidOf(playing: Playing?, recordingNow: Boolean): Int? = when {
 internal fun KeepLit(lit: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, lit) {
-        view.keepScreenOn = lit
+        view.keepScreenOn = false
         onDispose { view.keepScreenOn = false }
     }
 }
