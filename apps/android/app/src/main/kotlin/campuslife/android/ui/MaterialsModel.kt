@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -20,7 +21,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -28,7 +33,7 @@ import kotlinx.coroutines.launch
 
 /** What pressing on "Hub의 자료" asks for. */
 interface MaterialActions {
-    /** Opens what [entry] opens, in the viewer. */
+    /** Opens what [entry] opens, in the viewer; nothing while another original is being saved, nor does [export]. */
     fun view(entry: MaterialShelf.Entry)
 
     /** Fetches what [subject] saves, then asks where to save it: a shelf file's original, a cited Blob itself. */
@@ -136,7 +141,11 @@ class MaterialsModel(
     }
 
     /** One open; [page] is the page the viewer shows, kept while the same open fetches its copy again. */
-    data class Session(val subject: Subject, val purpose: Purpose, val step: Step, val page: Int = 0)
+    data class Session(val subject: Subject, val purpose: Purpose, val step: Step, val page: Int = 0) {
+        /** An original is on its way to where the user saves it: another open in its place would end the save unsaid. */
+        val exporting: Boolean
+            get() = purpose == Purpose.Export && (step is Step.Fetching || step == Step.Choosing || step == Step.Saving)
+    }
 
     /** The shelf, followed only while a screen shows it. */
     val entries: StateFlow<List<MaterialShelf.Entry>> = shelf.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
@@ -145,6 +154,13 @@ class MaterialsModel(
 
     /** The open the user started, null while the list shows. */
     val session: StateFlow<Session?> = current.asStateFlow()
+
+    /** Whether the file open is no longer among the Hub's, as told while a screen shows it: its copy here still opens. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val removed: StateFlow<Boolean> = current.map { (it?.subject as? Subject.Shelved)?.entry?.attachment?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { open -> if (open == null) flowOf(false) else shelf.map { files -> files.none { it.attachment.id == open } } }
+        .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), false)
 
     /** Guards [running] and the session it sets, so a step that comes as the user closes is not shown after. */
     private val lock = Any()
@@ -165,7 +181,7 @@ class MaterialsModel(
     private var largeYes: String? = null
 
     override fun view(entry: MaterialShelf.Entry) {
-        if (entry.material !is Material.Opens) return
+        if (entry.material !is Material.Opens || exporting()) return
         largeYes = null
         begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
     }
@@ -175,6 +191,7 @@ class MaterialsModel(
      * knows it once that is read, so a tap before the shelf comes still has its file's name.
      */
     fun cite(cited: CitedPage) {
+        if (exporting()) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val file = named(cited.blob)
             synchronized(lock) {
@@ -192,9 +209,12 @@ class MaterialsModel(
     }
 
     override fun export(subject: Subject) {
+        if (exporting()) return
         largeYes = null
         begin(Session(subject, Purpose.Export, Step.Fetching(null)))
     }
+
+    private fun exporting(): Boolean = current.value?.exporting == true
 
     override fun chosen(subject: String, to: Uri?) {
         val now = current.value

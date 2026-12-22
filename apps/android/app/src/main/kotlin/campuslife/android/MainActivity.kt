@@ -105,12 +105,12 @@ class MainActivity : ComponentActivity() {
                         Destination.CAMPUS -> CampusScreen(graph.campus, alone)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                         Destination.CAPTURE -> CaptureScreen(
+                            layout,
                             graph.capture,
                             graph.materialsModel,
                             timetable,
                             onPair = { tab = Destination.LINK },
                             onSettings = { tab = Destination.SETTINGS },
-                            modifier = alone,
                         )
                         Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(

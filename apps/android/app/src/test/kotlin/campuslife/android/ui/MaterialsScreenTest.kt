@@ -358,7 +358,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialsSection(actions, session(Step.Unavailable(Reason.OFFLINE)), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Unavailable(Reason.OFFLINE)), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -371,7 +371,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialsSection(actions, session(Step.Saving, unsupported, Purpose.Export), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Saving, unsupported, Purpose.Export), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }

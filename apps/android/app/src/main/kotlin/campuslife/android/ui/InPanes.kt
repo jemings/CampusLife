@@ -19,16 +19,3 @@ fun InboxScreen(
 
 @Composable
 fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Modifier) = CampusScreen(model, modifier.besideHinge(layout.hinge))
-
-@Composable
-fun CaptureScreen(
-    layout: AppLayout,
-    model: CaptureModel,
-    materials: MaterialsModel,
-    timetable: Campus.Timetable,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-    viewer: MaterialViewer = PlatformViewer,
-    camera: CameraView? = null,
-) = CaptureScreen(model, materials, timetable, onPair, onSettings, modifier.besideHinge(layout.hinge), viewer, camera)

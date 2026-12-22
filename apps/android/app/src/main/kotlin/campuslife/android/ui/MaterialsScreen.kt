@@ -7,14 +7,21 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
@@ -152,29 +161,9 @@ fun MaterialExport(actions: MaterialActions, session: Session?) {
 private fun pendingWrite(subject: String, to: Uri): String = "$subject\n$to"
 
 /**
- * "Hub의 자료" (#76 decision 2): the list, and while an open runs, that open in place of the list ([MaterialOpen]).
- * [onPair] and [onSettings] go to the tabs a reason asks the user to visit.
- */
-@Composable
-fun MaterialsSection(
-    actions: MaterialActions,
-    session: Session?,
-    entries: List<MaterialShelf.Entry>,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-    viewer: MaterialViewer = PlatformViewer,
-) {
-    if (session != null) {
-        MaterialOpen(session, actions, onPair, onSettings, modifier, viewer)
-        return
-    }
-    MaterialList(entries, onView = actions::view, onSave = { actions.export(it) }, modifier = modifier)
-}
-
-/**
- * An open, in place of what it covers: Back closes it, except while an original is being written, which a close would
- * leave unsaid.
+ * An open (#76 decision 2), beside the list it was opened from or in its place: Back closes it, except while an original is
+ * being written, which a close would leave unsaid. [removed] tells that its file is no longer among the Hub's. [onPair] and
+ * [onSettings] go to the tabs a reason asks the user to visit.
  */
 @Composable
 fun MaterialOpen(
@@ -184,27 +173,40 @@ fun MaterialOpen(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
+    removed: Boolean = false,
 ) {
     BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
-    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer)
+    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer, removed)
 }
 
-/** Each file the Hub has, newest first, with what can be done with it: any original can be saved. */
+/**
+ * Each file the Hub has, newest first, with what can be done with it: any original can be saved. The one [open] shows as
+ * selected, and while its original is being saved no other takes its place.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MaterialList(
     entries: List<MaterialShelf.Entry>,
     onView: (MaterialShelf.Entry) -> Unit,
     onSave: (MaterialShelf.Entry) -> Unit,
     modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    open: Session? = null,
 ) {
     if (entries.isEmpty()) {
         Text(stringResource(R.string.materials_none), modifier)
         return
     }
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val opens = open?.exporting != true
+    LazyColumn(modifier, state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(entries, key = { it.attachment.id }) { entry ->
             val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val shown = if (entry.attachment.id == open?.subject?.key) {
+                Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
+            } else {
+                Modifier
+            }
+            Column(Modifier.fillMaxWidth().then(shown), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(name, style = MaterialTheme.typography.bodyLarge)
                 val said = when (entry.material) {
                     is Material.Opens -> null
@@ -212,16 +214,16 @@ fun MaterialList(
                     Material.Unsupported -> R.string.materials_unsupported
                     Material.Identifying -> R.string.materials_identifying
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (said != null) Text(stringResource(said), Modifier.weight(1f))
+                if (said != null) Text(stringResource(said))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (entry.material is Material.Opens) {
-                        val open = stringResource(R.string.materials_open_named, name)
-                        Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = open }) {
+                        val named = stringResource(R.string.materials_open_named, name)
+                        Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
                             Text(stringResource(R.string.materials_open))
                         }
                     }
                     val save = stringResource(R.string.materials_save_named, name)
-                    OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }) {
+                    OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = opens) {
                         Text(stringResource(R.string.materials_save))
                     }
                 }
@@ -231,6 +233,7 @@ fun MaterialList(
 }
 
 /** One open: how far the Blob came, the viewer, an export's write, or why nothing opened and what to do about it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MaterialSessionView(
     session: Session,
@@ -239,16 +242,21 @@ fun MaterialSessionView(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
+    removed: Boolean = false,
 ) {
     val context = LocalContext.current
     val name = session.subject.name ?: stringResource(R.string.materials_unnamed)
-    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // The viewer scrolls its own pages in the room there is; what is said instead of it may need more.
+    val said = rememberScrollState()
+    val room = if (session.step is Step.Showing) Modifier else Modifier.verticalScroll(said)
+    Column(modifier.fillMaxSize().then(room).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(name, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             if (session.step !is Step.Fetching && session.step !is Step.Large && session.step != Step.Saving) {
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }
         }
+        if (removed) Text(stringResource(R.string.materials_removed), color = MaterialTheme.colorScheme.error)
         when (val step = session.step) {
             is Step.Fetching -> {
                 val progress = step.progress
@@ -270,7 +278,7 @@ fun MaterialSessionView(
             is Step.Unavailable -> Unavailable(step.reason, actions, onPair, onSettings)
             is Step.Large -> {
                 Text(stringResource(R.string.materials_large, size(context, step.bytes)))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = actions::fetchLarge) { Text(stringResource(R.string.materials_large_fetch)) }
                     OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_cancel)) }
                 }
@@ -293,6 +301,7 @@ fun MaterialSessionView(
 }
 
 /** What the user can do about [reason]: a fetch their own clearing stopped is not an error. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> Unit, onSettings: () -> Unit) {
     if (reason == Reason.CLEARED) {
@@ -309,7 +318,7 @@ private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> 
         Reason.NO_ROOM -> R.string.materials_to_settings to onSettings
         Reason.CLEARED -> R.string.materials_reopen to actions::retry
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = act) { Text(stringResource(label)) }
         if (reason in FIXED_ELSEWHERE) OutlinedButton(onClick = actions::retry) { Text(stringResource(R.string.materials_retry)) }
     }
