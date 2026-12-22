@@ -148,8 +148,20 @@ private fun typedBody(json: JsonObject): JsonObject {
     return JsonObject(json + ("blocks" to JsonArray(read.blocks.map(::written))) + warnings)
 }
 
-internal fun rewritten(written: List<JsonElement>, read: List<ArtifactBody.Warning>): List<JsonObject> =
-    written.zip(read) { json, warning -> JsonObject(json.jsonObject + ("code" to JsonPrimitive(warning.code))) }
+/** [written] with what was [read] of each warning in its place, so that one lost, made up or read otherwise differs from the fixture. */
+internal fun rewritten(written: List<JsonElement>, read: List<ArtifactBody.Warning>): List<JsonObject> {
+    check(written.size == read.size) { "${written.size} warnings read as ${read.size}" }
+    return written.zip(read) { json, warning ->
+        val payload = json.jsonObject["payload"] as? JsonObject
+        val counted = (payload?.get("count") as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
+        val told = when {
+            warning.count != null -> JsonObject(payload.orEmpty() + ("count" to JsonPrimitive(warning.count)))
+            counted != null -> JsonObject(payload.orEmpty() - "count")
+            else -> payload
+        }
+        JsonObject(json.jsonObject + ("code" to JsonPrimitive(warning.code)) + listOfNotNull(told?.let { "payload" to it }))
+    }
+}
 
 private fun written(block: ArtifactBody.Block) = JsonObject(
     listOfNotNull(
