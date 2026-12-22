@@ -1,9 +1,12 @@
 package campuslife.android.ui
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * "빠른 기록" (#15 decision 6): the text being typed, which [keep] makes a Capture of its note alone. The text is the
@@ -25,11 +28,31 @@ class QuickNoteModel(private val keep: (String) -> Unit, private val scope: Coro
 
     val state: StateFlow<State> = current.asStateFlow()
 
-    fun open() = Unit
+    fun open() = current.update { it.copy(open = true, kept = null) }
 
-    fun close() = Unit
+    /** The form closes; what was typed waits for it to open again. */
+    fun close() = current.update { it.copy(open = false) }
 
-    fun type(text: String) = Unit
+    /** While the text is stored it takes no typing. */
+    fun type(text: String) = current.update { if (it.saving) it else it.copy(text = text) }
 
-    fun save() = Unit
+    /** Keeps the text as typed, once however often it is asked. */
+    fun save() {
+        val asked = current.value
+        if (!asked.savable || !current.compareAndSet(asked, asked.copy(saving = true, kept = null))) return
+        scope.launch {
+            val kept = try {
+                keep(asked.text)
+                true
+            } catch (failure: Exception) {
+                Log.w(TAG, "a quick note was not kept", failure)
+                false
+            }
+            current.update { if (kept) State(kept = true) else it.copy(saving = false, kept = false) }
+        }
+    }
+
+    private companion object {
+        const val TAG = "QuickNoteModel"
+    }
 }
