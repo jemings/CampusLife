@@ -188,7 +188,7 @@ class AppGraph(
 
     /** Home (#15 decision 5), and the quick note typed there (decision 6). */
     val home: HomeModel by lazy {
-        HomeModel(Campus(items).observe(), agenda, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        HomeModel(Campus(items).observe(), agenda, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { onTimeSet(it::lookAgain) }
     }
 
     val quickNote: QuickNoteModel by lazy {

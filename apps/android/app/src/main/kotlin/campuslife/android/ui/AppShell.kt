@@ -87,7 +87,7 @@ fun AppShell(
 }
 
 private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->
-    val placed = measurable.measure(room.copy(maxHeight = room.maxHeight))
+    val placed = measurable.measure(room.copy(maxHeight = room.maxHeight / 2))
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 

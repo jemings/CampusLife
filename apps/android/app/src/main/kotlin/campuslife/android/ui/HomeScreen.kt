@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
@@ -102,6 +104,7 @@ fun HomeScreen(
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
     val typing by note.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     val start = rememberRecordStart(record::start)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) onImport(it) }
     if (typing.open) {
@@ -114,6 +117,7 @@ fun HomeScreen(
         HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, awaiting, typing.kept),
         HomeActions(
             onRecord = { courseId ->
+                record.choose(courseId)
                 start.tap()
             },
             onPhoto = onPhoto,
@@ -220,7 +224,7 @@ private fun NextClass(shown: HomeShown) = HomeCard {
 @Composable
 private fun RecordButton(shown: HomeShown, actions: HomeActions, modifier: Modifier) {
     val next = shown.board?.next
-    if (shown.recording && next == null) {
+    if (shown.recording) {
         Button(onClick = { actions.onGo(Destination.RECORD) }, modifier) { Text(stringResource(R.string.home_recording)) }
     } else if (next != null) {
         Column(modifier) {

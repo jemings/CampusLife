@@ -88,14 +88,14 @@ class MainActivity : ComponentActivity() {
                             graph.record,
                             graph.quickNote,
                             linked = if (pairingRead) pairingState.linked != null else null,
-                            toSend = awaiting,
-                            awaiting = toSend,
+                            toSend = toSend,
+                            awaiting = awaiting,
                             onPhoto = ::takePhoto,
                             onImport = {
                                 graph.capture.import(it)
                                 tab = Destination.CAPTURE
                             },
-                            onOpenItem = { tab = Destination.AGENDA },
+                            onOpenItem = ::openItem,
                             onGo = { tab = it },
                         )
                         Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
