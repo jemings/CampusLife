@@ -52,6 +52,7 @@ import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.InboxModel.Press
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.Capture
 import campuslife.wire.Cell
@@ -166,39 +167,39 @@ fun InboxPanes(
 private fun Editor(id: String, edit: InboxModel.Edit, shown: Review.Shown, actions: InboxActions, begun: InboxModel.Begun, pressed: Set<String>) {
     val card = shown.card(id)
     if (card?.form == null || begun.isGone(id, shown)) {
-        GoneEdit(edit, onClose = actions::close)
+        KeptEdit(edit, gone = !shown.awaits(id), onClose = actions::close)
         return
     }
     AcceptEditor(
         card,
         edit,
         busy = id in begun.storing || id in pressed,
-        notSent = id in begun.failed,
+        notSent = begun.failed[id] == Press.ACCEPT,
         onChange = actions::change,
-        onAccept = { actions.accept(id, edit.changes) },
+        onAccept = { actions.accept(id) },
         onCancel = actions::close,
     )
 }
 
-/** Whether the Suggestion [id] takes no accept any more: decided elsewhere, or no longer on this device. */
-private fun InboxModel.Begun.isGone(id: String, shown: Review.Shown): Boolean {
-    if (id in storing) return false
-    val card = shown.card(id)
-    return card?.form == null || !card.decision.takesDecision()
-}
+/** Whether what was begun on the Suggestion or the Capture [id] can no longer be sent: decided elsewhere, or gone from the Hub. */
+private fun InboxModel.Begun.isGone(id: String, shown: Review.Shown): Boolean =
+    id !in storing && !shown.takesDecision(id) && !shown.awaits(id)
 
-/** What was typed on a card that takes no accept any more: it says so, and what was typed can still be read and copied. */
+/**
+ * What was typed on a card that is not here to be edited, which can still be read and copied: it says whether the card is
+ * [gone] and takes no accept any more, or has only not come from the Hub again, and then there is nothing to close it with.
+ */
 @Composable
-private fun GoneEdit(edit: InboxModel.Edit, onClose: () -> Unit) {
+private fun KeptEdit(edit: InboxModel.Edit, gone: Boolean, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(edit.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.inbox_gone), color = MaterialTheme.colorScheme.error)
+        if (gone) Text(stringResource(R.string.inbox_gone), color = MaterialTheme.colorScheme.error) else Text(stringResource(R.string.inbox_awaited))
         SelectionContainer {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((cell, value) in edit.changes) Text("${stringResource(InboxNames.cell(cell))} · ${said(value)}")
             }
         }
-        OutlinedButton(onClick = onClose) { Text(stringResource(R.string.create_lost_dismiss)) }
+        if (gone) OutlinedButton(onClick = onClose) { Text(stringResource(R.string.create_lost_dismiss)) }
     }
 }
 
@@ -216,19 +217,18 @@ private fun said(value: CellValue): String = when (value) {
 @Composable
 private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxActions, onEdit: (String, String) -> Unit): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp)
-    val captures = shown.captures.mapTo(HashSet()) { it.id }
     return buildList {
         for ((id, edit) in begun.edits) {
             if (id == begun.open || id in begun.storing) continue
             val gone = begun.isGone(id, shown)
-            if (!gone && id !in begun.failed) continue
+            if (!gone && begun.failed[id] != Press.ACCEPT) continue
             val text = stringResource(if (gone) R.string.inbox_edit_gone else R.string.inbox_edit_lost, edit.name)
             val end = if (gone) actions::forget else actions::dismissFailed
             add(StatusLine("edit:$id:$gone") { ToldLine(text, edit.name, { end(id) }, line, onOpen = { onEdit(id, edit.name) }) })
         }
         for ((id, make) in begun.makes) {
             if (id in begun.storing || make.title.isBlank()) continue
-            val gone = id !in captures
+            val gone = begun.isGone(id, shown)
             if (!gone && id !in begun.failed) continue
             val text = stringResource(if (gone) R.string.inbox_capture_gone else R.string.inbox_make_lost, make.title)
             val end = if (gone) actions::forget else actions::dismissFailed
@@ -236,9 +236,11 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         }
         for (card in shown.cards) {
             val id = card.suggestion.id
-            if (id !in begun.failed || id in begun.edits || !card.decision.takesDecision()) continue
+            val lost = begun.failed[id] ?: continue
+            // An accept with edits is told with them, above.
+            if ((lost == Press.ACCEPT && id in begun.edits) || !card.decision.takesDecision()) continue
             val name = nameOf(card)
-            val text = stringResource(R.string.inbox_decision_lost, name)
+            val text = stringResource(if (lost == Press.DISMISS) R.string.inbox_dismiss_lost else R.string.inbox_decision_lost, name)
             add(StatusLine("decision:$id") { ToldLine(text, name, { actions.dismissFailed(id) }, line) })
         }
     }
@@ -449,6 +451,7 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, begun: InboxMod
                 stringResource(R.string.inbox_refused, stringResource(InboxNames.reason(decision.reason))),
                 color = MaterialTheme.colorScheme.error,
             )
+            if (decision.edited) Text(stringResource(R.string.inbox_refused_edits))
             if (id in begun.again) {
                 decisions()
             } else {
@@ -500,7 +503,7 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
             capture.userNote?.let { Text(it) }
             DraftField(
                 value = making.title,
-                onValueChange = { actions.type(capture.id, making.copy(title = it)) },
+                onValueChange = { title -> actions.type(capture.id) { it.copy(title = title) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.inbox_make_title)) },
                 enabled = !pressed,
@@ -510,16 +513,15 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
                 for (each in Review.MADE_KINDS) {
                     FilterChip(
                         selected = making.kind == each.value,
-                        onClick = { actions.type(capture.id, making.copy(kind = each.value)) },
+                        onClick = { actions.type(capture.id) { it.copy(kind = each.value) } },
                         label = { Text(kindName(each)) },
                         enabled = !pressed,
                     )
                 }
             }
-            val chosen = making.kind
             Button(
-                onClick = { if (chosen != null) actions.makeItem(capture.id, making.title.trim(), ItemKind(chosen)) },
-                enabled = making.title.isNotBlank() && chosen != null && !pressed,
+                onClick = { actions.makeItem(capture.id) },
+                enabled = making.title.isNotBlank() && making.kind != null && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }
     }

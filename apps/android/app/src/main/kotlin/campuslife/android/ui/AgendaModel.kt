@@ -159,7 +159,7 @@ class AgendaModel(
             val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch
             endUndo(itemId)
-            if (outcome == Written.FAILED) editor.tellFailed(itemId)
+            if (outcome.failed) editor.tellFailed(itemId)
         }
     }
 

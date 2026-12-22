@@ -201,7 +201,7 @@ class ItemEditor(
         write(view, changes, seen) { outcome ->
             when (outcome) {
                 Written.STORED -> dueDraft.compareAndSet(saving, null)
-                Written.FAILED -> dueDraft.compareAndSet(saving, draft)
+                Written.FAILED, Written.BROKEN -> dueDraft.compareAndSet(saving, draft)
                 Written.GONE -> Unit
             }
         }
@@ -260,7 +260,7 @@ class ItemEditor(
         scope.launch {
             try {
                 val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }
-                if (outcome == Written.FAILED) {
+                if (outcome.failed) {
                     mine.forEach { (at, kept) -> own.remove(at, kept) }
                     tellFailed(view.id)
                 }

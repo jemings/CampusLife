@@ -102,6 +102,7 @@
     <string name="campus_notice_bad_credits">학점은 숫자로 넣으세요.</string>
     <string name="campus_notice_no_weekday">요일을 하나 이상 고르세요.</string>
     <string name="campus_notice_failed">저장하지 못했습니다. 저장 공간을 확인하고 다시 누르세요.</string>
+    <string name="campus_notice_broken">저장하지 못했습니다. 적은 것은 그대로 있습니다.</string>
     <string name="campus_none_open">목록에서 학기나 과목을 누르면 여기에서 고칩니다.</string>
     <string name="campus_gone">다른 곳에서 지워져 고친 것을 저장할 수 없습니다.</string>
     <string name="campus_edit_gone">‘%1$s’ 항목은 다른 곳에서 지워져 고치던 것을 저장할 수 없습니다.</string>

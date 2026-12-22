@@ -49,13 +49,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         tab = savedInstanceState?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
+        // The Item open and what was typed on the Inbox are the models', which a process the system killed lost.
+        if (graph.beginsProcess() && savedInstanceState != null) {
+            savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
+            savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
+        }
         if (savedInstanceState == null) {
             chooseCourse(intent)
             showItem(intent)
-        } else {
-            // The Item open and what was typed on the Inbox are the models', which a process the system killed lost.
-            savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
-            savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
         }
         val pairing = graph.pairing
         pairing.load()
@@ -141,7 +142,11 @@ class MainActivity : ComponentActivity() {
         (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
-    /** Public so a test hands it an intent as the system does when a notification is tapped while the app runs. */
+    /**
+     * A notification's intent while there is an activity, which every one comes to (launchMode); after the process is gone,
+     * once [onCreate] has taken what was saved. The launcher's changes nothing shown. Public so a test hands it an intent
+     * as the system does.
+     */
     public override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

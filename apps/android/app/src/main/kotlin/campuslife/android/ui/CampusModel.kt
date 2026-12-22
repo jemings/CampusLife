@@ -3,6 +3,8 @@ package campuslife.android.ui
 import campuslife.android.alarm.AlarmSettings
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
+import campuslife.android.data.FeedRead
+import campuslife.android.data.over
 import campuslife.wire.CourseFields
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
@@ -106,6 +108,8 @@ class CampusModel(
     private val scope: CoroutineScope,
     /** The zone of new dates and slots (D11): the display zone. */
     private val zone: String = DISPLAY_ZONE,
+    /** How much of the Hub's feed the cache holds. */
+    feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) {
     /** What is typed on a term or a course, a new one when its [id] is null. */
     sealed interface Editing {
@@ -124,7 +128,7 @@ class CampusModel(
         val key: String get() = "${if (this is Term) "term" else "course"}:${id.orEmpty()}"
     }
 
-    enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, SAVED, REMOVED }
+    enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
 
     /** An editor: what it [began] with, and what is typed since. */
     data class Form(
@@ -134,7 +138,10 @@ class CampusModel(
         val storing: Boolean = false,
         /** Why its last save was not stored. */
         val notice: Notice? = null,
-    )
+    ) {
+        /** Something is typed on it that is not on its way to the store. */
+        val changed: Boolean get() = !storing && typed != began
+    }
 
     /** The editors: the one open, and those another was opened over with something typed, or closed as they were stored. */
     data class Forms(
@@ -150,8 +157,9 @@ class CampusModel(
 
     val forms: StateFlow<Forms> = editors.asStateFlow()
 
-    val timetable: StateFlow<Campus.Timetable> =
-        campus.observe().stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
+    /** An editor's term or course was here as it opened, in this process, so it is missing for no reading an earlier one began. */
+    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(whole = read != FeedRead.AGAIN) }
+        .stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
 
     private val leading = MutableStateFlow(classAlarms().leadMinutes.toString())
 
@@ -270,6 +278,7 @@ class CampusModel(
                 Written.STORED -> null
                 Written.GONE -> Notice.REFUSED
                 Written.FAILED -> Notice.FAILED
+                Written.BROKEN -> Notice.BROKEN
             }
             editors.update { now ->
                 if (why == null) now.without(form.began.key).copy(done = stored) else now.with(form.copy(notice = why))

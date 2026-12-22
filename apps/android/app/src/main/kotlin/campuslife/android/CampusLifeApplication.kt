@@ -73,6 +73,7 @@ import campuslife.wire.OriginType
 import java.io.File
 import java.time.Clock
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -122,6 +123,15 @@ class AppGraph(
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
+    private val begun = AtomicBoolean()
+
+    /**
+     * True once, for the first activity of the process: it alone takes what a process before saved, and ends the chance
+     * whether or not there was any. A model with nothing in it is no sign of a new process, as one that stored all it had
+     * is the same.
+     */
+    fun beginsProcess(): Boolean = begun.compareAndSet(false, true)
+
     /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
     internal val db by lazy {
         Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).addCallback(OriginalsGuard(files)).build()
@@ -204,7 +214,7 @@ class AppGraph(
     }
 
     val campus: CampusModel by lazy {
-        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), feed = store.feed)
     }
 
     val sync: SyncRunner = SyncRunner { unmetered -> link.sync(unmetered || largeAllowed()) }
@@ -245,6 +255,7 @@ class AppGraph(
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
+            store.feed,
         )
     }
 
@@ -265,7 +276,10 @@ class AppGraph(
 
     /** The Inbox tab (#64); a decision queued starts the passes again, as a write of user data does. */
     val inbox: InboxModel by lazy {
-        InboxModel(Review(db, ZoneId.of(Campus.DISPLAY_ZONE)) { link.wrote() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        InboxModel(
+            Review(db, ZoneId.of(Campus.DISPLAY_ZONE), store.feed) { link.wrote() },
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
     }
 
     val capture: CaptureModel by lazy {

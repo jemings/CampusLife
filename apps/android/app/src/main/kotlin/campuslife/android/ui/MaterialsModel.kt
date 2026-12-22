@@ -2,7 +2,9 @@ package campuslife.android.ui
 
 import android.net.Uri
 import android.util.Log
+import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.over
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.wire.Locator
@@ -81,7 +83,8 @@ data class CitedPage(val blob: String, val page: Int) {
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
- * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named.
+ * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named, and
+ * [feed] how much of the Hub's feed it holds.
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -90,6 +93,7 @@ class MaterialsModel(
     private val discard: (Uri) -> Unit,
     private val scope: CoroutineScope,
     private val named: (sha256: String) -> MaterialShelf.Named,
+    private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) : MaterialActions {
     /** What an open is for. */
     enum class Purpose { View, Export }
@@ -155,11 +159,17 @@ class MaterialsModel(
     /** The open the user started, null while the list shows. */
     val session: StateFlow<Session?> = current.asStateFlow()
 
-    /** Whether the file open is no longer among the Hub's, as told while a screen shows it: its copy here still opens. */
+    /**
+     * Whether the file open is no longer among the Hub's, as told while a screen shows it: its copy here still opens. One
+     * that is only not here again yet, as after an epoch change, is not told of.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     val removed: StateFlow<Boolean> = current.map { (it?.subject as? Subject.Shelved)?.entry?.attachment?.id }
         .distinctUntilChanged()
-        .flatMapLatest { open -> if (open == null) flowOf(false) else shelf.map { files -> files.none { it.attachment.id == open } } }
+        .flatMapLatest { open ->
+            if (open == null) return@flatMapLatest flowOf(false)
+            feed.over(shelf) { files, read -> read != FeedRead.AGAIN && files.none { it.attachment.id == open } }
+        }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), false)
 
     /** Guards [running] and the session it sets, so a step that comes as the user closes is not shown after. */
