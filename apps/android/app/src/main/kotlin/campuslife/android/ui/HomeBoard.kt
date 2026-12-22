@@ -20,7 +20,7 @@ data class HomeBoard(
     val now: Instant,
     /** Whether there is any course to have a class of. */
     val hasCourses: Boolean,
-    /** The class going on, or else the next one, however far; null when no course has one to come. */
+    /** Of the classes going on the one that started last, or else the next one, however far; null when none is to come. */
     val next: Meeting?,
     /** Today's classes, those over too, in the order they start. */
     val today: List<Meeting>,
@@ -47,7 +47,9 @@ data class HomeBoard(
             // A slot in another zone may meet on the day before or after its day in Seoul.
             val week = meetings(timetable) { slot -> slot.occurrences(monday.minusDays(1), sunday.plusDays(1)) }
                 .filter { dayOf(it) in monday..sunday }
-            val next = meetings(timetable) { it.comingAt(now) }.firstOrNull { it.end > now }
+            val left = meetings(timetable) { it.comingAt(now) }.filter { it.end > now }
+            val coming = left.firstOrNull { it.start > now }
+            val next = left.filter { it.start <= now }.maxByOrNull { it.start } ?: coming
             val midnight = day.plusDays(1).atStartOfDay(SEOUL).toInstant()
             return HomeBoard(
                 now = now,
@@ -57,20 +59,20 @@ data class HomeBoard(
                 thisWeek = week.size,
                 agenda = agenda,
                 remaining = agenda.rows.filter { it.checkable && !it.checked }.distinctBy { it.itemId }.size,
-                until = next?.let { minOf(midnight, if (it.start > now) it.start else it.end) } ?: midnight,
+                until = listOfNotNull(midnight, coming?.start, next?.end).min(),
             )
         }
 
         private fun dayOf(meeting: Meeting): LocalDate = meeting.start.atZone(SEOUL).toLocalDate()
 
-        /** What [expand] gives of each slot, in the order they start; two slots of a course that start together are one class. */
+        /** What [expand] gives of each slot, in the order they start; of two slots of a course that start together, the longer. */
         private fun meetings(timetable: Campus.Timetable, expand: (LocalTimeRule) -> List<Occurrence>): List<Meeting> =
             timetable.courses.flatMap { course ->
                 course.fields.scheduleSlots.orEmpty()
                     // A slot in a zone this device does not know has no classes here, as in the alarms (AlarmPlanner).
                     .flatMap { slot -> runCatching { expand(slot) }.getOrDefault(emptyList()) }
                     .map { Meeting(course.id, course.title, course.fields.room, it.start, it.end) }
-            }.distinctBy { it.courseId to it.start }.sortedWith(compareBy({ it.start }, { it.title }, { it.courseId }))
+            }.sortedByDescending { it.end }.distinctBy { it.courseId to it.start }.sortedWith(compareBy({ it.start }, { it.title }, { it.courseId }))
 
         /**
          * The slot's meetings of the first eight days it has from the day before [now]: a slot meets each week, so its
