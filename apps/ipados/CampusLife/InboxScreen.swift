@@ -5,9 +5,9 @@ import Wire
 
 /// "Inbox": the Suggestions to decide, the unclassified Captures, and what this device decided (#16 PR8 decision 12, as
 /// Android's ui/InboxScreen). The screen hands decisions to Review; a press waits for the Inbox to show its decision
-/// before the card takes another, so two presses queue one Mutation. The card being edited is read from the Inbox each
-/// time, and the editor goes once that card takes no decision. Of an excerpt the screen keeps only the state of its
-/// fetch: what was read stays in Excerpts alone, which drops it at a clear of the copies and past its last 256 asks.
+/// before the card takes another, so two presses queue one Mutation. What a window has of its own is in the InboxWindow it
+/// makes here. Of an excerpt the screen keeps only the state of its fetch: what was read stays in Excerpts alone, which
+/// drops it at a clear of the copies and past its last 256 asks.
 @MainActor
 final class InboxScreen: ObservableObject {
     enum Notice: Equatable {
@@ -22,12 +22,6 @@ final class InboxScreen: ObservableObject {
     /// The cards and captures pressed whose decision the Inbox does not show yet.
     @Published private(set) var pressed: Set<String> = []
     @Published var notice: Notice?
-    /// The card the accept editor is open on, by id.
-    @Published private(set) var editing: String?
-    /// The edited card whose accept the store has not answered yet.
-    @Published private(set) var accepting: String?
-    /// The edited card whose accept the Outbox did not take: told in the editor, which stays with its changes.
-    @Published private(set) var notSent: String?
     /// The refused cards whose "다시 결정" was pressed: they offer their decisions again.
     @Published private(set) var again: Set<String> = []
     /// Of each excerpt asked, the state of its fetch while nothing read of it is kept: coming, large, unavailable.
@@ -118,51 +112,16 @@ final class InboxScreen: ObservableObject {
         press(id, tells: true, { try review.dismiss(id) }, { _ in })
     }
 
-    /// Opens the accept editor on card.
-    func edit(_ card: Review.Card) {
-        editing = card.id
-        notSent = nil
-    }
-
-    /// The card the editor shows, as the Inbox shows it now: nil once it takes no decision, unless its own accept is on
-    /// its way or was not taken (Android's InboxList).
-    var edited: Review.Card? {
-        guard let id = editing, let card = shown?.card(id), card.form != nil else { return nil }
-        guard card.decision.isOpen || id == accepting || id == notSent else { return nil }
-        return card
-    }
-
-    /// Whether the edited card waits on the store.
-    var busy: Bool {
-        guard let id = editing else { return false }
-        return id == accepting || pressed.contains(id)
-    }
-
-    func closeEditor() {
-        editing = nil
-        notSent = nil
-    }
-
-    /// Accepts the edited card with the edits changes make: the editor closes once the Outbox takes it, and says so
-    /// in itself, its changes kept, when the Outbox does not.
-    func acceptEdited(_ changes: [Cell: CellValue]) {
-        guard let card = edited, !busy else { return }
+    /// Accepts the card id with changes, for an editor, which tells itself whether the Outbox took it.
+    func accept(_ id: String, changes: [Cell: CellValue], then: @escaping @MainActor (Bool) -> Void) {
         let review = review
-        let id = card.id
-        notSent = nil
-        accepting = id
-        press(id, tells: false, { try review.accept(id, changes: changes) }, { [weak self] queued in
-            guard let self else { return }
-            accepting = nil
-            if queued { closeEditor() } else { notSent = id }
-        })
+        press(id, tells: false, { try review.accept(id, changes: changes) }, then)
     }
 
-    /// Makes an Item of kind titled title from capture.
-    func make(_ capture: Wire.Capture, title: String, kind: ItemKind) {
+    /// Makes an Item of kind titled title from the capture id; then is told whether it was made.
+    func make(_ id: String, title: String, kind: ItemKind, then: @escaping @MainActor (Bool) -> Void) {
         let review = review
-        let id = capture.id
-        press(id, tells: true, { try review.makeItem(captureID: id, title: title, kind: kind) != nil }, { _ in })
+        press(id, tells: true, { try review.makeItem(captureID: id, title: title, kind: kind) != nil }, then)
     }
 
     /// Runs decide for id unless id was pressed and not shown yet; tells says whether a decision not taken is told on
@@ -244,7 +203,11 @@ final class InboxScreen: ObservableObject {
 final class AcceptEditor: ObservableObject {
     let card: Review.Card
     let form: AcceptForm
-    @Published var changes: [Cell: CellValue] = [:]
+    @Published var changes: [Cell: CellValue] = [:] {
+        didSet { if isChanged { wasChanged = true } }
+    }
+    /// The user changed something here, whether it is as it was again or not.
+    private(set) var wasChanged = false
     @Published private(set) var asking = false
     private let leave: () -> Void
 
@@ -299,11 +262,13 @@ final class AcceptEditor: ObservableObject {
         return false
     }
 
-    /// Whether the user changed what goes out: a proposal that breaks a rule as it came is no change of theirs.
+    /// Whether the user changed what goes out: a proposal that breaks a rule as it came is no change of theirs. A text
+    /// cleared is one, though the proposal's goes out until another is typed.
     var isChanged: Bool {
-        guard changes.contains(where: { differs($0, $1) }) else { return false }
+        let changed = changes.filter { differs($0, $1) }
+        if changed.values.contains(.text("")) { return true }
         if case .ok(nil)? = judged { return false }
-        return true
+        return !changed.isEmpty
     }
 
     /// Whether value is other than what cell opened with. A text field writes back the text it shows as it is entered.

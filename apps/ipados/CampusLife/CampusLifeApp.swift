@@ -122,6 +122,8 @@ struct RootView: View {
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
+    /// What is typed here to pair with a Hub.
+    @State private var pairing = PairingDraft()
     /// The unsaved text of this window's editors.
     @StateObject private var text: WindowText
 
@@ -219,7 +221,7 @@ struct RootView: View {
             case .alarms:
                 AlarmsView(screen: services.alarms)
             case .link:
-                PairingView(screen: services.pairing)
+                PairingView(screen: services.pairing, draft: $pairing)
             case .sync:
                 SyncView(status: services.status)
             case .storage:
@@ -243,6 +245,7 @@ struct RootView: View {
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
+            if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
         }
         .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
         .onChange(of: routes.route) { takeRoute() }

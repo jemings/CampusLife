@@ -2,8 +2,9 @@ import CampusLifeKit
 import SwiftUI
 
 /// What one window does with a screen that comes to it while text is typed there (#176 decision 3). The note's editors,
-/// the accept editor and a conflict's "새로 쓰기" join with keepsText(_:); the window asks nothing else. While one of them
-/// is changed a tapped reminder's Item waits, and a file another app opened here is taken in without moving the window.
+/// the accept editor and a conflict's "새로 쓰기" join with keepsText(_:), a capture's title and the Hub's address with
+/// keepsText(while:); the window asks nothing else. While one of them is changed a tapped reminder's Item waits, and a file
+/// another app opened here is taken in without moving the window.
 @MainActor
 final class WindowText: ObservableObject {
     @Published private(set) var unsaved = UnsavedText()
@@ -63,18 +64,24 @@ final class WindowText: ObservableObject {
 extension View {
     /// Joins an editor to its window: typed while its text differs from what it opened with. From the first change until
     /// the editor closes the window stays with it, a text cleared to be typed again too, and shows what waits for it.
-    func keepsText(_ typed: Bool) -> some View { modifier(KeptText(typed: typed)) }
+    func keepsText(_ typed: Bool) -> some View { modifier(KeptText(typed: typed, closes: true)) }
+
+    /// Joins an input that no editor closes over, as a title in the Inbox: the window stays with it for as long as typed
+    /// says that something is.
+    func keepsText(while typed: Bool) -> some View { modifier(KeptText(typed: typed, closes: false)) }
 }
 
 private struct KeptText: ViewModifier {
     let typed: Bool
+    /// The text is over as this closes, not as typed ends.
+    let closes: Bool
     @EnvironmentObject private var window: WindowText
     @State private var editor = UUID()
 
     func body(content: Content) -> some View {
         content
             .onChange(of: typed, initial: true) { _, typed in
-                if typed { window.changed(editor) }
+                if typed { window.changed(editor) } else if !closes { window.closed(editor) }
             }
             .onDisappear { window.closed(editor) }
             .safeAreaInset(edge: .bottom) {

@@ -441,13 +441,14 @@ final class InboxScreenTests {
         let id = try suggestion(Self.note("메모"))
         let screen = screen()
         screen.reload()
-        screen.edit(try card(screen, id))
-        #expect(screen.edited?.id == id)
+        let window = screen.window()
+        window.edit(try card(screen, id))
+        #expect(window.open?.card.id == id)
 
         _ = try review.dismiss(id)
         screen.reload()
 
-        #expect(screen.edited == nil)
+        #expect(window.open == nil)
     }
 
     /// #16 PR8c review: an edited accept the Outbox does not take is told in the editor, which stays with its changes;
@@ -456,28 +457,31 @@ final class InboxScreenTests {
         let id = try suggestion(Self.note("메모"))
         let screen = screen()
         screen.reload()
-        screen.edit(try card(screen, id))
+        let window = screen.window()
+        window.edit(try card(screen, id))
         _ = try review.dismiss(id)
 
-        screen.acceptEdited([.title: .text("메모 (고침)")])
+        window.open?.editor.changes[.title] = .text("메모 (고침)")
+        window.accept()
 
-        #expect(screen.notSent == id)
-        #expect(screen.edited?.id == id)
+        #expect(window.notSent)
+        #expect(window.open?.card.id == id)
         #expect(screen.notice == nil)
-        #expect(!screen.busy)
+        #expect(!window.busy)
     }
 
     @Test func anEditedAcceptTakenClosesTheEditor() throws {
         let id = try suggestion(Self.note("메모"))
         let screen = screen()
         screen.reload()
-        screen.edit(try card(screen, id))
+        let window = screen.window()
+        window.edit(try card(screen, id))
 
-        screen.acceptEdited([.title: .text("메모 (고침)")])
+        window.open?.editor.changes[.title] = .text("메모 (고침)")
+        window.accept()
 
-        #expect(screen.edited == nil)
-        #expect(screen.editing == nil)
-        #expect(screen.notSent == nil)
+        #expect(window.open == nil)
+        #expect(!window.notSent)
         #expect(try queued() == 1)
     }
 
@@ -543,6 +547,51 @@ final class InboxScreenTests {
         window.open?.editor.changes[.title] = .text("메모 (고침)")
         window.leave()
         #expect(window.open?.editor.changes[.title] == .text("메모 (고침)"))
+    }
+
+    /// #219 review 9: a title is of the window it is typed in, and only of the captures the Inbox still shows. The window
+    /// stays with it from the first letter until its Item is made, and while a cleared one is typed again.
+    @Test func aCapturesTitleIsItsWindowsUntilTheItemIsMade() throws {
+        let id = try capture()
+        let screen = screen()
+        screen.reload()
+        let first = screen.window()
+        let second = screen.window()
+        first.type("", for: id)
+        #expect(!first.isTitling(focused: id))
+
+        first.type("스터디", for: id)
+        first.choose(.event, for: id)
+        #expect(first.isTitling(focused: nil))
+        #expect(second.making(of: id) == InboxWindow.Making())
+        #expect(!second.isTitling(focused: id))
+
+        first.type("", for: id)
+        #expect(first.isTitling(focused: id))
+        #expect(!first.isTitling(focused: nil))
+
+        first.type("스터디 모임", for: id)
+        first.leave()
+        #expect(first.making(of: id).title == "스터디 모임")
+        first.make(id)
+
+        // The Item and its evidence.
+        #expect(try queued() == 2)
+        #expect(screen.captures.isEmpty)
+        #expect(!first.isTitling(focused: id))
+        #expect(first.making(of: id).title.isEmpty)
+    }
+
+    /// What was typed for a capture the store does not take stays (#205).
+    @Test func aTitleWhoseItemIsNotMadeStays() throws {
+        let id = try capture()
+        let screen = screen(StoreWork(gate: Locked(), run: { $0() }))
+        let window = screen.window()
+        window.type("스터디 모임", for: id)
+
+        window.make(id)
+
+        #expect(window.making(of: id).title == "스터디 모임")
     }
 
     struct Locked: StoreGate {
