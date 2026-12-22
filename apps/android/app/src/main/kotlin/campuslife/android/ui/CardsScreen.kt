@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -82,7 +83,8 @@ fun CardsScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
     val page by sources.citations.session.collectAsStateWithLifecycle()
-    var quitting by rememberSaveable { mutableStateOf<Quitting?>(null) }
+    // Pressed for while another review goes on, and not begun yet.
+    var wanted by rememberSaveable { mutableStateOf<Wanted?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     MaterialExport(sources.citations, page)
     val deck = shown
@@ -94,20 +96,22 @@ fun CardsScreen(
     val round = state.round?.takeIf { state.open }
     // An original being saved stays until that is told, and no review takes its place.
     val opens = cited?.exporting != true
-    val inPlaceOfPage: (() -> Unit) -> Unit = { shows ->
-        if (opens) sources.citations.close()
-        shows()
+    val closePage = { if (opens) sources.citations.close() }
+    val begin: (Wanted) -> Unit = {
+        if (model.start(it.course, it.every)) {
+            wanted = null
+            closePage()
+        }
     }
-    val begin: (Wanted) -> Unit = { inPlaceOfPage { model.start(it.course, it.every) } }
-    quitting?.let { (front, wanted) ->
-        AskToQuit(
-            front,
-            onQuit = {
-                quitting = null
-                begin(wanted)
-            },
-            onKeep = { quitting = null },
-        )
+    val going = state.round?.takeIf { it.card != null }
+    wanted?.let { asked ->
+        val leave = { wanted = null }
+        when {
+            deck.again -> NoneBegins(R.string.cards_again, leave)
+            deck.next(asked.course, asked.every) == null -> NoneBegins(R.string.cards_quit_nothing, leave)
+            going == null -> LaunchedEffect(asked, deck) { begin(asked) }
+            else -> AskToQuit(going.front, onQuit = { begin(asked) }, onKeep = leave)
+        }
     }
     BackHandler(enabled = round != null && cited == null, onBack = model::close)
     Panes(
@@ -129,11 +133,11 @@ fun CardsScreen(
                     opens,
                     list,
                     Modifier.weight(1f),
-                    onStart = { wanted ->
-                        val going = state.round?.takeIf { it.card != null }
-                        if (going == null) begin(wanted) else quitting = Quitting(going.front, wanted)
+                    onStart = { if (going == null) begin(it) else wanted = it },
+                    onResume = {
+                        closePage()
+                        model.resume()
                     },
-                    onResume = { inPlaceOfPage(model::resume) },
                     onOpenItem = onOpenItem,
                 )
             }
@@ -154,17 +158,30 @@ fun CardsScreen(
 /** A review pressed for: of the cards due of [course], or of all; with [every], of those not due too. */
 private data class Wanted(val course: String?, val every: Boolean) : Serializable
 
-/** Whether to lose the place at the card [front] to the review [wanted] is asked, and not answered yet. */
-private data class Quitting(val front: String, val wanted: Wanted) : Serializable
-
+/** Whether to lose the place at the card [front] to another review. */
 @Composable
 private fun AskToQuit(front: String, onQuit: () -> Unit, onKeep: () -> Unit) {
     AlertDialog(
         onDismissRequest = onKeep,
         title = { Text(stringResource(R.string.cards_quit)) },
-        text = { Text(stringResource(R.string.cards_quit_loses, front)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.cards_quit_loses, front))
+                Text(stringResource(R.string.cards_quit_keeps))
+            }
+        },
         confirmButton = { TextButton(onClick = onQuit) { Text(stringResource(R.string.cards_quit_yes)) } },
         dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.cards_quit_no)) } },
+    )
+}
+
+/** [why] the review pressed for does not begin now. */
+@Composable
+private fun NoneBegins(@StringRes why: Int, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = { Text(stringResource(why)) },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cards_end)) } },
     )
 }
 
@@ -188,6 +205,14 @@ private fun wordsOf(reason: RejectReason?): Int = when (reason) {
     RejectReason.SCHEMA -> R.string.cards_refused_ahead
     RejectReason.LINK_TARGET_MISSING -> R.string.cards_refused_gone
     else -> R.string.cards_refused_other
+}
+
+/** The same of the answer to the card asked about, which can be answered again there. */
+@StringRes
+private fun answerWordsOf(reason: RejectReason?): Int = when (reason) {
+    RejectReason.SCHEMA -> R.string.cards_answer_refused_ahead
+    RejectReason.LINK_TARGET_MISSING -> R.string.cards_answer_refused_gone
+    else -> R.string.cards_answer_refused_other
 }
 
 @Composable
@@ -251,6 +276,7 @@ private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: 
     }
     when {
         deck.size == 0 -> Text(stringResource(if (deck.whole) R.string.cards_none else R.string.cards_none_here))
+        deck.due.isEmpty() && !deck.whole -> Text(stringResource(R.string.cards_none_due_here))
         deck.due.isEmpty() -> Text(
             deck.nextOn?.let { stringResource(R.string.cards_none_due, dayOf(it, deck.today)) } ?: stringResource(R.string.cards_never_due),
         )
@@ -360,9 +386,6 @@ private fun Asked(
 ) {
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
-    card.refusalOf(Recalls.recallId(round.id, card.id))?.let {
-        Text(stringResource(R.string.cards_answer_refused, stringResource(wordsOf(it.reason))), color = MaterialTheme.colorScheme.error)
-    }
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
     if (!round.revealed) {
@@ -371,9 +394,14 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
+    if (round.revealed) RestsOn(card, deck, cited, sources)
+    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (round.revealed) {
+            card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason))) }
+            if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored))
+        }
+    }
     if (round.revealed) {
-        RestsOn(card, deck, cited, sources)
-        if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored))
         Text(stringResource(R.string.cards_how), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (rating in Rating.entries) Rate(card, rating, deck.today, enabled = !round.storing) { actions.rate(card.id, rating) }
