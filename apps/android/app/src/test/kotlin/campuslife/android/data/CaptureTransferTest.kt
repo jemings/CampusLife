@@ -634,6 +634,18 @@ class CaptureTransferTest {
         assertEquals(0, toSend())
     }
 
+    @Test
+    fun `a capture still open, as one a recording fills is, is not one to send until it is sealed`() {
+        fun toSend() = runBlocking { captures.observeToSend().first() }
+        val recording = captures.open(Origin(OriginType.RECORD))
+        captures.addFile(recording, ABC.byteInputStream(), photo)
+        assertEquals(0, toSend())
+
+        captures.seal(recording)
+
+        assertEquals(1, toSend())
+    }
+
     private fun sealedCapture(vararg contents: String): String {
         val id = captures.open(Origin(OriginType.CAMERA))
         for (content in contents) captures.addFile(id, content.byteInputStream(), photo)

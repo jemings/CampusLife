@@ -1,7 +1,13 @@
 package campuslife.android
 
 import android.Manifest
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -14,6 +20,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
+import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.campus.Campus
 import campuslife.android.record.Recordings
 import campuslife.wire.CourseFields
@@ -21,6 +28,7 @@ import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -113,6 +121,60 @@ class AppShellTest {
             compose.onAllNodes(more()).assertCountEquals(1)
             compose.onNodeWithText("https://laptop.example.invalid").assertExists()
         }
+    }
+
+    @Test
+    fun `what is typed and where stay as the keyboard takes the bar's place and gives it back`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.LINK)
+            compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
+            compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo()
+                .performTextInput("https://laptop.example.invalid")
+
+            for ((height, places) in listOf(300 to 0, 0 to 5)) {
+                scenario.keyboard(height)
+                compose.waitForIdle()
+
+                compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertIsFocused()
+                compose.onAllNodes(isPlace).assertCountEquals(places)
+            }
+        }
+    }
+
+    @Test
+    fun `the destination shown is in view in a rail too low for them all, as the window becomes it and as another is shown`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.SETTINGS)
+            RuntimeEnvironment.setFontScale(2f)
+            RuntimeEnvironment.setQualifiers("w600dp-h480dp")
+            scenario.recreate()
+            compose.waitForIdle()
+            assertInView(Destination.SETTINGS)
+
+            // The alarm's "녹음 시작" shows it without a tap on its place, which is above the view now.
+            scenario.onActivity { it.onNewIntent(Intent(AlarmScheduler.ACTION_RECORD)) }
+            compose.waitForIdle()
+            assertInView(Destination.RECORD)
+        }
+    }
+
+    @Test
+    fun `the row above names the destination shown when the bar has no place for it`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            for (destination in Destination.entries.filterNot { it.inBar }) {
+                compose.goTo(destination)
+                compose.onNode(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                        hasText(app.getString(destination.label)) and hasAnySibling(more()),
+                ).assertExists()
+            }
+        }
+    }
+
+    /** The whole of the place of [destination] shows, and as the one selected. */
+    private fun assertInView(destination: Destination) {
+        val node = compose.place(destination).assertIsSelected().fetchSemanticsNode()
+        assertEquals("$destination shows this much of its height", node.size.height, node.boundsInRoot.height.roundToInt())
     }
 
     /** The window made wide enough for a rail, and the activity made again for it, as the device unfolded. */
