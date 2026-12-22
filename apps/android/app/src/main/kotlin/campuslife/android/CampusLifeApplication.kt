@@ -60,11 +60,15 @@ import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
+import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PairingModel
+import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import java.io.File
 import java.time.Clock
 import java.time.ZoneId
@@ -178,11 +182,23 @@ class AppGraph(
 
     /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
     val agenda: AgendaModel by lazy {
-        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { model ->
-            // A clock, date or zone set on the device while the process lives turns the list's day at once (#117).
-            val changes = IntentFilter().apply { for (action in TIME_CHANGES) addAction(action) }
-            ContextCompat.registerReceiver(context, DayTurns(model), changes, ContextCompat.RECEIVER_NOT_EXPORTED)
-        }
+        // The list's day turns at once (#117).
+        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { onTimeSet(it::lookAgain) }
+    }
+
+    /** Home (#15 decision 5), and the quick note typed there (decision 6). */
+    val home: HomeModel by lazy {
+        HomeModel(Campus(items).observe(), agenda, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { onTimeSet(it::lookAgain) }
+    }
+
+    val quickNote: QuickNoteModel by lazy {
+        QuickNoteModel({ text -> captures.seal(captures.open(Origin(OriginType.MANUAL), userNote = text)) }, scope)
+    }
+
+    /** Runs [look] when the device's clock, date or zone is set while the process lives. */
+    private fun onTimeSet(look: () -> Unit) {
+        val changes = IntentFilter().apply { for (action in TIME_CHANGES) addAction(action) }
+        ContextCompat.registerReceiver(context, TimeSet(look), changes, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     val campus: CampusModel by lazy {
@@ -310,9 +326,8 @@ class AppGraph(
     }
 }
 
-/** The day of the "할 일" list read again when the device's clock, date or zone is set. */
-private class DayTurns(private val agenda: AgendaModel) : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = agenda.lookAgain()
+private class TimeSet(private val look: () -> Unit) : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = look()
 }
 
 private val TIME_CHANGES = listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)

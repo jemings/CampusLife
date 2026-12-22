@@ -171,17 +171,27 @@ private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (A
                 modifier = Modifier.semantics { contentDescription = named },
             )
         }
-        Column(Modifier.weight(1f).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp)) {
-            Text(row.title)
-            val line = listOfNotNull(
-                row.role?.let { stringResource(roleName(it)) },
-                row.start?.let { start -> listOfNotNull(shown(start), row.end?.let(::shown)).joinToString(" ~ ") },
-                stringResource(R.string.progress_cancelled).takeIf { row.cancelled },
-            ).joinToString(" · ")
-            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall)
-            if (row.pending) Text(stringResource(R.string.agenda_pending), style = MaterialTheme.typography.bodySmall)
-            if (row.conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
-        }
+        AgendaRowText(row, Modifier.weight(1f).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp))
+    }
+}
+
+/**
+ * What a row says, here and on home: its title, what it is and when, and how it stands with the Hub. With no check
+ * beside it, [done] has it say that it is done.
+ */
+@Composable
+internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, done: Boolean = false) {
+    Column(modifier) {
+        Text(row.title)
+        val line = listOfNotNull(
+            row.role?.let { stringResource(roleName(it)) },
+            row.start?.let { start -> listOfNotNull(shown(start), row.end?.let(::shown)).joinToString(" ~ ") },
+            stringResource(R.string.progress_completed).takeIf { done && row.checked },
+            stringResource(R.string.progress_cancelled).takeIf { row.cancelled },
+        ).joinToString(" · ")
+        if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall)
+        if (row.pending) Text(stringResource(R.string.agenda_pending), style = MaterialTheme.typography.bodySmall)
+        if (row.conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -369,7 +379,7 @@ private fun Failed(itemId: String, editor: ItemEditor?) {
 }
 
 @StringRes
-private fun bucketName(bucket: AgendaList.Bucket): Int = when (bucket) {
+internal fun bucketName(bucket: AgendaList.Bucket): Int = when (bucket) {
     AgendaList.Bucket.PAST -> R.string.agenda_past
     AgendaList.Bucket.TODAY -> R.string.agenda_today
     AgendaList.Bucket.THIS_WEEK -> R.string.agenda_this_week
