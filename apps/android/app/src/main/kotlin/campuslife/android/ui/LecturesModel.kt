@@ -557,6 +557,7 @@ class LecturesModel(
         synchronized(lock) {
             val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
             on(LectureEvent.Turned(shown.subject.key, page))
+            opener.turned(attempt, page)
         }
     }
 

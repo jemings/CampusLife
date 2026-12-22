@@ -304,7 +304,7 @@ fun MaterialSessionView(
                         session.page,
                         { page -> actions.turned(step.attempt, page) },
                         actions::lost,
-                        ink = InkView(Ink(), actions::showInk, actions::inkLost, actions::fetchInk),
+                        ink = InkView(session.ink, actions::showInk, actions::inkLost, actions::fetchInk),
                     ) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )

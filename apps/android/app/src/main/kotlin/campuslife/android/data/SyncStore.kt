@@ -193,7 +193,7 @@ class SyncStore(
             if (row.entity == EntityName.ATTACHMENT.value) {
                 row.names(Attachment.serializer(), Attachment::blobSha256)
             } else {
-                emptyList()
+                row.names(Artifact.serializer(), Artifact::contentBlob)
             }
         }
 

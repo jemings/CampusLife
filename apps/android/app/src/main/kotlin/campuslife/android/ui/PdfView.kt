@@ -334,7 +334,7 @@ private fun PageImage(pages: Pages, index: Int, width: Int, ink: InkView) {
     val copies = if (ink.ink.shown) written?.layers.orEmpty().mapNotNull { it.drawn } else emptyList()
     val lost by rememberUpdatedState(ink.onLost)
     val drawn by produceState<Drawn>(Drawn.Pending, pages, index, width, copies) {
-        val now = pages.render(index, width, if (width > 400) emptyList() else copies.map { it.file })
+        val now = pages.render(index, width, copies.map { it.file })
         value = now
         (now as? Drawn.Page)?.gone?.forEach { lost(it) }
     }

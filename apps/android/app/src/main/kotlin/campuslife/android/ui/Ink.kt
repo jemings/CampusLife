@@ -104,7 +104,7 @@ data class Ink(val pages: Map<Int, Page> = emptyMap(), val shown: Boolean = true
     /** [overlay] did not come. What keeps any Blob from coming keeps all that wait from it, so they are not asked for one by one. */
     fun unavailable(overlay: String, reason: Reason): Ink = each {
         val waits = it.missing is Missing.Coming
-        if (waits && (it.overlay == overlay || reason in Reason.entries)) it.copy(missing = Missing.Unavailable(reason)) else it
+        if (waits && (it.overlay == overlay || reason in ANY_BLOB)) it.copy(missing = Missing.Unavailable(reason)) else it
     }
 
     fun large(overlay: String, bytes: Long): Ink = each {

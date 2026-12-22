@@ -507,7 +507,7 @@ class MaterialsModel(
     private fun start(session: Session, body: suspend (Job) -> Unit): Job {
         val job = synchronized(lock) {
             running?.cancel()
-            current.value = session.copy(step = Step.Fetching(null), ink = Ink())
+            current.value = session.copy(step = Step.Fetching(null))
             scope.launch(start = CoroutineStart.LAZY) { body(coroutineContext.job) }.also { running = it }
         }
         job.start()
