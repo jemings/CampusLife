@@ -225,13 +225,15 @@ agenda·reminder vector의 입력은 연도 9998까지입니다(D11의 실제 �
 - 모든 값은 정수입니다. 소수로 계산하면 `half_a_day_rounds_up`(45 × 2.9 = 130.5일)에서 언어마다 갈릴 수 있습니다.
 - Python 참조 함수는 `campuslife_contracts.schedule(recalls) -> Schedule | None`, Kotlin은 `Srs.schedule(recalls)`, Swift는 `Srs.schedule(_:)`입니다. 하네스는 결과가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
-### Hub가 아직 하지 않는 것
+### Hub가 recall을 받는 규칙
 
-카드의 `evidence_purged_at`(`item/item`)은 계약에 있지만 Hub는 #66 PR2 전까지 note에만 찍습니다. 그때까지는 카드가 fork한 Artifact를 purge해도 카드에 표시가 없습니다.
+`recall`은 만들기만 하는 엔터티입니다(#66 결정 2). patch·delete·restore·conflict.resolve의 `entity`에는 없습니다. Hub는 `recall` create를 다음 순서로 판정합니다(D41).
 
-`recall`은 만들기만 하는 엔터티입니다(#66 결정 2). patch·delete·restore·conflict.resolve의 `entity`에는 없습니다.
+1. 같은 id를 이미 만든 적이 있으면 내용으로 판정합니다. 같으면 `applied`이고 아무것도 쓰지 않습니다. 카드와 함께 지워진 recall도 다시 생기지 않습니다. 다르면 `rejected{id_reuse}`입니다.
+2. `item_id`가 Hub에 있는 카드(kind `flashcard`)가 아니면 `rejected{link_target_missing}`입니다. 휴지통에서 만료됐거나 purge로 지워진 카드도 없는 카드입니다. 휴지통에 있는 카드의 recall은 받습니다.
+3. `at`이 Hub 시계보다 24시간 넘게 앞서면 `rejected{schema}`입니다. 정확히 24시간은 받습니다. 과거 쪽에는 한계가 없습니다. 모양만 보는 schema 검증은 이 규칙을 보지 못합니다.
 
-계약이 Hub보다 먼저 `recall`을 압니다. 아직 받지 않는 Hub는 `recall` create를 `rejected{unsupported_entity}`로 거절하고 같은 배치의 나머지는 적용합니다. 이 계약을 모르는 더 옛 Hub는 `rejected{schema}`입니다. 어느 쪽이든 Hub는 거절을 `mutation_id`로 기억하므로, Hub가 받게 된 뒤에 같은 Mutation을 다시 보내면 `duplicate`와 함께 옛 거절이 돌아옵니다. 그래서 **Hub가 먼저 받고**, 클라이언트는 그 뒤에 보내기 시작합니다.
+Hub는 거절을 `mutation_id`로 기억합니다. 그래서 거절된 Mutation을 다시 보내면 `duplicate`와 함께 옛 거절이 돌아옵니다. `recall`을 아직 받지 않는 옛 Hub는 `rejected{unsupported_entity}`나 `rejected{schema}`로 답하고 그것도 기억하므로, 클라이언트는 **Hub가 먼저 받게 된 뒤에** 보내기 시작합니다.
 
 ## Artifact 본문
 
