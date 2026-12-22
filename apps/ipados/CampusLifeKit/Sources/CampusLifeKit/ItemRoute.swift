@@ -44,10 +44,13 @@ public struct UnsavedText: Sendable, Hashable {
 /// it, and no other does. The app holds one; the last asked replaces one not taken yet.
 public struct ItemRoute: Sendable, Hashable {
     public private(set) var waiting: String?
+    /// How many were asked for: a way asked for again is another, though it leads to the same Item.
+    private var asked = 0
 
     public init() {}
 
     public mutating func ask(_ itemID: String) {
+        asked += 1
         waiting = itemID
     }
 

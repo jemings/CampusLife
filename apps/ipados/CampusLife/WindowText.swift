@@ -26,14 +26,29 @@ final class WindowText: ObservableObject {
         if unsaved.isEmpty { received = nil }
     }
 
-    /// The Item this window opens now, if it is in front, has no unsaved text and no other window took it.
-    func take(inFront: Bool) -> String? { routes.take(inFront: inFront, over: unsaved) }
+    /// The Item this window opens now, if it is in front, has no unsaved text and no other window took it. One that waits
+    /// for the text of a window in front is told.
+    func take(inFront: Bool) -> String? {
+        let itemID = routes.take(inFront: inFront, over: unsaved)
+        if itemID == nil, inFront { tellWhatWaits() }
+        return itemID
+    }
+
+    /// Once the other windows had their turn: the Item does not wait if one of them opens it.
+    private func tellWhatWaits() {
+        let route = routes.route
+        guard route.waiting != nil else { return }
+        Task {
+            if routes.route == route { announcer.tell(Self.waiting, once: route) }
+        }
+    }
 
     /// Takes in the file at url that another app opened in this window; false when the window stays where it is.
     func open(_ url: URL, with services: AppServices) -> Bool {
         services.opened(url) { [weak self] notice in
             guard let self, !self.unsaved.isEmpty else { return }
             self.received = notice
+            if let notice { self.announcer.tell(Self.text(notice), once: UUID()) }
         }
         return unsaved.isEmpty
     }
