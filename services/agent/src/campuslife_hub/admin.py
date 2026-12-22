@@ -10,7 +10,7 @@ decision 31), a reprocess of one Capture or of all, and 클라우드 전송 막�
 (capture_policy); the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
 with the overdue warning (U3); and the purge of one Blob, after a page that shows what goes, asks
-about the forked Notes and cards and says the backup generations still hold it (U2). An original is sent as an
+about the Notes and cards written from it and says the backup generations still hold it (U2). An original is sent as an
 attachment, as octet-stream, nosniff and in a sandbox, so nothing a file holds runs in this origin; the same
 bytes are played or shown inline at /attachments/{id}/media only as a type media.shown_type allows, under the
 same nosniff and sandbox (#8 decision 21). The admin API under /api/ is what the CLI uses while the Hub runs: login links, imports of
@@ -699,16 +699,23 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         f"<li>{len(target.suggestions)} Suggestions</li><li>{len(target.relations)} Relations</li>"
     )
     notes = ""
-    if plan.forks:
+    if plan.dependents:
         boxes = "".join(
-            f'<li><label><input type="checkbox" name="delete_fork" value="{escape(fork.id)}"> {escape(fork.title)}'
-            f"{' (card)' if fork.kind == 'flashcard' else ''}{' (in the trash)' if fork.deleted else ''}</label></li>"
-            for fork in plan.forks
+            f'<li><label><input type="checkbox" name="delete_item" value="{escape(each.id)}"> {escape(each.title)}'
+            f"{' (card)' if each.kind == 'flashcard' else ''}{' (in the trash)' if each.deleted else ''}</label> <small>{each.share}가 지워집니다</small></li>"
+            for each in plan.dependents
         )
         notes = (
-            "<fieldset><legend>Delete these Notes and cards too?</legend><p>They were forked from what goes. A card takes its recalls with it. "
+            "<fieldset><legend>Delete these Notes and cards too?</legend><p>Each was forked from what goes, or is an answer saved from it. A card takes its recalls with it. "
             f"Those not chosen stay, marked as having lost their evidence.</p><ul>{boxes}</ul></fieldset>"
         )
+    if plan.found_by_citation_only:
+        notes += (
+            f'<p class="warning">저장한 답 {plan.found_by_citation_only}개는 인용한 근거로만 찾습니다: they do not say everything they were written '
+            "from, so one written from this file without citing it is not listed.</p>"
+        )
+    if plan.accepted_kept:
+        notes += f"<p>수락해 만든 Item {plan.accepted_kept}개는 남습니다: they lose their evidence in this file, and nothing marks them.</p>"
     return page(
         "Purge",
         f"<p>Purging removes this file at once, without the trash, with everything made from it:</p><ul>{gone}</ul>"
@@ -743,9 +750,9 @@ async def purge_form(request: Request, blob: str) -> Response:
     admin = _admin(request)
     if await _plan(admin, blob) is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    chosen = [str(fork) for fork in (await request.form()).getlist("delete_fork")]
+    chosen = [str(item_id) for item_id in (await request.form()).getlist("delete_item")]
     try:
-        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_forks=chosen, hooks=admin.core.purge_hooks)
+        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_items=chosen, hooks=admin.core.purge_hooks)
     except PurgeRefused as error:
         return _refused("Purge refused", str(error))
     for job_id in purged.cancelled:
