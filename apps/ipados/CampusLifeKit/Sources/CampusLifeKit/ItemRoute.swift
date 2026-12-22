@@ -12,7 +12,11 @@ public enum AlarmRoute {
     /// The Item a tap on the notification leads to; nil for one that only opens the app, as a class's, and for an id of
     /// no shape this build writes.
     public static func item(notificationID id: String) -> String? {
-        nil
+        let parts = id.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, isUUID(parts[1]), let milliseconds = Int64(parts[2]),
+              let at = try? Instant(millisecondsSinceEpoch: milliseconds), reminderID(item: parts[1], at: at) == id
+        else { return nil }
+        return parts[1]
     }
 }
 
@@ -24,10 +28,13 @@ public struct ItemRoute: Sendable, Hashable {
     public init() {}
 
     public mutating func ask(_ itemID: String) {
+        waiting = itemID
     }
 
     /// The Item a window opens now; nil when none waits or the window is not in front.
     public mutating func take(inFront: Bool) -> String? {
-        nil
+        guard inFront, let itemID = waiting else { return nil }
+        waiting = nil
+        return itemID
     }
 }

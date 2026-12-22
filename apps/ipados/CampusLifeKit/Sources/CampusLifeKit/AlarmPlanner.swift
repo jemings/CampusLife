@@ -102,7 +102,7 @@ public enum AlarmPlanner {
                   at.millisecondsSinceEpoch > now, at.millisecondsSinceEpoch <= until
             else { return nil }
             return Alarm(
-                key: "reminder:\(item.id):\(at.millisecondsSinceEpoch)", at: at, kind: .reminder, itemID: item.id, title: item.title ?? "",
+                key: AlarmRoute.reminderID(item: item.id, at: at), at: at, kind: .reminder, itemID: item.id, title: item.title ?? "",
                 startsAt: nil, detail: nil
             )
         }

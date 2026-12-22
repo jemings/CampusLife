@@ -63,19 +63,52 @@ public struct AgendaList: Sendable, Hashable {
         Bucket.allCases.flatMap { buckets[$0] ?? [] }
     }
 
+    /// today − 14 days to today + 27: the Hub's list of 28 days ahead, and its 14 days of what is coming.
+    static func window(_ today: CalendarDate) throws -> DateRange {
+        try DateRange(
+            first: CalendarDate(daysSinceEpoch: today.daysSinceEpoch - daysBefore),
+            last: CalendarDate(daysSinceEpoch: today.daysSinceEpoch + daysAfter)
+        )
+    }
+
     /// The list of items as shown on today in the display zone. An Item whose dates the agenda cannot place, as a lecture
     /// session whose fields do not read, is left out rather than the list.
     static func of(_ items: [UserData.ItemView], today: CalendarDate, drawing: Int = 0) throws -> AgendaList {
-        AgendaList(buckets: [:])
+        let window = try Self.window(today)
+        let sunday = CalendarDate(daysSinceEpoch: today.daysSinceEpoch + 7 - today.isoWeekday)
+        let pending = Set(items.filter(\.pending).map(\.id))
+        func row(_ item: Item, _ entry: Agenda.Entry? = nil) -> Row {
+            Row(
+                itemID: item.id, title: item.title, kind: item.kind, role: entry?.role, start: entry?.start, end: entry?.end,
+                shownProgress: item.fields["progress"] ?? .null, pending: pending.contains(item.id), drawing: drawing
+            )
+        }
+        let placeable = items.compactMap(\.item).filter { (try? Agenda.entries([$0], window: window)) != nil }
+        var buckets: [Bucket: [Row]] = [:]
+        for entry in try Agenda.entries(placeable, window: window) where entry.role != .session {
+            guard let bucket = Self.bucket(entry.days, today: today, sunday: sunday, done: Agenda.isDone(entry.item.fields)) else { continue }
+            buckets[bucket, default: []].append(row(entry.item, entry))
+        }
+        let undated = placeable
+            .filter { checkable.contains($0.kind) && $0.startsAt == nil && $0.dueAt == nil && !Agenda.isDone($0.fields) }
+            .sorted { ($0.title, $0.id) < ($1.title, $1.id) }
+        if !undated.isEmpty { buckets[.undated] = undated.map { row($0) } }
+        return AgendaList(buckets: buckets)
     }
 
+    private static func bucket(_ days: DateRange, today: CalendarDate, sunday: CalendarDate, done: Bool) -> Bucket? {
+        if days.last < today { return done ? nil : .past }
+        if days.first <= today { return .today }
+        return days.first <= sunday ? .thisWeek : .later
+    }
 }
 
 extension UserData.ItemView {
     /// The Item shown, read as the contract's Item; nil for one that does not read. A create not answered yet has no rev
     /// and no schema_version, which the screens do not read.
     public var item: Item? {
-        nil
+        let unsent: [String: JSONValue] = ["rev": .integer(0), "schema_version": .integer(1), "fields": .object([:])]
+        return try? JSONValue.object(unsent.merging(row) { _, shown in shown }).decoded(as: Item.self)
     }
 }
 
@@ -88,8 +121,9 @@ public struct ItemReminders: Sendable, Hashable {
     public let unread: Bool
 
     public init(_ item: Item) {
-        shown = []
-        late = []
-        unread = false
+        let held: [JSONValue] = if case .array(let held)? = item.fields["reminders"] { held } else { [] }
+        shown = held.compactMap { try? $0.decoded(as: Instant.self) }.sorted()
+        late = (try? Reminders.late(dueAt: item.dueAt, reminders: shown)) ?? []
+        unread = shown.count < held.count
     }
 }

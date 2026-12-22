@@ -13,6 +13,8 @@ public final class OrderedStoreWork: @unchecked Sendable {
 
     /// Runs work after all asked for before it, then done with its result before the next begins.
     public func perform<T>(_ work: @escaping @Sendable () throws -> T, then done: @escaping @Sendable (Result<T, any Error>) -> Void) {
+        let gate = gate
+        queue.async { done(Result { try gate.betweenPasses(work) }) }
     }
 
     /// Returns once all asked for so far has ended.

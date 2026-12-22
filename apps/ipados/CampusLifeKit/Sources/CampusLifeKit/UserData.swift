@@ -81,7 +81,8 @@ public final class UserData: @unchecked Sendable {
 
     /// Sets each key (a column or fields.<key>) to its value; null removes it. A key in seen goes out with the value
     /// the user saw there, null for absent, as its from (D18), so a value another device wrote since is a conflict at
-    /// the Hub; any other key goes out over what is shown now. A key already at its value is left out.
+    /// the Hub; any other key goes out over what is shown now. A key already at its value is left out. Throws
+    /// StoreError.gone when ref is not shown.
     public func patch(_ ref: EntityRef, _ changes: [String: JSONValue], seen: [String: JSONValue] = [:]) throws {
         for key in changes.keys where key.wholeMatch(of: #/[a-z][a-z_]*|fields\.[a-z][a-z_]*/#) == nil || key == fieldsKey {
             throw StoreError.refused("\(key) is not a set key")
@@ -151,7 +152,7 @@ public final class UserData: @unchecked Sendable {
 
     private func requireShown(_ ref: EntityRef) throws -> Shown {
         guard let shown = try self.shown(ref), !shown.deleted else {
-            throw StoreError.refused("\(ref.entity.rawValue) \(ref.id) is not shown")
+            throw StoreError.gone("\(ref.entity.rawValue) \(ref.id) is not shown")
         }
         return shown
     }
