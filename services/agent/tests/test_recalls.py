@@ -101,6 +101,13 @@ async def test_a_recall_dated_more_than_24_hours_past_the_hubs_clock_is_refused(
     assert len(rows(await feed(db), "recall")) == (expected == APPLIED)
 
 
+async def test_a_recall_of_no_card_says_so_though_it_is_dated_too_far_ahead_as_well(db, device):
+    """HARNESS gives the order: a client is told of the card, which no correct clock would bring back."""
+    [result] = await apply(db, device, recall(at="9999-12-31T23:59:59.999Z"))
+
+    assert outcome(result) == MISSING
+
+
 async def test_a_recall_the_hub_holds_stays_applied_though_its_clock_was_set_back(db, device, monkeypatch):
     sent = recall()
     await apply(db, device, card(), sent)
