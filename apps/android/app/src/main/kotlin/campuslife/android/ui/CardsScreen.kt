@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,13 +49,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.cards.Deck
 import campuslife.android.cards.Exam
-import campuslife.android.cards.RefusedRecalls
 import campuslife.android.cards.StudyCard
 import campuslife.android.data.Recalls
 import campuslife.android.ui.CardsModel.Round
 import campuslife.wire.Locator
 import campuslife.wire.Rating
 import campuslife.wire.RejectReason
+import java.io.Serializable
 import java.time.LocalDate
 
 /** The tag of the list of "카드 복습". */
@@ -78,6 +82,7 @@ fun CardsScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
     val page by sources.citations.session.collectAsStateWithLifecycle()
+    var quitting by rememberSaveable { mutableStateOf<Quitting?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     MaterialExport(sources.citations, page)
     val deck = shown
@@ -89,9 +94,20 @@ fun CardsScreen(
     val round = state.round?.takeIf { state.open }
     // An original being saved stays until that is told, and no review takes its place.
     val opens = cited?.exporting != true
-    val begin: (() -> Unit) -> Unit = { start ->
+    val inPlaceOfPage: (() -> Unit) -> Unit = { shows ->
         if (opens) sources.citations.close()
-        start()
+        shows()
+    }
+    val begin: (Wanted) -> Unit = { inPlaceOfPage { model.start(it.course, it.every) } }
+    quitting?.let { (front, wanted) ->
+        AskToQuit(
+            front,
+            onQuit = {
+                quitting = null
+                begin(wanted)
+            },
+            onKeep = { quitting = null },
+        )
     }
     BackHandler(enabled = round != null && cited == null, onBack = model::close)
     Panes(
@@ -106,7 +122,20 @@ fun CardsScreen(
         list = {
             Column(Modifier.fillMaxSize()) {
                 StatusArea(toldOf(deck, phoneAhead, model), each = true)
-                Listed(deck, state, model, opens, list, Modifier.weight(1f), begin, onOpenItem)
+                Listed(
+                    deck,
+                    state,
+                    model,
+                    opens,
+                    list,
+                    Modifier.weight(1f),
+                    onStart = { wanted ->
+                        val going = state.round?.takeIf { it.card != null }
+                        if (going == null) begin(wanted) else quitting = Quitting(going.front, wanted)
+                    },
+                    onResume = { inPlaceOfPage(model::resume) },
+                    onOpenItem = onOpenItem,
+                )
             }
         },
         detail = {
@@ -122,6 +151,23 @@ fun CardsScreen(
     )
 }
 
+/** A review pressed for: of the cards due of [course], or of all; with [every], of those not due too. */
+private data class Wanted(val course: String?, val every: Boolean) : Serializable
+
+/** Whether to lose the place at the card [front] to the review [wanted] is asked, and not answered yet. */
+private data class Quitting(val front: String, val wanted: Wanted) : Serializable
+
+@Composable
+private fun AskToQuit(front: String, onQuit: () -> Unit, onKeep: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.cards_quit)) },
+        text = { Text(stringResource(R.string.cards_quit_loses, front)) },
+        confirmButton = { TextButton(onClick = onQuit) { Text(stringResource(R.string.cards_quit_yes)) } },
+        dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.cards_quit_no)) } },
+    )
+}
+
 /** What the user is to know before rating a card: a clock that would have it refused, and the ratings that were. */
 @Composable
 private fun toldOf(deck: Deck, phoneAhead: Boolean, actions: CardsActions): List<StatusLine> {
@@ -129,7 +175,7 @@ private fun toldOf(deck: Deck, phoneAhead: Boolean, actions: CardsActions): List
     return buildList {
         if (phoneAhead) add(StatusLine("ahead") { PhoneAhead(line.padding(vertical = 8.dp)) })
         for (refused in deck.refused) {
-            val why = stringResource(refused.words())
+            val why = stringResource(wordsOf(refused.reason))
             val text = stringResource(R.string.cards_refused, refused.seqs.size, why)
             add(StatusLine("refused:${refused.reason}") { ToldLine(text, why, { actions.dismiss(refused) }, line) })
         }
@@ -137,7 +183,7 @@ private fun toldOf(deck: Deck, phoneAhead: Boolean, actions: CardsActions): List
 }
 
 @StringRes
-private fun RefusedRecalls.words(): Int = when (reason) {
+private fun wordsOf(reason: RejectReason?): Int = when (reason) {
     // A client's recall is refused as schema only for its time (D41).
     RejectReason.SCHEMA -> R.string.cards_refused_ahead
     RejectReason.LINK_TARGET_MISSING -> R.string.cards_refused_gone
@@ -157,7 +203,8 @@ private fun Listed(
     opens: Boolean,
     list: LazyListState,
     modifier: Modifier,
-    begin: (() -> Unit) -> Unit,
+    onStart: (Wanted) -> Unit,
+    onResume: () -> Unit,
     onOpenItem: (String) -> Unit,
 ) {
     LazyColumn(
@@ -179,7 +226,7 @@ private fun Listed(
                         for (course in deck.courses) FilterChip(deck.course == course.id, { actions.choose(course.id) }, { Text(course.title) })
                     }
                 }
-                Begin(deck, state, actions, opens, begin)
+                Begin(deck, state, opens, onStart, onResume)
             }
         }
         rows(deck.due, R.string.cards_due, "due", onOpenItem) { card ->
@@ -188,7 +235,7 @@ private fun Listed(
         if (deck.exams.isNotEmpty()) {
             item(key = "exams") { Heading(R.string.cards_exams) }
             items(deck.exams, key = { (exam, _) -> "exam:${exam.id}" }) { (exam, count) ->
-                BeforeExam(exam, count, deck, opens) { begin { actions.start(exam.courseId, every = true) } }
+                BeforeExam(exam, count, deck, opens) { onStart(Wanted(exam.courseId, every = true)) }
             }
         }
         rows(deck.wrong, R.string.cards_wrong, "wrong", onOpenItem) { stringResource(R.string.cards_wrong_times, it.lapses) }
@@ -197,22 +244,22 @@ private fun Listed(
 
 /** What there is to review today, or when there is again, and what begins it. */
 @Composable
-private fun Begin(deck: Deck, state: CardsModel.State, actions: CardsActions, opens: Boolean, begin: (() -> Unit) -> Unit) {
+private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: (Wanted) -> Unit, onResume: () -> Unit) {
     if (state.round?.card != null && !state.open) {
         Text(stringResource(R.string.cards_set_aside, state.round.front))
-        Button(onClick = { begin(actions::resume) }, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
+        Button(onClick = onResume, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
     }
     when {
-        deck.size == 0 -> Text(stringResource(R.string.cards_none))
+        deck.size == 0 -> Text(stringResource(if (deck.whole) R.string.cards_none else R.string.cards_none_here))
         deck.due.isEmpty() -> Text(
             deck.nextOn?.let { stringResource(R.string.cards_none_due, dayOf(it, deck.today)) } ?: stringResource(R.string.cards_never_due),
         )
-        else -> Button(onClick = { begin { actions.start(deck.course, every = false) } }, enabled = opens) {
+        else -> Button(onClick = { onStart(Wanted(deck.course, every = false)) }, enabled = opens) {
             Text(stringResource(R.string.cards_start, deck.due.size))
         }
     }
     if (deck.course != null && deck.size > 0) {
-        OutlinedButton(onClick = { begin { actions.start(deck.course, every = true) } }, enabled = opens) {
+        OutlinedButton(onClick = { onStart(Wanted(deck.course, every = true)) }, enabled = opens) {
             Text(stringResource(R.string.cards_start_every, deck.size))
         }
     }
@@ -244,7 +291,7 @@ private fun BeforeExam(exam: Exam, count: Int, deck: Deck, opens: Boolean, onSta
         val day = exam.day?.let { dayOf(it, deck.today) } ?: stringResource(R.string.cards_exam_undated)
         Text(listOfNotNull(day, deck.courseTitle(exam.courseId)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         if (count == 0) {
-            Text(stringResource(R.string.cards_exam_none), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(if (deck.whole) R.string.cards_exam_none else R.string.cards_exam_none_here), style = MaterialTheme.typography.bodySmall)
         } else {
             val named = stringResource(R.string.cards_start_exam_named, exam.title, count)
             OutlinedButton(onClick = onStart, Modifier.semantics { contentDescription = named }, enabled = opens) {
@@ -313,6 +360,9 @@ private fun Asked(
 ) {
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+    card.refusalOf(Recalls.recallId(round.id, card.id))?.let {
+        Text(stringResource(R.string.cards_answer_refused, stringResource(wordsOf(it.reason))), color = MaterialTheme.colorScheme.error)
+    }
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
     if (!round.revealed) {
