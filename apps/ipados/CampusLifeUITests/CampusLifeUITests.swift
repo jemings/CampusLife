@@ -443,6 +443,129 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
     }
 
+    // MARK: a new Item
+
+    /// The form of a new Item open over the list, with title typed.
+    func typeNew(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let add = button(app, "agenda.new")
+        expect(app, add, "nothing makes a new Item")
+        add.tap()
+        let field = element(app, "new.title")
+        expect(app, field, "the form does not open")
+        field.tap()
+        field.typeText(title)
+        return field
+    }
+
+    /// The row of the list with both texts.
+    func row(_ app: XCUIApplication, _ title: String, _ when: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@ AND label CONTAINS %@", "agenda.row.", title, when
+        )).firstMatch
+    }
+
+    /// The switch itself: a tap in the middle of its row is on the label.
+    func turnOn(_ app: XCUIApplication, _ identifier: String) {
+        let toggle = app.switches[identifier]
+        expect(app, toggle, "no switch \(identifier)")
+        toggle.switches.firstMatch.tap()
+    }
+
+    /// #176 PR3: a task due today and a weekly event, each made from the list and shown there.
+    func testATaskAndAWeeklyEventAreMadeFromTheList() {
+        let app = launch()
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+        turnOn(app, "new.dated")
+        expect(app, element(app, "new.start"), "a task with a due time shows none to pick")
+        button(app, "new.save").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        expect(app, row(app, "report", "마감 · 2026-03-05 10:00"), "no task due at the next hour is on the list")
+
+        _ = typeNew(app, "club")
+        app.buttons["행사"].tap()
+        turnOn(app, "new.repeats")
+        button(app, "new.save").tap()
+        let trouble = element(app, "new.trouble")
+        expect(app, trouble, "the form does not say that a weekday is missing")
+        XCTAssertTrue(trouble.label.contains("요일"), trouble.label)
+        // Thursday, the day it is.
+        element(app, "new.weekday.4").tap()
+        let count = reveal(app, element(app, "new.count"))
+        expect(app, count, "the form does not say how many it makes")
+        XCTAssertTrue(count.label.contains("1개"), count.label)
+        XCTAssertTrue(gone(trouble), "the form still says that a weekday is missing")
+        button(app, "new.save").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        expect(app, row(app, "club", "2026-03-05 09:00 ~ 2026-03-05 10:00"), "no event from its start to its end is on the list")
+    }
+
+    /// #176 decision 3: what is typed goes only as the user says so.
+    func testANewItemBeingTypedIsNotSwipedAwayAndItsCloseAsksFirst() {
+        let app = launch()
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+
+        pullDown(app, sheet: "새 항목")
+        XCTAssertFalse(eventually(within: 5) { !title.exists }, "the form was swiped away")
+        element(app, "new.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the form closes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        XCTAssertFalse(showing(app, "report").exists, "what was thrown away was made")
+    }
+
+    /// #205: a save that fails after its form was closed is said over the list, which opens the form again as it was typed.
+    func testANewItemThatFailsAfterItsFormWasClosedIsOpenedAgainFromTheList() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+        comes()
+        button(app, "new.save").tap()
+        expect(app, element(app, "new.saving"), "the save does not wait for the pass")
+        XCTAssertFalse(button(app, "new.save").isEnabled, "it can be saved again while it is being stored")
+        element(app, "new.close").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        comes()
+
+        let lost = element(app, "agenda.lost")
+        expect(app, lost, "the new Item that failed was never said")
+        XCTAssertTrue(lost.label.contains("report"), lost.label)
+        button(app, "agenda.lost.open").tap()
+        expect(app, title, "the form does not open again")
+        XCTAssertEqual(title.value as? String, "report")
+        XCTAssertTrue(gone(lost), "it is still said to be lost")
+        button(app, "new.save").tap()
+        expect(app, element(app, "new.trouble"), "the form does not say that it failed again")
+        XCTAssertEqual(title.value as? String, "report")
+    }
+
+    /// The form is the window's, kept as the system ends the app in the background.
+    func testANewItemBeingTypedComesBackAsTheSystemMakesTheWindowAgain() {
+        let app = launch()
+        let title = element(app, "new.title")
+        let back = relaunched(app, showing: title) {
+            open(app, section: "agenda")
+            _ = typeNew(app, "report")
+        }
+        XCTAssertTrue(back, "the form did not come back")
+        XCTAssertEqual(title.value as? String, "report")
+
+        // The state kept last is what the next test's window opens with.
+        let closed = relaunched(app, showing: showing(app, "https://fake-hub.invalid")) {
+            if title.exists {
+                element(app, "new.close").tap()
+                let discard = showing(app, "버리기")
+                expect(app, discard, "the form closes without asking")
+                discard.tap()
+            }
+            XCTAssertTrue(gone(title), "the form does not close")
+            open(app, section: "link")
+        }
+        XCTAssertTrue(closed, "the form thrown away is still kept")
+    }
+
     /// #205: a due time being stored takes no second save, and the edit closes once it is.
     func testADueTimeBeingStoredCannotBeSavedAgain() {
         let app = launch(later: "pass")
