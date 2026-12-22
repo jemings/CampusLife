@@ -64,10 +64,15 @@ final class StoreFixture {
         sync = opened.3
     }
 
+    /// The database file gone, as one lost or removed as corrupt, and the Blob files left.
+    func loseDatabase() throws {
+        try FileManager.default.removeItem(at: root.appending(path: "store.db"))
+    }
+
     private static func open(
         root: URL, files: BlobFiles, copies: HubCopies, clock: MovingClock
     ) throws -> (StoreDatabase, CaptureOutbox, UserData, SyncStore) {
-        let db = try StoreDatabase(path: root.appending(path: "store.db").path)
+        let db = try StoreDatabase(path: root.appending(path: "store.db").path, creating: files.keepUnnamed)
         let now = { clock.now }
         return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, now: now))
     }

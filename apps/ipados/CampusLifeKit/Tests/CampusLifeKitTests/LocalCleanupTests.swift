@@ -318,6 +318,77 @@ final class LocalCleanupTests {
         #expect(try left() == [F.nist448SHA])
     }
 
+    // MARK: a store made anew
+
+    /// The database lost and made anew names nothing, and what it named may be on no Hub: those files are never swept.
+    @Test func theOriginalsOfADatabaseThatWasLostAreNeverSwept() throws {
+        _ = try sealed([F.abc])
+        try put(Self.abcd)
+        try store.loseDatabase()
+        try store.reopen()
+
+        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try cleanup().sweepUnnamed().deleted == [])
+        try store.reopen()
+        #expect(try cleanup().sweepUnnamed().deleted == [])
+        #expect(files.has(F.abcSHA))
+        #expect(files.has(Self.abcdSHA))
+
+        try put(Self.b)
+        #expect(try cleanup().sweepUnnamed().deleted == [Self.bSHA])
+
+        // Lost once more: what was kept the first time is still kept.
+        try put(Self.a)
+        try store.loseDatabase()
+        try store.reopen()
+        #expect(try cleanup().sweepUnnamed().deleted == [])
+        #expect([F.abcSHA, Self.abcdSHA, Self.aSHA].allSatisfy(files.has))
+    }
+
+    @Test func aDatabaseIsNotMadeAnewWhileTheOriginalsItLostCannotBeNoted() throws {
+        _ = try sealed([F.abc])
+        try store.loseDatabase()
+        let note = files.directory.appending(path: "kept-unnamed", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: true)
+
+        #expect(throws: StoreError.self) { try self.store.reopen() }
+
+        try FileManager.default.removeItem(at: note)
+        try store.reopen()
+        #expect(try cleanup().sweepUnnamed().deleted == [])
+        #expect(files.has(F.abcSHA))
+    }
+
+    @Test func nothingIsSweptWhileTheNoteOfTheOriginalsKeptDoesNotRead() throws {
+        try put(Self.abcd)
+        let note = files.directory.appending(path: "kept-unnamed", directoryHint: .notDirectory)
+        for bad in ["not a sha256\n", String(F.abcSHA.dropLast()) + "\n"] {
+            try Data(bad.utf8).write(to: note)
+            #expect(throws: StoreError.self) { try self.cleanup().sweepUnnamed() }
+        }
+        try FileManager.default.removeItem(at: note)
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try self.cleanup().sweepUnnamed() }
+
+        #expect(files.has(Self.abcdSHA))
+    }
+
+    /// A database whose tables do not read any more: the cleanup fails and deletes nothing.
+    @Test func nothingGoesWhileTheRowsDoNotRead() throws {
+        try backedUp(try committed(F.abc), backup)
+        try store.clock.advance(days: 7)
+        let plan = LocalCleanup.Plan(copies: [F.abcSHA], bytes: 3, notBackedUp: 0, previousHubOnly: 0)
+        for table in ["local_attachment", "blob_transfer"] {
+            try store.db.connection.execute(script: "PRAGMA foreign_keys = OFF; ALTER TABLE \(table) RENAME TO lost_\(table)")
+        }
+
+        #expect(throws: SQLiteError.self) { try self.cleanup().auto() }
+        #expect(throws: SQLiteError.self) { try self.cleanup().free(plan) }
+        #expect(throws: SQLiteError.self) { try self.cleanup().sweepUnnamed() }
+
+        #expect(files.has(F.abcSHA))
+    }
+
     // MARK: the gate (#136)
 
     /// The rows are gone, and committed, before the first file is, and one hold of the gate covers both.
@@ -381,13 +452,31 @@ final class LocalCleanupTests {
         #expect(try rig.cleanup.sweepUnnamed().deleted == [])
     }
 
-    /// A Capture whose files are in place and whose rows are not written yet: every cleanup waits for the rows.
-    @Test func cleanupWaitsWhileACaptureWritesTheRowsNamingItsCopies() throws {
+    enum Cleaning: CaseIterable, Sendable {
+        case auto
+        case free
+        case sweep
+
+        func run(_ cleanup: LocalCleanup, _ plan: LocalCleanup.Plan) throws -> Set<String> {
+            switch self {
+            case .auto: try cleanup.auto().deleted
+            case .free: try cleanup.free(plan).deleted
+            case .sweep: try cleanup.sweepUnnamed().deleted
+            }
+        }
+    }
+
+    /// A Capture whose files are in place and whose rows are not written yet: a cleanup that starts now reads the rows
+    /// only once they are written. Each cleanup runs alone, as one waiting would hide what the next reads before its gate.
+    @Test(arguments: Cleaning.allCases)
+    func aCleanupReadsNoRowWhileACaptureWritesTheRowsNamingItsCopies(_ cleaning: Cleaning) throws {
         let rig = try Overlap(self)
         let old = try committed(F.abc)
         try backedUp(old, backup)
         try store.clock.advance(days: 7)
         let cleanup = rig.cleanup
+        let plan = try cleanup.plan()
+        #expect(plan.copies == [F.abcSHA])
         let files = files
         let done = DispatchSemaphore(value: 0)
         let dropped = Box<Set<String>?>(nil)
@@ -399,7 +488,7 @@ final class LocalCleanupTests {
         ) {
             inPlace.value = files.has(Self.abcdSHA)
             Thread {
-                dropped.value = try? cleanup.auto().deleted.union(cleanup.sweepUnnamed().deleted)
+                dropped.value = try? cleaning.run(cleanup, plan)
                 done.signal()
             }.start()
             waited.value = done.wait(timeout: .now() + 1) == .timedOut
@@ -408,7 +497,7 @@ final class LocalCleanupTests {
 
         #expect(done.wait(timeout: .now() + 30) == .success)
         #expect(inPlace.value)
-        #expect(waited.value, "a cleanup ran before the rows were written")
+        #expect(waited.value, "the cleanup ran before the rows were written")
         #expect(dropped.value == [])
         #expect(try Set(rig.captures.recent().map(\.id)) == [old, again])
         #expect(try files.verify(F.abcSHA))

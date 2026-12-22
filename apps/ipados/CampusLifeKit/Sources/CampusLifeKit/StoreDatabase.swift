@@ -10,7 +10,7 @@ public final class StoreDatabase {
     let connection: SQLiteConnection
 
     /// Opens the store at path, creating its tables when the file is new; ":memory:" opens a private one.
-    public init(path: String) throws {
+    public init(path: String, creating: () throws -> Void = {}) throws {
         connection = try SQLiteConnection(path: path)
         try connection.execute(script: "PRAGMA foreign_keys = ON")
         let version = try connection.rows("PRAGMA user_version").first?.integer("user_version") ?? 0

@@ -10,18 +10,24 @@ import Wire
 @MainActor
 @Suite(.serialized)
 final class StorageScreenTests {
+    let launch: Launch
     let directory: URL
     let parts: Parts
     let content = "합성 원본"
 
     init() throws {
-        let launch = try UITestHub.launch("seeded", trouble: nil)
+        launch = try UITestHub.launch("seeded", trouble: nil)
         directory = launch.directory
-        parts = try Parts(
+        parts = try Self.parts(launch)
+        launch.started(parts)
+    }
+
+    /// The parts a start of the app makes on what launch holds.
+    static func parts(_ launch: Launch) throws -> Parts {
+        try Parts(
             at: launch.directory, deviceName: "시험 iPad", keychainService: launch.keychainService, transports: launch.transports,
             notifications: CountingCenter(), settings: DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         )
-        launch.started(parts)
     }
 
     deinit {
@@ -139,6 +145,39 @@ final class StorageScreenTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blobs.path)
         #expect(try parts.link.sync(allowLarge: true) == .synced())
         #expect(!FileManager.default.fileExists(atPath: original.path))
+    }
+
+    /// The link is in the Keychain, so passes go on over a database lost and made anew: the original it named, sent to no
+    /// Hub yet, stays.
+    @Test func anOriginalOutlivesADatabaseThatWasLost() throws {
+        _ = try parts.shares.keep(
+            origin: Origin(type: .import), text: nil, files: [.bytes(Data(content.utf8), filename: "합성.txt", mime: "text/plain")]
+        )
+        try FileManager.default.removeItem(at: directory.appending(path: "store.db"))
+        let again = try Self.parts(launch)
+
+        #expect(try again.link.sync(allowLarge: true) == .synced())
+
+        #expect(try again.captures.recent().isEmpty)
+        #expect(try String(contentsOf: original, encoding: .utf8) == content)
+    }
+
+    /// A database that does not read stops the start: no pass runs, and nothing goes.
+    @Test func aCorruptDatabaseStopsTheStartAndKeepsTheOriginals() throws {
+        _ = try parts.shares.keep(
+            origin: Origin(type: .import), text: nil, files: [.bytes(Data(content.utf8), filename: "합성.txt", mime: "text/plain")]
+        )
+        let store = directory.appending(path: "store.db")
+        try FileManager.default.removeItem(at: store)
+        try Data(repeating: UInt8(ascii: "x"), count: 8192).write(to: store)
+
+        guard case .failure(let error) = Result(catching: { try Self.parts(launch) }) else {
+            Issue.record("the app starts on a corrupt database")
+            return
+        }
+        #expect(error is SQLiteError)
+
+        #expect(FileManager.default.fileExists(atPath: original.path))
     }
 
     /// The done criterion of #168: a dropped original opens again as a copy fetched from the Hub.

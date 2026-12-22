@@ -57,10 +57,12 @@ public struct BlobFiles: Sendable {
     }
 
     /// The sha256 of every copy here; one still being copied in has none yet.
-    func kept() throws -> Set<String> {
+    func stored() throws -> Set<String> {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return Set(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { isSHA256($0) && has($0) })
     }
+
+    public func keepUnnamed() throws {}
 
     public func size(_ sha256: String) -> Int64 {
         Int64((try? file(sha256).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)

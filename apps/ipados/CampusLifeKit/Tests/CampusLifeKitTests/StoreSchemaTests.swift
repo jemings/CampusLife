@@ -52,6 +52,49 @@ struct StoreSchemaTests {
         #expect(throws: SQLiteError.self) { try StoreDatabase(path: path) }
     }
 
+    /// A Capture's file is on the disk before its rows are written; a commit that a power cut undoes would leave a file
+    /// no row names, which LocalCleanup.sweepUnnamed deletes. In DELETE mode only EXTRA (3) syncs the folder the journal is
+    /// unlinked from, which is what commits.
+    @Test func aCommitIsOnTheDiskBeforeItReturns() throws {
+        let fixture = try StoreFixture()
+
+        #expect(try fixture.db.connection.rows("PRAGMA journal_mode").first?.text("journal_mode") == "delete")
+        #expect(try fixture.db.connection.rows("PRAGMA synchronous").first?.integer("synchronous") == 3)
+    }
+
+    @Test func aStoreThatIsNoDatabaseIsRefusedAndLeftAsItIs() throws {
+        let fixture = try StoreFixture()
+        try fixture.loseDatabase()
+        let file = fixture.root.appending(path: "store.db")
+        let garbage = Data(repeating: UInt8(ascii: "x"), count: 8192)
+        try garbage.write(to: file)
+        var created = false
+
+        #expect(throws: SQLiteError.self) { try StoreDatabase(path: file.path, creating: { created = true }) }
+
+        #expect(!created)
+        #expect(try Data(contentsOf: file) == garbage)
+    }
+
+    @Test func creatingRunsOnlyAsAStoreIsMadeAndAStoreItFailsForIsNotMade() throws {
+        let fixture = try StoreFixture()
+        let path = fixture.root.appending(path: "store.db").path
+        var created = 0
+        _ = try StoreDatabase(path: path, creating: { created += 1 })
+        #expect(created == 0)
+
+        let losses: [() throws -> Void] = [{ try fixture.loseDatabase() }, { try Data().write(to: URL(filePath: path)) }]
+        for lose in losses {
+            try lose()
+            #expect(throws: StoreError.self) {
+                try StoreDatabase(path: path, creating: { throw StoreError.refused("the disk is full") })
+            }
+            _ = try StoreDatabase(path: path, creating: { created += 1 })
+        }
+
+        #expect(created == 2)
+    }
+
     @Test func aWriteThatFailsInATransactionLeavesNothing() throws {
         let store = try StoreDatabase(path: ":memory:")
 
