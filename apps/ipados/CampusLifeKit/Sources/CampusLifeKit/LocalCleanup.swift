@@ -91,8 +91,8 @@ public final class LocalCleanup: @unchecked Sendable {
     /// database named stay (BlobFiles.keepUnnamed).
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
-        try gate.betweenPasses {
-            let named = try db.namedBlobs().union(files.keptUnnamed())
+        let named = try db.namedBlobs().union(files.keptUnnamed())
+        return try gate.betweenPasses {
             return delete(try files.stored().subtracting(named))
         }
     }
@@ -113,9 +113,9 @@ public final class LocalCleanup: @unchecked Sendable {
     /// that dies between leaves a file for a later call, never a Blob row whose file is gone. A Capture that stays, as
     /// another copy of it does, keeps its Attachment of a copy that went.
     private func drop(_ qualifies: (KeptAttachment) -> Bool) throws -> Dropped {
-        try gate.betweenPasses {
+        let chosen = try copies(where: qualifies)
+        return try gate.betweenPasses {
             let forgotten = try db.inTransaction { () throws -> Set<String> in
-                let chosen = try copies(where: qualifies)
                 for sha256 in chosen.keys {
                     try db.removeBlob(sha256: sha256)
                 }
