@@ -50,7 +50,7 @@ val e2eHubUrl = providers.environmentVariable("CAMPUSLIFE_E2E_URL")
 val e2eOffer = providers.environmentVariable("CAMPUSLIFE_E2E_OFFER")
 
 tasks.withType<Test>().configureEach {
-    testLogging.events(TestLogEvent.STARTED, TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
+    testLogging.events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
     inputs.file(referenceDdl)
         .withPropertyName("referenceDdl")
         .withPathSensitivity(PathSensitivity.NONE)

@@ -46,10 +46,6 @@ class MainActivityTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    init {
-        Stall.watch()
-    }
-
     @Test
     fun `the app opens on home, under its name`() {
         assertEquals(MainActivity.Destination.HOME, compose.activity.shown)

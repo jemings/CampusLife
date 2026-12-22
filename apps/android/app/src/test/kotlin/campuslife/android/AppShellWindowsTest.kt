@@ -35,10 +35,6 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
     @get:Rule
     val compose = createEmptyComposeRule()
 
-    init {
-        Stall.watch()
-    }
-
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
 
     @Before
