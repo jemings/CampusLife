@@ -772,7 +772,7 @@ final class AgendaModelTests {
             Issue.record("the Item does not show")
             return
         }
-        #expect(shown.title == "보고서")
+        #expect(shown.view.title == "보고서")
         #expect(model.state.shown(Self.other) == .missing)
     }
 

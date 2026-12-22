@@ -13,21 +13,45 @@ public final class AgendaModel: @unchecked Sendable {
         public fileprivate(set) var list: AgendaList?
         /// Today in the display zone.
         public fileprivate(set) var today: CalendarDate
-        /// The Items with a check asked for that has not ended yet, as while a pass holds the store.
+        /// The Items with a write asked for that has not ended yet, as while a pass holds the store.
         public fileprivate(set) var storing: Set<String> = []
-        /// The checks, unchecks and 되돌리기 that were not stored, as on a full disk, by the order of their presses (#205).
+        /// The presses that were not stored, as on a full disk, in their order (#205).
         fileprivate(set) var failures: [Failure] = []
         /// Why the last read failed; what was read before still shows.
         public fileprivate(set) var unread: String?
+        /// The number of the read that drew the items shown.
+        fileprivate var drawing = 0
 
         /// What the Item screen shows of id.
         public func shown(_ id: String) -> ItemShown {
             guard let items else { return .reading }
-            return items[id].map(ItemShown.here) ?? .missing
+            return items[id].map { .here(ItemDrawn(view: $0, drawing: drawing)) } ?? .missing
         }
     }
 
-    /// One press of a row: its title, and the number of the write it asked for, which tells two presses of one title apart.
+    /// An Item as one read of this model drew it, which an edit pressed on it goes over.
+    public struct ItemDrawn: Sendable, Hashable {
+        public let view: UserData.ItemView
+        let drawing: Int
+
+        /// What it shows at keys, null for none.
+        func shown(_ keys: String...) -> Shown {
+            let values = keys.map { ($0, UserData.value(at: $0, in: view.row)) }
+            return Shown(itemID: view.id, title: view.title ?? "", values: Dictionary(uniqueKeysWithValues: values), drawing: drawing)
+        }
+    }
+
+    /// The values some keys of an Item showed, as one read of this model drew them.
+    struct Shown: Sendable, Hashable {
+        let itemID: String
+        let title: String
+        let values: [String: JSONValue]
+        let drawing: Int
+
+        subscript(key: String) -> JSONValue { values[key] ?? .null }
+    }
+
+    /// One press: the title of its Item, and the number of the write it asked for, which tells two presses of one Item apart.
     public struct Press: Sendable, Hashable {
         public let title: String
         public let number: Int
@@ -38,27 +62,30 @@ public final class AgendaModel: @unchecked Sendable {
         }
     }
 
-    /// The last press of an Item's row, when its write was not stored. It ends with the next press of that Item, and once
-    /// the Item shows what was asked or is gone: then nothing the user wants is lost. So it does once the Item is
+    /// The last press on some keys of an Item, when its write was not stored. It ends with the next press of that Item, and
+    /// once the Item shows what was asked or is gone: then nothing the user wants is lost. So a check does once the Item is
     /// cancelled, as its row takes no press.
     struct Failure: Sendable {
         let itemID: String
         let press: Press
-        /// The progress the press asked for.
-        let asked: JSONValue
+        /// The values the press asked for, by key.
+        let asked: [String: JSONValue]
+        /// It is a check, an uncheck or a 되돌리기 of a row, not an edit on the Item's screen.
+        let isCheck: Bool
         /// A window showed it until "할 일" was left there.
         fileprivate(set) var seen = false
 
         /// Whether nothing is left to press for, as items show.
         fileprivate func isOver(in items: [String: UserData.ItemView]) -> Bool {
-            guard let progress = items[itemID]?.progress else { return true }
-            return progress == asked || progress == .string(ItemProgress.cancelled.rawValue)
+            guard let row = items[itemID]?.row else { return true }
+            if isCheck, UserData.value(at: ItemEdits.progress, in: row) == .string(ItemProgress.cancelled.rawValue) { return true }
+            return asked.allSatisfy { UserData.value(at: $0, in: row) == $1 }
         }
     }
 
     public enum ItemShown: Sendable, Hashable {
         case reading
-        case here(UserData.ItemView)
+        case here(ItemDrawn)
         /// This device does not have it (#117 decision 8).
         case missing
     }
@@ -74,12 +101,18 @@ public final class AgendaModel: @unchecked Sendable {
     /// Told the number of the write that ended a press, and how it ended.
     typealias Ended = @Sendable (Int, Written) -> Void
 
-    /// This device's last write of an Item's progress, and the values it and the writes before it went over. A row drawn
-    /// before the write and still showing one of those is written over next as wrote, not as drawn: the Hub would answer
-    /// the drawn value with a conflict against this device itself.
+    /// One key of one Item.
+    private struct Place: Hashable {
+        let itemID: String
+        let key: String
+    }
+
+    /// One write of a key of an Item by this device: over from, to wrote. What was drawn before it and shows from is
+    /// written over next as wrote, not as drawn: the Hub would answer the drawn value with a conflict against this device
+    /// itself.
     private struct Own {
         let number: Int
-        let over: Set<JSONValue>
+        let from: JSONValue
         let wrote: JSONValue
     }
 
@@ -92,13 +125,12 @@ public final class AgendaModel: @unchecked Sendable {
     private let timer: any PassTimer
     private let lock = NSRecursiveLock()
     private var current: State
-    private var own: [String: Own] = [:]
+    /// This device's writes of each key, in their order: an edit may have begun from a drawing any number of them ago.
+    private var own: [Place: [Own]] = [:]
     /// The writes that have not ended, by number, with what each tells as it ends.
     private var waiting: [Int: [Ended]] = [:]
     /// How many reads and writes were asked for: the number of the last.
     private var asked = 0
-    /// The number of the read that drew the items shown.
-    private var drawn = 0
     private var looks = 0
 
     /// timer runs the turn of the day and the end of each window's "되돌리기".
@@ -152,21 +184,33 @@ public final class AgendaModel: @unchecked Sendable {
     /// Writes progress over what row showed, or over this device's own write that row does not show yet. Gives the number
     /// of the write that ends the press.
     func set(_ progress: ItemProgress, of row: AgendaList.Row, ended: @escaping Ended = { _, _ in }) -> Int {
-        var number = 0
-        update { state in
-            let last = own[row.itemID].flatMap { row.drawing < $0.number && $0.over.contains(row.shownProgress) ? $0 : nil }
-            number = write(.string(progress.rawValue), to: row, over: last?.wrote ?? row.shownProgress, after: last, &state, ended: ended)
-        }
-        return number
+        let shown = Shown(itemID: row.itemID, title: row.title, values: [ItemEdits.progress: row.shownProgress], drawing: row.drawing)
+        return press([ItemEdits.progress: .string(progress.rawValue)], over: shown, isCheck: true, ended: ended)
     }
 
     /// Puts back the progress row showed before this device's check, over this device's last write of it.
     func putBack(_ row: AgendaList.Row) {
         update { state in
-            let last = own[row.itemID]
-            let completed = JSONValue.string(ItemProgress.completed.rawValue)
-            _ = write(row.shownProgress, to: row, over: last?.wrote ?? completed, after: last, &state, ended: { _, _ in })
+            let last = own[Place(itemID: row.itemID, key: ItemEdits.progress)]?.last
+            let over = Over(value: last?.wrote ?? .string(ItemProgress.completed.rawValue), written: last?.number)
+            let press = Asked(
+                itemID: row.itemID, title: row.title, changes: [ItemEdits.progress: row.shownProgress], over: [ItemEdits.progress: over],
+                isCheck: true
+            )
+            _ = write(press, &state, ended: { _, _ in })
         }
+    }
+
+    /// What an edit pressed on shown goes over: what it shows, or this device's own writes that it does not show yet.
+    func standing(_ shown: Shown) -> Shown {
+        lock.lock()
+        defer { lock.unlock() }
+        return Shown(itemID: shown.itemID, title: shown.title, values: over(shown).mapValues(\.value), drawing: shown.drawing)
+    }
+
+    /// Writes changes, whose keys shown has, over what stands there, in one Mutation.
+    func edit(_ changes: [String: JSONValue], over shown: Shown, ended: @escaping Ended = { _, _ in }) {
+        _ = press(changes, over: shown, isCheck: false, ended: ended)
     }
 
     /// The failures of these presses were on screen until "할 일" was left there.
@@ -178,23 +222,62 @@ public final class AgendaModel: @unchecked Sendable {
         }
     }
 
-    /// Holding the lock. The value that last still waits to write is not asked for again: this press ends as that one does.
-    private func write(
-        _ value: JSONValue, to row: AgendaList.Row, over seen: JSONValue, after last: Own?, _ state: inout State, ended: @escaping Ended
-    ) -> Int {
-        if let last, last.wrote == value, waiting[last.number] != nil {
-            waiting[last.number]?.append(ended)
-            return last.number
+    /// What a press of a key goes over, and the number of the write of this device that wrote it; nil for a value drawn.
+    private struct Over {
+        let value: JSONValue
+        let written: Int?
+    }
+
+    /// What a press asks for.
+    private struct Asked {
+        let itemID: String
+        let title: String
+        let changes: [String: JSONValue]
+        /// By key, every key of changes among them.
+        let over: [String: Over]
+        let isCheck: Bool
+    }
+
+    private func press(_ changes: [String: JSONValue], over shown: Shown, isCheck: Bool, ended: @escaping Ended) -> Int {
+        var number = 0
+        update { state in
+            let press = Asked(itemID: shown.itemID, title: shown.title, changes: changes, over: over(shown), isCheck: isCheck)
+            number = write(press, &state, ended: ended)
+        }
+        return number
+    }
+
+    /// Holding the lock: each value shown, taken on through this device's writes since its drawing for as long as each went
+    /// over the one before.
+    private func over(_ shown: Shown) -> [String: Over] {
+        var over: [String: Over] = [:]
+        for (key, value) in shown.values {
+            over[key] = (own[Place(itemID: shown.itemID, key: key)] ?? []).reduce(Over(value: value, written: nil)) { stands, write in
+                shown.drawing < write.number && write.from == stands.value ? Over(value: write.wrote, written: write.number) : stands
+            }
+        }
+        return over
+    }
+
+    /// Holding the lock. What one write before still waits to write is not asked for again: this press ends as that one does.
+    private func write(_ press: Asked, _ state: inout State, ended: @escaping Ended) -> Int {
+        let seen = press.over.filter { press.changes[$0.key] != nil }.mapValues(\.value)
+        let writers = Set(press.changes.keys.map { press.over[$0]?.written })
+        if press.changes == seen, writers.count == 1, let number = writers.first ?? nil, waiting[number] != nil {
+            waiting[number]?.append(ended)
+            return number
         }
         asked += 1
-        own[row.itemID] = Own(number: asked, over: (last?.over ?? []).union([seen]), wrote: value)
+        for (key, value) in press.changes {
+            own[Place(itemID: press.itemID, key: key), default: []].append(Own(number: asked, from: seen[key] ?? .null, wrote: value))
+        }
         waiting[asked] = [ended]
-        state.failures.removeAll { $0.itemID == row.itemID }
+        state.failures.removeAll { $0.itemID == press.itemID }
         state.storing = storing()
         let data = data
-        let itemID = row.itemID
-        ask(asked, write: (lost: Failure(itemID: itemID, press: Press(title: row.title, number: asked), asked: value), patch: {
-            try data.patch(EntityRef(entity: .item, id: itemID), [progressKey: value], seen: [progressKey: seen])
+        let lost = Failure(itemID: press.itemID, press: Press(title: press.title, number: asked), asked: press.changes, isCheck: press.isCheck)
+        ask(asked, write: (lost: lost, patch: {
+            try data.patch(EntityRef(entity: .item, id: press.itemID), press.changes, seen: seen)
         }))
         return asked
     }
@@ -217,11 +300,13 @@ public final class AgendaModel: @unchecked Sendable {
         var told: [Ended] = []
         update { state in
             told = waiting.removeValue(forKey: number) ?? []
-            if written == .failed, let lost, own[lost.itemID]?.number == number { state.failures.append(lost) }
-            if written == .failed || written == .gone { own = own.filter { $0.value.number != number } }
+            if written == .failed, let lost, lost.asked.keys.contains(where: { own[Place(itemID: lost.itemID, key: $0)]?.last?.number == number }) {
+                state.failures.append(lost)
+            }
+            if written == .failed || written == .gone { own = own.mapValues { $0.filter { $0.number != number } } }
             switch items {
             case .success(let items):
-                drawn = number
+                state.drawing = number
                 let shown = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 state.items = shown
                 state.failures.removeAll { $0.isOver(in: shown) }
@@ -236,7 +321,7 @@ public final class AgendaModel: @unchecked Sendable {
 
     private func draw(_ items: [UserData.ItemView], _ state: inout State) {
         do {
-            state.list = try AgendaList.of(items, today: state.today, drawing: drawn)
+            state.list = try AgendaList.of(items, today: state.today, drawing: state.drawing)
             state.unread = nil
         } catch {
             state.unread = "\(error)"
@@ -244,7 +329,7 @@ public final class AgendaModel: @unchecked Sendable {
     }
 
     private func storing() -> Set<String> {
-        Set(own.filter { waiting[$0.value.number] != nil }.keys)
+        Set(own.filter { $0.value.contains { waiting[$0.number] != nil } }.keys.map(\.itemID))
     }
 
     private static func written(_ write: () throws -> Void) -> Written {
@@ -289,13 +374,4 @@ public final class AgendaModel: @unchecked Sendable {
     }
 }
 
-extension UserData.ItemView {
-    /// fields.progress as shown, null when absent.
-    fileprivate var progress: JSONValue {
-        guard case .object(let fields)? = row["fields"] else { return .null }
-        return fields["progress"] ?? .null
-    }
-}
-
-private let progressKey = "fields.progress"
 private let millisecondsPerDay: Int64 = 86_400_000
