@@ -73,7 +73,7 @@ data class Ink(val pages: Map<Int, Page> = emptyMap(), val shown: Boolean = true
                         val file = layer.overlay?.let(here::get)
                         val same = was != null && was.overlay == layer.overlay
                         when {
-                            layer.overlay == null -> Layer(layer.id, null, null, Missing.NotDrawn)
+                            layer.overlay == null -> Layer(layer.id, null, was?.drawn, Missing.NotDrawn)
                             same && (was!!.missing == null || was.missing is Missing.Coming) -> was
                             file != null -> Layer(layer.id, layer.overlay, Copy(file), null)
                             same && was!!.missing is Missing.Large -> was
@@ -93,18 +93,18 @@ data class Ink(val pages: Map<Int, Page> = emptyMap(), val shown: Boolean = true
     fun wanted(at: Int, all: Boolean): Want? {
         val waiting = pages.filterValues { page -> page.layers.any { it.missing is Missing.Coming } }.keys
         val page = waiting.filter { it in at..at + ON_SCREEN }.minOrNull()
-            ?: waiting.takeIf { all }?.let { some -> some.minOrNull() }
+            ?: waiting.takeIf { all }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
             ?: return null
         val layer = pages.getValue(page).layers.first { it.missing is Missing.Coming }
         return Want(layer.overlay!!, (layer.missing as Missing.Coming).large)
     }
 
-    fun came(overlay: String, file: File): Ink = each { if (it.overlay == overlay) it.copy(drawn = Copy(file), missing = null) else it }
+    fun came(overlay: String, file: File): Ink = each { if (it.overlay == overlay) it.copy(drawn = Copy(file, it.losses), missing = null) else it }
 
     /** [overlay] did not come. What keeps any Blob from coming keeps all that wait from it, so they are not asked for one by one. */
     fun unavailable(overlay: String, reason: Reason): Ink = each {
         val waits = it.missing is Missing.Coming
-        if (waits && (it.overlay == overlay)) it.copy(missing = Missing.Unavailable(reason)) else it
+        if (waits && (it.overlay == overlay || reason in ANY_BLOB)) it.copy(missing = Missing.Unavailable(reason)) else it
     }
 
     fun large(overlay: String, bytes: Long): Ink = each {
@@ -127,7 +127,7 @@ data class Ink(val pages: Map<Int, Page> = emptyMap(), val shown: Boolean = true
         return each {
             when {
                 it.missing is Missing.Unavailable -> it.copy(missing = Missing.Coming(), losses = 0)
-                it.missing is Missing.Large -> it.copy(missing = Missing.Coming(large = true))
+                it.missing is Missing.Large && it.id in here -> it.copy(missing = Missing.Coming(large = true))
                 else -> it
             }
         }
@@ -177,12 +177,12 @@ internal fun InkNotes(index: Int, written: Ink.Page, unread: Boolean, onFetch: (
     if (!written.conflict && !unread && missing.isEmpty()) return
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (written.conflict && unread) Text(stringResource(R.string.pdf_ink_conflict), color = MaterialTheme.colorScheme.error)
+        if (written.conflict) Text(stringResource(R.string.pdf_ink_conflict), color = MaterialTheme.colorScheme.error)
         if (written.layers.any { it.missing != null && it.drawn != null }) Text(stringResource(R.string.pdf_ink_before))
         for (why in missing) {
             Text(
                 when (why) {
-                    Ink.Missing.NotDrawn -> ""
+                    Ink.Missing.NotDrawn -> stringResource(R.string.pdf_ink_not_drawn)
                     is Ink.Missing.Coming -> stringResource(R.string.pdf_ink_coming)
                     is Ink.Missing.Unavailable -> stringResource(R.string.pdf_ink_unavailable, stringResource(reasonText(why.reason)))
                     is Ink.Missing.Large -> stringResource(R.string.pdf_ink_large, Formatter.formatShortFileSize(context, why.bytes))
