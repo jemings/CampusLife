@@ -97,7 +97,7 @@ struct JumpTests {
             .lineRange(blob: Self.blob, startLine: 1, endLine: 2),
             .archiveMember(blob: Self.blob, member: ["a.txt"]),
             .document(blob: Self.blob),
-            .unknown(kind: "annotation", members: ["kind": .string("annotation"), "blob": .string(Self.blob)]),
+            .unknown(kind: "hologram", members: ["kind": .string("hologram"), "blob": .string(Self.blob)]),
         ]
 
         for locator in others {

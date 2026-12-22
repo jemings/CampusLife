@@ -12,7 +12,7 @@ class LocatorTest {
 
     @Test
     fun `an unknown kind keeps its blob when it has one`() {
-        val read = Locator.read(locator("""{"v": 2, "kind": "annotation", "blob": "$SHA", "layer": "pencil"}"""))
+        val read = Locator.read(locator("""{"v": 2, "kind": "hologram", "blob": "$SHA", "layer": "pencil"}"""))
 
         assertEquals(SHA, read.blob)
     }

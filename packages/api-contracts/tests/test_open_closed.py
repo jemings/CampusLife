@@ -454,7 +454,7 @@ def view(schema_id, pointer):
     ("instance", "expected"),
     [
         ({"v": 1, "kind": "document", "blob": "ab" * 32}, set()),
-        ({"v": 1, "kind": "annotation", "blob": "ab" * 32}, {("/kind", "enum")}),
+        ({"v": 1, "kind": "hologram", "blob": "ab" * 32}, {("/kind", "enum")}),
         ({"v": 2, "kind": "document", "blob": "ab" * 32}, {("/v", "maximum")}),
     ],
     ids=["known", "unknown-kind", "newer-version"],

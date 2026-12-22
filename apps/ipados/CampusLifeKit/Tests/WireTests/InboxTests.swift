@@ -14,7 +14,7 @@ struct InboxTests {
         ]
         let rows = [
             CachedEntity(entity: .capture, id: Self.capture, rev: 1, data: capture),
-            CachedEntity(entity: EntityName(rawValue: "annotation_layer"), id: Self.layer, rev: 2, data: ["id": .string(Self.layer)]),
+            CachedEntity(entity: EntityName(rawValue: "hologram"), id: Self.layer, rev: 2, data: ["id": .string(Self.layer)]),
         ]
 
         #expect(try Inbox(rows: rows).captures.map(\.id) == [Self.capture])

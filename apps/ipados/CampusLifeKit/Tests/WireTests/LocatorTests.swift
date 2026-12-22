@@ -11,7 +11,7 @@ struct LocatorTests {
 
     @Test func anUnknownKindKeepsItsBlobWhenItHasOne() throws {
         let locator = try Locator.read([
-            "v": .integer(2), "kind": .string("annotation"), "blob": .string(Self.sha), "layer": .string("pencil"),
+            "v": .integer(2), "kind": .string("hologram"), "blob": .string(Self.sha), "layer": .string("pencil"),
         ])
 
         #expect(locator.blob == Self.sha)

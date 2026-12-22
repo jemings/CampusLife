@@ -94,7 +94,7 @@ struct ArtifactBodyTests {
             Issue.record("the annotation Locator was not kept: \(kind.blocks[1].refs)")
             return
         }
-        #expect(name == "annotation")
+        #expect(name == "hologram")
     }
 
     @Test func aWarningKeepsItsCodeAndAnIntegerCountOnly() throws {

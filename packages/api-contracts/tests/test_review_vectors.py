@@ -42,7 +42,7 @@ def test_the_locator_text_vectors_cover_every_known_kind_and_the_unknown():
     kinds = {json.loads(vector.path.read_text(encoding="utf-8"))["locator"]["kind"] for vector in LOCATOR_TEXT}
     assert kinds == {
         "pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range",
-        "archive_member", "document", "annotation", "hologram",
+        "archive_member", "document", "hologram",
     }
     assert {vector.name for vector in LOCATOR_TEXT} >= {
         "media_time_within_one_second", "media_time_past_99_hours", "doc_path_before_first_heading",
