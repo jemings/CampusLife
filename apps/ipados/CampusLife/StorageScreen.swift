@@ -17,6 +17,8 @@ final class StorageScreen: ObservableObject {
     /// The plan the user is asked about; nil while they are not.
     @Published private(set) var asked: LocalCleanup.Plan?
     @Published private(set) var notice: Notice?
+    /// Whether "공간 확보" waits for a pass to let the store go.
+    var waits: Bool { false }
 
     private let cleanup: LocalCleanup
     private let settings: StorageSettings

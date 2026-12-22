@@ -94,6 +94,79 @@ final class StorageScreenTests {
         #expect(try parts.captures.recent().isEmpty)
     }
 
+    final class HeldWork: @unchecked Sendable {
+        private var jobs: [@Sendable () -> Void] = []
+
+        func run(_ job: @escaping @Sendable () -> Void) {
+            jobs.append(job)
+        }
+
+        /// The pass ended: what waited runs, and what that asks for too.
+        func release() {
+            while !jobs.isEmpty { jobs.removeFirst()() }
+        }
+
+        func releaseFirst() {
+            jobs.removeFirst()()
+        }
+    }
+
+    func screen(_ held: HeldWork) -> StorageScreen {
+        StorageScreen(cleanup: parts.cleanup, settings: parts.storageSettings, freed: {}, run: { held.run($0) })
+    }
+
+    /// Two taps while a pass holds the store ask once: a question cancelled does not come back.
+    @Test func twoTapsWhileThePassHoldsTheStoreAskOnce() throws {
+        try sent()
+        let held = HeldWork()
+        let screen = screen(held)
+        screen.ask()
+        screen.ask()
+        held.releaseFirst()
+        #expect(screen.asked != nil)
+        screen.cancel()
+
+        held.release()
+
+        #expect(screen.asked == nil)
+    }
+
+    /// The screen says it waits from the tap until the question, and from the answer until the copies went.
+    @Test func theScreenSaysItWaitsWhileThePassHoldsTheStore() throws {
+        try sent()
+        let held = HeldWork()
+        let screen = screen(held)
+        #expect(!screen.waits)
+
+        screen.ask()
+        #expect(screen.waits)
+        held.release()
+        #expect(!screen.waits)
+
+        screen.free(try #require(screen.asked))
+        #expect(screen.waits)
+        screen.cancel()
+        #expect(screen.waits)
+        held.release()
+        #expect(!screen.waits)
+        #expect(screen.notice == .freed(LocalCleanup.Dropped(deleted: [sha256], left: [])))
+    }
+
+    /// The cleanup of the app holds the link's own gate, as the captures do.
+    @Test func theCleanupWaitsWhileTheLinkHoldsTheStore() throws {
+        let cleanup = parts.cleanup
+        let done = DispatchSemaphore(value: 0)
+        let waited = try parts.link.betweenPasses { () -> Bool in
+            Thread {
+                _ = try? cleanup.plan()
+                done.signal()
+            }.start()
+            return done.wait(timeout: .now() + 1) == .timedOut
+        }
+        #expect(waited)
+        #expect(done.wait(timeout: .now() + 30) == .success)
+    }
+
     @Test func theWarningSaysWhatIsOnlyOnThePreviousHubAndThatThereIsNothingToFree() {
         let previous = LocalCleanup.Plan(copies: ["a", "b"], bytes: 2, notBackedUp: 0, previousHubOnly: 2)
         #expect(StorageView.warning(previous).contains("그중 2개는 이전 Hub에만 있습니다."))
