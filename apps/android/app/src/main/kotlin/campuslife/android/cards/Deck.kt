@@ -42,7 +42,7 @@ data class StudyCard(
 
     fun counts(recallId: String): Boolean = recalls.any { it.id == recallId }
 
-    fun refusalOf(recallId: String): RefusedRecall? = refused.firstOrNull { it.id == recallId }
+    fun refusalOf(recallId: String): RefusedRecall? = refused.firstOrNull()
 }
 
 /** One recall of this phone the Hub refused, for [reason]. */
