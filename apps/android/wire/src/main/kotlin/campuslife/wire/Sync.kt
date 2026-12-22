@@ -11,6 +11,7 @@ data class HubInfo(
     val epoch: String,
     @SerialName("contract_version") val contractVersion: Long,
     @SerialName("min_contract_version") val minContractVersion: Long,
+    @SerialName("applied_ops") val appliedOps: List<String>? = null,
 )
 
 /** sync/changes_query: the query of GET /v1/changes, as the strings the URL carries. */

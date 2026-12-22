@@ -4,12 +4,14 @@ public struct HubInfo: Sendable, Hashable, Codable {
     public var epoch: String
     public var contractVersion: Int64
     public var minContractVersion: Int64
+    public var appliedOps: [String]?
 
     enum CodingKeys: String, CodingKey {
         case epoch
         case hubID = "hub_id"
         case contractVersion = "contract_version"
         case minContractVersion = "min_contract_version"
+        case appliedOps = "applied_ops"
     }
 }
 

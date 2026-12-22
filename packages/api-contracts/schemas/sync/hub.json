@@ -9,7 +9,13 @@
     "hub_id": { "description": "Fixed for the life of the Hub's data.", "$ref": "../common/uuid.json" },
     "epoch": { "description": "A new UUIDv4 on every restore or migration, so restoring the same backup twice still gives different epochs.", "$ref": "../common/uuid.json" },
     "contract_version": { "description": "The contract version the Hub speaks.", "$ref": "#/$defs/contract_version" },
-    "min_contract_version": { "description": "The oldest client contract version the Hub still accepts.", "$ref": "#/$defs/contract_version" }
+    "min_contract_version": { "description": "The oldest client contract version the Hub still accepts.", "$ref": "#/$defs/contract_version" },
+    "applied_ops": {
+      "description": "The Mutation ops the Hub applies. A client sends layer.save, layer.adopt and layer.resolve only to a Hub that names them here, and keeps them in its Outbox until then: a Hub that does not know an op refuses it for good (HARNESS.md). A Hub from before those ops leaves this out. A name the client does not know is passed over.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string" }
+    }
   },
   "x-range-order": [{ "start": "min_contract_version", "end": "contract_version" }],
   "$defs": {
