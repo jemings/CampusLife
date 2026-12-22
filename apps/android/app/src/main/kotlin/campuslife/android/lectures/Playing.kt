@@ -89,6 +89,7 @@ sealed interface PlayEvent {
 fun Playing.after(event: PlayEvent): Playing = when (event) {
     is PlayEvent.Asked -> when {
         this == Playing.Paused(Stop.UNPLAYABLE) -> this
+        event.recording -> Playing.Paused(Stop.RECORDING)
         event.ready -> Playing.Sounding
         else -> Playing.Waiting()
     }
@@ -139,7 +140,7 @@ fun LectureRecording.partOf(blob: String): Pair<Long, Long>? {
  */
 fun LectureRecording.next(blob: String): Next {
     val seq = seqOf(blob) ?: return Next.Unknown
-    recording.segments.keys.filter { it > seq }.minOrNull()?.let { return Next.Part(recording.segments.getValue(it)) }
+    recording.segments[seq + 1]?.let { return Next.Part(it) }
     val last = seq == recording.segments.keys.max()
-    return if (last) Next.End else Next.Unknown
+    return if (last && (recording.timeline == null || starts() != null)) Next.End else Next.Unknown
 }

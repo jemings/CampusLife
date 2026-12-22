@@ -144,7 +144,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         val was = now.value ?: return opened.close()
         sound = opened
         val length = opened.lengthMs
-        if (length != null && was.ms < 0) {
+        if (length != null && was.ms > length + SLACK_MS) {
             now.value = was.copy(ms = 0, lengthMs = length)
             owner.rests(0)
             return happened(PlayEvent.Stopped(Stop.PAST_END))

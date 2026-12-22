@@ -37,7 +37,7 @@ class AndroidSoundFocus(private val context: Context) : SoundFocus {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(SPEECH)
             .setOnAudioFocusChangeListener(
-                { change -> if (change == AudioManager.AUDIOFOCUS_LOSS || change < 0) lost(Stop.OTHER_SOUND) },
+                { change -> if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) lost(Stop.OTHER_SOUND) },
                 Handler(Looper.getMainLooper()),
             )
             .build()

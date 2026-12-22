@@ -22,7 +22,7 @@ fun ArtifactBody.transcript(of: String): List<TranscriptLine> = blocks.map { blo
 
 /** The line heard at [ms]: the first with a span over it, whose end is not of it unless the span is an instant. Null between lines. */
 fun List<TranscriptLine>.at(ms: Long): Int? =
-    indexOfFirst { line -> line.spans.any { if (it.first == it.last) ms == it.first else ms in it } }.takeIf { it >= 0 }
+    indexOfFirst { line -> line.spans.any { if (it.first == it.last) ms == it.first else ms >= it.first && ms < it.last } }.takeIf { it >= 0 }
 
 /** The line to show for [ms]: the one heard, or the last that began before it. */
 fun List<TranscriptLine>.nearest(ms: Long): Int = at(ms) ?: indexOfLast { line -> line.startMs?.let { it <= ms } == true }.coerceAtLeast(0)
