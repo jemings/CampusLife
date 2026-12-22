@@ -280,7 +280,11 @@ private const val SUMMARY = """
 
 private const val SUMMARIES = "$SUMMARY ORDER BY c.rowid"
 
-private const val RECENT = "$SUMMARY ORDER BY c.rowid DESC LIMIT :limit"
+/** A Capture is rejected as [CaptureDao.observeNeedingAttention] counts it. */
+private const val RECENT = """$SUMMARY
+        WHERE commitState IS 'rejected' OR c.rowid IN (SELECT rowid FROM local_capture ORDER BY rowid DESC LIMIT :limit)
+        ORDER BY commitState IS 'rejected' DESC, c.rowid DESC
+        """
 
 /** A local Capture with what its transfer state is read from. */
 data class CaptureSummary(

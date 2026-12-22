@@ -221,10 +221,10 @@ class CaptureOutbox(
     /** How many Captures wait on the user ([CaptureTransfer.NEEDS_ATTENTION]), as they change. */
     fun observeNeedingAttention(): Flow<Int> = db.captures().observeNeedingAttention()
 
-    /** The latest [limit] Captures, newest first, as they change. */
+    /** Every Capture that waits on the user, then the rest of the latest [limit], each newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
 
-    /** The latest [limit] Captures as they are now, newest first. */
+    /** What [observeRecent] follows, as it is now. */
     fun recent(limit: Int = RECENT): List<Listed> = db.captures().recent(limit).map(::listed)
 
     /** The Captures as they are now, in the order they were made; [observe] follows them instead. */
@@ -255,7 +255,7 @@ class CaptureOutbox(
     }
 
     companion object {
-        /** How many Captures the capture screen lists. */
+        /** How many of the latest Captures the capture screen lists, besides the older ones that wait on the user. */
         const val RECENT = 50
 
         /** The id of a Capture to be made. */

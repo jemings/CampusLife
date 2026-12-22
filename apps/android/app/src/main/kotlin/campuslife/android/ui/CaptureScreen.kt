@@ -194,7 +194,7 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 }
 
 /**
- * The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
+ * The Captures of [entries] with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
  * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2). [openLine] says of one
  * still open what goes on with it, as the status line does of a recording.
  */
