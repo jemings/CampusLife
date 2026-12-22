@@ -443,6 +443,24 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
     }
 
+    /// #205: a due time being stored takes no second save, and the edit closes once it is.
+    func testADueTimeBeingStoredCannotBeSavedAgain() {
+        let app = launch(later: "pass")
+        editDue(app)
+        pick(app, day: 6)
+        _ = moved(app)
+        let save = button(app, "edit.save")
+        XCTAssertTrue(save.isEnabled, "the due time picked cannot be saved")
+
+        comes()
+        save.tap()
+        XCTAssertTrue(eventually { save.exists && !save.isEnabled }, "it can be saved again while it is being stored")
+        XCTAssertFalse(eventually(within: 3) { !save.exists }, "the edit closed before it was stored")
+        comes()
+
+        XCTAssertTrue(gone(save), "the edit does not close")
+    }
+
     /// #176 PR2: the progress and the reminders, each edited where it shows.
     func testATasksProgressAndRemindersAreEditedOnItsScreen() {
         let app = launch()
@@ -635,6 +653,14 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "link")
         expect(app, address, "\"Hub 연결\" does not come back")
         XCTAssertEqual(address.value as? String, "other-hub.invalid")
+
+        // Cleared to be typed again, it holds the window for as long as it is being typed.
+        address.tap()
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "other-hub.invalid".count))
+        XCTAssertTrue(eventually { !((address.value as? String) ?? "").contains("other") }, "the address is not cleared")
+        comes()
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+        XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way took the window from the address")
     }
 
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
@@ -695,6 +721,26 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, discard, "the editor does not ask")
         discard.tap()
         expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    /// An accept editor in which nothing was changed has nothing to lose either: the way takes the window, and the editor is
+    /// not open as the user comes back.
+    func testAnEditorWithNothingChangedIsGoneAsTheUserComesBackToTheInbox() {
+        let app = launch(later: "tap")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+
+        comes()
+
+        expect(app, element(app, "item.title"), "the reminder does nothing")
+        XCTAssertTrue(gone(title), "the editor stays over the Item")
+        open(app, section: "inbox")
+        expect(app, edit, "the Inbox does not come back")
+        XCTAssertFalse(title.waitForExistence(timeout: 5), "the editor opened again by itself")
     }
 
     /// #219 review 2: a note merely open has nothing to lose.

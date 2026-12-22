@@ -313,13 +313,16 @@ final class AgendaAppTests {
         window.startDue(of: try drawn())
         window.pickDue(try Self.minute("2026-03-07", "10:00"))
         #expect(try await eventually { host.presentedViewController != nil })
+        let sheet = host.presentedViewController
 
         try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: true))
         services.agenda.reload()
         #expect(try await eventually { services.agenda.state.shown(Self.task) == .missing })
 
         #expect(try await !eventually(times: 20) { window.state.due == nil })
-        #expect(host.presentedViewController != nil)
+        // The same one, not closed and presented again.
+        #expect(host.presentedViewController === sheet)
+        #expect(sheet?.isBeingDismissed == false)
     }
 
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
@@ -383,6 +386,51 @@ final class AgendaAppTests {
         first.enter()
         #expect(try await eventually { says(first) == nil })
         #expect(says(second) == failed)
+    }
+
+    /// A line that only leaves out fewer than before says nothing new.
+    @Test func aFailureIsToldOnceThoughAnotherBesideItEndsMeanwhile() async throws {
+        let talk = "3b5d7f9a-1c2e-4d4f-8a6b-7c8d9e0f1a2b"
+        try pull(Self.change(of: talk, "발표 준비", "planned", rev: 1_000))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == talk } == true })
+        let rows = try #require(services.agenda.state.list?.rows)
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        for (count, id) in [Self.task, talk].enumerated() {
+            window.check(try #require(rows.first { $0.itemID == id }))
+            #expect(try await eventually { told.texts.count == count + 1 })
+        }
+        #expect(told.texts.last == "'발표 준비' 외 1개 저장하지 못했습니다. 다시 누르세요.")
+
+        try pull(Self.change(of: Self.task, "트리 복습", "completed", rev: 1_001))
+        services.agenda.reload()
+        #expect(try await eventually { says(window) == "'발표 준비' 저장하지 못했습니다. 다시 누르세요." })
+
+        #expect(try await !eventually(times: 20) { told.texts.count > 2 })
+    }
+
+    /// The screen of the Item says the failure, not the list under it: seen there, it is said no more once left.
+    @Test func aFailureDrawnOnTheItemsScreenIsSeenAsTheWindowGoesElsewhere() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+
+        window.setProgress(.blocked, of: try drawn())
+        #expect(try await eventually { told.texts.count == 1 })
+        #expect(window.state.itemLine(over: services.agenda.state) != nil)
+        window.leave()
+        window.enter()
+
+        #expect(try await eventually { window.state.itemLine(over: services.agenda.state) == nil })
     }
 
     /// Nobody hears what is said while the app is behind: it is told as the window comes to the front.
@@ -539,14 +587,19 @@ final class AgendaAppTests {
 
         #expect(AgendaRows.line(row) == "마감 · 2026-03-05 10:00")
 
-        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: false, data: [
-            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
-            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string("cancelled")]), "rev": .integer(1_000),
-        ]))
+        try pull(Self.change(of: Self.task, "트리 복습", "cancelled", rev: 1_000))
         services.agenda.reload()
         #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == Self.task && $0.cancelled } == true })
         let cancelled = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
         #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
+    }
+
+    /// The task id as the Hub has it at rev, due on the day the seeded one is.
+    private static func change(of id: String, _ title: String, _ progress: String, rev: Int64) -> Change {
+        Change(entity: .item, id: id, rev: rev, deleted: false, data: [
+            "id": .string(id), "kind": .string("task"), "schema_version": .integer(1), "title": .string(title),
+            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string(progress)]), "rev": .integer(rev),
+        ])
     }
 
     /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.
