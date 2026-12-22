@@ -219,7 +219,8 @@ async def test_an_answer_saved_without_its_inputs_is_found_by_what_it_cites_and_
 async def test_the_page_speaks_of_finding_by_citation_only_when_a_note_is_found_so(summarized):
     async with summarized() as made:
         await made.save()
-        await a_note(made.lecture.core, {})
+        for fields in ({}, {"refs": []}):
+            await a_note(made.lecture.core, fields)
         artifact = await made.note_of(0)
         await a_note(made.lecture.core, {"forked_from_artifact": artifact["id"], "refs": await made.cited()})
         page = await purge_page(made.client, blobs_of(made.recordings[0])[0])
