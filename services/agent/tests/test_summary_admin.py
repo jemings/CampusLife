@@ -2,11 +2,12 @@
 what is kept."""
 
 import asyncio
+import hashlib
 import html
 import json
 import re
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -18,8 +19,9 @@ from test_lecture_admin import EVIL
 from test_planner_admin import at
 from test_qa import CUT
 
-from campuslife_contracts import validate
-from campuslife_hub import audit, lectures, mutations, purge, store, summaries
+from campuslife_contracts import canonical_json, validate
+from campuslife_hub import audit, lectures, mutations, purge, qa, store, summaries
+from campuslife_hub.agenda import DateRange
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.providers import Capability, ProviderFailed, Route
 from campuslife_hub.providers import settings as provider_settings
@@ -176,7 +178,7 @@ async def test_a_confirmed_summary_sends_the_notes_blocks_and_shows_the_answer_w
     assert "2026-03-02 to 2026-03-08" in prompt.text and "자료구조" in prompt.text
     assert answer.status_code == 200 and "첫 강의는 삽입을 다룬다<sup>" in answer.text and answer.text.count('<li id="cite-') == 2
     assert (send.event, result.event) == (AuditEvent.PROVIDER_SEND, AuditEvent.PROVIDER_RESULT)
-    assert send.details["inputs"] == [*(f"artifact:{note}" for note in ids), f"item:{course.id}"]
+    assert send.details["inputs"] == [*(f"artifact:{note}" for note in ids), f"item:{course.id}", f"item:{first}", f"item:{second}"]
     assert send.details["job_key"] == form_of(page, "/summary")["key"]
     logs = json.dumps([send.details, result.details], ensure_ascii=False)
     assert "주차" not in logs and "자료구조" not in logs
@@ -494,7 +496,7 @@ async def test_a_policy_narrowed_after_the_hub_last_looked_is_stopped_by_the_gat
             monkeypatch.setattr(lecture.gateway, "generate", late)
             answer = await sent(client, page)
         assert asked(lecture) == [] and await logged(lecture) == []
-    assert "Nothing was sent" in answer.text and '<a href="/summary?' in answer.text
+    assert "Nothing was sent" in answer.text and "1개 제외" in answer.text and "2주차" not in answer.text
 
 
 # The names: they go only where the course's own default policy lets them.
@@ -627,6 +629,87 @@ async def test_a_default_narrowed_as_the_page_is_drawn_draws_the_page_without_th
             await sent(client, page)
         [prompt] = asked(lecture)
     assert "이름은 보내지 않습니다" in page.text and "비밀" not in prompt.text
+
+
+async def test_a_stored_default_that_keeps_the_names_in_by_itself_is_named_and_not_the_conflict_beside_it(tmp_path):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN)) as lecture:
+        course = Course(lecture, await course_of(lecture, "비밀 과목", "local_only"))
+        await course.lecture_on("2026-03-02", "비밀 강의")
+        await asking(lecture, course.id, "local_only", "blocked")
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+    assert "이름은 보내지 않습니다" in page.text and "conflict asks" not in page.text
+
+
+async def late_call(lecture, monkeypatch, change):
+    """Await change once, as the summary reaches the gateway."""
+    generate, done = lecture.gateway.generate, []
+
+    async def late(*args, **kwargs):
+        if not done:
+            done.append(True)
+            await change()
+        return await generate(*args, **kwargs)
+    monkeypatch.setattr(lecture.gateway, "generate", late)
+
+
+async def test_a_lecture_moved_to_a_blocked_course_as_the_summary_goes_keeps_its_title_in(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=writing("요약[B:1].")) as lecture:
+        course, first, second = await two_lectures(lecture)
+        shut = await course_of(lecture, "막은 과목", "blocked")
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await late_call(lecture, monkeypatch, lambda: patched(lecture, second, {"fields.course_id": {"from": course.id, "to": shut}}))
+            anew = await sent(client, page)
+            assert asked(lecture) == []
+            await sent(client, anew)
+        [prompt] = asked(lecture)
+    assert "changed since" in anew.text and listed(anew) == ["2026-03-02 1주차 삽입"]
+    assert "1주차" in prompt.text and "2주차" not in prompt.text
+
+
+async def test_a_lecture_gone_as_the_summary_goes_sends_nothing(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=writing()) as lecture:
+        course, _, second = await two_lectures(lecture)
+
+        async def gone():
+            await lecture.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ITEM, second), None))
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await late_call(lecture, monkeypatch, gone)
+            answer = await sent(client, page)
+        assert asked(lecture) == [] and await logged(lecture) == []
+    assert answer.status_code == 409 and '<a href="/summary?' in answer.text
+
+
+async def test_a_default_and_every_note_narrowed_as_the_summary_goes_leaves_nothing_to_send(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=writing()) as lecture:
+        course, first, second = await two_lectures(lecture)
+
+        async def narrow():
+            await patched(lecture, course.id, {"fields.default_cloud_policy": {"from": "cloud_allowed", "to": "blocked"}})
+            await narrowed(lecture, first)
+            await narrowed(lecture, second)
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await late_call(lecture, monkeypatch, narrow)
+            answer = await sent(client, page)
+        assert asked(lecture) == []
+    assert "Nothing to summarize" in answer.text and "2개 제외" in answer.text and 'action="/summary"' not in answer.text
+
+
+async def test_the_key_of_a_summary_is_made_of_its_notes_and_text_so_one_sent_before_the_names_were_judged_is_known(tmp_path):
+    """D41: the course and the lectures among the call's inputs are no part of the key; a Hub from before #228 made this one."""
+    async with lecture_hub(tmp_path, answer=writing()) as lecture:
+        course, *_ = await two_lectures(lecture)
+        planned = await summaries.plan(lecture.core, lecture.gateway, summaries.Period(course.id, DateRange(date(2026, 3, 2), date(2026, 3, 8))))
+    named = {
+        "provider": LLM.provider, "model": LLM.model, "inputs": [each for each in planned.inputs if each.startswith("artifact:")],
+        "instructions": planned.prompt.instructions, "text": planned.prompt.text, "max_output_tokens": planned.prompt.max_output_tokens,
+        "left_out": [0, 0, 0], "time": 0,
+    }
+    assert len(planned.inputs) == 5 and "Course: 자료구조" in planned.prompt.text
+    assert planned.key == qa.request_key(hashlib.sha256(canonical_json(named)).hexdigest(), "summary")
 
 
 # Rule 3: citations.
@@ -783,7 +866,7 @@ async def test_what_does_not_fit_the_cap_is_named_before_the_send_and_never_goes
     for each in (page, answer):
         assert "5 of the 6 blocks" in each.text
     assert line in prompt.text and "본문줄" not in prompt.text and "2주차" not in prompt.text
-    assert send.details["inputs"] == [f"artifact:{note['id']}", f"item:{course.id}"]
+    assert send.details["inputs"] == [f"artifact:{note['id']}", f"item:{course.id}", note["subject_ref"]]
 
 
 async def test_when_not_even_the_first_block_fits_nothing_is_offered_to_send(tmp_path, monkeypatch):

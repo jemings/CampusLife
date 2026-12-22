@@ -361,3 +361,12 @@ async def test_a_save_shown_on_another_courses_page_says_nothing_of_it(tmp_path)
 
     assert "Saved:" in told(own) and SENT_AGAIN in told(own)
     assert "Saved:" not in told(elsewhere) and SENT_AGAIN not in told(elsewhere) and NOT_APPLIED not in told(elsewhere)
+
+
+async def test_the_box_says_the_names_and_the_links_of_the_course_go_too(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        course = await an_item(admin, a_course("local_only"))
+        page = await client.get(f"/items/{course}/edit")
+    said = page.text.partition('name="confirm_cloud"')[2].partition("</small>")[0]
+    assert "names of the course and of its lectures" in said and "links of the course without a cloud_policy of their own" in said

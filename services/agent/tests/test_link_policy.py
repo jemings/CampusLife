@@ -482,6 +482,148 @@ async def test_a_link_without_a_value_is_held_back_by_an_open_conflict_over_its_
     assert f"{held_to} (기본값, 과목 기본값의 열린 충돌)" in row_of(page, capture)
 
 
+async def settled(hub):
+    """The one open conflict settled as the Hub has it: what was asked for is dropped."""
+    [record] = await hub.core.db.read(lambda snap: [row[0] for row in snap.execute("SELECT id FROM conflict_records WHERE json_type(data, '$.set') IS NOT NULL")])
+    [result] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "conflict.resolve", "entity": "item", "conflict_record_id": record}], hub.core.hub_device)
+    assert result["result"] == "applied", result
+
+
+@pytest.mark.parametrize("opened", ["before", "after"])
+@pytest.mark.parametrize(("asked", "choice", "kept"), [
+    ("blocked", "local_only", "blocked"), ("blocked", "blocked", "blocked"), ("local_only", "local_only", "local_only"),
+    ("local_only", "blocked", "blocked"), (None, "local_only", "local_only"),
+])
+async def test_a_link_restricted_while_a_conflict_over_its_course_is_open_stays_restricted_once_that_is_settled(tmp_path, opened, asked, choice, kept):
+    """#228 decision 2 as amended: the conflict's strictness is borrowed, so the user's restrict is stored as the link's
+    own value, the stricter of the choice and of what applies now, and the page says which and why."""
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            await hub.settle()
+            [snapshot] = await hub.artifacts("web_snapshot")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await conflicting_course(hub, capture["links"][0]["to"], "cloud_allowed", asked)
+                if opened == "after":
+                    page = await client.get("/")
+                form = form_of(page, f"/captures/{capture['id']}/restrict")
+                _, shown = await changed_from(client, page, capture, "restrict", choice, form)
+                await settled(hub)
+                _, again = await changed_from(client, page, capture, "restrict", choice, form)
+            stored = await capture_row(hub, capture)
+            sent = await hub.gateway.generate([f"blob:{snapshot['content_blob']}"], PROMPT, route=LLM)
+            records = await hub.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM conflict_records").fetchone()[0])
+
+    assert stored["cloud_policy"] == kept and isinstance(sent, Denied) and sent.reason is DenyReason.POLICY_BLOCKED
+    [row] = rows_of(shown)
+    assert f": made {kept}" in row and f"<p>Made {kept}:" in shown.text
+    assert ("stricter than the local_only chosen" in row and "open conflict over its course's default asked for blocked" in row) == (kept != choice)
+    assert rows_of(again) == [row] and records == 1
+
+
+async def test_a_link_restricted_from_an_old_page_is_kept_as_strict_as_the_default_its_course_has_since(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await course_default(hub, capture, "cloud_allowed", "blocked")
+                _, shown = await changed_from(client, page, capture, "restrict", "local_only")
+                await course_default(hub, capture, "blocked", "cloud_allowed")
+            got = await effective(hub, [f"capture:{capture['id']}"])
+
+    [row] = rows_of(shown)
+    assert got == "blocked" and ": made blocked" in row and "its course's default was blocked" in row and "conflict" not in row
+
+
+async def test_a_link_let_go_as_far_as_local_only_keeps_that_though_the_conflict_that_held_it_was_settled_meanwhile(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            await conflicting_course(hub, capture["links"][0]["to"], "cloud_allowed", "blocked")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await settled(hub)
+                await changed_from(client, page, capture, "loosen", "local_only")
+            got = await effective(hub, [f"capture:{capture['id']}"])
+
+    assert got == "local_only"
+
+
+async def course_default(hub, capture, was, to):
+    """The default of the course the link is about, changed."""
+    [result] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "item", "id": capture["links"][0]["to"].removeprefix("item:"),
+                                                    "set": {"fields.default_cloud_policy": {"from": was, "to": to}}}], hub.core.hub_device)
+    assert result["result"] == "applied", result
+
+
+async def why_of(hub, capture, to):
+    [snapshot] = {each["content_blob"] for each in await hub.artifacts("web_snapshot")}
+    why = await hub.core.db.read(lambda snap: policy.held_stricter(snap, snapshot, capture["id"], to))
+    return why.holds, why.policy
+
+
+async def test_a_stored_default_that_holds_a_link_by_itself_is_named_and_not_the_conflict_beside_it(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "local_only")
+            await hub.settle()
+            await conflicting_course(hub, capture["links"][0]["to"], "local_only", "blocked")
+            to_cloud, to_local = await why_of(hub, capture, "cloud_allowed"), await why_of(hub, capture, "local_only")
+
+    assert to_cloud == (policy.Holds.DEFAULT, "local_only")
+    assert to_local == (policy.Holds.COURSE_CONFLICT, "blocked")
+
+
+async def test_a_conflict_no_stricter_than_what_a_link_is_let_go_to_is_not_named(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture, same = await course_link(hub, "cloud_allowed"), await hub.link(SAME)
+            await hub.settle()
+            await mutations.apply(hub.core.db, [capture_patch(same, None, "blocked")], hub.core.hub_device)
+            await conflicting_course(hub, capture["links"][0]["to"], "cloud_allowed", "local_only")
+            why = await why_of(hub, capture, "local_only")
+
+    assert why == (policy.Holds.ANOTHER_CAPTURE, "blocked")
+
+
+async def test_a_conflict_that_asks_for_the_default_a_course_has_since_is_named_nowhere(tmp_path):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            await hub.settle()
+            await conflicting_course(hub, capture["links"][0]["to"], "cloud_allowed", "local_only")
+            await course_default(hub, capture, "cloud_allowed", "local_only")
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+            why = await why_of(hub, capture, "cloud_allowed")
+
+    assert "local_only (기본값)" in row_of(page, capture) and why == (policy.Holds.DEFAULT, "local_only")
+
+
+async def test_a_page_of_links_reads_the_conflict_records_once(tmp_path):
+    class Counting:
+        def __init__(self, snap):
+            self.snap, self.reads = snap, 0
+
+        def execute(self, sql, *args):
+            self.reads += "conflict_records" in sql
+            return self.snap.execute(sql, *args)
+
+    async with lecture_hub(tmp_path) as hub:
+        captures = [await course_link(hub, "cloud_allowed", "cloud_allowed") for _ in range(4)]
+        await conflicting_course(hub, captures[2]["links"][1]["to"], "cloud_allowed", "blocked")
+
+        def look(snap):
+            counting = Counting(snap)
+            found = capture_policy.holders_by_capture(counting, [each["id"] for each in captures])
+            return [found[each["id"]][0].shown for each in captures], counting.reads
+        shown, reads = await hub.core.db.read(look)
+
+    assert shown == ["cloud_allowed", "cloud_allowed", "blocked", "cloud_allowed"] and reads == 1
+
+
 async def test_a_links_own_value_goes_over_an_open_conflict_over_its_courses_default(tmp_path):
     async with web_server(pages()) as server:
         async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:

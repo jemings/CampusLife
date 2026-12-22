@@ -8,10 +8,11 @@ from fake_provider import LLM, PRICES, FakeProvider, set_up
 from lecture_harness import SEGMENT_1, STT, STT_PRICES, answering, block, lecture_hub, new_id
 from test_summary_admin import asking, course_of, narrowed, patched
 
-from campuslife_hub import jobs, lectures
+from campuslife_hub import jobs, lectures, store
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
 from campuslife_hub.providers import Capability, ProviderFailed, Route
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.store import Entity, EntityRef
 
 DEFAULT = "fields.default_cloud_policy"
 PLAIN = {"blocks": [block("paragraph", "본문", "B:1")], "suggestions": []}
@@ -58,14 +59,14 @@ async def test_a_note_of_a_course_whose_default_keeps_its_names_in_is_written_un
     assert all(each.startswith("artifact:") for each in sent["inputs"])
 
 
-async def test_the_names_go_with_a_note_where_the_default_allows_and_the_audit_log_holds_the_courses_id_alone(tmp_path):
+async def test_the_names_go_with_a_note_where_the_default_allows_and_the_audit_log_holds_their_ids_alone(tmp_path):
     async with lecture_hub(tmp_path, answer=answering(PLAIN)) as lecture:
-        course, _ = await secret_lecture(lecture, "cloud_allowed")
+        course, session = await secret_lecture(lecture, "cloud_allowed")
         await lecture.settle()
         _, [prompt] = await note_and_prompts(lecture)
         [sent] = await lecture.sends(Capability.GENERATE)
     assert prompt.startswith(NAMED)
-    assert sent["inputs"][-1] == f"item:{course}" and "비밀" not in json.dumps(sent, ensure_ascii=False)
+    assert sent["inputs"][-2:] == [f"item:{course}", f"item:{session}"] and "비밀" not in json.dumps(sent, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("asked", ["blocked", "local_only", None])
@@ -117,7 +118,45 @@ async def test_a_file_narrowed_as_the_note_goes_blocks_it_whatever_its_names_may
         await lecture.settle()
         note, prompts = await note_and_prompts(lecture)
     assert (note.state, note.outcome_code, prompts) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED, [])
-    assert len(reached) == (2 if names_too else 1)
+    assert len(reached) == 2
+
+
+@pytest.mark.parametrize("gone", ["session moved", "session gone", "course gone"])
+async def test_a_lecture_moved_to_a_blocked_course_or_gone_as_the_note_goes_keeps_its_name_in(tmp_path, monkeypatch, gone):
+    """#228 decision 3 as amended: a title is judged by the course its lecture is in at the send."""
+    async with lecture_hub(tmp_path, answer=answering(PLAIN)) as lecture:
+        course, session = await secret_lecture(lecture, "cloud_allowed")
+        shut = await course_of(lecture, "막은 과목", "blocked")
+
+        async def change(call):
+            if call == 1 and gone == "session moved":
+                await patched(lecture, session, {"fields.course_id": {"from": course, "to": shut}})
+            elif call == 1:
+                item = session if gone == "session gone" else course
+                await lecture.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ITEM, item), None))
+        reached = on_the_note(lecture, monkeypatch, change)
+        await lecture.runner.run_due()
+        _, prompts = await note_and_prompts(lecture)
+        sends = await lecture.sends(Capability.GENERATE)
+    assert [prompt.partition("\n\n")[0] for prompt in prompts] == ["Lecture: 2026-03-02"] and len(reached) == 2 and len(sends) == 1
+
+
+async def test_a_default_loosened_again_right_after_the_names_were_turned_down_leaves_no_note_blocked(tmp_path, monkeypatch):
+    async with lecture_hub(tmp_path, answer=answering(PLAIN)) as lecture:
+        course, _ = await secret_lecture(lecture, "cloud_allowed")
+        generate, calls = lecture.gateway.generate, []
+
+        async def flapping(inputs, prompt, **kwargs):
+            calls.append(prompt)
+            await patched(lecture, course, {DEFAULT: {"from": "cloud_allowed", "to": "blocked"}})
+            made = await generate(inputs, prompt, **kwargs)
+            await patched(lecture, course, {DEFAULT: {"from": "blocked", "to": "cloud_allowed"}})
+            return made
+        monkeypatch.setattr(lecture.gateway, "generate", flapping)
+        await lecture.settle()
+        note, prompts = await note_and_prompts(lecture)
+    assert note.state is JobState.SUCCEEDED and len(calls) == 2
+    assert [prompt.partition("\n\n")[0] for prompt in prompts] == ["Lecture: 2026-03-02"]
 
 
 async def generate_goes_to(lecture, route):
@@ -166,7 +205,7 @@ async def test_a_course_the_hub_does_not_hold_has_no_name_that_may_go(tmp_path):
     inside = FakeProvider(name="inside", local=True)
     async with lecture_hub(tmp_path, others=(inside,)) as lecture:
         course = await course_of(lecture, "비밀 과목", None)
-        goes = [await lecture.core.db.read(lambda snap: lecture.gateway.names_go(snap, each, INSIDE)) for each in (course, new_id())]
+        goes = [await lecture.core.db.read(lambda snap: lecture.gateway.names_go(snap, [f"item:{each}"], INSIDE)) for each in (course, new_id())]
     assert goes == [True, False]
 
 
