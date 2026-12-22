@@ -121,11 +121,15 @@ class AgendaScreenTest {
 
     /** #205 decision 4: a check the store failed says so above the list. */
     @Test
-    fun `a check the store failed says so above the list`() {
-        rows(AgendaList.of(emptyList(), emptySet(), today), checkFailed = true)
+    fun `a check or an edit the store failed says so above the list, and leads to its Item`() {
+        val report = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        rows(AgendaList.of(emptyList(), emptySet(), today), editsFailed = listOf(report))
 
-        compose.onNodeWithText(text(R.string.item_failed)).assertExists()
-        compose.onNodeWithText(text(R.string.create_lost_dismiss)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_lost, "보고서")).assertExists()
+        compose.onNodeWithContentDescription(text(R.string.told_open_named, "보고서")).performClick()
+        compose.onNodeWithContentDescription(text(R.string.told_dismiss_named, "보고서")).performClick()
+        assertEquals(listOf(REPORT), opened)
+        assertEquals(1, dismissed)
     }
 
     /**
@@ -204,18 +208,19 @@ class AgendaScreenTest {
         compose.onNodeWithText(text(R.string.item_missing)).assertExists()
     }
 
-    private fun rows(list: AgendaList, undoable: Boolean = false, lost: ItemCreator.Lost? = null, checkFailed: Boolean = false) {
+    private fun rows(list: AgendaList, undoable: Boolean = false, lost: ItemCreator.Lost? = null, editsFailed: List<UserData.ItemView> = emptyList()) {
         compose.setContent {
             AgendaRows(
                 list,
                 undoable,
                 lost,
-                checkFailed,
                 onOpen = { opened += it },
                 onCheck = { checked += it.itemId },
                 onUncheck = { unchecked += it.itemId },
                 onUndo = { undone++ },
                 onDismissLost = { dismissed++ },
+                editsFailed = editsFailed,
+                onDismissEdit = { dismissed++ },
             )
         }
     }

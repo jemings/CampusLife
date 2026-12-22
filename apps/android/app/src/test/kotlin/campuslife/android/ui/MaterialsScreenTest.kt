@@ -358,7 +358,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialsSection(actions, session(Step.Unavailable(Reason.OFFLINE)), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Unavailable(Reason.OFFLINE)), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -371,7 +371,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialsSection(actions, session(Step.Saving, unsupported, Purpose.Export), emptyList(), onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Saving, unsupported, Purpose.Export), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -469,7 +469,8 @@ class MaterialsScreenTest {
             { from, to -> saved += from to to },
             {},
             store.scope(),
-        ) { MaterialShelf.Named(null, null) }
+            { MaterialShelf.Named(null, null) },
+        )
     }
 
     @androidx.compose.runtime.Composable
@@ -537,7 +538,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope()) { MaterialShelf.Named(null, null) }
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) })
         return model to saved
     }
 

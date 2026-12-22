@@ -64,7 +64,6 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     val undo by model.lastCheck.collectAsStateWithLifecycle()
     val creating by model.creator.form.collectAsStateWithLifecycle()
     val lost by model.creator.lost.collectAsStateWithLifecycle()
-    val checkFailed by model.checkFailed.collectAsStateWithLifecycle()
     val editsFailed by model.editor.failed.collectAsStateWithLifecycle()
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
@@ -87,7 +86,6 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 list,
                 undo != null,
                 lost,
-                checkFailed,
                 onOpen = model::open,
                 onCheck = model::check,
                 onUncheck = model::uncheck,
@@ -132,18 +130,17 @@ sealed interface ItemShown {
 }
 
 /**
- * The list of decision 3, bucket by bucket; a check of decision 4 on each row that takes one, and "되돌리기" while the
- * last check can be taken back ([undoable]). Above it, in sight however far it is scrolled, what the store failed (#205):
- * a create form's save [lost] after the form closed until [onDismissLost], the last check ([checkFailed]), and the last
- * edit of each of [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing,
- * and shows the rows of the Item [open] as selected.
+ * The list of decision 3, bucket by bucket, with a check of decision 4 on each row that takes one. Above it, in sight
+ * however far it is scrolled, "되돌리기" while the last check can be taken back ([undoable]), and what the store failed
+ * (#205): a create form's save [lost] after the form closed until [onDismissLost], and the last edit or check of each of
+ * [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing, and shows the
+ * rows of the Item [open] as selected.
  */
 @Composable
 fun AgendaRows(
     list: AgendaList?,
     undoable: Boolean,
     lost: ItemCreator.Lost?,
-    checkFailed: Boolean,
     onOpen: (String) -> Unit,
     onCheck: (AgendaList.Row) -> Unit,
     onUncheck: (AgendaList.Row) -> Unit,
@@ -159,12 +156,26 @@ fun AgendaRows(
     val line = Modifier.padding(horizontal = 16.dp)
     StatusArea(
         buildList {
+            if (undoable) {
+                add(
+                    StatusLine("undo") {
+                        Row(line, verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.agenda_checked), Modifier.weight(1f))
+                            TextButton(onClick = onUndo) { Text(stringResource(R.string.agenda_undo)) }
+                        }
+                    },
+                )
+            }
             if (lost != null) add(StatusLine("lost") { LostSave(lost, onDismissLost, line) })
-            if (checkFailed) add(StatusLine("check-failed") { Text(stringResource(R.string.item_failed), line, MaterialTheme.colorScheme.error) })
             for (item in editsFailed) {
-                add(StatusLine("edit:${item.id}") { FailedLine(stringResource(R.string.item_lost, item.title), { onDismissEdit(item.id) }, line) })
+                add(
+                    StatusLine("edit:${item.id}") {
+                        ToldLine(stringResource(R.string.item_lost, item.title), item.title, { onDismissEdit(item.id) }, line, onOpen = { onOpen(item.id) })
+                    },
+                )
             }
         },
+        each = true,
     )
     if (list == null) {
         Text(stringResource(R.string.agenda_loading), Modifier.padding(16.dp))
@@ -179,14 +190,6 @@ fun AgendaRows(
         if (onCreate != null) {
             item(key = "create") {
                 TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
-            }
-        }
-        if (undoable) {
-            item(key = "undo") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.agenda_checked), Modifier.weight(1f))
-                    TextButton(onClick = onUndo) { Text(stringResource(R.string.agenda_undo)) }
-                }
             }
         }
         if (list.rows.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
@@ -423,7 +426,7 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
 private fun Failed(itemId: String, editor: ItemEditor?) {
     if (editor == null) return
     val failed by editor.failed.collectAsStateWithLifecycle()
-    if (itemId in failed) Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error)
+    if (itemId in failed) BroughtNotice(stringResource(R.string.item_failed))
 }
 
 @StringRes

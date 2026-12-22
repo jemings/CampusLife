@@ -6,17 +6,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,14 +37,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -52,137 +61,226 @@ import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CampusModel.Notice
 import campuslife.wire.Semester
 
-/** Terms, courses and their weekly slots, and the pre-class alarm; one compact pane (decision 18). */
+/**
+ * Terms, courses and their weekly slots, and the pre-class alarm, and beside them or in their place the editor open. Back
+ * closes the editor. One that failed to save after another was opened, and one whose term or course is gone, is told of
+ * above the lists.
+ */
 @Composable
-fun CampusScreen(model: CampusModel, modifier: Modifier = Modifier) {
+fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Modifier) {
     val timetable by model.timetable.collectAsState()
-    val notice by model.notice.collectAsState()
-    val editing by model.editing.collectAsState()
-    Column(
-        modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        when (val open = editing) {
-            null -> Lists(timetable, onEdit = model::edit)
-            is Editing.Term -> TermEditor(
-                open,
-                onChange = { model.edit(open.copy(draft = it)) },
-                onSave = { model.saveTerm(open.id, open.draft) { model.edit(null) } },
-                onDelete = open.id?.let { id -> { model.remove(id) { model.edit(null) } } },
-                onCancel = { model.edit(null) },
-            )
-            is Editing.Course -> CourseEditor(
-                open,
-                timetable.terms,
-                onChange = { model.edit(open.copy(draft = it)) },
-                onSave = { model.saveCourse(open.id, open.draft) { model.edit(null) } },
-                onDelete = open.id?.let { id -> { model.remove(id) { model.edit(null) } } },
-                onCancel = { model.edit(null) },
-            )
-        }
-        notice?.let { Text(stringResource(it.text)) }
-        if (editing == null) {
-            HorizontalDivider()
-            AlarmSettings(model)
+    val forms by model.forms.collectAsState()
+    val open = forms.shown
+    // Kept here, as one pane has the lists go while an editor is open.
+    val scrolled = rememberScrollState()
+    BackHandler(enabled = open != null, onBack = model::close)
+    Panes(
+        layout,
+        detailOpen = open != null,
+        modifier,
+        detailTitle = open?.let { nameOf(it.began) },
+        list = {
+            Column(Modifier.fillMaxSize()) {
+                StatusArea(toldOf(forms, timetable, model), each = true)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scrolled).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Lists(timetable, forms, onEdit = model::edit)
+                    forms.done?.let { Text(stringResource(it.text)) }
+                    HorizontalDivider()
+                    AlarmSettings(model)
+                }
+            }
+        },
+        detail = {
+            if (open == null) {
+                Text(stringResource(R.string.campus_none_open), Modifier.padding(16.dp))
+            } else {
+                // Each from its top, its fields its own.
+                key(open.began.key) { Editor(open, timetable, model) }
+            }
+        },
+    )
+}
+
+/** What an editor is of: the title it began with, or for a new one that it is new. */
+@Composable
+private fun nameOf(editing: Editing): String = editing.title.ifBlank {
+    stringResource(if (editing is Editing.Term) R.string.campus_add_term else R.string.campus_add_course)
+}
+
+/** What keeps an editor from being stored whatever is typed on it. */
+private enum class Bar(@param:StringRes val text: Int) {
+    /** Its term or course is deleted, here or on another device. */
+    GONE(R.string.campus_gone),
+
+    /** The term chosen for the course is. */
+    TERM_GONE(R.string.campus_term_gone),
+
+    /** One of the two is not here, and may only not have come from the Hub again yet. */
+    AWAITED(R.string.campus_awaited),
+}
+
+private fun Campus.Timetable.barOf(form: CampusModel.Form): Bar? {
+    if (form.storing) return null
+    val id = form.began.id
+    val here = id == null || if (form.began is Editing.Term) terms.any { it.id == id } else courses.any { it.id == id }
+    val term = (form.typed as? Editing.Course)?.draft?.termId
+    return when {
+        here && (term == null || terms.any { it.id == term }) -> null
+        !whole -> Bar.AWAITED
+        here -> Bar.TERM_GONE
+        else -> Bar.GONE
+    }
+}
+
+/** The editors not open that have something to say: a save that failed since, or that what they change is gone. */
+@Composable
+private fun toldOf(forms: CampusModel.Forms, timetable: Campus.Timetable, model: CampusModel): List<StatusLine> {
+    val line = Modifier.padding(horizontal = 16.dp)
+    return buildList {
+        for ((key, form) in forms.all) {
+            val gone = timetable.barOf(form) == Bar.GONE
+            if (key == forms.open || (!gone && form.notice == null)) continue
+            val name = nameOf(form.typed)
+            val text = stringResource(if (gone) R.string.campus_edit_gone else R.string.campus_edit_lost, name)
+            val end = if (gone) model::forget else model::dismiss
+            add(StatusLine("$key:$gone") { ToldLine(text, name, { end(form) }, line, onOpen = { model.edit(form.began) }) })
         }
     }
 }
 
 @Composable
-private fun Lists(timetable: Campus.Timetable, onEdit: (Editing) -> Unit) {
-    Text(stringResource(R.string.campus_terms), style = MaterialTheme.typography.titleMedium)
+private fun Editor(form: CampusModel.Form, timetable: Campus.Timetable, model: CampusModel) {
+    val bar = timetable.barOf(form)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(nameOf(form.began), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        if (bar != null) {
+            Text(stringResource(bar.text), color = if (bar == Bar.AWAITED) Color.Unspecified else MaterialTheme.colorScheme.error)
+        }
+        when (val typed = form.typed) {
+            is Editing.Term -> TermCells(typed.draft, !form.storing) { model.type(typed.copy(draft = it)) }
+            is Editing.Course -> CourseCells(typed.draft, timetable.terms, !form.storing) { model.type(typed.copy(draft = it)) }
+        }
+        Actions(
+            saves = !form.storing && bar == null,
+            deletes = !form.storing && (bar == null || bar == Bar.TERM_GONE),
+            onSave = model::save,
+            onDelete = if (form.began.id != null) model::remove else null,
+            onCancel = model::close,
+        )
+        if (bar == null) form.notice?.let { BroughtNotice(stringResource(it.text)) }
+    }
+}
+
+@Composable
+private fun Lists(timetable: Campus.Timetable, forms: CampusModel.Forms, onEdit: (Editing) -> Unit) {
+    SectionTitle(R.string.campus_terms)
     for (term in timetable.terms) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onEdit(Editing.Term(term.id, TermDraft.of(term))) },
-        ) {
-            Column {
-                Text(term.title + if (term.pending) " " + stringResource(R.string.campus_pending) else "")
+        val editing = Editing.Term(term.id, TermDraft.of(term))
+        Entry(editing, forms, onEdit) {
+            Text(term.title + if (term.pending) " " + stringResource(R.string.campus_pending) else "")
+            Text(
+                stringResource(R.string.campus_term_dates, term.fields.startsOn.date.toString(), term.fields.endsOn.date.toString()),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+    New(Editing.Term(null, TermDraft()), R.string.campus_add_term, forms, onEdit)
+    SectionTitle(R.string.campus_courses)
+    val weekdays = stringArrayResource(R.array.weekdays)
+    for (course in timetable.courses) {
+        val editing = Editing.Course(course.id, CourseDraft.of(course))
+        Entry(editing, forms, onEdit) {
+            Text(course.title + if (course.pending) " " + stringResource(R.string.campus_pending) else "")
+            for (slot in editing.draft.slots) {
                 Text(
-                    stringResource(R.string.campus_term_dates, term.fields.startsOn.date.toString(), term.fields.endsOn.date.toString()),
+                    slot.weekdays.sorted().joinToString("·") { weekdays[it - 1] } + " ${slot.start}–${slot.end}" +
+                        slot.tz?.takeIf { it != Campus.DISPLAY_ZONE }?.let { " ($it)" }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
     }
-    OutlinedButton(onClick = { onEdit(Editing.Term(null, TermDraft())) }) { Text(stringResource(R.string.campus_add_term)) }
-    Text(stringResource(R.string.campus_courses), style = MaterialTheme.typography.titleMedium)
-    val weekdays = stringArrayResource(R.array.weekdays)
-    for (course in timetable.courses) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onEdit(Editing.Course(course.id, CourseDraft.of(course))) },
-        ) {
-            Column {
-                Text(course.title + if (course.pending) " " + stringResource(R.string.campus_pending) else "")
-                for (slot in CourseDraft.of(course).slots) {
-                    Text(
-                        slot.weekdays.sorted().joinToString("·") { weekdays[it - 1] } + " ${slot.start}–${slot.end}" +
-                            slot.tz?.takeIf { it != Campus.DISPLAY_ZONE }?.let { " ($it)" }.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
+    New(Editing.Course(null, CourseDraft()), R.string.campus_add_course, forms, onEdit)
+}
+
+@Composable
+private fun New(editing: Editing, @StringRes text: Int, forms: CampusModel.Forms, onEdit: (Editing) -> Unit) {
+    OutlinedButton(onClick = { onEdit(editing) }) { Text(stringResource(text)) }
+    Kept(editing, forms)
+}
+
+/** Says that something typed waits on [editing], which is not the one open; nothing else in the lists tells of it. */
+@Composable
+private fun Kept(editing: Editing, forms: CampusModel.Forms) {
+    if (editing.key != forms.open && forms.all[editing.key]?.changed == true) {
+        Text(stringResource(R.string.campus_edit_kept), style = MaterialTheme.typography.bodySmall)
     }
-    OutlinedButton(onClick = { onEdit(Editing.Course(null, CourseDraft())) }) { Text(stringResource(R.string.campus_add_course)) }
+}
+
+@Composable
+private fun SectionTitle(@StringRes text: Int) =
+    Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+
+/** A term or a course of the lists, shown as selected while its editor is the one open of [forms]. */
+@Composable
+private fun Entry(editing: Editing, forms: CampusModel.Forms, onEdit: (Editing) -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val shown = if (editing.key == forms.open) Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true } else Modifier
+    Column(
+        Modifier.fillMaxWidth().then(shown).clickable { onEdit(editing) }.heightIn(min = 48.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        content()
+        Kept(editing, forms)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun TermEditor(
-    open: Editing.Term,
-    onChange: (TermDraft) -> Unit,
-    onSave: () -> Unit,
-    onDelete: (() -> Unit)?,
-    onCancel: () -> Unit,
-) {
-    val draft = open.draft
-    Field(draft.title, R.string.campus_title) { onChange(draft.copy(title = it)) }
-    Field(draft.year, R.string.campus_year, KeyboardType.Number) { onChange(draft.copy(year = it)) }
+private fun TermCells(draft: TermDraft, enabled: Boolean, onChange: (TermDraft) -> Unit) {
+    Field(draft.title, R.string.campus_title, enabled) { onChange(draft.copy(title = it)) }
+    Field(draft.year, R.string.campus_year, enabled, KeyboardType.Number) { onChange(draft.copy(year = it)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (semester in Semester.entries) {
             FilterChip(
                 selected = draft.semester == semester,
                 onClick = { onChange(draft.copy(semester = semester)) },
                 label = { Text(stringResource(semester.text)) },
+                enabled = enabled,
             )
         }
     }
-    Field(draft.startsOn, R.string.campus_starts_on) { onChange(draft.copy(startsOn = it)) }
-    Field(draft.endsOn, R.string.campus_ends_on) { onChange(draft.copy(endsOn = it)) }
-    Actions(onSave, onDelete, onCancel)
+    Field(draft.startsOn, R.string.campus_starts_on, enabled) { onChange(draft.copy(startsOn = it)) }
+    Field(draft.endsOn, R.string.campus_ends_on, enabled) { onChange(draft.copy(endsOn = it)) }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseEditor(
-    open: Editing.Course,
-    terms: List<Campus.Term>,
-    onChange: (CourseDraft) -> Unit,
-    onSave: () -> Unit,
-    onDelete: (() -> Unit)?,
-    onCancel: () -> Unit,
-) {
-    val draft = open.draft
-    Field(draft.title, R.string.campus_title) { onChange(draft.copy(title = it)) }
-    Field(draft.instructor, R.string.campus_instructor) { onChange(draft.copy(instructor = it)) }
-    Field(draft.room, R.string.campus_room) { onChange(draft.copy(room = it)) }
-    Field(draft.credits, R.string.campus_credits, KeyboardType.Decimal) { onChange(draft.copy(credits = it)) }
+private fun CourseCells(draft: CourseDraft, terms: List<Campus.Term>, enabled: Boolean, onChange: (CourseDraft) -> Unit) {
+    Field(draft.title, R.string.campus_title, enabled) { onChange(draft.copy(title = it)) }
+    Field(draft.instructor, R.string.campus_instructor, enabled) { onChange(draft.copy(instructor = it)) }
+    Field(draft.room, R.string.campus_room, enabled) { onChange(draft.copy(room = it)) }
+    Field(draft.credits, R.string.campus_credits, enabled, KeyboardType.Decimal) { onChange(draft.copy(credits = it)) }
     Text(stringResource(R.string.campus_term_of_course))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(
             selected = draft.termId == null,
             onClick = { onChange(draft.copy(termId = null)) },
             label = { Text(stringResource(R.string.campus_no_term)) },
+            enabled = enabled,
         )
         for (term in terms) {
-            FilterChip(selected = draft.termId == term.id, onClick = { onChange(draft.copy(termId = term.id)) }, label = { Text(term.title) })
+            FilterChip(
+                selected = draft.termId == term.id,
+                onClick = { onChange(draft.copy(termId = term.id)) },
+                label = { Text(term.title) },
+                enabled = enabled,
+            )
         }
     }
     Text(stringResource(R.string.campus_slots), style = MaterialTheme.typography.titleSmall)
@@ -195,39 +293,44 @@ private fun CourseEditor(
                     selected = day in slot.weekdays,
                     onClick = { changed(slot.copy(weekdays = if (day in slot.weekdays) slot.weekdays - day else slot.weekdays + day)) },
                     label = { Text(weekdays[day - 1]) },
+                    enabled = enabled,
                 )
             }
         }
-        Field(slot.start, R.string.campus_slot_start) { changed(slot.copy(start = it)) }
-        Field(slot.end, R.string.campus_slot_end) { changed(slot.copy(end = it)) }
-        Field(slot.from, R.string.campus_slot_from) { changed(slot.copy(from = it)) }
-        Field(slot.until, R.string.campus_slot_until) { changed(slot.copy(until = it)) }
-        TextButton(onClick = { onChange(draft.copy(slots = draft.slots.filterIndexed { at, _ -> at != index })) }) {
+        Field(slot.start, R.string.campus_slot_start, enabled) { changed(slot.copy(start = it)) }
+        Field(slot.end, R.string.campus_slot_end, enabled) { changed(slot.copy(end = it)) }
+        Field(slot.from, R.string.campus_slot_from, enabled) { changed(slot.copy(from = it)) }
+        Field(slot.until, R.string.campus_slot_until, enabled) { changed(slot.copy(until = it)) }
+        TextButton(onClick = { onChange(draft.copy(slots = draft.slots.filterIndexed { at, _ -> at != index })) }, enabled = enabled) {
             Text(stringResource(R.string.campus_remove_slot))
         }
     }
-    OutlinedButton(onClick = { onChange(draft.copy(slots = draft.slots + SlotDraft())) }) { Text(stringResource(R.string.campus_add_slot)) }
-    Actions(onSave, onDelete, onCancel)
+    OutlinedButton(onClick = { onChange(draft.copy(slots = draft.slots + SlotDraft())) }, enabled = enabled) {
+        Text(stringResource(R.string.campus_add_slot))
+    }
 }
 
 @Composable
-private fun Field(value: String, @StringRes label: Int, keyboard: KeyboardType = KeyboardType.Text, onValue: (String) -> Unit) {
+private fun Field(value: String, @StringRes label: Int, enabled: Boolean, keyboard: KeyboardType = KeyboardType.Text, onValue: (String) -> Unit) {
     DraftField(
         value = value,
         onValueChange = onValue,
         modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(label)) },
+        enabled = enabled,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
     )
 }
 
+/** While what is typed cannot be stored ([saves]) it can still be left. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(onSave: () -> Unit, onDelete: (() -> Unit)?, onCancel: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onSave) { Text(stringResource(R.string.campus_save)) }
+private fun Actions(saves: Boolean, deletes: Boolean, onSave: () -> Unit, onDelete: (() -> Unit)?, onCancel: () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onSave, enabled = saves) { Text(stringResource(R.string.campus_save)) }
         OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.campus_cancel)) }
-        onDelete?.let { TextButton(onClick = it) { Text(stringResource(R.string.campus_delete)) } }
+        onDelete?.let { TextButton(onClick = it, enabled = deletes) { Text(stringResource(R.string.campus_delete)) } }
     }
 }
 
@@ -236,7 +339,7 @@ private fun Actions(onSave: () -> Unit, onDelete: (() -> Unit)?, onCancel: () ->
 private fun AlarmSettings(model: CampusModel) {
     val context = LocalContext.current
     var setting by remember { mutableStateOf(model.classAlarms()) }
-    var lead by remember { mutableStateOf(setting.leadMinutes.toString()) }
+    val lead by model.lead.collectAsState()
     fun notifying() = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     fun exact() = context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     var mayNotify by remember { mutableStateOf(notifying()) }
@@ -250,15 +353,15 @@ private fun AlarmSettings(model: CampusModel) {
         setting = to
         model.setClassAlarms(to)
     }
-    Text(stringResource(R.string.alarm_settings), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(R.string.alarm_settings)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.alarm_class_enabled))
+        Text(stringResource(R.string.alarm_class_enabled), Modifier.weight(1f, fill = false))
         Switch(checked = setting.enabled, onCheckedChange = { keep(setting.copy(enabled = it)) })
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DraftField(
             value = lead,
-            onValueChange = { lead = it },
+            onValueChange = model::typeLead,
             modifier = Modifier.weight(1f),
             label = { Text(stringResource(R.string.alarm_lead_minutes)) },
             singleLine = true,
@@ -303,6 +406,8 @@ private val Notice.text: Int
         Notice.BAD_CREDITS -> R.string.campus_notice_bad_credits
         Notice.NO_WEEKDAY -> R.string.campus_notice_no_weekday
         Notice.REFUSED -> R.string.campus_notice_refused
+        Notice.FAILED -> R.string.campus_notice_failed
+        Notice.BROKEN -> R.string.campus_notice_broken
         Notice.SAVED -> R.string.campus_notice_saved
         Notice.REMOVED -> R.string.campus_notice_removed
     }

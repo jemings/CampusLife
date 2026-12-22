@@ -289,6 +289,26 @@ class MaterialsModelTest {
         assertTrue(discarded.isEmpty())
     }
 
+    /** Another open would drop the document the user chose, and nothing would say it was not saved. */
+    @Test
+    fun `an export under way is not ended by another open, and one that ended is`() {
+        answer(Opened.Ready(file))
+        model.export(unsupported)
+
+        model.view(original)
+        model.export(rendered)
+        model.cite(CitedPage(ORIGINAL, 2))
+
+        assertEquals(MaterialsModel.Session(Subject.Shelved(unsupported), Purpose.Export, Step.Choosing), model.session.value)
+        answer(Opened.Ready(file))
+        model.chosen(unsupported.attachment.id, TARGET)
+        assertEquals(Step.Saved, step())
+
+        answer(Opened.Ready(file))
+        model.view(original)
+        assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
     @Test
     fun `an export the user cancels in the picker ends with nothing written`() {
         answer(Opened.Ready(file))
@@ -614,7 +634,8 @@ class MaterialsModelTest {
             { _, _ -> },
             {},
             store.scope(),
-        ) { named.getValue(it) }
+            { named.getValue(it) },
+        )
 
         before.cite(CitedPage(RENDITION, 0))
 
@@ -629,11 +650,11 @@ class MaterialsModelTest {
         val slow = MaterialsModel(shelf, { sha256, large ->
             asked += sha256 to large
             flowOf(Opened.Ready(file))
-        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher())) {
+        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher()), {
             reading.countDown()
             go.await()
             named.getValue(it)
-        }
+        })
         try {
             slow.cite(CitedPage(RENDITION, 0))
             reading.await()

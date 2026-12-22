@@ -78,9 +78,11 @@ class ItemCreator(
      * second time; [lost] tells if it fails. One whose save just [Form.failed] is, though [saving] may still name it.
      */
     fun setAside() {
+        // Read before the form is taken: a save that ends between the two has closed the form, or failed on it.
+        val storing = saving.value
         val form = opened.getAndUpdate { null } ?: return
         val typed = form.draft != ItemCreate.Draft() || form.reminder != Reminder()
-        aside = form.takeIf { typed && (it.id != saving.value || it.failed) }
+        aside = form.takeIf { typed && (it.id != storing || it.failed) }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -123,7 +125,10 @@ class ItemCreator(
         return true
     }
 
-    fun cancel() = clear()
+    /** Ends the form open and what was typed into it; with none open, one set aside stays so. */
+    fun cancel() {
+        opened.value = null
+    }
 
     /** Ends the form and what was typed into it, one set aside too. */
     fun clear() {

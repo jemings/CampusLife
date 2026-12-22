@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.AppGraph
 import campuslife.android.CampusLifeApplication
+import campuslife.android.MainActivity
 import campuslife.android.campus.Campus
 import campuslife.wire.CourseFields
 import campuslife.wire.Timeline
@@ -94,6 +95,19 @@ class RecordingServiceTest {
 
         val id = (app.graph.recordings.state.value as Recordings.State.Recording).captureId
         waitFor { TimelineEventType.SILENCED in journalEvents(id) }
+        stopRecording(service)
+    }
+
+    /** The system's file picker may stand over the app's activity: it is that one the notification comes to, not one more over both. */
+    @Test
+    fun `the recording's notification comes to the activity there is, whatever stands over it`() {
+        val service = startRecording()
+
+        val opens = shadowOf(shadowOf(service.get()).lastForegroundNotification.contentIntent).savedIntent
+
+        assertEquals(MainActivity.ACTION_SHOW_RECORDING, opens.action)
+        assertTrue(opens.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
+        assertTrue(opens.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         stopRecording(service)
     }
 

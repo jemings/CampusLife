@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.wire.ItemData
 import java.io.IOException
 import java.time.Instant
@@ -8,16 +9,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
 
 /**
  * The create form's save against its store (#117 PR4 Fix 1 row 5, #205): the form stays until the Items are stored, a
  * store that fails says so on the form it was pressed on or, that form closed, on the tab, and while a save is stored
  * its form takes no typing and a second press makes nothing.
  */
+@RunWith(AndroidJUnit4::class)
 class ItemCreatorTest {
     private val scopes = mutableListOf<CoroutineScope>()
     private val stored = mutableListOf<List<ItemData>>()
@@ -163,6 +168,27 @@ class ItemCreatorTest {
         assertEquals(ItemCreator.Lost("보고서", 1), creator.lost.value)
         creator.dismissLost()
         assertNull(creator.lost.value)
+    }
+
+    /** The form says it failed a moment before the save says it ended. */
+    @Test
+    fun `a form set aside just as its save fails comes back`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        typed(creator)
+        creator.save()
+        var storing: Long? = null
+        scope(Dispatchers.Unconfined).launch {
+            creator.form.first { it?.failed == true }
+            storing = creator.savingForm.value
+            creator.setAside()
+        }
+
+        held.runAll()
+
+        assertEquals("the save is still named", true, storing != null)
+        creator.start()
+        assertEquals("보고서", creator.form.value?.draft?.title)
     }
 
     private fun typed(creator: ItemCreator) {

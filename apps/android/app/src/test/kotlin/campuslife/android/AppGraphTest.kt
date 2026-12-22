@@ -35,6 +35,7 @@ import campuslife.android.sync.LARGE_BLOB_BYTES
 import campuslife.android.sync.MaterialFiles
 import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
+import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
@@ -111,7 +112,8 @@ class AppGraphTest {
 
     @Test
     fun `a course saved on the screen plans its alarms`() {
-        graph.campus.saveCourse(null, everyDay())
+        graph.campus.edit(CampusModel.Editing.Course(null, everyDay()))
+        graph.campus.save()
 
         waitFor { classAlarms() > 0 }
     }
@@ -241,7 +243,8 @@ class AppGraphTest {
     @Test
     fun `the end of a pass plans the alarms again, whatever its outcome`() {
         linked("https://127.0.0.1:9/")
-        graph.campus.saveCourse(null, everyDay())
+        graph.campus.edit(CampusModel.Editing.Course(null, everyDay()))
+        graph.campus.save()
         waitFor { classAlarms() > 0 }
         graph.alarmSettings.setClassAlarms(ClassAlarms(enabled = false))
 

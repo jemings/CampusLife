@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -28,17 +26,16 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.campus.Campus
@@ -53,29 +50,31 @@ import campuslife.wire.Progress
 import campuslife.wire.Proposal
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * Accepting a card with edits (#64 decision 2): a cell for each value the user may change, holding what was proposed.
- * Each change is judged by the card's form as it is made; a value the contract refuses is told under its cell, and
- * the accept waits until none is. Times show in the display zone and are picked with date and time pickers; while the
- * Item is all-day only the day is picked.
+ * Accepting a card with the edits of [edit] (#64 decision 2): a cell for each value the user may change, holding what was
+ * proposed. Each change is judged by the card's form as it is made; a value the contract refuses is told under its cell,
+ * and the accept waits until none is. Times show in the display zone and are picked with date and time pickers; while the
+ * Item is all-day only the day is picked. While the accept is stored ([busy]) the cells take no change.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AcceptEditor(
     card: Review.Card,
+    edit: InboxModel.Edit,
     busy: Boolean,
     notSent: Boolean,
-    onAccept: (Map<Cell, CellValue>) -> Unit,
+    onChange: ((InboxModel.Edit) -> InboxModel.Edit) -> Unit,
+    onAccept: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val form = requireNotNull(card.form) { "a card without a form is only dismissed" }
-    var changes by rememberSaveable(card.suggestion.id, stateSaver = ChangesSaver) { mutableStateOf(emptyMap<Cell, CellValue>()) }
+    val changes = edit.changes
     val judged = remember(form, changes) { form.edits(changes) }
     val allDay = (changes[Cell.ALL_DAY] as? CellValue.Flag)?.on ?: form.allDay
     val kind = (card.suggestion.proposal() as? Proposal.NewItem)?.item?.kind
@@ -83,7 +82,7 @@ internal fun AcceptEditor(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.inbox_edit), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.inbox_edit), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         if (card.suggestion.proposal() is Proposal.ItemPatch) Headline(card)
         for (cell in form.cells) {
             CellInput(
@@ -92,27 +91,21 @@ internal fun AcceptEditor(
                 value = changes[cell] ?: form.held(cell, allDay),
                 allDay = allDay,
                 kind = kind,
-                cardId = card.suggestion.id,
+                ownCategory = edit.ownCategory,
                 changed = cell in changes,
-                onChange = { changes = changes + (cell to it) },
-                onUndo = { changes = changes - cell },
+                enabled = !busy,
+                onOwnCategory = { own -> onChange { it.copy(ownCategory = own) } },
+                onChange = { value -> onChange { it.copy(changes = it.changes + (cell to value)) } },
+                onUndo = { onChange { it.copy(changes = it.changes - cell) } },
             )
             val refused = (judged as? Edits.Invalid)?.takeIf { it.cell == cell }
             if (refused != null) Text(stringResource(InboxNames.rule(refused.rule)), color = MaterialTheme.colorScheme.error)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAccept(changes) }, enabled = judged is Edits.Ok && !busy) { Text(stringResource(R.string.inbox_accept)) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAccept, enabled = judged is Edits.Ok && !busy) { Text(stringResource(R.string.inbox_accept)) }
             OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.inbox_cancel)) }
         }
-        if (notSent) {
-            val notice = remember { BringIntoViewRequester() }
-            Text(
-                stringResource(R.string.inbox_edit_not_sent),
-                Modifier.bringIntoViewRequester(notice),
-                color = MaterialTheme.colorScheme.error,
-            )
-            LaunchedEffect(Unit) { notice.bringIntoView() }
-        }
+        if (notSent) BroughtNotice(stringResource(R.string.inbox_edit_not_sent))
     }
 }
 
@@ -123,55 +116,58 @@ private fun CellInput(
     value: CellValue,
     allDay: Boolean,
     kind: ItemKind?,
-    cardId: String,
+    ownCategory: Boolean?,
     changed: Boolean,
+    enabled: Boolean,
+    onOwnCategory: (Boolean) -> Unit,
     onChange: (CellValue) -> Unit,
     onUndo: () -> Unit,
 ) {
     val label = stringResource(InboxNames.cell(cell))
     when (cell) {
         Cell.TITLE, Cell.PLACE_TEXT, Cell.URL, Cell.DUE_TEXT, Cell.ELIGIBILITY_TEXT, Cell.DOCUMENTS_TEXT, Cell.SCOPE_TEXT, Cell.SUBMISSION ->
-            TextInput(label, value, singleLine = true, onChange)
-        Cell.BODY -> TextInput(label, value, singleLine = false, onChange)
-        Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT -> WhenInput(label, value as? CellValue.When, allDay, changed, onChange, onUndo)
+            TextInput(label, value, singleLine = true, enabled, onChange)
+        Cell.BODY -> TextInput(label, value, singleLine = false, enabled, onChange)
+        Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT -> WhenInput(label, value as? CellValue.When, allDay, changed, enabled, onChange, onUndo)
         Cell.ALL_DAY -> {
             val on = (value as CellValue.Flag).on
             Row(
-                Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = { onChange(CellValue.Flag(it)) }),
+                Modifier.fillMaxWidth().toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = { onChange(CellValue.Flag(it)) }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, Modifier.weight(1f))
-                Switch(checked = on, onCheckedChange = null)
+                Switch(checked = on, onCheckedChange = null, enabled = enabled)
             }
         }
-        Cell.CATEGORY -> CategoryInput(label, (form.proposed(cell) as? CellValue.Text)?.text, value, kind, cardId, onChange)
-        Cell.PROGRESS -> Choices(label, Progress.entries, (value as? CellValue.OfProgress)?.progress, InboxNames::progress) {
+        Cell.CATEGORY -> CategoryInput(label, (form.proposed(cell) as? CellValue.Text)?.text, value, kind, ownCategory, enabled, onOwnCategory, onChange)
+        Cell.PROGRESS -> Choices(label, Progress.entries, (value as? CellValue.OfProgress)?.progress, enabled, InboxNames::progress) {
             onChange(CellValue.OfProgress(it))
         }
-        Cell.PRIORITY -> Choices(label, Priority.entries, (value as? CellValue.OfPriority)?.priority, InboxNames::priority) {
+        Cell.PRIORITY -> Choices(label, Priority.entries, (value as? CellValue.OfPriority)?.priority, enabled, InboxNames::priority) {
             onChange(CellValue.OfPriority(it))
         }
     }
 }
 
 @Composable
-private fun TextInput(label: String, value: CellValue, singleLine: Boolean, onChange: (CellValue) -> Unit) {
+private fun TextInput(label: String, value: CellValue, singleLine: Boolean, enabled: Boolean, onChange: (CellValue) -> Unit) {
     DraftField(
         value = (value as? CellValue.Text)?.text.orEmpty(),
         onValueChange = { onChange(CellValue.Text(it)) },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
+        enabled = enabled,
         singleLine = singleLine,
     )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choices(label: String, entries: List<T>, chosen: T?, name: (T) -> Int, onChoose: (T) -> Unit) {
+private fun <T> Choices(label: String, entries: List<T>, chosen: T?, enabled: Boolean, name: (T) -> Int, onChoose: (T) -> Unit) {
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (each in entries) {
-            FilterChip(selected = each == chosen, onClick = { onChoose(each) }, label = { Text(stringResource(name(each))) })
+            FilterChip(selected = each == chosen, onClick = { onChoose(each) }, label = { Text(stringResource(name(each))) }, enabled = enabled)
         }
     }
 }
@@ -179,16 +175,25 @@ private fun <T> Choices(label: String, entries: List<T>, chosen: T?, name: (T) -
 /**
  * The examples of the Item's kind by name, the proposed category among them when it is none of them, and a slug the
  * user types, which the form judges as an open name (#64 decision 10). The value shown and sent is the cell's
- * [value]; whether the user is typing a slug is the input's own mode, kept over recreation, so a slug that passes
- * through an example's name while typed keeps its field. While what is typed is blank the proposal goes out.
+ * [value]; whether the user is typing a slug is a mode of its own ([typingOwn]), so a slug that passes through an
+ * example's name while typed keeps its field. While what is typed is blank the proposal goes out.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryInput(label: String, proposed: String?, value: CellValue, kind: ItemKind?, cardId: String, onChange: (CellValue) -> Unit) {
+private fun CategoryInput(
+    label: String,
+    proposed: String?,
+    value: CellValue,
+    kind: ItemKind?,
+    typingOwn: Boolean?,
+    enabled: Boolean,
+    onOwn: (Boolean) -> Unit,
+    onChange: (CellValue) -> Unit,
+) {
     val current = (value as? CellValue.Text)?.text
     val examples = Categories.choices(kind)
     val choices = if (proposed != null && proposed !in examples) examples + proposed else examples
-    var own by rememberSaveable(cardId) { mutableStateOf(current != null && current !in choices) }
+    val own = typingOwn ?: (current != null && current !in choices)
     val sent = current?.takeIf { it.isNotBlank() } ?: proposed
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,19 +201,21 @@ private fun CategoryInput(label: String, proposed: String?, value: CellValue, ki
             FilterChip(
                 selected = !own && sent == slug,
                 onClick = {
-                    own = false
+                    onOwn(false)
                     onChange(CellValue.Text(slug))
                 },
                 label = { Text(Categories.name(slug)?.let { stringResource(it) } ?: slug) },
+                enabled = enabled,
             )
         }
         FilterChip(
             selected = own,
             onClick = {
                 if (!own) onChange(CellValue.Text(""))
-                own = true
+                onOwn(true)
             },
             label = { Text(stringResource(R.string.category_own)) },
+            enabled = enabled,
         )
     }
     if (own) {
@@ -217,6 +224,7 @@ private fun CategoryInput(label: String, proposed: String?, value: CellValue, ki
             onValueChange = { onChange(CellValue.Text(it)) },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.category_own_label)) },
+            enabled = enabled,
             singleLine = true,
         )
     }
@@ -226,7 +234,15 @@ private enum class Picking { DATE, TIME }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WhenInput(label: String, value: CellValue.When?, allDay: Boolean, changed: Boolean, onChange: (CellValue) -> Unit, onUndo: () -> Unit) {
+private fun WhenInput(
+    label: String,
+    value: CellValue.When?,
+    allDay: Boolean,
+    changed: Boolean,
+    enabled: Boolean,
+    onChange: (CellValue) -> Unit,
+    onUndo: () -> Unit,
+) {
     var picking by remember { mutableStateOf<Picking?>(null) }
     Text(label, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,9 +252,9 @@ private fun WhenInput(label: String, value: CellValue.When?, allDay: Boolean, ch
             Text(value.date.format(DateTimeFormatter.ISO_LOCAL_DATE), Modifier.align(Alignment.CenterVertically))
             if (!allDay) Text(SHOWN_TIME.format(value.time), Modifier.align(Alignment.CenterVertically))
         }
-        TextButton(onClick = { picking = Picking.DATE }) { Text(stringResource(R.string.inbox_pick_date)) }
-        if (value != null && !allDay) TextButton(onClick = { picking = Picking.TIME }) { Text(stringResource(R.string.inbox_pick_time)) }
-        if (changed) TextButton(onClick = onUndo) { Text(stringResource(R.string.inbox_undo)) }
+        TextButton(onClick = { picking = Picking.DATE }, enabled = enabled) { Text(stringResource(R.string.inbox_pick_date)) }
+        if (value != null && !allDay) TextButton(onClick = { picking = Picking.TIME }, enabled = enabled) { Text(stringResource(R.string.inbox_pick_time)) }
+        if (changed) TextButton(onClick = onUndo, enabled = enabled) { Text(stringResource(R.string.inbox_undo)) }
     }
     when (picking) {
         Picking.DATE -> DateDialog(
@@ -292,39 +308,3 @@ private fun TimeDialog(initial: LocalTime, onPick: (LocalTime) -> Unit, onDismis
 }
 
 private val SHOWN_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-
-/**
- * Keeps an editor's changes over the activity being made again, as folding the phone does: each as its cell's name and
- * a tagged text of its value.
- */
-private val ChangesSaver: Saver<Map<Cell, CellValue>, ArrayList<String>> = Saver(
-    save = { changes -> ArrayList(changes.map { (cell, value) -> cell.name + "=" + saved(value) }) },
-    restore = { lines ->
-        lines.associate { line ->
-            val (cell, value) = line.split("=", limit = 2)
-            Cell.valueOf(cell) to restored(value)
-        }
-    },
-)
-
-private fun saved(value: CellValue): String = when (value) {
-    CellValue.Empty -> "E"
-    is CellValue.Text -> "T" + value.text
-    is CellValue.When -> "W" + LocalDateTime.of(value.date, value.time)
-    is CellValue.Flag -> "F" + value.on
-    is CellValue.OfProgress -> "P" + value.progress.name
-    is CellValue.OfPriority -> "R" + value.priority.name
-}
-
-private fun restored(saved: String): CellValue {
-    val text = saved.substring(1)
-    return when (saved[0]) {
-        'E' -> CellValue.Empty
-        'T' -> CellValue.Text(text)
-        'W' -> LocalDateTime.parse(text).let { CellValue.When(it.toLocalDate(), it.toLocalTime()) }
-        'F' -> CellValue.Flag(text.toBooleanStrict())
-        'P' -> CellValue.OfProgress(Progress.valueOf(text))
-        'R' -> CellValue.OfPriority(Priority.valueOf(text))
-        else -> error("not a saved cell value: $saved")
-    }
-}

@@ -2,13 +2,29 @@ package campuslife.android
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.data.CachedRow
+import campuslife.android.ui.InboxModel
+import campuslife.wire.Cell
+import campuslife.wire.CellValue
+import campuslife.wire.Priority
+import campuslife.wire.Progress
+import java.time.LocalDate
+import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.util.ReflectionHelpers
 
 /** The activity made again, as a turned screen or a process the system killed: no compose rule, as ShareActivityTest. */
 @RunWith(AndroidJUnit4::class)
@@ -45,8 +61,8 @@ class MainActivityRestoreTest {
         }
         assertEquals("AGENDA", saved.getString("destination"))
         assertEquals(ITEM, saved.getString("open_item"))
-        // The new process's model has no Item open.
-        app.graph.agenda.close()
+        startProcessAgain()
+        assertNull(app.graph.agenda.openItem.value)
 
         val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
         try {
@@ -55,6 +71,150 @@ class MainActivityRestoreTest {
         } finally {
             again.pause().stop().destroy()
         }
+    }
+
+    /** Two activities of one process: the one below was stopped before the Item was closed in the one above. */
+    @Test
+    fun `a screen made again from an older saved state opens no Item closed since`() {
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        first.get().openItem(ITEM)
+        val saved = first.stopped()
+        app.graph.agenda.close()
+
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertNull(app.graph.agenda.openItem.value)
+        again.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a screen made again from an older saved state brings back nothing stored since`() {
+        val inbox = app.graph.inbox
+        val capture = HubRows.id(2)
+        cached(HubRows.capture(2, "칠판 사진"))
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        inbox.type(capture) { InboxModel.Make("3주차 판서", "note") }
+        val saved = first.stopped()
+        inbox.makeItem(capture)
+        runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
+
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals(InboxModel.Begun(), inbox.begun.value)
+        again.pause().stop().destroy()
+    }
+
+    /** The press and the leaving come together, and the process goes once the store has both decisions. */
+    @Test
+    fun `what was being stored as the state was saved is not begun again once it is stored`() {
+        cached(HubRows.suggestion(1, "세미나 정리"))
+        cached(HubRows.capture(2, "칠판 사진"))
+        val inbox = app.graph.inbox
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        inbox.edit(HubRows.id(1), "세미나 정리")
+        inbox.change { it.copy(changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))) }
+        inbox.type(HubRows.id(2)) { InboxModel.Make("3주차 판서", "note") }
+        lateinit var saved: Bundle
+        app.graph.db.whileBusy {
+            inbox.accept(HubRows.id(1))
+            inbox.makeItem(HubRows.id(2))
+            saved = first.stopped()
+        }
+        runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        runBlocking { withTimeout(TIMEOUT) { app.graph.inbox.shown.first { it != null } } }
+        assertEquals(InboxModel.Begun(), app.graph.inbox.begun.value)
+        again.pause().stop().destroy()
+    }
+
+    /** A decision the store never took is as it was typed, to be pressed again. */
+    @Test
+    fun `what was being stored as the process ended, and was not, comes back as typed`() {
+        cached(HubRows.suggestion(1, "세미나 정리"))
+        val id = HubRows.id(1)
+        val inbox = app.graph.inbox
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        inbox.edit(id, "세미나 정리")
+        inbox.change { it.copy(changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))) }
+        val typed = inbox.begun.value
+        lateinit var saved: Bundle
+        app.graph.db.whileBusy {
+            inbox.accept(id)
+            saved = first.stopped()
+        }
+        runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
+        // As if the process had gone before the store took it.
+        runBlocking(Dispatchers.IO) { app.graph.db.outbox().run { remove(lastOf("suggestion", id)!!.seq) } }
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        runBlocking { withTimeout(TIMEOUT) { app.graph.inbox.shown.first { it != null } } }
+        assertEquals(typed, app.graph.inbox.begun.value)
+        again.pause().stop().destroy()
+    }
+
+    /** The system makes the activity again from what it saved, and then hands it the notification's intent. */
+    @Test
+    fun `a notification after the process is gone opens what it names, and what was typed is there`() {
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
+        val typed = app.graph.inbox.begun.value
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val reminder = Intent(app, MainActivity::class.java)
+            .setAction(AlarmScheduler.ACTION_SHOW_ITEM)
+            .putExtra(AlarmScheduler.EXTRA_ITEM_ID, ITEM)
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).newIntent(reminder)
+
+        assertEquals(MainActivity.Destination.AGENDA, again.get().shown)
+        assertEquals(ITEM, app.graph.agenda.openItem.value)
+        assertEquals(typed, app.graph.inbox.begun.value)
+        again.pause().stop().destroy()
+    }
+
+    /** What was typed on the Inbox is the model's too, and goes with the process unless the activity saves it. */
+    @Test
+    fun `what was being typed on the Inbox comes back after the process is gone, and not over what a live one holds`() {
+        val inbox = app.graph.inbox
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        inbox.edit(OTHER, "장학금")
+        inbox.change { it.copy(changes = mapOf(Cell.DUE_TEXT to CellValue.Text("3월 말"))) }
+        inbox.edit(ITEM, "세미나")
+        val typed = mapOf(
+            Cell.TITLE to CellValue.Text("고친 제목"),
+            Cell.ALL_DAY to CellValue.Flag(false),
+            Cell.STARTS_AT to CellValue.When(LocalDate.of(2026, 3, 9), LocalTime.of(10, 0)),
+            Cell.BODY to CellValue.Empty,
+            Cell.PROGRESS to CellValue.OfProgress(Progress.IN_PROGRESS),
+            Cell.PRIORITY to CellValue.OfPriority(Priority.HIGH),
+        )
+        inbox.change { it.copy(changes = typed, ownCategory = true) }
+        inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
+        inbox.decideAgain(OTHER)
+        val before = inbox.begun.value
+        val saved = first.stopped()
+        // As the system keeps it, by its bytes.
+        val parcel = Parcel.obtain()
+        saved.writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        val kept = Bundle.CREATOR.createFromParcel(parcel)
+
+        startProcessAgain()
+        val live = app.graph.inbox
+        assertEquals(InboxModel.Begun(), live.begun.value)
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(kept)
+        assertEquals(before, live.begun.value)
+        again.pause().stop().destroy()
+
+        live.close()
+        val since = live.begun.value
+        Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(kept).pause().stop().destroy()
+        assertEquals(since, live.begun.value)
     }
 
     @Test
@@ -66,7 +226,21 @@ class MainActivityRestoreTest {
         assertNull(MainActivity.destinationNamed("agenda"))
     }
 
+    /** Stops the activity and ends it, and gives what the system saved of it as it stopped. */
+    private fun ActivityController<MainActivity>.stopped(): Bundle = Bundle().also {
+        pause().stop()
+        saveInstanceState(it)
+        destroy()
+    }
+
+    /** What the process held goes, and its files stay. */
+    private fun startProcessAgain() = ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app)))
+
+    private fun cached(row: CachedRow) = runBlocking(Dispatchers.IO) { app.graph.db.cache().put(row) }
+
     private companion object {
+        const val TIMEOUT = 10_000L
         const val ITEM = "00000004-0000-4000-8000-000000000004"
+        const val OTHER = "00000005-0000-4000-8000-000000000005"
     }
 }

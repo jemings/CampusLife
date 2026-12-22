@@ -1,0 +1,210 @@
+package campuslife.android
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.MainActivity.Destination
+import campuslife.android.data.CachedRow
+import campuslife.wire.Change
+import campuslife.wire.ChangesPage
+import campuslife.wire.EntityName
+import campuslife.wire.wireJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * What is open and typed while the cache is read again from the feed's start, as after the Hub is restored (D24): a row
+ * not here yet is not one that is gone.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w840dp-h900dp")
+class ReadAgainTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
+
+    @Test
+    fun `an accept being edited is not told as gone, is not dropped by back, and goes on once its card is here`() = inApp(CARD, OTHER_CARD) { scenario ->
+        compose.goTo(Destination.INBOX)
+        waitFor(FIRST)
+        edit(FIRST)
+        field(FIRST).performTextReplacement("고친 제목")
+
+        readAgain()
+        waitForNo(SECOND)
+
+        compose.onNodeWithText(text(R.string.inbox_gone)).assertDoesNotExist()
+        compose.onNodeWithText("고친 제목", substring = true).assertIsDisplayed()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        page(OTHER_CARD, last = false)
+        waitFor(SECOND)
+        compose.onNodeWithText(app.getString(R.string.inbox_edit_gone, FIRST)).assertDoesNotExist()
+
+        page(CARD, last = true)
+        waitFor(FIRST)
+        edit(FIRST)
+        field("고친 제목").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an accept being edited is told as gone once all is read and its card is not there`() = inApp(CARD, OTHER_CARD) {
+        compose.goTo(Destination.INBOX)
+        waitFor(FIRST)
+        edit(FIRST)
+        field(FIRST).performTextReplacement("고친 제목")
+
+        readAgain()
+        page(OTHER_CARD, last = false)
+        waitForNo(FIRST)
+        compose.onNodeWithText(text(R.string.inbox_gone)).assertDoesNotExist()
+
+        page(last = true)
+        waitFor(text(R.string.inbox_gone))
+    }
+
+    @Test
+    fun `an Item being made is not told as given up while its capture is not here yet`() = inApp(HubRows.capture(3, "칠판 사진"), OTHER_CARD) {
+        compose.goTo(Destination.INBOX)
+        waitFor("칠판 사진")
+        compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차 판서")
+
+        readAgain()
+        page(OTHER_CARD, last = false)
+        waitForNo("칠판 사진")
+        val gone = app.getString(R.string.inbox_capture_gone, "3주차 판서")
+        compose.onNodeWithText(gone).assertDoesNotExist()
+
+        page(last = true)
+        waitFor(gone)
+    }
+
+    @Test
+    fun `a course being typed is not told as gone, waits for its row, and is stored once it is here`() = inApp(COURSE, OTHER_COURSE) {
+        openCourse()
+
+        readAgain()
+        page(OTHER_COURSE, last = false)
+        waitForNo("자료구조")
+
+        compose.onNodeWithText(text(R.string.campus_gone)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.campus_awaited)).assertIsDisplayed()
+        field("고친 이름").assertExists()
+        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsNotEnabled()
+
+        page(COURSE, last = true)
+        waitUntil { compose.onAllNodesWithText(text(R.string.campus_awaited)).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(text(R.string.campus_gone)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun `a course being typed is told as gone once all is read and it is not there`() = inApp(COURSE, OTHER_COURSE) {
+        openCourse()
+
+        readAgain()
+        page(OTHER_COURSE, last = false)
+        waitForNo("자료구조")
+        compose.onNodeWithText(text(R.string.campus_gone)).assertDoesNotExist()
+
+        page(last = true)
+        waitFor(text(R.string.campus_gone))
+    }
+
+    @Test
+    fun `a material open is not told as gone from the Hub until all is read`() = inApp(HubRows.material(4, "1주차.pdf"), HubRows.material(5, "2주차.pdf")) {
+        compose.goTo(Destination.CAPTURE)
+        waitFor("1주차.pdf")
+        compose.onNodeWithContentDescription(app.getString(R.string.materials_open_named, "1주차.pdf")).performScrollTo().performClick()
+        waitFor(text(R.string.materials_to_pairing))
+
+        readAgain()
+        waitForNo("2주차.pdf")
+        compose.onNodeWithText(text(R.string.materials_removed)).assertDoesNotExist()
+
+        page(last = true)
+        waitFor(text(R.string.materials_removed))
+    }
+
+    private fun openCourse() {
+        compose.goTo(Destination.CAMPUS)
+        waitFor("자료구조")
+        compose.onNode(hasText("자료구조") and hasClickAction()).performScrollTo().performClick()
+        field("자료구조").performTextReplacement("고친 이름")
+        compose.waitForIdle()
+    }
+
+    /** The Hub answered that its epoch changed: the cache is empty, and stays so until the uploads and the pushes are through. */
+    private fun readAgain() = onStore { app.graph.store.epochChanged(EPOCH_2) }
+
+    private var since = 0L
+
+    private fun page(vararg rows: CachedRow, last: Boolean) {
+        val changes = rows.map { Change(EntityName(it.entity), it.id, it.rev, deleted = false, data = wireJson.parseToJsonElement(it.data).jsonObject) }
+        onStore { app.graph.store.applyPage(ChangesPage(HUB, EPOCH_2, changes, nextSince = ++since, hasMore = !last)) }
+    }
+
+    private fun onStore(act: () -> Unit) = runBlocking(Dispatchers.IO) { act() }
+
+    private fun inApp(vararg rows: CachedRow, test: (ActivityScenario<MainActivity>) -> Unit) {
+        onStore {
+            app.graph.store.knowHub(HUB, EPOCH)
+            rows.forEach(app.graph.db.cache()::put)
+        }
+        ActivityScenario.launch(MainActivity::class.java).use(test)
+    }
+
+    private fun edit(title: String) {
+        compose.onNode(hasText(text(R.string.inbox_edit)) and hasClickAction() and hasAnySibling(hasText(title))).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun field(now: String) = compose.onNode(hasSetTextAction() and hasText(now))
+
+    private fun waitFor(text: String) = waitUntil { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    /** [text] in the lists, as the pane beside them may still show it. */
+    private fun waitForNo(text: String) = waitUntil {
+        compose.onAllNodes(hasText(text) and !hasSetTextAction()).fetchSemanticsNodes().none { it.boundsInRoot.left < HALF }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        compose.waitUntil(TIMEOUT, condition)
+        compose.waitForIdle()
+    }
+
+    private fun text(id: Int): String = app.getString(id)
+
+    private companion object {
+        const val HUB = "00000001-0000-4000-8000-00000000000a"
+        const val EPOCH = "00000001-0000-4000-8000-00000000000b"
+        const val EPOCH_2 = "00000001-0000-4000-8000-00000000000c"
+        const val TIMEOUT = 10_000L
+        const val HALF = 420f
+        const val FIRST = "학과 초청 강연"
+        const val SECOND = "장학금 안내"
+        val CARD = HubRows.suggestion(1, FIRST)
+        val OTHER_CARD = HubRows.suggestion(2, SECOND)
+        val COURSE = HubRows.course(6, "자료구조")
+        val OTHER_COURSE = HubRows.course(7, "선형대수")
+    }
+}

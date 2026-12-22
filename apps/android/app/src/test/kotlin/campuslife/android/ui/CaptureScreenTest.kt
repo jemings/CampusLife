@@ -23,15 +23,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.room.Room
@@ -64,6 +77,7 @@ import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -75,6 +89,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /** The capture screen shows each Capture's transfer state, the ACK and a previous Hub's answer too (decision Q1). */
 @RunWith(AndroidJUnit4::class)
@@ -149,7 +164,7 @@ class CaptureScreenTest {
                 ),
             )
 
-            compose.setContent { CaptureScreen(model, materials, NO_COURSES, onPair = {}, onSettings = {}) }
+            compose.setContent { CaptureScreen(ONE_PANE, model, materials, NO_COURSES, onPair = {}, onSettings = {}) }
 
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText(context.getString(R.string.capture_kind_import)).fetchSemanticsNodes().isNotEmpty()
@@ -259,6 +274,144 @@ class CaptureScreenTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = WIDE)
+    fun `two panes show the lists and beside them the material opened, and until one is say so`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), layout = { TWO_PANES }, shelf = flowOf(SHELF)) { _, _ ->
+            compose.onNodeWithText(context.getString(R.string.capture_none_open)).assertIsDisplayed()
+            assertFalse(back!!.hasEnabledCallbacks())
+
+            open(name(1))
+
+            compose.onNodeWithText(context.getString(R.string.capture_none_open)).assertDoesNotExist()
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.capture_photo)).assertIsDisplayed()
+            compose.onNode(isSelected() and hasAnyDescendant(hasText(name(1)))).assertExists()
+            assertEquals(name(1), compose.onNodeWithTag(DETAIL_PANE).fetchSemanticsNode().config.getOrNull(SemanticsProperties.PaneTitle))
+
+            open(name(0))
+            compose.onNode(isSelected() and hasAnyDescendant(hasText(name(0)))).assertExists()
+
+            compose.runOnIdle { back!!.onBackPressed() }
+            compose.onNodeWithText(context.getString(R.string.capture_none_open)).assertIsDisplayed()
+            assertFalse(back!!.hasEnabledCallbacks())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun `the page a material is at stays as the window becomes two panes and one again`() {
+        var layout by mutableStateOf(ONE_PANE)
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), layout = { layout }) { _, materials ->
+            materials.view(MATERIAL)
+            compose.onNodeWithText("next page").performClick()
+
+            for (next in listOf(TWO_PANES, ONE_PANE)) {
+                compose.runOnIdle { layout = next }
+                compose.onNodeWithText("viewer at 1").assertIsDisplayed()
+                compose.onAllNodesWithText(context.getString(R.string.capture_photo)).assertCountEquals(if (next == TWO_PANES) 1 else 0)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the list is where it was left as a material over it closes`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), shelf = flowOf(SHELF)) { _, _ ->
+            compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText(name(0)))).performScrollToIndex(SHELF.lastIndex)
+            open(name(SHELF.lastIndex))
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+
+            compose.onNodeWithText(context.getString(R.string.materials_close)).performClick()
+
+            compose.onNodeWithText(name(SHELF.lastIndex)).assertIsDisplayed()
+        }
+    }
+
+    /** Too low for both lists, the pane itself is scrolled to them. */
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land")
+    fun `a low pane is where it was left as a material over it closes`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), shelf = flowOf(SHELF)) { _, _ ->
+            val pane = hasScrollAction() and hasAnyDescendant(hasText(context.getString(R.string.capture_photo)))
+            compose.onNode(pane).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 10_000f) }
+            val row = compose.onNodeWithContentDescription(context.getString(R.string.materials_open_named, name(0)))
+            row.assertIsDisplayed()
+            open(name(0))
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+
+            compose.onNodeWithText(context.getString(R.string.materials_close)).performClick()
+
+            row.assertIsDisplayed()
+        }
+    }
+
+    /** The document chosen for it would be dropped, and nothing would say it was not saved. */
+    @Test
+    @Config(qualifiers = WIDE)
+    fun `while an original is saved no other material opens over it`() {
+        val asked = Answering(granted = null)
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), registry = asked, layout = { TWO_PANES }, shelf = flowOf(SHELF)) { _, materials ->
+            compose.onNodeWithContentDescription(context.getString(R.string.materials_save_named, name(0))).performClick()
+            compose.waitForIdle()
+            assertEquals(MaterialsModel.Step.Choosing, materials.session.value?.step)
+
+            compose.onNodeWithContentDescription(context.getString(R.string.materials_open_named, name(1))).assertIsNotEnabled()
+            compose.onNodeWithContentDescription(context.getString(R.string.materials_save_named, name(1))).assertIsNotEnabled()
+            compose.runOnIdle { materials.view(SHELF[1]) }
+
+            assertEquals(MaterialsModel.Step.Choosing, materials.session.value?.step)
+        }
+    }
+
+    @Test
+    fun `a material that goes from the Hub while it is open says so, and its page stays`() {
+        val shelf = MutableStateFlow(SHELF)
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), shelf = shelf) { _, _ ->
+            open(name(0))
+            compose.onNodeWithText("next page").performClick()
+            compose.onNodeWithText(context.getString(R.string.materials_removed)).assertDoesNotExist()
+
+            compose.runOnIdle { shelf.value = SHELF.drop(1) }
+
+            compose.onNodeWithText(context.getString(R.string.materials_removed)).assertIsDisplayed()
+            compose.onNodeWithText("viewer at 1").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun `a camera refused in two panes is told once, over the lists`() {
+        withScreen(
+            flowOf(Opened.Ready(folder.newFile("slides.pdf"))),
+            granted = false,
+            registry = Answering(granted = false),
+            layout = { TWO_PANES },
+        ) { capture, materials ->
+            materials.view(MATERIAL)
+            compose.runOnIdle { capture.openCamera() }
+
+            compose.onNode(hasText(context.getString(R.string.capture_camera_needed)) and hasAnyAncestor(hasTestTag(LIST_PANE))).assertIsDisplayed()
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w832dp-h2400dp")
+    fun `touch areas stay apart, with a material open beside the lists`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), layout = { TWO_PANES }, shelf = flowOf(SHELF.take(3))) { _, _ ->
+            open(name(0))
+            compose.assertTouchAreasApart()
+        }
+    }
+
+    private fun open(name: String) {
+        compose.onNodeWithContentDescription(context.getString(R.string.materials_open_named, name)).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun name(at: Int): String = SHELF[at].attachment.originalFilename!!
+
     private var back: OnBackPressedDispatcher? = null
 
     /** The system's permission dialog: answers [granted] at once, or, when null, waits for [answer]. */
@@ -291,6 +444,8 @@ class CaptureScreenTest {
         granted: Boolean = true,
         registry: ActivityResultRegistry? = null,
         restoration: StateRestorationTester? = null,
+        layout: () -> AppLayout = { ONE_PANE },
+        shelf: Flow<List<MaterialShelf.Entry>> = flowOf(listOf(MATERIAL)),
         test: (CaptureModel, MaterialsModel) -> Unit,
     ) {
         if (granted) {
@@ -310,11 +465,12 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(flowOf(listOf(MATERIAL)), { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) })
+            val materials = MaterialsModel(shelf, { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) })
             val content: @Composable () -> Unit = {
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val screen: @Composable () -> Unit = {
                     CaptureScreen(
+                        layout(),
                         capture,
                         materials,
                         NO_COURSES,
@@ -395,6 +551,21 @@ class CaptureScreenTest {
             null,
             Material.Original("11".repeat(32)),
         )
+
+        /** A window with room for two panes. */
+        const val WIDE = "w832dp-h900dp"
+
+        val SHELF = List(30) { at ->
+            val sha256 = "%02x".format(at).repeat(32)
+            MATERIAL.copy(
+                attachment = MATERIAL.attachment.copy(
+                    id = "00000000-0000-4000-8000-0000000001%02x".format(at),
+                    blobSha256 = sha256,
+                    originalFilename = "%02d주차.pdf".format(at),
+                ),
+                material = Material.Original(sha256),
+            )
+        }
     }
 
     private object NoRecorder : SegmentRecorder {

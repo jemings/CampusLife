@@ -12,16 +12,24 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,10 +45,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,13 +72,14 @@ typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
 
 /**
  * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
- * 2). The camera, when the user asked for it here or in the recording tab, shows over all of it, an open material too,
- * and Back closes it; otherwise an open material takes the screen. The permission is asked once per wish, also across a
- * recreation while the system's dialog is up, and a refusal is said over whatever shows. [onPair] and [onSettings] go to the tabs an open asks for. [camera]
- * stands in for CameraX in tests.
+ * 2), with an open material beside them or in their place. The camera, when the user asked for it here or in the recording
+ * tab, shows over all of it, an open material too, and Back closes it. The permission is asked once per wish, also across a
+ * recreation while the system's dialog is up, and a refusal is said over whatever shows. [onPair] and [onSettings] go to
+ * the tabs an open asks for. [camera] stands in for CameraX in tests.
  */
 @Composable
 fun CaptureScreen(
+    layout: AppLayout,
     model: CaptureModel,
     materials: MaterialsModel,
     timetable: Campus.Timetable,
@@ -103,38 +115,98 @@ fun CaptureScreen(
     MaterialExport(materials, session)
     if (wanted && allowed) {
         BackHandler(onBack = model::closeCamera)
-        Column(modifier.fillMaxSize()) {
+        Column(modifier.besideHinge(layout.hinge).fillMaxSize()) {
             if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo), Modifier.padding(8.dp))
             val shown = Modifier.weight(1f).fillMaxWidth()
             if (camera != null) camera(shown, model::closeCamera) else PhotoCamera(model, shown, model::closeCamera)
         }
         return
     }
-    val opening = session
-    if (opening != null) {
-        Column(modifier.fillMaxSize()) {
-            if (refused) Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            MaterialsSection(materials, opening, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
+    // Kept here, as one pane has the lists go while a material is open.
+    val lists = rememberScrollState()
+    val captured = rememberLazyListState()
+    val shelved = rememberLazyListState()
+    val open = session
+    Panes(
+        layout,
+        detailOpen = open != null,
+        modifier,
+        detailTitle = open?.let { it.subject.name ?: stringResource(R.string.materials_unnamed) },
+        list = {
+            ListsUnder(
+                lists,
+                above = {
+                    if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
+                    Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
+                    if (refused) Text(stringResource(R.string.capture_camera_needed))
+                    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
+                    when (lastKept) {
+                        true -> Text(stringResource(R.string.capture_kept))
+                        false -> Text(stringResource(R.string.capture_failed))
+                        null -> Unit
+                    }
+                },
+                first = { place ->
+                    val live = recording as? Recordings.State.Recording
+                    Text(stringResource(R.string.capture_recent), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    CaptureList(recent, shelf, materials::view, place, captured, session?.exporting != true) { id ->
+                        if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
+                    }
+                },
+                second = { place ->
+                    Text(stringResource(R.string.materials_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    MaterialList(shelf, materials::view, { materials.export(it) }, place, shelved, open)
+                },
+            )
+        },
+        detail = {
+            if (open == null) {
+                Text(stringResource(R.string.capture_none_open), Modifier.padding(16.dp))
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    if (refused && !layout.twoPanes) {
+                        Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                    val removed by materials.removed.collectAsStateWithLifecycle()
+                    MaterialOpen(open, materials, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer, removed)
+                }
+            }
+        },
+    )
+}
+
+/** The least a list of [ListsUnder] is given, its heading in it: a row or two at a font scale of 2. */
+private val LEAST_LIST = 200.dp
+
+/**
+ * Two lists that share what [above] leaves of the pane, each at least [LEAST_LIST] high: a pane too low for both scrolls to
+ * them, as [scroll] says. Each gives its rows the place it is told.
+ */
+@Composable
+private fun ListsUnder(
+    scroll: ScrollState,
+    above: @Composable ColumnScope.() -> Unit,
+    first: @Composable ColumnScope.(Modifier) -> Unit,
+    second: @Composable ColumnScope.(Modifier) -> Unit,
+) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val room = constraints.maxHeight
+    val spaced = Arrangement.spacedBy(8.dp)
+    Layout(
+        content = {
+            Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp), verticalArrangement = spaced, content = above)
+            val below = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
+            Column(below, verticalArrangement = spaced) { first(Modifier.weight(1f).fillMaxWidth()) }
+            Column(below, verticalArrangement = spaced) { second(Modifier.weight(1f).fillMaxWidth()) }
+        },
+        modifier = Modifier.fillMaxWidth().verticalScroll(scroll),
+    ) { (top, one, other), limits ->
+        val placed = top.measure(limits.copy(minHeight = 0))
+        val share = ((room - placed.height) / 2).coerceAtLeast(LEAST_LIST.roundToPx())
+        val lists = listOf(one, other).map { it.measure(Constraints.fixed(limits.maxWidth, share)) }
+        layout(limits.maxWidth, placed.height + 2 * share) {
+            placed.place(0, 0)
+            lists.forEachIndexed { at, list -> list.place(0, placed.height + at * share) }
         }
-        return
-    }
-    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
-        Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
-        if (refused) Text(stringResource(R.string.capture_camera_needed))
-        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
-        when (lastKept) {
-            true -> Text(stringResource(R.string.capture_kept))
-            false -> Text(stringResource(R.string.capture_failed))
-            null -> Unit
-        }
-        Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
-        val live = recording as? Recordings.State.Recording
-        CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth()) { id ->
-            if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
-        }
-        Text(stringResource(R.string.materials_title), style = MaterialTheme.typography.titleSmall)
-        MaterialsSection(materials, null, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
     }
 }
 
@@ -196,23 +268,26 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 
 /**
  * The Captures of [entries] with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
- * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2). [openLine] says of one
- * still open what goes on with it, as the status line does of a recording.
+ * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2), and not while an original is
+ * being saved, when [opens] is false. [openLine] says of one still open what goes on with it, as the status line does of a
+ * recording.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureList(
     entries: List<CaptureOutbox.Listed>,
     materials: List<MaterialShelf.Entry> = emptyList(),
     onView: (MaterialShelf.Entry) -> Unit = {},
     modifier: Modifier = Modifier,
+    list: LazyListState = rememberLazyListState(),
+    opens: Boolean = true,
     openLine: @Composable (captureId: String) -> String = { stringResource(R.string.capture_open) },
 ) {
     if (entries.isEmpty()) {
         Text(stringResource(R.string.capture_none), modifier)
         return
     }
-    val opens = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
-    val list = rememberLazyListState()
+    val files = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
     // The list follows by its key the row it had first, and one that comes to stand before that row, as a refused one
     // does, would be above the screen. A list at its top stays there.
     DisposableEffect(entries) {
@@ -221,13 +296,13 @@ fun CaptureList(
     }
     LazyColumn(modifier, list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(entry.transfer?.let { stringResource(stateOf(it)) } ?: openLine(entry.id), Modifier.weight(1f))
-                for (material in opens[entry.id].orEmpty()) {
+                Text(entry.transfer?.let { stringResource(stateOf(it)) } ?: openLine(entry.id))
+                for (material in files[entry.id].orEmpty()) {
                     val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
-                    OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }) {
+                    OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
                         Text(stringResource(R.string.materials_open_capture))
                     }
                 }

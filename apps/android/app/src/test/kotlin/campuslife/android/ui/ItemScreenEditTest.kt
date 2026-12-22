@@ -683,7 +683,8 @@ class ItemScreenEditTest {
 
         compose.onNodeWithContentDescription(check).performClick()
 
-        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        val line = context.getString(R.string.item_lost, "보고서")
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(emptyList<Throwable>(), uncaught.toList())
         assertEquals(emptyList<Patch>(), sentPatches())
     }

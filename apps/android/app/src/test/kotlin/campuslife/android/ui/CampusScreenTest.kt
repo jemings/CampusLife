@@ -58,7 +58,7 @@ class CampusScreenTest {
     @Test
     fun `a draft being typed survives the screen being recreated`() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { CampusScreen(model) }
+        restoration.setContent { CampusScreen(ONE_PANE, model) }
         compose.onNodeWithText(context.getString(R.string.campus_add_course)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.campus_title)).performTextInput("자료구조")
 
@@ -69,7 +69,7 @@ class CampusScreenTest {
 
     @Test
     fun `a course typed with a weekly slot is saved, and the list shows it`() {
-        compose.setContent { CampusScreen(model) }
+        compose.setContent { CampusScreen(ONE_PANE, model) }
 
         compose.onNodeWithText(context.getString(R.string.campus_add_course)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.campus_title)).performTextInput("자료구조")
@@ -92,7 +92,7 @@ class CampusScreenTest {
 
         press(R.string.campus_save, CampusModel.Notice.SAVED)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(listOf(listOf(3)), saved().map { course -> course.fields.scheduleSlots!!.flatMap { it.weekdays } })
     }
 
@@ -103,7 +103,7 @@ class CampusScreenTest {
 
         press(R.string.campus_save, CampusModel.Notice.SAVED)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(1, saved().size)
     }
 
@@ -113,7 +113,7 @@ class CampusScreenTest {
 
         press(R.string.campus_save, CampusModel.Notice.SAVED)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(listOf(listOf(3)), saved().map { course -> course.fields.scheduleSlots!!.flatMap { it.weekdays } })
     }
 
@@ -123,7 +123,7 @@ class CampusScreenTest {
 
         press(R.string.campus_cancel)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(0, saved().size)
     }
 
@@ -131,9 +131,9 @@ class CampusScreenTest {
     fun `취소 closes the editor of a course whose first slot was removed, and it keeps both`() {
         removeFirstSlot(stored())
 
-        press(R.string.campus_cancel, CampusModel.Notice.SAVED)
+        press(R.string.campus_cancel)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(2, saved().single().fields.scheduleSlots!!.size)
     }
 
@@ -143,7 +143,7 @@ class CampusScreenTest {
 
         press(R.string.campus_delete, CampusModel.Notice.REMOVED)
 
-        assertNull(model.editing.value)
+        assertNull(model.forms.value.shown)
         assertEquals(0, saved().size)
     }
 
@@ -153,7 +153,7 @@ class CampusScreenTest {
         model.edit(course)
         compose.setContent {
             view = LocalView.current
-            CampusScreen(model)
+            CampusScreen(ONE_PANE, model)
         }
         compose.onNode(hasSetTextAction() and hasText("09:00")).performScrollTo().performClick()
         if (marked) compose.ime(view) { setComposingRegion(0, 5) }
@@ -165,12 +165,13 @@ class CampusScreenTest {
     /** Presses [button] and waits for what it did, then for what the screen does as the editor goes. */
     private fun press(button: Int, notice: CampusModel.Notice? = null) {
         compose.onNodeWithText(context.getString(button)).performScrollTo().performClick()
-        compose.waitUntil(5_000) { model.notice.value == notice }
+        compose.waitUntil(5_000) { model.forms.value.done == notice }
         compose.waitForIdle()
     }
 
     private fun stored(): CampusModel.Editing.Course {
-        model.saveCourse(null, TWO_SLOTS)
+        model.edit(CampusModel.Editing.Course(null, TWO_SLOTS))
+        model.save()
         val course = saved().single()
         return CampusModel.Editing.Course(course.id, CourseDraft.of(course))
     }

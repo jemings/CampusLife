@@ -5,6 +5,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -250,9 +251,82 @@ class AgendaPanesTest {
         compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText(title(ROWS - 1), substring = true))
         compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, title(ROWS - 1))).performClick()
 
-        waitFor(text(R.string.item_failed))
+        val line = context.getString(R.string.item_lost, title(ROWS - 1))
+        waitFor(line)
 
+        compose.onNodeWithText(line).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(line).assertDoesNotExist()
+    }
+
+    /** The first line fills the room above the list. */
+    @Test
+    fun `a check that fails while another failure is told is in sight`() = held { live ->
+        show(TWO_PANES, model = live)
+        store.fillDisk()
+        compose.runOnIdle {
+            live.creator.start()
+            live.creator.type { it.copy(title = "긴 제목 ".repeat(200).trim()) }
+            live.creator.save()
+        }
+        press(0)
+        compose.waitUntil(10_000) {
+            busy.runAll()
+            live.creator.lost.value != null
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { live.check(live.list.value!!.rows.first { it.itemId == id(1) }) }
+
+        val line = context.getString(R.string.item_lost, title(1))
+        waitFor(line)
+
+        compose.onNodeWithText(line).assertIsDisplayed()
+    }
+
+    @Test
+    fun `되돌리기 is in sight as a row far down is checked`() {
+        show(ONE_PANE)
+        compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText(title(ROWS - 1), substring = true))
+
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, title(ROWS - 1))).performClick()
+
+        waitFor(text(R.string.agenda_undo))
+        compose.onNodeWithText(text(R.string.agenda_undo)).assertIsDisplayed()
+    }
+
+    /** The text is at the foot of the Item, which is longer than the pane. */
+    @Test
+    fun `a check of the Item open beside the list that fails is told on it in sight`() {
+        show(TWO_PANES, height = 240.dp)
+        press(1)
+        store.fillDisk()
+
+        compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText(title(1), substring = true))
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, title(1))).performClick()
+
+        waitFor(text(R.string.item_failed))
+        compose.waitForIdle()
         compose.onNodeWithText(text(R.string.item_failed)).assertIsDisplayed()
+    }
+
+    /** A screen reader tells of a line that comes, and which of two buttons is which line's. */
+    @Test
+    fun `each failure told over the list is announced, and its buttons name what they are of`() = held { live ->
+        show(TWO_PANES, model = live)
+        store.fillDisk()
+        compose.runOnIdle {
+            live.check(live.list.value!!.rows.first { it.itemId == id(0) })
+            live.check(live.list.value!!.rows.first { it.itemId == id(1) })
+        }
+        waitFor(context.getString(R.string.item_lost, title(1)))
+
+        val announced = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        compose.onNode(hasText(context.getString(R.string.item_lost, title(0))) and hasAnyAncestor(announced)).assertExists()
+        for (at in 0..1) compose.onNodeWithContentDescription(context.getString(R.string.told_dismiss_named, title(at))).assertExists()
+        compose.onNodeWithContentDescription(context.getString(R.string.told_open_named, title(1))).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(id(1), live.openItem.value)
     }
 
     @Test

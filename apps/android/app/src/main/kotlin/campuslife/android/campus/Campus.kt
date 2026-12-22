@@ -31,8 +31,8 @@ class Campus(private val data: UserData) {
 
     data class Course(val id: String, val title: String, val fields: CourseFields, val pending: Boolean)
 
-    /** Terms latest first, courses by title. */
-    data class Timetable(val terms: List<Term>, val courses: List<Course>)
+    /** Terms latest first, courses by title. While it is not [whole], one missing here may still come from the Hub. */
+    data class Timetable(val terms: List<Term>, val courses: List<Course>, val whole: Boolean = true)
 
     fun observe(): Flow<Timetable> = data.observeItems().map { items ->
         Timetable(

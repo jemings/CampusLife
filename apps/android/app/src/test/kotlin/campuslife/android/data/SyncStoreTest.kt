@@ -431,6 +431,28 @@ class SyncStoreTest {
         )
     }
 
+    @Test
+    fun `the feed is read to its end only by a last page, and again from its start after an epoch or a Hub changed`() {
+        assertEquals(FeedRead.UNKNOWN, sync.feed.value)
+        sync.beginPull()
+        assertEquals(FeedRead.AGAIN, sync.feed.value)
+        sync.applyPage(lastPage(cursor = 3).copy(hasMore = true))
+        assertEquals(FeedRead.AGAIN, sync.feed.value)
+        sync.applyPage(lastPage(cursor = 7))
+        assertEquals(FeedRead.WHOLE, sync.feed.value)
+
+        sync.beginPull()
+        assertEquals("a pull of what is new takes nothing away", FeedRead.WHOLE, sync.feed.value)
+
+        sync.epochChanged(EPOCH_2)
+        assertEquals(FeedRead.AGAIN, sync.feed.value)
+        sync.applyPage(lastPage(cursor = 1))
+        assertEquals(FeedRead.WHOLE, sync.feed.value)
+
+        sync.changeHub()
+        assertEquals(FeedRead.AGAIN, sync.feed.value)
+    }
+
     private fun create(title: String): String {
         val id = items.create(ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap())))
         return db.outbox().overlayOf("item", id).single().mutationId

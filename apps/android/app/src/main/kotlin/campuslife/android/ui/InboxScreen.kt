@@ -15,7 +15,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,12 +28,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +40,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,8 +52,11 @@ import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.InboxModel.Press
+import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.Capture
 import campuslife.wire.Cell
+import campuslife.wire.CellValue
 import campuslife.wire.Edits
 import campuslife.wire.Inbox
 import campuslife.wire.ItemKind
@@ -58,7 +66,6 @@ import campuslife.wire.Proposal
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.launch
 
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
 const val INBOX_LIST = "inbox_list"
@@ -87,6 +94,7 @@ class EvidenceSources(
  */
 @Composable
 fun InboxScreen(
+    layout: AppLayout,
     model: InboxModel,
     modifier: Modifier = Modifier,
     sources: EvidenceSources? = null,
@@ -94,76 +102,177 @@ fun InboxScreen(
     onOpenItem: (String) -> Unit = {},
 ) {
     val shown by model.shown.collectAsStateWithLifecycle()
+    val begun by model.begun.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
     if (sources != null) {
         val session by sources.citations.session.collectAsStateWithLifecycle()
         MaterialExport(sources.citations, session)
     }
     when (val now = shown) {
-        null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
-        else -> InboxList(now, model, modifier, pressed.keys, sources, list, onOpenItem)
+        null -> Text(stringResource(R.string.inbox_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
+        else -> InboxPanes(layout, now, model, modifier, begun, pressed.keys, sources, list, onOpenItem)
     }
 }
 
 /**
- * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
- * Below them, how each Suggestion this device decided ended once it left the Inbox (decision 3). The cards and
- * Captures [pressed] take no other press. The editor stays until the Outbox takes its accept; one it does not take
- * is told in the editor, with the edits kept. A page opened from [sources] shows in place of the list, which keeps
- * where it was in [list] for Back.
+ * [shown] as cards, and beside them or in their place what is open: a page opened from [sources], over the editor of the
+ * card [begun] names, which is there again once the page closes. The cards and Captures [pressed] take no other press.
+ * The editor stays until the Outbox takes its accept; one it does not take is told there, or above the list once the
+ * editor is on another card, with the edits kept. Back closes the page, then the editor.
  */
 @Composable
-fun InboxList(
+fun InboxPanes(
+    layout: AppLayout,
     shown: Review.Shown,
     actions: InboxActions,
     modifier: Modifier = Modifier,
+    begun: InboxModel.Begun = InboxModel.Begun(),
     pressed: Set<String> = emptySet(),
     sources: EvidenceSources? = null,
     list: LazyListState = rememberLazyListState(),
     onOpenItem: (String) -> Unit = {},
 ) {
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var accepting by remember { mutableStateOf<String?>(null) }
-    var notSent by remember { mutableStateOf<String?>(null) }
-    val ui = rememberCoroutineScope()
-    val edited = editing?.let(shown::card)?.takeIf { card ->
-        val id = card.suggestion.id
-        card.form != null && (card.decision.takesDecision() || id == accepting || id == notSent)
+    val page = sources?.let { it.citations.session.collectAsStateWithLifecycle().value }
+    val open = begun.open?.let { id -> begun.edits[id]?.let { id to it } }
+    val edit: (String, String) -> Unit = { id, name ->
+        // The page would cover the editor. One whose original is being saved stays until that is told.
+        if (page?.exporting != true) sources?.citations?.close()
+        actions.edit(id, name)
     }
-    fun close() {
-        editing = null
-        notSent = null
-    }
-    BackHandler(enabled = edited != null) { close() }
-    val open = sources?.let { it.citations.session.collectAsStateWithLifecycle().value }
-    if (sources != null && open != null) {
-        MaterialOpen(open, sources.citations, sources.onPair, sources.onSettings, modifier, sources.viewer)
+    BackHandler(enabled = open != null && page == null, onBack = actions::close)
+    Panes(
+        layout,
+        detailOpen = page != null || open != null,
+        modifier,
+        detailTitle = if (page != null) page.subject.name ?: stringResource(R.string.materials_unnamed) else open?.second?.name,
+        list = {
+            Column(Modifier.fillMaxSize()) {
+                StatusArea(toldOf(shown, begun, actions, edit), each = true)
+                Cards(shown, actions, begun, pressed, sources, page, list, Modifier.weight(1f), onOpenItem, edit)
+            }
+        },
+        detail = {
+            when {
+                sources != null && page != null ->
+                    MaterialOpen(page, sources.citations, sources.onPair, sources.onSettings, viewer = sources.viewer)
+                // Each card from its top, its fields its own.
+                open != null -> key(open.first) { Editor(open.first, open.second, shown, actions, begun, pressed) }
+                else -> Text(stringResource(R.string.inbox_none_open), Modifier.padding(16.dp))
+            }
+        },
+    )
+}
+
+@Composable
+private fun Editor(id: String, edit: InboxModel.Edit, shown: Review.Shown, actions: InboxActions, begun: InboxModel.Begun, pressed: Set<String>) {
+    val card = shown.card(id)
+    if (card?.form == null || begun.isGone(id, shown)) {
+        KeptEdit(edit, gone = !shown.awaits(id), onClose = actions::close)
         return
     }
-    if (edited != null) {
-        val id = edited.suggestion.id
-        AcceptEditor(
-            edited,
-            busy = id == accepting || id in pressed,
-            notSent = id == notSent,
-            onAccept = { changes ->
-                notSent = null
-                accepting = id
-                actions.accept(id, changes) { queued ->
-                    ui.launch {
-                        accepting = null
-                        if (queued) close() else notSent = id
-                    }
-                }
-            },
-            onCancel = { close() },
-            modifier = modifier,
-        )
-        return
+    AcceptEditor(
+        card,
+        edit,
+        busy = id in begun.storing || id in pressed,
+        notSent = begun.failed[id] == Press.ACCEPT,
+        onChange = actions::change,
+        onAccept = { actions.accept(id) },
+        onCancel = actions::close,
+    )
+}
+
+/** Whether what was begun on the Suggestion or the Capture [id] can no longer be sent: decided elsewhere, or gone from the Hub. */
+private fun InboxModel.Begun.isGone(id: String, shown: Review.Shown): Boolean =
+    id !in storing && !shown.takesDecision(id) && !shown.awaits(id)
+
+/**
+ * What was typed on a card that is not here to be edited, which can still be read and copied: it says whether the card is
+ * [gone] and takes no accept any more, or has only not come from the Hub again, and then there is nothing to close it with.
+ */
+@Composable
+private fun KeptEdit(edit: InboxModel.Edit, gone: Boolean, onClose: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(edit.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        if (gone) Text(stringResource(R.string.inbox_gone), color = MaterialTheme.colorScheme.error) else Text(stringResource(R.string.inbox_awaited))
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((cell, value) in edit.changes) Text("${stringResource(InboxNames.cell(cell))} · ${said(value)}")
+            }
+        }
+        if (gone) OutlinedButton(onClick = onClose) { Text(stringResource(R.string.create_lost_dismiss)) }
     }
+}
+
+@Composable
+private fun said(value: CellValue): String = when (value) {
+    CellValue.Empty -> ""
+    is CellValue.Text -> value.text
+    is CellValue.When -> "${value.date} ${value.time}"
+    is CellValue.Flag -> stringResource(if (value.on) R.string.inbox_on else R.string.inbox_off)
+    is CellValue.OfProgress -> stringResource(InboxNames.progress(value.progress))
+    is CellValue.OfPriority -> stringResource(InboxNames.priority(value.priority))
+}
+
+/** What [begun] holds that is not in sight: a decision the store failed, and what was typed on what is gone. */
+@Composable
+private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxActions, onEdit: (String, String) -> Unit): List<StatusLine> {
+    val line = Modifier.padding(horizontal = 16.dp)
+    return buildList {
+        for ((id, edit) in begun.edits) {
+            if (id == begun.open || id in begun.storing) continue
+            val gone = begun.isGone(id, shown)
+            if (!gone && begun.failed[id] != Press.ACCEPT) continue
+            val text = stringResource(if (gone) R.string.inbox_edit_gone else R.string.inbox_edit_lost, edit.name)
+            val end = if (gone) actions::forget else actions::dismissFailed
+            add(StatusLine("edit:$id:$gone") { ToldLine(text, edit.name, { end(id) }, line, onOpen = { onEdit(id, edit.name) }) })
+        }
+        for ((id, make) in begun.makes) {
+            if (id in begun.storing || make.title.isBlank()) continue
+            val gone = begun.isGone(id, shown)
+            if (!gone && id !in begun.failed) continue
+            val text = stringResource(if (gone) R.string.inbox_capture_gone else R.string.inbox_make_lost, make.title)
+            val end = if (gone) actions::forget else actions::dismissFailed
+            add(StatusLine("make:$id:$gone") { ToldLine(text, make.title, { end(id) }, line) })
+        }
+        for (card in shown.cards) {
+            val id = card.suggestion.id
+            val lost = begun.failed[id] ?: continue
+            // An accept with edits is told with them, above.
+            if ((lost == Press.ACCEPT && id in begun.edits) || !card.decision.takesDecision()) continue
+            val name = nameOf(card)
+            val text = stringResource(if (lost == Press.DISMISS) R.string.inbox_dismiss_lost else R.string.inbox_decision_lost, name)
+            add(StatusLine("decision:$id") { ToldLine(text, name, { actions.dismissFailed(id) }, line) })
+        }
+    }
+}
+
+/**
+ * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
+ * Below them, how each Suggestion this device decided ended once it left the Inbox (#64 decision 3). A card in the editor
+ * leaves its decision to it, and one with edits kept offers no accept without them. While a [page]'s original is being
+ * saved, nothing here takes its place.
+ */
+@Composable
+private fun Cards(
+    shown: Review.Shown,
+    actions: InboxActions,
+    begun: InboxModel.Begun,
+    pressed: Set<String>,
+    sources: EvidenceSources?,
+    page: Session?,
+    list: LazyListState,
+    modifier: Modifier,
+    onOpenItem: (String) -> Unit,
+    onEdit: (String, String) -> Unit,
+) {
     val words = locatorWords()
+    val opens = page?.exporting != true
+    val card: @Composable (Review.Card) -> Unit = { each ->
+        val name = nameOf(each)
+        SuggestionCard(each, words, actions, begun, pressed, opens, sources, onOpenItem) { onEdit(each.suggestion.id, name) }
+    }
     LazyColumn(
-        modifier.fillMaxSize().testTag(INBOX_LIST),
+        modifier.fillMaxWidth().testTag(INBOX_LIST),
         state = list,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -171,23 +280,19 @@ fun InboxList(
         if (shown.cards.isEmpty() && shown.captures.isEmpty()) item(key = "empty") { Text(stringResource(R.string.inbox_empty)) }
         if (shown.cards.isNotEmpty()) {
             item(key = "suggestions") { Heading(stringResource(R.string.inbox_suggestions, shown.cards.size)) }
-            items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card ->
-                SuggestionCard(card, words, actions, pressed = card.suggestion.id in pressed, sources, onOpenItem) { editing = card.suggestion.id }
-            }
+            items(shown.cards.take(Inbox.ROWS), key = { cardKey(it.suggestion.id) }) { card(it) }
             more(shown.cards.size, "more:suggestions")
         }
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
             items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
-                CaptureCard(capture, actions, pressed = capture.id in pressed)
+                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed)
             }
             more(shown.captures.size, "more:captures")
         }
         if (shown.decided.isNotEmpty()) {
             item(key = "decided") { Heading(stringResource(R.string.inbox_decided)) }
-            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card ->
-                SuggestionCard(card, words, actions, pressed = false, sources, onOpenItem) {}
-            }
+            items(shown.decided, key = { "decided:${it.suggestion.id}" }) { card(it) }
         }
     }
 }
@@ -197,56 +302,56 @@ private fun LazyListScope.more(total: Int, key: String) {
 }
 
 @Composable
-private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleSmall)
-
-/** Whether a card takes a decision now: open, or refused and made again as a new Mutation (decision 8). */
-private fun Review.Decision.takesDecision(): Boolean = this == Review.Decision.Open || this is Review.Decision.Refused
+private fun Heading(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
 
 @Composable
 private fun SuggestionCard(
     card: Review.Card,
     words: LocatorWords,
     actions: InboxActions,
-    pressed: Boolean,
+    begun: InboxModel.Begun,
+    pressed: Set<String>,
+    opens: Boolean,
     sources: EvidenceSources?,
     onOpenItem: (String) -> Unit,
     onEdit: () -> Unit,
 ) {
     val suggestion = card.suggestion
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    val editing = suggestion.id == begun.open && card.decision.takesDecision()
+    val colors = if (editing) CardDefaults.outlinedCardColors(MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.outlinedCardColors()
+    OutlinedCard(Modifier.fillMaxWidth().semantics { if (editing) selected = true }, colors = colors) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Headline(card)
             when {
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
-            for (locator in suggestion.locators()) Evidence(locator, card, words, sources)
-            DecisionOf(card, actions, pressed, onEdit)
+            for (locator in suggestion.locators()) Evidence(locator, card, words, sources, opens)
+            if (editing) Text(stringResource(R.string.inbox_editing)) else DecisionOf(card, actions, begun, suggestion.id in pressed, opens, onEdit)
             // #117: the Item an accept made, this device's or another's, on the "할 일" tab, or that this device lacks it.
             card.acceptedItemId?.let { id -> TextButton(onClick = { onOpenItem(id) }) { Text(stringResource(R.string.inbox_open_item)) } }
         }
     }
 }
 
-/** What accepting does, in a line; an action this build does not know shows as one it cannot show. */
+/** What accepting does, in a line, and the kind of an Item it makes. */
 @Composable
 internal fun Headline(card: Review.Card) {
-    when (val proposal = card.suggestion.proposal()) {
-        is Proposal.NewItem -> {
-            Text(proposal.item.title, style = MaterialTheme.typography.titleMedium)
-            Text(kindName(proposal.item.kind), style = MaterialTheme.typography.labelMedium)
-        }
-        is Proposal.ItemPatch -> {
-            val names = proposal.set.keys.map { key -> Cell.entries.firstOrNull { it.key == key }?.let { stringResource(InboxNames.cell(it)) } ?: key }
-            val item = card.patchedTitle ?: stringResource(R.string.inbox_unknown_item)
-            Text(stringResource(R.string.inbox_patch, item, names.joinToString(", ")), style = MaterialTheme.typography.titleMedium)
-        }
-        is Proposal.NewRelation -> Text(
-            stringResource(R.string.inbox_relation, proposal.relation.from, proposal.relation.to, proposal.relation.type.value),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        is Proposal.Unknown -> Text(stringResource(R.string.inbox_unknown_kind, proposal.action.value), style = MaterialTheme.typography.titleMedium)
+    Text(nameOf(card), style = MaterialTheme.typography.titleMedium)
+    (card.suggestion.proposal() as? Proposal.NewItem)?.let { Text(kindName(it.item.kind), style = MaterialTheme.typography.labelMedium) }
+}
+
+/** What accepting does, in a line; an action this build does not know shows as one it cannot show. */
+@Composable
+private fun nameOf(card: Review.Card): String = when (val proposal = card.suggestion.proposal()) {
+    is Proposal.NewItem -> proposal.item.title
+    is Proposal.ItemPatch -> {
+        val names = proposal.set.keys.map { key -> Cell.entries.firstOrNull { it.key == key }?.let { stringResource(InboxNames.cell(it)) } ?: key }
+        stringResource(R.string.inbox_patch, card.patchedTitle ?: stringResource(R.string.inbox_unknown_item), names.joinToString(", "))
     }
+    is Proposal.NewRelation ->
+        stringResource(R.string.inbox_relation, proposal.relation.from, proposal.relation.to, proposal.relation.type.value)
+    is Proposal.Unknown -> stringResource(R.string.inbox_unknown_kind, proposal.action.value)
 }
 
 /**
@@ -254,7 +359,7 @@ internal fun Headline(card: Review.Card) {
  * excerpt of its text (#76 PR3 decision 2); for a PDF page, with [sources], a button that opens it there.
  */
 @Composable
-private fun Evidence(locator: Locator, card: Review.Card, words: LocatorWords, sources: EvidenceSources?) {
+private fun Evidence(locator: Locator, card: Review.Card, words: LocatorWords, sources: EvidenceSources?, opens: Boolean) {
     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
     Excerpts.pageOf(locator)?.let { card.snapshots[it] }?.let { snapshot ->
         Text(
@@ -264,7 +369,7 @@ private fun Evidence(locator: Locator, card: Review.Card, words: LocatorWords, s
     }
     if (sources == null) return
     Excerpts.ask(locator, card.snapshots, card.extractions)?.let { ask -> ExcerptOf(ask, sources) }
-    CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources) }
+    CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources, opens) }
 }
 
 /**
@@ -326,28 +431,31 @@ private fun excerptReason(reason: Reason): Int = when (reason) {
 
 /** Opens the cited page [cited] in [sources]' model, which names it after its file. */
 @Composable
-private fun OpenPage(cited: CitedPage, sources: EvidenceSources) {
+private fun OpenPage(cited: CitedPage, sources: EvidenceSources, enabled: Boolean) {
     val named = stringResource(R.string.inbox_open_page_named, cited.page + 1)
     OutlinedButton(
         onClick = { sources.citations.cite(cited) },
         modifier = Modifier.semantics { contentDescription = named },
+        enabled = enabled,
     ) { Text(stringResource(R.string.inbox_open_page)) }
 }
 
 @Composable
-private fun DecisionOf(card: Review.Card, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
+private fun DecisionOf(card: Review.Card, actions: InboxActions, begun: InboxModel.Begun, pressed: Boolean, opens: Boolean, onEdit: () -> Unit) {
+    val id = card.suggestion.id
+    val decisions: @Composable () -> Unit = { Decisions(card, actions, edited = id in begun.edits, pressed, opens, onEdit) }
     when (val decision = card.decision) {
-        Review.Decision.Open -> Decisions(card, actions, pressed, onEdit)
+        Review.Decision.Open -> decisions()
         is Review.Decision.Refused -> {
             Text(
                 stringResource(R.string.inbox_refused, stringResource(InboxNames.reason(decision.reason))),
                 color = MaterialTheme.colorScheme.error,
             )
-            var again by rememberSaveable(card.suggestion.id) { mutableStateOf(false) }
-            if (again) {
-                Decisions(card, actions, pressed, onEdit)
+            if (decision.edited) Text(stringResource(R.string.inbox_refused_edits))
+            if (id in begun.again) {
+                decisions()
             } else {
-                OutlinedButton(onClick = { again = true }) { Text(stringResource(R.string.inbox_decide_again)) }
+                OutlinedButton(onClick = { actions.decideAgain(id) }) { Text(stringResource(R.string.inbox_decide_again)) }
             }
         }
         Review.Decision.Sending -> Text(stringResource(R.string.inbox_sending))
@@ -361,31 +469,30 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, pressed: Boolea
 }
 
 /**
- * Accepting as proposed, which only a card whose form takes its proposal unedited offers; accepting edited, which a
- * card with a form offers; and dismissing, which every card offers. What the form refuses of the proposal is told.
- * While [pressed], none takes a press.
+ * Accepting as proposed, which only a card whose form takes its proposal unedited offers, and not one [edited], as it
+ * would go out without the edits; accepting edited, which a card with a form offers; and dismissing, which every card
+ * offers. What the form refuses of the proposal is told. While [pressed], none takes a press.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Decisions(card: Review.Card, actions: InboxActions, pressed: Boolean, onEdit: () -> Unit) {
+private fun Decisions(card: Review.Card, actions: InboxActions, edited: Boolean, pressed: Boolean, opens: Boolean, onEdit: () -> Unit) {
     val id = card.suggestion.id
     val unedited = remember(card.form) { card.form?.edits(emptyMap()) }
+    if (edited) Text(stringResource(R.string.inbox_edit_kept))
     if (unedited is Edits.Invalid) Text(stringResource(InboxNames.rule(unedited.rule)), color = MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         card.form?.let { form ->
-            if (unedited is Edits.Ok) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
-            if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit, enabled = !pressed) { Text(stringResource(R.string.inbox_edit)) }
+            if (unedited is Edits.Ok && !edited) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
+            if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit, enabled = !pressed && opens) { Text(stringResource(R.string.inbox_edit)) }
         }
         TextButton(onClick = { actions.dismiss(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_dismiss)) }
     }
 }
 
-/** An unclassified Capture, and making an Item of it: a title and one of the six kinds (decision 5). */
+/** An unclassified Capture, and [making] an Item of it: a title and one of the six kinds (decision 5). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CaptureCard(capture: Capture, actions: InboxActions, pressed: Boolean) {
-    var title by rememberSaveable(capture.id) { mutableStateOf("") }
-    var kind by rememberSaveable(capture.id) { mutableStateOf<String?>(null) }
+private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -395,21 +502,26 @@ private fun CaptureCard(capture: Capture, actions: InboxActions, pressed: Boolea
             capture.url?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             capture.userNote?.let { Text(it) }
             DraftField(
-                value = title,
-                onValueChange = { title = it },
+                value = making.title,
+                onValueChange = { title -> actions.type(capture.id) { it.copy(title = title) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.inbox_make_title)) },
+                enabled = !pressed,
                 singleLine = true,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (each in Review.MADE_KINDS) {
-                    FilterChip(selected = kind == each.value, onClick = { kind = each.value }, label = { Text(kindName(each)) })
+                    FilterChip(
+                        selected = making.kind == each.value,
+                        onClick = { actions.type(capture.id) { it.copy(kind = each.value) } },
+                        label = { Text(kindName(each)) },
+                        enabled = !pressed,
+                    )
                 }
             }
-            val chosen = kind
             Button(
-                onClick = { if (chosen != null) actions.makeItem(capture.id, title.trim(), ItemKind(chosen)) },
-                enabled = title.isNotBlank() && chosen != null && !pressed,
+                onClick = { actions.makeItem(capture.id) },
+                enabled = making.title.isNotBlank() && making.kind != null && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }
     }

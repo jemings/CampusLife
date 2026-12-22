@@ -3,6 +3,8 @@ package campuslife.android.ui
 import campuslife.android.alarm.AlarmSettings
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
+import campuslife.android.data.FeedRead
+import campuslife.android.data.over
 import campuslife.wire.CourseFields
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** A term as the editor holds it: text as typed, read when saved. */
@@ -93,7 +96,11 @@ data class CourseDraft(
     }
 }
 
-/** What the terms and courses screen shows, and the writes it starts in [scope]. */
+/**
+ * What the terms and courses screen shows, and the writes it starts in [scope]. What is typed on a term or a course is one
+ * of [forms], here and not on the screen, so a row pressed beside it, a fold or another tab leaves it as it was (#15
+ * decision 9).
+ */
 class CampusModel(
     private val campus: Campus,
     private val alarms: AlarmSettings,
@@ -101,37 +108,110 @@ class CampusModel(
     private val scope: CoroutineScope,
     /** The zone of new dates and slots (D11): the display zone. */
     private val zone: String = DISPLAY_ZONE,
+    /** How much of the Hub's feed the cache holds. */
+    feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) {
-    /** What the pane shows instead of the lists: an editor of a term or a course, new when its id is null. */
+    /** What is typed on a term or a course, a new one when its [id] is null. */
     sealed interface Editing {
-        data class Term(val id: String?, val draft: TermDraft) : Editing
+        val id: String?
+        val title: String
 
-        data class Course(val id: String?, val draft: CourseDraft) : Editing
+        data class Term(override val id: String?, val draft: TermDraft) : Editing {
+            override val title: String get() = draft.title
+        }
+
+        data class Course(override val id: String?, val draft: CourseDraft) : Editing {
+            override val title: String get() = draft.title
+        }
+
+        /** What tells its form from the others: one for each term and course, and one for a new one of each kind. */
+        val key: String get() = "${if (this is Term) "term" else "course"}:${id.orEmpty()}"
     }
 
-    enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, SAVED, REMOVED }
+    enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
 
-    private val notices = MutableStateFlow<Notice?>(null)
-
-    val timetable: StateFlow<Campus.Timetable> =
-        campus.observe().stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
-
-    val notice: StateFlow<Notice?> = notices.asStateFlow()
-
-    /** The editor open, kept here so a fold or a rotation does not lose what was typed. */
-    private val open = MutableStateFlow<Editing?>(null)
-
-    val editing: StateFlow<Editing?> = open.asStateFlow()
-
-    fun edit(to: Editing?) {
-        open.value = to
+    /** An editor: what it [began] with, and what is typed since. */
+    data class Form(
+        val began: Editing,
+        val typed: Editing = began,
+        /** Its save or its removal is being stored: it takes no typing and no second press. */
+        val storing: Boolean = false,
+        /** Why its last save was not stored. */
+        val notice: Notice? = null,
+    ) {
+        /** Something is typed on it that is not on its way to the store. */
+        val changed: Boolean get() = !storing && typed != began
     }
+
+    /** The editors: the one open, and those another was opened over with something typed, or closed as they were stored. */
+    data class Forms(
+        val open: String? = null,
+        val all: Map<String, Form> = emptyMap(),
+        /** How the last save or removal stored ended. */
+        val done: Notice? = null,
+    ) {
+        val shown: Form? get() = open?.let { all[it] }
+    }
+
+    private val editors = MutableStateFlow(Forms())
+
+    val forms: StateFlow<Forms> = editors.asStateFlow()
+
+    /** An editor's term or course was here as it opened, in this process, so it is missing for no reading an earlier one began. */
+    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(whole = read != FeedRead.AGAIN) }
+        .stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
+
+    private val leading = MutableStateFlow(classAlarms().leadMinutes.toString())
+
+    /** The minutes before a class being typed. */
+    val lead: StateFlow<String> = leading.asStateFlow()
+
+    fun typeLead(text: String) {
+        leading.value = text
+    }
+
+    /** Opens the editor [to] begins, as it was left if something was typed on it; the one open is set aside the same way. */
+    fun edit(to: Editing) = editors.update { now ->
+        // What the one open said was read; what another has to say is told above the lists, and here once it opens.
+        val kept = now.all.mapValues { (key, form) -> if (key == now.open) form.copy(notice = null) else form }
+            .filterValues { it.storing || it.typed != it.began || it.notice != null }
+        now.copy(open = to.key, all = mapOf(to.key to Form(to)) + kept, done = null)
+    }
+
+    /** Changes what is typed on the editor open. */
+    fun type(to: Editing) = editors.update { now ->
+        val form = now.shown
+        if (form == null || form.storing || to.key != now.open) now else now.with(form.copy(typed = to))
+    }
+
+    /** Closes the editor and ends what was typed on it, as the back key does; one being stored is told of if it fails. */
+    fun close() = editors.update { now ->
+        val form = now.shown
+        now.copy(open = null, all = if (form == null || form.storing) now.all else now.all - form.began.key)
+    }
+
+    /** Ends what is told of an editor not open: that its save failed. */
+    fun dismiss(form: Form) = editors.update { now -> now.all[form.began.key]?.let { now.with(it.copy(notice = null)) } ?: now }
+
+    /** Ends what is typed on a term or a course that is gone. */
+    fun forget(form: Form) = editors.update { it.without(form.began.key) }
+
+    /** Stores what is typed on the editor open and closes it, or says there why not. */
+    fun save() = store(Notice.SAVED) { typed ->
+        when (typed) {
+            is Editing.Term -> saveTerm(typed.id, typed.draft)
+            is Editing.Course -> saveCourse(typed.id, typed.draft)
+        }
+    }
+
+    /** Removes the term or the course of the editor open, and closes it. */
+    fun remove() = store(Notice.REMOVED) { typed -> typed.id?.let(campus::remove) }
 
     /**
      * Saves a new term when [id] is null, its dates in [zone], otherwise the term [draft] began from, its dates in the
-     * zones they had; [done] runs once it is saved.
+     * zones they had.
      */
-    fun saveTerm(id: String?, draft: TermDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
+    private fun saveTerm(id: String?, draft: TermDraft) {
         val title = titleOf(draft.title)
         val year = draft.year.trim().toIntOrNull() ?: throw Unread(Notice.BAD_YEAR)
         val was = draft.original?.fields
@@ -147,9 +227,9 @@ class CampusModel(
     /**
      * Saves a new course when [id] is null, otherwise the course [draft] began from: the members the screen does not
      * show (its cloud policy, its confirmation) stay as they were, so only what the user changed goes out. A new slot
-     * takes [zone]; [done] runs once it is saved.
+     * takes [zone].
      */
-    fun saveCourse(id: String?, draft: CourseDraft, done: () -> Unit = {}) = write(Notice.SAVED, done) {
+    private fun saveCourse(id: String?, draft: CourseDraft) {
         val title = titleOf(draft.title)
         val was = draft.original?.fields ?: CourseFields()
         val slots = draft.slots.map(::slotOf)
@@ -162,8 +242,6 @@ class CampusModel(
         )
         if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields)
     }
-
-    fun remove(id: String, done: () -> Unit = {}) = write(Notice.REMOVED, done) { campus.remove(id) }
 
     fun classAlarms(): ClassAlarms = alarms.classAlarms()
 
@@ -178,19 +256,39 @@ class CampusModel(
     /** Text the user typed that does not read as its field. */
     private class Unread(val notice: Notice) : Exception()
 
-    private fun write(notice: Notice, done: () -> Unit, body: () -> Unit) {
+    /** Runs [write] of the editor open, and ends on that editor whichever is open by then; one at a time for each. */
+    private fun store(stored: Notice, write: (Editing) -> Unit) {
+        var pressed: Form? = null
+        editors.update { now ->
+            val form = now.shown?.takeUnless { it.storing }
+            pressed = form
+            if (form == null) now else now.with(form.copy(storing = true, notice = null))
+        }
+        val form = pressed ?: return
         scope.launch {
-            notices.value = try {
-                body()
-                done()
-                notice
-            } catch (unread: Unread) {
-                unread.notice
-            } catch (_: IllegalArgumentException) {
-                Notice.REFUSED
+            var unread: Notice? = null
+            val outcome = written {
+                try {
+                    write(form.typed)
+                } catch (text: Unread) {
+                    unread = text.notice
+                }
+            }
+            val why = unread ?: when (outcome) {
+                Written.STORED -> null
+                Written.GONE -> Notice.REFUSED
+                Written.FAILED -> Notice.FAILED
+                Written.BROKEN -> Notice.BROKEN
+            }
+            editors.update { now ->
+                if (why == null) now.without(form.began.key).copy(done = stored) else now.with(form.copy(notice = why))
             }
         }
     }
+
+    private fun Forms.with(form: Form) = copy(all = all + (form.began.key to form))
+
+    private fun Forms.without(key: String) = copy(open = open.takeIf { it != key }, all = all - key)
 
     private fun titleOf(text: String): String = text.trim().ifEmpty { throw Unread(Notice.NO_TITLE) }
 
