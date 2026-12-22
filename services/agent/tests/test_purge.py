@@ -227,7 +227,7 @@ async def test_fork_notes_the_user_chose_go_with_the_purge(db, device, blob_stor
     kept = {"mutation_id": new_id(), "op": "patch", "entity": "item", "id": lecture_.note, "set": {"body": stale}}
     assert (await apply(db, device, kept))[0]["conflict_record_ids"] == [kept["mutation_id"]]
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=PurgeHooks())
 
     changes = await feed(db)
     assert ("item", lecture_.note) in tombstones(changes)
@@ -256,9 +256,9 @@ async def test_a_purge_takes_the_cards_the_user_chose_with_their_recalls_and_mar
     gone, stays = [recall(chosen), recall(chosen, "again")], recall(kept)
     await apply(db, device, create_chosen, create_kept, create_other, *gone, stays)
     plan = await db.read(lambda snap: purge.plan(snap, lecture_.pdf))
-    assert [(fork.id, fork.kind) for fork in plan.forks] == [(lecture_.note, "note"), (chosen, "flashcard"), (kept, "flashcard")]
+    assert [(fork.id, fork.kind) for fork in plan.dependents] == [(lecture_.note, "note"), (chosen, "flashcard"), (kept, "flashcard")]
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[chosen], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[chosen], hooks=PurgeHooks())
 
     changes = await feed(db)
     ids = {each["id"] for each in gone}
@@ -275,7 +275,7 @@ async def test_a_card_a_purge_took_takes_no_more_recalls_and_its_old_ones_do_not
     card_id, create = card(lecture_.summary["id"])
     sent = recall(card_id)
     await apply(db, device, create, sent)
-    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[card_id], hooks=PurgeHooks())
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[card_id], hooks=PurgeHooks())
     before = await feed(db)
 
     late, again = await apply(db, device, recall(card_id), {**sent, "mutation_id": new_id()})
@@ -299,7 +299,7 @@ async def test_a_note_the_purge_does_not_reach_cannot_be_chosen_and_nothing_is_p
     before = await feed(db)
 
     with pytest.raises(PurgeRefused):
-        await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.kept_note], hooks=PurgeHooks())
+        await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.kept_note], hooks=PurgeHooks())
 
     assert await feed(db) == before
     assert blob_store.path_of(lecture_.pdf).exists()
@@ -320,7 +320,7 @@ async def test_the_plan_shows_what_a_purge_removes_and_the_notes_it_would_mark(d
     assert set(plan.target.artifacts) == {lecture_.transcript["id"], lecture_.summary["id"]}
     assert plan.target.suggestions == (lecture_.suggestion["id"],)
     assert len(plan.target.relations) == 4
-    assert [(note_.id, note_.title, note_.deleted) for note_ in plan.forks] == [(lecture_.note, "정리", False)]
+    assert [(note_.id, note_.title, note_.deleted) for note_ in plan.dependents] == [(lecture_.note, "정리", False)]
     assert plan.filenames == ("3주차.pdf",)
     assert await feed(db) == before
 
@@ -756,7 +756,7 @@ async def test_a_purge_leaves_no_deleted_text_in_the_database_file_or_its_wal(de
     held_before = database_file_bytes(Layout(tmp_path).database)
     assert SECRET_BODY.encode() in held_before and SECRET_FILENAME.encode() in held_before
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=PurgeHooks())
 
     assert purged.finished
     left = database_file_bytes(Layout(tmp_path).database)
@@ -773,7 +773,7 @@ async def test_a_purge_leaves_no_text_of_the_conflict_records_it_takes_in_the_da
     assert outcome["conflict_record_ids"] == [stale["mutation_id"]]
     assert kept_aside.encode() in database_file_bytes(Layout(tmp_path).database)
 
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=PurgeHooks())
 
     assert purged.finished
     assert kept_aside.encode() not in database_file_bytes(Layout(tmp_path).database)
@@ -783,7 +783,7 @@ async def test_an_edit_made_before_the_purge_and_sent_after_it_is_refused_and_ke
     """D24 decision 2: the user destroyed the Note, so another Mutation that reaches the Hub after the purge brings
     none of its text back, not even in a record no purge could reach."""
     lecture_ = await lecture(db, device, blob_store, tmp_path)
-    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=PurgeHooks())
     before = await feed(db)
     offline = "퍼지뒤도착한오프라인편집ZXCV"
 
@@ -805,7 +805,7 @@ async def test_an_edit_sent_while_the_purge_is_unfinished_keeps_nothing(db, devi
         raise OSError("index locked")
 
     hooks.register("index", failing)
-    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=hooks)
+    purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=hooks)
     assert not purged.finished
     before = await feed(db)
 
@@ -844,7 +844,7 @@ async def test_a_purge_a_reader_keeps_from_emptying_the_wal_stays_unfinished_unt
     reader = read_holding_the_wal(database)
     try:
         started = time.monotonic()
-        purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_forks=[lecture_.note], hooks=PurgeHooks())
+        purged = await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[lecture_.note], hooks=PurgeHooks())
         assert time.monotonic() - started < 3
         assert purged.wal_kept and not purged.finished
         assert await db.read(lambda snap: snap.execute("SELECT finished_at FROM purge_journal").fetchall()) == [(None,)]

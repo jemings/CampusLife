@@ -165,7 +165,7 @@ async def test_a_purged_recording_or_an_unknown_attachment_is_not_found_and_with
         [segment] = ids(recording)
         async with admin_client(hub, logged_in=False) as stranger:
             anonymous = await stranger.get(f"/attachments/{segment}/media")
-        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], delete_forks=[], hooks=PurgeHooks())
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], delete_items=[], hooks=PurgeHooks())
         async with admin_client(hub) as client:
             purged = await client.get(f"/attachments/{segment}/media")
             unknown = await client.get(f"/attachments/{new_id()}/media")
@@ -237,7 +237,7 @@ async def test_a_place_that_cannot_be_played_says_why_and_a_file_without_a_time_
         unknown_capture = await placed(hub, media_time(1_000, 2_000, capture=new_id()))
         unknown_blob = await placed(hub, media_time(1_000, 2_000, blob="0" * 64))
         a_page = await placed(hub, {"v": 1, "kind": "pdf_page", "blob": blobs(handout)[0], "page": 2})
-        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(timed)[0], delete_forks=[], hooks=PurgeHooks())
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(timed)[0], delete_items=[], hooks=PurgeHooks())
         in_a_purged_segment = await placed(hub, media_time(1_000, 2_000, capture=timed["id"]))
         after_it = await placed(hub, media_time(120_000, 121_000, capture=timed["id"]))
 
@@ -335,7 +335,7 @@ async def test_a_fork_is_a_note_of_the_blocks_in_order_with_a_footnote_for_each_
     create = {"mutation_id": new_id(), "op": "create", "entity": "item", "id": fork["id"],
               "data": {key: fork[key] for key in ("kind", "title", "body", "fields")}}
     assert validate("mutation/mutation", create) == []
-    assert [each.id for each in plan.forks] == [fork["id"]]
+    assert [each.id for each in plan.dependents] == [fork["id"]]
     assert "/media#t=0,40" in item_page and "새 버전 있음" not in item_page
     assert f'href="/items/{fork["id"]}"' in session_page
 
@@ -617,7 +617,7 @@ async def test_an_answers_citation_on_a_recording_plays_where_it_points(tmp_path
         place = media_time(110_000, 120_000, capture=recording["id"])
 
         async def answered(*_, **__):
-            return qa.Answer((("들은 내용", 1),), (qa.Cited(1, "B:1", (place,)),), 0, 0, None)
+            return qa.Answer((("들은 내용", 1),), (qa.Cited(1, "B:1", (place,)),), 0, 0, None, ())
 
         monkeypatch.setattr(qa, "ask", answered)
         async with admin_client(hub) as client:
