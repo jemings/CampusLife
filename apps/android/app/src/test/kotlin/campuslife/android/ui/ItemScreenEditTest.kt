@@ -1,6 +1,8 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -608,6 +610,66 @@ class ItemScreenEditTest {
             sentPatches().single().set.getValue(DUE),
         )
         assertNull(model.editor.due.value)
+    }
+
+    /**
+     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2). A second save of
+     * it would go out over the value drawn, not over the first save, and be a conflict with this device's own write.
+     */
+    @Test
+    fun `a due time being stored takes no typing and no second save, and closes once it is stored`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val editor = ItemEditor(UserData(store.db), scope)
+            val drawn = view(TASK)
+            editor.startDue(drawn)
+            editor.typeDue("2026-03-05", "12:00")
+            editor.saveDue(drawn)
+
+            editor.typeDue("2026-03-05", "13:00")
+            editor.moveRemindersWithDue(false)
+            editor.saveDue(drawn)
+
+            assertEquals("12:00", editor.due.value?.time)
+            assertEquals(true, editor.due.value?.moveReminders)
+            assertEquals(emptyList<Patch>(), sentPatches())
+            held.runAll()
+            assertEquals(listOf(JsonPrimitive("2026-03-05T03:00:00.000Z")), sentPatches().map { it.set.getValue(DUE).to })
+            assertNull(editor.due.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** #205 Fix 2 on the screen: while its save is stored the due time's fields and save are off, and its cancel is not (decision 3). */
+    @Test
+    fun `while a due time is being stored its fields and save are off, its cancel still closes it, and the save still ends`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(store.db), clock, scope)
+            live.open(TASK)
+            compose.setContent { AgendaScreen(live) }
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(text(R.string.item_due_move)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+            type(ITEM_DUE_TIME, "12:00")
+            compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+            compose.waitForIdle()
+
+            for (tag in listOf(ITEM_DUE_DATE, ITEM_DUE_TIME, ITEM_DUE_MOVE_REMINDERS)) compose.onNodeWithTag(tag).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.item_save)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.item_cancel)).assertIsEnabled().performClick()
+            assertNull(live.editor.due.value)
+
+            held.runAll()
+            assertEquals(listOf(JsonPrimitive("2026-03-05T03:00:00.000Z")), sentPatches().map { it.set.getValue(DUE).to })
+        } finally {
+            scope.cancel()
+        }
     }
 
     /** #205 decision 4 on the 할 일 tab itself, not on AgendaRows alone: a check the store fails says so above the list. */
