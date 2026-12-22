@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from handwriting_bench import Bench, add_device, adopt, new_id, resolve
+from handwriting_bench import Bench, add_device, adopt, new_id, resolve, save
 from test_capture_commit import blob_store
 from test_user_data import ITEM, create_item
 
@@ -150,6 +150,20 @@ def test_migration_0020_that_died_after_any_of_its_statements_runs_again_from_th
         migrate(conn)
         assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),) and every_row(conn) == held
         assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone() for table in LAYER_TABLES] == [(0,)] * 4
+
+
+async def test_a_resend_the_hub_has_forgotten_loses_no_ink_though_the_app_may_be_refused(bench):
+    """forget_old_results: past its retention a result is judged again."""
+    pad, other, pdf, layer = await add_device(bench.db), await add_device(bench.db), await bench.pdf(), new_id()
+    await bench.write(pad, layer, pdf, 1)
+    (one, _), (two, drawing), (three, another) = await bench.ink(1), await bench.ink(1, 2), await bench.ink(3)
+    went_on, beside, copied = save(layer, pdf, two, drawing, one), save(layer, pdf, three, another), adopt(layer, new_id())
+    assert await bench.send(pad, went_on) + await bench.send(other, beside, copied) == [{"result": "applied"}] * 3
+
+    await mutations.forget_old_results(bench.db, datetime.now(UTC) + timedelta(days=100))
+    refused = {"result": "rejected", "reason": "id_reuse"}
+    assert await bench.send(pad, went_on) + await bench.send(other, beside, copied) == [{"result": "applied"}, refused, refused]
+    assert sorted(sorted(row["ink"]) for row in (await bench.layers()).values()) == [[1, 2], [1, 2], [1, 2], [3]]
 
 
 class Planned:

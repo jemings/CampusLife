@@ -20,7 +20,7 @@ from .strokes_file import Ink, Said, read
 MAX_BYTES = 32 * 1024 * 1024
 """HARNESS "strokes.v1의 좌표와 점": the bound the schema cannot say."""
 INLINE_BYTES = 1024 * 1024
-"""The largest file read in the Hub. The worst one I found of this size holds the event loop some 30 ms (local, synthetic)."""
+"""The largest file read in the Hub. The worst of the hostile files tried held the event loop 24 ms (local, synthetic)."""
 READ_BYTES = 768 * 1024 * 1024
 """The memory of a child. Files of MAX_BYTES full of points needed at most 228 MiB, and 504 with each point an array, as a
 later version may write them (local, synthetic)."""

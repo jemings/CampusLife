@@ -181,11 +181,11 @@ async def forget_old_results(db: Database, now: datetime) -> None:
 
     An older resend is judged again. A create of an Item, a Tag or a recall compares with its first payload
     and a patch with the row, so neither applies twice; a delete, a restore and a Relation create
-    have nothing to compare with and apply again. A layer.save that made or
-    changed its layer is judged by the layer as it is by then, which as a rule keeps the same strokes once more, as a
-    sibling. One that became a sibling is refused with id_reuse, as its mutation_id is that layer's id, and so is a
-    layer.adopt, whose copy exists: the app shows a refusal although the Hub has the handwriting. None takes ink away.
-    Accepted: on a single-user Hub an Outbox that could not send for that long is rare.
+    have nothing to compare with and apply again. A layer.save that made or changed its layer is judged by the layer as it
+    is by then, which as a rule keeps the same strokes once more, as a sibling. One that became a sibling is refused with
+    id_reuse, as its mutation_id is that layer's id, and so is a layer.adopt, whose copy exists: the app shows a refusal
+    although the Hub has the handwriting. None takes ink away. Accepted: on a single-user Hub an Outbox that could not
+    send for that long is rare.
     """
     cutoff = instant(now - RESULT_RETENTION)
     await db.write(lambda tx: tx.execute("DELETE FROM applied_mutations WHERE applied_at < ?", (cutoff,)))
