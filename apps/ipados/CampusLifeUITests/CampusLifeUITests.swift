@@ -307,12 +307,8 @@ final class CampusLifeUITests: XCTestCase {
         check.tap()
         XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
-        let progress = element(app, "item.progress")
-        if !progress.waitForExistence(timeout: Self.wait) {
-            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
-            XCTFail("the Item does not open")
-        }
-        XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("끝냄") }, progress.debugDescription)
+        expect(app, progress(app), "the Item does not open")
+        expectProgress(app, "끝냄")
 
         open(app, section: "inbox")
         let accept = element(app, "inbox.accept")
@@ -324,6 +320,24 @@ final class CampusLifeUITests: XCTestCase {
         let title = element(app, "item.title")
         XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the made Item does not open")
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
+    }
+
+    /// The button that opens the choices of the progress on an Item's screen; the picker's title may have its identifier too.
+    func progress(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(identifier: "item.progress").firstMatch
+    }
+
+    /// The picker of the progress shows name, on the button itself or on a text in it.
+    func expectProgress(_ app: XCUIApplication, _ name: String) {
+        let picker = app.descendants(matching: .any).matching(identifier: "item.progress")
+        let inside = picker.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        let shows = eventually {
+            inside.exists || picker.allElementsBoundByIndex.contains { "\($0.label) \($0.value ?? "")".contains(name) }
+        }
+        if !shows {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the progress does not show \(name)")
+        }
     }
 
     /// The seeded task open from its row, on the day it is due.
@@ -342,12 +356,20 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, app.datePickers.firstMatch, "the due time does not open")
     }
 
-    /// Picks day of the month the calendar shows; its days are named in full, as "Friday, March 6".
+    /// Picks day of the month the calendar shows, below 10 as the time shown has the numbers from there on. Its days are
+    /// named in full, as "Friday, March 6" or "3월 6일 금요일".
     func pick(_ app: XCUIApplication, day: Int) {
-        let named = NSPredicate(format: "label MATCHES %@", ".*\\b\(day)\\b.*")
+        let named = NSPredicate(format: "label MATCHES %@", "(.*\\D)?\(day)(\\D.*)?")
         let shown = app.datePickers.firstMatch.descendants(matching: .any).matching(named).firstMatch
         expect(app, shown, "the calendar shows no day \(day)")
         shown.tap()
+    }
+
+    /// What the due time picked does to the reminders. It is under the calendar, and a row out of sight may not be there.
+    func moved(_ app: XCUIApplication) -> XCUIElement {
+        let moved = reveal(app, element(app, "edit.moved"))
+        expect(app, moved, "the day is not picked")
+        return moved
     }
 
     /// #176 PR2: a task checked on the list, opened, and its due time moved with its reminder.
@@ -361,7 +383,8 @@ final class CampusLifeUITests: XCTestCase {
 
         editDue(app)
         pick(app, day: 6)
-        expect(app, showing(app, "옮긴 리마인더: 2026-03-06 08:00"), "the moved reminder is not said")
+        let moved = moved(app)
+        XCTAssertTrue(eventually { moved.label.contains("옮긴 리마인더: 2026-03-06 08:00") }, moved.label)
         element(app, "edit.save").tap()
 
         XCTAssertTrue(gone(element(app, "edit.save")), "the edit does not close")
@@ -380,8 +403,7 @@ final class CampusLifeUITests: XCTestCase {
         let beside = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: inbox.frame.midX, dy: inbox.frame.midY))
         editDue(app)
         pick(app, day: 6)
-        let moved = element(app, "edit.moved")
-        expect(app, moved, "the day is not picked")
+        let moved = moved(app)
 
         pullDown(app, sheet: "마감")
         XCTAssertFalse(eventually(within: 5) { !moved.exists }, "the edit was swiped away")
@@ -398,12 +420,15 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-05 10:00") }, due.debugDescription)
     }
 
-    /// #176 decision 3: a reminder tapped while a due time is picked waits until the edit is closed.
+    /// #176 decision 3: a reminder of another Item, tapped while a due time is picked, waits until the edit is closed, and
+    /// then its Item opens.
     func testAReminderTappedWhileADueTimeIsPickedWaitsForTheEdit() {
-        let app = launch(later: "tap")
+        let app = launch(later: "tap-note")
         editDue(app)
+        let title = element(app, "item.title")
+        XCTAssertTrue(title.label.contains("트리 복습"), title.label)
         pick(app, day: 6)
-        expect(app, element(app, "edit.moved"), "the day is not picked")
+        _ = moved(app)
 
         comes()
 
@@ -413,20 +438,22 @@ final class CampusLifeUITests: XCTestCase {
         let discard = showing(app, "버리기")
         expect(app, discard, "the edit closes without asking")
         discard.tap()
-        XCTAssertTrue(gone(waiting), "the way was lost")
-        expect(app, element(app, "item.title"), "the Item does not show")
+        XCTAssertTrue(gone(waiting), "the window still says an Item waits")
+        expect(app, title, "no Item shows")
+        XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
     }
 
     /// #176 PR2: the progress and the reminders, each edited where it shows.
     func testATasksProgressAndRemindersAreEditedOnItsScreen() {
         let app = launch()
         openTask(app)
-        let progress = element(app, "item.progress")
-        progress.tap()
+        expect(app, progress(app), "no progress to choose")
+        progress(app).tap()
         let blocked = app.buttons["막힘"]
         expect(app, blocked, "the choices do not open")
         blocked.tap()
-        XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("막힘") }, progress.debugDescription)
+        XCTAssertTrue(gone(app.buttons["끝냄"]), "the choices do not close")
+        expectProgress(app, "막힘")
 
         let remove = app.buttons.matching(NSPredicate(format: "label == %@", "2026-03-05 08:00 리마인더 지우기")).firstMatch
         expect(app, remove, "the reminder cannot be removed")
@@ -575,7 +602,8 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, waiting, "the window does not say an Item waits")
         XCTAssertEqual(title.value as? String, "room")
 
-        open(app, section: "sync")
+        // A row the keyboard does not cover.
+        open(app, section: "capture")
         XCTAssertTrue(gone(title), "the Inbox does not go")
         open(app, section: "inbox")
         expect(app, title, "the Inbox does not come back")
@@ -600,7 +628,8 @@ final class CampusLifeUITests: XCTestCase {
 
         expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
         XCTAssertEqual(address.value as? String, "other-hub.invalid")
-        open(app, section: "sync")
+        // A row the keyboard does not cover.
+        open(app, section: "capture")
         XCTAssertTrue(gone(address), "\"Hub 연결\" does not go")
         open(app, section: "link")
         expect(app, address, "\"Hub 연결\" does not come back")

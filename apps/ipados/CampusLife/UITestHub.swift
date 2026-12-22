@@ -22,8 +22,8 @@ import Wire
 /// it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
 /// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
-/// notification laterName: "tap" is a tap on the notification of the task's reminder, "open" another app's synthetic
-/// PDF opened in this one, "pass" the start of a pass that holds the store and, the next time, its end, and "decide"
+/// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
+/// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time, its end, and "decide"
 /// another device's dismissal of the Suggestion, pulled at once.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
@@ -42,6 +42,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     enum Later: String {
         case tap
+        case tapNote = "tap-note"
         case open
         case pass
         case decide
@@ -199,6 +200,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             MainActor.assumeIsolated {
                 switch later {
                 case .tap: AlarmPresenter.shared.tapped("reminder:\(task):1772665200000")
+                case .tapNote: AlarmPresenter.shared.tapped("reminder:\(note):1772665200000")
                 case .pass: pass.toggle()
                 case .decide:
                     hub.lock.withLock { hub.decide(suggestion, accepting: false, edits: nil) }
