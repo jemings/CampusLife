@@ -59,7 +59,7 @@ class RecordingPlaceTest(
         private val NOWHERE = listOf(null, null, null, null)
 
         @JvmStatic
-        @Parameters(name = "{0} ms={1}")
+        @Parameters(name = "{0}")
         fun hub(): List<Array<Any?>> = listOf(
             Triple("all held", TIMELINE to listOf(0L, 1L, 2L), ALL),
             Triple("seq1 purged", TIMELINE to listOf(0L, 2L), listOf(0L to 100_000L, null, null, 2L to 50_000L)),
@@ -68,7 +68,7 @@ class RecordingPlaceTest(
             Triple("no timeline", null to listOf(0L, 1L), NOWHERE),
         ).flatMap { (name, recording, places) ->
             listOf(100_000L, 300_000L, 450_000L, 650_000L).zip(places) { ms, place ->
-                arrayOf<Any?>(name, ms, recording.first, recording.second, place)
+                arrayOf<Any?>("$name ms=$ms", ms, recording.first, recording.second, place)
             }
         }.also { check(it.size == 20) }
     }
