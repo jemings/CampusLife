@@ -97,8 +97,9 @@ final class AgendaAppTests {
         services.agenda.state.list?.buckets.first { $0.value.contains { $0.itemID == Self.task } }?.key
     }
 
-    func eventually(_ check: () -> Bool) async throws -> Bool {
-        for _ in 0..<200 {
+    /// Asks check until it holds, 10 seconds at most unless times says fewer turns of 50 ms.
+    func eventually(times: Int = 200, _ check: () -> Bool) async throws -> Bool {
+        for _ in 0..<times {
             if check() { return true }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -309,11 +310,12 @@ final class AgendaAppTests {
         window.enter()
         let (shown, host) = try show(draw(window, in: .background))
         defer { shown.isHidden = true }
+        // Drawn from the start, so what it draws next is the failure.
+        host.view.layoutIfNeeded()
 
         window.check(row)
         #expect(try await eventually { says(window) != nil && services.agenda.state.storing.isEmpty })
-        host.view.layoutIfNeeded()
-        #expect(told.texts.isEmpty)
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
 
         host.rootView = draw(window, in: .active)
         #expect(try await eventually { !told.texts.isEmpty })

@@ -513,30 +513,39 @@ final class CampusLifeUITests: XCTestCase {
     /// #176 decision 9: the Item open is the window's, kept as the system ends the app in the background.
     func testTheItemOpenComesBackAsTheSystemMakesTheWindowAgain() {
         let app = launch()
-        open(app, section: "agenda")
-        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch
-        expect(app, row, "the task is not on the list")
-        row.tap()
-        expect(app, element(app, "item.title"), "the Item does not open")
-        leave(app)
+        let title = element(app, "item.title")
+        let back = relaunched(app, showing: title) {
+            open(app, section: "agenda")
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch
+            expect(app, row, "the task is not on the list")
+            row.tap()
+            expect(app, title, "the Item does not open")
+        }
+        XCTAssertTrue(back, "the Item open did not come back")
 
-        app.launch()
-
-        expect(app, element(app, "item.title"), "the Item open did not come back")
-        app.buttons["BackButton"].firstMatch.tap()
-        expect(app, row, "the Item does not close")
-        open(app, section: "link")
-        leave(app)
+        // The state kept last is what the next test's window opens with.
+        let closed = relaunched(app, showing: showing(app, "https://fake-hub.invalid")) {
+            if title.exists { app.buttons["BackButton"].firstMatch.tap() }
+            XCTAssertTrue(eventually { !title.exists }, "the Item does not close")
+            open(app, section: "link")
+        }
+        XCTAssertTrue(closed, "the Item closed is still kept")
     }
 
-    /// The app goes to the background, where the system keeps its windows' state, and ends there. The system suspends it
-    /// once that is done.
-    func leave(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
-        if !app.wait(for: .runningBackgroundSuspended, timeout: Self.wait) {
-            XCTAssertEqual(app.state, .runningBackground)
+    /// Takes steps, ends the app in the background, where the system keeps its windows' state, and launches it again;
+    /// false when shown never shows. The system does not say when it has kept the state, and it suspends no app under
+    /// test, so a launch that came too early is made up for by one that leaves it more time.
+    func relaunched(_ app: XCUIApplication, showing shown: XCUIElement, after steps: () -> Void) -> Bool {
+        for seconds: TimeInterval in [3, 10, 30] {
+            steps()
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.wait))
+            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+            app.terminate()
+            app.launch()
+            if shown.waitForExistence(timeout: Self.wait) { return true }
         }
-        app.terminate()
+        return false
     }
 
     func testAnItemWithAnOpenConflictLeadsToItsRecord() {
