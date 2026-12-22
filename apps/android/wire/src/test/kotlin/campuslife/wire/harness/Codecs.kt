@@ -77,8 +77,8 @@ private val body = Codec(JsonObject.serializer(), ::typedBody)
 
 /**
  * Every typed schema_id and the Kotlin model that reads it (#3 decision 3). The views put JSON the
- * models keep (Item fields, a Suggestion's proposal and evidence, Locators, Artifact bodies, changes rows) through the typed reading the
- * app uses (#64).
+ * models keep (Item fields, a Suggestion's proposal and evidence, Locators, Artifact bodies, changes
+ * rows) through the typed reading the app uses (#64).
  */
 private val typed: Map<String, Codec<*>> = mapOf(
     "annotation_layer/annotation_layer" to Codec(AnnotationLayer.serializer()),
