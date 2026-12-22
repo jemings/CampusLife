@@ -215,12 +215,12 @@ public final class AgendaModel: @unchecked Sendable {
         _ = press(changes, over: shown, isCheck: false, ended: ended)
     }
 
-    /// Makes items from new, all or none. ended is told how far its save is then, nil once it is stored; one that ended says is
-    /// open nowhere any more is lost.
-    func create(_ items: [ItemData], from new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
+    /// Makes items from new, all or none. ended is told whether they are stored; one not stored that ended says is open nowhere
+    /// any more is lost.
+    func create(_ items: [ItemData], from new: NewItem, ended: @escaping @Sendable (Bool) -> Bool) {
         update { state in
             asked += 1
-            let told: Ended = { [weak self] _, written in self?.end(new, as: written == .stored ? nil : .failed, ended) }
+            let told: Ended = { [weak self] _, written in self?.end(new, isStored: written == .stored, ended) }
             waiting[asked] = (nil, told)
             derive(&state)
             let data = data
@@ -229,8 +229,8 @@ public final class AgendaModel: @unchecked Sendable {
     }
 
     /// Asks for a new Item kept from before whether it was stored, behind the writes asked for before. ended is told as by
-    /// create: nil once it was, and of one kept as it was being stored that it failed if it was not.
-    func recall(_ new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
+    /// create; of one that was not, only if it was kept as it was being stored.
+    func recall(_ new: NewItem, ended: @escaping @Sendable (Bool) -> Bool) {
         let data = data
         work.perform({ try data.hasMade(from: new.seed) }, then: { [weak self] result in
             guard let self else { return }
@@ -240,13 +240,13 @@ public final class AgendaModel: @unchecked Sendable {
                 state.lost.removeAll { $0.id == new.id }
             }
             // One the store cannot tell of may be saved again: it makes its Items once.
-            let isMade = (try? result.get()) == true
-            if isMade || isOver { end(new, as: nil, ended) } else if new.saving == .storing { end(new, as: .failed, ended) }
+            let isStored = (try? result.get()) == true || isOver
+            if isStored || new.saving == .storing { end(new, isStored: isStored, ended) }
         })
     }
 
-    private func end(_ new: NewItem, as end: AgendaWindow.Saving?, _ ended: (AgendaWindow.Saving?) -> Bool) {
-        if !ended(end), end != nil { update { $0.lost.append(new.notStored) } }
+    private func end(_ new: NewItem, isStored: Bool, _ ended: (Bool) -> Bool) {
+        if !ended(isStored), !isStored { update { $0.lost.append(new.notStored) } }
     }
 
     /// Takes new from the lost ones, opened again or thrown away: it is over, and does not come back with its first window.

@@ -461,7 +461,7 @@ public final class AgendaWindow: @unchecked Sendable {
                 new.misses += 1
             case .success(let items):
                 new.saving = .storing
-                model.create(items, from: new) { [weak self, new] end in self?.ended(new, as: end) ?? false }
+                model.create(items, from: new) { [weak self, new] isStored in self?.ended(new, isStored: isStored) ?? false }
             }
             state.new = new
         }
@@ -494,23 +494,23 @@ public final class AgendaWindow: @unchecked Sendable {
             guard state.new == nil else { return }
             guard let kept = NewItem(text: text) else { return state.unreadable = text }
             state.new = kept
-            model.recall(kept) { [weak self] end in self?.ended(kept, as: end) ?? false }
+            model.recall(kept) { [weak self] isStored in self?.ended(kept, isStored: isStored) ?? false }
         }
     }
 
-    /// Closes the form of new, unless it was typed on since it came back, or, given how far its save is, lets it take typing
-    /// again; false when it is not open here.
-    private func ended(_ new: NewItem, as end: Saving?) -> Bool {
+    /// Closes the form of new once stored, unless it was typed on since it came back, or says that it is not and lets it take
+    /// typing again; false when it is not open here.
+    private func ended(_ new: NewItem, isStored: Bool) -> Bool {
         var isOpen = false
         update { state in
             guard state.new?.id == new.id else { return }
             isOpen = true
-            guard let end else {
+            if isStored {
                 if state.new == new { state.new = nil }
-                return
+            } else {
+                state.new?.saving = .failed
+                state.new?.misses += 1
             }
-            state.new?.saving = end
-            if end == .failed { state.new?.misses += 1 }
         }
         return isOpen
     }
