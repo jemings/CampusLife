@@ -1,7 +1,8 @@
-"""The pages of a scanned PDF a model gave no text for (answers.PAGES_UNREAD), in the local UI: the admin listener only.
+"""The scanned pages of a PDF no model gave text for (answers.PAGES_UNREAD), in the local UI: the admin listener only.
 
 Wherever a page shows the file or its page reading (Captures, the lecture session, Jobs) it names those pages and why,
-and has the form that reads them again, alone (#228 decision 10):
+and has the form that reads them again, alone (#228 decision 10). The pages past the most one reading takes, which were
+never sent, are named apart (#233 decision 1); no form sends them:
 
 - POST /blobs/{sha256}/read-pages: lectures.read_again. Its send is confirmed and budgeted as any job's.
 """
@@ -9,6 +10,7 @@ and has the form that reads them again, alone (#228 decision 10):
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -36,11 +38,28 @@ def _named(unread: lectures.Unread) -> str:
     return "; ".join(f"{', '.join(map(str, numbers))} ({escape(why)})" for why, numbers in by_reason.items())
 
 
+def _spans(numbers: Sequence[int]) -> str:
+    """3–5, 9 for 3, 4, 5 and 9."""
+    spans: list[list[int]] = []
+    for number in numbers:
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}–{last}" for first, last in spans)
+
+
 def unread_html(admin: Admin, unread: lectures.Unread | None) -> str:
-    """The pages not read and the way to read them again, or nothing. Escaped."""
+    """The pages not read and the way to read them again, and those never sent, or nothing. Escaped."""
     if unread is None:
         return ""
-    said = f'<p class="warning">못 읽은 쪽 {len(unread.pages)}개: {_named(unread)}. The rest of the file is read.</p>'
+    said = ""
+    if unread.never_sent:
+        said = (f'<p class="warning">보내지 않은 쪽 {len(unread.never_sent)}개: {_spans(unread.never_sent)}. '
+                f"One reading takes the first {lectures.OCR_MAX_PAGES} scanned pages of a file; these are in no note, classification or search.</p>")
+    if not unread.pages:
+        return said
+    said = f'<p class="warning">못 읽은 쪽 {len(unread.pages)}개: {_named(unread)}.{"" if unread.never_sent else " The rest of the file is read."}</p>' + said
     latest = unread.latest
     if unread.under_way:
         return said + ('<p>Their reading waits for your approval on the <a href="/approvals">Approvals page</a>.</p>' if jobs.awaiting_approval(latest)
@@ -53,7 +72,7 @@ def unread_html(admin: Admin, unread: lectures.Unread | None) -> str:
     return said + (
         f'<form method="post" action="/blobs/{escape(sha256)}/read-pages">{hidden("stamp", unread.stamp)}<button>못 읽은 쪽만 다시 읽기</button> '
         "<small>sends only these pages, which costs again; the pages read before are kept. A note or classification made of the file is "
-        "made again once more of it is read, as after a Reprocess, and costs too.</small></form>"
+        "made again, by the model set then, only when this adds text, and costs too.</small></form>"
     )
 
 

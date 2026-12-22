@@ -11,7 +11,8 @@
 - POST /approvals/{job_id}/skip: declines the send instead (#189 decision 3). Only while the job still waits for the
   approval kind the form names, the job ends cancelled without sending (JobRunner.skip, jobs.skip) and its end hooks
   run, so what waited for it goes on without it; anything else skips nothing and shows what waits now. A skipped
-  input is sent later by reprocessing its Capture, a skipped note by regenerating it, each asking again.
+  input is sent later by reprocessing its Capture, a skipped note by regenerating it, each asking again; the unread
+  pages of a PDF by the button beside the file (pages_admin), which the job's own section says (#233 decision 6).
 
 These are approvals of provider sends, kept in the Hub's own provider_approvals table; a device waiting to be paired
 is approved on the Devices page.
@@ -27,7 +28,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import jobs
+from . import jobs, lectures
 from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import WAITING_APPROVALS, page
 from .db import Snapshot, Tx
@@ -82,11 +83,19 @@ def _skip(job: Job, kind: ApprovalKind) -> str:
     return f'<form method="post" action="/approvals/{escape(job.id)}/skip">{hidden("approval", kind.value)}<button>Skip</button></form>'
 
 
+def _reads_again(job: Job) -> str:
+    """What a job that reads a PDF's unread pages again sends, and what does it after a Skip."""
+    if lectures.READS_AGAIN not in job.params:
+        return ""
+    return (f"<p><small>Reads only the pages not read before: {escape(', '.join(map(str, job.params['pages'])))}. After a Skip, "
+            "못 읽은 쪽만 다시 읽기 beside the file sends them again; a Reprocess does not: it sends every page of a lecture's file, and none of an Inbox file's.</small></p>")
+
+
 def _approval(admin: Admin, job: Job) -> str:
     kind = KIND_OF[job.outcome_code]
     why = "it would pass the monthly budget or the cap of one job" if kind is ApprovalKind.BUDGET else "sends to this provider are confirmed first"
     head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>"
-            f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>")
+            f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>{_reads_again(job)}")
     shown = job.estimate
     if shown is None:
         return (f"<section>{head}<p>The Hub did not keep what this send costs: retry the job on the "
@@ -105,7 +114,7 @@ def _page(admin: Admin, waiting: list[Job], *, warning: str = "", status: int = 
     note = ("<p><small>Approving lets the job's sends go up to the amount shown, its sends so far included; a send past it "
             "asks again. The job runs again once approved.</small></p>"
             "<p><small>Skip sends nothing and ends the job: a lecture note or a classification waiting for it goes on "
-            'without it. To send a skipped recording, photo or file later, reprocess its Capture on the <a href="/">Captures '
+            'without it. To send a skipped recording, photo or file of a lecture later, reprocess its Capture on the <a href="/">Captures '
             "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again.</small></p>")
     return page("Approvals", f"{warning}{listed}{note}", status=status)
 
