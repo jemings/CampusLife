@@ -39,7 +39,7 @@ final class AgendaAppTests {
 
     static let task = UITestHub.task
 
-    let launch: Launch
+    let directory: URL
     let parts: Parts
     let clock: SetClock
     let presenter: AlarmPresenter
@@ -47,7 +47,8 @@ final class AgendaAppTests {
 
     /// The seeded Hub's Items pulled, on 2026-03-05 in Seoul, the day the task is due.
     init() throws {
-        launch = try UITestHub.launch("seeded", trouble: nil)
+        let launch = try UITestHub.launch("seeded", trouble: nil)
+        directory = launch.directory
         parts = try StorageScreenTests.parts(launch)
         launch.started(parts)
         _ = try parts.link.sync(allowLarge: true)
@@ -61,7 +62,7 @@ final class AgendaAppTests {
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: launch.directory)
+        try? FileManager.default.removeItem(at: directory)
     }
 
     func bucket() -> AgendaList.Bucket? {
