@@ -8,7 +8,9 @@
   A send the user is asked about first, or one past the budget, shows a confirmation page with what approving it
   approves, Estimate.approve_usd: the key's sends so far and this one, and a way back that approves nothing. A provider
   that is not set up, or a policy that stops the send, is said and ends there. A provider that gave no answer shows a
-  form that asks again under the key; material gone in the middle (a purge) asks to ask again.
+  form that asks again under the key; material gone in the middle (a purge) asks to ask again. An answer that was cut,
+  or holds no text, was answered: asking again is a new question, a link to the form filled with this one, whose send
+  is confirmed and budgeted as any first one (#228 decision 13).
 - POST /ask/approve: asks the gateway again under the key, and approves only when it is withheld for the kind the form
   names with the very approve_usd the form shows (None only as None); then asks under the same key. Anything else is a
   new confirmation page, or what asking gives; nothing is approved for a question the Hub did not withhold.
@@ -33,7 +35,7 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from . import evidence, qa
+from . import answers, evidence, qa
 from .admin_page import page
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
@@ -106,10 +108,19 @@ def _carried(asking: _Asking) -> str:
     return "".join(hidden(name, value) for name, value in sent.items())
 
 
+def _filled(asking: _Asking) -> str:
+    """The address of the ask page holding the question, its words and its filters. Escaped."""
+    return escape("/ask?" + urlencode({"q": asking.question, **({"words": asking.words} if asking.words else {}), **asking.filters}))
+
+
 def _back(asking: _Asking) -> str:
     """The ask page holding the question again: the way out of a confirmation, approving nothing (D8)."""
-    filled = urlencode({"q": asking.question, **({"words": asking.words} if asking.words else {}), **asking.filters})
-    return f'<p><a href="/ask?{escape(filled)}">Cancel</a> <small>nothing is sent or approved</small></p>'
+    return f'<p><a href="{_filled(asking)}">Cancel</a> <small>nothing is sent or approved</small></p>'
+
+
+def _anew(asking: _Asking) -> str:
+    """The way to ask an answered question once more, as a new one."""
+    return f'<p><a href="{_filled(asking)}">Ask again</a> <small>opens the question filled in; asking it is a new send, which costs again</small></p>'
 
 
 def excluded_html(excluded: int) -> str:
@@ -143,7 +154,8 @@ def citations_html(snap: Snapshot, answer: qa.Answer) -> str:
     for cited in answer.cited:
         places = [(f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(dict(locator)))}</small>" if "blob" in locator
                    else escape(locator_text(dict(locator)))) + evidence.player(evidence.place(snap, locator)) for locator in cited.locators]
-        rows.append(f'<li id="cite-{cited.number}">{"; ".join(places) or "a block with no place"}</li>')
+        cut = f' <small class="fact">{answers.CUT_SOURCE}</small>' if cited.cut else ""
+        rows.append(f'<li id="cite-{cited.number}">{"; ".join(places) or "a block with no place"}{cut}</li>')
     return f'<ol class="citations">{"".join(rows)}</ol>' if rows else ""
 
 
@@ -193,7 +205,7 @@ def _again(asking: _Asking) -> str:
     return f'<form method="post" action="/ask">{_carried(asking)}<button>Ask again</button></form>'
 
 
-async def _ask(admin: Admin, asking: _Asking) -> qa.Answer | qa.NotFound | qa.NotSetUp | qa.Withheld | Response:
+async def _ask(admin: Admin, asking: _Asking) -> qa.Answer | qa.NoText | qa.NotFound | qa.NotSetUp | qa.Withheld | Response:
     """What asking the question gives, or the page for a question that could not be asked."""
     try:
         return await qa.ask(admin.core, admin.gateway, asking.question, asking.chosen, asking.key, words=asking.words or None)
@@ -206,7 +218,7 @@ async def _ask(admin: Admin, asking: _Asking) -> qa.Answer | qa.NotFound | qa.No
                     f"answered from changed while it was asked, and nothing was sent.</p>{_again(asking)}", status=409)
 
 
-async def _shown(admin: Admin, asking: _Asking, made: qa.Answer | qa.NotFound | qa.NotSetUp | qa.Withheld | Response) -> Response:
+async def _shown(admin: Admin, asking: _Asking, made: qa.Answer | qa.NoText | qa.NotFound | qa.NotSetUp | qa.Withheld | Response) -> Response:
     question = asking.question
     match made:
         case Response():
@@ -215,12 +227,14 @@ async def _shown(admin: Admin, asking: _Asking, made: qa.Answer | qa.NotFound | 
             return page("Not asked", f"{_asked(question)}<p>Nothing was asked: {escape(detail)}.</p>{SET_UP}")
         case qa.NotFound(excluded=excluded):
             return page("Answer", f"{_asked(question)}<p>{qa.NOT_FOUND}</p>{excluded_html(excluded)}")
+        case qa.NoText(cut=cut, excluded=excluded):
+            return page("Not answered", f'{_asked(question)}<p class="warning">{qa.NO_TEXT[cut]}</p>{excluded_html(excluded)}{_anew(asking)}', status=502)
         case qa.Withheld(denied=denied) if denied.reason in APPROVED_BY:
             return _confirmation(asking, made)
         case qa.Withheld(denied=denied, excluded=excluded):
             return page("Not asked", f"{_asked(question)}<p>Nothing was sent: {escape(denied.detail)}.</p>{excluded_html(excluded)}")
     cited = await admin.core.db.read(lambda snap: citations_html(snap, made))
-    again = _again(asking) if made.cut is not None else ""
+    again = _anew(asking) if made.cut is not None else ""
     return page("Answer", _asked(question) + answer_html(admin, question, made, cited) + again)
 
 

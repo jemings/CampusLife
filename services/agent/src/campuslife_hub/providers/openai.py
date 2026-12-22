@@ -58,7 +58,7 @@ def _code(answer: bytes) -> str:
 
 def _json(answer: bytes) -> dict:
     try:
-        parsed = json.loads(answer)
+        parsed = json.loads(answer, strict=False)  # a raw control character in a text does not lose the answer
     except ValueError:
         raise ProviderFailed("openai answered with something that is not JSON") from None
     if not isinstance(parsed, dict):
@@ -76,9 +76,14 @@ CUT_BY = {"max_output_tokens": Cut.OUTPUT_LIMIT, "content_filter": Cut.CONTENT_F
 """Why a response is incomplete, by its incomplete_details.reason."""
 
 
-def _cut(answer: dict) -> Cut | None:
-    """Why the response is not a whole one; one that does not say it is completed is not taken for whole."""
-    if answer.get("status") == "completed":
+def _cut(answer: dict, messages: list[dict], parts: list[dict]) -> Cut | None:
+    """Why the response is not a whole one: it holds a refusal, does not say it is completed, or holds a message that
+    says it is not (#228 decision 11). A failed response is unfinished whatever it holds."""
+    if answer.get("status") == "failed":
+        return Cut.UNFINISHED
+    if any(part.get("type") == "refusal" for part in parts):
+        return Cut.REFUSED
+    if answer.get("status") == "completed" and all(message.get("status", "completed") == "completed" for message in messages):
         return None
     details = answer.get("incomplete_details")
     reason = details.get("reason") if isinstance(details, dict) else None
@@ -86,14 +91,13 @@ def _cut(answer: dict) -> Cut | None:
 
 
 def _responded(answer: dict) -> Reply:
-    texts = [
-        part["text"]
-        for item in answer.get("output") or [] if isinstance(item, dict) and item.get("type") == "message"
-        for part in item.get("content") or [] if isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str)
-    ]
-    if not texts:
+    messages = [item for item in answer.get("output") or [] if isinstance(item, dict) and item.get("type") == "message"]
+    parts = [part for message in messages for part in message.get("content") or [] if isinstance(part, dict)]
+    texts = [part["text"] for part in parts if part.get("type") == "output_text" and isinstance(part.get("text"), str)]
+    cut = _cut(answer, messages, parts)
+    if (cut is None and not texts) or (cut is Cut.UNFINISHED and not "".join(texts).strip()):
         raise ProviderFailed("openai answered with no text")
-    return Reply("".join(texts), _counts(answer.get("usage"), "input_tokens", "output_tokens"), _cut(answer))
+    return Reply("".join(texts), _counts(answer.get("usage"), "input_tokens", "output_tokens"), cut)
 
 
 def _transcribed(answer: dict, audio: Audio) -> Reply:

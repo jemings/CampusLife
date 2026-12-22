@@ -315,7 +315,7 @@ def _now_at(item: dict, key: str) -> object:
     return item["fields"].get(key.removeprefix("fields.")) if key.startswith("fields.") else item.get(key)
 
 
-def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list[str]]) -> str:
+def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     sid = suggestion["id"]
     parts = [f"<p>{escape(suggestion['action'])} · {escape(suggestion['state'])}</p>", _conflicts(snap, suggestion),
              "<h2>Evidence</h2>", evidence.html(snap, suggestion["evidence"], quotes)]
@@ -447,7 +447,7 @@ def _relations(snap: Snapshot, item_ref: str) -> list[dict]:
     )]
 
 
-def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mapping[str, list[str]]) -> str:
+def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     item_id = item["id"]
     path = f"/items/{escape(item_id)}"
     relations = _relations(snap, f"item:{item_id}")

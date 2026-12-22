@@ -348,7 +348,10 @@ class ProviderGateway:
             if isinstance(error, ProviderFailed) and (key is None or key not in str(error)):
                 raise
             raise ProviderFailed(f"{route.provider} {route.model} failed: {type(error).__name__}") from None
-        cost = Decimal(0) if provider.local else await self.db.read(lambda snap: _cost(provider_settings.read(snap), route, reply.usage))
+        if provider.local:
+            cost = Decimal(0)
+        else:  # an answer that does not say what it used is counted at its estimate (providers.spending), not as free
+            cost = await self.db.read(lambda snap: _cost(provider_settings.read(snap), route, reply.usage)) if reply.usage else None
         answered = {**named, "usage": dict(reply.usage), "cost_usd": _usd(cost)}
         await self.db.write(lambda tx: audit.record(tx, AuditEvent.PROVIDER_RESULT, at=self._clock(), subject=job_key, details=answered))
         return Answered(reply, route, cost, decided.call_id)

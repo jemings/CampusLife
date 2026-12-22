@@ -20,7 +20,10 @@
   into the prompt, so the only marks the model sees are the ones the Hub wrote. A footnote mark [^...] the model writes
   is taken out of the answer and counted with the refused marks: a Note's [^n] says ref n holds its evidence, and only
   the citations the Hub checked write one.
-- An answer the provider did not finish (Reply.cut) says so (CUT), on the page and in the Note.
+- An answer the provider did not finish (Reply.cut) says so (CUT), on the page and in the Note; one without any text is
+  NoText, with why. Neither is asked again by itself: asking again is a new question, under a key of its own (#228
+  decision 13). A block whose own text was cut, as a page a model read may be (answers.cut_blocks), is said to be in
+  the prompt and beside its citation.
 - With no route or no adapter for generate nothing is searched (NotSetUp): the policy count would otherwise hide why.
   An Artifact or its body gone between the search and the call (a purge) is MaterialChanged.
 - The answer is not stored. Saving it as a Note makes a create of a note whose body marks each cited block [^n] and
@@ -33,10 +36,10 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 
-from . import artifacts, citations, policy
+from . import answers, artifacts, citations, policy
 from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
@@ -58,9 +61,18 @@ MAX_OUTPUT_TOKENS = 1024
 CUT = {
     Cut.OUTPUT_LIMIT: "잘린 답입니다: 출력 상한에 닿아 끝까지 쓰이지 않았습니다.",
     Cut.CONTENT_FILTER: "잘린 답입니다: provider의 내용 필터가 중간에 멈췄습니다.",
+    Cut.REFUSED: "잘린 답입니다: provider가 답하기를 거절했습니다.",
     Cut.UNFINISHED: "잘린 답입니다: provider가 끝까지 쓰지 않았습니다.",
 }
 """What the page and a Note say of an answer that is not whole."""
+NO_TEXT = {
+    Cut.OUTPUT_LIMIT: "글이 없는 답입니다: 글이 나오기 전에 출력 상한에 닿았습니다.",
+    Cut.CONTENT_FILTER: "글이 없는 답입니다: provider의 내용 필터가 막았습니다.",
+    Cut.REFUSED: "글이 없는 답입니다: provider가 답하기를 거절했습니다.",
+    Cut.UNFINISHED: "글이 없는 답입니다: provider가 끝까지 쓰지 않았습니다.",
+    None: "글이 없는 답입니다: provider가 빈 답을 보냈습니다.",
+}
+"""What the page says of an answer that holds no text."""
 NOT_FOUND = "자료에서 찾지 못함"
 CITING = (
     "After each statement, write the mark of each block it rests on exactly as the block is given, one mark to a "
@@ -95,6 +107,8 @@ class MaterialChanged(Exception):
 class Evidence:
     artifact_id: str
     block: Mapping
+    cut: bool = False
+    """Its text ends early: the model that read it did not finish."""
 
 
 @dataclass(frozen=True)
@@ -103,6 +117,16 @@ class Cited:
     """The order it was first cited in, from 1: its mark in the answer and its key in a Note."""
     alias: str
     locators: tuple[Mapping, ...]
+    cut: bool = False
+    """The block's own text was cut (Evidence.cut)."""
+
+
+@dataclass(frozen=True)
+class NoText:
+    """The provider answered, and the answer holds no text: it was sent and paid for."""
+
+    cut: Cut | None
+    excluded: int
 
 
 @dataclass(frozen=True)
@@ -165,14 +189,16 @@ def body_of(core: Core, artifact: Mapping) -> dict:
 
 def _blocks(core: Core, chosen: list[tuple[dict, str]]) -> list[Evidence]:
     """Each chosen block as the Artifact's body holds it now; one the body no longer holds is left out."""
-    bodies: dict[str, dict[str, Mapping]] = {}
+    bodies: dict[str, tuple[dict[str, Mapping], Collection[str]]] = {}
     evidence = []
     for artifact, block_id in chosen:
         if artifact["id"] not in bodies:
-            bodies[artifact["id"]] = {block["id"]: block for block in body_of(core, artifact)["blocks"]}
-        block = bodies[artifact["id"]].get(block_id)
+            body = body_of(core, artifact)
+            bodies[artifact["id"]] = {block["id"]: block for block in body["blocks"]}, answers.cut_blocks(body)
+        blocks, cut = bodies[artifact["id"]]
+        block = blocks.get(block_id)
         if block is not None and block.get("text"):
-            evidence.append(Evidence(artifact["id"], block))
+            evidence.append(Evidence(artifact["id"], block, block_id in cut))
     return evidence
 
 
@@ -193,10 +219,11 @@ async def gather(core: Core, hits: Sequence[Hit], takes: frozenset[str]) -> tupl
 
 
 def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allowed) -> Prompt:
-    def text(block: Mapping) -> str:
-        return citations.unmarked(block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…")
+    def text(each: Evidence) -> str:
+        whole = each.block["text"]
+        return citations.unmarked(whole if len(whole) <= BLOCK_CHARS else whole[:BLOCK_CHARS] + "…") + (answers.CUT_IN_PROMPT if each.cut else "")
 
-    blocks = "\n\n".join(f"{held.mark(each.artifact_id, each.block['id'])} {text(each.block)}" for each in evidence)
+    blocks = "\n\n".join(f"{held.mark(each.artifact_id, each.block['id'])} {text(each)}" for each in evidence)
     return Prompt(INSTRUCTIONS, f"Question: {citations.unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
 
 
@@ -229,7 +256,7 @@ def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None
 async def answered(
     gateway: ProviderGateway, inputs: Sequence[str], prompt: Prompt, held: citations.Allowed, excluded: int, key: str, *,
     route: Route | None = None,
-) -> Answer | Withheld:
+) -> Answer | NoText | Withheld:
     """What the gateway gives for prompt, made of the blocks held, under a request key of its own; raises MaterialChanged,
     and ProviderFailed when the provider gave no answer."""
     try:
@@ -240,12 +267,13 @@ async def answered(
         return Withheld(made, excluded)
     if isinstance(made, AlreadyMade):
         raise RuntimeError(f"{key} names a job that made Artifacts; a request outside the job runner makes none")
-    return answer_of(made.reply.text, held, excluded, made.reply.cut)
+    text = answers.storable(made.reply.text)
+    return answer_of(text, held, excluded, made.reply.cut) if text.strip() else NoText(made.reply.cut, excluded)
 
 
 async def ask(
     core: Core, gateway: ProviderGateway, question: str, filter: Filter, key: str, *, words: str | None = None,
-) -> Answer | NotFound | NotSetUp | Withheld:
+) -> Answer | NoText | NotFound | NotSetUp | Withheld:
     """The answer to question from the blocks a search for words (by default the question) finds; raises QueryTooLong,
     MaterialChanged, and ProviderFailed when the provider gave no answer."""
     if not KEY.fullmatch(key):
@@ -262,7 +290,11 @@ async def ask(
         return NotFound(excluded)
     held = citations.allowed((each.artifact_id, each.block) for each in evidence)
     inputs = list(dict.fromkeys(f"{Entity.ARTIFACT}:{each.artifact_id}" for each in evidence))
-    return await answered(gateway, inputs, prompt_of(question, evidence, held), held, excluded, key)
+    made = await answered(gateway, inputs, prompt_of(question, evidence, held), held, excluded, key)
+    if not isinstance(made, Answer):
+        return made
+    cut = {held.alias(each.artifact_id, each.block["id"]) for each in evidence if each.cut}
+    return replace(made, cited=tuple(replace(cited, cut=cited.alias in cut) for cited in made.cited))
 
 
 def note_body(answer: Answer) -> str:

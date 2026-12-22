@@ -94,6 +94,9 @@ WARNINGS = {
         "{n} recordings, photos and files whose cloud_policy does not let them go to the note's provider are not in this note."),
     "inputs_truncated": lambda n: _plural(
         n, "{n} block past what one note's prompt holds is not in this note.", "{n} blocks past what one note's prompt holds are not in this note."),
+    "inputs_cut": lambda n: _plural(
+        n, "잘린 입력 {n}개: the model that read {n} photo or page did not finish, so what followed is not in this note.",
+        "잘린 입력 {n}개: the model that read {n} photos or pages did not finish them, so what followed is not in this note."),
     "inputs_unprocessed": lambda n: _plural(n, "{n} input the Hub could not read is not in this note.", "{n} inputs the Hub could not read are not in this note."),
     "citations_refused": lambda n: _plural(
         n, "{n} citation the Hub could not check was taken out.", "{n} citations the Hub could not check were taken out."),
@@ -124,7 +127,7 @@ def _quiz(block: Mapping) -> str:
     return f"<p>{escape(block.get('text', ''))}</p><ol>{listed}</ol>{revealed}"
 
 
-def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[str]]) -> str:
+def _block(snap: Snapshot, block: Mapping, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     text = escape(str(block.get("text", "")))
     match block.get("block_type"):
         case "heading":
@@ -274,7 +277,7 @@ def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
             f'{_plural(waiting, "this input", "these inputs")} is approved or skipped on the <a href="/approvals">Approvals page</a>.</p>')
 
 
-def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]]) -> str:
+def _note_html(snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     shown = seen.shown
     if shown is None:
         return "<p>No note yet.</p>"
@@ -452,7 +455,7 @@ def _inexact(snap: Snapshot, images: Sequence[lectures.Input]) -> str:
             "vouch for, so its place on the recording may be off.</small></p>")
 
 
-def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[str]],
+def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, quotes: Mapping[str, list[evidence.Quote]],
                   inexact: Sequence[lectures.Input] = ()) -> str:
     session = seen.session
     parts = [f"<p>{escape(' · '.join(part for part in (session.date, session.course) if part))}</p>", "<h2>AI note</h2>",

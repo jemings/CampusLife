@@ -101,23 +101,23 @@ class Cut(enum.StrEnum):
     OUTPUT_LIMIT = "output_limit"
     """It reached the most output its payload allows (max_output_tokens)."""
     CONTENT_FILTER = "content_filter"
+    REFUSED = "refused"
+    """The model declined to answer, or to go on."""
     UNFINISHED = "unfinished"
     """The provider does not say it finished the answer, nor one of the reasons above."""
 
 
 @dataclass(frozen=True)
 class Reply:
-    """What a provider answered, and what it says it used, by unit."""
+    """What a provider answered, and what it says it used, by unit. An answer that ended early is one, not a failure:
+    it was paid for, and asking the same again ends the same way (#228 decision 10), so whoever reads text reads cut
+    too (tests/test_extract_boundary.py)."""
 
     text: str
+    """May be empty: a whole answer of nothing, or one cut before its first word."""
     usage: Mapping[str, int]
     cut: Cut | None
     """None: the answer is whole."""
-
-
-def text_even_if_cut(reply: Reply) -> str:
-    """The text of a reply for a caller that does not tell a cut answer from a whole one yet (#228)."""
-    return reply.text
 
 
 class ProviderFailed(Exception):
@@ -129,4 +129,7 @@ class Provider(Protocol):
     local: bool
     """Runs inside the Hub: takes local_only inputs, needs no key, costs nothing and is on no allow-list (D8)."""
 
-    async def call(self, capability: Capability, model: str, payload: Payload, key: str | None) -> Reply: ...
+    async def call(self, capability: Capability, model: str, payload: Payload, key: str | None) -> Reply:
+        """The answer; ProviderFailed for one without text that does not say it ended at the output limit, by a filter
+        or by a refusal, so that it is tried again."""
+        ...
