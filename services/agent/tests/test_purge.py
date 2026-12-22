@@ -994,6 +994,40 @@ async def test_content_that_stays_with_another_artifact_is_not_traced_to_what_th
     assert seen == [[fork], [], [fork]]
 
 
+@pytest.mark.parametrize("order", [("a", "b", "e"), ("a", "e", "b")], ids="-".join)
+async def test_content_that_goes_after_one_of_the_artifacts_that_had_it_is_traced_to_what_that_one_was_made_of_too(db, device, blob_store, tmp_path, order):
+    """While the content stays nothing is traced through it; once it goes, what was made of it was made of the sources of both (#218)."""
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abe"}
+    await commit_files(db, device, *files.values())
+    one = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"], files["e"]], b"nothing on it")
+    await made(db, blob_store, tmp_path, "see.b", f"blob:{files['b']}", [files["b"]], b"nothing on it")
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{one['id']}", [one["content_blob"], files["a"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+
+    seen = {}
+    for name in order:
+        seen[name] = [each.id for each in (await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))).dependents]
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+    assert seen == {"a": [fork], "b": [fork], "e": [fork] if order.index("e") > order.index("b") else []}
+
+
+@pytest.mark.parametrize("order", [("a", "b", "d"), ("a", "d", "b")], ids="-".join)
+async def test_content_two_artifacts_share_that_goes_with_both_is_traced_to_what_each_was_made_of(db, device, blob_store, tmp_path, order):
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abd"}
+    await commit_files(db, device, *files.values())
+    one, two = [
+        await made(db, blob_store, tmp_path, f"see.{name}", f"blob:{files['a']}", [files["a"], files[name]], b"nothing on it") for name in "bd"
+    ]
+    assert one["content_blob"] == two["content_blob"]
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{one['id']}", [one["content_blob"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+
+    for name in order:
+        assert [each.id for each in (await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))).dependents] == [fork], name
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+
 async def test_the_journal_keeps_ids_and_hashes_of_what_went_and_the_rest_reads_as_before(db, device, blob_store, tmp_path):
     made_ = await chain(db, device, blob_store, tmp_path)
     purged = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=PurgeHooks())
