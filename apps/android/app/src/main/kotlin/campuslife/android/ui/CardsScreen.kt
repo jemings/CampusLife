@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -200,7 +199,7 @@ private fun Listed(
 @Composable
 private fun Begin(deck: Deck, state: CardsModel.State, actions: CardsActions, opens: Boolean, begin: (() -> Unit) -> Unit) {
     if (state.round?.card != null && !state.open) {
-        Text(stringResource(R.string.cards_set_aside, state.round.front), maxLines = FRONT_LINES, overflow = TextOverflow.Ellipsis)
+        Text(stringResource(R.string.cards_set_aside, state.round.front))
         Button(onClick = { begin(actions::resume) }, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
     }
     when {
@@ -231,7 +230,7 @@ private fun LazyListScope.rows(
     item(key = part) { Heading(title) }
     items(of, key = { "$part:${it.id}" }) { card ->
         Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpenItem(card.id) }.padding(vertical = 4.dp)) {
-            Text(card.front, maxLines = FRONT_LINES, overflow = TextOverflow.Ellipsis)
+            Text(card.front)
             Text(said(card), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -391,5 +390,3 @@ internal fun dayOf(day: LocalDate, today: LocalDate): String = when {
 @Composable
 private fun Heading(@StringRes text: Int) =
     Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-
-private const val FRONT_LINES = 2
