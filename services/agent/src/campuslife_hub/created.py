@@ -11,7 +11,7 @@ import hashlib
 
 from campuslife_contracts import canonical_json
 
-from .db import Tx
+from .db import Snapshot, Tx
 from .outcomes import Applied, Outcome, Reason, Rejected
 from .store import EntityRef
 
@@ -20,7 +20,7 @@ def _content_sha256(payload: dict) -> str:
     return hashlib.sha256(canonical_json(payload)).hexdigest()
 
 
-def earlier_create(tx: Tx, ref: EntityRef, payload: dict) -> Outcome | None:
+def earlier_create(tx: Tx | Snapshot, ref: EntityRef, payload: dict) -> Outcome | None:
     """applied when the id was created from this payload, id_reuse when from another, None when it is new."""
     row = tx.execute("SELECT content_sha256 FROM created_content WHERE entity = ? AND id = ?", (ref.entity.value, ref.id)).fetchone()
     if row is None:
