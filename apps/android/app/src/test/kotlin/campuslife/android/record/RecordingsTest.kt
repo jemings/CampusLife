@@ -768,7 +768,7 @@ class RecordingsTest {
     }
 
     @Test
-    fun `a revival whose process died before its folder was deleted is not made a second capture`() {
+    fun `a revival whose process died before its folder was deleted whole is not made a second capture`() {
         val lost = twoSegmentsWithoutCapture()
         whileNoCopyFits { nextProcess().recover() }
         val left = folder.newFolder("left")
@@ -776,15 +776,33 @@ class RecordingsTest {
         nextProcess().recover()
         val revived = views().map { it.id }
         assertEquals(1, revived.size)
-        // the process died after the seal and before the folder was deleted
-        left.copyRecursively(File(root, lost), overwrite = true)
 
+        // the process died after the seal, with none, one or both of the segments deleted
+        for (deleted in listOf(emptyList(), listOf("seg-00000.m4a"), listOf("seg-00000.m4a", "seg-00001.m4a"))) {
+            left.copyRecursively(File(root, lost), overwrite = true)
+            for (name in deleted) assertTrue(File(root, "$lost/$name").delete())
+
+            val next = nextProcess()
+            next.recover()
+
+            assertEquals("the recording is in two captures, with $deleted deleted", revived, views().map { it.id })
+            assertEquals(revived, next.recovered.value.map { it.captureId })
+            assertFalse(File(root, lost).exists())
+        }
+    }
+
+    @Test
+    fun `a recording whose folder cannot be listed is not taken for an empty one`() {
+        val lost = twoSegmentsWithoutCapture()
         val next = nextProcess()
+        assertTrue(File(root, lost).setReadable(false))
+
         next.recover()
 
-        assertEquals("the recording is in two captures", revived, views().map { it.id })
-        assertEquals(revived, next.recovered.value.map { it.captureId })
-        assertFalse(File(root, lost).exists())
+        assertEquals(listOf(lost), next.unsealed.value)
+        assertTrue(File(root, lost).setReadable(true))
+        next.recover()
+        assertEquals(listOf(ABC_SHA, DE_SHA), captureCommits().single().capture.attachments.map { it.blobSha256 })
     }
 
     @Test
