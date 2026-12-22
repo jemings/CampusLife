@@ -596,6 +596,26 @@ async def test_a_restrict_that_lost_says_when_its_conflict_asks_for_more_than_wa
     assert "its conflict</a> asks for blocked (stricter than the local_only chosen: its course's default was blocked" in row
 
 
+@pytest.mark.parametrize("choice", ["local_only", "blocked"])
+async def test_a_restrict_kept_as_an_open_conflict_says_that_it_holds_the_link_back_and_at_what_value(tmp_path, choice):
+    async with web_server(pages()) as server:
+        async with lecture_hub(tmp_path, answer=classifying(), inbox=True, web=fetching(server)) as hub:
+            capture = await course_link(hub, "cloud_allowed")
+            await mutations.apply(hub.core.db, [capture_patch(capture, None, "cloud_allowed")], hub.core.hub_device)
+            async with admin_client(hub) as client:
+                page = await client.get("/")
+                await mutations.apply(hub.core.db, [capture_patch(capture, "cloud_allowed", None)], hub.core.hub_device)
+                _, shown = await changed_from(client, page, capture, "restrict", choice)
+                listed = await client.get("/")
+            got = await effective(hub, [f"capture:{capture['id']}"])
+            [holder] = await hub.core.db.read(lambda snap: capture_policy.holders_of(snap, capture["id"]))
+
+    [row] = rows_of(shown)
+    assert got == holder.held_at == choice and holder.shown == "cloud_allowed"
+    assert "its conflict</a>; while that conflict is open it is held back at " + choice in row and "stays" not in row
+    assert f"cloud_allowed (기본값) · 열린 충돌이 {choice}로 막는 중" in listed.text
+
+
 @pytest.mark.parametrize(("since", "to", "said"), [
     ("stored", "cloud_allowed", True), ("conflict", "cloud_allowed", True), ("stored", "local_only", True), ("nothing", "cloud_allowed", True),
     ("looser", "cloud_allowed", False),
@@ -685,7 +705,8 @@ async def test_a_conflict_that_asks_for_the_default_a_course_has_since_is_named_
     assert "local_only (기본값)" in row_of(page, capture) and why == (policy.Holds.DEFAULT, "local_only")
 
 
-async def test_a_page_of_links_reads_the_conflict_records_once(tmp_path):
+async def test_a_page_of_links_reads_the_conflict_records_twice_however_many_there_are(tmp_path):
+    """Those over the courses' defaults, and those over the links' own values."""
     class Counting:
         def __init__(self, snap):
             self.snap, self.reads = snap, 0
@@ -704,7 +725,7 @@ async def test_a_page_of_links_reads_the_conflict_records_once(tmp_path):
             return [found[each["id"]][0].shown for each in captures], counting.reads
         shown, reads = await hub.core.db.read(look)
 
-    assert shown == ["cloud_allowed", "cloud_allowed", "blocked", "cloud_allowed"] and reads == 1
+    assert shown == ["cloud_allowed", "cloud_allowed", "blocked", "cloud_allowed"] and reads == 2
 
 
 async def test_a_links_own_value_goes_over_an_open_conflict_over_its_courses_default(tmp_path):

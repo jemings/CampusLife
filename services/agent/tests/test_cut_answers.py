@@ -4,10 +4,12 @@ the shapes the provider documents, read by its own adapter; nothing leaves this 
 
 import json
 import re
+from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 from jpeg_files import camera_photo
-from lecture_harness import SEGMENT_1, admin_client, answering, block, form_of, lecture_hub, suggestion
+from lecture_harness import SEGMENT_1, VISION, admin_client, answering, block, form_of, lecture_hub, new_id, suggestion
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 from test_inbox_producer import NOTICE, classifying
@@ -15,13 +17,13 @@ from test_openai_provider import JSON, RecordingBackend
 from test_summary_admin import WEEK, writing
 from web_server import response
 
-from campuslife_contracts import validate
-from campuslife_hub import answers, audit, evidence, lectures, qa
+from campuslife_contracts import canonical_json, validate
+from campuslife_hub import answers, artifacts, audit, evidence, lectures, mutations, qa
 from campuslife_hub.audit import AuditEvent
-from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
+from campuslife_hub.classify import CLASSIFICATION, CLASSIFY, CLASSIFY_MAX_OUTPUT_TOKENS
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT, SEE, TRANSCRIBE, TRANSCRIPT
-from campuslife_hub.providers import Capability, Cut, Image, Prompt, Reply
+from campuslife_hub.providers import Capability, Cut, Image, Prompt, ProviderFailed, Reply, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.openai import OpenAI
 from campuslife_hub.providers.spending import spent
@@ -188,18 +190,18 @@ async def test_a_page_whose_answer_held_no_text_is_named_and_the_pages_beside_it
     first, third = body["blocks"]
     assert (job.state, job.outcome_code, len(hub.sent(Capability.SEE))) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, 3)
     assert [(each["text"], each["refs"][0]["page"]) for each in body["blocks"]] == [("첫 쪽", 1), ("셋째 쪽은", 3)]
-    assert body["warnings"] == [{"code": "output_cut", "payload": {"count": 1, "blocks": [third["id"]]}}, {"code": "pages_unread", "payload": {"count": 1, "pages": [2]}}]
+    assert body["warnings"] == [{"code": "output_cut", "payload": {"count": 1, "blocks": [third["id"]]}}, {"code": "pages_unread", "payload": {"count": 1, "pages": [2], "reasons": ["refused"]}}]
     assert "첫 쪽\n" in prompt.text and prompt.text.endswith(f"셋째 쪽은{answers.CUT_IN_PROMPT}")
     assert noted["warnings"] == [{"code": "inputs_cut", "payload": {"count": 2}}]
 
 
-async def test_a_reading_of_which_no_page_holds_text_fails_and_names_the_page(tmp_path):
-    async with lecture_hub(tmp_path, answer=pages(("", Cut.OUTPUT_LIMIT), "", ("", Cut.REFUSED))) as hub:
-        await hub.document(await hub.session(), pdf_bytes([IMAGE, IMAGE, IMAGE]))
+async def test_a_reading_that_read_no_page_fails_and_names_one(tmp_path):
+    async with lecture_hub(tmp_path, answer=pages(("", Cut.OUTPUT_LIMIT), ("", Cut.REFUSED))) as hub:
+        await hub.document(await hub.session(), pdf_bytes([IMAGE, IMAGE]))
         await hub.settle(retries=2)
         [job] = await hub.jobs(OCR)
         made = await hub.artifacts(OCR_TEXT)
-    assert (job.state, made, len(hub.sent(Capability.SEE))) == (JobState.FAILED, [], 3)
+    assert (job.state, made, len(hub.sent(Capability.SEE))) == (JobState.FAILED, [], 2)
     assert f"({lectures.OCR_MAX_OUTPUT_TOKENS} tokens) without any text, on page 1 and 1 more" in job.error
 
 
@@ -214,7 +216,7 @@ async def test_an_attempt_after_a_failed_one_keeps_the_marks_of_the_pages_read_b
         body = await hub.body(read)
     assert waiting.state is JobState.RETRY_WAIT and len(hub.sent(Capability.SEE)) == 4
     assert job.outcome_code is OutcomeCode.PARTIAL
-    assert body["warnings"] == [{"code": "output_cut", "payload": {"count": 1, "blocks": [body["blocks"][0]["id"]]}}, {"code": "pages_unread", "payload": {"count": 1, "pages": [2]}}]
+    assert body["warnings"] == [{"code": "output_cut", "payload": {"count": 1, "blocks": [body["blocks"][0]["id"]]}}, {"code": "pages_unread", "payload": {"count": 1, "pages": [2], "reasons": ["refused"]}}]
 
 
 @pytest.mark.parametrize("job_type", [SEE, OCR])
@@ -458,3 +460,317 @@ async def test_an_answer_that_does_not_say_what_it_used_is_counted_at_its_estima
         [send] = await hub.sends(Capability.SEE)
         cost = await hub.core.db.read(lambda snap: spent(snap, job_key=job.job_key))
     assert result["cost_usd"] is None and str(cost) == send["estimate_usd"]
+
+
+# Reading again the pages that ended without text (decision 10 as amended).
+
+READ_PAGES = re.compile(r'action="(/blobs/[0-9a-f]{64}/read-pages)"')
+
+
+def latest(found):
+    return found[-1]
+
+
+async def scanned(hub, where: str, ends: int = 3):
+    """A PDF of that many scanned pages, about a lecture or in the Inbox, read; and the page that shows it."""
+    data = pdf_bytes([IMAGE] * ends)
+    if where == "lecture":
+        session = await hub.session()
+        await hub.document(session, data)
+        shown = f"/lectures/{session}"
+    else:
+        await hub.unfiled(data, name="scan.pdf", mime="application/pdf")
+        shown = "/"
+    await hub.settle(retries=2)
+    return shown
+
+
+def reader(*ends):
+    """pages(*ends) whose other answers are a note's, or a classification's for its schema."""
+    see, note, classification = pages(*ends), answering(json.loads(NOTE_JSON)), classifying()
+
+    def answer(capability, payload):
+        if capability is Capability.SEE:
+            return see(capability, payload)
+        return (note if payload.schema is lectures.NOTE_SCHEMA or payload.schema is None else classification)(capability, payload)
+    return answer
+
+
+async def read_again(client, page):
+    return await client.post(READ_PAGES.search(page.text).group(1), headers=ORIGIN, data=form_of(page, READ_PAGES.search(page.text).group(1)))
+
+
+@pytest.mark.parametrize("where", ["lecture", "inbox"])
+async def test_the_pages_not_read_are_named_and_read_again_alone_beside_the_ones_read_before(tmp_path, where):
+    ends = ("첫 쪽은", Cut.OUTPUT_LIMIT), ("", Cut.REFUSED), ("", Cut.CONTENT_FILTER), "둘째 쪽", ("", Cut.OUTPUT_LIMIT)
+    writes, kind = (NOTE, LECTURE_NOTE) if where == "lecture" else (CLASSIFY, CLASSIFICATION)
+    async with lecture_hub(tmp_path, answer=reader(*ends), inbox=True) as hub:
+        shown_on = await scanned(hub, where)
+        [first] = await hub.artifacts(OCR_TEXT)
+        async with admin_client(hub) as client:
+            page, listed = await client.get(shown_on), await client.get("/jobs")
+            went = await read_again(client, page)
+            waiting = await client.get(shown_on)
+            twice = await read_again(client, page)
+            await hub.settle(retries=2)
+            late = await read_again(client, page)
+            after = await client.get(shown_on)
+            await hub.settle(retries=2)
+            await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+            found = await client.get("/search", params={"q": "둘째"})
+        _, again = await hub.artifacts(OCR_TEXT)
+        old, body = await hub.body(first), await hub.body(again)
+        readings, written, made = await hub.jobs(OCR), await hub.jobs(writes), await hub.artifacts(kind)
+        sees, prompts = hub.sent(Capability.SEE), hub.sent(Capability.GENERATE)
+
+    for each in (page, listed):
+        assert "못 읽은 쪽 2개: 2 (the provider refused to answer); 3 (the provider&#x27;s content filter stopped its answer)" in each.text
+    assert went.status_code == twice.status_code == 303 and late.status_code == 409 and "Nothing is sent" in late.text
+    assert "being read again" in waiting.text and READ_PAGES.search(waiting.text) is None
+    assert len(sees) == 5 and [job.params["pages"] for job in readings] == [[1, 2, 3], [2, 3]]
+    assert [(job.state, job.outcome_code) for job in readings] == [(JobState.SUCCEEDED, OutcomeCode.PARTIAL)] * 2
+    assert body["blocks"][0] == old["blocks"][0] and [(each["text"], each["refs"][0]["page"]) for each in body["blocks"]] == [("첫 쪽은", 1), ("둘째 쪽", 2)]
+    assert validate("artifact/body", body) == [] and len({each["id"] for each in body["blocks"]}) == 2
+    assert answers.cut_blocks(body) == {old["blocks"][0]["id"]} and answers.unread_pages(body) == {3: Cut.OUTPUT_LIMIT}
+    assert "못 읽은 쪽 1개: 3 (the provider&#x27;s answer reached its output limit" in after.text and READ_PAGES.search(after.text)
+    assert "둘째" in found.text and "Nothing found" not in found.text
+    assert len(written) == len(made) == 2 and "둘째 쪽" not in prompts[0].text and "둘째 쪽" in prompts[-1].text
+
+
+@pytest.mark.parametrize("ends", [(("", Cut.REFUSED),), (RuntimeError("no answer"),) * 5])
+async def test_a_reading_again_that_reads_nothing_leaves_the_pages_and_what_was_made_of_them_and_can_be_tried_again(tmp_path, ends):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), *ends, "둘째 쪽"), inbox=True) as hub:
+        shown_on = await scanned(hub, "inbox", 2)
+        made = await hub.artifacts()
+        async with admin_client(hub) as client:
+            page = await client.get(shown_on)
+            await read_again(client, page)
+            await hub.settle(retries=6)
+            failed, unchanged = latest(await hub.jobs(OCR)), await hub.artifacts()
+            late = await read_again(client, page)
+            page = await client.get(shown_on)
+            await read_again(client, page)
+            await hub.settle(retries=2)
+        read = latest(await hub.artifacts(OCR_TEXT))
+        body = await hub.body(read)
+    assert failed.state is JobState.FAILED and unchanged == made and late.status_code == 409
+    assert "The last try failed" in page.text
+    assert [each["text"] for each in body["blocks"]] == ["첫 쪽", "둘째 쪽"] and "warnings" not in body
+    assert len(hub.sent(Capability.SEE)) == 3 + len(ends)
+
+
+@pytest.mark.parametrize("decision", ["approved", "skipped"])
+async def test_reading_the_pages_again_is_confirmed_for_those_pages_and_a_skip_keeps_what_was_read(tmp_path, decision):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), "둘째 쪽"), inbox=True) as hub:
+        shown_on = await scanned(hub, "inbox", 2)
+        [first] = await hub.artifacts(OCR_TEXT)
+        await hub.core.db.write(lambda tx: provider_settings.set_confirm_each_send(tx, True))
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(shown_on))
+            await hub.settle()
+            blocked, sent = latest(await hub.jobs(OCR)), len(hub.sent(Capability.SEE))
+            waiting, approvals = await client.get(shown_on), await client.get("/approvals")
+            action = f"/approvals/{blocked.id}" + ("/skip" if decision == "skipped" else "")
+            await client.post(action, headers=ORIGIN, data=form_of(approvals, action))
+            await hub.settle()
+            after = await client.get(shown_on)
+        current = await hub.core.db.read(lambda snap: artifacts.current(snap, first["subject_ref"], OCR_TEXT))
+    assert blocked.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED and sent == 2 and blocked.params["pages"] == [2]
+    assert "waits for your approval" in waiting.text and READ_PAGES.search(waiting.text) is None
+    assert (current["id"] == first["id"]) == (decision == "skipped") == (READ_PAGES.search(after.text) is not None)
+    assert len(hub.sent(Capability.SEE)) == (2 if decision == "skipped" else 3)
+
+
+async def test_reading_the_pages_again_goes_by_the_policy_and_the_route_set_now(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), "둘째 쪽"), inbox=True) as hub:
+        await scanned(hub, "inbox", 2)
+        [first] = await hub.artifacts(OCR_TEXT)
+        [capture] = await hub.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM attachments")])
+
+        async def policy(before, to):
+            await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "attachment", "id": capture["id"],
+                                                 "set": {"cloud_policy": {"from": before, "to": to}}}], hub.core.hub_device)
+        await policy("cloud_allowed", "local_only")
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get("/"))
+            await hub.settle()
+            held, sent = latest(await hub.jobs(OCR)), len(hub.sent(Capability.SEE))
+            await policy("local_only", "cloud_allowed")
+
+            def another_model(tx):
+                route = Route(VISION.provider, "another-model")
+                provider_settings.set_route(tx, Capability.SEE, route)
+                for unit in ("input_tokens", "output_tokens", "images"):
+                    provider_settings.set_price(tx, route, unit, Decimal("0.000001"))
+            await hub.core.db.write(another_model)
+            await read_again(client, await client.get("/"))
+            await hub.settle()
+            await client.post(f"/jobs/{held.id}/retry", headers=ORIGIN)
+            await hub.settle()
+        current = await hub.core.db.read(lambda snap: artifacts.current(snap, first["subject_ref"], OCR_TEXT))
+        old = next(job for job in await hub.jobs(OCR) if job.id == held.id)
+    assert (held.outcome_code, sent) == (OutcomeCode.POLICY_BLOCKED, 2)
+    assert current["model"] == "another-model" and len(hub.sent(Capability.SEE)) == 3
+    assert old.state is JobState.FAILED and old.error == lectures.READ_SINCE
+
+
+async def test_what_is_read_again_is_added_to_the_reading_that_is_current_when_it_is_recorded(tmp_path):
+    """A Reprocess that ends while the pages are read again: neither's text is lost."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), ("", Cut.REFUSED), "둘째 쪽", "셋째 쪽", "다시 읽은 첫 쪽", ("", Cut.REFUSED), "나중의 셋째 쪽")) as hub:
+        shown_on = await scanned(hub, "lecture")
+        [first] = await hub.artifacts(OCR_TEXT)
+        call, sent = hub.provider.call, 0
+
+        async def overtaken(capability, model, payload, key):
+            nonlocal sent
+            reply = await call(capability, model, payload, key)
+            sent += 1
+            if sent == 2:
+                other = {"v": 1, "blocks": [(await hub.body(first))["blocks"][0] | {"text": "다시 읽은 첫 쪽"}, (await hub.body(first))["blocks"][0] | {
+                    "id": "a" * 64, "text": "먼저 읽은 셋째 쪽", "refs": [{"v": 1, "kind": "pdf_page", "blob": first["input_hashes"][0], "page": 3}]}],
+                    "warnings": answers.cut_warnings([], {2: Cut.REFUSED})}
+                blob = await hub.core.blobs.put_bytes(canonical_json(other))
+                job = latest(await hub.jobs(OCR))
+                await hub.core.db.write(lambda tx: artifacts.record(tx, replace(job, job_key="b" * 64), OCR_TEXT, blob.sha256))
+            return reply
+        hub.provider.call = overtaken
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(shown_on))
+            await hub.settle()
+        body = await hub.body(latest(await hub.artifacts(OCR_TEXT)))
+    assert [each["text"] for each in body["blocks"]] == ["다시 읽은 첫 쪽", "둘째 쪽", "먼저 읽은 셋째 쪽"] and "warnings" not in body
+
+
+async def test_an_answer_saved_from_the_reading_before_still_opens_after_the_pages_are_read_again(tmp_path):
+    see = reader("첫 쪽의 삽입", ("", Cut.REFUSED), "둘째 쪽")
+    async with lecture_hub(tmp_path, answer=lambda capability, payload: "답[B:1]" if capability is Capability.GENERATE and payload.schema is None else see(capability, payload)) as hub:
+        shown_on = await scanned(hub, "lecture", 2)
+        await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+        async with admin_client(hub) as client:
+            answer = await asked(client, "삽입")
+            await read_again(client, await client.get(shown_on))
+            await hub.settle()
+            saved = await client.post("/ask/note", headers=ORIGIN, data=form_of(answer, "/ask/note"))
+            opened = await client.get(saved.headers["location"])
+        [first, _] = await hub.artifacts(OCR_TEXT)
+        assert (await hub.body(first))["blocks"][0]["text"] == "첫 쪽의 삽입"
+    assert opened.status_code == 200 and "첫 쪽의 삽입" in opened.text
+
+
+async def test_a_blank_page_is_read_and_only_the_refused_ones_are_read_again(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("", ("", Cut.REFUSED), "", "둘째 쪽")) as hub:
+        shown_on = await scanned(hub, "lecture")
+        [job], [read] = await hub.jobs(OCR), await hub.artifacts(OCR_TEXT)
+        body = await hub.body(read)
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(shown_on))
+            await hub.settle()
+            after = await client.get(shown_on)
+        now = await hub.body(latest(await hub.artifacts(OCR_TEXT)))
+    assert (job.state, job.outcome_code, body["blocks"]) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, [])
+    assert answers.unread_pages(body) == {2: Cut.REFUSED}
+    assert [each["text"] for each in now["blocks"]] == ["둘째 쪽"] and "못 읽은 쪽" not in after.text and len(hub.sent(Capability.SEE)) == 4
+
+
+async def test_a_body_whose_unread_pages_name_no_known_reason_names_none():
+    for payload in ({"count": 1, "pages": [2]}, {"count": 1, "pages": [2], "reasons": ["later"]}, {"count": 1, "pages": 2, "reasons": 3}):
+        assert answers.unread_pages({"v": 1, "blocks": [], "warnings": [{"code": "pages_unread", "payload": payload}]}) == {}
+
+
+# The rules the review found no test for.
+
+@pytest.mark.parametrize(("job_type", "limit"), [(SEE, lectures.SEE_MAX_OUTPUT_TOKENS), (CLASSIFY, CLASSIFY_MAX_OUTPUT_TOKENS)])
+async def test_a_job_that_fails_at_the_output_limit_names_it(tmp_path, job_type, limit):
+    mine = JOBS[job_type][2]
+    async with lecture_hub(tmp_path, inbox=job_type == CLASSIFY) as hub:
+        over_http(hub, lambda payload: ENDS["cut without text"]("") if mine(payload) else None)
+        await bring(hub, job_type)
+        await hub.settle()
+        [job] = await hub.jobs(job_type)
+    assert f"({limit} tokens)" in job.error
+
+
+async def test_a_reading_with_an_unread_page_and_no_cut_one_ends_partial_and_the_classification_counts_it(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED)), inbox=True) as hub:
+        await scanned(hub, "inbox", 2)
+        [job], [made] = await hub.jobs(OCR), await hub.artifacts(CLASSIFICATION)
+        body = await hub.body(made)
+    assert job.outcome_code is OutcomeCode.PARTIAL
+    assert {"code": "inputs_cut", "payload": {"count": 1}} in body["warnings"]
+
+
+async def test_a_cut_page_a_note_had_no_room_for_is_not_counted_among_its_cut_inputs(tmp_path, monkeypatch):
+    long = "가" * 3000
+    monkeypatch.setattr(lectures, "NOTE_PROMPT_CHARS", 4000)
+    async with lecture_hub(tmp_path, answer=reader((long, Cut.OUTPUT_LIMIT), (long, Cut.OUTPUT_LIMIT))) as hub:
+        await scanned(hub, "lecture", 2)
+        [note] = await hub.artifacts(LECTURE_NOTE)
+        warnings = {each["code"]: each["payload"]["count"] for each in (await hub.body(note))["warnings"]}
+    assert (warnings["inputs_cut"], warnings["inputs_truncated"]) == (1, 1)
+
+
+async def test_asking_again_keeps_the_filters_and_an_answer_of_blanks_holds_no_text(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        course = await hub.course()
+        await hub.document(await hub.session(course), "삽입은 상수 시간입니다".encode(), name="notes.txt", mime="text/plain")
+        await hub.settle()
+        await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+        over_http(hub, lambda payload: responded(written(" \n ")) if payload.schema is None else None)
+        async with admin_client(hub) as client:
+            answer = await asked(client, "삽입은", course=course)
+    assert answer.status_code == 502 and qa.NO_TEXT[None] in answer.text
+    assert f"course={course}" in re.search(r'<a href="(/ask\?[^"]*)">Ask again</a>', answer.text).group(1)
+
+
+async def test_a_quizs_choices_hold_no_character_the_hub_cannot_store(tmp_path):
+    quiz = json.dumps({"blocks": [block("quiz", "무엇일까요", "B:1", choices=[BAD, "나"], answer=0, explanation=BAD)], "suggestions": []})
+    async with lecture_hub(tmp_path) as hub:
+        over_http(hub, lambda payload: responded(written(quiz)) if isinstance(payload, Prompt) else None)
+        await bring(hub, NOTE)
+        await hub.settle()
+        [note] = await hub.artifacts(LECTURE_NOTE)
+        [made] = (await hub.body(note))["blocks"]
+    assert made["payload"]["choices"] == [KEPT, "나"] and made["payload"]["explanation"] == KEPT
+
+
+async def test_a_citation_and_a_search_result_of_a_note_written_from_a_cut_input_say_so(tmp_path):
+    see = reader(("칠판의 글은", Cut.OUTPUT_LIMIT))
+    async with lecture_hub(tmp_path, answer=lambda capability, payload: "답[B:1]" if capability is Capability.GENERATE and payload.schema is None else see(capability, payload)) as hub:
+        await scanned(hub, "lecture", 1)
+        await hub.core.search.catch_up(hub.core.db, hub.core.blobs)
+        async with admin_client(hub) as client:
+            found, answer = await client.get("/search", params={"q": "본문"}), await asked(client, "본문")
+    assert answers.RESTS_ON_CUT in found.text and answers.RESTS_ON_CUT in answer.text
+
+
+@pytest.mark.parametrize("where", ["code", "type"])
+async def test_a_providers_error_with_characters_the_hub_cannot_store_ends_the_job(tmp_path, where):
+    async with lecture_hub(tmp_path) as hub:
+        async def call(*_):
+            body = json.dumps({"error": {"message": BAD, "type": "invalid_request_error", "code": "bad", where: BAD}}).encode()
+            return await OpenAI(network_backend=RecordingBackend(response(400, body, JSON))).call(Capability.SEE, "gpt-test", Image(b"", "image/png", "", 1), "k")
+        hub.provider.call = call
+        await bring(hub, SEE)
+        await hub.settle(retries=6)
+        [job] = await hub.jobs(SEE)
+    assert job.state is JobState.FAILED and KEPT in job.error
+
+
+async def test_an_error_no_adapter_cleaned_is_recorded_with_its_characters_replaced(tmp_path):
+    async with lecture_hub(tmp_path, answer=pages(*[ProviderFailed(BAD)] * 5)) as hub:
+        await bring(hub, SEE)
+        await hub.settle(retries=6)
+        [job] = await hub.jobs(SEE)
+    assert job.state is JobState.FAILED and KEPT in job.error
+
+
+async def test_the_costs_page_shows_the_estimate_a_send_without_usage_counts_for_as_one(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        over_http(hub, lambda payload: {**responded(REFUSAL), "usage": None} if isinstance(payload, Image) else None)
+        await bring(hub, SEE)
+        await hub.settle()
+        [send] = await hub.sends(Capability.SEE)
+        async with admin_client(hub) as client:
+            [month] = await hub.core.db.read(lambda snap: [at[:7] for (at,) in snap.execute("SELECT at FROM audit_log WHERE event = 'provider_send'")])
+            page = await client.get("/costs", params={"month": month})
+    assert f"<td>{send['estimate_usd']} (estimate)</td>" in page.text and "does not say what it used" in page.text
