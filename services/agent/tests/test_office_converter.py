@@ -64,7 +64,7 @@ async def test_a_deck_becomes_a_rendition_of_the_pdf_soffice_wrote(db, device, b
     [job] = await hub.jobs("render.libreoffice")
     assert job.state is JobState.SUCCEEDED
     [rendition] = await hub.artifacts("rendition")
-    pdf = b"%PDF-1.7\n%" + data + b"\n%%EOF\n"
+    pdf = b"%PDF-1.7\n%" + data + b"\n%%EOF\n" + b"\n%CampusLife-rendition-of:" + sha(data).encode() + b"\n"
     assert (rendition["subject_ref"], rendition["content_blob"]) == (f"blob:{sha(data)}", sha(pdf))
     assert rendition["pipeline_version"].startswith("libreoffice-1_7.6.4.1+L")
     assert blob_store.path_of(rendition["content_blob"]).read_bytes() == pdf

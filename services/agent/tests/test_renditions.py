@@ -32,6 +32,11 @@ def converter(name="pdf", *, version="1", accepts=PLAIN):
 
 
 def written(data, params=None):
+    """The rendition the Hub keeps: what the fake converter wrote and the line that says which document it renders."""
+    return converted(data, params) + b"\n%CampusLife-rendition-of:" + sha(data).encode() + b"\n"
+
+
+def converted(data, params=None):
     return b"%PDF-1.7\n%" + json.dumps(params or {}, sort_keys=True).encode() + b"\n" + data + b"\n%%EOF\n"
 
 
@@ -114,7 +119,7 @@ async def test_a_converter_that_leaves_a_link_for_the_pdf_fails_its_job(db, devi
 
 
 async def test_a_rendition_larger_than_the_limit_fails_its_job_as_unsafe(db, device, blob_store, tmp_path):
-    limits = replace(TEST_LIMITS, rendition_max_bytes=len(written(SLIDES)) - 1)
+    limits = replace(TEST_LIMITS, rendition_max_bytes=len(converted(SLIDES)) - 1)
     hub = hub_with(db, blob_store, device, tmp_path, converter(), base=(), limits=limits)
     await hub.capture(("slides.txt", SLIDES))
 
@@ -126,7 +131,7 @@ async def test_a_rendition_larger_than_the_limit_fails_its_job_as_unsafe(db, dev
 
 
 async def test_a_rendition_as_large_as_the_limit_is_kept(db, device, blob_store, tmp_path):
-    limits = replace(TEST_LIMITS, rendition_max_bytes=len(written(SLIDES)))
+    limits = replace(TEST_LIMITS, rendition_max_bytes=len(converted(SLIDES)))
     hub = hub_with(db, blob_store, device, tmp_path, converter(), base=(), limits=limits)
     await hub.capture(("slides.txt", SLIDES))
 
