@@ -29,6 +29,10 @@ class MainActivityIntentTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
+    init {
+        Stall.watch()
+    }
+
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
 
     @Test
