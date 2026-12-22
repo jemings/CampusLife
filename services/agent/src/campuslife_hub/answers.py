@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from types import MappingProxyType
+from typing import Literal
 
 from .providers import Cut
 
@@ -20,7 +21,12 @@ OUTPUT_CUT = "output_cut"
 Not inputs_truncated, which counts the blocks a prompt had no room for."""
 PAGES_UNREAD = "pages_unread"
 """A warning of a page reading's body, payload {count, pages, reasons}: the pages whose answer ended without any text, and
-for each of them why (a Cut). A page whose whole answer is empty is blank, and read."""
+for each of them why (a Cut, TRIES_RAN_OUT or NOT_SENT). A page whose whole answer is empty is blank, and read."""
+TRIES_RAN_OUT = "tries_ran_out"
+"""Why a page is unread that was sent and got no answer by the end of its job's last try."""
+NOT_SENT = "not_sent"
+"""Why a page is unread that its job never sent: its last try stopped before it (#233 decision 9)."""
+type WhyUnread = Cut | Literal["tries_ran_out", "not_sent"]
 INPUTS_CUT = "inputs_cut"
 """A warning of what was written from marked Artifacts, payload {count}: the cut blocks its prompt listed, and the
 pages those Artifacts could not read."""
@@ -41,9 +47,14 @@ def storable(text: str) -> str:
     return _UNSTORABLE.sub("\N{REPLACEMENT CHARACTER}", text)
 
 
-def why_cut(cut: Cut, limit: int | None = None) -> str:
-    """Why an answer is not whole, for a job's error; limit is the most output tokens its payload allowed."""
+def why_cut(cut: WhyUnread, limit: int | None = None) -> str:
+    """Why an answer is not whole, or a page has none, for a job's error; limit is the most output tokens its payload
+    allowed."""
     match cut:
+        case "tries_ran_out":
+            return "no answer came before the job's tries ran out"
+        case "not_sent":
+            return "not sent, since the job stopped before it"
         case Cut.OUTPUT_LIMIT:
             return "the provider's answer reached its output limit" + (f" ({limit} tokens)" if limit is not None else "")
         case Cut.CONTENT_FILTER:
@@ -54,11 +65,11 @@ def why_cut(cut: Cut, limit: int | None = None) -> str:
             return "the provider did not finish its answer"
 
 
-def cut_warnings(blocks: Sequence[str], unread: Mapping[int, Cut] = MappingProxyType({})) -> list[dict]:
+def cut_warnings(blocks: Sequence[str], unread: Mapping[int, WhyUnread] = MappingProxyType({})) -> list[dict]:
     """The warnings of a body whose blocks of these ids were cut and whose unread pages ended for these reasons; none for
     a whole one."""
     warnings = [{"code": OUTPUT_CUT, "payload": {"count": len(blocks), "blocks": list(blocks)}}] if blocks else []
-    payload = {"count": len(unread), "pages": list(unread), "reasons": [cut.value for cut in unread.values()]}
+    payload = {"count": len(unread), "pages": list(unread), "reasons": [str(why) for why in unread.values()]}
     return warnings + ([{"code": PAGES_UNREAD, "payload": payload}] if unread else [])
 
 
@@ -75,13 +86,14 @@ def cut_blocks(body: Mapping) -> Collection[str]:
     return frozenset(each for each in blocks if isinstance(each, str)) if isinstance(blocks, list) else frozenset()
 
 
-def unread_pages(body: Mapping) -> dict[int, Cut]:
+def unread_pages(body: Mapping) -> dict[int, WhyUnread]:
     """The pages the body says were not read, in its order, each with why."""
     payload = _payload(body, PAGES_UNREAD)
     pages, reasons = payload.get("pages"), payload.get("reasons")
     if not isinstance(pages, list) or not isinstance(reasons, list):
         return {}
-    return {page: Cut(reason) for page, reason in zip(pages, reasons, strict=False) if isinstance(page, int) and reason in Cut}
+    return {page: Cut(reason) if reason in Cut else reason for page, reason in zip(pages, reasons, strict=False)
+            if isinstance(page, int) and (reason in Cut or reason in (TRIES_RAN_OUT, NOT_SENT))}
 
 
 def said_of(body: Mapping, block_id: str) -> str | None:

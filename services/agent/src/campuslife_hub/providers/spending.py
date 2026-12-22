@@ -69,6 +69,12 @@ def sent_under(runner: Tx | Snapshot, job_key: str) -> Send | None:
     return None if row is None else _send(*row)
 
 
+def unanswered_under(runner: Tx | Snapshot, job_key: str) -> int:
+    """How many sends under job_key got no answer: the call failed, or the Hub stopped during it."""
+    rows = runner.execute(SENDS + "json_extract(sent.details_json, '$.job_key') = ?", (job_key,))
+    return sum(result is None or "failed" in json.loads(result) for _, result in rows)
+
+
 def sends_between(runner: Tx | Snapshot, since: str, until: str) -> list[Send]:
     """The sends from since up to until, the latest first, each with its result."""
     return [_send(*row) for row in runner.execute(SENT_BETWEEN, (since, until))]

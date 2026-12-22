@@ -109,7 +109,8 @@ struct RootView: View {
     @ObservedObject var inbox: InboxScreen
     @ObservedObject var lectures: LecturesScreen
     @ObservedObject var routes: ItemRoutes
-    /// This window's part of "할 일".
+    /// This window's part of the Inbox and of "할 일".
+    @StateObject private var inboxWindow: InboxWindow
     @StateObject private var agenda: AgendaWindowScreen
     /// This window's own phase: two windows on screen may both be active.
     @Environment(\.scenePhase) private var phase
@@ -121,10 +122,13 @@ struct RootView: View {
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
+    /// What is typed here to pair with a Hub.
+    @State private var pairing = PairingDraft()
     /// The unsaved text of this window's editors.
     @StateObject private var text: WindowText
 
-    init(services: AppServices) {
+    /// text: the window's own, which a test reads beside it.
+    init(services: AppServices, text: WindowText? = nil) {
         self.services = services
         conflicts = services.conflicts
         rejected = services.rejected
@@ -132,8 +136,9 @@ struct RootView: View {
         inbox = services.inbox
         lectures = services.lectures
         routes = services.routes
+        _inboxWindow = StateObject(wrappedValue: services.inbox.window())
         _agenda = StateObject(wrappedValue: services.agenda.window())
-        _text = StateObject(wrappedValue: WindowText(routes: services.routes, announcer: services.announcer))
+        _text = StateObject(wrappedValue: text ?? WindowText(routes: services.routes, announcer: services.announcer))
     }
 
     var body: some View {
@@ -147,7 +152,7 @@ struct RootView: View {
         } detail: {
             switch SidebarSection(rawValue: chosen) ?? .link {
             case .inbox:
-                InboxView(screen: services.inbox, jump: { locator in
+                InboxView(screen: services.inbox, window: inboxWindow, jump: { locator in
                     services.open(locator)
                     go(.materials)
                 }, toItem: open(item:))
@@ -216,7 +221,7 @@ struct RootView: View {
             case .alarms:
                 AlarmsView(screen: services.alarms)
             case .link:
-                PairingView(screen: services.pairing)
+                PairingView(screen: services.pairing, draft: $pairing)
             case .sync:
                 SyncView(status: services.status)
             case .storage:
@@ -240,6 +245,7 @@ struct RootView: View {
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
+            if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
         }
         .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
         .onChange(of: routes.route) { takeRoute() }

@@ -1,11 +1,23 @@
 import CampusLifeKit
 import SwiftUI
 
+/// The address and the code typed in one window, kept there while it shows another section and gone once they paired.
+struct PairingDraft: Equatable {
+    var hubURL = "" { didSet { if hubURL != oldValue { sent = false } } }
+    var code = "" { didSet { if code != oldValue { sent = false } } }
+    /// "연결" was pressed on them as they are.
+    var sent = false
+
+    var isEmpty: Bool { hubURL.isEmpty && code.isEmpty }
+}
+
 /// Pairing with the Hub: the QR code the Hub shows, or its address and code typed, and a new token for the Device.
 struct PairingView: View {
     @ObservedObject var screen: PairingScreen
-    @State private var hubURL = ""
-    @State private var code = ""
+    @Binding var draft: PairingDraft
+    /// Something was typed here since the fields were entered, cleared again or not.
+    @State private var typed = false
+    @FocusState private var typing: Bool
     @State private var scanning = false
     @State private var scannerTrouble: String?
 
@@ -46,17 +58,22 @@ struct PairingView: View {
                 }
             }
             Section("직접 입력") {
-                TextField("Hub 주소", text: $hubURL)
+                TextField("Hub 주소", text: $draft.hubURL)
+                    .focused($typing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .accessibilityIdentifier("pairing.url")
-                TextField("코드 (4자 8묶음)", text: $code)
+                TextField("코드 (4자 8묶음)", text: $draft.code)
+                    .focused($typing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
                     .accessibilityIdentifier("pairing.code")
-                Button("연결") { screen.typed(hubURL: hubURL, code: code) }
+                Button("연결") {
+                    draft.sent = true
+                    screen.typed(hubURL: draft.hubURL, code: draft.code)
+                }
                     .disabled(screen.state.busy)
                     .accessibilityIdentifier("pairing.connect")
             }
@@ -67,6 +84,14 @@ struct PairingView: View {
                 Section {
                     Text(text(for: notice))
                 }
+            }
+        }
+        .keepsText(while: !draft.isEmpty || typing && typed)
+        .onChange(of: draft) { _, draft in typed = !draft.isEmpty || typed && typing }
+        .onChange(of: screen.state, initial: true) { _, state in
+            if state.notice == .paired, !state.busy, draft.sent {
+                typed = false
+                draft = PairingDraft()
             }
         }
         .navigationTitle("Hub 연결")

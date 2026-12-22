@@ -22,13 +22,14 @@ struct AgendaView: View {
             )
             .navigationTitle("할 일")
             .navigationDestination(for: String.self) { id in
-                ItemDetailView(screen: screen, conflicts: conflicts, itemID: id, toConflict: toConflict)
+                ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
             }
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
-        .onChange(of: line, initial: true) { _, line in window.showed(line) }
-        .onChange(of: phase == .active ? line : nil, initial: true) { _, line in
-            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
+        // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
+        .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
+            window.showed(line)
+            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
     }
 
@@ -48,7 +49,7 @@ struct AgendaRows: View {
     let storing: Set<String>
     /// The Items with an open conflict.
     let conflicted: Set<String>
-    /// How the last check went.
+    /// How the last check went, and how many failures it leaves out.
     let line: AgendaWindow.Line?
     let unread: String?
     let onOpen: (String) -> Void
@@ -85,9 +86,10 @@ struct AgendaRows: View {
     /// down.
     private func answer(_ line: AgendaWindow.Line) -> some View {
         HStack {
-            if case .failed = line {
+            switch line.answer {
+            case .failed, .unsaved:
                 Text(Self.text(line)).foregroundStyle(.red).accessibilityIdentifier("agenda.failed")
-            } else {
+            case .storing, .stored:
                 Text(Self.text(line)).accessibilityIdentifier("agenda.answer")
                 Spacer()
                 Button("되돌리기", action: onUndo)
@@ -136,19 +138,22 @@ struct AgendaRows: View {
     }
 
     static func text(_ line: AgendaWindow.Line) -> String {
-        switch line {
-        case .storing(let press): "'\(press.title)' 저장하는 중"
-        case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다."
-        case .failed(let press): "'\(press.title)' 저장하지 못했습니다. 다시 누르세요."
+        let more = line.others > 0
+        let others = more ? " 저장하지 못한 것이 \(line.others)개 있습니다." : ""
+        return switch line.answer {
+        case .storing(let press): "'\(press.title)' 저장하는 중" + (more ? "." : "") + others
+        case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다." + others
+        case .failed(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 저장하지 못했습니다. 다시 누르세요."
+        case .unsaved(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 고친 것을 저장하지 못했습니다. 다시 고치세요."
         }
     }
 
     /// What VoiceOver says as line comes; nil for one that only waits.
     static func announcement(_ line: AgendaWindow.Line) -> String? {
-        switch line {
+        switch line.answer {
         case .storing: nil
         case .stored: "\(text(line)) 목록 아래에 되돌리기 버튼이 있습니다."
-        case .failed: text(line)
+        case .failed, .unsaved: text(line)
         }
     }
 
@@ -168,82 +173,6 @@ struct AgendaRows: View {
         let parts = [row.role.map(ItemText.name), when.isEmpty ? nil : when, row.cancelled ? ItemText.name(.cancelled) : nil]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line
-    }
-}
-
-/// One Item, read only: its kind, progress, dates and reminders in the display zone, and its body (#117 decision 8).
-struct ItemDetailView: View {
-    @ObservedObject var screen: AgendaScreen
-    @ObservedObject var conflicts: ConflictsScreen
-    let itemID: String
-    let toConflict: (String) -> Void
-
-    var body: some View {
-        Group {
-            switch screen.state.shown(itemID) {
-            case .reading:
-                Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
-            case .missing: ContentUnavailableView("이 iPad에 없음", systemImage: "questionmark.square.dashed")
-            case .here(let view): details(view)
-            }
-        }
-        .navigationTitle("항목")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func details(_ view: UserData.ItemView) -> some View {
-        List {
-            Section {
-                Text(view.title ?? "").font(.title2).accessibilityIdentifier("item.title")
-                Text(ItemText.name(view.kind))
-                if screen.state.storing.contains(itemID) {
-                    Text("저장하는 중").foregroundStyle(.secondary)
-                } else if view.pending {
-                    Text("보내는 중").foregroundStyle(.secondary)
-                }
-                ForEach(conflicts.open(for: itemID)) { record in
-                    Button("다른 기기의 값과 충돌함: 고르기") { toConflict(record.id) }
-                        .accessibilityIdentifier("item.conflict")
-                }
-            }
-            if let item = view.item {
-                Section { cells(item) }
-                reminders(ItemReminders(item))
-                if let body = item.body, !body.isEmpty {
-                    Section("본문") { Text(body) }
-                }
-            } else {
-                Text("이 앱이 읽지 못하는 값이 있습니다.").foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private func cells(_ item: Item) -> some View {
-        if case .string(let text)? = item.fields["progress"] {
-            cell("진행", ItemProgress(rawValue: text).map(ItemText.name) ?? text).accessibilityIdentifier("item.progress")
-        }
-        if let start = item.startsAt { cell("시작", ItemText.when(start)) }
-        if let end = item.endsAt { cell("끝", ItemText.when(end)) }
-        if let due = item.dueAt { cell("마감", ItemText.when(due)).accessibilityIdentifier("item.due") }
-    }
-
-    @ViewBuilder private func reminders(_ reminders: ItemReminders) -> some View {
-        if !reminders.shown.isEmpty || reminders.unread {
-            Section("리마인더") {
-                ForEach(Array(reminders.shown.enumerated()), id: \.offset) { _, at in Text(at.displayed) }
-                if reminders.unread {
-                    Text("이 iPad가 읽지 못하는 리마인더가 있습니다.").foregroundStyle(.secondary)
-                }
-                if !reminders.late.isEmpty {
-                    Text("마감 뒤에 울리는 리마인더: \(reminders.late.map(\.displayed).joined(separator: ", "))")
-                        .foregroundStyle(.red)
-                }
-            }
-        }
-    }
-
-    private func cell(_ name: String, _ value: String) -> some View {
-        LabeledContent(name, value: value).accessibilityElement(children: .combine)
     }
 }
 
@@ -280,6 +209,16 @@ enum ItemText {
     /// A kind this build does not know goes by the name the Hub gives it.
     static func name(_ kind: ItemKind) -> String {
         kinds[kind] ?? kind.rawValue
+    }
+
+    static func times(_ instants: [Instant]) -> String { instants.sorted().map(\.displayed).joined(separator: ", ") }
+
+    static func why(_ refusal: ItemEdits.Refusal) -> String {
+        switch refusal {
+        case .alreadyThere: "이미 있는 리마인더입니다."
+        case .outOfYears: "이 시각은 적을 수 없습니다."
+        case .dueOpen: "마감을 저장하거나 취소한 뒤 리마인더를 고치세요."
+        }
     }
 
     private static let kinds: [ItemKind: String] = [

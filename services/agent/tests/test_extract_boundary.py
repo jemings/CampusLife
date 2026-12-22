@@ -203,7 +203,7 @@ def replies_read(member: str) -> set[tuple[str, str]]:
 def test_whoever_reads_a_replys_text_reads_why_it_was_cut():
     """A cut answer must not pass for a whole one (#228): no caller may take the text and leave the cut."""
     reading = replies_read("text")
-    assert reading == {("qa.py", "answered"), ("classify.py", "classify"), ("lectures.py", "_hear"), ("lectures.py", "see"), ("lectures.py", "read_pages"), ("lectures.py", "note")}
+    assert reading == {("qa.py", "answered"), ("classify.py", "classify"), ("lectures.py", "_hear"), ("lectures.py", "see"), ("lectures.py", "_send_pages"), ("lectures.py", "note")}
     assert reading <= replies_read("cut")
 
 

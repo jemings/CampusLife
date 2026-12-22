@@ -60,10 +60,15 @@ final class StorageScreenTests {
         directory.appending(path: "blobs", directoryHint: .isDirectory).appending(path: sha256, directoryHint: .notDirectory)
     }
 
-    /// The feed row of every Attachment as if the Hub had put it in a backup at at, which UITestHub never does.
+    /// The feed row of every Attachment as if the Hub had put it in a backup at at, which UITestHub never does. Between
+    /// passes, as all the app does with the store is: the alarms planned again after a Capture read it on their own time, and
+    /// two connections lock each other out.
     func backUp(at: String) throws {
-        let store = try SQLiteConnection(path: directory.appending(path: "store.db").path)
-        try store.run("UPDATE entity_cache SET data = json_set(data, '$.backed_up_at', ?) WHERE entity = 'attachment'", [.text(at)])
+        try parts.link.betweenPasses {
+            let store = try SQLiteConnection(path: directory.appending(path: "store.db").path)
+            try store.execute(script: "PRAGMA busy_timeout = 5000;")
+            try store.run("UPDATE entity_cache SET data = json_set(data, '$.backed_up_at', ?) WHERE entity = 'attachment'", [.text(at)])
+        }
     }
 
     @Test func theUserIsWarnedOfWhatIsOnlyOnTheLaptopAndNothingGoesUntilTheyAgree() throws {

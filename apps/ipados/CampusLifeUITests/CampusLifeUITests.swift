@@ -44,9 +44,19 @@ final class CampusLifeUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// The button itself: one in a bar sits in an element of the same identifier, which counts as enabled whatever it is.
+    func button(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        app.buttons.matching(identifier: identifier).firstMatch
+    }
+
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
     func showing(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Whether element is gone, or goes in time: what closes, as a sheet does, is still there for a moment.
+    func gone(_ element: XCUIElement) -> Bool {
+        eventually { !element.exists }
     }
 
     /// A sidebar row: its label's text, as the identifier reaches the label's icon too and the icon takes no tap.
@@ -70,7 +80,9 @@ final class CampusLifeUITests: XCTestCase {
         element(app, "pairing.connect").tap()
 
         XCTAssertTrue(showing(app, "https://fake-hub.invalid").waitForExistence(timeout: Self.wait))
-        XCTAssertFalse(showing(app, "아직 연결된 Hub가 없습니다.").exists)
+        XCTAssertTrue(gone(showing(app, "아직 연결된 Hub가 없습니다.")))
+        // Used, they are typed no more: a reminder tapped from here on has nothing to wait for.
+        XCTAssertTrue(eventually { (address.value as? String) != "fake-hub.invalid" }, "the address used is still typed")
     }
 
     func testACoursesPDFOpensAtItsFirstPage() {
@@ -265,7 +277,7 @@ final class CampusLifeUITests: XCTestCase {
         element(app, "conflict.resolve").tap()
 
         XCTAssertTrue(showing(app, "열린 충돌이 없습니다.").waitForExistence(timeout: Self.wait))
-        XCTAssertFalse(showing(app, "트리 정리").exists)
+        XCTAssertTrue(gone(showing(app, "트리 정리")))
         open(app, section: "notes")
         // The kept value reaches the notes list only once the Hub took the resolve and a pull brought the note back.
         let body = showing(app, "트리는 계층을 이루는 비선형 구조다.")
@@ -285,7 +297,7 @@ final class CampusLifeUITests: XCTestCase {
         accept.tap()
 
         XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
-        XCTAssertFalse(element(app, "inbox.accept").exists)
+        XCTAssertTrue(gone(element(app, "inbox.accept")))
     }
 
     /// #176 PR1: a check on the list, the Item opened from its row, and an accepted card's way to the Item it made.
@@ -300,12 +312,8 @@ final class CampusLifeUITests: XCTestCase {
         check.tap()
         XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
-        let progress = element(app, "item.progress")
-        if !progress.waitForExistence(timeout: Self.wait) {
-            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
-            XCTFail("the Item does not open")
-        }
-        XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("끝냄") }, progress.debugDescription)
+        expect(app, button(app, "item.progress"), "the Item does not open")
+        expectProgress(app, "끝냄")
 
         open(app, section: "inbox")
         let accept = element(app, "inbox.accept")
@@ -317,6 +325,147 @@ final class CampusLifeUITests: XCTestCase {
         let title = element(app, "item.title")
         XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the made Item does not open")
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
+    }
+
+    /// The picker of the progress shows name, on the button itself or on a text in it.
+    func expectProgress(_ app: XCUIApplication, _ name: String) {
+        let picker = app.descendants(matching: .any).matching(identifier: "item.progress")
+        let inside = picker.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        let shows = eventually {
+            inside.exists || picker.allElementsBoundByIndex.contains { "\($0.label) \($0.value ?? "")".contains(name) }
+        }
+        if !shows {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the progress does not show \(name)")
+        }
+    }
+
+    /// The seeded task open from its row, on the day it is due.
+    func openTask(_ app: XCUIApplication) {
+        open(app, section: "agenda")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch
+        expect(app, row, "the task is not on the list")
+        row.tap()
+        expect(app, element(app, "item.title"), "the Item does not open")
+    }
+
+    /// The due time of the seeded task open in its edit, where it is 2026-03-05 10:00.
+    func editDue(_ app: XCUIApplication) {
+        openTask(app)
+        element(app, "item.due.edit").tap()
+        expect(app, app.datePickers.firstMatch, "the due time does not open")
+    }
+
+    /// Picks day of the month the calendar shows, below 10 as the time shown has the numbers from there on. Its days are
+    /// named in full, as "Friday, March 6" or "3월 6일 금요일".
+    func pick(_ app: XCUIApplication, day: Int) {
+        let named = NSPredicate(format: "label MATCHES %@", "(.*\\D)?\(day)(\\D.*)?")
+        let shown = app.datePickers.firstMatch.descendants(matching: .any).matching(named).firstMatch
+        expect(app, shown, "the calendar shows no day \(day)")
+        shown.tap()
+    }
+
+    /// What the due time picked does to the reminders. It is under the calendar, and a row out of sight may not be there.
+    func moved(_ app: XCUIApplication) -> XCUIElement {
+        let moved = reveal(app, element(app, "edit.moved"))
+        expect(app, moved, "the day is not picked")
+        return moved
+    }
+
+    /// #176 PR2: a task checked on the list, opened, and its due time moved with its reminder.
+    func testACheckedTasksDueTimeIsMovedWithItsReminder() {
+        let app = launch()
+        open(app, section: "agenda")
+        let check = app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch
+        expect(app, check, "the task is not on the list")
+        check.tap()
+        XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
+
+        editDue(app)
+        pick(app, day: 6)
+        let moved = moved(app)
+        XCTAssertTrue(eventually { moved.label.contains("옮긴 리마인더: 2026-03-06 08:00") }, moved.label)
+        element(app, "edit.save").tap()
+
+        XCTAssertTrue(gone(element(app, "edit.save")), "the edit does not close")
+        let due = element(app, "item.due")
+        XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-06 10:00") }, due.debugDescription)
+        expect(app, showing(app, "2026-03-06 08:00"), "the reminder did not move")
+    }
+
+    /// #176 decision 3: a due time picked goes only as the user says so. The sheet is not pulled down, nothing beside it
+    /// takes the window, and it asks as it is closed.
+    func testADueTimeBeingPickedIsNotSwipedAwayAndItsCloseAsksFirst() {
+        let app = launch()
+        let inbox = app.staticTexts.matching(identifier: "sidebar.inbox").firstMatch
+        expect(app, inbox, "no sidebar")
+        // Where it is on the screen: with the sheet over it, it may not be asked for.
+        let beside = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: inbox.frame.midX, dy: inbox.frame.midY))
+        editDue(app)
+        pick(app, day: 6)
+        let moved = moved(app)
+
+        pullDown(app, sheet: "마감")
+        XCTAssertFalse(eventually(within: 5) { !moved.exists }, "the edit was swiped away")
+        beside.tap()
+        XCTAssertFalse(eventually(within: 5) { !moved.exists }, "a section beside the sheet took the window")
+        element(app, "edit.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the edit closes without asking")
+        XCTAssertTrue(moved.exists, "the edit is gone")
+        discard.tap()
+
+        XCTAssertTrue(gone(moved), "the edit does not close")
+        let due = element(app, "item.due")
+        XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-05 10:00") }, due.debugDescription)
+    }
+
+    /// #176 decision 3: a reminder of another Item, tapped while a due time is picked, waits until the edit is closed, and
+    /// then its Item opens.
+    func testAReminderTappedWhileADueTimeIsPickedWaitsForTheEdit() {
+        let app = launch(later: "tap-note")
+        editDue(app)
+        let title = element(app, "item.title")
+        XCTAssertTrue(title.label.contains("트리 복습"), title.label)
+        pick(app, day: 6)
+        _ = moved(app)
+
+        comes()
+
+        let waiting = element(app, "window.waiting")
+        expect(app, waiting, "the window does not say an Item waits")
+        element(app, "edit.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the edit closes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(waiting), "the window still says an Item waits")
+        expect(app, title, "no Item shows")
+        XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
+    }
+
+    /// #176 PR2: the progress and the reminders, each edited where it shows.
+    func testATasksProgressAndRemindersAreEditedOnItsScreen() {
+        let app = launch()
+        openTask(app)
+        let progress = button(app, "item.progress")
+        expect(app, progress, "no progress to choose")
+        progress.tap()
+        let blocked = app.buttons["막힘"]
+        expect(app, blocked, "the choices do not open")
+        blocked.tap()
+        XCTAssertTrue(gone(app.buttons["끝냄"]), "the choices do not close")
+        expectProgress(app, "막힘")
+
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "2026-03-05 08:00 리마인더 지우기")).firstMatch
+        expect(app, remove, "the reminder cannot be removed")
+        remove.tap()
+        XCTAssertTrue(gone(remove), "the reminder stays")
+
+        element(app, "item.reminder.add").tap()
+        expect(app, app.datePickers.firstMatch, "no reminder can be added")
+        element(app, "edit.save").tap()
+        let added = app.buttons.matching(NSPredicate(format: "label == %@", "2026-03-05 10:00 리마인더 지우기")).firstMatch
+        expect(app, added, "the reminder is not added")
     }
 
     /// #219 re-review 1: a check that fails while the user is elsewhere is told as they come back, whichever sections they
@@ -343,7 +492,7 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "notes")
         open(app, section: "agenda")
         expect(app, check, "the list does not come back")
-        XCTAssertTrue(eventually { !failed.exists }, "a failure seen and left is said again")
+        XCTAssertTrue(gone(failed), "a failure seen and left is said again")
     }
 
     /// The app against the seeded Hub, on the day the task is due, doing later each time comes(_:) says.
@@ -380,10 +529,8 @@ final class CampusLifeUITests: XCTestCase {
         return title
     }
 
-    /// #219 review 1: a reminder tapped while a conflict is written anew leaves the text, says its Item waits, and opens
-    /// it once the text is gone.
-    func testAReminderTappedWhileAConflictIsWrittenAnewWaitsForTheText() {
-        let app = launch(later: "tap")
+    /// The seeded record open, with text written anew in it.
+    func writeAnew(_ app: XCUIApplication, _ typed: String) -> XCUIElement {
         open(app, section: "conflicts")
         let record = showing(app, "트리 정리")
         expect(app, record, "the record is not on the list")
@@ -394,14 +541,139 @@ final class CampusLifeUITests: XCTestCase {
         let text = app.textViews.firstMatch
         expect(app, text, "there is nothing to write in")
         text.tap()
-        text.typeText("merged ")
+        text.typeText(typed)
+        return text
+    }
+
+    /// Pulls the sheet titled title down from its bar, as a hand pulls a sheet away: a swipe that starts on a button there
+    /// is a tap on it, and a short one within the title does not reach the sheet's dismissal.
+    func pullDown(_ app: XCUIApplication, sheet title: String) {
+        let bar = app.navigationBars[title]
+        expect(app, bar, "no sheet \(title)")
+        let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 700)), withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// #219 review 1: a reminder tapped while a conflict is written anew leaves the text, says its Item waits, and opens
+    /// it once the text is gone.
+    func testAReminderTappedWhileAConflictIsWrittenAnewWaitsForTheText() {
+        let app = launch(later: "tap")
+        let text = writeAnew(app, "merged ")
 
         comes()
 
         expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
         XCTAssertTrue((text.value as? String ?? "").contains("merged "), "the text is gone")
         app.buttons["닫기"].firstMatch.tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the sheet does not ask")
+        discard.tap()
         expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    /// #219 review 9: what is written anew for a conflict goes only as the user says so, neither pulled down nor closed.
+    func testAConflictWrittenAnewIsNotSwipedAwayAndItsCloseAsksFirst() {
+        let app = launch()
+        let text = writeAnew(app, "merged ")
+
+        pullDown(app, sheet: "충돌 비교")
+        XCTAssertFalse(eventually(within: 5) { !text.exists }, "the text was swiped away")
+        app.buttons["닫기"].firstMatch.tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the sheet closes without asking")
+        XCTAssertTrue((text.value as? String ?? "").contains("merged "), "the text is gone")
+
+        discard.tap()
+        XCTAssertTrue(gone(element(app, "conflict.resolve")), "the sheet does not close")
+    }
+
+    /// #219 review 9: a title typed for a capture is the window's. A tapped reminder waits for it, the user finds it again
+    /// after going elsewhere, and the Item made of it lets the way go.
+    func testATitleTypedForACaptureHoldsAWayAndIsThereAgainAfterGoingElsewhere() {
+        let app = launch(later: "tap")
+        open(app, section: "inbox")
+        let title = element(app, "inbox.making.title")
+        expect(app, title, "the memo is not in the Inbox")
+        title.tap()
+        title.typeText("room")
+
+        comes()
+
+        let waiting = element(app, "window.waiting")
+        expect(app, waiting, "the window does not say an Item waits")
+        XCTAssertEqual(title.value as? String, "room")
+
+        // A row the keyboard does not cover.
+        open(app, section: "capture")
+        XCTAssertTrue(gone(title), "the Inbox does not go")
+        open(app, section: "inbox")
+        expect(app, title, "the Inbox does not come back")
+        XCTAssertEqual(title.value as? String, "room")
+
+        comes()
+        expect(app, waiting, "the title found again holds no way")
+        element(app, "inbox.making.make").tap()
+        expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    /// #219 review 9: so is what is typed to reach the Hub.
+    func testAnAddressTypedForTheHubHoldsAWayAndIsThereAgainAfterGoingElsewhere() {
+        let app = launch(later: "tap")
+        open(app, section: "link")
+        let address = element(app, "pairing.url")
+        expect(app, address, "no address to type")
+        address.tap()
+        address.typeText("other-hub.invalid")
+
+        comes()
+
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+        XCTAssertEqual(address.value as? String, "other-hub.invalid")
+        // A row the keyboard does not cover.
+        open(app, section: "capture")
+        XCTAssertTrue(gone(address), "\"Hub 연결\" does not go")
+        open(app, section: "link")
+        expect(app, address, "\"Hub 연결\" does not come back")
+        XCTAssertEqual(address.value as? String, "other-hub.invalid")
+    }
+
+    /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
+    /// the user, who is told that they go nowhere.
+    func testASuggestionDecidedElsewhereWhileItIsEditedKeepsTheEdits() {
+        let app = launch(later: "decide")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+
+        comes()
+
+        expect(app, element(app, "accept.decided"), "the editor does not say that the card was decided")
+        XCTAssertTrue((title.value as? String ?? "").contains(" 2"), "the edits are gone")
+        XCTAssertFalse(button(app, "accept.send").isEnabled)
+        element(app, "accept.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the editor does not ask")
+        discard.tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+    }
+
+    /// The system makes a window again on "할 일" itself: it is a window that shows the list, so it answers a check.
+    func testACheckIsAnsweredInAWindowMadeAgainOnTheList() {
+        let app = launch()
+        let check = app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch
+        XCTAssertTrue(relaunched(app, showing: check) { open(app, section: "agenda") }, "the list did not come back")
+        check.tap()
+        expect(app, element(app, "agenda.answer"), "the window made again answers no check")
+
+        // The state kept last is what the next test's window opens with.
+        XCTAssertTrue(
+            relaunched(app, showing: showing(app, "https://fake-hub.invalid")) { open(app, section: "link") }, "the list is still kept"
+        )
     }
 
     func testAReminderTappedWhileASuggestionIsEditedWaitsForTheEdits() {
@@ -433,7 +705,7 @@ final class CampusLifeUITests: XCTestCase {
         comes()
 
         expect(app, element(app, "item.title"), "the reminder does nothing")
-        XCTAssertFalse(element(app, "note.title").exists)
+        XCTAssertTrue(gone(element(app, "note.title")))
     }
 
     /// #219 re-review 2: a text cleared to be typed again is still being written; closed, the editor lets the way go.
@@ -468,7 +740,7 @@ final class CampusLifeUITests: XCTestCase {
         comes()
         expect(app, waiting, "the window does not say an Item waits")
         element(app, "window.decline").tap()
-        XCTAssertTrue(eventually { !waiting.exists }, "the declined way still waits")
+        XCTAssertTrue(gone(waiting), "the declined way still waits")
 
         comes()
         expect(app, waiting, "a second reminder does not wait")
@@ -528,7 +800,7 @@ final class CampusLifeUITests: XCTestCase {
         // The state kept last is what the next test's window opens with.
         let closed = relaunched(app, showing: showing(app, "https://fake-hub.invalid")) {
             if title.exists { app.buttons["BackButton"].firstMatch.tap() }
-            XCTAssertTrue(eventually { !title.exists }, "the Item does not close")
+            XCTAssertTrue(gone(title), "the Item does not close")
             open(app, section: "link")
         }
         XCTAssertTrue(closed, "the Item closed is still kept")
@@ -576,12 +848,7 @@ final class CampusLifeUITests: XCTestCase {
         title.tap()
         title.typeText(" 2")
 
-        // A long drag down from the sheet's title, as a hand pulls a sheet away: a swipe that starts on its "수락" button
-        // is a tap on it, and a short one within the title does not reach the sheet's dismissal.
-        let bar = app.navigationBars["새 항목: 트리 순회 정리"]
-        XCTAssertTrue(bar.waitForExistence(timeout: Self.wait))
-        let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 700)), withVelocity: .fast, thenHoldForDuration: 0)
+        pullDown(app, sheet: "새 항목: 트리 순회 정리")
         if !title.waitForExistence(timeout: Self.wait) {
             print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
             XCTFail("the editor with a change was swiped away")
@@ -592,7 +859,7 @@ final class CampusLifeUITests: XCTestCase {
         let discard = showing(app, "버리기")
         XCTAssertTrue(discard.waitForExistence(timeout: Self.wait))
         discard.tap()
-        XCTAssertFalse(element(app, "accept.send").waitForExistence(timeout: 2))
+        XCTAssertTrue(gone(element(app, "accept.send")), "the editor does not close")
 
         let evidence = element(app, "inbox.evidence")
         XCTAssertTrue(evidence.waitForExistence(timeout: Self.wait))
@@ -633,7 +900,7 @@ final class CampusLifeUITests: XCTestCase {
         pick.tap()
 
         XCTAssertTrue(element(app, "accept.due_at").waitForExistence(timeout: Self.wait), "no date after 날짜 고르기")
-        let send = element(app, "accept.send")
+        let send = button(app, "accept.send")
         XCTAssertTrue(send.isEnabled)
         send.tap()
         XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
@@ -654,13 +921,13 @@ final class CampusLifeUITests: XCTestCase {
 
         let again = element(app, "inbox.again")
         XCTAssertTrue(again.waitForExistence(timeout: Self.wait), "no 다시 결정 on the refused card")
-        XCTAssertFalse(element(app, "inbox.accept").exists)
-        XCTAssertFalse(element(app, "inbox.edit").exists)
-        XCTAssertFalse(element(app, "inbox.dismiss").exists)
+        XCTAssertTrue(gone(element(app, "inbox.accept")))
+        XCTAssertTrue(gone(element(app, "inbox.edit")))
+        XCTAssertTrue(gone(element(app, "inbox.dismiss")))
         again.tap()
         XCTAssertTrue(element(app, "inbox.accept").waitForExistence(timeout: Self.wait))
         XCTAssertTrue(element(app, "inbox.dismiss").exists)
-        XCTAssertFalse(element(app, "inbox.again").exists)
+        XCTAssertTrue(gone(element(app, "inbox.again")))
     }
 
     /// #16 PR8c re-review: an excerpt whose body did not come offers "다시 시도", and that brings it.
@@ -674,7 +941,7 @@ final class CampusLifeUITests: XCTestCase {
         retry.tap()
 
         XCTAssertTrue(showing(app, "3월 16일까지").waitForExistence(timeout: Self.wait), "the excerpt did not come on 다시 시도")
-        XCTAssertFalse(element(app, "inbox.retry").exists)
+        XCTAssertTrue(gone(element(app, "inbox.retry")))
     }
 
     /// The UI test runner never answers the permission dialog, so this simulator has not been asked.
@@ -793,7 +1060,7 @@ final class CampusLifeUITests: XCTestCase {
         alert.buttons["지우기"].tap()
 
         XCTAssertTrue(showing(app, "원본 1개를 지웠습니다.").waitForExistence(timeout: Self.wait), "nothing says the original went")
-        XCTAssertFalse(showing(app, "Hub 백업에 들지 않은 원본").exists, "the original is still planned")
+        XCTAssertTrue(gone(showing(app, "Hub 백업에 들지 않은 원본")), "the original is still planned")
         open(app, section: "capture")
         XCTAssertTrue(showing(app, "아직 담은 것이 없습니다").waitForExistence(timeout: Self.wait), "the Capture whose original went stays")
     }

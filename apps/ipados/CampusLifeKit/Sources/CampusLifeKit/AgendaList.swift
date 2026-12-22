@@ -117,13 +117,13 @@ public struct ItemReminders: Sendable, Hashable {
     public let shown: [Instant]
     /// Those that ring after the due time.
     public let late: [Instant]
-    /// The Item holds one this build cannot read.
+    /// The Item holds some this build cannot read, which are the Hub's to edit.
     public let unread: Bool
 
     public init(_ item: Item) {
-        let held: [JSONValue] = if case .array(let held)? = item.fields["reminders"] { held } else { [] }
-        shown = held.compactMap { try? $0.decoded(as: Instant.self) }.sorted()
+        let held = item.fields["reminders"] ?? .null
+        shown = ItemEdits.readable(held).sorted()
         late = (try? Reminders.late(dueAt: item.dueAt, reminders: shown)) ?? []
-        unread = shown.count < held.count
+        unread = ItemEdits.held(held) == nil
     }
 }

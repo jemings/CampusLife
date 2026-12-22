@@ -506,12 +506,15 @@ def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
     )
 
 
-def _held_for_approval(tx: Tx, target: PurgeTarget) -> list[str]:
-    """The jobs on what the purge removes that await the user's approval (jobs.awaiting_approval). One its Blobs'
-    going releases ends there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again
-    what waited for it, such as a lecture note, and which the next runner's pass runs."""
-    rows = tx.execute(f"SELECT id FROM processing_jobs WHERE state = :blocked AND {_ON_TARGET} ORDER BY rowid", {**_on(target), "blocked": JobState.BLOCKED.value})
-    return [job_id for (job_id,) in rows if jobs.awaiting_approval(jobs.get(tx, job_id))]
+def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
+    """The jobs on what the purge removes that await the user's approval (jobs.awaiting_approval), and the lecture notes
+    (a job about an Item) that have yet to be written, in whatever state they wait. One its Blobs' going releases ends
+    there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again what waited for it,
+    such as a lecture note, or the note of what is left (#233 decision 16), and which the next runner's pass runs."""
+    rows = tx.execute(f"SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:waiting)) AND {_ON_TARGET} ORDER BY rowid",
+                      {**_on(target), "waiting": json.dumps([*UNFINISHED_JOBS, JobState.BLOCKED.value])})
+    return [job.id for job in (jobs.get(tx, job_id) for (job_id,) in rows)
+            if jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
@@ -522,7 +525,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only what was written from what goes can go with it")
     now = now_instant()
-    held = _held_for_approval(tx, target)
+    waited_for = _waited_for(tx, target)
     _forget_approvals(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
     cancelled = _cancel_jobs_on(tx, target)
@@ -542,7 +545,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
             store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
     target = replace(target, uploads=tuple(end_uploads_of(tx, target.blobs)))
-    for job_id in held:
+    for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
             jobs.owe_end_hooks(tx, job_id)
     journal_id = str(uuid.uuid4())

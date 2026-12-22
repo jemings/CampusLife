@@ -245,7 +245,86 @@ final class AgendaAppTests {
         #expect(try await eventually { says(window) == "'트리 복습' 끝냄으로 표시했습니다." })
     }
 
+    /// The Item task as the screen draws it.
+    func drawn() throws -> AgendaModel.ItemDrawn {
+        let shown: AgendaModel.ItemDrawn? = if case .here(let item) = services.agenda.state.shown(Self.task) { item } else { nil }
+        return try #require(shown)
+    }
+
+    static func minute(_ date: String, _ time: String) throws -> DisplayedMinute {
+        DisplayedMinute(date: try CalendarDate(parsing: date), time: try WallTime(parsing: time))
+    }
+
+    /// #176 decision 1: what is picked is of its window; what is stored is of the device, and shows in every window.
+    @Test func aDueTimeIsPickedInOneWindowAndMovesInEveryOneOnceItIsStored() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        first.open(Self.task)
+        second.open(Self.task)
+
+        first.startDue(of: try drawn())
+        first.pickDue(try Self.minute("2026-03-07", "10:00"))
+        #expect(try first.state.due?.picked == Self.minute("2026-03-07", "10:00"))
+        #expect(second.state.due == nil)
+        second.startReminder(of: try drawn())
+        #expect(second.state.reminder != nil)
+        #expect(first.state.reminder == nil)
+
+        first.saveDue()
+        #expect(try await eventually { first.state.due == nil })
+        #expect(try await eventually { bucket() == .thisWeek })
+        #expect(second.state.reminder != nil)
+        #expect(second.state.openItem == Self.task)
+    }
+
+    /// #205: the edit stays as it was picked, and VoiceOver is told once though the window shows the Item, not the list.
+    @Test func aDueTimeNotStoredKeepsWhatWasPickedAndIsToldOnce() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.startDue(of: try drawn())
+        window.pickDue(try Self.minute("2026-03-07", "10:00"))
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+
+        window.saveDue()
+
+        #expect(try await eventually { window.state.due?.saving == .failed })
+        #expect(try window.state.due?.picked == Self.minute("2026-03-07", "10:00"))
+        #expect(try await eventually { !told.texts.isEmpty })
+        #expect(told.texts == ["'트리 복습' 고친 것을 저장하지 못했습니다. 다시 고치세요."])
+        #expect(bucket() == .today)
+    }
+
+    /// The sheet is over the Item's screen, which changes under it as the Item goes to the trash on another device.
+    @Test func aPullThatTakesTheItemAwayLeavesTheEditOpenOverIt() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, host) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.startDue(of: try drawn())
+        window.pickDue(try Self.minute("2026-03-07", "10:00"))
+        #expect(try await eventually { host.presentedViewController != nil })
+
+        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: true))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.shown(Self.task) == .missing })
+
+        #expect(try await !eventually(times: 20) { window.state.due == nil })
+        #expect(host.presentedViewController != nil)
+    }
+
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
+
+    static func line(_ answer: AgendaWindow.Line.Answer, others: Int = 0) -> AgendaWindow.Line { AgendaWindow.Line(answer, others: others) }
 
     /// What window says under its list.
     func says(_ window: AgendaWindowScreen) -> String? {
@@ -263,6 +342,7 @@ final class AgendaAppTests {
             AgendaView(
                 screen: services.agenda, window: window, conflicts: services.conflicts, announcer: services.announcer, toConflict: { _ in }
             )
+            .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
             .environment(\.scenePhase, phase)
         )
     }
@@ -327,6 +407,64 @@ final class AgendaAppTests {
         #expect(told.texts == ["'트리 복습' 저장하지 못했습니다. 다시 누르세요."])
     }
 
+    /// #219 re-review of Fix 2: drawn behind, the line was on no screen, so going elsewhere from there leaves it to be said.
+    @Test func aFailureDrawnWhileTheAppWasBehindIsNotSeenAsTheWindowGoesElsewhere() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .background))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+        let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
+
+        let before = window.state
+        window.check(row)
+        #expect(try await eventually { says(window) == failed })
+        #expect(try await !eventually(times: 20) { drew(failed, in: window, since: before) })
+        window.leave()
+        window.enter()
+
+        // The list takes that a failure was seen in a later turn.
+        #expect(try await !eventually(times: 20) { says(window) != failed })
+    }
+
+    /// The app's root drawn on the simulator's screen as a window in phase, which keeps text.
+    func root(_ text: WindowText, in phase: ScenePhase) -> AnyView {
+        AnyView(RootView(services: services, text: text).environment(\.scenePhase, phase))
+    }
+
+    /// A tapped reminder brings the app to the front: a window that holds text says then that the Item waits.
+    @Test func aWindowWithTextThatComesToTheFrontSaysThatTheItemWaits() async throws {
+        let text = WindowText(routes: services.routes, announcer: services.announcer)
+        text.changed(UUID())
+        let (shown, host) = try show(root(text, in: .background))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
+
+        host.rootView = root(text, in: .active)
+
+        #expect(try await eventually { told.texts == [WindowText.waiting] })
+    }
+
+    /// The same reminder tapped once more is asked for once more, though the Item that waits is the same.
+    @Test func aWindowWithTextSaysAgainThatTheItemWaitsAsItsReminderIsTappedAgain() async throws {
+        let text = WindowText(routes: services.routes, announcer: services.announcer)
+        text.changed(UUID())
+        let (shown, host) = try show(root(text, in: .active))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+
+        for times in 1...2 {
+            presenter.tapped("reminder:\(Self.task):1772496000000")
+            #expect(try await eventually { told.texts == Array(repeating: WindowText.waiting, count: times) })
+        }
+    }
+
     /// #219 re-review 6: VoiceOver is told that an Item waits, once for each reminder tapped, by a window in front alone.
     @Test func anItemThatWaitsIsToldOnceForEachTapThoughTwoWindowsKeepItWaiting() async throws {
         let first = WindowText(routes: services.routes, announcer: services.announcer)
@@ -375,12 +513,23 @@ final class AgendaAppTests {
     }
 
     @Test func theLineNamesTheItemAndVoiceOverHearsItOnceTheCheckIsStoredOrFailed() {
-        #expect(AgendaRows.text(.storing(Self.press("보고서"))) == "'보고서' 저장하는 중")
-        #expect(AgendaRows.announcement(.storing(Self.press("보고서"))) == nil)
-        #expect(AgendaRows.text(.stored(Self.press("보고서"))) == "'보고서' 끝냄으로 표시했습니다.")
-        #expect(AgendaRows.announcement(.stored(Self.press("보고서")))?.contains("되돌리기") == true)
-        #expect(AgendaRows.text(.failed(Self.press("보고서"))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
-        #expect(AgendaRows.announcement(.failed(Self.press("보고서"))) == AgendaRows.text(.failed(Self.press("보고서"))))
+        let press = Self.press("보고서")
+        #expect(AgendaRows.text(Self.line(.storing(press))) == "'보고서' 저장하는 중")
+        #expect(AgendaRows.announcement(Self.line(.storing(press))) == nil)
+        #expect(AgendaRows.text(Self.line(.stored(press))) == "'보고서' 끝냄으로 표시했습니다.")
+        #expect(AgendaRows.announcement(Self.line(.stored(press)))?.contains("되돌리기") == true)
+        #expect(AgendaRows.text(Self.line(.failed(press))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.announcement(Self.line(.failed(press))) == AgendaRows.text(Self.line(.failed(press))))
+    }
+
+    /// The failures the line does not name are counted on it, for VoiceOver too.
+    @Test func theLineSaysHowManyFailuresItDoesNotName() {
+        let press = Self.press("보고서")
+        #expect(AgendaRows.text(Self.line(.failed(press), others: 2)) == "'보고서' 외 2개 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.text(Self.line(.stored(press), others: 1)) == "'보고서' 끝냄으로 표시했습니다. 저장하지 못한 것이 1개 있습니다.")
+        #expect(AgendaRows.text(Self.line(.storing(press), others: 1)) == "'보고서' 저장하는 중. 저장하지 못한 것이 1개 있습니다.")
+        #expect(AgendaRows.announcement(Self.line(.stored(press), others: 1))?.contains("저장하지 못한 것이 1개") == true)
+        #expect(AgendaRows.text(Self.line(.unsaved(press), others: 1)) == "'보고서' 외 1개 고친 것을 저장하지 못했습니다. 다시 고치세요.")
     }
 
     @Test func theRowSaysWhatItIsWhenAndThatItIsCancelled() async throws {
@@ -400,8 +549,12 @@ final class AgendaAppTests {
         #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
     }
 
-    /// Pulls change into the store the services opened, on a connection of its own.
+    /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.
     private func pull(_ change: Change) throws {
+        try parts.link.betweenPasses { try pulled(change) }
+    }
+
+    private func pulled(_ change: Change) throws {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
