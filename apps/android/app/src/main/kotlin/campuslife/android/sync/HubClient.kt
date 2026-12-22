@@ -170,6 +170,7 @@ class HubClient(
             client.newCall(request).execute().use { response ->
                 val from = response.header(HUB_ID) ?: throw HubTrouble.NotReached("$what: ${response.code} without $HUB_ID")
                 if (from != hubId) throw HubTrouble.OtherHub(from)
+                response.headers.getDate("Date")?.let { onDate(it.toInstant()) }
                 return handle(response, what)
             }
         } catch (trouble: HubTrouble) {
