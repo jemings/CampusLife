@@ -297,7 +297,7 @@ public struct SaveLayer: Sendable, Hashable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         mutationID = try container.decode(String.self, forKey: .mutationID)
         layer = try container.decode(LayerRevision.self, forKey: .layer)
-        baseStrokes = try container.decodeIfPresent(String.self, forKey: .baseStrokes)
+        baseStrokes = try container.decode(String?.self, forKey: .baseStrokes)
     }
 
     public func encode(to encoder: any Encoder) throws {
