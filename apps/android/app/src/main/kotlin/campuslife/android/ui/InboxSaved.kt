@@ -82,7 +82,18 @@ private fun saved(value: CellValue): String = when (value) {
 private fun changeOf(line: String): Pair<Cell, CellValue>? {
     val cell = Cell.entries.firstOrNull { it.name == line.substringBefore("=") } ?: return null
     val value = restored(line.substringAfter("=", "")) ?: return null
-    return (cell to value).takeIf { value == CellValue.Empty || cell.takes.isInstance(value) }
+    return (cell to value).takeIf { value == CellValue.Empty || cell.takes(value) }
+}
+
+/** Whether [value] is of the kind this cell takes, which AcceptForm requires of a change. */
+private fun Cell.takes(value: CellValue): Boolean = when (this) {
+    Cell.STARTS_AT, Cell.DUE_AT, Cell.ENDS_AT -> value is CellValue.When
+    Cell.ALL_DAY -> value is CellValue.Flag
+    Cell.PROGRESS -> value is CellValue.OfProgress
+    Cell.PRIORITY -> value is CellValue.OfPriority
+    Cell.TITLE, Cell.BODY, Cell.CATEGORY, Cell.PLACE_TEXT, Cell.URL, Cell.DUE_TEXT, Cell.ELIGIBILITY_TEXT, Cell.DOCUMENTS_TEXT,
+    Cell.SCOPE_TEXT, Cell.SUBMISSION,
+    -> value is CellValue.Text
 }
 
 private fun restored(saved: String): CellValue? {
