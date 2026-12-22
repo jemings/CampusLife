@@ -28,7 +28,7 @@ struct AgendaView: View {
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         .onChange(of: line, initial: true) { _, line in window.showed(line) }
         .onChange(of: phase == .active ? line : nil, initial: true) { _, line in
-            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
+            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
     }
 
@@ -85,7 +85,7 @@ struct AgendaRows: View {
     /// down.
     private func answer(_ line: AgendaWindow.Line) -> some View {
         HStack {
-            if case .failed = line {
+            if case .failed = line.answer {
                 Text(Self.text(line)).foregroundStyle(.red).accessibilityIdentifier("agenda.failed")
             } else {
                 Text(Self.text(line)).accessibilityIdentifier("agenda.answer")
@@ -136,7 +136,7 @@ struct AgendaRows: View {
     }
 
     static func text(_ line: AgendaWindow.Line) -> String {
-        switch line {
+        switch line.answer {
         case .storing(let press): "'\(press.title)' 저장하는 중"
         case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다."
         case .failed(let press): "'\(press.title)' 저장하지 못했습니다. 다시 누르세요."
@@ -145,7 +145,7 @@ struct AgendaRows: View {
 
     /// What VoiceOver says as line comes; nil for one that only waits.
     static func announcement(_ line: AgendaWindow.Line) -> String? {
-        switch line {
+        switch line.answer {
         case .storing: nil
         case .stored: "\(text(line)) 목록 아래에 되돌리기 버튼이 있습니다."
         case .failed: text(line)

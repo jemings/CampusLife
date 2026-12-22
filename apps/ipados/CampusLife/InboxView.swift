@@ -6,6 +6,7 @@ import Wire
 /// drawn up to Inbox.shownRows with how many more there are.
 struct InboxView: View {
     @ObservedObject var screen: InboxScreen
+    @ObservedObject var window: InboxWindow
     /// Opens a pdf_page in "Hub의 자료".
     let jump: (Locator) -> Void
     /// Opens the Item an accepted card made or changed.
@@ -19,7 +20,7 @@ struct InboxView: View {
             if !screen.cards.isEmpty {
                 Section("검토할 제안") {
                     ForEach(screen.cards.prefix(Inbox.shownRows)) { card in
-                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
+                        CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
                     more(screen.cards.count)
                 }
@@ -35,7 +36,7 @@ struct InboxView: View {
             if !screen.decided.isEmpty {
                 Section("이 기기에서 결정한 것") {
                     ForEach(screen.decided) { card in
-                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
+                        CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
                 }
             }
@@ -43,8 +44,8 @@ struct InboxView: View {
         .navigationTitle("Inbox")
         .onAppear { screen.reload() }
         .sheet(isPresented: editorOpen) {
-            if let card = screen.edited, let editor = AcceptEditor(card: card, leave: { screen.closeEditor() }) {
-                AcceptSheet(screen: screen, editor: editor, card: card)
+            if let open = window.open {
+                AcceptSheet(window: window, editor: open.editor, card: open.card)
             }
         }
         .alert(notice ?? "", isPresented: noticed) {
@@ -69,7 +70,7 @@ struct InboxView: View {
 
     /// The editor is open while the card it edits takes a decision; a swipe that closes it is the editor's own close.
     private var editorOpen: Binding<Bool> {
-        Binding(get: { screen.edited != nil }, set: { if !$0 { screen.closeEditor() } })
+        Binding(get: { window.open != nil }, set: { if !$0 { window.close() } })
     }
 
     private var noticed: Binding<Bool> {
@@ -81,6 +82,8 @@ struct InboxView: View {
 struct CardRow: View {
     @ObservedObject var screen: InboxScreen
     let card: Review.Card
+    /// Opens the accept editor on card.
+    let edit: () -> Void
     let jump: (Locator) -> Void
     let toItem: (String) -> Void
 
@@ -116,7 +119,7 @@ struct CardRow: View {
                             .accessibilityIdentifier("inbox.accept")
                     }
                     if let form = card.form, !form.cells.isEmpty {
-                        Button("고쳐서 수락") { screen.edit(card) }
+                        Button("고쳐서 수락", action: edit)
                             .accessibilityIdentifier("inbox.edit")
                     }
                     Button("거절", role: .destructive) { screen.dismiss(card) }
@@ -223,8 +226,10 @@ struct CaptureRow: View {
                 }
                 TextField("제목", text: $title)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("inbox.making.title")
                 Button("항목 만들기") { screen.make(capture, title: title, kind: kind) }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("inbox.making.make")
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -246,16 +251,10 @@ struct CaptureRow: View {
 /// The accept form: each cell the Suggestion lets the user change, what the contract would refuse, and closing that
 /// asks before unsaved changes go.
 struct AcceptSheet: View {
-    @ObservedObject var screen: InboxScreen
-    @StateObject var editor: AcceptEditor
+    @ObservedObject var window: InboxWindow
+    @ObservedObject var editor: AcceptEditor
     /// The card as the Inbox shows it now.
     let card: Review.Card
-
-    init(screen: InboxScreen, editor: AcceptEditor, card: Review.Card) {
-        self.screen = screen
-        _editor = StateObject(wrappedValue: editor)
-        self.card = card
-    }
 
     var body: some View {
         NavigationStack {
@@ -273,7 +272,7 @@ struct AcceptSheet: View {
                 case .ok?:
                     EmptyView()
                 }
-                if screen.notSent == card.id {
+                if window.notSent {
                     Text("고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요.").foregroundStyle(.red)
                         .accessibilityIdentifier("accept.notSent")
                 }
@@ -287,8 +286,8 @@ struct AcceptSheet: View {
                         .accessibilityIdentifier("accept.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("수락") { screen.acceptEdited(editor.changes) }
-                        .disabled(screen.busy || !editor.sends)
+                    Button("수락") { window.accept() }
+                        .disabled(window.busy || !editor.sends)
                         .accessibilityIdentifier("accept.send")
                 }
             }

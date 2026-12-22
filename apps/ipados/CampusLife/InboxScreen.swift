@@ -44,6 +44,9 @@ final class InboxScreen: ObservableObject {
         self.fetch = fetch
     }
 
+    /// The state of one window of its own.
+    func window() -> InboxWindow { InboxWindow(inbox: self) }
+
     var cards: [Review.Card] { shown?.cards ?? [] }
     var captures: [Wire.Capture] { shown?.captures ?? [] }
     var decided: [Review.Card] { shown?.decided ?? [] }

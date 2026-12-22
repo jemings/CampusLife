@@ -19,18 +19,29 @@ public final class AgendaWindow: @unchecked Sendable {
         public func line(over list: AgendaModel.State) -> Line? {
             guard isEntered, openItem == nil else { return nil }
             let failure = list.failures.last { !$0.seen || shown.contains($0.press.number) }
-            if let failure, failure.press.number > lastCheck?.number ?? 0 { return .failed(failure.press) }
-            return lastCheck.map { $0.phase == .storing ? .storing($0.press) : .stored($0.press) }
+            if let failure, failure.press.number > lastCheck?.number ?? 0 { return Line(.failed(failure.press)) }
+            return lastCheck.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press)) }
         }
     }
 
-    public enum Line: Sendable, Hashable {
-        /// The check waits to be stored, and can be taken back.
-        case storing(AgendaModel.Press)
-        /// The check is stored, and can be taken back.
-        case stored(AgendaModel.Press)
-        /// What was pressed was not stored.
-        case failed(AgendaModel.Press)
+    public struct Line: Sendable, Hashable {
+        public enum Answer: Sendable, Hashable {
+            /// The check waits to be stored, and can be taken back.
+            case storing(AgendaModel.Press)
+            /// The check is stored, and can be taken back.
+            case stored(AgendaModel.Press)
+            /// What was pressed was not stored.
+            case failed(AgendaModel.Press)
+        }
+
+        public let answer: Answer
+        /// The failures this window has still to say or says already, but for the one that answer names.
+        public let others: Int
+
+        public init(_ answer: Answer, others: Int = 0) {
+            self.answer = answer
+            self.others = others
+        }
     }
 
     /// "되돌리기" is "right after" its check (#117 decision 4): while it waits to be stored, and from then until a time on the
@@ -91,7 +102,7 @@ public final class AgendaWindow: @unchecked Sendable {
 
     /// The list of this window drew line under it.
     public func showed(_ line: Line?) {
-        guard case .failed(let press)? = line else { return }
+        guard case .failed(let press)? = line?.answer else { return }
         update { if $0.isEntered { $0.shown.insert(press.number) } }
     }
 
