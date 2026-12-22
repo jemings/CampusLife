@@ -32,7 +32,7 @@ struct AgendaView: View {
 }
 
 /// The list, bucket by bucket; a check on each row that takes one. A row pressed is reported through onOpen: the list
-/// opens nothing, so #15 can lay it out otherwise.
+/// opens nothing, so #178 can lay it out in another column.
 struct AgendaRows: View {
     let list: AgendaList?
     /// The Items whose check waits for a pass to let the store go.
