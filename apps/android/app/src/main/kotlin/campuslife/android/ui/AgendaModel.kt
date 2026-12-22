@@ -88,15 +88,15 @@ class AgendaModel(
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()
-        creator.clear()
+        creator.setAside()
         opened.value = itemId
     }
 
-    /** Closes what is open, the Item or the create form, as the back key does (#15 decision 19). */
-    fun close() {
-        closeItem()
-        creator.clear()
-    }
+    /**
+     * Closes what is open, the Item or the create form, as the back key does (#15 decision 19). An Item closed leaves the
+     * form it was opened over set aside.
+     */
+    fun close() = if (opened.value != null) closeItem() else creator.clear()
 
     private fun closeItem() {
         editor.clear()

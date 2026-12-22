@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The "할 일" tab's create form (#117 decision 7) as the tab's edit state: what is typed lives here, so a screen made
- * again keeps it, and it ends with [cancel], a stored save, opening an Item, or the tab left ([clear]). A save queues
+ * again keeps it, and it ends with [cancel], a stored save, or the tab left ([clear]). An Item opened over it sets it
+ * aside for the next [start] (#15 decision 15). A save queues
  * every Item of [ItemCreate.check] in one local transaction ([create], [UserData.createAll]) or, refused, queues none
  * and says why.
  *
@@ -47,6 +48,9 @@ class ItemCreator(
     data class Lost(val title: String, val count: Int)
 
     private val opened = MutableStateFlow<Form?>(null)
+
+    /** The form an Item was opened over ([setAside]). */
+    private var aside: Form? = null
     private val forms = AtomicLong()
     private val saving = MutableStateFlow<Long?>(null)
     private val losing = MutableStateFlow<Lost?>(null)
@@ -60,9 +64,23 @@ class ItemCreator(
     /** The last save that failed after its form closed; neither a form closed nor the tab left ends it, [dismissLost] does. */
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
+    /** Opens the form: the one an Item was opened over, as it was typed, or else a blank one. */
     fun start() {
         onStart()
-        opened.update { it ?: Form(forms.incrementAndGet(), ItemCreate.Draft()) }
+        val kept = aside
+        aside = null
+        opened.update { it ?: kept ?: Form(forms.incrementAndGet(), ItemCreate.Draft()) }
+    }
+
+    /**
+     * Ends the form as an Item opens, and keeps what was typed for the next [start]: a row beside the form is pressed by
+     * mistake, and nothing else tells of a form that was never saved. One being saved is not kept, as it would be made a
+     * second time; [lost] tells if it fails. One whose save just [Form.failed] is, though [saving] may still name it.
+     */
+    fun setAside() {
+        val form = opened.getAndUpdate { null } ?: return
+        val typed = form.draft != ItemCreate.Draft() || form.reminder != Reminder()
+        aside = form.takeIf { typed && (it.id != saving.value || it.failed) }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -107,9 +125,10 @@ class ItemCreator(
 
     fun cancel() = clear()
 
-    /** Ends the form and what was typed into it. */
+    /** Ends the form and what was typed into it, one set aside too. */
     fun clear() {
         opened.value = null
+        aside = null
     }
 
     fun dismissLost() {
