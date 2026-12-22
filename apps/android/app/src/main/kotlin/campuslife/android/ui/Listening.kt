@@ -144,7 +144,7 @@ private fun Controls(
                 value = at.toFloat().coerceIn(0f, length.toFloat()),
                 onValueChange = { dragged = it },
                 onValueChangeFinished = {
-                    dragged?.toLong()?.let { if (whole) actions.goTo(it) else actions.playFrom(it) }
+                    dragged?.toLong()?.let { if (whole) actions.goTo(it) else actions.seek(it) }
                     dragged = null
                 },
                 valueRange = 0f..length.toFloat(),
@@ -226,7 +226,7 @@ private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: Lect
 /** Why it does not sound, when the user did not stop it; empty when there is nothing to say. */
 internal fun saidOf(playing: Playing?, recordingNow: Boolean): List<Int> = when {
     playing == null -> emptyList()
-    playing is Playing.Unplayable -> listOfNotNull(R.string.player_absent.takeIf { false }, R.string.player_unplayable)
+    playing is Playing.Unplayable -> listOfNotNull(R.string.player_absent.takeIf { playing.absent }, R.string.player_unplayable)
     recordingNow -> listOf(R.string.player_recording)
     playing !is Playing.Paused -> emptyList()
     else -> listOfNotNull(
