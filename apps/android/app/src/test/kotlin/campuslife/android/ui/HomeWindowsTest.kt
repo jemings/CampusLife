@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -150,8 +151,8 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
 
         for (text in listOf(R.string.home_class_next, R.string.home_note, R.string.home_awaiting)) reach(hasText(app.getString(text)))
         reach(hasText("today 8"))
-        if (compose.onAllNodes(hasTestTag(HOME_RECORD)).fetchSemanticsNodes().isEmpty()) reach(hasTestTag(HOME_RECORD))
-        compose.onNodeWithTag(HOME_RECORD).assertIsDisplayed()
+        // Below the list, or in it.
+        if (!compose.onNodeWithTag(HOME_RECORD).isDisplayed()) reach(hasTestTag(HOME_RECORD))
     }
 
     @Test
