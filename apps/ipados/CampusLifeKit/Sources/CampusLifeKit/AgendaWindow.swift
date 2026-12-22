@@ -100,7 +100,7 @@ public final class AgendaWindow: @unchecked Sendable {
     public func check(_ row: AgendaList.Row) {
         guard row.checkable, !row.checked else { return }
         let check = Check(row: row, press: nextPress())
-        update { begin(check, &$0) }
+        update { $0.lastCheck = check }
         model.set(.completed, of: row) { [weak self] written in self?.ended(check, written) }
     }
 
