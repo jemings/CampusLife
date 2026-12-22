@@ -99,6 +99,18 @@ async def test_adopting_a_layer_that_lost_copies_its_last_strokes_beside_the_one
     assert (after[copy]["author_device_id"], after[copy]["has_ink"], after[copy]["drawing_blob"]) == (new, True, rows[sibling]["drawing_blob"])
 
 
+async def test_a_copy_of_a_layer_that_lost_with_nothing_on_it_holds_no_ink(bench):
+    """has_ink keeps a client on the rendition the layer is on (HARNESS "material vector")."""
+    pad, other, pdf, layer, sibling = await conflicted(bench)
+    await bench.write(other, sibling, pdf, base=(2,))
+    rows = await bench.layers()
+    await bench.send(pad, resolve(rows[sibling], rows[layer], "original"))
+    copy = new_id()
+    assert await bench.send(await add_device(bench.db), adopt(sibling, copy)) == [APPLIED]
+    after = await bench.layers()
+    assert (after[copy]["ink"], after[copy]["has_ink"]) == (set(), False)
+
+
 async def test_a_copy_that_lost_before_anything_was_written_on_it_can_be_adopted_too(bench):
     _, _, _, layer, sibling = await conflicted(bench)
     copy, again = new_id(), new_id()

@@ -193,6 +193,30 @@ async def test_a_purge_of_a_strokes_blob_takes_the_whole_page_it_is_on_so_nothin
     assert await bench.holds(pdf) and not await bench.holds(strokes)
 
 
+async def test_a_note_written_from_strokes_is_marked_when_a_purge_takes_them_and_not_their_pdf(bench, device):
+    pad, pdf, layer, other, note, apart = await add_device(bench.db), await bench.pdf(), *(new_id() for _ in range(4))
+    await attached(bench, device, pdf)
+    await bench.write(pad, layer, pdf, 1)
+    await bench.write(pad, other, pdf, 2, page=2)
+    rows = await bench.layers()
+    fields = {
+        item: {"refs": [{"key": "1", "locators": [{"v": 1, "kind": "annotation", "blob": pdf, "page": page, "layer": of, "strokes": rows[of]["strokes_blob"]}]}]}
+        for item, of, page in ((note, layer, 1), (apart, other, 2))
+    }
+    sent = await apply(bench.db, device, *(
+        {"mutation_id": new_id(), "op": "create", "entity": "item", "id": item, "data": {"kind": "note", "title": "정리", "fields": each}} for item, each in fields.items()
+    ))
+    assert [result["result"] for result in sent] == ["applied"] * 2
+
+    strokes = rows[layer]["strokes_blob"]
+    assert [each.id for each in (await bench.db.read(lambda snap: purge.plan(snap, strokes))).dependents] == [note]
+    done = await purged(bench, strokes)
+
+    assert done.marked == (note,) and await bench.holds(pdf)
+    share = await bench.db.read(lambda snap: purge.purged_share(snap, fields[note]))
+    assert (share.gone, share.total) == (1, 2)
+
+
 async def test_a_purge_leaves_none_of_the_handwritings_ids_or_hashes_outside_its_journal(bench, device):
     pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
     await bench.write(pad, layer, pdf, 1)

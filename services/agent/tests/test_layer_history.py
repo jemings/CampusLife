@@ -14,7 +14,7 @@ from handwriting_bench import Bench, add_device, adopt, new_id, resolve
 from test_capture_commit import blob_store
 from test_user_data import ITEM, create_item
 
-from campuslife_hub import backup, fsck, mutations
+from campuslife_hub import backup, fsck, handwriting, mutations
 from campuslife_hub.core import open_core
 from campuslife_hub.data_root import Layout
 from campuslife_hub.migrations import MIGRATIONS, migrate
@@ -150,3 +150,28 @@ def test_migration_0020_that_died_after_any_of_its_statements_runs_again_from_th
         migrate(conn)
         assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),) and every_row(conn) == held
         assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone() for table in LAYER_TABLES] == [(0,)] * 4
+
+
+class Planned:
+    """Runs queries and keeps the plan SQLite makes of each."""
+
+    def __init__(self, runner):
+        self.runner, self.plans = runner, []
+
+    def execute(self, sql, params=()):
+        self.plans += [row[-1] for row in self.runner.execute(f"EXPLAIN QUERY PLAN {sql}", params)]
+        return self.runner.execute(sql, params)
+
+
+@pytest.mark.parametrize("ask", [
+    lambda runner, pdf, strokes: handwriting.pages_on(runner, [pdf]),
+    lambda runner, pdf, strokes: handwriting.pages_holding(runner, strokes),
+    lambda runner, pdf, strokes: handwriting.layers_on(runner, [handwriting.Page(pdf, 1)]),
+], ids=["pages_on", "pages_holding", "layers_on"])
+async def test_what_the_policy_of_every_blob_asks_reads_no_layer_table_whole(bench, ask):
+    """policy asks for each Blob it traces, handwriting or not, and a gateway call asks it in its write transaction."""
+    pdf = await bench.pdf()
+    await bench.write(await add_device(bench.db), new_id(), pdf, 1)
+    strokes = (await bench.ink(1))[0]
+    planned = await bench.db.read(lambda snap: (spy := Planned(snap), ask(spy, pdf, strokes))[0])
+    assert planned.plans and not [step for step in planned.plans if step.startswith("SCAN") and "json_each" not in step]

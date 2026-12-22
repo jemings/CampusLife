@@ -97,7 +97,7 @@ class Sources:
     inputs: tuple[str, ...]
     """artifact:<id>: the Artifact it is a fork of, and those a saved answer was sent, cited or not."""
     cited: tuple[str, ...]
-    """blob:<sha256> or capture:<id>: the files and recordings its refs point to."""
+    """blob:<sha256> or capture:<id>: the files and recordings its refs point to, of handwriting the PDF and the strokes."""
 
 
 @dataclass(frozen=True)
@@ -259,7 +259,10 @@ def input_artifacts(fields: Mapping) -> list[str]:
 
 def sources_of(fields: Mapping) -> Sources:
     locators = [locator for ref in fields.get("refs", ()) for locator in ref["locators"]]
-    cited = [f"{anchor}:{locator[anchor]}" for locator in locators for anchor in ("blob", "capture") if anchor in locator]
+    cited = [
+        f"{anchor}:{locator[member]}"
+        for locator in locators for member, anchor in (("blob", "blob"), ("strokes", "blob"), ("capture", "capture")) if member in locator
+    ]
     return Sources(tuple(f"artifact:{artifact}" for artifact in input_artifacts(fields)), tuple(dict.fromkeys(cited)))
 
 
@@ -583,9 +586,8 @@ _JOURNALED = {
     Entity.SUGGESTION: "suggestions",
     Entity.RELATION: "relations",
     Entity.ITEM: "items",
-    Entity.ANNOTATION_LAYER: "layers",
 }
-"""The PurgeTarget member that lists the ids of each kind of entity a purge removes."""
+"""The PurgeTarget member that lists the ids of each kind of entity a purge removes, of those purged_at is asked about."""
 
 
 def purged_at(runner: Tx | Snapshot, ref: EntityRef) -> str | None:

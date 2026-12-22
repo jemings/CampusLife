@@ -4,7 +4,8 @@ import pytest
 from handwriting_bench import Bench, add_device, new_id
 from test_admin import ORIGIN, hub, log_in
 
-from campuslife_hub import mutations
+from campuslife_hub import artifacts, handwriting, jobs, mutations
+from campuslife_hub.jobs import JobSpec, Pipeline
 
 
 async def attached(core, sha256):
@@ -56,6 +57,53 @@ async def test_a_pdf_only_handwriting_holds_is_listed_downloaded_and_purged(tmp_
     assert download.headers["content-disposition"].startswith("attachment")
     assert refused == [404] * 3
     assert purged.status_code == 200 and left not in after
+
+
+async def rendition(bench, office, name):
+    """A PDF recorded as what one version of a converter made of office."""
+    pdf = await bench.pdf(name)
+    job = await bench.db.write(lambda tx: jobs.enqueue(tx, JobSpec("render.fake", f"blob:{office}", (office,), {}), Pipeline(f"fake-{name}")))
+    await bench.db.write(lambda tx: artifacts.record(tx, job, "rendition", pdf))
+    return pdf
+
+
+async def test_a_rendition_whose_ink_its_document_does_not_open_is_listed_until_it_does(tmp_path):
+    """Both renditions of a document may have ink: after a restore, or when two tablets wrote on one each."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        core = admin.core
+        bench, pad = Bench(core.db, core.blobs), await add_device(core.db)
+        office = await bench.put(b"PK synthetic deck")
+        await attached(core, office)
+        old, new = [await rendition(bench, office, name) for name in ("old", "new")]
+        layers = {old: new_id(), new: new_id()}
+        await bench.write(pad, layers[old], old, 1)
+        await bench.write(pad, layers[new], new, page=2)
+        one_with_ink = (await client.get("/handwriting")).text
+        await bench.write(pad, layers[new], new, 2, base=(), page=2)
+
+        captures, listed = (await client.get("/")).text, (await client.get("/handwriting")).text
+        statuses = [(await client.get(f"/handwriting/{sha256}/original")).status_code for sha256 in (old, new)]
+        await bench.write(pad, layers[new], new, base=(2,), page=2)
+        erased = (await client.get("/handwriting")).text
+
+    assert old not in one_with_ink and new not in one_with_ink
+    assert "렌디션 1개" in captures and 'href="/handwriting"' in captures
+    assert old in listed and new not in listed and statuses == [200, 404]
+    assert old not in erased
+
+
+async def test_the_pdf_last_written_on_is_listed_first_with_when_that_was(tmp_path, monkeypatch):
+    async with hub(tmp_path) as (_, admin):
+        core = admin.core
+        bench, pad = Bench(core.db, core.blobs), await add_device(core.db)
+        pdfs = {name: await bench.pdf(name) for name in ("first", "second")}
+        layers = {name: new_id() for name in pdfs}
+        for day, name, ink in ((1, "first", (1,)), (2, "second", (1,)), (3, "first", (1, 2))):
+            monkeypatch.setattr(handwriting, "now_instant", lambda: f"2026-03-0{day}T00:00:00.000Z")
+            assert (await bench.write(pad, layers[name], pdfs[name], *ink, base=ink[:-1] or None))["result"] == "applied"
+        listed = await core.db.read(lambda snap: handwriting.summaries(snap, handwriting.unkept_pdfs(snap)))
+    assert [(each.pdf, each.pages, each.last_saved_at[:10]) for each in listed] == [(pdfs["first"], 1, "2026-03-03"), (pdfs["second"], 1, "2026-03-02")]
 
 
 @pytest.mark.parametrize("path", ["/handwriting", f"/handwriting/{'ab' * 32}/original"])
