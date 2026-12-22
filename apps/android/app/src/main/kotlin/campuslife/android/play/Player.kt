@@ -226,7 +226,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
             was.playing == Playing.Sounding -> hush(was, playing)
             else -> now.value = was.copy(playing = playing)
         }
-        if (playing is Playing.Silent) speaker.focus.give()
+        if (playing is Playing.Silent && playing !is Playing.Undecided) speaker.focus.give()
     }
 
     /** Holding [lock]. */

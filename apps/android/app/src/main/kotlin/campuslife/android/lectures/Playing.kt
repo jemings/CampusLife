@@ -119,7 +119,7 @@ sealed interface PlayEvent {
 fun Playing.after(event: PlayEvent): Playing = if (this is Playing.Unplayable) stays(event) else when (event) {
     is PlayEvent.Asked -> if (event.ready) Playing.Sounding else Playing.Waiting()
     PlayEvent.Questioned -> if (this is Playing.Waiting) Playing.Undecided(goingOn) else this
-    PlayEvent.Agreed -> if (this is Playing.Undecided) Playing.Waiting(goingOn) else this
+    PlayEvent.Agreed -> if (this is Playing.Undecided) Playing.Waiting() else this
     PlayEvent.Ready -> if (this is Playing.Waiting) Playing.Sounding else this
     PlayEvent.Held -> if (this is Playing.Paused) this else Playing.Paused()
     is PlayEvent.Stopped -> if (this is Playing.Paused) this else Playing.Paused(event.why)
