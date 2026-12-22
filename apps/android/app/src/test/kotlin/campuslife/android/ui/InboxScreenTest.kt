@@ -100,7 +100,7 @@ class InboxScreenTest {
 
         compose.onNodeWithText(text(R.string.inbox_decide_again)).performClick()
         compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
-        assertEquals(listOf("accept ${refused.id} {}"), pressed.calls)
+        assertEquals(listOf("accept ${refused.id}"), pressed.calls)
     }
 
     @Test
@@ -954,8 +954,8 @@ class InboxScreenTest {
         val calls = mutableListOf<String>()
         var again by mutableStateOf(emptySet<String>())
 
-        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>) {
-            calls += "accept $suggestionId ${changes.mapKeys { it.key.key }}"
+        override fun accept(suggestionId: String) {
+            calls += "accept $suggestionId"
         }
 
         override fun dismiss(suggestionId: String) {

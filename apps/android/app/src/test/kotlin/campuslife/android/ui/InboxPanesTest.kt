@@ -303,7 +303,7 @@ class InboxPanesTest {
         val make = pressOf(R.string.inbox_make)
 
         compose.runOnUiThread {
-            model.type(HubRows.id(3), model.begun.value.makes.getValue(HubRows.id(3)).copy(title = "3주차 판서"))
+            model.type(HubRows.id(3)) { it.copy(title = "3주차 판서") }
             make()
         }
 

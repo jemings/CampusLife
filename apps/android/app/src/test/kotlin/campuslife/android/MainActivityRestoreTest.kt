@@ -10,7 +10,6 @@ import campuslife.android.data.CachedRow
 import campuslife.android.ui.InboxModel
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
-import campuslife.wire.ItemKind
 import campuslife.wire.Priority
 import campuslife.wire.Progress
 import java.time.LocalDate
@@ -94,9 +93,9 @@ class MainActivityRestoreTest {
         val capture = HubRows.id(2)
         cached(HubRows.capture(2, "칠판 사진"))
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        inbox.type(capture, InboxModel.Make("3주차 판서", "note"))
+        inbox.type(capture) { InboxModel.Make("3주차 판서", "note") }
         val saved = first.stopped()
-        inbox.makeItem(capture, "3주차 판서", ItemKind.NOTE)
+        inbox.makeItem(capture)
         runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
 
         val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
@@ -114,11 +113,11 @@ class MainActivityRestoreTest {
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         inbox.edit(HubRows.id(1), "세미나 정리")
         inbox.change { it.copy(changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))) }
-        inbox.type(HubRows.id(2), InboxModel.Make("3주차 판서", "note"))
+        inbox.type(HubRows.id(2)) { InboxModel.Make("3주차 판서", "note") }
         lateinit var saved: Bundle
         app.graph.db.whileBusy {
-            inbox.accept(HubRows.id(1), inbox.begun.value.edits.getValue(HubRows.id(1)).changes)
-            inbox.makeItem(HubRows.id(2), "3주차 판서", ItemKind.NOTE)
+            inbox.accept(HubRows.id(1))
+            inbox.makeItem(HubRows.id(2))
             saved = first.stopped()
         }
         runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
@@ -143,7 +142,7 @@ class MainActivityRestoreTest {
         val typed = inbox.begun.value
         lateinit var saved: Bundle
         app.graph.db.whileBusy {
-            inbox.accept(id, typed.edits.getValue(id).changes)
+            inbox.accept(id)
             saved = first.stopped()
         }
         runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
@@ -162,7 +161,7 @@ class MainActivityRestoreTest {
     @Test
     fun `a notification after the process is gone opens what it names, and what was typed is there`() {
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        app.graph.inbox.type(OTHER, InboxModel.Make("3주차 판서", "note"))
+        app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
         val typed = app.graph.inbox.begun.value
         val saved = first.stopped()
 
@@ -195,7 +194,7 @@ class MainActivityRestoreTest {
             Cell.PRIORITY to CellValue.OfPriority(Priority.HIGH),
         )
         inbox.change { it.copy(changes = typed, ownCategory = true) }
-        inbox.type(OTHER, InboxModel.Make("3주차 판서", "note"))
+        inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
         inbox.decideAgain(OTHER)
         val before = inbox.begun.value
         val saved = first.stopped()
