@@ -91,7 +91,6 @@ open class BlobFiles(private val dir: File) {
      * every copy here, so it replaces an earlier one.
      */
     fun keepUnnamed(): Int {
-        synchronized(lock) { }
         if (!dir.exists()) return 0
         val copies = Files.newDirectoryStream(dir.toPath()).use { files -> files.map { it.fileName.toString() }.filter(::isSha256) }
         if (copies.isEmpty()) return 0
