@@ -99,6 +99,17 @@ async def test_adopting_a_layer_that_lost_copies_its_last_strokes_beside_the_one
     assert (after[copy]["author_device_id"], after[copy]["has_ink"], after[copy]["drawing_blob"]) == (new, True, rows[sibling]["drawing_blob"])
 
 
+async def test_a_copy_that_lost_before_anything_was_written_on_it_can_be_adopted_too(bench):
+    _, _, _, layer, sibling = await conflicted(bench)
+    copy, again = new_id(), new_id()
+    user = await add_device(bench.db)
+    await bench.send(user, adopt(sibling, copy))
+    rows = await bench.layers()
+    await bench.send(user, resolve(rows[copy], rows[layer], "original"))
+    assert await bench.send(user, adopt(copy, again)) == [APPLIED]
+    assert shown(await bench.layers())[again] == ({2}, layer, None)
+
+
 async def test_a_layer_the_hub_never_held_cannot_be_adopted_and_no_copy_is_made(bench):
     """After a restore: the app then sends the copy as a layer.save, which rule 1 makes."""
     pad, pdf, layer = await written(bench, 1)

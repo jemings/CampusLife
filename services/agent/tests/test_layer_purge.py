@@ -149,6 +149,16 @@ async def test_ink_of_a_purged_pdf_does_not_come_back_though_the_pdf_does(bench,
     assert await bench.layers() == {}
 
 
+async def test_no_sibling_takes_the_id_of_a_layer_that_was_purged(bench):
+    pad, pdf, gone, layer = await add_device(bench.db), await bench.pdf(), new_id(), new_id()
+    await bench.write(pad, gone, pdf, 1)
+    await purged(bench, pdf)
+    await bench.pdf()
+    await bench.write(pad, layer, pdf, 2)
+    assert await bench.write(pad, layer, pdf, 3, mutation_id=gone) == rejected("id_reuse")
+    assert set(await bench.layers()) == {layer}
+
+
 async def test_a_purged_pdf_takes_new_handwriting_only_once_it_was_added_again(bench):
     """While it is gone a save is refused, not asked for the PDF: the user destroyed that."""
     pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
