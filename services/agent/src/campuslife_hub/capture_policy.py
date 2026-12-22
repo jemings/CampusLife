@@ -8,10 +8,11 @@ Capture with files is a holder only while it has one, set through the Mutation A
 the files. Below, a file stands for any holder; the page and the patches read a Capture only through its holders, so
 neither knows a link from a file. One difference: a Capture the page showed at its default is patched whatever that
 default is now, so the user's choice is kept as its own value and a course default that changes later does not change it
-(#187 Fix 1). A restrict then keeps the stricter of the choice and of the default (kept_default): the default may be
-the stricter one only while a conflict over the course is open, and to store nothing would let the link go once that is
-settled, as to store the choice would loosen it at once (#228 decision 2). A form drawn while the Capture had a value of its own names it; once that value is
-removed the Capture is no holder, and the form is refused like one naming a file that is not the Capture's.
+(#187 Fix 1). A restrict then keeps the stricter of the choice and of the default (kept_default): an open conflict
+over the course may be what makes the default the stricter one, and to store nothing would let the link go once that is
+settled, as to store the choice would loosen it at once (#228 decision 2). A form drawn while the Capture had a value of
+its own names it; once that value is removed the Capture is no holder, and the form is refused like one naming a file
+that is not the Capture's.
 
 Restrict: every file of the Capture whose policy, as the page showed it or as it is now, is looser than the choice
 (local_only or blocked) is patched through the applier to it, from the policy the page showed (D18). A file that changed
