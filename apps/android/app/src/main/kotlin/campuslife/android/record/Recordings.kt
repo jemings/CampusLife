@@ -457,7 +457,7 @@ class Recordings(
         // Not File.readText, which reports a file that cannot be opened as one that is not there.
         val bytes = try {
             Files.readAllBytes(File(dir, JOURNAL).toPath())
-        } catch (_: NoSuchFileException) {
+        } catch (_: IOException) {
             return null
         }
         return try {
