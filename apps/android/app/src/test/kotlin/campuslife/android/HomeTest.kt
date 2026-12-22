@@ -32,9 +32,12 @@ import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalTimeRule
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.RejectReason
 import campuslife.wire.wireJson
 import java.time.Instant
 import java.time.LocalDate
@@ -154,6 +157,19 @@ class HomeTest {
             compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput(" 아님")
             compose.waitForIdle()
             assertEquals("내일 휴강 아님", app.graph.quickNote.state.value.text)
+        }
+    }
+
+    @Test
+    fun `a capture the Hub refused needs the user, and is no more to send`() {
+        val captures = app.graph.captures
+        store { captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = "거절될 기록") }
+        val commit = store { app.graph.store.nextBatch() }.single().mutationId
+        store { app.graph.store.onResults(listOf(MutationResult(commit, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA))) }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val card = hasText(app.getString(R.string.home_to_send)) and hasText("0") and hasText(app.getString(R.string.home_attention, 1))
+            compose.waitUntil(TIMEOUT) { runCatching { compose.onNodeWithTag(HOME_LIST).performScrollToNode(card) }.isSuccess }
         }
     }
 
