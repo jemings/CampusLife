@@ -16,6 +16,7 @@ import campuslife.wire.wireJson
 import java.io.IOException
 import java.io.InputStream
 import java.time.Duration
+import java.time.Instant
 import kotlinx.serialization.KSerializer
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -58,6 +59,8 @@ class HubClient(
     val hubId: String,
     private val token: String,
     private val http: OkHttpClient,
+    /** Told the Date of each answer of the paired Hub. */
+    private val onDate: (Instant) -> Unit = {},
 ) {
     /** What opening an upload found: the Blob already stored, or the session to send chunks to. */
     sealed interface Opened {

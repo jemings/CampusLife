@@ -111,6 +111,17 @@ class HomeContentTest {
         compose.onNode(hasText("확인 필요", substring = true)).assertDoesNotExist()
     }
 
+    @Test
+    fun `cards to review today are a line that leads to them, and none is no line`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), cardsDue = 3))
+
+        press(app.getString(R.string.home_cards_due, 3))
+        assertEquals(listOf("go CARDS"), pressed)
+
+        shown = shown.copy(cardsDue = 0)
+        compose.onNode(hasText("카드", substring = true)).assertDoesNotExist()
+    }
+
     /** Decision 17: a check here would leave two places its 되돌리기 ends. */
     @Test
     fun `a row of today is read here and opened where it is changed`() {

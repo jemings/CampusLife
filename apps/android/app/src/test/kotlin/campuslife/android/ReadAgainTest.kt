@@ -145,6 +145,38 @@ class ReadAgainTest {
         waitFor(text(R.string.materials_removed))
     }
 
+    @Test
+    fun `a card being reviewed is not told as gone, and is asked again once it is here`() = inApp(CARD_1, CARD_2) {
+        beginReview()
+
+        readAgain()
+        page(CARD_2, last = false)
+        waitFor(text(R.string.cards_again))
+        compose.onNodeWithText(app.getString(R.string.cards_gone, STACK)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.cards_reveal)).assertDoesNotExist()
+
+        page(CARD_1, last = true)
+        waitFor(text(R.string.cards_reveal))
+        compose.onNodeWithText(app.getString(R.string.cards_left, 2)).assertExists()
+    }
+
+    @Test
+    fun `a card being reviewed is told as gone once all is read and it is not there`() = inApp(CARD_1, CARD_2) {
+        beginReview()
+
+        readAgain()
+        page(CARD_2, last = true)
+
+        waitFor(app.getString(R.string.cards_gone, STACK))
+    }
+
+    private fun beginReview() {
+        compose.goTo(Destination.CARDS)
+        waitFor(app.getString(R.string.cards_start, 2))
+        compose.onNodeWithText(app.getString(R.string.cards_start, 2)).performClick()
+        waitFor(text(R.string.cards_reveal))
+    }
+
     private fun openCourse() {
         compose.goTo(Destination.CAMPUS)
         waitFor("자료구조")
@@ -202,6 +234,9 @@ class ReadAgainTest {
         const val HALF = 420f
         const val FIRST = "학과 초청 강연"
         const val SECOND = "장학금 안내"
+        const val STACK = "스택은 무엇인가?"
+        val CARD_1 = HubRows.flashcard(8, STACK)
+        val CARD_2 = HubRows.flashcard(9, "큐는 무엇인가?")
         val CARD = HubRows.suggestion(1, FIRST)
         val OTHER_CARD = HubRows.suggestion(2, SECOND)
         val COURSE = HubRows.course(6, "자료구조")

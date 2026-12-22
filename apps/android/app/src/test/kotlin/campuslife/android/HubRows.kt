@@ -44,11 +44,32 @@ internal object HubRows {
         deleted,
     )
 
+    /** A card of the course numbered [course]; [mcq] and [refs] are its fields' JSON. */
+    fun flashcard(
+        at: Int,
+        front: String,
+        course: Int? = null,
+        explanation: String? = null,
+        mcq: String? = null,
+        refs: String? = null,
+        deleted: Boolean = false,
+    ): CachedRow {
+        val fields = listOfNotNull(course?.let { """"course_id":"${id(it)}"""" }, mcq?.let { """"mcq":$it""" }, refs?.let { """"refs":$it""" })
+        return item(at, "flashcard", front, fields.joinToString(",", "{", "}"), deleted, explanation?.let { ""","body":"$it"""" }.orEmpty())
+    }
+
+    /** An exam of the course numbered [course], at [startsAt], an instant, or with no date yet. */
+    fun exam(at: Int, title: String, course: Int, startsAt: String? = null) =
+        item(at, "exam", title, """{"course_id":"${id(course)}"}""", deleted = false, startsAt?.let { ""","starts_at":"$it"""" }.orEmpty())
+
+    fun recall(at: Int, card: Int, rating: String, on: String) =
+        CachedRow("recall", id(at), 1, """{"id":"${id(at)}","item_id":"${id(card)}","rating":"$rating","at":"$on"}""")
+
     fun id(at: Int) = "%08x-0000-4000-8000-%012x".format(at, at)
 
-    private fun item(at: Int, kind: String, title: String, fields: String, deleted: Boolean): CachedRow {
+    private fun item(at: Int, kind: String, title: String, fields: String, deleted: Boolean, more: String = ""): CachedRow {
         val rev = if (deleted) 2L else 1L
         val end = if (deleted) ""","deleted_at":"2026-03-03T00:00:00.000Z"""" else ""
-        return CachedRow("item", id(at), rev, """{"id":"${id(at)}","kind":"$kind","schema_version":1,"title":"$title","fields":$fields,"rev":$rev$end}""")
+        return CachedRow("item", id(at), rev, """{"id":"${id(at)}","kind":"$kind","schema_version":1,"title":"$title","fields":$fields,"rev":$rev$end$more}""")
     }
 }

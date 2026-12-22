@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
+import campuslife.android.ui.CardsModel
 import campuslife.android.ui.InboxModel
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
@@ -215,6 +216,31 @@ class MainActivityRestoreTest {
         val since = live.begun.value
         Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(kept).pause().stop().destroy()
         assertEquals(since, live.begun.value)
+    }
+
+    /** A phone call in the middle of forty cards: the card asked about is there, turned as it was. */
+    @Test
+    fun `a review going on comes back after the process is gone, and not over the one a live process holds`() {
+        cached(HubRows.flashcard(1, "스택은?"))
+        cached(HubRows.flashcard(2, "큐는?"))
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        runBlocking { withTimeout(TIMEOUT) { app.graph.cards.deck.first { it?.due?.size == 2 } } }
+        app.graph.cards.start(null, every = false)
+        app.graph.cards.reveal(HubRows.id(1))
+        val before = app.graph.cards.state.value
+        assertEquals(HubRows.id(1) to true, before.round?.let { it.card to it.revealed })
+        val saved = first.stopped()
+
+        startProcessAgain()
+        assertEquals(CardsModel.State(), app.graph.cards.state.value)
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        assertEquals(before, app.graph.cards.state.value)
+        again.pause().stop().destroy()
+
+        app.graph.cards.close()
+        val since = app.graph.cards.state.value
+        Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).pause().stop().destroy()
+        assertEquals(since, app.graph.cards.state.value)
     }
 
     @Test

@@ -68,6 +68,8 @@ data class HomeShown(
     /** Captures the Hub refused or this phone cannot send, which wait on the user. */
     val attention: Int = 0,
     val awaiting: Int = 0,
+    /** Cards to review today (#66). */
+    val cardsDue: Int = 0,
     /** How the last quick note ended; null with nothing to say. */
     val noteKept: Boolean? = null,
 )
@@ -103,6 +105,7 @@ fun HomeScreen(
     onOpenItem: (itemId: String) -> Unit,
     onGo: (Destination) -> Unit,
     modifier: Modifier = Modifier,
+    cardsDue: Int = 0,
 ) {
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
@@ -117,7 +120,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, cardsDue, typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)
