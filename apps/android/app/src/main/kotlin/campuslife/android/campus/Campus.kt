@@ -1,6 +1,7 @@
 package campuslife.android.campus
 
 import campuslife.android.data.EntityRef
+import campuslife.android.data.FeedRead
 import campuslife.android.data.UserData
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
@@ -31,8 +32,8 @@ class Campus(private val data: UserData) {
 
     data class Course(val id: String, val title: String, val fields: CourseFields, val pending: Boolean)
 
-    /** Terms latest first, courses by title. While it is not [whole], one missing here may still come from the Hub. */
-    data class Timetable(val terms: List<Term>, val courses: List<Course>, val whole: Boolean = true)
+    /** Terms latest first, courses by title. Whether one missing here may still come from the Hub, [read] tells. */
+    data class Timetable(val terms: List<Term>, val courses: List<Course>, val read: FeedRead = FeedRead.WHOLE)
 
     fun observe(): Flow<Timetable> = data.observeItems().map { items ->
         Timetable(
