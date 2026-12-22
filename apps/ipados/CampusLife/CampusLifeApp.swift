@@ -67,7 +67,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .alarms: "알림"
         case .link: "Hub 연결"
         case .sync: "동기화"
-        case .storage: ""
+        case .storage: "저장 공간"
         }
     }
 

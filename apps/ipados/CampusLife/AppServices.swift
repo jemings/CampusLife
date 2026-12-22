@@ -1,5 +1,6 @@
 import CampusLifeKit
 import Foundation
+import OSLog
 import UIKit
 import UserNotifications
 import Wire
@@ -61,8 +62,9 @@ final class AppServices {
             parts: parts, inbox: opened, picks: picks, firstDay: firstDay,
             run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
+        let captured = capture
         storage = StorageScreen(
-            cleanup: parts.cleanup, settings: parts.storageSettings, freed: {},
+            cleanup: parts.cleanup, settings: parts.storageSettings, freed: { captured.reload() },
             run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         let scheduler = parts.alarms
@@ -142,6 +144,7 @@ final class AppServices {
         conflicts.reload()
         rejected.reload()
         capture.reload()
+        storage.reload()
     }
 
     /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does; a place in a recording
@@ -243,6 +246,7 @@ struct Parts {
     /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
     let captures: CaptureOutbox
     let shares: Shares
+    /// Drops the originals the Hub holds (D14, #168): by itself after each pass, and as the user frees up space.
     let cleanup: LocalCleanup
     let storageSettings: StorageSettings
     let conflicts: Conflicts
@@ -285,16 +289,20 @@ struct Parts {
             largeOnAnyNetwork: { transfer.largeOnAnyNetwork() }, requestPass: { schedule.requestSync() }
         )
         self.sender = sender
+        let cleaning = Made<LocalCleanup>()
         link = DeviceLink(
             vault: PairingVault(store: KeychainItem(service: keychainService, account: "link")),
             store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
             client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) },
             engine: { SyncEngine(store: store, hub: $0, sender: sender, appVersion: version, largeBlobBytes: largeBlobBytes, now: now) },
-            appVersion: version
+            appVersion: version,
+            passed: { if let cleanup = cleaning.part { Self.cleanUp(cleanup) } }
         )
         let paired = link
-        storageSettings = StorageSettings(store: settings)
-        cleanup = LocalCleanup(db: db, files: files, gate: paired, now: now, retentionDays: { 0 })
+        let storageSettings = StorageSettings(store: settings)
+        self.storageSettings = storageSettings
+        cleanup = LocalCleanup(db: db, files: files, gate: paired, now: now, retentionDays: { storageSettings.retentionDays() })
+        cleaning.part = cleanup
         let network = cost
         materials = MaterialFiles(
             originals: files, copies: copies,
@@ -328,6 +336,22 @@ struct Parts {
         )
     }
 
+    /// After each pass, which may have brought backups: a cleanup that fails waits for the next pass and is no trouble of
+    /// the pass before it.
+    static func cleanUp(_ cleanup: LocalCleanup) {
+        for step in [cleanup.auto, cleanup.sweepUnnamed] {
+            do {
+                for failure in try step().left {
+                    log.error("the local copy \(failure.sha256, privacy: .public) was not deleted: \(failure.reason, privacy: .public)")
+                }
+            } catch {
+                log.error("local copies were not cleaned up: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    private static let log = Logger(subsystem: "campuslife.ipados", category: "LocalCleanup")
+
     /// The chunk files wait in upload-chunks, in the store's directory and with its protection (decision 13); the
     /// sender takes each ended task back from the system's tasks.
     static func sender(
@@ -338,21 +362,21 @@ struct Parts {
         let files = directory.appending(path: "upload-chunks", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         try protect(files)
-        let made = Made()
+        let made = Made<BackgroundChunkSender>()
         let sender = BackgroundChunkSender(
-            tasks: chunks { task, answer in made.sender?.finished(task, answer: answer) }, directory: files,
+            tasks: chunks { task, answer in made.part?.finished(task, answer: answer) }, directory: files,
             largeBlobBytes: largeBlobBytes, largeOnAnyNetwork: largeOnAnyNetwork, requestPass: requestPass
         )
-        made.sender = sender
+        made.part = sender
         return sender
     }
 
-    /// The sender, for the tasks made before it.
-    private final class Made: @unchecked Sendable {
+    /// A part, for what is made before it and needs it later.
+    private final class Made<Part: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
-        private var made: BackgroundChunkSender?
+        private var made: Part?
 
-        var sender: BackgroundChunkSender? {
+        var part: Part? {
             get {
                 lock.lock()
                 defer { lock.unlock() }
