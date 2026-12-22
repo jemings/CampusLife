@@ -48,7 +48,7 @@ data class Ink(
             val old = layers.filter { it.missing != null }
             return when {
                 out.isNotEmpty() -> Said(if (out.size == layers.size) Extent.NONE else Extent.PART, whyOf(out))
-                old.isNotEmpty() -> null
+                old.isNotEmpty() -> Said(Extent.BEFORE, whyOf(old))
                 else -> null
             }
         }
@@ -104,6 +104,7 @@ data class Ink(
      * change of the handwriting.
      */
     fun rewritten(written: List<WrittenPage>, here: Map<String, File>, again: Boolean): Ink {
+        if (again && !isIn(written)) return copy(again = true)
         val before = layers().associateBy { it.id }
         return copy(
             pages = written.associate { page ->
@@ -141,7 +142,7 @@ data class Ink(
         val page = waiting.filter { onScreen(it, at) }.minOrNull()
             ?: waiting.takeIf { rest && !metered && clears == this.clears }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
             ?: return null
-        return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = false)
+        return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = !onScreen(page, at))
     }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
@@ -161,7 +162,7 @@ data class Ink(
         if (want.ahead && (reason == Reason.NO_ROOM || reason == Reason.CLEARED)) return copy(rest = false)
         return copy(
             pages = pages.mapValues { (index, page) ->
-                val all = reason in ANY_BLOB
+                val all = reason in ANY_BLOB || (reason == Reason.CLEARED && onScreen(index, at))
                 page.copy(
                     layers = page.layers.map {
                         if (waits(it) && (all || it.overlay == want.overlay)) it.copy(missing = Missing.Unavailable(reason)) else it
@@ -247,7 +248,6 @@ internal fun InkNotes(index: Int, written: Ink.Page, unread: Set<File>, onFetch:
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (written.conflict) Text(stringResource(R.string.pdf_ink_conflict), color = MaterialTheme.colorScheme.error)
         if (said != null) Text(textOf(said))
-        if (written.layers.any { it.missing != null && it.drawn != null }) Text(stringResource(R.string.pdf_ink_before))
         if (written.fetchable()) OutlinedButton(onClick = { onFetch(index) }) { Text(stringResource(R.string.pdf_ink_fetch, index + 1)) }
     }
 }

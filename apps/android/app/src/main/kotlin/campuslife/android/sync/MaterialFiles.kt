@@ -156,7 +156,7 @@ class MaterialFiles(
             return@withContext Overlay.TooMuch
         }
         when (opened) {
-            is Opened.Ready -> Overlay.Here(opened.file)
+            is Opened.Ready -> if (opened.file.length() > MOST_OVERLAY_BYTES) Overlay.TooMuch else Overlay.Here(opened.file)
             is Opened.Unavailable -> Overlay.Unavailable(opened.reason)
             is Opened.Large, is Opened.Progress -> error("an overlay ended as $opened")
         }

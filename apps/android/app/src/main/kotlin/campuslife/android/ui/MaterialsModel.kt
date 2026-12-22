@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
@@ -259,8 +260,7 @@ class MaterialsModel(
                 val metered = from.metered.distinctUntilChanged().stateIn(this)
                 launch { metered.drop(1).collect { if (!it) change(document) { ink, _ -> ink.unmetered() } } }
                 while (true) {
-                    val want = current.map { now ->
-                        val costs = metered.value
+                    val want = combine(current, metered) { now, costs ->
                         now?.takeIf { documentOf(it) == document }?.run { ink.wanted(page, costs, from.clears()) }
                     }.filterNotNull().first()
                     bring(document, from, want)
@@ -352,7 +352,7 @@ class MaterialsModel(
     /** The handwriting [session] begins with: a document open already, as another page of it is cited, keeps what was chosen for it. */
     private fun inkOf(session: Session): Ink {
         val same = current.value?.takeIf { it.purpose == Purpose.View && session.purpose == Purpose.View && blobOf(it) == blobOf(session) }
-        return Ink(clears = ink?.clears?.invoke() ?: 0L)
+        return same?.ink?.reopened() ?: Ink(clears = ink?.clears?.invoke() ?: 0L)
     }
 
     private fun exporting(): Boolean = current.value?.exporting == true
