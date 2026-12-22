@@ -152,7 +152,7 @@ class Recordings(
                     // The failure to report is the one that ended the start.
                 }
             }
-            finish(captureId, dir) { readJournal(dir) }
+            finish(captureId, dir) { recording.journal }
             throw failure
         }
         return captureId
@@ -350,16 +350,11 @@ class Recordings(
      */
     private fun sealOpen(captureId: String, dir: File, journal: () -> Journal?): Sealed? {
         val sound = soundFiles(dir)
-        if (sound.isEmpty()) {
+        if (sound.isEmpty() && captures.fileCount(captureId) == 0) {
             captures.discard(captureId)
             return null
         }
-        val kept = try {
-            journal()
-        } catch (failure: IOException) {
-            if (captures.fileCount(captureId) == 0) throw failure
-            null
-        }
+        val kept = journal()
         // A partial seal goes on from the segments added; the Capture may hold photos too (D15).
         val held = captures.nextSeq(captureId, AttachmentRole.AUDIO_SEGMENT)
         for (segment in segments(sound, kept).drop(held.toInt())) {
