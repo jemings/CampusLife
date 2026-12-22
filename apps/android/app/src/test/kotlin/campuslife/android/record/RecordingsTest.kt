@@ -41,10 +41,12 @@ import campuslife.wire.TimelineEventType.STOP
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.IOException
+import java.nio.file.StandardWatchEventKinds
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -803,6 +805,93 @@ class RecordingsTest {
         assertTrue(File(root, lost).setReadable(true))
         next.recover()
         assertEquals(listOf(ABC_SHA, DE_SHA), captureCommits().single().capture.attachments.map { it.blobSha256 })
+    }
+
+    @Test
+    fun `a recording whose folder cannot be reached keeps its capture`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        val next = nextProcess()
+        assertTrue(root.setExecutable(false))
+        try {
+            next.recover()
+        } finally {
+            assertTrue(root.setExecutable(true))
+        }
+
+        assertEquals("its capture was dropped as an empty one", CaptureOutbox.Seal.OPEN, captures.sealOf(id))
+        assertEquals(listOf(id), next.unsealed.value)
+
+        next.recover()
+        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+    }
+
+    /** The Hub orders a lecture session's inputs by when their Captures were made. */
+    @Test
+    fun `a revived recording was made when it started, not when it was revived`() {
+        twoSegmentsWithoutCapture()
+        val dayLater = Clock.fixed(Instant.ofEpochMilli(START_WALL).plusSeconds(86_400), ZoneOffset.UTC)
+
+        Recordings(root, campus, CaptureOutbox(db, files, dayLater), { FakeRecorder() }, clock).recover()
+
+        assertEquals(Instant.ofEpochMilli(START_WALL), captureCommits().single().capture.createdAt)
+    }
+
+    @Test
+    fun `a revived recording whose start is unknown was made when it was revived`() {
+        val lost = twoSegmentsWithoutCapture()
+        assertTrue(File(root, "$lost/recording.json").delete())
+        val dayLater = Instant.ofEpochMilli(START_WALL).plusSeconds(86_400)
+
+        Recordings(root, campus, CaptureOutbox(db, files, Clock.fixed(dayLater, ZoneOffset.UTC)), { FakeRecorder() }, clock).recover()
+
+        assertEquals(dayLater, captureCommits().single().capture.createdAt)
+    }
+
+    @Test
+    fun `a recording whose folder names no capture to revive it as, an empty or a torn id, is revived under a new one`() {
+        val empty = File(root, twoSegmentsWithoutCapture())
+        val torn = File(root, "3e23e816-0039-494a-b389-4f6564e1b134")
+        assertTrue(empty.copyRecursively(torn))
+        File(empty, "revived-as").writeText("")
+        File(torn, "revived-as").writeText("88d4266f-d4e6-4338")
+
+        nextProcess().recover()
+
+        val ids = captureCommits().map { it.capture.id }
+        assertEquals(2, ids.size)
+        assertEquals(ids, ids.map { UUID.fromString(it).toString() })
+        assertFalse(empty.exists() || torn.exists())
+    }
+
+    /** While a segment is left the id must be too, or the next recovery revives what is left as another capture. */
+    @Test
+    fun `the id a recording is revived as is deleted after its last segment`() {
+        val lost = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        repeat(30) {
+            recorder.write("소리 $it")
+            recorder.rotate()
+        }
+        recorder.write("끝")
+        makeDatabaseAnew()
+        val dir = File(root, lost).toPath()
+
+        val deleted = mutableListOf<String>()
+        dir.fileSystem.newWatchService().use { watch ->
+            val key = dir.register(watch, StandardWatchEventKinds.ENTRY_DELETE)
+
+            nextProcess().recover()
+
+            do {
+                checkNotNull(watch.poll(10, TimeUnit.SECONDS)) { "the folder was not deleted" }
+                deleted += key.pollEvents().map { it.context().toString() }
+            } while (key.reset())
+            deleted += key.pollEvents().map { it.context().toString() }
+        }
+
+        val segments = deleted.filter { it.startsWith("seg-") }
+        assertEquals(31, segments.size)
+        assertTrue("$deleted", deleted.indexOf("revived-as") > deleted.indexOf(segments.last()))
     }
 
     @Test
