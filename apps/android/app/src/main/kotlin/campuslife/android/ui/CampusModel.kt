@@ -166,7 +166,7 @@ class CampusModel(
     fun edit(to: Editing) = editors.update { now ->
         // What the one open said was read; what another has to say is told above the lists, and here once it opens.
         val kept = now.all.mapValues { (key, form) -> if (key == now.open) form.copy(notice = null) else form }
-            .filterValues { it.storing || it.typed != it.began || it.notice != null }
+            .filterValues { it.storing || it.notice != null }
         now.copy(open = to.key, all = mapOf(to.key to Form(to)) + kept, done = null)
     }
 
