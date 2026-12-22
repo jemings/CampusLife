@@ -463,7 +463,7 @@ private fun DecisionOf(card: Review.Card, actions: InboxActions, begun: InboxMod
                 stringResource(R.string.inbox_refused, stringResource(InboxNames.reason(decision.reason))),
                 color = MaterialTheme.colorScheme.error,
             )
-            if (decision.edited) Text(stringResource(R.string.inbox_refused_edits))
+            if (decision.edited && begun.edits[id]?.changes.isNullOrEmpty()) Text(stringResource(R.string.inbox_refused_edits))
             if (id in begun.again) {
                 decisions()
             } else {

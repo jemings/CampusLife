@@ -204,6 +204,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
             when {
                 now.awaits(id) -> begun
                 now.takesDecision(id) || !now.holds(id) -> begun.copy(asked = begun.asked - id)
+                now.card(id) != null && now.seqOf(id) <= at -> begun.copy(asked = begun.asked - id)
                 else -> begun.without(id)
             }
         }
