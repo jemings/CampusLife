@@ -241,6 +241,14 @@ class PdfViewTest {
     }
 
     @Test
+    fun `the viewer starts at the page that is told of as many as there are`() {
+        val file = pdf()
+        compose.setContent { PdfView(file, onLost = {}, first = { pages -> pages - 3 }, open = opening(slides(10))) }
+
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 8, 10)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun `a page bitmap is scaled down to both bounds, and never up`() {
         assertEquals(320 to 180, bitmapSize(PageSize(720, 405), 320))
 

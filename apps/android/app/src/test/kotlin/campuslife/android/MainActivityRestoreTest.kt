@@ -9,12 +9,19 @@ import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.data.Review
 import campuslife.android.data.TransferState
+import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.OpenLecture
+import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.Place
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.lectureOf
+import campuslife.android.ui.toBundle
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.Priority
 import campuslife.wire.Progress
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
@@ -301,6 +308,35 @@ class MainActivityRestoreTest {
         val since = app.graph.cards.state.value
         Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).pause().stop().destroy()
         assertEquals(since, app.graph.cards.state.value)
+    }
+
+    /** #179 decision 8: the lecture, the version of the note, the material and its place, at rest. */
+    @Test
+    fun `the lecture being read comes back after the process is gone, and not over the one a live process holds`() {
+        runBlocking(Dispatchers.IO) { LectureRows.put(app) }
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        val open = OpenLecture(
+            HubRows.id(1),
+            LectureRows.TITLE,
+            NoteVersion(HubRows.id(41), LectureRows.NOTE, Instant.parse("2026-03-02T05:00:00Z")),
+            OpenMaterial(HubRows.id(31), LectureRows.FILE, Place.Page(6)),
+        )
+        for (lecture in listOf(open, open.copy(material = OpenMaterial("blob:${"d1".repeat(32)}", null, Place.Slide("d1".repeat(32), 7))), open.copy(note = null, material = null))) {
+            app.graph.lectures.restore(lecture)
+            assertEquals(lecture, lectureOf(lecture.toBundle()))
+        }
+        app.graph.lectures.restore(open)
+        val saved = first.stopped()
+
+        startProcessAgain()
+        assertNull(app.graph.lectures.open.value)
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        assertEquals(open, app.graph.lectures.open.value)
+        again.pause().stop().destroy()
+
+        app.graph.lectures.leave()
+        Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).pause().stop().destroy()
+        assertNull(app.graph.lectures.open.value)
     }
 
     @Test

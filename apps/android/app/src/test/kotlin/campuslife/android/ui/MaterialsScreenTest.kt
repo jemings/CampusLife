@@ -116,8 +116,8 @@ class MaterialsScreenTest {
             calls += "lost"
         }
 
-        override fun turned(page: Int) {
-            calls += "turned $page"
+        override fun turned(attempt: Int, page: Int) {
+            calls += "turned $attempt $page"
         }
     }
 
@@ -247,7 +247,7 @@ class MaterialsScreenTest {
         compose.onNodeWithText("next page").performClick()
         compose.onNodeWithText("save from the viewer").performClick()
 
-        assertEquals(listOf("lost", "turned 5", "export ${original.attachment.id}"), calls)
+        assertEquals(listOf("lost", "turned 1 5", "export ${original.attachment.id}"), calls)
         compose.onNodeWithText(text(R.string.materials_trouble)).assertDoesNotExist()
     }
 
@@ -470,6 +470,7 @@ class MaterialsScreenTest {
             {},
             store.scope(),
             { MaterialShelf.Named(null, null) },
+            { flowOf(true) },
         )
     }
 
@@ -538,7 +539,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) })
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) })
         return model to saved
     }
 

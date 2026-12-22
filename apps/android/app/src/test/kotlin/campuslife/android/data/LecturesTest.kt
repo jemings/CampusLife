@@ -1,0 +1,215 @@
+package campuslife.android.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
+import campuslife.android.HubRows.id
+import campuslife.android.lectures.LectureDetail
+import campuslife.android.lectures.LecturePhoto
+import campuslife.android.lectures.LectureRecording
+import campuslife.android.lectures.NoteStatus
+import campuslife.android.lectures.NoteVersion
+import campuslife.wire.CaptureLink
+import campuslife.wire.CaptureLinkType
+import campuslife.wire.Material
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import java.time.Clock
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** The rows a lecture's page is made of, among those that are not its own (#179). */
+@RunWith(AndroidJUnit4::class)
+class LecturesTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private lateinit var db: CampusLifeDatabase
+    private lateinit var lectures: Lectures
+    private val feed = MutableStateFlow(FeedRead.WHOLE)
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java)
+            .allowMainThreadQueries().build()
+        lectures = Lectures(db, UserData(db), feed)
+    }
+
+    @After
+    fun close() = db.close()
+
+    private fun put(vararg rows: CachedRow) = rows.forEach(db.cache()::put)
+
+    private fun detail(of: Int = SESSION, holds: (LectureDetail) -> Boolean = { true }): LectureDetail =
+        runBlocking { withTimeout(10_000) { lectures.observe(id(of)).first(holds) } }
+
+    private fun about(from: String, session: Int = SESSION) = HubRows.relation(from, "about", "item:${id(session)}")
+
+    @Test
+    fun `the list is of the lectures alone, without what is in the trash`() {
+        put(
+            HubRows.course(5, "자료구조"),
+            HubRows.lecture(1, "1주차", course = 5),
+            HubRows.lecture(2, "2주차", course = 5, date = "2026-03-09"),
+            HubRows.lecture(3, "버린 강의", course = 5, deleted = true),
+            HubRows.exam(4, "중간고사", course = 5),
+        )
+
+        val list = runBlocking { withTimeout(10_000) { lectures.observeList().first() } }
+
+        assertEquals(listOf("자료구조" to listOf("2주차", "1주차")), list.courses.map { course -> course.title to course.lectures.map { it.title } })
+        assertEquals(FeedRead.WHOLE, list.read)
+    }
+
+    @Test
+    fun `a lecture has the photos and recordings about it or about their Capture, in the order taken`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.captured(10, "2026-03-02T01:00:00.000Z"),
+            HubRows.attachment(11, 10, blob(11), "audio_segment"),
+            HubRows.attachment(12, 10, blob(12), "audio_segment"),
+            about("capture:${id(10)}"),
+            HubRows.captured(20, "2026-03-02T00:30:00.000Z"),
+            HubRows.attachment(21, 20, blob(21), "audio_segment"),
+            HubRows.attachment(22, 20, blob(22), "photo", more = ""","captured_at":"2026-03-02T00:40:00.000Z""""),
+            HubRows.attachment(23, 20, blob(23), "photo"),
+            about("attachment:${id(21)}"),
+            about("attachment:${id(22)}"),
+            // Of the other session, and of none.
+            HubRows.captured(30, "2026-03-02T01:00:00.000Z"),
+            HubRows.attachment(31, 30, blob(31), "photo"),
+            about("capture:${id(30)}", session = 2),
+        )
+
+        val detail = detail()
+
+        assertEquals(
+            listOf(LectureRecording(id(20), Instant.parse("2026-03-02T00:30:00Z")), LectureRecording(id(10), Instant.parse("2026-03-02T01:00:00Z"))),
+            detail.recordings,
+        )
+        assertEquals(listOf(LecturePhoto(id(22), Instant.parse("2026-03-02T00:40:00Z"))), detail.photos)
+        assertTrue(detail.files.isEmpty())
+    }
+
+    /** As the shelf of the iPad ties them: whichever way the Relation is drawn, and from the file, its Capture or its Blob. */
+    @Test
+    fun `a lecture has the files tied to it by any Relation, with what each opens`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.captured(10, "2026-03-01T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(11, 10, blob(11), "file", "슬라이드.pptx", PPTX),
+            HubRows.artifact(12, "rendition", "blob:${blob(11)}", blob(12)),
+            HubRows.relation("item:${id(SESSION)}", "references", "blob:${blob(11)}"),
+            HubRows.captured(20, "2026-03-02T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(21, 20, blob(21), "file", "과제.pdf", "application/pdf"),
+            about("capture:${id(20)}"),
+            HubRows.captured(30, "2026-03-03T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(31, 30, blob(31), "file", "남의 자료.pdf", "application/pdf"),
+            about("attachment:${id(31)}", session = 2),
+        )
+
+        val files = detail().files
+
+        assertEquals(listOf("과제.pdf", "슬라이드.pptx"), files.map { it.attachment.originalFilename })
+        assertEquals(blob(12), (files.last().material as Material.Opens).blob)
+    }
+
+    @Test
+    fun `the note made last is the current one, and those before it are earlier, the latest first`() {
+        put(
+            HubRows.lecture(SESSION, "3주차", summary = """{"pending":1}"""),
+            HubRows.note(41, SESSION, blob(41), "2026-03-02T05:00:00.000Z"),
+            HubRows.note(42, SESSION, blob(42), "2026-03-04T05:00:00.000Z"),
+            HubRows.note(43, SESSION, blob(43), "2026-03-03T05:00:00.000Z"),
+            HubRows.note(44, 2, blob(44), "2026-03-05T05:00:00.000Z"),
+            HubRows.artifact(45, "transcript", "item:${id(SESSION)}", blob(45), "2026-03-06T05:00:00.000Z"),
+        )
+
+        val detail = detail()
+
+        assertEquals(NoteVersion(id(42), blob(42), Instant.parse("2026-03-04T05:00:00Z")), detail.current)
+        assertEquals(listOf(id(43), id(41)), detail.earlier.map { it.id })
+        assertEquals(NoteStatus.Making, detail.status)
+    }
+
+    @Test
+    fun `a lecture in the trash and one that is not here are told apart, and keep what they have`() {
+        put(HubRows.lecture(SESSION, "3주차", deleted = true), HubRows.note(41, SESSION, blob(41)))
+
+        val trashed = detail()
+        assertNull(trashed.lecture)
+        assertTrue(trashed.trashed)
+        assertEquals(id(41), trashed.current?.id)
+
+        val absent = detail(of = 2)
+        assertNull(absent.lecture)
+        assertFalse(absent.trashed)
+    }
+
+    @Test
+    fun `a page says how much of the feed its rows are of, and follows them`() {
+        put(HubRows.lecture(SESSION, "3주차", course = 5), HubRows.course(5, "자료구조"))
+        assertEquals("자료구조" to FeedRead.WHOLE, detail().let { it.course to it.read })
+
+        feed.value = FeedRead.AGAIN
+        assertEquals(FeedRead.AGAIN, detail().read)
+        put(HubRows.note(41, SESSION, blob(41)))
+        assertEquals(id(41), detail { it.current != null }.current?.id)
+    }
+
+    /** Decision 9: only a recording, only while the Hub does not have it. */
+    @Test
+    fun `a recording of the lecture that did not go to the Hub yet is told, and no other Capture`() {
+        put(HubRows.lecture(SESSION, "3주차"))
+        val captures = CaptureOutbox(db, BlobFiles(folder.newFolder()), Clock.systemUTC())
+        val links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(SESSION)}"))
+        captures.open(Origin(OriginType.CAMERA), links)
+        captures.open(Origin(OriginType.RECORD), listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(2)}")))
+        assertFalse(detail().unsent)
+
+        val recording = captures.open(Origin(OriginType.RECORD), links, userNote = "3주차")
+        assertTrue(detail().unsent)
+        captures.seal(recording)
+        assertTrue(detail().unsent)
+
+        val commit = db.outbox().lastOf("capture", recording)!!.seq
+        db.outbox().move(commit, TransferState.REJECTED.column)
+        assertTrue(detail().unsent)
+        db.outbox().move(commit, TransferState.ACKED.column)
+        assertFalse(detail().unsent)
+    }
+
+    @Test
+    fun `a deck's slides are read from its current extraction`() {
+        put(
+            HubRows.artifact(51, "extraction", "blob:${blob(11)}", blob(51), "2026-03-02T05:00:00.000Z"),
+            HubRows.artifact(52, "extraction", "blob:${blob(11)}", blob(52), "2026-03-03T05:00:00.000Z"),
+            HubRows.artifact(53, "extraction", "blob:${blob(12)}", blob(53), "2026-03-04T05:00:00.000Z"),
+        )
+
+        assertEquals(blob(52), lectures.extractionOf(blob(11)))
+        assertNull(lectures.extractionOf(blob(13)))
+    }
+
+    private fun blob(at: Int) = "%02x".format(at).repeat(32)
+
+    private companion object {
+        const val SESSION = 1
+        const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    }
+}

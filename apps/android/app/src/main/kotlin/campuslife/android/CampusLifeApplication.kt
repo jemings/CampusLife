@@ -31,6 +31,7 @@ import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.Excerpts
 import campuslife.android.data.HubCopies
+import campuslife.android.data.Lectures
 import campuslife.android.data.LocalCleanup
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OriginalsGuard
@@ -67,6 +68,7 @@ import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PairingModel
 import campuslife.android.ui.QuickNoteModel
@@ -84,6 +86,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import okhttp3.OkHttpClient
 
 class CampusLifeApplication : Application(), Configuration.Provider {
@@ -231,7 +234,7 @@ class AppGraph(
     }
 
     /** The PDF pages a card cites, opened over its review: a model of its own, as [citations] is the Inbox's. */
-    val cardCitations: MaterialsModel by lazy { materialsModel() }
+    val cardCitations: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
 
     val campus: CampusModel by lazy {
         CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), feed = store.feed)
@@ -254,10 +257,10 @@ class AppGraph(
     }
 
     /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
-    val materialsModel: MaterialsModel by lazy { materialsModel() }
+    val materialsModel: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
 
     /** The PDF pages Inbox evidence cites (#76 PR3), opened in the Inbox tab: a model of its own, as the tab's state is. */
-    val citations: MaterialsModel by lazy { materialsModel() }
+    val citations: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
 
     /**
      * The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]; what they keep is
@@ -265,16 +268,29 @@ class AppGraph(
      */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) { copies.clears } }
 
-    private fun materialsModel(): MaterialsModel {
+    /** "강의" (#179); it opens a session's materials in a model of its own. */
+    val lectures: LecturesModel by lazy {
+        LecturesModel(
+            Lectures(db, items, store.feed),
+            materials::open,
+            MaterialShelf(db)::named,
+            ::materialsModel,
+            store.moves,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
+
+    private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
         val shelf = MaterialShelf(db)
         return MaterialsModel(
-            shelf.observe(),
+            files,
             materials::open,
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
+            shelf::observeNamed,
             store.feed,
         )
     }

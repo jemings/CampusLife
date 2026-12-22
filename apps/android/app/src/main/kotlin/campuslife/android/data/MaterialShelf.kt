@@ -52,6 +52,9 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         return Named(from?.let(::attachmentOf)?.originalFilename, type)
     }
 
+    /** Whether a row here names the Blob [sha256] as a file or as what was made of one, as the cache changes. */
+    fun observeNamed(sha256: String): Flow<Boolean> = db.cache().observeNamed(sha256)
+
     /** A cached Attachment of the Blob [sha256], one with a name first. */
     private fun attachmentOf(sha256: String): Attachment? {
         val of = db.cache().holding(EntityName.ATTACHMENT.value, sha256)
@@ -66,7 +69,8 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         null
     }
 
-    private fun shelfOf(rows: List<CachedRow>): List<Entry> {
+    /** The files among [rows], with the Captures and the Artifacts of them that are there too. */
+    internal fun shelfOf(rows: List<CachedRow>): List<Entry> {
         val made = rows.filter { it.entity == EntityName.CAPTURE.value }
             .mapNotNull { row -> read(row, Capture.serializer())?.let { it.id to it.createdAt } }
             .toMap()

@@ -5,9 +5,10 @@ import android.util.Log
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.over
+import campuslife.android.data.purged
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Locator
+import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -62,19 +65,8 @@ interface MaterialActions {
     /** The viewer found the file it was given gone. */
     fun lost()
 
-    /** The viewer shows page [page], from 0. */
-    fun turned(page: Int)
-}
-
-/**
- * A PDF page a citation opens (#76 PR3 decision 3): the cited Blob itself, an original or a rendition, at [page] from 0.
- */
-data class CitedPage(val blob: String, val page: Int) {
-    companion object {
-        /** A pdf_page's own Blob at its page; null for every other kind, which has no rule matching a rendition's pages. */
-        fun of(locator: Locator): CitedPage? =
-            (locator as? Locator.PdfPage)?.let { CitedPage(it.blob, (it.page - 1).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
-    }
+    /** The viewer of the open shown as [attempt] ([MaterialsModel.Step.Showing]) shows page [page], from 0. */
+    fun turned(attempt: Int, page: Int)
 }
 
 /**
@@ -83,8 +75,9 @@ data class CitedPage(val blob: String, val page: Int) {
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
- * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named, and
- * [feed] how much of the Hub's feed it holds.
+ * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named,
+ * [held] whether a row still names a Blob, MaterialShelf.observeNamed, and [feed] how much of the Hub's feed the cache
+ * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]).
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -93,6 +86,7 @@ class MaterialsModel(
     private val discard: (Uri) -> Unit,
     private val scope: CoroutineScope,
     private val named: (sha256: String) -> MaterialShelf.Named,
+    private val held: (sha256: String) -> Flow<Boolean>,
     private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) : MaterialActions {
     /** What an open is for. */
@@ -119,6 +113,9 @@ class MaterialsModel(
         data object Saved : Step
 
         data object NotSaved : Step
+
+        /** What the viewer showed is no longer at the Hub, so it is shown no more. */
+        data object Purged : Step
     }
 
     /** What an open is of. */
@@ -141,6 +138,11 @@ class MaterialsModel(
          */
         data class Cited(val blob: String, override val name: String?, val mediaType: String? = null) : Subject {
             override val key: String get() = CITED + blob
+
+            companion object {
+                /** The Blob of the cited subject whose key is [key]; null for a shelf file's. */
+                fun blobOf(key: String): String? = key.takeIf { it.startsWith(CITED) }?.removePrefix(CITED)
+            }
         }
     }
 
@@ -149,6 +151,9 @@ class MaterialsModel(
         /** An original is on its way to where the user saves it: another open in its place would end the save unsaid. */
         val exporting: Boolean
             get() = purpose == Purpose.Export && (step is Step.Fetching || step == Step.Choosing || step == Step.Saving)
+
+        /** Whether the viewer shows it as [attempt]. */
+        fun shownAs(attempt: Int): Boolean = (step as? Step.Showing)?.attempt == attempt
     }
 
     /** The shelf, followed only while a screen shows it. */
@@ -190,25 +195,43 @@ class MaterialsModel(
     @Volatile
     private var largeYes: String? = null
 
-    override fun view(entry: MaterialShelf.Entry) {
-        if (entry.material !is Material.Opens || exporting()) return
-        largeYes = null
-        begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
+    init {
+        scope.launch { purgedWhileShown().collect(::closePurged) }
     }
+
+    /** The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun purgedWhileShown(): Flow<String> =
+        current.map { now -> now?.takeIf { it.step is Step.Showing }?.let(::blobOf) }
+            .distinctUntilChanged()
+            .flatMapLatest { blob -> if (blob == null) emptyFlow() else feed.purged(held(blob)).filter { it }.map { blob } }
+
+    private fun closePurged(blob: String) {
+        synchronized(lock) {
+            val now = current.value ?: return
+            if (now.step is Step.Showing && blobOf(now) == blob) current.value = now.copy(step = Step.Purged)
+        }
+    }
+
+    override fun view(entry: MaterialShelf.Entry) {
+        if (entry.material is Material.Opens) view(Subject.Shelved(entry))
+    }
+
+    /** Opens [subject], a shelf file that opens or a cited Blob, at [page]; nothing while another original is being saved. */
+    fun view(subject: Subject, page: Int = 0) = beginUnlessExporting(Session(subject, Purpose.View, Step.Fetching(null), page))
 
     /**
      * Opens the Blob [cited] names at its page: an Inbox citation (#76 PR3 decision 3), named and typed as the cache
      * knows it once that is read, so a tap before the shelf comes still has its file's name.
      */
-    fun cite(cited: CitedPage) {
+    fun cite(cited: Jump.Page) {
         if (exporting()) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val file = named(cited.blob)
             synchronized(lock) {
                 if (naming !== coroutineContext.job) return@launch
                 naming = null
-                largeYes = null
-                begin(Session(Subject.Cited(cited.blob, file.name, file.mediaType), Purpose.View, Step.Fetching(null), cited.page))
+                view(Subject.Cited(cited.blob, file.name, file.mediaType), cited.page)
             }
         }
         synchronized(lock) {
@@ -218,10 +241,15 @@ class MaterialsModel(
         job.start()
     }
 
-    override fun export(subject: Subject) {
-        if (exporting()) return
-        largeYes = null
-        begin(Session(subject, Purpose.Export, Step.Fetching(null)))
+    override fun export(subject: Subject) = beginUnlessExporting(Session(subject, Purpose.Export, Step.Fetching(null)))
+
+    /** Looks and begins in one hold of [lock]: a write that begins between the two would be ended unsaid. */
+    private fun beginUnlessExporting(session: Session) {
+        synchronized(lock) {
+            if (exporting()) return
+            largeYes = null
+            begin(session)
+        }
     }
 
     private fun exporting(): Boolean = current.value?.exporting == true
@@ -244,11 +272,9 @@ class MaterialsModel(
      * Attachment id while the shelf has it.
      */
     private suspend fun subjectOf(key: String): Subject? =
-        if (key.startsWith(CITED)) {
-            val blob = key.removePrefix(CITED)
-            named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
-        } else {
-            shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
+        when (val blob = Subject.Cited.blobOf(key)) {
+            null -> shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
+            else -> named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
         }
 
     override fun fetchLarge() {
@@ -282,7 +308,8 @@ class MaterialsModel(
         }
     }
 
-    override fun turned(page: Int) = current.update { it?.copy(page = page) }
+    /** A viewer on its way out for another open tells of a page of its own, which is not the one to keep. */
+    override fun turned(attempt: Int, page: Int) = current.update { if (it?.shownAs(attempt) == true) it.copy(page = page) else it }
 
     private fun begin(session: Session) {
         synchronized(lock) {
