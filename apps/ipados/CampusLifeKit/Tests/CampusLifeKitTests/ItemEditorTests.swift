@@ -63,13 +63,112 @@ extension AgendaModelTests {
     /// The check is not "right after" any more once its Item is edited; another Item's still is.
     @Test func aProgressChosenEndsTheUndoOfThatItemAlone() throws {
         try open(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+        let item = try drawn()
+        window.close()
         window.check(try row(Self.other))
-        window.setProgress(.blocked, of: try drawn())
-        #expect(window.state.lastCheck?.row.itemID == Self.other)
+        window.setProgress(.blocked, of: item)
+        #expect(says(window) == .storing("읽기"))
 
         window.check(try row(Self.task))
-        window.setProgress(.inProgress, of: try drawn())
-        #expect(window.state.lastCheck == nil)
+        window.setProgress(.inProgress, of: item)
+        #expect(says(window) == nil)
+    }
+
+    /// #238 review F1: a progress chosen in any window is this device's later word on the Item, so no window takes the
+    /// check before it back; a check made since does not bring that one's 되돌리기 back.
+    @Test func aProgressChosenInOneWindowEndsTheUndoInEveryWindow() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        let second = model.window()
+        second.enter()
+        second.open(Self.task)
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(says(window) == .stored("보고서"))
+        second.setProgress(.blocked, of: try drawn())
+        #expect(says(window) == nil)
+        work.idle()
+        #expect(says(window) == nil)
+
+        window.undoCheck()
+        work.idle()
+        #expect(try row(Self.task).progress == .blocked)
+        #expect(try sent() == [set("planned", "completed"), set("completed", "blocked")])
+
+        second.check(try row(Self.task))
+        work.idle()
+        window.undoCheck()
+        work.idle()
+        #expect(says(window) == nil)
+        #expect(try row(Self.task).progress == .completed)
+    }
+
+    /// One that is not stored is no word at all: the check is the last again.
+    @Test func aProgressChosenThatIsNotStoredLeavesTheUndoOfTheCheck() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        let second = model.window()
+        window.check(try row(Self.task))
+        work.idle()
+        try fillTheDisk()
+        second.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try emptyTheDisk()
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed"), set("completed", "planned")])
+    }
+
+    /// A due time or a reminder is no word on the progress.
+    @Test func aReminderRemovedLeavesTheUndoOfTheCheck() throws {
+        try open(report())
+        window.close()
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.removeReminder(try Instant(parsing: Self.early), of: try drawn())
+        work.idle()
+
+        #expect(says(window) == .stored("보고서"))
+    }
+
+    /// The Hub refused the check: nothing is there to take back, and the row shows that.
+    @Test func anUndoOfACheckTheHubRefusedIsNotOfferedAndWritesNothing() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        window.check(try row(Self.task))
+        work.idle()
+        try refuseAll()
+
+        window.undoCheck()
+        work.idle()
+        #expect(try sent().isEmpty)
+        #expect(try row(Self.task).progress == .planned)
+
+        window.check(try row(Self.task))
+        work.idle()
+        try refuseAll()
+        model.reload()
+        work.idle()
+        #expect(says(window) == nil)
+    }
+
+    /// Taken back while it waits, a check that is then not stored leaves nothing to put back.
+    @Test func anUndoOfAWaitingCheckThatIsNotStoredWritesNothing() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        try failWrites(to: "completed")
+        gate.hold()
+        window.check(try row(Self.task))
+        window.undoCheck()
+        gate.release()
+        work.idle()
+
+        #expect(try sent().isEmpty)
+        #expect(says(window) == nil)
+        #expect(try row(Self.task).progress == .planned)
     }
 
     // MARK: reminders
@@ -122,6 +221,64 @@ extension AgendaModelTests {
         #expect(window.state.reminder?.saving == .notYet)
         #expect(try sent().isEmpty)
         window.pickReminder(try minute("2026-03-05", "08:00"))
+        #expect(window.state.refusal == nil)
+    }
+
+    /// #238 review F5: the time shown is a time to add, unlike a due time left as it was.
+    @Test func aReminderAddedAsTheInputShowsItIsThatTime() throws {
+        try open(report(reminders: []))
+        window.startReminder(of: try drawn())
+        #expect(window.state.reminder?.isChanged == false)
+
+        window.addReminder(to: try drawn())
+        work.idle()
+
+        #expect(try sent() == [reminders([], ["2026-03-05T01:00:00.000Z"])])
+    }
+
+    @Test func aReminderBeingStoredTakesNoEditAndOneClosedMeanwhileLeavesTheNextAlone() throws {
+        try open(report(reminders: []))
+        gate.hold()
+        window.startReminder(of: try drawn())
+        window.pickReminder(try minute("2026-03-05", "09:30"))
+        window.addReminder(to: try drawn())
+        window.pickReminder(try minute("2026-03-05", "09:45"))
+        #expect(try window.state.reminder?.picked == minute("2026-03-05", "09:30"))
+
+        window.cancelReminder()
+        window.startReminder(of: try drawn())
+        window.pickReminder(try minute("2026-03-05", "09:50"))
+        gate.release()
+        work.idle()
+
+        #expect(try window.state.reminder?.picked == minute("2026-03-05", "09:50"))
+        #expect(window.state.reminder?.saving == .notYet)
+        #expect(try sent() == [reminders([], ["2026-03-05T00:30:00.000Z"])])
+    }
+
+    /// Why an edit was refused is said until the next one, whatever that is.
+    @Test func aRefusalGoesWithTheNextEdit() throws {
+        try open(report(reminders: ["2026-03-05T01:00:00.000Z"]))
+        func refuse() throws {
+            window.startReminder(of: try drawn())
+            window.addReminder(to: try drawn())
+            #expect(window.state.refusal == .alreadyThere)
+        }
+        try refuse()
+        window.setProgress(.blocked, of: try drawn())
+        #expect(window.state.refusal == nil)
+
+        try refuse()
+        window.leave()
+        window.enter()
+        window.startReminder(of: try drawn())
+        #expect(window.state.refusal == nil)
+
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("0001-01-01", "08:00"))
+        window.saveDue()
+        #expect(window.state.refusal == .outOfYears)
+        window.pickDue(try minute("2026-03-08", "10:00"))
         #expect(window.state.refusal == nil)
     }
 
@@ -476,7 +633,7 @@ extension AgendaModelTests {
         try open(task(Self.task, "보고서", "planned"))
         window.setProgress(.blocked, of: try drawn())
         work.idle()
-        try store.sync.onResults(try store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        try refuseAll()
         model.reload()
         work.idle()
         #expect(try row(Self.task).progress == .planned)
@@ -571,6 +728,156 @@ extension AgendaModelTests {
         #expect(window.state.reminder == nil)
         second.close()
         #expect(try window.state.due?.picked == minute("2026-03-06", "10:00"))
+    }
+
+    // MARK: what a write goes over when it runs (#238 review F2 and F3)
+
+    /// The value before it was not stored: the Hub never had it, and would answer it with a conflict of nobody's.
+    @Test func aProgressChosenOverACheckThatIsNotStoredGoesOverTheValueTheHubHas() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let once = try drawn()
+        try failWrites(to: "completed")
+        gate.hold()
+        window.check(try row(Self.task))
+        window.setProgress(.blocked, of: once)
+        window.setProgress(.inProgress, of: once)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "blocked"), set("blocked", "in_progress")])
+    }
+
+    @Test func aDueTimeBegunFromASaveThatIsNotStoredGoesOverTheValueTheHubHas() throws {
+        try open(report(reminders: []))
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-06", "10:00"))
+        try fillTheDisk()
+        gate.hold()
+        window.saveDue()
+        window.cancelDue()
+        window.startDue(of: try drawn())
+        #expect(try window.state.due?.picked == minute("2026-03-06", "10:00"))
+        gate.release()
+        work.idle()
+        #expect(saysOfItem(window) == .unsaved("보고서"))
+
+        try emptyTheDisk()
+        window.pickDue(try minute("2026-03-08", "10:00"))
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-05T01:00:00.000Z", "2026-03-08T01:00:00.000Z")])
+    }
+
+    /// The Hub refused what another window saved while the draft was open: it still has the value drawn. The write finds
+    /// that out itself, the list read again or not.
+    @Test(arguments: [true, false]) func aDueTimeSavedAfterTheHubRefusedAnotherWindowsGoesOverTheValueDrawn(isReadAgain: Bool) throws {
+        try open(report(reminders: []))
+        let second = model.window()
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-08", "10:00"))
+        second.startDue(of: try drawn())
+        second.pickDue(try minute("2026-03-06", "10:00"))
+        second.saveDue()
+        work.idle()
+        try refuseAll()
+        if isReadAgain {
+            model.reload()
+            work.idle()
+        }
+
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-05T01:00:00.000Z", "2026-03-08T01:00:00.000Z")])
+    }
+
+    /// What the draft was drawn from was itself this device's write, which the Hub refused since.
+    @Test func aDueTimeDrawnFromAWriteTheHubRefusedSinceGoesOverTheValueBeforeIt() throws {
+        try open(report(reminders: []))
+        for day in ["2026-03-06", "2026-03-07"] {
+            window.startDue(of: try drawn())
+            window.pickDue(try minute(day, "10:00"))
+            window.saveDue()
+            work.idle()
+        }
+        window.startDue(of: try drawn())
+        #expect(try window.state.due?.picked == minute("2026-03-07", "10:00"))
+        window.pickDue(try minute("2026-03-08", "10:00"))
+        try refuseAll()
+
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-05T01:00:00.000Z", "2026-03-08T01:00:00.000Z")])
+    }
+
+    /// The refusal comes with the pass that the next write waits for.
+    @Test func aProgressThatWaitsAsTheHubRefusesTheOneBeforeItGoesOverTheValueTheHubHas() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        gate.hold()
+        window.setProgress(.inProgress, of: try drawn())
+        try refuseAll()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "in_progress")])
+    }
+
+    /// D18: a value another device wrote over this device's is not the user's to write over unseen, however late the seen
+    /// is fixed.
+    @Test func aValueOfAnotherDeviceThatCameOverAnotherWindowsSaveIsStillAConflict() throws {
+        try open(report(reminders: []))
+        let second = model.window()
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-08", "10:00"))
+        second.startDue(of: try drawn())
+        second.pickDue(try minute("2026-03-06", "10:00"))
+        second.saveDue()
+        work.idle()
+        try answerAll()
+        try pull(report(due: "2026-03-09T01:00:00.000Z", reminders: []))
+        gate.hold()
+        window.saveDue()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-06T01:00:00.000Z", "2026-03-08T01:00:00.000Z")])
+    }
+
+    /// Refused, a write is over; the value another device writes after it is that device's, though it is the same one.
+    @Test func aValueOfAnotherDeviceDrawnAfterARefusalIsTheSeenThoughThisDeviceWroteItOnce() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try refuseAll()
+        try pull(task(Self.task, "보고서", "blocked"))
+
+        window.setProgress(.inProgress, of: try drawn())
+        work.idle()
+
+        #expect(try sent() == [set("blocked", "in_progress")])
+    }
+
+    /// The Item was in the trash as the other window saved: nothing was written, so nothing is written over.
+    @Test func aDueTimeSavedAfterAnotherWindowsSaveFoundTheItemGoneGoesOverTheValueDrawn() throws {
+        try open(report(reminders: []))
+        let second = model.window()
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-08", "10:00"))
+        second.startDue(of: try drawn())
+        second.pickDue(try minute("2026-03-06", "10:00"))
+        try pull(Change(entity: .item, id: Self.task, rev: rev + 1, deleted: true))
+        second.saveDue()
+        work.idle()
+        try pull(report(reminders: []))
+
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-05T01:00:00.000Z", "2026-03-08T01:00:00.000Z")])
     }
 
     /// Another window's edits are this device's own: the save goes over them, and moves the reminders they left. The Hub
@@ -670,6 +977,19 @@ extension AgendaModelTests {
     /// What window says on the screen of the Item open.
     func saysOfItem(_ window: AgendaWindow) -> Says? {
         says(window.state.itemLine(over: model.state))
+    }
+
+    /// Each write that sets a key to value fails, and no other.
+    func failWrites(to value: String) throws {
+        try store.db.connection.execute(script: """
+            CREATE TRIGGER value BEFORE INSERT ON mutation_outbox WHEN NEW.body LIKE '%"to":"\(value)"%'
+            BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+    }
+
+    /// The Hub answers all that waits with a refusal, and no list is read again for it.
+    func refuseAll() throws {
+        try store.sync.onResults(try store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
     }
 
     func emptyTheDisk() throws {
