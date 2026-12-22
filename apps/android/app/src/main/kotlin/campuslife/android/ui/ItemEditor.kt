@@ -28,7 +28,12 @@ import kotlinx.serialization.json.JsonObject
  * queued ([ItemEdits.checked]) and says why in [refusal]; one the store fails leaves the value as drawn and says so in
  * [failed] (#205).
  */
-class ItemEditor(private val data: UserData, private val scope: CoroutineScope) {
+class ItemEditor(
+    private val data: UserData,
+    private val scope: CoroutineScope,
+    /** Told of the Item whose progress is set. */
+    private val onProgress: (itemId: String) -> Unit = {},
+) {
     /** The due time being typed for [itemId], on Seoul's clock, and whether its reminders move with it. */
     data class DueDraft(
         val itemId: String,
@@ -86,11 +91,15 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
 
     private val failing = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The Items whose last write the store failed, as on a full disk. */
+    /**
+     * The Items whose last write the store failed, as on a full disk, each until its next write or [dismissFailed]: neither
+     * another Item opened nor the tab left ends it, as either may come before the store has failed.
+     */
     val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
+        onProgress(view.id)
         val value = to?.let { wireJson.encodeToJsonElement(Progress.serializer(), it) } ?: JsonNull
         write(view, mapOf(ItemEdits.PROGRESS to value), mapOf(ItemEdits.PROGRESS to over(view, ItemEdits.PROGRESS)))
     }
@@ -216,8 +225,9 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         dueDraft.value = null
         reminderDraft.value = null
         refused.value = null
-        failing.value = emptySet()
     }
+
+    fun dismissFailed(itemId: String) = failing.update { it - itemId }
 
     private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
 
@@ -242,13 +252,13 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, ended: (Written) -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
-        failing.value = emptySet()
+        failing.update { it - view.id }
         scope.launch {
             try {
                 val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }
                 if (outcome == Written.FAILED) {
                     mine.forEach { (at, kept) -> own.remove(at, kept) }
-                    failing.value = setOf(view.id)
+                    failing.update { it + view.id }
                 }
                 ended(outcome)
             } finally {

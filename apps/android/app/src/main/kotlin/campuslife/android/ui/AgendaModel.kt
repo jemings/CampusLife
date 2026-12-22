@@ -58,7 +58,7 @@ class AgendaModel(
     val conflicted: StateFlow<Set<String>> = data.observeConflicted().map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
-    val editor = ItemEditor(data, scope)
+    val editor = ItemEditor(data, scope, onProgress = ::endUndo)
 
     /** The tab's create form (#117 decision 7). It open means no Item open, and an Item opened ends it (#15 decision 15). */
     val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem)
@@ -144,6 +144,11 @@ class AgendaModel(
         write(row.itemId, progress(Progress.PLANNED), row.shownProgress)
     }
 
+    /** The progress of [itemId] was set after its check: what the check wrote is no longer there to take back. */
+    private fun endUndo(itemId: String) {
+        undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+    }
+
     /** Puts back the progress the last check wrote over, as that row showed it. */
     fun undo() {
         val undo = undoing.value ?: return
@@ -159,7 +164,7 @@ class AgendaModel(
         scope.launch {
             val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch
-            undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+            endUndo(itemId)
             if (outcome == Written.FAILED) checkFailing.value = true
         }
     }
