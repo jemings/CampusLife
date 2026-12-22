@@ -5,18 +5,26 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.AppShellWindowsTest
@@ -47,6 +55,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
 
 /** Home in the shell, in each window the app may have (#15 decisions 5, 12 and 18), with letters as wide as they are. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeWindowsTest(private val window: String, private val twoPanes: Boolean) {
@@ -149,10 +158,30 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
             StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG))), toSend = 12)
         }
 
+        compose.onNodeWithText(app.getString(R.string.record_recording, LONG)).assertIsDisplayed()
         for (text in listOf(R.string.home_class_next, R.string.home_note, R.string.home_awaiting)) reach(hasText(app.getString(text)))
         reach(hasText("today 8"))
         // Below the list, or in it.
         if (!compose.onNodeWithTag(HOME_RECORD).isDisplayed()) reach(hasTestTag(HOME_RECORD))
+    }
+
+    @Test
+    fun `the recording is whole in sight over every other status line at a font scale of 2, and a keyboard scrolls to them`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY)
+        show(full) {
+            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+        }
+
+        val line = compose.onNodeWithText(app.getString(R.string.record_recording, "자료구조")).assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(line.size.height, line.boundsInRoot.height.roundToInt())
+
+        val last = compose.onNodeWithText(app.getString(R.string.status_to_send, 12))
+        if (last.isDisplayed()) return
+        val lines = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.status_to_send, 12))))
+        lines.requestFocus()
+        repeat(5) { lines.performKeyInput { pressKey(Key.PageDown) } }
+        last.assertIsDisplayed()
     }
 
     @Test

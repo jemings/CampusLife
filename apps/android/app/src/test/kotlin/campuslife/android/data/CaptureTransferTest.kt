@@ -89,6 +89,33 @@ class CaptureTransferTest {
         assertEquals(captures.recent(), runBlocking { captures.observeRecent().first() })
     }
 
+    /** "확인 필요" on home counts them all and leads to this list (#15 decision 5). */
+    @Test
+    fun `the captures that need the user come first in the list, and none is cut off however many came after`() {
+        fun note(text: String) = captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = text)
+        val refused = listOf(note("거절될 기록"), note("또 거절될 기록"))
+        sync.onResults(sync.nextBatch().map { MutationResult(it.mutationId, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA) })
+        val later = List(CaptureOutbox.RECENT + 1) { note("기록 $it") }
+
+        val listed = captures.recent()
+        assertEquals(refused.reversed() + later.drop(1).reversed(), listed.map { it.id })
+        assertEquals(runBlocking { captures.observeNeedingAttention().first() }, listed.count { it.transfer == CaptureTransfer.NEEDS_ATTENTION })
+        assertEquals(listed, runBlocking { captures.observeRecent().first() })
+    }
+
+    @Test
+    fun `what is stored is reported stored when the pass for it cannot be asked for`() {
+        val broken = CaptureOutbox(db, BlobFiles(blobDir), clock) { throw IllegalStateException("no WorkManager") }
+
+        val whole = broken.capture(Origin(OriginType.MANUAL), emptyList(), userNote = "내일 휴강")
+        val photographed = broken.open(Origin(OriginType.CAMERA))
+        broken.addFile(photographed, ABC.byteInputStream(), photo)
+        broken.seal(photographed)
+
+        assertEquals(listOf(whole to true, photographed to true), captures.views().map { it.id to it.sealed })
+        assertEquals(1, captures.fileCount(photographed))
+    }
+
     @Test
     fun `a sealed capture is committed once every blob is stored`() {
         val id = captures.open(Origin(OriginType.CAMERA), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$SESSION")))

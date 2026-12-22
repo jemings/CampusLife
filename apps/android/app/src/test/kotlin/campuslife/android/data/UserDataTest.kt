@@ -124,6 +124,20 @@ class UserDataTest {
     }
 
     @Test
+    fun `what is stored is reported stored when what follows a write fails`() {
+        val broken = UserData(db) { throw IllegalStateException("no WorkManager") }
+        fun course(title: String) = ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap()))
+
+        val one = broken.create(course("자료구조"))
+        val more = broken.createAll(listOf(course("선형대수"), course("확률과 통계")))
+        val found = broken.findOrCreate(course("운영체제")) { it.title == "운영체제" }
+        broken.patch(ref(one), mapOf("title" to JsonPrimitive("자료구조론")))
+        broken.delete(ref(found))
+
+        assertEquals(mapOf(one to "자료구조론") + more.zip(listOf("선형대수", "확률과 통계")), shown().associate { it.id to it.title })
+    }
+
+    @Test
     fun `createAll with one Item refused queues none of them and reports no write`() {
         var writes = 0
         val all = UserData(db) { writes += 1 }

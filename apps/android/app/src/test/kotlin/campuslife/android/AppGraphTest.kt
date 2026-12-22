@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.agenda.AgendaList
@@ -36,6 +37,7 @@ import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.SlotDraft
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
@@ -215,6 +217,25 @@ class AppGraphTest {
         val work = WorkManager.getInstance(app)
         assertEquals(listOf(WorkInfo.State.ENQUEUED), work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().map { it.state })
         assertEquals(listOf(WorkInfo.State.ENQUEUED), work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().map { it.state })
+    }
+
+    /** WorkManager without its table: it answers no question about its work. */
+    @Test
+    fun `a note stored while WorkManager fails is kept once, and an Item written then has its alarm`() {
+        linked("https://hub.example.invalid/")
+        (WorkManager.getInstance(app) as WorkManagerImpl).workDatabase.openHelper.writableDatabase.execSQL("DROP TABLE WorkName")
+
+        graph.quickNote.open()
+        graph.quickNote.type("내일 휴강")
+        graph.quickNote.save()
+        waitFor { graph.quickNote.state.value.kept != null }
+        assertEquals(QuickNoteModel.State(kept = true), graph.quickNote.state.value)
+        assertEquals(1, offMain { graph.captures.views() }.size)
+
+        val reminder = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(Duration.ofHours(2))
+        val fields = TaskFields(Progress.PLANNED, reminders = listOf(reminder)).toJson()
+        val id = offMain { graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = fields)) }
+        waitFor { reminderAlarms(id) == 1 }
     }
 
     @Test
