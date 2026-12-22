@@ -15,10 +15,11 @@ from test_admin import ORIGIN
 from test_cut_answers import READ_PAGES, latest, read_again, reader, scanned
 from test_link_policy import URL, row_of
 from test_link_policy import pages as served
+from test_page_tries import Pages
 from test_web_snapshots import fetching, response
 from web_server import web_server
 
-from campuslife_hub import answers, artifacts, jobs, lectures, mutations
+from campuslife_hub import answers, artifacts, jobs, lectures, mutations, purge
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import LECTURE_NOTE, NOTE, OCR, OCR_TEXT
@@ -31,9 +32,9 @@ ONE_REFUSED = ("첫 쪽", REFUSED)
 WRITES = {"lecture": NOTE, "inbox": CLASSIFY}
 
 
-async def another_model(hub, capability=Capability.GENERATE, was=LLM):
+async def another_model(hub, capability=Capability.GENERATE, was=LLM, name="another-model"):
     def write(tx):
-        route = Route(was.provider, "another-model")
+        route = Route(was.provider, name)
         provider_settings.set_route(tx, capability, route)
         for unit in ("input_tokens", "output_tokens", "images"):
             provider_settings.set_price(tx, route, unit, Decimal("0.000001"))
@@ -253,7 +254,7 @@ async def test_pressing_again_with_another_model_ends_the_blocked_request_and_ea
             await hub.settle(retries=1)
         [_, _, read] = await hub.jobs(OCR)
         used = [model for capability, model, _, _ in hub.provider.calls if capability is Capability.SEE]
-    assert (old.state, old.error) == (JobState.CANCELLED, lectures.SUPERSEDED) and new.outcome_code is OutcomeCode.POLICY_BLOCKED
+    assert (old.state, old.error) == (JobState.CANCELLED, jobs.SUPERSEDED) and new.outcome_code is OutcomeCode.POLICY_BLOCKED
     assert read.state is JobState.SUCCEEDED and used == [VISION.model, VISION.model, "another-model"]
 
 
@@ -321,30 +322,31 @@ async def test_the_approvals_page_names_what_reads_the_pages_of_a_skipped_readin
 
 @pytest.mark.parametrize("where", WRITES)
 @pytest.mark.parametrize("reading", ["first", "again"])
-async def test_a_page_whose_tries_ran_out_is_left_unread_beside_the_pages_the_job_read(tmp_path, reading, where):
+async def test_a_page_whose_tries_ran_out_is_left_unread_beside_the_pages_the_job_read(tmp_path, monkeypatch, reading, where):
     """The page fails five times and is not sent by itself again; the pages after it are tried before the job ends."""
-    before = () if reading == "first" else (REFUSED,) * 4
-    replies = (*before, "첫 쪽", *DOWN, "셋째 쪽", REFUSED, "둘째 쪽", REFUSED)
-    async with lecture_hub(tmp_path, answer=reader("표지", *replies), inbox=True) as hub:
+    before = 0 if reading == "first" else 4
+    provider = Pages(monkeypatch, *([3], [5]) if reading == "first" else ((), [2, 3, 4, 5]))
+    async with lecture_hub(tmp_path, answer=provider, inbox=True) as hub:
         shown = await scanned(hub, where, 5)
         async with admin_client(hub) as client:
             if reading == "again":
+                provider.bad, provider.refused = {3}, {5}
                 await read_again(client, await client.get(shown))
             await hub.settle(retries=6)
             job, (_, body) = latest(await hub.jobs(OCR)), await current(hub)
             sent, follow = len(hub.sent(Capability.SEE)), len(hub.sent(Capability.GENERATE))
             await hub.settle(retries=6)
             page = await client.get(shown)
-            quiet = len(hub.sent(Capability.SEE))
+            quiet, provider.bad = len(hub.sent(Capability.SEE)), set()
             await read_again(client, page)
             await hub.settle()
         _, after = await current(hub)
     assert (job.state, job.outcome_code, job.attempts) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL, jobs.MAX_ATTEMPTS)
-    assert texts(body) == [(1, "표지"), (2, "첫 쪽"), (4, "셋째 쪽")]
+    assert texts(body) == [(page, f"{page}쪽의 글") for page in (1, 2, 4)]
     assert answers.unread_pages(body) == {3: answers.TRIES_RAN_OUT, 5: Cut.REFUSED}
-    assert follow == (1 if reading == "first" else 2) and quiet == sent == 5 + jobs.MAX_ATTEMPTS - 1 + len(before)
+    assert follow == (1 if reading == "first" else 2) and quiet == sent == 5 + jobs.MAX_ATTEMPTS - 1 + before
     assert f"3 ({escape(answers.why_cut(answers.TRIES_RAN_OUT))})" in page.text
-    assert texts(after) == [(1, "표지"), (2, "첫 쪽"), (3, "둘째 쪽"), (4, "셋째 쪽")] and len(hub.sent(Capability.SEE)) == sent + 2
+    assert texts(after) == [(page, f"{page}쪽의 글") for page in (1, 2, 3, 4)] and len(hub.sent(Capability.SEE)) == sent + 2
 
 
 async def test_a_reading_whose_every_page_failed_fails_without_trying_them_all(tmp_path):
@@ -467,7 +469,7 @@ async def test_a_note_planned_after_another_awaiting_approval_takes_its_place(tm
             await hub.settle(retries=1)
         made, notes = await hub.artifacts(LECTURE_NOTE), await hub.jobs(NOTE)
     assert jobs.awaiting_approval(old) and jobs.awaiting_approval(new)
-    assert (ended.id, ended.state, ended.error, ended.estimate) == (old.id, JobState.CANCELLED, lectures.SUPERSEDED, None)
+    assert (ended.id, ended.state, ended.error, ended.estimate) == (old.id, JobState.CANCELLED, jobs.SUPERSEDED, None)
     assert late.status_code == 409 and page.text.count("<section>") == 1
     assert [note["job_key"] for note in made] == [new.job_key] and len(notes) == 2 and len(hub.sent(Capability.GENERATE)) == 1
 
@@ -512,3 +514,264 @@ async def scanned_once(hub):
     await hub.document(session, pdf_bytes([IMAGE] * 2))
     await hub.settle()
     return f"/lectures/{session}"
+
+
+# What the review of PR #241 found (decisions 10 to 14).
+
+async def patched(hub, attachment_id, before, to):
+    [done] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "patch", "entity": "attachment", "id": attachment_id,
+                                                  "set": {"cloud_policy": {"from": before, "to": to}}}], hub.core.hub_device)
+    assert done["result"] == "applied"
+
+
+async def text_file(hub, session, text, name):
+    return (await hub.document(session, text.encode(), name=name, mime="text/plain"))["attachments"][0]
+
+
+@pytest.mark.parametrize("end", ["skipped", "refused", "blank", "down"])
+async def test_a_note_its_policy_kept_from_going_out_did_not_read_the_files_left(tmp_path, end):
+    replies = {"skipped": (), "refused": (REFUSED,), "blank": ("",), "down": DOWN}[end]
+    async with lecture_hub(tmp_path, answer=reader(*ONE_REFUSED, *replies)) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE] * 2))
+        other = await text_file(hub, session, "나중 글", "notes.txt")
+        while not await hub.jobs(NOTE):
+            await hub.runner.run_one()
+        await confirm_sends(hub)
+        await hub.settle()
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(f"/lectures/{session}"))
+            await hub.settle()
+            await patched(hub, other["id"], "cloud_allowed", "local_only")
+            await decide(hub, client, (await hub.jobs(NOTE))[0])
+            held = await hub.jobs(NOTE)
+            await confirm_sends(hub, end != "down")
+            await decide(hub, client, latest(await hub.jobs(OCR)), "/skip" if end == "skipped" else "")
+            await hub.settle(retries=6)
+        blocked, note = await hub.jobs(NOTE)
+    assert [job.outcome_code for job in held] == [OutcomeCode.POLICY_BLOCKED] == [blocked.outcome_code]
+    assert note.state is JobState.SUCCEEDED if end == "down" else jobs.awaiting_approval(note)
+    assert note.params["excluded"] == 1 and len(note.params["inputs"]) == 2
+
+
+@pytest.mark.parametrize("ended", ["skipped", "cancelled", "failed"])
+async def test_a_note_the_user_let_go_or_that_was_sent_is_not_sent_again_by_a_reading_without_text(tmp_path, ended):
+    """The user said no to it, or paid for it once; the model set since would make it another job."""
+    see = reader(*ONE_REFUSED, "")
+
+    def answer(capability, payload):
+        if capability is Capability.GENERATE and ended == "failed":
+            return "not JSON"
+        return see(capability, payload)
+    async with lecture_hub(tmp_path, answer=answer) as hub:
+        if ended == "failed":
+            session = (await scanned_once(hub)).rsplit("/", 1)[1]
+        else:
+            session = await note_waiting(hub)
+        [note] = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            if ended == "skipped":
+                await decide(hub, client, note, "/skip")
+            elif ended == "cancelled":
+                await hub.core.db.write(lambda tx: jobs.retry(tx, note.id, now=hub.clock()))
+                assert (await client.post(f"/jobs/{note.id}/cancel", headers=ORIGIN)).status_code == 303
+            await confirm_sends(hub, False)
+            await another_model(hub)
+            sent = len(hub.sent(Capability.GENERATE))
+            await read_again(client, await client.get(f"/lectures/{session}"))
+            await hub.settle(retries=1)
+        [same], (_, body) = await hub.jobs(NOTE), await current(hub)
+    assert same.state is (JobState.FAILED if ended == "failed" else JobState.CANCELLED) and answers.unread_pages(body) == {}
+    assert len(hub.sent(Capability.GENERATE)) == sent
+
+
+async def test_the_pages_read_are_taken_over_through_each_model_asked_and_the_ended_jobs_keep_no_text(tmp_path):
+    """The refused page is asked again by the next model, the read one is not; a last asking that fails leaves nothing."""
+    replies = (REFUSED, REFUSED, REFUSED, "둘째 쪽", REFUSED, "넷째 쪽", "셋째 쪽")
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", *replies), inbox=True) as hub:
+        await scanned(hub, "inbox", 4)
+        work, call = hub.core.layout.work, hub.provider.call
+
+        async def stricter_after_two(capability, *sent):
+            reply = await call(capability, *sent)
+            if len(hub.sent(Capability.SEE)) == 6:
+                hub.provider.call = call
+                await policy(hub, "cloud_allowed", "local_only")
+            return reply
+
+        def kept():
+            return {path.parent.parent.name: set() for path in work.rglob("*.json")}
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            hub.provider.call = stricter_after_two
+            await read_again(client, page)
+            await hub.settle()
+            asked = [latest(await hub.jobs(OCR))]
+            for model in ("model-b", "model-c"):
+                await another_model(hub, Capability.SEE, VISION, model)
+                await read_again(client, await client.get("/"))
+                asked.append(latest(await hub.jobs(OCR)))
+                assert set(kept()) == {asked[-1].id}
+                if model == "model-b":
+                    await hub.settle()
+            await policy(hub, "local_only", "cloud_allowed")
+            await hub.core.db.write(lambda tx: jobs.retry(tx, asked[-1].id, now=hub.clock())) if latest(await hub.jobs(OCR)).state is JobState.BLOCKED else None
+            await hub.settle(retries=1)
+        _, body = await current(hub)
+        assert kept() == {}
+    assert texts(body) == [(1, "첫 쪽"), (2, "둘째 쪽"), (3, "넷째 쪽"), (4, "셋째 쪽")]
+    assert len(hub.sent(Capability.SEE)) == 8
+
+
+async def test_the_text_a_failed_asking_took_over_is_gone_with_it(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, REFUSED, "둘째 쪽"), inbox=True) as hub:
+        await scanned(hub, "inbox")
+        call = hub.provider.call
+
+        async def then_stricter(capability, *sent):
+            reply = await call(capability, *sent)
+            hub.provider.call = call
+            await policy(hub, "cloud_allowed", "local_only")
+            return reply
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            hub.provider.call = then_stricter
+            await read_again(client, page)
+            await hub.settle()
+            await another_model(hub, Capability.SEE, VISION)
+            await read_again(client, await client.get("/"))
+            later = latest(await hub.jobs(OCR))
+            moved = [path for path in hub.core.layout.work.rglob("*.json")]
+            assert (await client.post(f"/jobs/{later.id}/cancel", headers=ORIGIN)).status_code == 303
+        assert [path.name for path in moved] == ["2.json"] and later.id in str(moved[0])
+        assert list(hub.core.layout.work.rglob("*.json")) == []
+
+
+async def test_a_note_whose_place_was_taken_is_written_anew_once_the_later_one_loses_its_file(tmp_path):
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        await text_file(hub, session, "가", "a.txt")
+        await hub.settle()
+        other = await text_file(hub, session, "나", "b.txt")
+        await hub.settle()
+        first, both = await hub.jobs(NOTE)
+        await purge.purge_blob(hub.core.db, hub.core.blobs, other["blob_sha256"], hooks=hub.core.purge_hooks)
+        await hub.settle(retries=1)
+        ended, _, anew = await hub.jobs(NOTE)
+        async with admin_client(hub) as client:
+            await decide(hub, client, anew)
+        await hub.core.db.write(lambda tx: lectures._plan_again(tx, [session], both, hub.runner.context))
+        await hub.settle(retries=1)
+        notes = await hub.jobs(NOTE)
+    assert (first.id, ended.state, ended.error) == (ended.id, JobState.CANCELLED, jobs.SUPERSEDED)
+    assert jobs.awaiting_approval(anew) and anew.params["inputs"] == first.params["inputs"]
+    assert len(notes) == 3 and notes[-1].state is JobState.SUCCEEDED and len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_a_model_set_back_makes_no_second_note_of_what_the_later_one_wrote(tmp_path):
+    """The plan names the note whose place was taken, and the one that took it read the same files."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        await text_file(hub, session, "가", "a.txt")
+        await hub.settle()
+        [old] = await hub.jobs(NOTE)
+        for route in ("another-model", LLM.model):
+            await another_model(hub, was=Route(LLM.provider, route)) if route != LLM.model else await hub.core.db.write(
+                lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+            await hub.core.db.write(lambda tx: lectures._plan_again(tx, [session], old, hub.runner.context))
+            await hub.settle()
+            async with admin_client(hub) as client:
+                for job in await hub.jobs(NOTE):
+                    if jobs.awaiting_approval(job):
+                        await decide(hub, client, job)
+        notes = await hub.jobs(NOTE)
+    assert [job.state for job in notes] == [JobState.CANCELLED, JobState.SUCCEEDED] and len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_an_older_note_waiting_to_be_tried_again_ends_as_a_later_one_is_planned(tmp_path):
+    see = reader(*ONE_REFUSED, "둘째 쪽")
+    failing = [RuntimeError("down")]
+
+    def answer(capability, payload):
+        if capability is Capability.GENERATE and failing:
+            raise failing.pop()
+        return see(capability, payload)
+    async with lecture_hub(tmp_path, answer=answer) as hub:
+        shown = await scanned_once(hub)
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(shown))
+            await hub.settle(retries=2)
+        (old, new), notes = await hub.jobs(NOTE), await hub.artifacts(LECTURE_NOTE)
+    assert (old.state, old.error, new.state) == (JobState.CANCELLED, jobs.SUPERSEDED, JobState.SUCCEEDED)
+    assert [note["job_key"] for note in notes] == [new.job_key] and len(hub.sent(Capability.GENERATE)) == 2
+
+
+@pytest.mark.parametrize("approved", [True, False])
+async def test_an_earlier_note_run_again_for_a_file_allowed_since_is_the_one_that_stands(tmp_path, approved):
+    """The note of both files was held back by one's policy, and the note of the other took its turn; allowing the file
+    runs the first one again (allow_cloud), which is what planning would write now, however old its job is: it waits, or
+    goes out on the approval it has, and the narrower one is not to be written after it."""
+    async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
+        session = await hub.session()
+        await text_file(hub, session, "가", "a.txt")
+        other = await text_file(hub, session, "나", "b.txt")
+        await hub.settle()
+        async with admin_client(hub) as client:
+            await patched(hub, other["id"], "cloud_allowed", "local_only")
+            if approved:
+                await decide(hub, client, latest(await hub.jobs(NOTE)))
+            else:
+                await hub.core.db.write(lambda tx: jobs.retry(tx, latest(jobs_of_note(tx, session)).id, now=hub.clock()))
+                await hub.settle()
+            before = await hub.jobs(NOTE)
+            action = f"/lectures/{session}/allow-cloud"
+            assert (await client.post(action, headers=ORIGIN, data=form_of(await client.get(f"/lectures/{session}"), action))).status_code == 303
+            await hub.settle()
+        both, one = await hub.jobs(NOTE)
+    assert [job.outcome_code for job in before] == [OutcomeCode.POLICY_BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED]
+    assert both.state is JobState.SUCCEEDED if approved else jobs.awaiting_approval(both)
+    assert (one.state, one.error) == (JobState.CANCELLED, jobs.SUPERSEDED) and len(hub.sent(Capability.GENERATE)) == approved
+
+
+def jobs_of_note(tx, session):
+    return [job for job in jobs.of_subject(tx, f"item:{session}") if job.job_type == NOTE]
+
+
+@pytest.mark.parametrize("model", ["the model as it was", "another model"])
+async def test_a_first_reading_that_wakes_after_a_reprocess_sends_and_records_nothing(tmp_path, model):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", DOWN[0], "다시 첫 쪽", "다시 둘째 쪽", "늦은 둘째 쪽")) as hub:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE] * 2))
+        await hub.settle()
+        [waiting] = await hub.jobs(OCR)
+        async with admin_client(hub) as client:
+            assert (await client.post(f"/captures/{(await attachment(hub))['capture_id']}/reprocess", headers=ORIGIN)).status_code == 303
+            await hub.settle()
+        read, _ = await current(hub)
+        if model == "another model":
+            await another_model(hub)
+        await hub.settle(retries=2)
+        (first, again), (now, body), notes = await hub.jobs(OCR), await current(hub), await hub.jobs(NOTE)
+    assert waiting.state is JobState.RETRY_WAIT and again.state is JobState.SUCCEEDED
+    assert (first.state, first.error) == (JobState.FAILED, lectures.READ_SINCE) and now["id"] == read["id"]
+    assert texts(body) == [(1, "다시 첫 쪽"), (2, "다시 둘째 쪽")]
+    assert len(hub.sent(Capability.SEE)) == 4 and len(notes) == len(hub.sent(Capability.GENERATE)) == 1
+
+
+async def test_a_blocked_reprocess_stands_beside_a_pressed_reading_and_still_reads_the_file(tmp_path):
+    """Pressing ends only an earlier pressing: a Reprocess the user asked for is not one."""
+    async with lecture_hub(tmp_path, answer=reader(*ONE_REFUSED, "둘째 쪽", "다시 첫 쪽", "다시 둘째 쪽")) as hub:
+        shown = await scanned(hub, "lecture", 2)
+        async with admin_client(hub) as client:
+            await allow_provider(hub, False)
+            await reprocess(hub, client)
+            whole = latest(await hub.jobs(OCR))
+            await allow_provider(hub, True)
+            await read_again(client, await client.get(shown))
+            await hub.settle()
+            beside = (await hub.jobs(OCR))[1]
+            await client.post(f"/jobs/{whole.id}/retry", headers=ORIGIN)
+            await hub.settle()
+        _, body = await current(hub)
+    assert whole.state is beside.state is JobState.BLOCKED
+    assert texts(body) == [(1, "다시 첫 쪽"), (2, "다시 둘째 쪽")]

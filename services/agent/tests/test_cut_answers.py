@@ -18,7 +18,7 @@ from test_summary_admin import WEEK, writing
 from web_server import response
 
 from campuslife_contracts import canonical_json, validate
-from campuslife_hub import answers, artifacts, audit, evidence, lectures, mutations, qa, summaries
+from campuslife_hub import answers, artifacts, audit, evidence, jobs, lectures, mutations, qa, summaries
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY, CLASSIFY_MAX_OUTPUT_TOKENS
 from campuslife_hub.jobs import JobState, OutcomeCode
@@ -611,7 +611,7 @@ async def test_reading_the_pages_again_goes_by_the_policy_and_the_route_set_now(
         old = next(job for job in await hub.jobs(OCR) if job.id == held.id)
     assert (held.outcome_code, sent) == (OutcomeCode.POLICY_BLOCKED, 2)
     assert current["model"] == "another-model" and len(hub.sent(Capability.SEE)) == 3
-    assert (old.state, old.error, retried.status_code) == (JobState.CANCELLED, lectures.SUPERSEDED, 409)
+    assert (old.state, old.error, retried.status_code) == (JobState.CANCELLED, jobs.SUPERSEDED, 409)
 
 
 async def test_reading_the_pages_again_tries_a_blocked_reading_of_them_again_rather_than_starting_another(tmp_path):
