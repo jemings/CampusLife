@@ -7,6 +7,8 @@ import pytest
 from handwriting_bench import Bench, add_device, drawn, new_id, save
 from test_capture_commit import blob_store
 
+from campuslife_hub import mutations
+
 __all__ = ["blob_store"]
 
 APPLIED = {"result": "applied"}
@@ -112,6 +114,15 @@ async def test_of_two_layers_that_both_hold_what_the_save_saw_the_one_with_the_s
     assert {name: rows[name]["ink"] for name in siblings} == {siblings[0]: {2, 3}, siblings[1]: {2}}
 
 
+async def test_the_layer_a_save_names_comes_before_a_sibling_with_a_smaller_id_that_holds_the_same_ink(bench):
+    pad, pdf = await add_device(bench.db), await bench.pdf()
+    first, layer = sorted([new_id(), new_id()])
+    await bench.write(pad, layer, pdf, 1)
+    await bench.write(pad, layer, pdf, 1, base=(9,), mutation_id=first)
+    assert await bench.write(pad, layer, pdf, 1, 2, base=(1,)) == APPLIED
+    assert {name: row["ink"] for name, row in (await bench.layers()).items()} == {layer: {1, 2}, first: {1}}
+
+
 async def test_no_sibling_takes_an_id_that_is_a_layer_already(bench):
     pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
     await bench.write(pad, layer, pdf, 1)
@@ -157,6 +168,22 @@ async def test_a_save_that_waited_is_applied_once_its_blobs_are_here(bench):
     sent = save(layer, pdf, hashlib.sha256(late).hexdigest(), drawing)
     assert (await bench.send(pad, sent))[0]["result"] == "retry"
     await bench.put(late)
+    assert await bench.send(pad, sent) == [APPLIED]
+
+
+async def test_strokes_that_came_after_the_hub_looked_for_them_are_asked_for_again(bench, monkeypatch):
+    """The Hub reads them before the save's transaction, and never stores handwriting it has not looked at."""
+    pad, pdf, layer = await add_device(bench.db), await bench.pdf(), new_id()
+    strokes, drawing = await bench.ink(1)
+    look = mutations.strokes.look
+
+    async def too_early(blobs, sha256):
+        return mutations.strokes.NoInk.ABSENT
+
+    monkeypatch.setattr(mutations.strokes, "look", too_early)
+    sent = save(layer, pdf, strokes, drawing)
+    assert await bench.send(pad, sent) == [{"result": "retry", "missing_blobs": [strokes]}]
+    monkeypatch.setattr(mutations.strokes, "look", look)
     assert await bench.send(pad, sent) == [APPLIED]
 
 
