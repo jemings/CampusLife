@@ -1,7 +1,7 @@
 """The local UI's part of handwriting (#17 decision 5 and 14): what a purge says of it, and the PDFs only it holds."""
 
 import pytest
-from handwriting_bench import Bench, add_device, new_id
+from handwriting_bench import Bench, add_device, adopt, new_id
 from test_admin import ORIGIN, hub, log_in
 
 from campuslife_hub import artifacts, handwriting, jobs, mutations
@@ -91,6 +91,34 @@ async def test_a_rendition_whose_ink_its_document_does_not_open_is_listed_until_
     assert "렌디션 1개" in captures and 'href="/handwriting"' in captures
     assert old in listed and new not in listed and statuses == [200, 404]
     assert old not in erased
+
+
+async def adopted_and_erased(core, bench, pad, layer, rendition):
+    copy = new_id()
+    [taken] = await bench.send(pad, adopt(layer, copy))
+    assert taken["result"] == (await bench.write(pad, copy, rendition, base=(1,)))["result"] == "applied"
+
+
+async def given_a_capture(core, bench, pad, layer, rendition):
+    await attached(core, rendition)
+
+
+@pytest.mark.parametrize("then", [adopted_and_erased, given_a_capture])
+async def test_a_rendition_with_no_ink_drawn_or_with_a_capture_of_its_own_is_not_hidden(tmp_path, then):
+    """An adopted layer keeps its ink but is drawn no more, as its copy is; and a Capture opens the PDF itself."""
+    async with hub(tmp_path) as (_, admin):
+        core = admin.core
+        bench, pad, layer = Bench(core.db, core.blobs), await add_device(core.db), new_id()
+        office = await bench.put(b"PK synthetic deck")
+        await attached(core, office)
+        old, new = [await rendition(bench, office, name) for name in ("old", "new")]
+        await bench.write(pad, layer, old, 1)
+        await bench.write(pad, new_id(), new, 2, page=2)
+        before = await core.db.read(handwriting.hidden_pdfs)
+        await then(core, bench, pad, layer, old)
+        after = await core.db.read(handwriting.hidden_pdfs)
+
+    assert (before, after) == ({old}, set())
 
 
 async def test_the_pdf_last_written_on_is_listed_first_with_when_that_was(tmp_path, monkeypatch):

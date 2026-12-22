@@ -265,10 +265,10 @@ def hidden_pdfs(runner: Tx | Snapshot) -> set[str]:
         " (SELECT target_blob_sha256 FROM annotation_layers WHERE json_extract(data, '$.has_ink') AND json_extract(data, '$.adopted_by') IS NULL)"
         " ORDER BY json_extract(data, '$.created_at'), id"
     ).fetchall()
-    opened = dict(rows)
+    opened = set(dict(rows).values())
     return {
         pdf for _, pdf in rows
-        if pdf not in opened.values() and runner.execute("SELECT 1 FROM attachments WHERE blob_sha256 = ?", (pdf,)).fetchone() is None
+        if pdf not in opened and runner.execute("SELECT 1 FROM attachments WHERE blob_sha256 = ?", (pdf,)).fetchone() is None
     }
 
 
