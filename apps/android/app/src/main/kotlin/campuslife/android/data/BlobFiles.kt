@@ -78,7 +78,7 @@ open class BlobFiles(private val dir: File) {
         val abandoned = stored.filter { isPart(it) && it !in writing }
         try {
             val kept = keptUnnamed()
-            Swept(dropEach(abandoned + stored.filter { isSha256(it) && it !in owned }), listUnread = null)
+            Swept(dropEach(abandoned + stored.filter { isSha256(it) && it !in owned && it !in kept }), listUnread = null)
         } catch (unread: IOException) {
             Swept(dropEach(abandoned), unread)
         }
