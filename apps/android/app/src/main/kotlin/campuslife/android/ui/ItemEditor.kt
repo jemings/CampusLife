@@ -252,7 +252,7 @@ class ItemEditor(
     private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, ended: (Written) -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
-        failing.update { it - view.id }
+        failing.value = emptySet()
         scope.launch {
             try {
                 val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }

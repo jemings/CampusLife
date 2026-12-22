@@ -146,7 +146,7 @@ class AgendaModel(
 
     /** The progress of [itemId] was set after its check: what the check wrote is no longer there to take back. */
     private fun endUndo(itemId: String) {
-        undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+        undoing.update { undo -> undo?.takeUnless { true } }
     }
 
     /** Puts back the progress the last check wrote over, as that row showed it. */
