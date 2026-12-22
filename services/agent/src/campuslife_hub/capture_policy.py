@@ -6,10 +6,13 @@ itself when it has no file or has a cloud_policy of its own (#195 decision 1). A
 value of its own until the user sets it, and its policy then is the default it takes (policy.default_policies); a
 Capture with files is a holder only while it has one, set through the Mutation API, so the same form lets it go with
 the files. Below, a file stands for any holder; the page and the patches read a Capture only through its holders, so
-neither knows a link from a file. One difference: a Capture the page showed at its default is patched also when the
-default already is the choice, so the user's choice is kept as its own value and a course default that changes later
-does not change it (#187 Fix 1). A form drawn while the Capture had a value of its own names it; once that value is
-removed the Capture is no holder, and the form is refused like one naming a file that is not the Capture's.
+neither knows a link from a file. One difference: a Capture the page showed at its default is patched whatever that
+default is now, so the user's choice is kept as its own value and a course default that changes later does not change it
+(#187 Fix 1). A restrict then keeps the stricter of the choice and of the default (kept_default): an open conflict
+over the course may be what makes the default the stricter one, and to store nothing would let the link go once that is
+settled, as to store the choice would loosen it at once (#228 decision 2). A form drawn while the Capture had a value of
+its own names it; once that value is removed the Capture is no holder, and the form is refused like one naming a file
+that is not the Capture's.
 
 Restrict: every file of the Capture whose policy, as the page showed it or as it is now, is looser than the choice
 (local_only or blocked) is patched through the applier to it, from the policy the page showed (D18). A file that changed
@@ -146,7 +149,7 @@ class Holder:
     ref: EntityRef
     stored: str | None
     """The column as the applier compares it: the file's policy, or the Capture's own value, None while it has none."""
-    default: str | None
+    default: policy.Default | None
     """What a link Capture without a file or a value of its own takes (D8); None for a holder that always has a
     value: a file, or a Capture with files, which is a holder only while it has its own."""
     blobs: tuple[str, ...]
@@ -165,7 +168,7 @@ class Holder:
                    attachment.get("original_filename") or attachment["blob_sha256"][:12])
 
     @classmethod
-    def link(cls, capture: dict, default: str, snapshots: tuple[str, ...]) -> Holder:
+    def link(cls, capture: dict, default: policy.Default, snapshots: tuple[str, ...]) -> Holder:
         """A Capture without a file: its own value, or the default it takes."""
         return cls(EntityRef(Entity.CAPTURE, capture["id"]), capture.get("cloud_policy"), default, snapshots, capture.get("url") or capture["id"])
 
@@ -184,13 +187,18 @@ class Holder:
         return self.blobs[0] if self.blobs else None
 
     @property
+    def borrowed(self) -> bool:
+        """Whether it is as strict as shown only while a conflict over its course's default is open."""
+        return self.stored is None and self.default.by_conflict
+
+    @property
     def shown(self) -> str:
         """The policy it holds in effect."""
-        return self.stored if self.stored is not None else self.default
+        return self.in_effect(self.stored)
 
     def in_effect(self, stored: str | None) -> str:
         """The policy it would hold with stored as its column."""
-        return stored if stored is not None else self.default
+        return stored if stored is not None else self.default.policy
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,8 @@ class FileOutcome:
     """For a lost file, the ConflictRecords of its patch still open now; none once they are settled."""
     held: tuple[str, ...] = ()
     """After a loosen, why each job its policy held back still waits, read now; none when nothing does."""
+    kept: Kept | None = None
+    """Why its patch stored blocked in place of the choice (kept_default); None when it stored the choice."""
 
 
 @dataclass(frozen=True)
@@ -276,9 +286,39 @@ def snapshot_blob(runner: Tx | Snapshot, capture_id: str) -> str | None:
     return None if snapshot is None else snapshot["content_blob"]
 
 
-def mutation_id(seed: str, holder_id: str, to: str, way: Way = RESTRICT) -> str:
-    """The id of the patch of one holder to `to` by way from the page that drew seed."""
-    return derived(seed, f"{way.name}:{holder_id}:{to}", 0)
+class Kept(enum.StrEnum):
+    """Why a restrict stored a stricter value than the choice: the default the link took then, blocked, was its course's
+    or what an open conflict asked for as its course's."""
+
+    BY_DEFAULT = "default"
+    BY_CONFLICT = "conflict"
+
+
+def kept_default(holder: Holder, to: str, way: Way) -> Kept | None:
+    """Why a change to `to` stores blocked for the holder in place of the choice; None when it stores the choice."""
+    if way is not RESTRICT or holder.stored is not None or holder.default is None or not _stricter(holder.default.policy, to):
+        return None
+    return Kept.BY_CONFLICT if holder.default.only_by_conflict(to) else Kept.BY_DEFAULT
+
+
+def stored_as(to: str, kept: Kept | None) -> str:
+    """The value a patch stores: blocked, the only one stricter than a choice of a restrict, when it keeps the default."""
+    return to if kept is None else "blocked"
+
+
+def mutation_id(seed: str, holder_id: str, to: str, way: Way = RESTRICT, kept: Kept | None = None) -> str:
+    """The id of the patch of one holder to `to` by way from the page that drew seed; it says what was kept in place of
+    the choice, so the outcome is read back as it was."""
+    return derived(seed, f"{way.name}:{holder_id}:{to}" + (f":{kept}" if kept is not None else ""), 0)
+
+
+def _recorded(runner: Tx | Snapshot, seed: str, holder_id: str, to: str, way: Way) -> tuple[Kept | None, dict] | None:
+    """What the applier recorded for the patch of the holder from the page that drew seed, with what it kept."""
+    for kept in (None, *Kept):
+        result = mutations.first_result(runner, mutation_id(seed, holder_id, to, way, kept))
+        if result is not None:
+            return kept, result
+    return None
 
 
 def patched(seen: Mapping[str, str], now: Mapping[str, str], to: str, way: Way = RESTRICT) -> list[str]:
@@ -293,6 +333,17 @@ class _Patched:
     held: dict[str, Holder]
     order: list[str]
     gone: list[str]
+
+
+@dataclass(frozen=True)
+class _Looked:
+    """What a change finds before it patches."""
+
+    held: dict[str, Holder]
+    gone: list[str]
+    lecture: bool
+    kept: dict[str, Kept | None]
+    """For each holder, what its patch keeps in place of the choice: for a form sent again, what its first patch did."""
 
 
 def holding_lecture_inputs(runner: Tx | Snapshot, capture_ids: Collection[str]) -> set[str]:
@@ -328,21 +379,25 @@ def holds_lecture_input(runner: Tx | Snapshot, capture_id: str) -> bool:
 
 
 async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to: str, seed: str, way: Way, refused: ValueError) -> _Patched:
-    def look(snap: Snapshot) -> tuple[dict[str, Holder], list[str], bool]:
+    def look(snap: Snapshot) -> _Looked:
         holders = {holder.ref.id: holder for holder in holders_of(snap, capture_id)}
         gone = sorted(each for each in seen if each not in holders and purge.purged_at(snap, EntityRef(Entity.ATTACHMENT, each)) is not None)
-        return holders, gone, way is LOOSEN and holds_lecture_input(snap, capture_id)
+        first = {each: _recorded(snap, seed, each, to, way) for each in holders}
+        kept = {each: kept_default(holder, to, way) if first[each] is None else first[each][0] for each, holder in holders.items()}
+        return _Looked(holders, gone, way is LOOSEN and holds_lecture_input(snap, capture_id), kept)
 
-    held, gone, lecture = await core.db.read(look)
+    looked = await core.db.read(look)
+    held, gone = looked.held, looked.gone
     if (to not in way.choices or not seen or any(each not in held and each not in gone for each in seen)
-            or any(not (stored in CLOUD_POLICIES if each in gone else held[each].could_have(stored)) for each, stored in seen.items()) or lecture):
+            or any(not (stored in CLOUD_POLICIES if each in gone else held[each].could_have(stored)) for each, stored in seen.items()) or looked.lecture):
         raise refused
     shown = {each: held[each].in_effect(stored) for each, stored in seen.items() if each in held}
-    chosen = [each for each, stored in seen.items() if each in held and stored is None and shown[each] == to]
+    chosen = [each for each, stored in seen.items() if each in held and stored is None]
     order = sorted({*patched(shown, {each: holder.shown for each, holder in held.items()}, to, way), *chosen})
     patches = [
-        {"mutation_id": mutation_id(seed, each, to, way), "op": "patch", "entity": (held[each].ref.entity if each in held else Entity.ATTACHMENT).value,
-         "id": each, "set": {"cloud_policy": {"from": seen[each], "to": to}}}
+        {"mutation_id": mutation_id(seed, each, to, way, looked.kept.get(each)), "op": "patch",
+         "entity": (held[each].ref.entity if each in held else Entity.ATTACHMENT).value, "id": each,
+         "set": {"cloud_policy": {"from": seen[each], "to": stored_as(to, looked.kept.get(each))}}}
         for each in [*order, *gone]
     ]
     results = await mutations.apply(core.db, patches, core.hub_device) if patches else []
@@ -442,17 +497,17 @@ def outcome(runner: Tx | Snapshot, capture_id: str, seed: str, to: str, gone: tu
     loosen, each file carries why the jobs its policy holds back still wait (why_held)."""
     found = []
     for holder in holders_of(runner, capture_id):
-        result = mutations.first_result(runner, mutation_id(seed, holder.ref.id, to, way))
+        kept, result = _recorded(runner, seed, holder.ref.id, to, way) or (None, None)
         change = _change(result, holder.shown, to, way)
         records = _open(runner, result.get("conflict_record_ids", [])) if change is Change.LOST else ()
-        found.append((holder, change, result, records))
-    made = {holder.ref.id: holder.blobs for holder, change, _, _ in found if change is Change.MADE}
+        found.append((holder, change, result, records, kept))
+    made = {holder.ref.id: holder.blobs for holder, change, *_ in found if change is Change.MADE}
     sent = of_groups(runner, made) if way is RESTRICT else {}
     outcomes = []
-    for holder, change, result, records in found:
+    for holder, change, result, records, kept in found:
         held = () if way is not LOOSEN else _why_held(runner, gateway, holder.current, capture_id, to)
-        outcomes.append(FileOutcome(holder.ref, holder, change, result, sent.get(holder.ref.id), records, held))
-    held_ids = {holder.ref.id for holder, _, _, _ in found}
+        outcomes.append(FileOutcome(holder.ref, holder, change, result, sent.get(holder.ref.id), records, held, kept))
+    held_ids = {holder.ref.id for holder, *_ in found}
     for attachment_id in sorted(set(gone) - held_ids):
         ref = EntityRef(Entity.ATTACHMENT, attachment_id)
         result = mutations.first_result(runner, mutation_id(seed, attachment_id, to, way))

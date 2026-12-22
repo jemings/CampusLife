@@ -5,7 +5,9 @@
   a form with the request key. A GET sends and records nothing.
 - POST /summary: the send that page confirms, whatever the settings say about asking first. It goes only when the Hub
   would draw the very same page now (the key, the amount and the approval asked for); otherwise the page is drawn anew.
-  What the gateway asks approval for is approved for that key first, as Ask does.
+  What the gateway asks approval for is approved for that key first, as Ask does. When the policy turns the send
+  down, as when the names in it may not go any more, the page is drawn anew without what it holds back (#228
+  decision 6).
 - A key is sent once. Two sends of one form at a time share one task (Admin.summarizing) and both show its answer. A
   later one finds the send in the audit log and says what came of it. Trying again is a new page with a new key.
 - The answer, its citations and its save form are Ask's (qa_admin.answer_html, POST /ask/note). The Note is named from
@@ -145,13 +147,19 @@ def _rows(notes: Iterable[Going]) -> str:
     return "".join(rows)
 
 
+def _names_stay(planned: Plan) -> str:
+    why = (
+        f"an open conflict asks for {escape(planned.names_conflict)} as the course's default cloud_policy (settle it on the "
+        '<a href="/conflicts">Conflicts page</a>), which' if planned.names_conflict is not None else "the course's default cloud_policy"
+    )
+    return (f'<p class="warning">과목과 강의 이름은 보내지 않습니다: {why} does not let them go to this provider. The notes go under their '
+            "dates alone. 노트의 글에 적힌 이름은 그대로 갑니다.</p>")
+
+
 def _going(planned: Plan) -> str:
     stay = [each for each in planned.going if not each.sent]
     apart = f'<h2>AI notes of which nothing goes</h2><ul id="stay">{_rows(stay)}</ul>' if stay else ""
-    names = (
-        '<p class="warning">과목과 강의 이름은 보내지 않습니다: the course\'s default cloud_policy does not let them go to this provider. '
-        "The notes go under their dates alone.</p>" if not planned.names else ""
-    )
+    names = "" if planned.names else _names_stay(planned)
     return (f'<h2>The AI notes that go</h2><ul id="notes">{_rows(each for each in planned.going if each.sent)}</ul>'
             "<p><small>Of a quiz only its question goes: 선택지와 답, 해설은 보내지 않습니다.</small></p>" + names + apart)
 
@@ -252,6 +260,9 @@ async def _send(admin: Admin, confirmed: _Confirmed) -> _Outcome:
     except ProviderFailed as error:
         return _Failed(str(error))
     if isinstance(made, qa.Withheld):
+        if made.denied.reason is DenyReason.POLICY_BLOCKED:
+            anew = await summaries.plan(admin.core, admin.gateway, confirmed.period)
+            return _Changed(anew) if isinstance(anew, Plan) else anew
         return _Withheld(planned, made)
     if not "".join(text for text, _ in made.pieces).strip():
         return _Failed("it answered with no text")
@@ -259,7 +270,7 @@ async def _send(admin: Admin, confirmed: _Confirmed) -> _Outcome:
 
 
 def _gone(period: Period) -> Response:
-    return page("Not sent", "<p>자료가 바뀌었습니다: a note of the period was purged meanwhile, and nothing was sent.</p>" + _look_again(period), status=409)
+    return page("Not sent", "<p>자료가 바뀌었습니다: a note or a lecture of the period is gone since, and nothing was sent.</p>" + _look_again(period), status=409)
 
 
 @router.get("/summary")

@@ -27,10 +27,10 @@ from campuslife_contracts.policy import CLOUD_POLICIES
 
 from . import mutations, store
 from .db import Snapshot, Tx
+from .policy import COURSE_DEFAULT as KEY
 from .policy import GLOBAL_DEFAULT_CLOUD_POLICY
 from .store import Entity, EntityRef
 
-KEY = "fields.default_cloud_policy"
 CONFIRM = "confirm_cloud"
 """The form's box; its value is yes."""
 CONFIRM_LABEL = "이 과목은 녹음 처리 허용을 확인함"
@@ -175,4 +175,5 @@ def box() -> str:
     """The box beside the default on a course's form."""
     return (f'<p><label><input type="checkbox" name="{CONFIRM}" value="yes"> {CONFIRM_LABEL}</label> '
             "<small>Needed only when the default is made cloud_allowed: a new file of this course that names no policy is then cloud_allowed, and "
-            "it and what is made of it may go to the providers outside this computer on the allow-list. Kept on this Hub.</small></p>")
+            "it and what is made of it may go to the providers outside this computer on the allow-list. So may the names of the course and of its lectures, "
+            "and the pages of the links of the course without a cloud_policy of their own, those kept already too. Kept on this Hub.</small></p>")

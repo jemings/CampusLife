@@ -38,6 +38,7 @@ whatever is set when it runs; the Artifact records the one the gateway sent to.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
 import functools
 import hashlib
@@ -74,7 +75,7 @@ from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
 from .providers import Audio, Capability, Image, Prompt, Route, text_even_if_cut
 from .providers import settings as provider_settings
-from .providers.gateway import AlreadyMade, Denied, ProviderGateway
+from .providers.gateway import AlreadyMade, Denied, DenyReason, ProviderGateway
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -1011,11 +1012,16 @@ def placed_inexactly(blobs: BlobStore, each: Input, recordings: Iterable[dict]) 
 @dataclass(frozen=True)
 class _Session:
     title: str
+    date: str
     course_id: str
     course_title: str
     sources: tuple[_Source, ...]
     recordings: tuple[dict, ...]
     """The Captures of the session's recordings that have a timeline, in session order."""
+
+    def heading(self, named: bool) -> str:
+        """What a note's prompt says the lecture is: its course's name and its own, or its date alone."""
+        return f"Course: {citations.unmarked(self.course_title)}\nLecture: {citations.unmarked(self.title)}" if named else f"Lecture: {self.date}"
 
 
 def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
@@ -1041,7 +1047,7 @@ def _note_sources(snap: Snapshot, job: Job) -> _Session | str:
             "SELECT count(*) FROM attachments WHERE capture_id = ? AND json_extract(data, '$.role') = 'audio_segment'", (made_of.capture["id"],),
         ).fetchone()
         sources.append(_Source(artifact, made_of, segments))
-    return _Session(session.get("title", ""), course_id, course.get("title", ""), tuple(sources), recordings)
+    return _Session(session.get("title", ""), session["fields"]["date"]["date"], course_id, course.get("title", ""), tuple(sources), recordings)
 
 
 def _label(each: Input, block: Mapping, heard: bool) -> str:
@@ -1611,10 +1617,21 @@ class Lectures:
             return Failed(f"not even the first block fits the bound of a note's prompt ({NOTE_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
         listed = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {text}" for artifact_id, block, text in blocks)
-        heading = f"Course: {citations.unmarked(session.course_title)}\nLecture: {citations.unmarked(session.title)}"
-        prompt = Prompt(NOTE_INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
         read = [f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in job.params["inputs"]]
-        answered = await gateway.generate(read, prompt, job_key=job.job_key, route=_route_of(job))
+        route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.GENERATE))
+
+        names = [f"{Entity.ITEM}:{session.course_id}", f"{Entity.ITEM}:{job.params['session']}"]
+
+        async def written_by(named: bool):
+            prompt = Prompt(NOTE_INSTRUCTIONS, f"{session.heading(named)}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
+            return await gateway.generate([*read, *names] if named else read, prompt, job_key=job.job_key, route=route)
+
+        answered = None
+        if route is not None and await context.db.read(lambda snap: gateway.names_go(snap, names, route)):
+            with contextlib.suppress(policy.Untraced):
+                answered = await written_by(named=True)
+        if answered is None or isinstance(answered, Denied) and answered.reason is DenyReason.POLICY_BLOCKED:
+            answered = await written_by(named=False)
         if isinstance(answered, Denied):
             return answered.blocked()
         if isinstance(answered, AlreadyMade):

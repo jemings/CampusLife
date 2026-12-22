@@ -171,6 +171,85 @@ async def test_the_course_default_import_reads_is_the_one_policy_module_computes
     assert local_import.GLOBAL_DEFAULT_CLOUD_POLICY == policy.GLOBAL_DEFAULT_CLOUD_POLICY == "local_only"
 
 
+def asks_for(tx, target, key, value):
+    """An open ConflictRecord of target that asks for value under key (None: that it be removed)."""
+    record = {"id": str(uuid.uuid4()), "entity_ref": target, "set": {key: {"from": None, "to": value}}}
+    store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), record)
+    return record
+
+
+@pytest.mark.parametrize(("stored", "asked", "expected"), [
+    ("cloud_allowed", ["blocked"], "blocked"), ("cloud_allowed", ["local_only"], "local_only"), ("cloud_allowed", [None], "local_only"),
+    ("cloud_allowed", ["local_only", "blocked"], "blocked"), ("local_only", ["blocked"], "blocked"), (None, ["blocked"], "blocked"),
+    ("local_only", ["cloud_allowed"], "local_only"), ("blocked", ["cloud_allowed"], "blocked"), ("blocked", [None], "blocked"),
+    ("cloud_allowed", ["cloud_allowed"], "cloud_allowed"), (None, ["cloud_allowed"], None), (None, [], None),
+])
+async def test_a_course_default_is_made_no_looser_by_what_its_open_conflicts_ask_for(tmp_path, stored, asked, expected):
+    """#228 decision 2, the rule of #187: a stricter value counts, a looser one does not, and a removal asks for the
+    global default."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await items(core, course(stored), session())
+        records = await core.db.write(lambda tx: [asks_for(tx, f"item:{COURSE}", "fields.default_cloud_policy", each) for each in asked])
+        capture_id = str(uuid.uuid4())
+        await core.db.write(lambda tx: link_capture(tx, capture_id))
+
+        for link in (COURSE, SESSION):
+            assert await core.db.read(lambda snap: policy.course_default_policy(snap, [f"item:{link}"])) == expected
+        assert await effective(core, [f"capture:{capture_id}"]) == (expected or "local_only")
+        assert await effective(core, [f"item:{COURSE}"]) == (expected or "local_only")
+
+        for record in records:
+            settled = {"id": record["id"], "entity_ref": record["entity_ref"], "resolved": {"at": "2026-03-24T01:00:00.000Z", "mutation_id": record["id"]}}
+            await core.db.write(lambda tx: store.write(tx, EntityRef(Entity.CONFLICT_RECORD, record["id"]), settled))
+        assert await core.db.read(lambda snap: policy.course_default_policy(snap, [f"item:{COURSE}"])) == stored
+
+
+async def test_an_open_conflict_over_another_field_of_a_course_does_not_change_its_default(tmp_path):
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await items(core, course("cloud_allowed"), session())
+        await core.db.write(lambda tx: asks_for(tx, f"item:{COURSE}", "title", "blocked"))
+        assert await core.db.read(lambda snap: policy.course_default_policy(snap, [f"item:{COURSE}"])) == "cloud_allowed"
+
+
+@pytest.mark.parametrize(("asked", "expected"), [("blocked", "blocked"), (None, "local_only"), ("local_only", "local_only"), ("cloud_allowed", "cloud_allowed")])
+async def test_a_conflict_over_a_course_with_no_default_counts_beside_a_course_that_allows(tmp_path, asked, expected):
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        allowing = {**course("cloud_allowed"), "id": str(uuid.uuid4())}
+        await items(core, course(None), allowing)
+        await core.db.write(lambda tx: asks_for(tx, f"item:{COURSE}", "fields.default_cloud_policy", asked))
+        links = [f"item:{COURSE}", f"item:{allowing['id']}"]
+        assert await core.db.read(lambda snap: policy.course_default_policy(snap, links)) == expected
+
+
+async def test_a_course_is_judged_with_the_files_a_call_names_and_asks_first_when_it_does(tmp_path):
+    """#228 decision 3: item:<id> of a course is an input whose policy is the course's default, and of a lecture_session
+    that of the course it is in; no other Item is one."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await items(core, course("local_only", confirm=True), session())
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+        assert await effective(core, [handout, f"item:{COURSE}"]) == "local_only"
+        reached = await core.db.read(lambda snap: policy.traced(snap, [handout, f"item:{COURSE}"]))
+        assert reached.blobs == {handout.removeprefix("blob:")}
+        assert [each["id"] for each in await core.db.read(lambda snap: policy.courses_of(snap, [handout, f"item:{COURSE}"]))] == [COURSE]
+        assert await effective(core, [handout, f"item:{SESSION}"]) == "local_only"
+        shut = {**course("blocked"), "id": str(uuid.uuid4())}
+        await items(core, shut, {**session(), "fields": {**session()["fields"], "course_id": shut["id"]}})
+        assert await effective(core, [handout, f"item:{SESSION}"]) == "blocked"
+        note = {"id": str(uuid.uuid4()), "kind": "note", "schema_version": 1, "title": "메모", "fields": {}, "rev": 0}
+        await items(core, note)
+        with pytest.raises(ValueError):
+            await effective(core, [handout, f"item:{note['id']}"])
+
+
+@pytest.mark.parametrize("gone", [COURSE, SESSION])
+async def test_a_lecture_session_whose_course_or_itself_is_gone_reaches_no_policy(tmp_path, gone):
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        await items(core, course("cloud_allowed"), session())
+        await core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ITEM, gone), None))
+        with pytest.raises(policy.Untraced):
+            await effective(core, [f"item:{SESSION}"])
+
+
 async def snapshot_of(core, tmp_path, capture_id, page=b"<p>notice</p>"):
     path = tmp_path / f"page-{capture_id}.html"
     path.write_bytes(page)
