@@ -225,9 +225,15 @@ def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lect
 
 def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None) -> str:
     """A Capture that holds its policy itself (a link without a file): the policy in effect, whether it is the user's
-    value (명시값) or the default it takes (기본값), and N of its snapshots."""
+    value (명시값) or the default it takes (기본값), and N of its snapshots. A default an open conflict over a course's
+    asks for says so, as the course's page shows another."""
+    def whose(holder: capture_policy.Holder) -> str:
+        if holder.stored is not None:
+            return "명시값"
+        return "기본값, 과목 기본값의 열린 충돌" if holder.default.by_conflict else "기본값"
+
     return "".join(
-        f"<small>{escape(holder.shown)} ({'명시값' if holder.stored is not None else '기본값'}){sent_times(page_sent)}</small><br>"
+        f"<small>{escape(holder.shown)} ({whose(holder)}){sent_times(page_sent)}</small><br>"
         for holder in holders if holder.ref.entity is Entity.CAPTURE
     )
 

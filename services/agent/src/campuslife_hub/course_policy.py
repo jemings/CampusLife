@@ -27,10 +27,10 @@ from campuslife_contracts.policy import CLOUD_POLICIES
 
 from . import mutations, store
 from .db import Snapshot, Tx
+from .policy import COURSE_DEFAULT as KEY
 from .policy import GLOBAL_DEFAULT_CLOUD_POLICY
 from .store import Entity, EntityRef
 
-KEY = "fields.default_cloud_policy"
 CONFIRM = "confirm_cloud"
 """The form's box; its value is yes."""
 CONFIRM_LABEL = "이 과목은 녹음 처리 허용을 확인함"

@@ -146,7 +146,7 @@ class Holder:
     ref: EntityRef
     stored: str | None
     """The column as the applier compares it: the file's policy, or the Capture's own value, None while it has none."""
-    default: str | None
+    default: policy.Default | None
     """What a link Capture without a file or a value of its own takes (D8); None for a holder that always has a
     value: a file, or a Capture with files, which is a holder only while it has its own."""
     blobs: tuple[str, ...]
@@ -165,7 +165,7 @@ class Holder:
                    attachment.get("original_filename") or attachment["blob_sha256"][:12])
 
     @classmethod
-    def link(cls, capture: dict, default: str, snapshots: tuple[str, ...]) -> Holder:
+    def link(cls, capture: dict, default: policy.Default, snapshots: tuple[str, ...]) -> Holder:
         """A Capture without a file: its own value, or the default it takes."""
         return cls(EntityRef(Entity.CAPTURE, capture["id"]), capture.get("cloud_policy"), default, snapshots, capture.get("url") or capture["id"])
 
@@ -186,11 +186,11 @@ class Holder:
     @property
     def shown(self) -> str:
         """The policy it holds in effect."""
-        return self.stored if self.stored is not None else self.default
+        return self.in_effect(self.stored)
 
     def in_effect(self, stored: str | None) -> str:
         """The policy it would hold with stored as its column."""
-        return stored if stored is not None else self.default
+        return stored if stored is not None else self.default.policy
 
 
 @dataclass(frozen=True)

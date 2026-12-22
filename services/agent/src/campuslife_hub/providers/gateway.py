@@ -7,7 +7,9 @@ the send is on disk before the network is touched and a Hub that stops during th
 external send also records there the Blobs its inputs reached, from the trace that judged it (providers.sent, #8
 decision 30). The answer appends provider_result with what was used and what it cost. Judging, in order:
 1. A job_key that already made an Artifact calls nothing (AlreadyMade): what a job made is not bought twice (D4).
-2. The effective policy of the inputs (policy.traced; no input is a ValueError). blocked goes nowhere, so
+2. The effective policy of the inputs (policy.traced; no input is a ValueError). A payload that holds the name of a
+   course or of its lectures names the course as an input too (item:<id>), so the course's default is judged with the
+   files, in the transaction that records the send (#228 decision 3); names_go says beforehand whether it would pass. blocked goes nowhere, so
    it is policy_blocked before anything else is looked at; a provider inside the Hub takes local_only; an external one
    takes only cloud_allowed and only when allowed.
 3. Something to send to: a route, an adapter and, for an external provider, a key it can use (not_set_up otherwise).
@@ -38,6 +40,7 @@ from ..clock import DISPLAY_ZONE, instant
 from ..db import Database, Snapshot, Tx
 from ..jobs import Blocked, OutcomeCode
 from ..redaction import Redactor
+from ..store import Entity
 from . import PAYLOADS, Audio, Capability, Image, Payload, Prompt, Provider, ProviderFailed, Reply, Route
 from . import settings as provider_settings
 from .approvals import ApprovalKind, approval
@@ -250,6 +253,21 @@ class ProviderGateway:
         route = provider_settings.read(runner).routes.get(Capability(capability))
         provider = None if route is None else self._adapters.get(route.provider)
         return frozenset({LOCAL, CLOUD}) if provider is not None and provider.local else frozenset({CLOUD})
+
+    def names_go(self, runner: Tx | Snapshot, course_id: str, route: Route) -> bool:
+        """Whether the course's default lets its name and its lectures' go to route, the one the call goes to: what a
+        caller writes its payload by. A call that holds them names item:<course id> among its inputs and is judged again."""
+        try:
+            effective = policy.effective_policy(runner, [f"{Entity.ITEM}:{course_id}"])
+        except ValueError:
+            return False
+        local = self.adapter_local(route.provider) is True
+        return policy_refusal(effective, route, local, provider_settings.read(runner).allowed) is None
+
+    async def held_names(self, denied: Denied, course_id: str, route: Route) -> bool:
+        """Whether a call that held the course's names was turned down by the policy and they may not go now: the
+        caller goes on without them, since names do not hold back what may go without them (#228 decision 6)."""
+        return denied.reason is DenyReason.POLICY_BLOCKED and not await self.db.read(lambda snap: self.names_go(snap, course_id, route))
 
     async def unset(self, capability: Capability) -> str | None:
         """Why a call of capability cannot go whatever its inputs, as the call's not_set_up says it: no provider is set
