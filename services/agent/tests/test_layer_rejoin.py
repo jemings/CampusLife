@@ -112,6 +112,21 @@ async def test_a_pdf_that_says_nothing_of_a_document_or_of_one_the_hub_lacks_sta
         assert await hub.artifacts("rendition") == []
 
 
+async def test_a_pdf_whose_file_cannot_be_read_now_is_joined_the_next_time(tmp_path):
+    before = await rendered(tmp_path)
+    async with open_core(tmp_path / "restored", create=True, sync_roots=[]) as core:
+        await reading(core, tmp_path / "restored").capture(("slides.txt", SLIDES))
+        await written_on(core, before, 1)
+        kept, aside = core.blobs.path_of(sha(before)), tmp_path / "aside"
+        kept.rename(aside)
+        assert await joined(core) == 0
+        kept.mkdir()
+        assert await joined(core) == 0
+        kept.rmdir()
+        aside.rename(kept)
+        assert await joined(core) == 1
+
+
 async def test_a_purge_of_the_document_takes_a_joined_rendition_with_its_ink(tmp_path):
     before = await rendered(tmp_path)
     async with open_core(tmp_path / "restored", create=True, sync_roots=[]) as core:

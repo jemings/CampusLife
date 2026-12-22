@@ -40,12 +40,12 @@ def mark(original: str) -> bytes:
 
 
 def _original_of(path: Path) -> str | None:
-    """The document the PDF says it renders."""
+    """The document the PDF says it renders; None when it says none or cannot be read now, which the next look tries again."""
     try:
         with path.open("rb") as handle:
             handle.seek(max(0, os.fstat(handle.fileno()).st_size - _MARK_BYTES))
             found = _MARK.search(handle.read())
-    except FileNotFoundError:
+    except OSError:
         return None
     return found[1].decode("ascii") if found else None
 
