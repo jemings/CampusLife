@@ -50,13 +50,13 @@ private enum class Mode { IDLE, SCANNING, TYPING }
 
 /** Pairing with the Hub by QR code or typed code, the link kept, and a token reissue; one compact pane (decision 18). */
 @Composable
-fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) -> Unit) -> Unit) {
+fun PairingScreen(model: PairingModel, modifier: Modifier = Modifier, scanner: @Composable (onText: (String) -> Unit) -> Unit) {
     val state by model.state.collectAsState()
     var mode by rememberSaveable { mutableStateOf(Mode.IDLE) }
     var scans by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(state.notice) { if (state.notice == Notice.PAIRED) mode = Mode.IDLE }
     Column(
-        Modifier
+        modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),

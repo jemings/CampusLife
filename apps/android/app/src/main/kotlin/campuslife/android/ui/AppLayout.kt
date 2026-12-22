@@ -9,7 +9,11 @@ import androidx.compose.ui.geometry.Rect
  * Where the app puts its parts in the window it has (#15 decisions 1 and 2). The window is read once, for [of]; a screen
  * takes its place from the layout and asks for no size of its own.
  */
-data class AppLayout(val navigation: NavigationSuiteType, val hinge: Rect? = null) {
+data class AppLayout(
+    val navigation: NavigationSuiteType,
+    /** The hinge that parts the window side by side, half folded as a book or never flat: where it is in the window. */
+    val hinge: Rect? = null,
+) {
     /** Whether a rail at the side leads to the destinations, rather than a bar below them. */
     val rail: Boolean get() = navigation == NavigationSuiteType.WideNavigationRailCollapsed
 
@@ -18,6 +22,9 @@ data class AppLayout(val navigation: NavigationSuiteType, val hinge: Rect? = nul
 
     companion object {
         /** Material's own rule: a rail from Medium width up, unless the window is low or half folded as on a table. */
-        fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(NavigationSuiteScaffoldDefaults.navigationSuiteType(window))
+        fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(
+            NavigationSuiteScaffoldDefaults.navigationSuiteType(window),
+            hinge = window.windowPosture.hingeList.firstOrNull { it.isVertical && it.isSeparating }?.bounds,
+        )
     }
 }

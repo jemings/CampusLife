@@ -33,6 +33,7 @@ import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.StatusLines
+import campuslife.android.ui.besideHinge
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
+                    val alone = Modifier.besideHinge(layout.hinge)
                     when (tab) {
                         Destination.HOME -> HomeScreen(
                             layout,
@@ -100,17 +102,18 @@ class MainActivity : ComponentActivity() {
                             onOpenItem = ::openItem,
                             onGo = { tab = it },
                         )
-                        Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
-                        Destination.CAMPUS -> CampusScreen(graph.campus)
-                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto)
+                        Destination.LINK -> PairingScreen(pairing, alone) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
+                        Destination.CAMPUS -> CampusScreen(graph.campus, alone)
+                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                         Destination.CAPTURE -> CaptureScreen(
                             graph.capture,
                             graph.materialsModel,
                             timetable,
                             onPair = { tab = Destination.LINK },
                             onSettings = { tab = Destination.SETTINGS },
+                            modifier = alone,
                         )
-                        Destination.SETTINGS -> SettingsScreen(graph.settingsModel)
+                        Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(
                             graph.inbox,
                             sources = EvidenceSources(
@@ -121,6 +124,7 @@ class MainActivity : ComponentActivity() {
                             ),
                             list = inboxList,
                             onOpenItem = ::openItem,
+                            modifier = alone,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
                     }
