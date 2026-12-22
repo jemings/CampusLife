@@ -110,7 +110,7 @@ internal fun Campus.Timetable.barOf(form: CampusModel.Form, removed: Set<String>
         here && (term == null || terms.any { it.id == term }) -> null
         read == FeedRead.AGAIN -> CampusModel.Bar.AWAITED
         !here -> CampusModel.Bar.GONE
-        read == FeedRead.WHOLE || term in removed -> CampusModel.Bar.TERM_GONE
+        read == FeedRead.WHOLE -> CampusModel.Bar.TERM_GONE
         else -> null
     }
 }
@@ -226,7 +226,7 @@ class CampusModel(
     }
 
     /** Closes the editor and ends what was typed on it, whatever it waits for. */
-    fun cancel() = editors.update { it.closed() }
+    fun cancel() = close()
 
     private fun Forms.closed(): Forms {
         val form = shown

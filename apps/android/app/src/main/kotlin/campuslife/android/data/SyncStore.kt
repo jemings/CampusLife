@@ -171,9 +171,9 @@ class SyncStore(
      * Before that, as after an epoch change, the cache does not tell.
      */
     fun applyPage(page: ChangesPage) {
+        if (!page.hasMore) reading.value = FeedRead.WHOLE
         db.inTransaction { cache(page) }
         if (page.hasMore) return
-        reading.value = FeedRead.WHOLE
         copies.prune(::opened)
     }
 
