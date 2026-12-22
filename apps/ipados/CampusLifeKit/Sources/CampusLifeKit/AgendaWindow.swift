@@ -175,6 +175,7 @@ public final class AgendaWindow: @unchecked Sendable {
     public func open(_ itemID: String) {
         update { state in
             if state.openItem != itemID { state.endEdits() }
+            if state.new?.isTyped != true { state.new = nil }
             state.openItem = itemID
         }
     }
@@ -211,6 +212,7 @@ public final class AgendaWindow: @unchecked Sendable {
             // One the user changed is there again as they come back.
             if state.due?.isChanged != true { state.due = nil }
             if state.reminder?.isChanged != true { state.reminder = nil }
+            if state.new?.isTyped != true { state.new = nil }
         }
         if !seen.isEmpty { model.saw(seen) }
     }
@@ -415,29 +417,84 @@ public final class AgendaWindow: @unchecked Sendable {
     // MARK: a new Item
 
     /// Opens the form of a new Item, blank.
-    public func startNew() {}
+    public func startNew() {
+        update { if $0.new == nil { $0.new = ItemCreate.Draft(at: now()).map(NewItem.init) } }
+    }
 
     /// Changes what is filled in, unless it is being stored.
-    public func fill(_ change: (inout ItemCreate.Draft) -> Void) {}
+    public func fill(_ change: (inout ItemCreate.Draft) -> Void) {
+        update { state in
+            guard var new = state.new, new.saving != .storing else { return }
+            change(&new.draft)
+            new.refusal = nil
+            state.new = new
+        }
+    }
 
-    public func addNewReminder() {}
+    public func addNewReminder() {
+        fill { $0.addReminder(at: now()) }
+    }
 
     /// Stores the Items of the form, all or none, and closes it once they are; or says why it makes none.
-    public func saveNew() {}
+    public func saveNew() {
+        update { state in
+            guard var new = state.new, new.saving != .storing else { return }
+            switch ItemCreate.items(new.draft) {
+            case .failure(let why):
+                new.refusal = why
+                new.misses += 1
+            case .success(let items):
+                new.saving = .storing
+                model.create(items, from: new) { [weak self, new] end in self?.ended(new, as: end) ?? false }
+            }
+            state.new = new
+        }
+    }
 
     /// Closes the form and throws away what is filled in. One being stored goes on, and is lost to be opened again if it
     /// fails.
-    public func closeNew() {}
+    public func closeNew() {
+        update { $0.new = nil }
+    }
 
     /// Opens the form of a save that failed after it was closed, here or in another window, as it was filled in.
-    public func reopen(_ lost: NewItem) {}
+    public func reopen(_ lost: NewItem) {
+        update { state in
+            guard state.new == nil, model.drop(lost) else { return }
+            state.new = lost
+            // From here on it is this window's, and comes back with it: the first one's is over.
+            state.new?.id = newID()
+        }
+    }
 
     /// Throws away one that is lost.
-    public func drop(_ lost: NewItem) {}
+    public func drop(_ lost: NewItem) {
+        _ = model.drop(lost)
+    }
 
     /// The system made this window again: the form it had comes back as it was, unless it was stored by then. Until the store
     /// tells, it is as one being stored.
-    public func restore(_ kept: NewItem) {}
+    public func restore(_ kept: NewItem) {
+        update { state in
+            guard state.new == nil else { return }
+            state.new = kept
+            state.new?.saving = .storing
+            model.recall(kept) { [weak self] end in self?.ended(kept, as: end) ?? false }
+        }
+    }
+
+    /// Closes the form of new or, given how far its save is, lets it take typing again; false when it is not open here.
+    private func ended(_ new: NewItem, as end: Saving?) -> Bool {
+        var isOpen = false
+        update { state in
+            guard state.new?.id == new.id else { return }
+            isOpen = true
+            guard let end else { return state.new = nil }
+            state.new?.saving = end
+            if end == .failed { state.new?.misses += 1 }
+        }
+        return isOpen
+    }
 
     // MARK: -
 

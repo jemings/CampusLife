@@ -127,6 +127,8 @@ public final class AgendaModel: @unchecked Sendable {
     /// The presses whose writes have not ended, by number: the Item of each, none for one that makes some, and what it tells as
     /// it ends.
     private var waiting: [Int: (itemID: String?, ended: Ended)] = [:]
+    /// The new Items, by their ids, that were lost and are no more.
+    private var over: Set<String> = []
     /// How many reads and writes were asked for: the number of the last.
     private var asked = 0
     private var looks = 0
@@ -211,6 +213,51 @@ public final class AgendaModel: @unchecked Sendable {
     /// Writes changes, whose keys shown has, in one Mutation over what stands there as it is stored.
     func edit(_ changes: [String: JSONValue], over shown: Shown, ended: @escaping Ended = { _, _ in }) {
         _ = press(changes, over: shown, isCheck: false, ended: ended)
+    }
+
+    /// Makes items from new, all or none. ended is told how far its save is then, nil once it is stored; one that ended says is
+    /// open nowhere any more is lost.
+    func create(_ items: [ItemData], from new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
+        update { state in
+            asked += 1
+            let told: Ended = { [weak self] _, written in self?.end(new, as: written == .stored ? nil : .failed, ended) }
+            waiting[asked] = (nil, told)
+            derive(&state)
+            let data = data
+            ask(asked) { try data.createAll(items, first: new.id) }
+        }
+    }
+
+    /// As create, of a new Item kept from before: whether it was stored is asked behind the writes asked for before.
+    func recall(_ new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
+        let data = data
+        work.perform({ try data.holds(mutation: new.id) }, then: { [weak self] result in
+            guard let self else { return }
+            var isOver = false
+            update { state in
+                isOver = over.contains(new.id)
+                state.lost.removeAll { $0.id == new.id }
+            }
+            // One the store cannot tell of may be saved again: it makes its Items once.
+            let isMade = (try? result.get()) == true
+            end(new, as: isMade || isOver ? nil : new.saving == .notYet ? .notYet : .failed, ended)
+        })
+    }
+
+    private func end(_ new: NewItem, as end: AgendaWindow.Saving?, _ ended: (AgendaWindow.Saving?) -> Bool) {
+        if !ended(end), end != nil { update { $0.lost.append(new.notStored) } }
+    }
+
+    /// Takes new from the lost ones, opened again or thrown away: it is over, and does not come back with its first window.
+    /// False when it is none of them.
+    func drop(_ new: NewItem) -> Bool {
+        var isLost = false
+        update { state in
+            isLost = state.lost.contains { $0.id == new.id }
+            state.lost.removeAll { $0.id == new.id }
+            if isLost { over.insert(new.id) }
+        }
+        return isLost
     }
 
     /// The failures of these presses were on screen until "할 일" was left there.
@@ -336,6 +383,7 @@ public final class AgendaModel: @unchecked Sendable {
     /// Holding the lock: what this device's presses say of the Items.
     private func derive(_ state: inout State) {
         state.storing = Set(waiting.values.compactMap(\.itemID))
+        state.isStoring = !waiting.isEmpty
         state.lastActs = Set(own.values.compactMap { $0.undo?.press })
     }
 

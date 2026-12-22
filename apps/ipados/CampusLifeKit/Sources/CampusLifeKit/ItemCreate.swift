@@ -42,7 +42,7 @@ public enum ItemCreate {
         /// Or it takes whole days.
         public var isTimed = true
         /// A task's due time or an event's start; the end moves with it.
-        public var start: DisplayedMinute
+        public var start: DisplayedMinute { didSet { end = end.adding(minutes: start.minutes - oldValue.minutes) } }
         /// An event's; its end is a moment of its own, so it may fall on a later day.
         public var hasEnd = false
         public var end: DisplayedMinute
@@ -51,10 +51,16 @@ public enum ItemCreate {
         /// ISO: Monday is 1 and Sunday is 7.
         public var weekdays: Set<Int> = []
         /// Each day's start; its end moves with it, within the day.
-        public var opens = WallTime(minutesSinceMidnight: 9 * 60)
+        public var opens = WallTime(minutesSinceMidnight: 9 * 60) {
+            didSet {
+                guard closes > oldValue else { return }
+                let end = closes.minutesSinceMidnight + opens.minutesSinceMidnight - oldValue.minutesSinceMidnight
+                closes = WallTime(minutesSinceMidnight: min(end, 1439))
+            }
+        }
         public var closes = WallTime(minutesSinceMidnight: 10 * 60)
         /// The last day is not before it.
-        public var from: CalendarDate
+        public var from: CalendarDate { didSet { until = max(until, from) } }
         /// The last day, which counts.
         public var until: CalendarDate
 
@@ -69,17 +75,98 @@ public enum ItemCreate {
 
         /// One more reminder: at the start if that shows and is still to come, or else at the next hour; an hour on from one
         /// there already.
-        mutating func addReminder(at now: Instant) {}
+        mutating func addReminder(at now: Instant) {
+            let shows = isTimed && (kind == .event || isDated)
+            guard var next = if shows, let at = start.instant, at > now { start } else { ItemEdits.nextHour(after: now) } else { return }
+            while reminders.contains(next) { next = next.adding(minutes: 60) }
+            reminders.append(next)
+        }
     }
 
     /// The Items draft makes, or why it makes none.
-    public static func items(_ draft: Draft) -> Result<[ItemData], Refusal> { .success([]) }
+    public static func items(_ draft: Draft) -> Result<[ItemData], Refusal> {
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return .failure(.noTitle) }
+        do {
+            return .success(try draft.repeats ? weekly(draft, title) : [once(draft, title)])
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func once(_ draft: Draft, _ title: String) throws(Refusal) -> ItemData {
+        var reminders: [Instant] = []
+        for each in draft.reminders {
+            guard let at = each.instant else { throw .outOfYears }
+            reminders.append(at)
+        }
+        guard case .success = ItemEdits.checked(reminders) else { throw .reminderTwice }
+        var item = ItemData(kind: draft.kind.item, title: title, fields: fields(draft.kind, reminders))
+        guard draft.kind == .event || draft.isDated else { return item }
+        if !draft.isTimed { item.allDay = true }
+        let start = try value(draft.start, isTimed: draft.isTimed)
+        if draft.kind == .task {
+            item.dueAt = start
+            return item
+        }
+        item.startsAt = start
+        guard draft.hasEnd else { return item }
+        let end = try value(draft.end, isTimed: draft.isTimed)
+        // An end at the start is taken, and of whole days the last one counts (item.json x-range-order, not strict).
+        switch (start, end) {
+        case (.at(let start), .at(let end)) where end < start: throw .endsBeforeStart
+        case (.on(let first), .on(let last)) where last.date < first.date: throw .endsBeforeStart
+        default: item.endsAt = end
+        }
+        return item
+    }
+
+    private static func value(_ minute: DisplayedMinute, isTimed: Bool) throws(Refusal) -> DateValue {
+        guard isTimed else { return .on(LocalDay(date: try inYears(minute.date), tz: displayZone)) }
+        guard let at = minute.instant else { throw .outOfYears }
+        return .at(at)
+    }
+
+    /// One Item for each day of the repeat.
+    private static func weekly(_ draft: Draft, _ title: String) throws(Refusal) -> [ItemData] {
+        let rule = try rule(draft)
+        guard let days = try? rule.occurrences(), !days.isEmpty else { throw .noDay }
+        return days.map { ItemData(kind: draft.kind.item, title: title, startsAt: .at($0.start), endsAt: .at($0.end), fields: fields(draft.kind, [])) }
+    }
+
+    private static func rule(_ draft: Draft) throws(Refusal) -> LocalTimeRule {
+        guard !draft.weekdays.isEmpty else { throw .noWeekday }
+        guard draft.opens < draft.closes else { throw .endsBeforeStart }
+        let from = try inYears(draft.from), until = try inYears(draft.until)
+        guard from <= until else { throw .untilBeforeFrom }
+        let rule = LocalTimeRule(weekdays: Array(draft.weekdays), start: draft.opens, end: draft.closes, tz: displayZone, fromDate: from, untilDate: until)
+        guard days(of: rule) <= repeatLimit else { throw .tooMany }
+        return rule
+    }
 
     /// How many days a rule has, counted as the Hub counts them: a long one is not walked.
-    static func days(of rule: LocalTimeRule) -> Int { 0 }
+    static func days(of rule: LocalTimeRule) -> Int {
+        let length = rule.untilDate.daysSinceEpoch - rule.fromDate.daysSinceEpoch + 1
+        let rest = (0..<length % 7).filter { rule.weekdays.contains(CalendarDate(daysSinceEpoch: rule.fromDate.daysSinceEpoch + $0).isoWeekday) }
+        return length / 7 * rule.weekdays.count + rest.count
+    }
 
     /// How many Items the repeat of draft makes; nil while its days and times make none.
-    static func count(_ draft: Draft) -> Int? { nil }
+    static func count(_ draft: Draft) -> Int? {
+        (try? rule(draft)).map(days).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// A new task's progress is planned (decision 7); an event has none.
+    private static func fields(_ kind: Kind, _ reminders: [Instant]) -> [String: JSONValue] {
+        var fields: [String: JSONValue] = kind == .task ? ["progress": .string(ItemProgress.planned.rawValue)] : [:]
+        if !reminders.isEmpty { fields["reminders"] = ItemEdits.json(reminders) }
+        return fields
+    }
+
+    private static func inYears(_ date: CalendarDate) throws(Refusal) -> CalendarDate {
+        guard let date = try? CalendarDate(parsing: date.text) else { throw .outOfYears }
+        return date
+    }
 }
 
 /// A new Item from its form opened in a window until its Items are stored or it is thrown away (#205, #176 PR3). Where it is,
@@ -112,10 +199,13 @@ public struct NewItem: Sendable, Hashable, Codable, Identifiable {
     }
 
     /// One kept as text; nil when this build cannot read it.
-    public init?(text: String) { nil }
+    public init?(text: String) {
+        guard let kept = try? WireJSON.decode(NewItem.self, from: Data(text.utf8)) else { return nil }
+        self = kept
+    }
 
     /// It as text, for its window to keep.
-    public var text: String? { nil }
+    public var text: String? { try? jsonText(self) }
 
     /// It as its save failed.
     var notStored: NewItem {
@@ -125,7 +215,7 @@ public struct NewItem: Sendable, Hashable, Codable, Identifiable {
     }
 
     /// Closing it would lose something typed.
-    public var isTyped: Bool { false }
+    public var isTyped: Bool { draft != blank }
 
     /// How many Items its repeat makes; nil while its days and times make none.
     public var count: Int? { ItemCreate.count(draft) }
