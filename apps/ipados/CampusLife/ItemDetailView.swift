@@ -185,7 +185,7 @@ struct ItemEditSheet: View {
         NavigationStack {
             Form {
                 switch edit {
-                case .due(let draft): DueForm(window: window, draft: draft)
+                case .due(let draft): DueForm(window: window, draft: draft, change: window.dueChange)
                 case .reminder(let draft): ReminderForm(window: window, draft: draft)
                 }
                 answer
@@ -249,8 +249,10 @@ struct ItemEditSheet: View {
 
 /// The due time and what saving it does to the reminders (#117 decision 6).
 private struct DueForm: View {
-    @ObservedObject var window: AgendaWindowScreen
+    let window: AgendaWindowScreen
     let draft: AgendaWindow.DueDraft
+    /// What saving does now. It follows this device's other windows too, so whoever observes the list works it out.
+    let change: ItemEdits.DueChange?
 
     var body: some View {
         Section {
@@ -264,7 +266,7 @@ private struct DueForm: View {
         } footer: {
             Text("종일 마감과 시각 마감 사이는 Hub의 Item 화면에서 바꿉니다.")
         }
-        if case .saves(let move)? = window.dueChange {
+        if case .saves(let move)? = change {
             if let moved = move.reminders {
                 Text("옮긴 리마인더: \(ItemText.times(moved))").accessibilityIdentifier("edit.moved")
             }

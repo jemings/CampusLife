@@ -2,9 +2,9 @@ import CampusLifeKit
 import SwiftUI
 
 /// What one window does with a screen that comes to it while text is typed there (#176 decision 3). The note's editors,
-/// the accept editor and a conflict's "새로 쓰기" join with keepsText(_:), a capture's title and the Hub's address with
-/// keepsText(while:); the window asks nothing else. While one of them is changed a tapped reminder's Item waits, and a file
-/// another app opened here is taken in without moving the window.
+/// the accept editor, a conflict's "새로 쓰기" and the edits of an Item's due time and reminders join with keepsText(_:), a
+/// capture's title and the Hub's address with keepsText(while:); the window asks nothing else. While one of them is changed
+/// a tapped reminder's Item waits, and a file another app opened here is taken in without moving the window.
 @MainActor
 final class WindowText: ObservableObject {
     @Published private(set) var unsaved = UnsavedText()
