@@ -224,14 +224,15 @@ public final class AgendaModel: @unchecked Sendable {
             waiting[asked] = (nil, told)
             derive(&state)
             let data = data
-            ask(asked) { try data.createAll(items, from: new.id) }
+            ask(asked) { try data.createAll(items, from: new.seed) }
         }
     }
 
-    /// As create, of a new Item kept from before: whether it was stored is asked behind the writes asked for before.
+    /// Asks for a new Item kept from before whether it was stored, behind the writes asked for before. ended is told as by
+    /// create: nil once it was, and of one kept as it was being stored that it failed if it was not.
     func recall(_ new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
         let data = data
-        work.perform({ try data.hasMade(from: new.id) }, then: { [weak self] result in
+        work.perform({ try data.hasMade(from: new.seed) }, then: { [weak self] result in
             guard let self else { return }
             var isOver = false
             update { state in
@@ -240,7 +241,7 @@ public final class AgendaModel: @unchecked Sendable {
             }
             // One the store cannot tell of may be saved again: it makes its Items once.
             let isMade = (try? result.get()) == true
-            end(new, as: isMade || isOver ? nil : new.saving == .notYet ? .notYet : .failed, ended)
+            if isMade || isOver { end(new, as: nil, ended) } else if new.saving == .storing { end(new, as: .failed, ended) }
         })
     }
 

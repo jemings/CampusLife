@@ -183,11 +183,13 @@ public enum ItemCreate {
 /// | storing | takes no typing and no second save; closing it leaves it | goes on; stored, its Items show in the list |
 /// | failed | says so, as it was typed, and takes the next save | is lost: every window's list says so until one opens it again or throws it away |
 ///
-/// Stored, it is gone from each place. One the system closed with its window comes back with that, as one storing until the
-/// Outbox tells whether it was stored.
+/// Stored, it is gone from each place. One the system closed with its window comes back with that as it was, and goes again
+/// once the store tells that its Items were made; one that was storing takes no typing until then, and failed if they were not.
 public struct NewItem: Sendable, Hashable, Codable, Identifiable {
-    /// The Mutation that makes its first Item: however often it is saved, it makes its Items once.
-    public internal(set) var id: String
+    /// This form in its window; one that is lost and opened again is another.
+    public internal(set) var id = newID()
+    /// What its Items have their ids from (D4): saved however often, in whichever window, it makes them once.
+    let seed: String
     public internal(set) var draft: ItemCreate.Draft
     public internal(set) var saving = AgendaWindow.Saving.notYet
     /// Why the last save made nothing, until the next edit.
@@ -198,7 +200,7 @@ public struct NewItem: Sendable, Hashable, Codable, Identifiable {
     private let blank: ItemCreate.Draft
 
     init(_ draft: ItemCreate.Draft) {
-        id = newID()
+        seed = newID()
         self.draft = draft
         blank = draft
     }

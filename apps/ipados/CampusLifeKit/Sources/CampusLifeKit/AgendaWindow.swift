@@ -19,7 +19,7 @@ public final class AgendaWindow: @unchecked Sendable {
         public fileprivate(set) var reminder: ReminderDraft?
         /// The form of a new Item open over the list; nil when none is.
         public fileprivate(set) var new: NewItem?
-        /// The text of a form kept here that this build cannot read.
+        /// The text of a form kept here that this build cannot read, until "할 일", which says so, was left.
         public fileprivate(set) var unreadable: String?
         /// Why the last edit here was not queued, until the next.
         public fileprivate(set) var refusal: ItemEdits.Refusal?
@@ -404,12 +404,12 @@ public final class AgendaWindow: @unchecked Sendable {
             switch change(draft) {
             case .unchanged where draft.isMove && !draft.isChanged:
                 state.due = nil
-            case .refused(let why):
-                state.refusal = why
-            case .saves(let move):
             case .unchanged:
                 // The one this device's writes leave there; the store says whether another device's is there instead.
                 state.due = store([ItemEdits.due: model.standing(draft.drawn)[ItemEdits.due]], of: draft)
+            case .refused(let why):
+                state.refusal = why
+            case .saves(let move):
                 var changes: [String: JSONValue] = [ItemEdits.due: ItemEdits.json(move.to)]
                 if let moved = move.reminders { changes[ItemEdits.reminders] = ItemEdits.json(moved) }
                 state.due = store(changes, of: draft)
@@ -427,10 +427,10 @@ public final class AgendaWindow: @unchecked Sendable {
                 if written == .failed { state.due?.saving = .failed } else { state.due = nil }
             }
         }
+        return asked
     }
 
     // MARK: a new Item
-        return asked
 
     /// Opens the form of a new Item, blank.
     public func startNew() {
@@ -478,7 +478,7 @@ public final class AgendaWindow: @unchecked Sendable {
         update { state in
             guard state.new == nil, model.drop(lost) else { return }
             state.new = lost
-            // From here on it is this window's, and comes back with it: the first one's is over.
+            // From here on it is this window's, and comes back with it: the first one's is over. It makes the same Items.
             state.new?.id = newID()
         }
     }
@@ -488,25 +488,27 @@ public final class AgendaWindow: @unchecked Sendable {
         _ = model.drop(lost)
     }
 
-    /// The system made this window again: the form it kept as text comes back as it was, unless it was stored by then. Until
-    /// the store tells, it is as one being stored.
+    /// The system made this window again: the form it kept as text comes back as it was, and closes if it was stored by then.
     public func restore(_ text: String) {
         update { state in
             guard state.new == nil else { return }
             guard let kept = NewItem(text: text) else { return state.unreadable = text }
             state.new = kept
-            state.new?.saving = .storing
             model.recall(kept) { [weak self] end in self?.ended(kept, as: end) ?? false }
         }
     }
 
-    /// Closes the form of new or, given how far its save is, lets it take typing again; false when it is not open here.
+    /// Closes the form of new, unless it was typed on since it came back, or, given how far its save is, lets it take typing
+    /// again; false when it is not open here.
     private func ended(_ new: NewItem, as end: Saving?) -> Bool {
         var isOpen = false
         update { state in
             guard state.new?.id == new.id else { return }
             isOpen = true
-            guard let end else { return state.new = nil }
+            guard let end else {
+                if state.new == new { state.new = nil }
+                return
+            }
             state.new?.saving = end
             if end == .failed { state.new?.misses += 1 }
         }

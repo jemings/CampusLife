@@ -54,20 +54,29 @@ public final class UserData: @unchecked Sendable {
     }
 
     /// Creates the Items of list in one transaction, all or none, and tells of it once: a repeat's are queued together, and
-    /// the alarms planned once (#117 decision 7). The first goes out as the Mutation seed: once that is queued, making them
-    /// again queues nothing.
+    /// the alarms planned once (#117 decision 7). Each has its id from seed and its place, so made again however much later it
+    /// is the same Item, and queued already it is not queued again. The Mutation's id is from what it says as well: the Hub
+    /// answers one that it knows as it did before, without a look at what it holds now, but refuses another for an Item made
+    /// from something else (id_reuse).
     func createAll(_ list: [ItemData], from seed: String) throws {
         let queued = try db.inTransaction {
+            var queued = false
             for (index, data) in list.enumerated() {
-                guard try queueCreate(data, id: newID(), mutationID: index == 0 ? seed : newID()) else { return false }
+                let mutationID = derivedID(seed, "mutation/\(textHash(try jsonText(data)))", index)
+                if try queueCreate(data, id: Self.itemID(seed, index), mutationID: mutationID) { queued = true }
             }
-            return !list.isEmpty
+            return queued
         }
         if queued { wrote() }
     }
 
-    /// Whether Items were made from seed.
-    func hasMade(from seed: String) throws -> Bool { try db.outbox(mutationID: seed) != nil }
+    /// Whether Items were made from seed: the first is in the Outbox, whatever the Hub answered, or here.
+    func hasMade(from seed: String) throws -> Bool {
+        let item = EntityName.item.rawValue, id = Self.itemID(seed, 0)
+        return try db.inTransaction { try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil }
+    }
+
+    private static func itemID(_ seed: String, _ index: Int) -> String { derivedID(seed, "item", index) }
 
     /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
     /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
