@@ -291,6 +291,7 @@ class AppGraph(
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
             shelf::observeNamed,
+            store.moves,
             store.feed,
         )
     }

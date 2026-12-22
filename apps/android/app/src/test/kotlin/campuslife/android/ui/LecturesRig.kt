@@ -44,7 +44,7 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             Lectures(db, UserData(db), feed),
             ::open,
             shelf::named,
-            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed) },
+            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed) },
             moves,
             scope,
         )

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -77,7 +78,9 @@ interface MaterialActions {
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
  * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named,
  * [held] whether a row still names a Blob, MaterialShelf.observeNamed, and [feed] how much of the Hub's feed the cache
- * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]).
+ * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]). A
+ * move to another Hub ([moves], as SyncStore counts them) closes whatever is open, a save under way too, and calls none
+ * of it gone: nothing was deleted (#179).
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -87,6 +90,7 @@ class MaterialsModel(
     private val scope: CoroutineScope,
     private val named: (sha256: String) -> MaterialShelf.Named,
     private val held: (sha256: String) -> Flow<Boolean>,
+    moves: StateFlow<Int>,
     private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) : MaterialActions {
     /** What an open is for. */
@@ -199,6 +203,8 @@ class MaterialsModel(
     private var largeYes: String? = null
 
     init {
+        val begun = moves.value
+        scope.launch { moves.dropWhile { it == begun }.collect { close() } }
         scope.launch { purgedWhileShown().collect(::closePurged) }
     }
 

@@ -104,6 +104,7 @@ class MaterialsModelTest {
         scope = store.scope(),
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
         held = { held },
+        moves = MutableStateFlow(0),
         feed = feed,
     )
 
@@ -507,6 +508,7 @@ class MaterialsModelTest {
             scope = scope,
             named = { MaterialShelf.Named(null, null) },
             held = { held },
+            moves = MutableStateFlow(0),
         )
         try {
             slow.export(original)
