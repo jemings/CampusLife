@@ -1,6 +1,8 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,9 +17,14 @@ import campuslife.android.agenda.AgendaList
 import campuslife.android.data.UserData
 import campuslife.wire.ItemKind
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +41,12 @@ class AgendaScreenTest {
     private val checked = mutableListOf<String>()
     private val unchecked = mutableListOf<String>()
     private var undone = 0
+    private var dismissed = 0
+    private val held = Held()
+    private val scope = CoroutineScope(SupervisorJob() + held)
+
+    @After
+    fun close() = scope.cancel()
 
     @Test
     fun `a row pressed is reported by its item id, and the list stays`() {
@@ -94,6 +107,74 @@ class AgendaScreenTest {
         compose.onNodeWithText(text(R.string.agenda_today)).assertDoesNotExist()
     }
 
+    /** #205 decision 1: a create form's save the store failed after the form closed is told above the list, until 닫기. */
+    @Test
+    fun `a save lost after its form closed shows above the list, and 닫기 reports dismissing it`() {
+        rows(AgendaList.of(emptyList(), emptySet(), today), lost = ItemCreator.Lost("동아리", 4))
+
+        compose.onNodeWithText(text(R.string.create_lost, "동아리", 4)).assertExists()
+        compose.onNodeWithText(text(R.string.item_failed)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+
+        assertEquals(1, dismissed)
+    }
+
+    /** #205 decision 4: a check the store failed says so above the list. */
+    @Test
+    fun `a check the store failed says so above the list`() {
+        rows(AgendaList.of(emptyList(), emptySet(), today), checkFailed = true)
+
+        compose.onNodeWithText(text(R.string.item_failed)).assertExists()
+        compose.onNodeWithText(text(R.string.create_lost_dismiss)).assertDoesNotExist()
+    }
+
+    /**
+     * #205 decision 2: while a form's save is stored its fields and its press are locked, and its cancel is not; a form
+     * opened meanwhile takes typing, though it waits for that save to press its own.
+     */
+    @Test
+    fun `while its save is stored the form takes no typing and its cancel still closes it, and a form opened meanwhile takes typing`() {
+        val creator = ItemCreator({ items -> items.map { "id" } }, scope)
+        creator.start()
+        creator.type { it.copy(title = "보고서") }
+        creator.save()
+        compose.setContent { ItemCreateScreen(creator) }
+
+        for (tag in listOf(CREATE_TITLE, CREATE_REPEAT, CREATE_DATE, CREATE_TIME, CREATE_REMINDER_DATE, CREATE_REMINDER_TIME, CREATE_SAVE)) {
+            compose.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+        compose.onNodeWithText(text(R.string.kind_event)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.item_back)).assertIsEnabled().performClick()
+        assertNull(creator.form.value)
+
+        creator.start()
+        compose.waitForIdle()
+        compose.onNodeWithTag(CREATE_TITLE).assertIsEnabled()
+        compose.onNodeWithText(text(R.string.kind_event)).assertIsEnabled()
+        compose.onNodeWithTag(CREATE_SAVE).assertIsNotEnabled()
+    }
+
+    /** #205 decision 1: the save of a form closed meanwhile failed: the form open now says so, not that its own failed. */
+    @Test
+    fun `a save lost after its form closed shows on the form open now, not as its own failure, and 닫기 ends it`() {
+        val creator = ItemCreator({ throw IllegalStateException("disk full") }, scope)
+        creator.start()
+        creator.type { it.copy(title = "보고서") }
+        creator.save()
+        creator.cancel()
+        held.runAll()
+        creator.start()
+        compose.setContent { ItemCreateScreen(creator) }
+
+        compose.onNodeWithText(text(R.string.create_lost, "보고서", 1)).assertExists()
+        compose.onNodeWithText(text(R.string.create_failed)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+
+        compose.onNodeWithText(text(R.string.create_lost, "보고서", 1)).assertDoesNotExist()
+        assertNull(creator.lost.value)
+    }
+
     @Test
     fun `the Item screen shows its kind, progress, dates and reminders in Seoul, and its back reports closing`() {
         val report = view(
@@ -123,15 +204,18 @@ class AgendaScreenTest {
         compose.onNodeWithText(text(R.string.item_missing)).assertExists()
     }
 
-    private fun rows(list: AgendaList, undoable: Boolean = false) {
+    private fun rows(list: AgendaList, undoable: Boolean = false, lost: ItemCreator.Lost? = null, checkFailed: Boolean = false) {
         compose.setContent {
             AgendaRows(
                 list,
                 undoable,
+                lost,
+                checkFailed,
                 onOpen = { opened += it },
                 onCheck = { checked += it.itemId },
                 onUncheck = { unchecked += it.itemId },
                 onUndo = { undone++ },
+                onDismissLost = { dismissed++ },
             )
         }
     }

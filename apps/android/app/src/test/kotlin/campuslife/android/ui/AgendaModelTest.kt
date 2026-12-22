@@ -31,6 +31,11 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -69,6 +74,9 @@ class AgendaModelTest {
     private lateinit var model: AgendaModel
     private var rev = 0L
 
+    /** What the model's scope did not catch: a crash of the app, which has no handler there. */
+    private val uncaught = ConcurrentLinkedQueue<Throwable>()
+
     @Before
     fun open() {
         store = ModelStore(
@@ -76,7 +84,7 @@ class AgendaModelTest {
         )
         sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
         db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
-        model = AgendaModel(UserData(db), clock, store.scope())
+        model = AgendaModel(UserData(db), clock, store.scope(context = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }))
     }
 
     @After
@@ -268,6 +276,58 @@ class AgendaModelTest {
         assertEquals(OTHER, live.lastCheck.value?.itemId)
         live.forgetUndo()
         assertNull(live.lastCheck.value)
+    }
+
+    /** #205 decision 4: a check the store fails, as on a full disk, is no crash; the row stays as it was and the list says so. */
+    @Test
+    fun `a check the store fails leaves the row as it was, takes 되돌리기 away and says so, and the next check stored ends the line`() {
+        pull(task(TASK, "보고서", "planned"))
+        val drawn = row(TASK)
+        store.fillDisk()
+
+        model.check(drawn)
+
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertTrue(model.checkFailed.value)
+        assertNull(model.lastCheck.value)
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertFalse(row(TASK).checked)
+
+        store.freeDisk()
+        model.check(drawn)
+        assertFalse(model.checkFailed.value)
+        assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
+    }
+
+    /**
+     * #205 decision 1: a create form's save the store fails after the form closed is told on the tab, and neither the
+     * tab left nor an Item opened, both ways a form closes, takes that away; only 닫기 does. The store is held, as a
+     * busy IO thread holds it, so the form closes first.
+     */
+    @Test
+    fun `a save lost after its form closed stays through the tab left and an Item opened, and ends with 닫기`() {
+        store.fillDisk()
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(db), clock, scope)
+            live.creator.start()
+            live.creator.type { it.copy(title = "보고서") }
+            live.creator.save()
+            live.leave()
+            held.runAll()
+            assertEquals(ItemCreator.Lost("보고서", 1), live.creator.lost.value)
+
+            live.open(TASK)
+            live.close()
+            live.leave()
+
+            assertEquals(ItemCreator.Lost("보고서", 1), live.creator.lost.value)
+            live.creator.dismissLost()
+            assertNull(live.creator.lost.value)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

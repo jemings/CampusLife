@@ -2,7 +2,7 @@ package campuslife.android.ui
 
 import campuslife.wire.ItemData
 import java.io.IOException
-import kotlin.coroutines.CoroutineContext
+import java.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,8 +14,9 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * The create form's save against its store (#117 PR4 Fix 1 row 5): the form stays until the Items are stored, a store
- * that fails keeps it and says so, and a second press while one is being stored makes nothing.
+ * The create form's save against its store (#117 PR4 Fix 1 row 5, #205): the form stays until the Items are stored, a
+ * store that fails says so on the form it was pressed on or, that form closed, on the tab, and while a save is stored
+ * its form takes no typing and a second press makes nothing.
  */
 class ItemCreatorTest {
     private val scopes = mutableListOf<CoroutineScope>()
@@ -32,16 +33,15 @@ class ItemCreatorTest {
 
         creator.save()
 
-        assertEquals("보고서", creator.draft.value?.title)
-        assertEquals(true, creator.failed.value)
-        assertEquals(false, creator.saving.value)
+        assertEquals("보고서", creator.form.value?.draft?.title)
+        assertEquals(true, creator.form.value?.failed)
+        assertNull(creator.savingForm.value)
         assertEquals(emptyList<List<ItemData>>(), stored)
 
         full = false
         creator.save()
         assertEquals(1, stored.single().size)
-        assertNull(creator.draft.value)
-        assertEquals(false, creator.failed.value)
+        assertNull(creator.form.value)
     }
 
     @Test
@@ -52,17 +52,17 @@ class ItemCreatorTest {
 
         assertEquals(true, creator.save())
         assertEquals(false, creator.save())
-        assertEquals("보고서", creator.draft.value?.title)
-        assertEquals(true, creator.saving.value)
+        assertEquals("보고서", creator.form.value?.draft?.title)
+        assertEquals(creator.form.value?.id, creator.savingForm.value)
 
         held.runAll()
         assertEquals(1, stored.size)
-        assertNull(creator.draft.value)
-        assertEquals(false, creator.saving.value)
+        assertNull(creator.form.value)
+        assertNull(creator.savingForm.value)
     }
 
     @Test
-    fun `a form started anew while one is being stored is not closed by that save`() {
+    fun `a form started anew while one is being stored is not closed by that save, and takes typing`() {
         val held = Held()
         val creator = ItemCreator({ items -> items.also { stored += it }.map { "id" } }, scope(held))
         typed(creator)
@@ -74,7 +74,95 @@ class ItemCreatorTest {
         held.runAll()
 
         assertEquals(1, stored.size)
-        assertEquals("다음", creator.draft.value?.title)
+        assertEquals("다음", creator.form.value?.draft?.title)
+    }
+
+    @Test
+    fun `a save that fails after its form was cancelled says so on the tab, and the next form starts with no failure`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        typed(creator)
+        creator.save()
+        creator.cancel()
+
+        held.runAll()
+        creator.start()
+
+        assertEquals(false, creator.form.value?.failed)
+        assertEquals(ItemCreator.Lost("보고서", 1), creator.lost.value)
+    }
+
+    @Test
+    fun `a save that fails while a form started anew is open says so on the tab, not on that form`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        repeating(creator)
+        creator.save()
+        creator.cancel()
+        creator.start()
+        creator.type { it.copy(title = "다음") }
+
+        held.runAll()
+
+        assertEquals(false, creator.form.value?.failed)
+        assertEquals("다음", creator.form.value?.draft?.title)
+        assertEquals(ItemCreator.Lost("동아리", 2), creator.lost.value)
+    }
+
+    @Test
+    fun `what is typed while the form's save is stored is not taken, and the form closes once it is stored`() {
+        val held = Held()
+        val creator = ItemCreator({ items -> items.also { stored += it }.map { "id" } }, scope(held))
+        typed(creator)
+        creator.typeReminder("2026-03-05", "08:00")
+        creator.addReminder()
+        val reminder = Instant.parse("2026-03-04T23:00:00Z")
+        creator.save()
+
+        creator.type { it.copy(title = "고친 제목") }
+        creator.removeReminder(reminder)
+        creator.typeReminder("2026-03-05", "09:00")
+        creator.addReminder()
+
+        assertEquals("보고서", creator.form.value?.draft?.title)
+        assertEquals(listOf(reminder), creator.form.value?.draft?.reminders)
+        assertEquals(ItemCreator.Reminder(), creator.form.value?.reminder)
+        held.runAll()
+        assertEquals("보고서", stored.single().single().title)
+        assertNull(creator.form.value)
+    }
+
+    @Test
+    fun `a save that fails on its open form says so there and lets it be typed again`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        typed(creator)
+        creator.save()
+
+        held.runAll()
+        creator.type { it.copy(title = "보고서 2") }
+
+        assertEquals(true, creator.form.value?.failed)
+        assertEquals("보고서 2", creator.form.value?.draft?.title)
+        assertNull(creator.lost.value)
+    }
+
+    @Test
+    fun `a lost save stays through the form cleared and another opened, and ends with 닫기`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        typed(creator)
+        creator.save()
+        creator.cancel()
+        held.runAll()
+
+        creator.start()
+        creator.clear()
+        creator.start()
+
+        assertEquals(ItemCreator.Lost("보고서", 1), creator.lost.value)
+        creator.dismissLost()
+        assertNull(creator.lost.value)
     }
 
     private fun typed(creator: ItemCreator) {
@@ -82,18 +170,15 @@ class ItemCreatorTest {
         creator.type { it.copy(title = "보고서", date = "2026-03-05", time = "10:00") }
     }
 
-    private fun scope(dispatcher: CoroutineDispatcher) = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
-
-    /** Runs what is dispatched to it only when told, as a store busy on another thread. */
-    private class Held : CoroutineDispatcher() {
-        private val blocks = ArrayDeque<Runnable>()
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            blocks += block
-        }
-
-        fun runAll() {
-            while (blocks.isNotEmpty()) blocks.removeFirst().run()
+    /** Two Mondays of a weekly event. */
+    private fun repeating(creator: ItemCreator) {
+        creator.start()
+        creator.type {
+            it.copy(title = "동아리", repeat = true, weekdays = setOf(1), start = "18:00", end = "20:00", from = "2026-03-02", until = "2026-03-09")
         }
     }
+
+    private fun full(items: List<ItemData>): List<String> = throw IllegalStateException("disk full ahead of ${items.size}", IOException())
+
+    private fun scope(dispatcher: CoroutineDispatcher) = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
@@ -79,6 +80,11 @@ class AgendaModel(
     /** The check just made, which "되돌리기" takes back; null when there is none. */
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
+    private val checkFailing = MutableStateFlow(false)
+
+    /** The last check, uncheck or 되돌리기 the store failed, as on a full disk; the row is as it was (#205). */
+    val checkFailed: StateFlow<Boolean> = checkFailing.asStateFlow()
+
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()
@@ -95,6 +101,7 @@ class AgendaModel(
     /** The tab is left: "되돌리기" and what was being typed, on the Item screen or the create form, end with it. */
     fun leave() {
         forgetUndo()
+        checkFailing.value = false
         editor.clear()
         creator.clear()
     }
@@ -141,14 +148,14 @@ class AgendaModel(
         write(undo.itemId, undo.before, progress(Progress.COMPLETED))
     }
 
-    /** An Item gone from this device meanwhile, as to the trash on another, takes no write. */
+    /** A write not stored leaves nothing to take back. */
     private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
+        checkFailing.value = false
         scope.launch {
-            try {
-                data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen))
-            } catch (_: IllegalArgumentException) {
-                if (undoing.value?.itemId == itemId) undoing.value = null
-            }
+            val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
+            if (outcome == Written.STORED) return@launch
+            undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+            if (outcome == Written.FAILED) checkFailing.value = true
         }
     }
 

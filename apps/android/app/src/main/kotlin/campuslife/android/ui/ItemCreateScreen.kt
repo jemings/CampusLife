@@ -34,75 +34,88 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The create form of decision 7: a task or an event, once or each week. Once, it takes reminders; repeating, its dates
- * and times come from the repeat and it takes none, as on the Hub's repeat form.
+ * and times come from the repeat and it takes none, as on the Hub's repeat form. While its save is stored it takes no
+ * typing and its cancel still closes it (#205).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
-    val typed by creator.draft.collectAsStateWithLifecycle()
-    val reminder by creator.reminder.collectAsStateWithLifecycle()
-    val refusal by creator.refusal.collectAsStateWithLifecycle()
-    val saving by creator.saving.collectAsStateWithLifecycle()
-    val failed by creator.failed.collectAsStateWithLifecycle()
-    val draft = typed ?: return
+    val open by creator.form.collectAsStateWithLifecycle()
+    val saving by creator.savingForm.collectAsStateWithLifecycle()
+    val lost by creator.lost.collectAsStateWithLifecycle()
+    val form = open ?: return
+    val draft = form.draft
+    val typable = saving != form.id
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         TextButton(onClick = creator::cancel) { Text(stringResource(R.string.item_back)) }
+        lost?.let { LostSave(it, creator::dismissLost) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in ItemCreate.KINDS) {
                 FilterChip(
                     selected = draft.kind == kind,
                     onClick = { creator.type { it.copy(kind = kind) } },
                     label = { Text(kindName(kind)) },
+                    enabled = typable,
                 )
             }
         }
-        Field(draft.title, R.string.create_title, CREATE_TITLE) { value -> creator.type { it.copy(title = value) } }
+        Field(draft.title, R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
                 checked = draft.repeat,
                 onCheckedChange = { on -> creator.type { it.copy(repeat = on) } },
                 modifier = Modifier.testTag(CREATE_REPEAT),
+                enabled = typable,
             )
             Text(stringResource(R.string.create_repeat))
         }
-        if (draft.repeat) Repeat(draft, creator) else Once(draft, reminder, creator)
-        refusal?.let { Text(stringResource(refusalText(it)), color = MaterialTheme.colorScheme.error) }
-        if (failed) Text(stringResource(R.string.create_failed), color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = { creator.save() }, enabled = !saving, modifier = Modifier.testTag(CREATE_SAVE)) { Text(stringResource(R.string.create_save)) }
+        if (draft.repeat) Repeat(draft, creator, typable) else Once(draft, form.reminder, creator, typable)
+        form.refusal?.let { Text(stringResource(refusalText(it)), color = MaterialTheme.colorScheme.error) }
+        if (form.failed) Text(stringResource(R.string.create_failed), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { creator.save() }, enabled = saving == null, modifier = Modifier.testTag(CREATE_SAVE)) { Text(stringResource(R.string.create_save)) }
+    }
+}
+
+/** A save the store failed after its form closed, on the "할 일" tab and the form open (#205), until [onDismiss]. */
+@Composable
+fun LostSave(lost: ItemCreator.Lost, onDismiss: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.create_lost, lost.title, lost.count), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.create_lost_dismiss)) }
     }
 }
 
 @Composable
-private fun Once(draft: ItemCreate.Draft, reminder: ItemCreator.Reminder, creator: ItemCreator) {
+private fun Once(draft: ItemCreate.Draft, reminder: ItemCreator.Reminder, creator: ItemCreator, typable: Boolean) {
     val task = draft.kind == ItemKind.TASK
-    Field(draft.date, if (task) R.string.create_task_date else R.string.create_event_date, CREATE_DATE) { value ->
+    Field(draft.date, if (task) R.string.create_task_date else R.string.create_event_date, CREATE_DATE, typable) { value ->
         creator.type { it.copy(date = value) }
     }
-    Field(draft.time, if (task) R.string.create_task_time else R.string.create_event_time, CREATE_TIME) { value ->
+    Field(draft.time, if (task) R.string.create_task_time else R.string.create_event_time, CREATE_TIME, typable) { value ->
         creator.type { it.copy(time = value) }
     }
     if (!task) {
-        Field(draft.endDate, R.string.create_event_end_date, CREATE_END_DATE) { value -> creator.type { it.copy(endDate = value) } }
-        Field(draft.endTime, R.string.create_event_end, CREATE_END) { value -> creator.type { it.copy(endTime = value) } }
+        Field(draft.endDate, R.string.create_event_end_date, CREATE_END_DATE, typable) { value -> creator.type { it.copy(endDate = value) } }
+        Field(draft.endTime, R.string.create_event_end, CREATE_END, typable) { value -> creator.type { it.copy(endTime = value) } }
     }
     Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
     for (at in draft.reminders.sorted()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(MOMENT.format(at), Modifier.weight(1f))
-            TextButton(onClick = { creator.removeReminder(at) }) { Text(stringResource(R.string.item_remove)) }
+            TextButton(onClick = { creator.removeReminder(at) }, enabled = typable) { Text(stringResource(R.string.item_remove)) }
         }
     }
-    Field(reminder.date, R.string.item_date, CREATE_REMINDER_DATE) { creator.typeReminder(it, reminder.time) }
-    Field(reminder.time, R.string.item_time, CREATE_REMINDER_TIME) { creator.typeReminder(reminder.date, it) }
-    TextButton(onClick = creator::addReminder) { Text(stringResource(R.string.item_reminder_add)) }
+    Field(reminder.date, R.string.item_date, CREATE_REMINDER_DATE, typable) { creator.typeReminder(it, reminder.time) }
+    Field(reminder.time, R.string.item_time, CREATE_REMINDER_TIME, typable) { creator.typeReminder(reminder.date, it) }
+    TextButton(onClick = creator::addReminder, enabled = typable) { Text(stringResource(R.string.item_reminder_add)) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Repeat(draft: ItemCreate.Draft, creator: ItemCreator) {
+private fun Repeat(draft: ItemCreate.Draft, creator: ItemCreator, typable: Boolean) {
     val names = stringArrayResource(R.array.weekdays)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (day in 1..7) {
@@ -110,22 +123,24 @@ private fun Repeat(draft: ItemCreate.Draft, creator: ItemCreator) {
                 selected = day in draft.weekdays,
                 onClick = { creator.type { it.copy(weekdays = if (day in it.weekdays) it.weekdays - day else it.weekdays + day) } },
                 label = { Text(names[day - 1]) },
+                enabled = typable,
             )
         }
     }
-    Field(draft.start, R.string.create_repeat_start, CREATE_REPEAT_START) { value -> creator.type { it.copy(start = value) } }
-    Field(draft.end, R.string.create_repeat_end, CREATE_REPEAT_END) { value -> creator.type { it.copy(end = value) } }
-    Field(draft.from, R.string.create_repeat_from, CREATE_REPEAT_FROM) { value -> creator.type { it.copy(from = value) } }
-    Field(draft.until, R.string.create_repeat_until, CREATE_REPEAT_UNTIL) { value -> creator.type { it.copy(until = value) } }
+    Field(draft.start, R.string.create_repeat_start, CREATE_REPEAT_START, typable) { value -> creator.type { it.copy(start = value) } }
+    Field(draft.end, R.string.create_repeat_end, CREATE_REPEAT_END, typable) { value -> creator.type { it.copy(end = value) } }
+    Field(draft.from, R.string.create_repeat_from, CREATE_REPEAT_FROM, typable) { value -> creator.type { it.copy(from = value) } }
+    Field(draft.until, R.string.create_repeat_until, CREATE_REPEAT_UNTIL, typable) { value -> creator.type { it.copy(until = value) } }
     Text(stringResource(R.string.create_repeat_note), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-private fun Field(value: String, @StringRes label: Int, tag: String, onChange: (String) -> Unit) {
+private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Boolean, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(stringResource(label)) },
+        enabled = enabled,
         singleLine = true,
         modifier = Modifier.testTag(tag),
     )

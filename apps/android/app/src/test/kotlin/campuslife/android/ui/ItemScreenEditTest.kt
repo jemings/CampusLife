@@ -1,7 +1,10 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,8 +39,11 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +55,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -76,6 +83,9 @@ class ItemScreenEditTest {
     private lateinit var model: AgendaModel
     private var rev = 0L
 
+    /** What the model's scope did not catch: a crash of the app, which has no handler there. */
+    private val uncaught = ConcurrentLinkedQueue<Throwable>()
+
     @Before
     fun open() {
         store = ModelStore(
@@ -83,7 +93,7 @@ class ItemScreenEditTest {
         )
         sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
         store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
-        model = AgendaModel(UserData(store.db), clock, store.scope())
+        model = AgendaModel(UserData(store.db), clock, store.scope(context = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }))
         // Held out of time order: the screen shows them sorted, a write compares the array as held.
         pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":$HELD}""", "\"2026-03-05T01:00:00.000Z\""))
     }
@@ -529,6 +539,189 @@ class ItemScreenEditTest {
         )
     }
 
+    /**
+     * #205 decision 4: an edit the store fails, as on a full disk, is no crash: the value stays as drawn, the screen
+     * says so, and the next press goes over the value shown, not over the one never stored.
+     */
+    @Test
+    fun `a progress the store fails is not taken and says so, and the next one goes over the progress shown`() {
+        show(TASK)
+        store.fillDisk()
+
+        compose.onNodeWithText(text(R.string.progress_in_progress)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(JsonPrimitive("planned"), ItemEdits.valueOf(view(TASK).row, PROGRESS))
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.progress_blocked)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("blocked")), sentPatches().single().set.getValue(PROGRESS))
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun `a reminder the store fails is not taken and says so, keeps what was typed, and the next press stores it`() {
+        show(TASK)
+        store.fillDisk()
+
+        type(ITEM_REMINDER_DATE, "2026-03-05")
+        type(ITEM_REMINDER_TIME, "08:00")
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(json(HELD), ItemEdits.valueOf(view(TASK).row, REMINDERS))
+        assertEquals(ItemEditor.ReminderDraft(TASK, "2026-03-05", "08:00"), model.editor.reminder.value)
+        compose.onNodeWithText("2026-03-05").assertExists()
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.item_reminder_add)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        val added = """["2026-03-05T00:00:00.000Z","2026-03-04T12:00:00.000Z","2026-03-04T23:00:00.000Z"]"""
+        assertEquals(mapOf(REMINDERS to SetEntry(Seen.Value(json(HELD)), json(added))), sentPatches().single().set)
+        assertNull(model.editor.reminder.value)
+    }
+
+    @Test
+    fun `a due time the store fails is not taken and says so, keeps what was typed, and the next press stores it`() {
+        show(TASK)
+        store.fillDisk()
+
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+        type(ITEM_DUE_TIME, "12:00")
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+        assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), ItemEdits.valueOf(view(TASK).row, DUE))
+        assertEquals("12:00", model.editor.due.value?.time)
+        assertEquals(false, model.editor.due.value?.saving)
+        compose.onNodeWithTag(ITEM_DUE_TIME).assertIsEnabled()
+
+        store.freeDisk()
+        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+        assertEquals(
+            SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z")),
+            sentPatches().single().set.getValue(DUE),
+        )
+        assertNull(model.editor.due.value)
+    }
+
+    /**
+     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2). A second save of
+     * it would go out over the value drawn, not over the first save, and be a conflict with this device's own write.
+     */
+    @Test
+    fun `a due time being stored takes no typing and no second save, and closes once it is stored`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val editor = ItemEditor(UserData(store.db), scope)
+            val drawn = view(TASK)
+            editor.startDue(drawn)
+            editor.typeDue("2026-03-05", "12:00")
+            editor.saveDue(drawn)
+
+            editor.typeDue("2026-03-05", "13:00")
+            editor.moveRemindersWithDue(false)
+            editor.saveDue(drawn)
+
+            assertEquals("12:00", editor.due.value?.time)
+            assertEquals(true, editor.due.value?.moveReminders)
+            assertEquals(emptyList<Patch>(), sentPatches())
+            held.runAll()
+            assertEquals(listOf(JsonPrimitive("2026-03-05T03:00:00.000Z")), sentPatches().map { it.set.getValue(DUE).to })
+            assertNull(editor.due.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** #205 Fix 2 on the screen: while its save is stored the due time's fields and save are off, and its cancel is not (decision 3). */
+    @Test
+    fun `while a due time is being stored its fields and save are off, its cancel still closes it, and the save still ends`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(store.db), clock, scope)
+            live.open(TASK)
+            compose.setContent { AgendaScreen(live) }
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(text(R.string.item_due_move)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+            type(ITEM_DUE_TIME, "12:00")
+            compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
+            compose.waitForIdle()
+
+            for (tag in listOf(ITEM_DUE_DATE, ITEM_DUE_TIME, ITEM_DUE_MOVE_REMINDERS)) compose.onNodeWithTag(tag).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.item_save)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.item_cancel)).assertIsEnabled().performClick()
+            assertNull(live.editor.due.value)
+
+            held.runAll()
+            assertEquals(listOf(JsonPrimitive("2026-03-05T03:00:00.000Z")), sentPatches().map { it.set.getValue(DUE).to })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** #205 decision 4 on the 할 일 tab itself, not on AgendaRows alone: a check the store fails says so above the list. */
+    @Test
+    fun `the 할 일 tab shows a check the store failed above its list`() {
+        compose.setContent { AgendaScreen(model) }
+        val check = context.getString(R.string.agenda_check_named, "보고서")
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(check).fetchSemanticsNodes().isNotEmpty() }
+        store.fillDisk()
+
+        compose.onNodeWithContentDescription(check).performClick()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_failed)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    /**
+     * #205 decision 1 on the 할 일 tab itself: a create form's save the store failed after the form closed shows above
+     * the list, and 닫기 there ends it. The store is held, as a busy IO thread holds it, so the form closes first.
+     */
+    @Test
+    fun `the 할 일 tab shows a save lost after its form closed, and 닫기 there ends it`() {
+        store.fillDisk()
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(store.db), clock, scope)
+            live.creator.start()
+            live.creator.type { it.copy(title = "새 일") }
+            live.creator.save()
+            live.creator.cancel()
+            compose.setContent { AgendaScreen(live) }
+            val line = context.getString(R.string.create_lost, "새 일", 1)
+
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+
+            assertNull(live.creator.lost.value)
+            compose.waitUntil(TIMEOUT) {
+                held.runAll()
+                compose.onAllNodesWithText(line).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     /** Fix 1 row 2: "24:00" is no time; a lenient read took it for 00:00 of the same day, a day early. */
     @Test
     fun `a due time or a reminder typed for 24 00 is refused on the Item screen and never queued`() {
@@ -605,19 +798,6 @@ class ItemScreenEditTest {
         model.editor.typeReminder(drawn.id, "2026-03-05", "08:00")
         model.editor.addReminder(drawn)
         assertEquals(ItemEdits.Refusal.DUE_OPEN, model.editor.refusal.value?.why)
-    }
-
-    /** Runs what is dispatched to it only when told, as a store busy on another thread. */
-    private class Held : CoroutineDispatcher() {
-        private val blocks = ArrayDeque<Runnable>()
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            blocks += block
-        }
-
-        fun runAll() {
-            while (blocks.isNotEmpty()) blocks.removeFirst().run()
-        }
     }
 
     private fun show(id: String) {
