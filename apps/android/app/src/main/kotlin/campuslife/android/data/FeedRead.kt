@@ -28,4 +28,4 @@ enum class FeedRead {
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 fun <T, R> StateFlow<FeedRead>.over(rows: Flow<T>, of: (T, FeedRead) -> R): Flow<R> =
-    flatMapLatest { asked -> rows.map { of(it, asked) } }
+    flatMapLatest { asked -> rows.map { of(it, if (value == asked) asked else FeedRead.AGAIN) } }

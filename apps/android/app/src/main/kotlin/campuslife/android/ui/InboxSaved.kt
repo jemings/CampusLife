@@ -20,7 +20,7 @@ import java.time.format.DateTimeParseException
 internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
     out.putString(OPEN, open)
     out.putStringArrayList(AGAIN, ArrayList(again))
-    out.putStringArrayList(ASKED, ArrayList(asked))
+    out.putStringArrayList(ASKED, ArrayList(asked + storing))
     out.putBundle(
         EDITS,
         bundled(edits) { edit ->
@@ -80,7 +80,7 @@ private fun saved(value: CellValue): String = when (value) {
 
 /** The change a line of [CHANGES] holds; null when this build does not know its cell, or not take its value there. */
 private fun changeOf(line: String): Pair<Cell, CellValue>? {
-    val cell = Cell.valueOf(line.substringBefore("="))
+    val cell = Cell.entries.firstOrNull { it.name == line.substringBefore("=") } ?: return null
     val value = restored(line.substringAfter("=", "")) ?: return null
     return (cell to value).takeIf { value == CellValue.Empty || cell.takes(value) }
 }

@@ -324,7 +324,7 @@ class Review(
         suggestion.state == SuggestionState.SUPERSEDED -> Decision.Superseded
         state == TransferState.REJECTED.column -> Decision.Refused(
             result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason },
-            edited = body?.let { wireJson.decodeFromString(MutationSerializer, it) as? AcceptSuggestion }?.edits == JsonObject(emptyMap()),
+            edited = body?.let { wireJson.decodeFromString(MutationSerializer, it) as? AcceptSuggestion }?.edits != null,
         )
         result != null && lostState(wireJson.decodeFromString(MutationResult.serializer(), result).decided()) -> Decision.Sending
         else -> Decision.Open

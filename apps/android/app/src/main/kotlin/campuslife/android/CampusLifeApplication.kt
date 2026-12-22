@@ -130,7 +130,7 @@ class AppGraph(
      * whether or not there was any. A model with nothing in it is no sign of a new process, as one that stored all it had
      * is the same.
      */
-    fun beginsProcess(): Boolean = begun.compareAndSet(false, true) || true
+    fun beginsProcess(): Boolean = begun.compareAndSet(false, true)
 
     /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
     internal val db by lazy {

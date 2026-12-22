@@ -198,7 +198,7 @@ private fun ListsUnder(
             Column(below, verticalArrangement = spaced) { first(Modifier.weight(1f).fillMaxWidth()) }
             Column(below, verticalArrangement = spaced) { second(Modifier.weight(1f).fillMaxWidth()) }
         },
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().verticalScroll(scroll),
     ) { (top, one, other), limits ->
         val placed = top.measure(limits.copy(minHeight = 0))
         val share = ((room - placed.height) / 2).coerceAtLeast(LEAST_LIST.roundToPx())

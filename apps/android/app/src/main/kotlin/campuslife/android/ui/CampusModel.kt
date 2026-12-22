@@ -158,7 +158,7 @@ class CampusModel(
     val forms: StateFlow<Forms> = editors.asStateFlow()
 
     /** An editor's term or course was here as it opened, in this process, so it is missing for no reading an earlier one began. */
-    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(whole = read != FeedRead.AGAIN || true) }
+    val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(whole = read != FeedRead.AGAIN) }
         .stateIn(scope, SharingStarted.Eagerly, Campus.Timetable(emptyList(), emptyList()))
 
     private val leading = MutableStateFlow(classAlarms().leadMinutes.toString())

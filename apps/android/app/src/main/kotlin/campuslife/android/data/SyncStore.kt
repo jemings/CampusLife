@@ -160,6 +160,7 @@ class SyncStore(
 
     /** Marks the start of a pull: Mutations applied before it leave the overlay when it finishes (decision 5). */
     fun beginPull() {
+        if (standing()?.cursor == 0L) reading.value = FeedRead.AGAIN
         db.inTransaction { moveAll(TransferState.ACKED, OutboxEvent.PULL_BEGUN) }
     }
 
