@@ -26,6 +26,7 @@ import campuslife.wire.wireJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -293,6 +294,33 @@ class ReadAgainTest {
         page(CARD_2, last = true)
 
         waitFor(app.getString(R.string.cards_gone, STACK))
+    }
+
+    /** What the Hub sent before is not there for a while, and the reader keeps the note and the file (#179). */
+    @Test
+    fun `a lecture being read is not told as gone, nor its note or its file, until all is read`() {
+        inApp {
+            onStore { LectureRows.put(app) }
+            compose.goTo(Destination.LECTURES)
+            waitFor(LectureRows.TITLE)
+            compose.onNode(hasText(LectureRows.TITLE) and hasClickAction()).performClick()
+            waitFor(LectureRows.FIRST)
+            waitUntil { app.graph.lectures.detail.value?.files?.isNotEmpty() == true }
+            compose.onNodeWithContentDescription(app.getString(R.string.materials_open_named, LectureRows.FILE)).performClick()
+            waitFor(text(R.string.materials_to_pairing))
+            val open = app.graph.lectures.open.value
+            val gone = listOf(app.getString(R.string.lectures_gone, LectureRows.TITLE), text(R.string.lectures_note_gone), text(R.string.lectures_material_gone))
+
+            readAgain()
+            waitFor(text(R.string.lectures_again))
+            for (each in gone) compose.onNodeWithText(each).assertDoesNotExist()
+            compose.onNodeWithText(LectureRows.FIRST).assertIsDisplayed()
+
+            page(last = true)
+            for (each in gone) waitFor(each)
+            compose.onNodeWithText(LectureRows.FIRST).assertExists()
+            assertEquals(open, app.graph.lectures.open.value)
+        }
     }
 
     private fun beginReview() {

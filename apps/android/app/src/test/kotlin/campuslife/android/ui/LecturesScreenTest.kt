@@ -1,0 +1,481 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
+import campuslife.android.HubRows.id
+import campuslife.android.R
+import campuslife.android.data.BlobFiles
+import campuslife.android.data.CachedRow
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.FeedRead
+import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.LecturesRig.Companion.block
+import campuslife.android.ui.LecturesRig.Companion.body
+import campuslife.android.ui.LecturesRig.Companion.page
+import campuslife.android.ui.LecturesRig.Companion.slide
+import campuslife.wire.CaptureLink
+import campuslife.wire.CaptureLinkType
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
+import java.time.Clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** What "강의" shows and says, to the eye and to a screen reader, in one pane and in two (#179). */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w832dp-h1600dp")
+class LecturesScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var store: ModelStore
+    private lateinit var rig: LecturesRig
+    private lateinit var model: LecturesModel
+    private lateinit var back: OnBackPressedDispatcher
+    private var layout by mutableStateOf(ONE_PANE)
+
+    @Before
+    fun open() {
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        rig = LecturesRig(store.db, folder.root)
+        model = rig.model(store.scope(Dispatchers.Default))
+    }
+
+    @After
+    fun close() = store.close()
+
+    private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
+
+    private fun show(panes: AppLayout) {
+        layout = panes
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            LecturesScreen(layout, model, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.first(12) + 1}") } })
+        }
+        waitUntil { model.list.value != null }
+    }
+
+    private fun openLecture(panes: AppLayout) {
+        show(panes)
+        waitFor(TITLE)
+        press(TITLE)
+        waitUntil { model.detail.value != null }
+    }
+
+    private fun lectureWith(vararg blocks: String, warnings: String = "") {
+        rig.here(NOTE, body(*blocks, warnings = warnings))
+        put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5), HubRows.note(41, 1, NOTE))
+    }
+
+    @Test
+    fun `lectures are under their course, and one pressed shows its note, its course and its day`() {
+        lectureWith(block("h", "삽입과 삭제", "heading"), block("a", "앞 노드를 알면 삽입은 O(1)이다."))
+        show(ONE_PANE)
+        waitFor(TITLE)
+        compose.onNode(hasText(COURSE) and isHeading).assertIsDisplayed()
+
+        press(TITLE)
+        waitFor("앞 노드를 알면 삽입은 O(1)이다.")
+
+        compose.onNode(hasText(TITLE) and isHeading).assertIsDisplayed()
+        compose.onNode(hasText("삽입과 삭제") and isHeading).assertIsDisplayed()
+        compose.onNodeWithText("2026-03-02 · $COURSE").assertIsDisplayed()
+        compose.onNodeWithTag(LECTURES_LIST).assertDoesNotExist()
+    }
+
+    /** Contract decision 10: a model's text is text. */
+    @Test
+    fun `what a model wrote shows as it is, with no Markdown read in it and nothing in it to press`() {
+        val written = "**굵게** [링크](https://example.invalid) # 제목"
+        lectureWith(block("a", written))
+        openLecture(ONE_PANE)
+
+        waitFor(written)
+        compose.onNode(hasText(written) and hasClickAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a question and a quiz are asked, and the answer comes once asked for`() {
+        lectureWith(
+            block("q", "왜 O(1)인가?", "question"),
+            block("z", "스택은?", "quiz", payload = """{"choices":["선입선출","후입선출"],"answer":1,"explanation":"마지막에 넣은 것이 먼저다."}"""),
+            block("t", "표의 글", "table"),
+        )
+        openLecture(ONE_PANE)
+
+        waitFor(text(R.string.lectures_question, "왜 O(1)인가?"))
+        for (each in listOf(text(R.string.lectures_question, "스택은?"), "1. 선입선출", "2. 후입선출", "table", "표의 글")) onPage(each)
+        val answer = text(R.string.lectures_answer, "2. 후입선출")
+        compose.onNodeWithText(answer).assertDoesNotExist()
+
+        press(text(R.string.lectures_answer_show))
+
+        onPage(answer)
+        onPage("마지막에 넣은 것이 먼저다.")
+    }
+
+    @Test
+    fun `the Hub's warnings are said in words with their counts, and one not known by its name`() {
+        val codes = listOf("inputs_excluded", "inputs_unprocessed", "inputs_truncated", "inputs_cut", "citations_refused", "blocks_refused")
+        val counted = codes.mapIndexed { at, code -> """{"code":"$code","payload":{"count":${at + 2}}}""" }
+        lectureWith(block("a", "본문"), warnings = (counted + """{"code":"moon_phase"}""" + """{"code":"inputs_cut"}""").joinToString(","))
+        openLecture(ONE_PANE)
+        waitFor("본문")
+
+        val words = listOf(
+            R.string.lectures_warn_excluded, R.string.lectures_warn_unprocessed, R.string.lectures_warn_truncated,
+            R.string.lectures_warn_cut, R.string.lectures_warn_citations, R.string.lectures_warn_blocks,
+        )
+        words.forEachIndexed { at, each -> onPage(text(each, at + 2)) }
+        onPage(text(R.string.lectures_warn_unknown, "moon_phase"))
+        onPage(text(R.string.lectures_warn_unknown, "inputs_cut"))
+    }
+
+    @Test
+    fun `a cited page opens over the materials beside the note, and in one pane over the page, and Back returns to it`() {
+        lectureWith(block("a", "본문", refs = page(PDF, 7)), block("b", "근거 없는 문장"))
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitFor("본문")
+        onPage(text(R.string.lectures_no_refs))
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performScrollTo().performClick()
+        waitFor("page 7")
+        compose.onNodeWithTag(LIST_PANE).assertIsDisplayed()
+        onPage("본문")
+
+        layout = ONE_PANE
+        compose.waitForIdle()
+        compose.onNodeWithText("page 7").assertIsDisplayed()
+        compose.onNodeWithText("본문").assertDoesNotExist()
+
+        compose.runOnUiThread { back.onBackPressed() }
+        waitFor("본문")
+        compose.runOnUiThread { back.onBackPressed() }
+        waitFor(TITLE)
+        compose.onNodeWithTag(LECTURES_LIST).assertIsDisplayed()
+        assertNull(model.open.value)
+    }
+
+    @Test
+    fun `a cited slide shows its page only once the slides are counted and as many as the pages`() {
+        lectureWith(block("a", "본문", refs = slide(DECK, 7)))
+        put(
+            HubRows.captured(10, "2026-03-01T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(11, 10, DECK, "file", "슬라이드.pptx", PPTX),
+            HubRows.artifact(12, "rendition", "blob:$DECK", PDF),
+            HubRows.artifact(13, "extraction", "blob:$DECK", EXTRACTION),
+            HubRows.relation("capture:${id(10)}", "about", "item:${id(1)}"),
+        )
+        rig.here(PDF, "%PDF-1.7")
+        rig.here(EXTRACTION, body(block("x", "끝", refs = slide(DECK, 12))))
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.files?.isNotEmpty() == true }
+        waitFor("본문")
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_slide_named, 7)).performScrollTo().performClick()
+
+        waitFor("page 7")
+    }
+
+    @Test
+    fun `a slide of a deck that is not the lecture's says so by the note, until dismissed`() {
+        lectureWith(block("a", "본문", refs = slide(DECK, 7)))
+        openLecture(ONE_PANE)
+        waitFor("본문")
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_slide_named, 7)).performScrollTo().performClick()
+
+        waitFor(text(R.string.lectures_cite_gone))
+        compose.onNodeWithContentDescription(text(R.string.told_dismiss_named, text(R.string.lectures_cite_named))).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lectures_cite_gone)).assertDoesNotExist()
+        compose.onNodeWithText("본문").assertExists()
+    }
+
+    /** PR3 opens them; until then a row is no button that does nothing. */
+    @Test
+    fun `recordings and photos are named by when they were taken, and say they do not open yet`() {
+        lectureWith(block("a", "본문"))
+        put(
+            HubRows.captured(20, "2026-03-02T01:00:00.000Z"),
+            HubRows.attachment(21, 20, "b1".repeat(32), "audio_segment"),
+            HubRows.attachment(22, 20, "b2".repeat(32), "photo", more = ""","captured_at":"2026-03-02T01:10:00.000Z""""),
+            HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
+        )
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.photos?.isNotEmpty() == true }
+
+        val recording = text(R.string.lectures_recording, "2026-03-02 10:00")
+        val photo = text(R.string.lectures_photo, "2026-03-02 10:10")
+        for ((row, why) in listOf(recording to R.string.lectures_recording_later, photo to R.string.lectures_photo_later)) {
+            compose.onNodeWithTag(LECTURE_MATERIALS).performScrollToNode(hasText(row))
+            compose.onNode(hasText(row) and hasText(text(why))).assertIsDisplayed()
+            compose.onNode(hasText(row) and hasClickAction()).assertDoesNotExist()
+        }
+        assertEquals(emptyList<String>(), rig.asked.filter { it.startsWith("b1") || it.startsWith("b2") })
+    }
+
+    @Test
+    fun `in one pane the materials are after the note, and are gone to at once`() {
+        lectureWith(*(1..60).map { block("p$it", "문단 $it") }.toTypedArray())
+        put(*pdf())
+        openLecture(ONE_PANE)
+        waitFor("문단 1")
+
+        press(text(R.string.lectures_to_materials))
+
+        waitFor("과제.pdf")
+        compose.onNodeWithText("과제.pdf").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.lectures_files)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the place in the note is there again after a material and after a fold`() {
+        lectureWith(*(1..60).map { block("p$it", "문단 $it", refs = if (it == 40) page(PDF, 7) else "") }.toTypedArray())
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(ONE_PANE)
+        waitFor("문단 1")
+        val cited = hasContentDescription(text(R.string.inbox_open_page_named, 7))
+        compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(cited)
+
+        compose.onNode(cited).performClick()
+        waitFor("page 7")
+        layout = TWO_PANES
+        compose.waitForIdle()
+        compose.onNodeWithText("문단 40").assertIsDisplayed()
+        layout = ONE_PANE
+        compose.waitForIdle()
+        compose.runOnUiThread { back.onBackPressed() }
+
+        waitFor("문단 40")
+        compose.onNodeWithText("문단 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a note made anew is offered above the one read, wherever in it that is`() {
+        lectureWith(*(1..60).map { block("p$it", "문단 $it") }.toTypedArray())
+        openLecture(ONE_PANE)
+        waitFor("문단 1")
+        compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasText("문단 40"))
+        rig.here(NEWER, body(block("a", "새로 만든 노트")))
+
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        waitFor(text(R.string.lectures_note_earlier))
+        compose.onNodeWithText("문단 40").assertIsDisplayed()
+
+        press(text(R.string.lectures_note_latest))
+        waitFor("새로 만든 노트")
+        compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
+        val earlier = text(R.string.lectures_note_made, "2026-03-02 14:00")
+        press(earlier)
+        waitFor("문단 1")
+        compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasText(earlier) and hasClickAction())
+        compose.onNode(hasText(earlier) and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `what the Hub says of a note it did not make is told, with where it is mended`() {
+        put(HubRows.lecture(1, TITLE, summary = """{"blocked":1,"blocked_reasons":{"budget_blocked":1,"moon_blocked":1}}"""))
+        openLecture(ONE_PANE)
+
+        waitFor(text(R.string.lectures_note_blocked, "${text(R.string.lectures_blocked_budget)}, moon_blocked"))
+        onPage(text(R.string.lectures_note_on_hub))
+
+        put(HubRows.lecture(1, TITLE, summary = """{"failed":1}"""))
+        waitFor(text(R.string.lectures_note_failed))
+        put(HubRows.lecture(1, TITLE, summary = """{"running":1}"""))
+        waitFor(text(R.string.lectures_note_making))
+        put(HubRows.lecture(1, TITLE))
+        waitFor(text(R.string.lectures_note_none))
+    }
+
+    /** Nothing is called gone or none before the whole feed was read (D40). */
+    @Test
+    fun `while the feed is read again, or was not read yet, nothing is said not to be`() {
+        lectureWith(block("a", "본문"))
+        openLecture(TWO_PANES)
+        waitFor("본문")
+        val denials = listOf(R.string.lectures_note_none, R.string.lectures_files_none, R.string.lectures_none, R.string.lectures_note_gone)
+            .map { text(it) } + text(R.string.lectures_gone, TITLE)
+
+        rig.feed.value = FeedRead.AGAIN
+        store.db.cache().clear()
+        waitFor(text(R.string.lectures_again))
+        waitUntil { model.detail.value?.lecture == null }
+        for (each in denials) compose.onNodeWithText(each).assertDoesNotExist()
+        onPage("본문")
+
+        rig.feed.value = FeedRead.UNKNOWN
+        waitFor(text(R.string.lectures_not_here, TITLE))
+        for (each in denials) compose.onNodeWithText(each).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_gone, TITLE))
+        onPage(text(R.string.lectures_note_gone))
+        onPage("본문")
+        compose.onNodeWithText(text(R.string.lectures_files_none)).assertExists()
+
+        press(text(R.string.lectures_back))
+        waitFor(text(R.string.lectures_none))
+    }
+
+    @Test
+    fun `the list says there are no lectures only once the feed was read`() {
+        rig.feed.value = FeedRead.UNKNOWN
+        show(ONE_PANE)
+        waitFor(text(R.string.lectures_none_here))
+        compose.onNodeWithText(text(R.string.lectures_none)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.AGAIN
+        waitFor(text(R.string.lectures_again))
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_none))
+    }
+
+    @Test
+    fun `a lecture put in the trash says so, and its note stays to be read`() {
+        lectureWith(block("a", "본문"))
+        openLecture(ONE_PANE)
+        waitFor("본문")
+
+        put(HubRows.lecture(1, TITLE, deleted = true))
+
+        waitFor(text(R.string.lectures_trashed, TITLE))
+        onPage("본문")
+    }
+
+    @Test
+    fun `a recording that did not go to the Hub yet is told of on the page of its lecture`() {
+        lectureWith(block("a", "본문"))
+        CaptureOutbox(store.db, BlobFiles(folder.newFolder()), Clock.systemUTC())
+            .open(Origin(OriginType.RECORD), listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(1)}")))
+
+        openLecture(ONE_PANE)
+
+        waitFor(text(R.string.lectures_unsent))
+    }
+
+    @Test
+    fun `a Hub that does not answer is told of where the note would be, and the materials are there`() {
+        rig.on(NOTE) { flow { emit(Opened.Unavailable(Reason.OFFLINE)) } }
+        put(HubRows.lecture(1, TITLE), HubRows.note(41, 1, NOTE), *pdf())
+        openLecture(ONE_PANE)
+
+        waitFor(text(R.string.materials_reason_offline))
+        waitUntil { model.detail.value?.files?.isNotEmpty() == true }
+        onPage("과제.pdf")
+        onPage(text(R.string.materials_retry))
+        rig.here(NOTE, body(block("a", "본문")))
+        press(text(R.string.materials_retry))
+        waitFor("본문")
+    }
+
+    /** Each pane names itself, so that one that takes the other's place is told. */
+    @Test
+    fun `the panes are named after what they show`() {
+        lectureWith(block("a", "본문", refs = page(PDF, 7)))
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitFor("본문")
+        compose.onNodeWithTag(DETAIL_PANE).assert(titled(TITLE))
+        compose.onNodeWithTag(LIST_PANE).assert(titled(text(R.string.lectures_materials)))
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performScrollTo().performClick()
+        waitFor("page 7")
+
+        compose.onNodeWithTag(LIST_PANE).assert(titled("과제.pdf"))
+        compose.onAllNodesWithText("page 7").assertCountEquals(1)
+    }
+
+    private fun titled(title: String) = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)
+
+    /** A PDF of the lecture, "과제.pdf". */
+    private fun pdf() = arrayOf(
+        HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
+        HubRows.attachment(31, 30, PDF, "file", "과제.pdf", "application/pdf"),
+        HubRows.relation("attachment:${id(31)}", "about", "item:${id(1)}"),
+    )
+
+    /** [text] is on the lecture's page, wherever that is scrolled. */
+    private fun onPage(text: String) {
+        val here = compose.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag(DETAIL_PANE))).fetchSemanticsNodes()
+        if (here.isEmpty()) compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasText(text))
+    }
+
+    private fun press(text: String) {
+        val button = hasText(text) and hasClickAction()
+        if (compose.onAllNodes(button).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(button)
+        compose.onNode(button).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun waitFor(text: String) = waitUntil { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitUntil(holds: () -> Boolean) {
+        compose.waitUntil(TIMEOUT, holds)
+        compose.waitForIdle()
+    }
+
+    private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
+
+    private companion object {
+        const val TIMEOUT = 10_000L
+        const val TITLE = "3주차 연결 리스트"
+        const val COURSE = "자료구조"
+        const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        val NOTE = "a1".repeat(32)
+        val NEWER = "a2".repeat(32)
+        val PDF = "a3".repeat(32)
+        val DECK = "d1".repeat(32)
+        val EXTRACTION = "d3".repeat(32)
+        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+    }
+}

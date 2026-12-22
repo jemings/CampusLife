@@ -38,6 +38,8 @@ import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.ITEM_REMINDER_TIME
 import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.LEAST_PANE
+import campuslife.android.ui.LECTURES_LIST
+import campuslife.android.ui.LECTURE_MATERIALS
 import campuslife.android.ui.LIST_PANE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -245,6 +247,52 @@ class HingeTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w600dp-h480dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a pane of 204dp holds 강의 and what a lecture has at a font scale of 2`() {
+        RuntimeEnvironment.setFontScale(2f)
+        runBlocking(Dispatchers.IO) { LectureRows.put(app) }
+        inApp {
+            folds(FoldingFeature(Rect(0, 0, 600, 480), orientation = FoldingFeature.Orientation.VERTICAL))
+            compose.goTo(Destination.LECTURES)
+            compose.waitUntil(10_000) { app.graph.lectures.list.value?.courses?.isNotEmpty() == true }
+            compose.waitForIdle()
+            assertEquals(96f to 300f, side(LIST_PANE).let { it.left to it.right })
+            compose.onNodeWithTag(LECTURES_LIST).performScrollToNode(hasText(LectureRows.TITLE))
+            assertUncut(LIST_PANE)
+
+            compose.onNode(hasText(LectureRows.TITLE) and hasClickAction()).performClick()
+            compose.waitUntil(10_000) { app.graph.lectures.detail.value?.photos?.isNotEmpty() == true }
+            compose.waitForIdle()
+            for (text in listOf(LectureRows.FILE, app.getString(R.string.lectures_photo_later))) {
+                compose.onNodeWithTag(LECTURE_MATERIALS).performScrollToNode(hasText(text))
+                compose.waitForIdle()
+                assertUncut(LIST_PANE)
+            }
+        }
+    }
+
+    @Test
+    fun `half folded as a book a lecture has nothing to press on the hinge, its note beside a material included`() {
+        runBlocking(Dispatchers.IO) { LectureRows.put(app) }
+        inApp {
+            folds(BOOK)
+            compose.goTo(Destination.LECTURES)
+            compose.waitUntil(10_000) { app.graph.lectures.list.value?.courses?.isNotEmpty() == true }
+            compose.waitForIdle()
+            compose.onNode(hasText(LectureRows.TITLE) and hasClickAction()).performClick()
+            compose.waitUntil(10_000) { app.graph.lectures.open.value?.note != null && app.graph.lectures.detail.value?.files?.isNotEmpty() == true }
+            compose.waitForIdle()
+            assertHingeFree("a lecture")
+
+            app.graph.lectures.view(app.graph.lectures.detail.value!!.files.single())
+            compose.waitForIdle()
+            assertHingeFree("a material beside its note")
+            assertEquals(400f to 432f, side(LIST_PANE).right to side(DETAIL_PANE).left)
+        }
+    }
+
     /** No text of [pane] runs out of its place, and nothing to press there is narrower than a finger. */
     private fun assertUncut(pane: String) {
         val inPane = hasAnyAncestor(hasTestTag(pane))
@@ -296,7 +344,7 @@ class HingeTest {
 
     private companion object {
         /** The destinations with something beside a list. */
-        val PANED = listOf(Destination.AGENDA, Destination.HOME, Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS, Destination.CARDS)
+        val PANED = listOf(Destination.AGENDA, Destination.HOME, Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS, Destination.CARDS, Destination.LECTURES)
 
         const val TITLE = "데이터 구조와 알고리즘 보고서"
         const val ITEM = "00000004-0000-4000-8000-000000000004"

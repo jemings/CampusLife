@@ -55,10 +55,18 @@ import campuslife.wire.Material
 import java.io.File
 
 /**
- * What the viewer is given: the copy [file], the [page] to show first, and where it reports the page it moves to
+ * What the viewer is given: the copy [file], the [page] to show first, or by [first] the one of the pages the document
+ * turns out to have, and where it reports the page it moves to
  * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the original ([onSave]).
  */
-class Viewing(val file: File, val page: Int, val onPage: (Int) -> Unit, val onLost: () -> Unit, val onSave: () -> Unit)
+class Viewing(
+    val file: File,
+    val page: Int,
+    val onPage: (Int) -> Unit,
+    val onLost: () -> Unit,
+    val onSave: () -> Unit,
+    val first: (pages: Int) -> Int = { page },
+)
 
 /** The PDF viewer seam. */
 typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
