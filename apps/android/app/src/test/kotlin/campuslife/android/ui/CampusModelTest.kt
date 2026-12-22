@@ -18,6 +18,9 @@ import campuslife.wire.TermFields
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -241,6 +244,27 @@ class CampusModelTest {
 
         model.close()
         assertNull(model.forms.value.shown)
+    }
+
+    /** The second press comes before the screen has shown the first, and the typing before it has locked the fields. */
+    @Test
+    fun `a save pressed twice before the store answers makes one course, as typed at the first press`() {
+        val busy = Held()
+        val scope = CoroutineScope(SupervisorJob() + busy)
+        try {
+            val live = CampusModel(campus, settings, {}, scope)
+            live.edit(CampusModel.Editing.Course(null, COURSE))
+
+            live.save()
+            live.type(CampusModel.Editing.Course(null, COURSE.copy(title = "알고리즘")))
+            live.save()
+            busy.runAll()
+
+            assertEquals(listOf(COURSE.title), shown().courses.map { it.title })
+            assertNull(live.forms.value.shown)
+        } finally {
+            scope.cancel()
+        }
     }
 
     /** What the last save said: the editor why it was not stored, or the lists that it was. */
