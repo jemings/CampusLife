@@ -72,8 +72,7 @@ open class BlobFiles(private val dir: File) {
      * other name stays. What could not be deleted, the next sweep finds again. The list is read after [named], which may
      * open the database and so write it.
      */
-    fun sweep(named: () -> Set<String>): Swept = synchronized(lock) {
-        val owned = named()
+    fun sweep(named: () -> Set<String>): Swept = named().let { owned -> synchronized(lock) {
         val stored = dir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
         val abandoned = stored.filter { isPart(it) && it !in writing }
         try {
@@ -82,7 +81,7 @@ open class BlobFiles(private val dir: File) {
         } catch (unread: IOException) {
             Swept(dropEach(abandoned), unread)
         }
-    }
+    } }
 
     /**
      * Has [sweep] keep every copy here now for good, whatever the rows name: called as the database is made, when the
