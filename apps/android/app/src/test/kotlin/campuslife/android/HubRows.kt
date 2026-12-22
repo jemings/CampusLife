@@ -62,6 +62,46 @@ internal object HubRows {
     fun exam(at: Int, title: String, course: Int, startsAt: String? = null) =
         item(at, "exam", title, """{"course_id":"${id(course)}"}""", deleted = false, startsAt?.let { ""","starts_at":"$it"""" }.orEmpty())
 
+    /** A lecture session of the course numbered [course]; [summary] is the processing_summary's JSON. */
+    fun lecture(at: Int, title: String, course: Int? = null, date: String = "2026-03-02", summary: String? = null, deleted: Boolean = false): CachedRow {
+        val fields = listOfNotNull(course?.let { """"course_id":"${id(it)}"""" }, """"date":{"date":"$date","tz":"Asia/Seoul"}""")
+        return item(at, "lecture_session", title, fields.joinToString(",", "{", "}"), deleted, summary?.let { ""","processing_summary":$it""" }.orEmpty())
+    }
+
+    /** A lecture_note of the session numbered [session], whose body is the Blob [body]. */
+    fun note(at: Int, session: Int, body: String, on: String = "2026-03-02T05:00:00.000Z") = artifact(at, "lecture_note", "item:${id(session)}", body, on)
+
+    /** An Artifact of [subject], whose content is the Blob [content]. */
+    fun artifact(at: Int, type: String, subject: String, content: String, on: String = "2026-03-02T05:00:00.000Z") = CachedRow(
+        "artifact",
+        id(at),
+        at.toLong(),
+        """{"id":"${id(at)}","artifact_type":"$type","subject_ref":"$subject","job_key":"${"%02x".format(at % 256).repeat(32)}",
+            "pipeline_version":"1","input_hashes":[],"content_blob":"$content","created_at":"$on"}""",
+    )
+
+    /** What the Capture numbered [capture] holds: the Blob [blob] in [role]. */
+    fun attachment(at: Int, capture: Int, blob: String, role: String, name: String? = null, mime: String? = null, more: String = "") = CachedRow(
+        "attachment",
+        id(at),
+        at.toLong(),
+        """{"id":"${id(at)}","capture_id":"${id(capture)}","blob_sha256":"$blob","role":"$role","cloud_policy":"local_only"""" +
+            name?.let { ""","original_filename":"$it"""" }.orEmpty() + mime?.let { ""","detected_mime":"$it"""" }.orEmpty() + more + "}",
+    )
+
+    fun captured(at: Int, on: String, origin: String = "record") = CachedRow(
+        "capture",
+        id(at),
+        1,
+        """{"id":"${id(at)}","device_id":"${id(901)}","created_at":"$on","origin":{"type":"$origin"}}""",
+    )
+
+    /** A Relation between two refs, as "attachment:<id>" is one. */
+    fun relation(from: String, type: String, to: String): CachedRow {
+        val id = "$from|$type|$to"
+        return CachedRow("relation", id, 1, """{"id":"$id","from":"$from","type":"$type","to":"$to"}""")
+    }
+
     fun recall(at: Int, card: Int, rating: String, on: String) =
         CachedRow("recall", id(at), 1, """{"id":"${id(at)}","item_id":"${id(card)}","rating":"$rating","at":"$on"}""")
 

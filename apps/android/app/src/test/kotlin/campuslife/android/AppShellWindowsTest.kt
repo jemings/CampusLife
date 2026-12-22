@@ -44,7 +44,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
     @Test
     fun `a rail holds every destination, a bar five and the rest under 더보기`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 9 else 5)
+            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 10 else 5)
             compose.onAllNodes(more()).assertCountEquals(if (rail) 0 else 1)
             compose.assertTouchAreasApart(isPlace or more())
         }
@@ -92,7 +92,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
             scenario.keyboard(0, visible = true)
             compose.waitForIdle()
             assertEquals(before, bottom())
-            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 9 else 5)
+            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 10 else 5)
             compose.goTo(Destination.RECORD)
             scenario.onActivity { assertEquals(Destination.RECORD, it.shown) }
         }
@@ -127,7 +127,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
         val laid = compose.onAllNodes(names, useUnmergedTree = true).fetchSemanticsNodes().map { node ->
             mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single()
         }
-        assertEquals(if (rail) 9 else 5, laid.size)
+        assertEquals(if (rail) 10 else 5, laid.size)
         return laid.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }.map { it.layoutInput.text.text }
     }
 
@@ -144,7 +144,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
             // Split screen.
             arrayOf("w416dp-h832dp", false),
             arrayOf("w600dp-h900dp", true),
-            // The lowest window with a rail: nine names at twice their size are taller than it.
+            // The lowest window with a rail: ten names at twice their size are taller than it.
             arrayOf("w600dp-h480dp", true),
             arrayOf("w750dp-h832dp", true),
             arrayOf("w832dp-h750dp-land", true),

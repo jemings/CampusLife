@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
@@ -16,16 +17,19 @@ import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
-import campuslife.wire.Locator
+import campuslife.wire.Jump
 import campuslife.wire.Material
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -93,7 +97,15 @@ class MaterialsModelTest {
         discard = { discarded += it },
         scope = store.scope(),
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
+        held = { held },
+        feed = feed,
     )
+
+    /** Whether a row names the Blob shown, and how much of the feed is here. */
+    private val held = MutableStateFlow(true)
+    private val feed = MutableStateFlow(FeedRead.WHOLE)
+
+    private fun turn(page: Int) = model.turned((step() as Step.Showing).attempt, page)
 
     /** What the cache knows of a cited Blob, by its sha256. */
     private val named = mutableMapOf(
@@ -203,7 +215,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         model.view(original)
 
-        model.turned(7)
+        turn(7)
         model.lost()
 
         assertEquals(7, model.session.value?.page)
@@ -211,6 +223,52 @@ class MaterialsModelTest {
         model.view(rendered)
 
         assertEquals(0, model.session.value?.page)
+    }
+
+    @Test
+    fun `a viewer that was given way to moves no page`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+        val before = (step() as Step.Showing).attempt
+        model.view(rendered)
+
+        model.turned(before, 7)
+
+        assertEquals(0, model.session.value?.page)
+    }
+
+    @Test
+    fun `what the viewer shows is closed once the Hub purged it, and not while that is not known`() {
+        answer(Opened.Ready(file))
+        model.view(original)
+
+        for (read in listOf(FeedRead.AGAIN, FeedRead.UNKNOWN)) {
+            feed.value = read
+            held.value = false
+            assertEquals(Step.Showing(file, 1), step())
+            held.value = true
+        }
+        feed.value = FeedRead.WHOLE
+        assertEquals(Step.Showing(file, 1), step())
+
+        held.value = false
+        runBlocking { withTimeout(10_000) { model.session.first { it?.step == Step.Purged } } }
+        assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
+    /** The user asked for the file before it was purged, and what became of the save is still to be told. */
+    @Test
+    fun `an original on its way to where the user saves it is not taken by a purge`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.export(original)
+
+        held.value = false
+        assertEquals(Step.Choosing, step())
+        model.chosen(original.attachment.id, TARGET)
+
+        assertEquals(Step.Saved, step())
     }
 
     @Test
@@ -297,7 +355,7 @@ class MaterialsModelTest {
 
         model.view(original)
         model.export(rendered)
-        model.cite(CitedPage(ORIGINAL, 2))
+        model.cite(Jump.Page(ORIGINAL, 2))
 
         assertEquals(MaterialsModel.Session(Subject.Shelved(unsupported), Purpose.Export, Step.Choosing), model.session.value)
         answer(Opened.Ready(file))
@@ -307,6 +365,39 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         model.view(original)
         assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
+    /**
+     * As a process begins again with a material open and its save answered: both read the shelf, then open. Threads meet
+     * here by chance, so this tells of a gap between them in some of its turns only.
+     */
+    @Test
+    fun `a material opened as the answer to its save comes does not stop the save`() {
+        val written = AtomicInteger()
+        val scope = store.scope(Dispatchers.IO)
+        repeat(300) { turn ->
+            val both = CyclicBarrier(2)
+            val both10 = { both.await(10, TimeUnit.SECONDS) }
+            val again = MaterialsModel(
+                shelf = flow {
+                    both10()
+                    emit(listOf(original))
+                },
+                open = { _, _ -> flowOf(Opened.Ready(file)) },
+                save = { _, _ -> written.incrementAndGet() },
+                discard = {},
+                scope = scope,
+                named = { MaterialShelf.Named(null, null) },
+                held = { flowOf(true) },
+            )
+            again.chosen(original.attachment.id, TARGET)
+            both10()
+            again.view(original)
+
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (written.get() <= turn && System.nanoTime() < until) Thread.sleep(1)
+            assertEquals("turn $turn", turn + 1, written.get())
+        }
     }
 
     @Test
@@ -550,7 +641,7 @@ class MaterialsModelTest {
     fun `a cited page opens the cited Blob itself, a rendition too, at that page`() {
         answer(Opened.Progress(0, 10), Opened.Ready(file))
 
-        model.cite(CitedPage(RENDITION, 6))
+        model.cite(Jump.Page(RENDITION, 6))
 
         assertEquals(listOf(RENDITION to false), asked)
         assertEquals(MaterialsModel.Session(Subject.Cited(RENDITION, "과제.doc", Material.PDF), Purpose.View, Step.Showing(file, 1), page = 6), model.session.value)
@@ -561,7 +652,7 @@ class MaterialsModelTest {
         answer(Opened.Large(80_000_000))
         answer(Opened.Ready(file))
 
-        model.cite(CitedPage(RENDITION, 2))
+        model.cite(Jump.Page(RENDITION, 2))
         assertEquals(Step.Large(80_000_000), step())
         model.fetchLarge()
 
@@ -574,8 +665,8 @@ class MaterialsModelTest {
     fun `a cited page gone from its copy is fetched again once, at the page the viewer was at`() {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
-        model.cite(CitedPage(ORIGINAL, 3))
-        model.turned(5)
+        model.cite(Jump.Page(ORIGINAL, 3))
+        turn(5)
 
         model.lost()
 
@@ -590,7 +681,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         val cited = Subject.Cited(RENDITION, "과제.doc", Material.PDF)
-        model.cite(CitedPage(RENDITION, 0))
+        model.cite(Jump.Page(RENDITION, 0))
 
         model.export(cited)
         assertEquals(Step.Choosing, step())
@@ -614,15 +705,6 @@ class MaterialsModelTest {
     }
 
     @Test
-    fun `a pdf_page opens its own Blob at its page, from 0, and no other kind opens`() {
-        assertEquals(CitedPage(RENDITION, 6), CitedPage.of(Locator.PdfPage(1, RENDITION, 7)))
-        assertEquals(CitedPage(ORIGINAL, 0), CitedPage.of(Locator.PdfPage(1, ORIGINAL, 1)))
-        assertNull(CitedPage.of(Locator.Slide(1, RENDITION, 7)))
-        assertNull(CitedPage.of(Locator.DocPath(1, RENDITION, listOf("제목"), 7)))
-        assertNull(CitedPage.of(Locator.Document(1, RENDITION)))
-    }
-
-    @Test
     fun `a cited page tapped before the shelf comes is still named, and typed, as the cache knows its Blob`() {
         answer(Opened.Ready(file))
         val before = MaterialsModel(
@@ -635,9 +717,10 @@ class MaterialsModelTest {
             {},
             store.scope(),
             { named.getValue(it) },
+            { flowOf(true) },
         )
 
-        before.cite(CitedPage(RENDITION, 0))
+        before.cite(Jump.Page(RENDITION, 0))
 
         assertEquals(Subject.Cited(RENDITION, "과제.doc", Material.PDF), before.session.value?.subject)
     }
@@ -654,9 +737,9 @@ class MaterialsModelTest {
             reading.countDown()
             go.await()
             named.getValue(it)
-        })
+        }, { flowOf(true) })
         try {
-            slow.cite(CitedPage(RENDITION, 0))
+            slow.cite(Jump.Page(RENDITION, 0))
             reading.await()
             slow.close()
             go.countDown()

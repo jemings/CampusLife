@@ -2,6 +2,7 @@ import copy
 import uuid
 
 import pytest
+from blob_files import lose_file
 from campuslife_contracts import Rule, RuleViolation, SchemaViolation, validate
 from conftest import contract_fixture
 
@@ -149,6 +150,23 @@ async def test_an_attachment_id_already_used_by_another_capture_is_id_reuse(db, 
 
     result = (await apply(db, device, commit(second)))[0]
     assert (result["result"], result.get("reason")) == ("rejected", "id_reuse")
+
+
+async def test_a_commit_naming_a_blob_whose_file_is_gone_asks_for_it_again(db, device, blob_store, tmp_path):
+    """An app removes its original once a commit is applied, so applied may not stand for bytes the Hub does not have."""
+    capture = await text_capture(blob_store, tmp_path)
+    lost = capture["attachments"][0]["blob_sha256"]
+    data = blob_store.path_of(lost).read_bytes()
+    lose_file(blob_store, lost)
+    mutation = commit(capture)
+
+    [asked] = await mutations.apply(db, [mutation], device, blobs=blob_store)
+    assert asked == {"mutation_id": mutation["mutation_id"], "result": "retry", "missing_blobs": [lost]}
+    await blob_store.open_upload(device, lost, len(data))
+    await blob_store.put_chunk(device, lost, 0, data)
+    await blob_store.finalize(device, lost)
+    [taken] = await mutations.apply(db, [mutation], device, blobs=blob_store)
+    assert taken["result"] == "applied"
 
 
 async def test_a_commit_naming_a_blob_the_hub_lacks_asks_for_a_retry_and_is_not_remembered(db, device, blob_store, tmp_path):

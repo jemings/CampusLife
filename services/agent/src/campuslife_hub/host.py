@@ -8,7 +8,7 @@
 - the job runner, started again after runner_restart_delay when it ends with an error, each end
   logged and counted in the status;
 - maintenance every maintenance_every: upload session expiry, Blob collection, forgetting
-  old Mutation results, making Devices unseen for longer than devices.dormant_after dormant, letting go
+  old Mutation results, joining renditions apps brought back (renditions), making Devices unseen for longer than devices.dormant_after dormant, letting go
   of the Items in the trash for longer than trash_after and finishing unfinished purges, which opening
   the Core also does once. Making Devices dormant, letting go of the trash and the rest each fail on their own.
 Stopping closes the listeners, stops the runner, ends the handlers left running and leaves behind
@@ -37,7 +37,7 @@ import uvicorn
 from fastapi import APIRouter
 from starlette.types import ASGIApp
 
-from . import admin_token, devices, purge, trash
+from . import admin_token, devices, purge, renditions, trash
 from .admin import Admin, create_app
 from .admin_auth import AdminAuth
 from .backup import BackupSettings
@@ -193,6 +193,7 @@ async def _maintain(core: Core, stopping: asyncio.Event, config: HostConfig, clo
         try:
             kept = await core.blobs.expire_sessions(now) + await core.blobs.collect_garbage(now)
             await forget_old_results(core.db, now)
+            await renditions.plan_rejoins(core.db, core.blobs)
             for finish in await purge.finish_unfinished(core.db, core.blobs, core.purge_hooks):
                 kept += finish.kept
                 if finish.wal_kept:

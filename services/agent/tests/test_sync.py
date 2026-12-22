@@ -11,6 +11,7 @@ from campuslife_contracts import CONTRACT_VERSION, MIN_CONTRACT_VERSION, contrac
 from conftest import contract_fixture
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
+from handwriting_bench import Bench, save
 from sync_client import TOKEN, request_with, syncing
 
 from campuslife_hub import backup, jobs, mutations
@@ -24,6 +25,7 @@ async def test_get_hub_reports_the_identity_and_the_contract_versions_with_the_h
     assert response.json() == {
         "hub_id": core.identity.hub_id, "epoch": core.identity.epoch,
         "contract_version": CONTRACT_VERSION, "min_contract_version": MIN_CONTRACT_VERSION,
+        "applied_ops": mutations.applied_ops(),
     }
     assert response.headers["campuslife-hub-id"] == core.identity.hub_id
     assert response.headers["campuslife-epoch"] == core.identity.epoch
@@ -36,7 +38,7 @@ OPERATIONS = [
     ("GET", f"/v1/blobs/{SHA}"), ("POST", "/v1/mutations"), ("GET", "/v1/changes?since=0"), ("GET", "/v1/hub"),
     ("POST", "/v1/devices/me/status"), ("POST", "/v1/devices/me/token"),
 ]
-ADMIN_PATHS = [("GET", "/api/status"), ("POST", "/api/login"), ("GET", "/login"), ("GET", "/"), ("GET", "/jobs"), ("GET", "/search"), ("GET", "/ask"), ("POST", "/ask"), ("GET", "/summary"), ("POST", "/summary"),
+ADMIN_PATHS = [("GET", "/api/status"), ("GET", "/handwriting"), ("POST", "/api/login"), ("GET", "/login"), ("GET", "/"), ("GET", "/jobs"), ("GET", "/search"), ("GET", "/ask"), ("POST", "/ask"), ("GET", "/summary"), ("POST", "/summary"),
                ("GET", "/cards"), ("GET", "/cards/review"), ("POST", f"/cards/{CARD}/recall"), ("POST", f"/lectures/{CARD}/cards")]
 STATUS = {"app_version": "0.1.0", "pending_upload_count": 0, "pending_mutation_count": 0, "rejected_mutation_count": 0}
 
@@ -68,6 +70,19 @@ def pair_router():
         raise SyncError(401, RefusalCode.UNAUTHORIZED, "the pair route judged the secret")
 
     return added
+
+
+async def test_the_hub_names_every_op_it_applies_and_applies_a_layer_save_with_its_strokes(tmp_path):
+    """An app sends an op only to a Hub that names it: one that does not know the op refuses it for good (HARNESS)."""
+    async with syncing(tmp_path) as (core, client, phone, runner):
+        named = (await client.get("/v1/hub")).json()["applied_ops"]
+        bench = Bench(core.db, core.blobs)
+        pdf, (strokes, drawing) = await bench.pdf(), await bench.ink(1)
+        sent = [save(new_id(), pdf, strokes, drawing), save(new_id(), pdf, drawing, drawing)]
+        answered = await client.post("/v1/mutations", json={"mutations": sent})
+
+    assert named == sorted(mutations.CONTRACT_OPS)
+    assert [result.get("reason", result["result"]) for result in answered.json()["results"]] == ["applied", "schema"]
 
 
 async def test_with_the_default_authenticator_every_path_but_pairing_is_401_with_the_hub_headers(tmp_path):

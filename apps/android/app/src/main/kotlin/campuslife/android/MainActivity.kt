@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -16,6 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +31,7 @@ import campuslife.android.ui.CardsScreen
 import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
+import campuslife.android.ui.LecturesScreen
 import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
@@ -36,6 +39,7 @@ import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
+import campuslife.android.ui.lectureOf
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
@@ -51,12 +55,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         tab = savedInstanceState?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
-        // The Item open, what was typed on the Inbox and the review going on are the models', which a process the system
+        // The Item open, what was typed on the Inbox, the review going on and the lecture read are the models', which a process the system
         // killed lost.
         if (graph.beginsProcess() && savedInstanceState != null) {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
+            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(lectureOf(it)) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -91,6 +96,9 @@ class MainActivity : ComponentActivity() {
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
                     val cardsList = rememberLazyListState()
+                    val lecturesList = rememberLazyListState()
+                    val lecture by graph.lectures.open.collectAsStateWithLifecycle()
+                    val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
                     val alone = Modifier.besideHinge(layout.hinge)
                     when (tab) {
                         Destination.HOME -> {
@@ -139,6 +147,14 @@ class MainActivity : ComponentActivity() {
                             onOpenItem = ::openItem,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
+                        Destination.LECTURES -> LecturesScreen(
+                            layout,
+                            graph.lectures,
+                            onPair = { tab = Destination.LINK },
+                            onSettings = { tab = Destination.SETTINGS },
+                            list = lecturesList,
+                            page = lecturePage,
+                        )
                         Destination.CARDS -> CardsScreen(
                             layout,
                             graph.cards,
@@ -212,6 +228,7 @@ class MainActivity : ComponentActivity() {
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
+        graph.lectures.open.value?.let { outState.putBundle(LECTURES, it.toBundle()) }
     }
 
     /**
@@ -224,6 +241,7 @@ class MainActivity : ComponentActivity() {
         CAPTURE(R.string.tab_capture, R.drawable.ic_capture, inBar = true),
         AGENDA(R.string.tab_agenda, R.drawable.ic_agenda, inBar = true),
         INBOX(R.string.tab_inbox, R.drawable.ic_inbox, inBar = true),
+        LECTURES(R.string.tab_lectures, R.drawable.ic_lectures, inBar = false),
         CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
         LINK(R.string.tab_link, R.drawable.ic_link, inBar = false),
@@ -237,6 +255,7 @@ class MainActivity : ComponentActivity() {
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
         private const val CARDS = "cards"
+        private const val LECTURES = "lectures"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

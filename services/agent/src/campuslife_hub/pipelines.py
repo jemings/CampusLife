@@ -4,8 +4,8 @@
 extractors.ALL, the LibreOffice converter when `--libreoffice` names a soffice that answered the probe (office_tool)
 and the HWP converter when H2Orestart is installed for every user of it, and its planner, the web snapshot fetch
 with its planner unless `--no-web-snapshots` turns it off, the lecture pipeline (lectures), which decodes
-recordings with the ffmpeg `--ffmpeg` names when it answered its probe (ffmpeg_tool), and the Inbox's suggestion producer
-(classify). A test builds a registry with
+recordings with the ffmpeg `--ffmpeg` names when it answered its probe (ffmpeg_tool), the Inbox's suggestion producer
+(classify) and the joining of renditions apps bring back after a restore (renditions). A test builds a registry with
 other extractors (extract.fakes) the same way.
 """
 
@@ -18,7 +18,7 @@ from .extract import extractors
 from .extract.extractors import Extractor
 from .extract.framework import Files
 from .extract.limits import IDENTIFY_LIMITS, Limits
-from . import ffmpeg_tool, office_tool
+from . import ffmpeg_tool, office_tool, renditions
 from .ffmpeg_tool import Decoder
 from .job_runner import JobRegistry
 from .lectures import Lectures
@@ -39,6 +39,7 @@ def build_registry(
         WebSnapshots(files).register(registry)
     Lectures(decoder, files).register(registry)
     Classify(files).register(registry)
+    renditions.register(registry)
     return registry
 
 

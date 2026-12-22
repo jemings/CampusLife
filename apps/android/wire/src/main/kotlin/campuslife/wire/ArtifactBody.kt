@@ -75,7 +75,12 @@ private fun parsed(bytes: ByteArray): JsonElement {
     } catch (_: CharacterCodingException) {
         notABody("its bytes are not UTF-8")
     }
-    return wireJson.parseToJsonElement(text)
+    return try {
+        wireJson.parseToJsonElement(text)
+    } catch (_: SerializationException) {
+        // Its message quotes the text around the error, which is the note's.
+        notABody("its JSON does not parse")
+    }
 }
 
 private fun block(json: JsonElement): ArtifactBody.Block {

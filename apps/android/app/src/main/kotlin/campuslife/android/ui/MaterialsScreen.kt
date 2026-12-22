@@ -55,17 +55,25 @@ import campuslife.wire.Material
 import java.io.File
 
 /**
- * What the viewer is given: the copy [file], the [page] to show first, and where it reports the page it moves to
+ * What the viewer is given: the copy [file], the [page] to show first, or by [first] the one of the pages the document
+ * turns out to have, and where it reports the page it moves to
  * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the original ([onSave]).
  */
-class Viewing(val file: File, val page: Int, val onPage: (Int) -> Unit, val onLost: () -> Unit, val onSave: () -> Unit)
+class Viewing(
+    val file: File,
+    val page: Int,
+    val onPage: (Int) -> Unit,
+    val onLost: () -> Unit,
+    val first: (pages: Int) -> Int = { page },
+    val onSave: () -> Unit,
+)
 
 /** The PDF viewer seam. */
 typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
 
 /** The platform viewer (#76 decision 6 fallback): [PdfView] over android.graphics.pdf.PdfRenderer. */
 val PlatformViewer: MaterialViewer = { viewing, modifier ->
-    PdfView(viewing.file, modifier, viewing.page, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave)
+    PdfView(viewing.file, modifier, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave, first = viewing.first)
 }
 
 /**
@@ -183,7 +191,6 @@ fun MaterialOpen(
  * Each file the Hub has, newest first, with what can be done with it: any original can be saved. The one [open] shows as
  * selected, and while its original is being saved no other takes its place.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MaterialList(
     entries: List<MaterialShelf.Entry>,
@@ -197,36 +204,46 @@ fun MaterialList(
         Text(stringResource(R.string.materials_none), modifier)
         return
     }
-    val opens = open?.exporting != true
     LazyColumn(modifier, state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(entries, key = { it.attachment.id }) { entry ->
-            val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
-            val shown = if (entry.attachment.id == open?.subject?.key) {
-                Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
-            } else {
-                Modifier
+        items(entries, key = { it.attachment.id }) { entry -> MaterialRow(entry, onView, onSave, open) }
+    }
+}
+
+/** A row of [MaterialList]. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MaterialRow(
+    entry: MaterialShelf.Entry,
+    onView: (MaterialShelf.Entry) -> Unit,
+    onSave: (MaterialShelf.Entry) -> Unit,
+    open: Session?,
+) {
+    val opens = open?.exporting != true
+    val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
+    val shown = if (entry.attachment.id == open?.subject?.key) {
+        Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
+    } else {
+        Modifier
+    }
+    Column(Modifier.fillMaxWidth().then(shown), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(name, style = MaterialTheme.typography.bodyLarge)
+        val said = when (entry.material) {
+            is Material.Opens -> null
+            Material.NoRendition -> R.string.materials_no_rendition
+            Material.Unsupported -> R.string.materials_unsupported
+            Material.Identifying -> R.string.materials_identifying
+        }
+        if (said != null) Text(stringResource(said))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (entry.material is Material.Opens) {
+                val named = stringResource(R.string.materials_open_named, name)
+                Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
+                    Text(stringResource(R.string.materials_open))
+                }
             }
-            Column(Modifier.fillMaxWidth().then(shown), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name, style = MaterialTheme.typography.bodyLarge)
-                val said = when (entry.material) {
-                    is Material.Opens -> null
-                    Material.NoRendition -> R.string.materials_no_rendition
-                    Material.Unsupported -> R.string.materials_unsupported
-                    Material.Identifying -> R.string.materials_identifying
-                }
-                if (said != null) Text(stringResource(said))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (entry.material is Material.Opens) {
-                        val named = stringResource(R.string.materials_open_named, name)
-                        Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
-                            Text(stringResource(R.string.materials_open))
-                        }
-                    }
-                    val save = stringResource(R.string.materials_save_named, name)
-                    OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = opens) {
-                        Text(stringResource(R.string.materials_save))
-                    }
-                }
+            val save = stringResource(R.string.materials_save_named, name)
+            OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = opens) {
+                Text(stringResource(R.string.materials_save))
             }
         }
     }
@@ -256,7 +273,7 @@ fun MaterialSessionView(
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }
         }
-        if (removed) Text(stringResource(R.string.materials_removed), color = MaterialTheme.colorScheme.error)
+        if (removed && session.step != Step.Purged) Text(stringResource(R.string.materials_removed), color = MaterialTheme.colorScheme.error)
         when (val step = session.step) {
             is Step.Fetching -> {
                 val progress = step.progress
@@ -271,11 +288,11 @@ fun MaterialSessionView(
             }
             is Step.Showing -> key(step.attempt) {
                 viewer(
-                    Viewing(step.file, session.page, actions::turned, actions::lost) { actions.export(session.subject) },
+                    Viewing(step.file, session.page, { page -> actions.turned(step.attempt, page) }, actions::lost) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )
             }
-            is Step.Unavailable -> Unavailable(step.reason, actions, onPair, onSettings)
+            is Step.Unavailable -> Unavailable(step.reason, actions::retry, actions::close, onPair, onSettings)
             is Step.Large -> {
                 Text(stringResource(R.string.materials_large, size(context, step.bytes)))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,6 +309,7 @@ fun MaterialSessionView(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Step.Saved -> Text(stringResource(R.string.materials_saved))
+            Step.Purged -> Text(stringResource(R.string.materials_purged), color = MaterialTheme.colorScheme.error)
             Step.NotSaved -> {
                 Text(stringResource(R.string.materials_not_saved), color = MaterialTheme.colorScheme.error)
                 Button(onClick = actions::retry) { Text(stringResource(R.string.materials_retry)) }
@@ -300,27 +318,30 @@ fun MaterialSessionView(
     }
 }
 
-/** What the user can do about [reason]: a fetch their own clearing stopped is not an error. */
+/**
+ * What the user can do about [reason]: a fetch their own clearing stopped is not an error. [onClose] leaves what did not
+ * open; null where there is nothing to leave it for.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Unavailable(reason: Reason, actions: MaterialActions, onPair: () -> Unit, onSettings: () -> Unit) {
+internal fun Unavailable(reason: Reason, onRetry: () -> Unit, onClose: (() -> Unit)?, onPair: () -> Unit, onSettings: () -> Unit) {
     if (reason == Reason.CLEARED) {
         Text(stringResource(R.string.materials_reason_cleared))
-        Button(onClick = actions::retry) { Text(stringResource(R.string.materials_reopen)) }
+        Button(onClick = onRetry) { Text(stringResource(R.string.materials_reopen)) }
         return
     }
     Text(stringResource(R.string.materials_trouble), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(reason)))
     val (label, act) = when (reason) {
         Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB -> R.string.materials_to_pairing to onPair
-        Reason.OFFLINE, Reason.DAMAGED -> R.string.materials_retry to actions::retry
-        Reason.NOT_ON_HUB -> R.string.materials_back to actions::close
+        Reason.OFFLINE, Reason.DAMAGED -> R.string.materials_retry to onRetry
+        Reason.NOT_ON_HUB -> R.string.materials_back to onClose
         Reason.NO_ROOM -> R.string.materials_to_settings to onSettings
-        Reason.CLEARED -> R.string.materials_reopen to actions::retry
+        Reason.CLEARED -> R.string.materials_reopen to onRetry
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = act) { Text(stringResource(label)) }
-        if (reason in FIXED_ELSEWHERE) OutlinedButton(onClick = actions::retry) { Text(stringResource(R.string.materials_retry)) }
+        if (act != null) Button(onClick = act) { Text(stringResource(label)) }
+        if (reason in FIXED_ELSEWHERE) OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.materials_retry)) }
     }
 }
 

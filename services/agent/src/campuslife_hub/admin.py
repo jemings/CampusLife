@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -325,7 +325,7 @@ async def captures_page(request: Request) -> Response:
         if rows
         else "<p>No Captures yet.</p>"
     )
-    return page("Captures", await _backup_warning(admin) + _missing_tools(registry) + notice + table)
+    return page("Captures", await _backup_warning(admin) + _missing_tools(registry) + await handwriting_admin.notice(admin) + notice + table)
 
 
 async def _reprocess(admin: Admin, capture_ids: Sequence[str] | None) -> ingest.Reprocessed:
@@ -703,6 +703,7 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         f"<li>{len(target.attachments)} Attachments: {files}</li>"
         f"<li>{len(target.artifacts)} Artifacts made from it, such as transcripts, summaries and renditions</li>"
         f"<li>{len(target.suggestions)} Suggestions</li><li>{len(target.relations)} Relations</li>"
+        + (f"<li>필기 {plan.handwritten_pages}쪽: what every device wrote on it, and all its earlier strokes. Handwriting cannot be made again</li>" if plan.handwritten_pages else "")
     )
     notes = ""
     if plan.dependents:
@@ -784,6 +785,7 @@ async def purge_form(request: Request, blob: str) -> Response:
         "Purged",
         f"<p>Removed {len(target.attachments)} Attachments, {len(target.artifacts)} Artifacts, {len(target.suggestions)} Suggestions, "
         f"{len(target.relations)} Relations, {len(target.items)} Notes and cards and {len(target.recalls)} recalls.</p>"
+        + (f"<p>{len(target.layers)} layers of handwriting went with it.</p>" if target.layers else "")
         + (f"<p>{len(purged.marked)} Notes and cards stay, marked as having lost their evidence.</p>" if purged.marked else "")
         + left,
     )
@@ -935,12 +937,12 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, card, summary, approval, provider and cost routes included; routers
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, card, summary, approval, provider, cost and handwriting routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
     for added in (
         router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
-        lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, pages_admin.router, *routers,
+        lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, pages_admin.router, handwriting_admin.router, *routers,
     ):
         app.include_router(added)
     app.state.admin = admin

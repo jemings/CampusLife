@@ -29,7 +29,7 @@
       "x-owner": "hub"
     },
     "content_blob": { "description": "The Artifact's body: for extraction, JSON in artifact/extraction, its bytes canonical_json(body); for a rendition, the rendered PDF Blob itself, the Blob annotations are pinned to (D12); for a web_snapshot, the response body bytes as received, the Blob a web_snapshot Locator anchors (D13).", "$ref": "../common/sha256.json", "x-owner": "hub" },
-    "created_at": { "description": "When the job recorded it; for a web_snapshot, when the page was fetched.", "$ref": "../common/instant.json", "x-owner": "hub" },
+    "created_at": { "description": "When the job recorded it; for a web_snapshot, when the page was fetched. A rendition the Hub records again after a restore, for the handwriting on it, takes 1 ms before the earliest of its subject's renditions instead, so that it is not the current one while there is another (#17 decision 15).", "$ref": "../common/instant.json", "x-owner": "hub" },
     "fetched": {
       "description": "What a web_snapshot fetch ended at: the URL after redirects and the response's media type without parameters. Only a 200 response is kept, so there is no status code. The Capture keeps the url the user gave.",
       "type": "object",

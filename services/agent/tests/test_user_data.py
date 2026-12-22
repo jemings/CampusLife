@@ -786,35 +786,28 @@ ONE_PER_OP = {
     "suggestion.accept": "suggestion_accept",
     "suggestion.dismiss": "suggestion_dismiss",
     "conflict.resolve": "conflict_resolve_keep",
+    "layer.save": "layer_save_first",
+    "layer.adopt": "layer_adopt",
+    "layer.resolve": "layer_resolve_keeping_both",
 }
 
 
-NOT_APPLIED_YET = {"layer.save": "layer_save_first", "layer.adopt": "layer_adopt", "layer.resolve": "layer_resolve_keeping_both"}
-"""Ops the contract has and this Hub does not apply before #17 PR2."""
+def test_every_contract_op_is_applied_and_has_a_case_below():
+    assert set(mutations.applied_ops()) == ONE_PER_OP.keys() == mutations.CONTRACT_OPS
 
 
-def test_every_contract_op_has_a_case_below():
-    assert ONE_PER_OP.keys() | NOT_APPLIED_YET.keys() == mutations.CONTRACT_OPS
-    assert mutations.HANDLERS.keys() == ONE_PER_OP.keys()
-
-
-@pytest.mark.parametrize(("op_name", "case"), NOT_APPLIED_YET.items())
-async def test_a_batch_with_an_op_not_applied_yet_writes_nothing(db, device, op_name, case):
-    """HARNESS "필기 레이어". The app sets a Mutation the Hub answers 400 aside and does not send it again by itself, so
-    this keeps the Hub clean, not the handwriting: apps send the ops only once the Hub says it applies them."""
-    task, layer = mutation("create_task"), mutation(case)
-    assert layer["op"] == op_name
-
+async def test_a_caller_that_gives_no_blob_store_cannot_send_a_layer_save_and_nothing_is_written(db, device):
+    """The strokes are read before the save is applied; without them the Hub would store handwriting it has not looked at."""
     with pytest.raises(mutations.UnsupportedOp):
-        await mutations.apply(db, [task, layer], device)
+        await mutations.apply(db, [mutation("create_task"), mutation("layer_save_first")], device)
 
     assert await feed(db) == []
     assert await db.read(lambda snap: snap.execute("SELECT count(*) FROM applied_mutations").fetchone()[0]) == 0
 
 
 @pytest.mark.parametrize(("op_name", "case"), ONE_PER_OP.items())
-async def test_every_contract_op_has_a_handler_that_answers_it(db, device, op_name, case):
+async def test_every_contract_op_has_a_handler_that_answers_it(db, device, blob_store, op_name, case):
     sent = mutation(case)
     assert sent["op"] == op_name
 
-    assert (await apply(db, device, sent))[0]["mutation_id"] == sent["mutation_id"]
+    assert (await mutations.apply(db, [sent], device, blobs=blob_store))[0]["mutation_id"] == sent["mutation_id"]

@@ -3,6 +3,8 @@ package campuslife.android.data
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
@@ -29,3 +31,15 @@ enum class FeedRead {
 @OptIn(ExperimentalCoroutinesApi::class)
 fun <T, R> StateFlow<FeedRead>.over(rows: Flow<T>, of: (T, FeedRead) -> R): Flow<R> =
     flatMapLatest { asked -> rows.map { of(it, if (value == asked) asked else FeedRead.AGAIN) } }
+
+/**
+ * Whether the Hub purged what [held] tells the cache has: false while a row of it is here, true once the whole feed was
+ * read and none is, and nothing while that is not known (D40).
+ */
+fun StateFlow<FeedRead>.purged(held: Flow<Boolean>): Flow<Boolean> = over(held) { here, read ->
+    when {
+        here -> false
+        read == FeedRead.WHOLE -> true
+        else -> null
+    }
+}.filterNotNull().distinctUntilChanged()

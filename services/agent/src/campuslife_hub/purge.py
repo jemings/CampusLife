@@ -6,6 +6,9 @@ One transaction removes:
   content Blob, artifact.input_hashes), and the Suggestions they proposed;
 - the content Blobs of those Artifacts that nothing it keeps still names; an Artifact made from bytes a
   kept row still names stays, since those bytes stay;
+- the handwriting on every PDF among those Blobs, a purged document's renditions included: the layers, every revision of
+  them and those a layer.resolve removed (#17 decision 5). Their ids are remembered, so no late save brings them back;
+- every device's open upload of those Blobs, which would bring one back by itself;
 - every Relation with an end at what it removes;
 - the Notes and flashcards written from what goes that the user chose to remove with them, a flashcard with its recalls.
 What an Item was written from is read off its fields by sources_of: the Artifact it is a fork of (D9), the Artifacts a
@@ -20,8 +23,8 @@ asked about anew. Each removed row leaves its tombstone (E5).
 
 The purge's journal row commits with those deletions. What lives outside the database goes after the
 commit: each registered hook drops what it keeps (an index, #9; the work directories of the jobs on what
-went), and the Blob files are removed. A purge a crash, a failing hook or a file in use left unfinished is
-finished again when the Hub opens and at each maintenance.
+went), and the Blob files and the chunks of the ended uploads are removed. A purge a crash, a failing hook or a file
+in use left unfinished is finished again when the Hub opens and at each maintenance.
 """
 
 from __future__ import annotations
@@ -35,9 +38,9 @@ from dataclasses import dataclass, field, fields, replace
 
 from campuslife_contracts.timeline import segment_starts
 
-from . import conflict_records, jobs, recalls, store
+from . import conflict_records, handwriting, jobs, recalls, store
 from .artifacts import WEB_SNAPSHOT
-from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, has_blob
+from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, end_uploads_of, has_blob
 from .clock import now_instant
 from .db import Database, Snapshot, Tx
 from .ingest import INGEST
@@ -76,6 +79,8 @@ class PurgeTarget:
     jobs: tuple[str, ...] = ()
     """The jobs on what went that were not running, but an ingest it leaves to run: what they kept in their work
     directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
+    layers: tuple[str, ...] = ()
+    """The annotation layers that went, those a layer.resolve had removed included (#17)."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -93,7 +98,7 @@ class Sources:
     inputs: tuple[str, ...]
     """artifact:<id>: the Artifact it is a fork of, and those a saved answer was sent, cited or not."""
     cited: tuple[str, ...]
-    """blob:<sha256> or capture:<id>: the files and recordings its refs point to."""
+    """blob:<sha256> or capture:<id>: the files and recordings its refs point to, of handwriting the PDF and the strokes."""
 
 
 @dataclass(frozen=True)
@@ -133,6 +138,8 @@ class PurgePlan:
     found_by_citation_only: int
     """The Notes that cite evidence and name no input, whatever they cite: one written from what goes without citing it
     is not among the dependents."""
+    handwritten_pages: int
+    """The pages whose handwriting goes, erased and earlier strokes counted: 필기 N쪽 (#17 decision 5)."""
     accepted_kept: int
     """The Items accepted from a Suggestion that goes or losing an evidence Relation, each once, that are no dependents: they
     stay unmarked (E16)."""
@@ -188,12 +195,23 @@ def _ids(runner: Tx | Snapshot, sql: str, params: Sequence[object] | dict[str, o
     return {identifier for (identifier,) in runner.execute(sql, params)}
 
 
-def _doomed(runner: Tx | Snapshot, sha256: str, attachments: set[str]) -> tuple[set[str], set[str]]:
-    """The Artifacts that go with sha256 and the Blobs that go. An Artifact goes when it holds a Blob that goes or
-    was made from one; a content Blob goes, with sha256, once no row the purge keeps names it. The two grow together:
-    a Blob a kept Artifact names stays only until that Artifact turns out to go as well."""
+@dataclass(frozen=True)
+class _Doomed:
+    artifacts: set[str]
+    blobs: set[str]
+    pages: set[handwriting.Page]
+    """The pages all of whose handwriting goes."""
+    layers: set[str]
+
+
+def _doomed(runner: Tx | Snapshot, sha256: str, attachments: set[str]) -> _Doomed:
+    """The Artifacts and the layers that go with sha256, and the Blobs that go. An Artifact goes when it holds a Blob that
+    goes or was made from one, a layer when it is on one; a content Blob or a layer's strokes or drawing goes, with
+    sha256, once no row the purge keeps names it. They grow together: a Blob a kept row names stays only until that row
+    turns out to go as well. Where sha256 is itself strokes or a drawing, the whole page goes with it."""
     made: dict[str, str] = {}
     blobs: set[str] = set()
+    pages = handwriting.pages_holding(runner, sha256)
     frontier = {sha256}
     while frontier:
         blobs |= frontier
@@ -204,20 +222,22 @@ def _doomed(runner: Tx | Snapshot, sha256: str, attachments: set[str]) -> tuple[
                 {"frontier": _listed(frontier)},
             ).fetchall()
         )
-        removed = {"attachments": attachments, "artifacts": set(made)}
-        frontier = {content for content in set(made.values()) - blobs if not _named_elsewhere(runner, content, removed)}
-    return set(made), blobs
+        pages |= handwriting.pages_on(runner, frontier)
+        layers = handwriting.layers_on(runner, pages)
+        removed = {"attachments": attachments, "artifacts": set(made), "annotation_layer_revisions": layers}
+        named = set(made.values()) | handwriting.payloads_of(runner, layers)
+        frontier = {each for each in named - blobs if not _named_elsewhere(runner, each, removed)}
+    return _Doomed(set(made), blobs, pages, layers)
 
 
 def _named_elsewhere(runner: Tx | Snapshot, sha256: str, removed: dict[str, set[str]]) -> bool:
-    """Whether a row the purge keeps names the Blob through BLOB_REFERENCES. A Relation does not keep it: the
-    Relations at a Blob the purge removes go with it."""
+    """Whether a row the purge keeps names the Blob through BLOB_REFERENCES. A Relation does not keep it, nor does a
+    layer keep the PDF it is on: both go with a Blob the purge removes."""
     return any(
-        runner.execute(
-            f"SELECT 1 FROM {table} WHERE {column} = ? AND id NOT IN (SELECT value FROM json_each(?))", (sha256, _listed(removed.get(table, ())))
-        ).fetchone()
+        identifier not in removed.get(table, ())
         for table, column in BLOB_REFERENCES
-        if table != "relations"
+        if table not in ("relations", "annotation_layers")
+        for (identifier,) in runner.execute(f"SELECT id FROM {table} WHERE {column} = ?", (sha256,))
     )
 
 
@@ -240,7 +260,10 @@ def input_artifacts(fields: Mapping) -> list[str]:
 
 def sources_of(fields: Mapping) -> Sources:
     locators = [locator for ref in fields.get("refs", ()) for locator in ref["locators"]]
-    cited = [f"{anchor}:{locator[anchor]}" for locator in locators for anchor in ("blob", "capture") if anchor in locator]
+    cited = [
+        f"{anchor}:{locator[member]}"
+        for locator in locators for member, anchor in (("blob", "blob"), ("strokes", "blob"), ("capture", "capture")) if member in locator
+    ]
     return Sources(tuple(f"artifact:{artifact}" for artifact in input_artifacts(fields)), tuple(dict.fromkeys(cited)))
 
 
@@ -333,11 +356,20 @@ def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set
     return {artifact_id: held_after(sources) | {sha256} for artifact_id, sources in made_of.items()}
 
 
-def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[PurgeTarget, set[str]]:
-    """The target of purging sha256 with items, and the sources (Sources) it takes something of: an Artifact that goes, or
-    that an earlier purge took and was made of what goes now; a Blob; a recording that loses a segment."""
+@dataclass(frozen=True)
+class _Reached:
+    target: PurgeTarget
+    goes: set[str]
+    """The sources (Sources) it takes something of: an Artifact that goes, or that an earlier purge took and was made of
+    what goes now; a Blob; a recording that loses a segment."""
+    handwritten_pages: int
+
+
+def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> _Reached:
+    """What purging sha256 with items takes."""
     attachments = _ids(runner, "SELECT id FROM attachments WHERE blob_sha256 = ?", (sha256,))
-    artifacts, blobs = _doomed(runner, sha256, attachments)
+    doomed = _doomed(runner, sha256, attachments)
+    artifacts, blobs = doomed.artifacts, doomed.blobs
     if not (attachments or artifacts or has_blob(runner, sha256)):
         raise PurgeRefused(f"the Hub holds no Blob {sha256}")
     suggestions = _ids(runner, "SELECT id FROM suggestions WHERE source_artifact_id IN (SELECT value FROM json_each(?))", (_listed(artifacts),))
@@ -362,12 +394,15 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[Pu
     reviews = recalls.ids_of(runner, items)
     lineage = _lineage(runner, sha256, artifacts, blobs)
     made_of = {f"{artifact_id} {source}" for artifact_id, sources in lineage.items() for source in sources}
-    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of, made_of)))
+    target = PurgeTarget(
+        *(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of, made_of)),
+        layers=tuple(sorted(doomed.layers)),
+    )
     recordings = _ids(
         runner, "SELECT DISTINCT capture_id FROM attachments WHERE blob_sha256 = ? AND json_extract(data, '$.role') = ?", (sha256, AUDIO_SEGMENT)
     )
     goes = {f"artifact:{i}" for i in lineage} | {f"blob:{sha}" for sha in blobs} | {f"capture:{i}" for i in recordings}
-    return target, goes
+    return _Reached(target, goes, len(doomed.pages))
 
 
 def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:
@@ -379,7 +414,8 @@ def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:
 
 def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
     """What purging sha256 would remove, for the user to confirm; PurgeRefused when the Hub holds nothing of it."""
-    target, goes = _reach(runner, sha256, ())
+    reached_by_it = _reach(runner, sha256, ())
+    target, goes = reached_by_it.target, reached_by_it.goes
     filenames = [
         name
         for (name,) in runner.execute(
@@ -403,7 +439,7 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
         " OR id IN (SELECT json_extract(data, '$.created_item_id') FROM suggestions WHERE id IN (SELECT value FROM json_each(:suggestions)))",
         {"relations": _listed(target.relations), "suggestions": _listed(target.suggestions)},
     ) - {each.id for each in dependents}
-    return PurgePlan(sha256, target, dependents, tuple(filenames), by_citation_only, len(accepted))
+    return PurgePlan(sha256, target, dependents, tuple(filenames), by_citation_only, reached_by_it.handwritten_pages, len(accepted))
 
 
 def _subjects(target: PurgeTarget) -> list[str]:
@@ -479,7 +515,8 @@ def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
-    target, goes = _reach(tx, sha256, chosen)
+    reached = _reach(tx, sha256, chosen)
+    target, goes = reached.target, reached.goes
     dependents = [item for item, sources in _written_items(tx) if _rests_on(sources, goes)]
     not_reached = set(chosen) - {item["id"] for item in dependents}
     if not_reached:
@@ -495,6 +532,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     ):
         for identifier in ids:
             store.write(tx, EntityRef(entity, identifier), None)
+    handwriting.destroy(tx, target.layers)
     conflict_records.purge_with(
         tx, [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), *(EntityRef(Entity.ITEM, identifier) for identifier in target.items)]
     )
@@ -503,6 +541,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         if item["id"] in marked:
             store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
+    end_uploads_of(tx, target.blobs)
     for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
             jobs.owe_end_hooks(tx, job_id)
@@ -531,6 +570,7 @@ async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id:
     async with blobs.removals:
         for sha256 in target.blobs:
             kept += await blobs.discard(sha256)
+    kept += await blobs.discard_ended_uploads()
     emptied = await db.truncate_wal()
     if not failed and not kept and emptied:
         await db.write(lambda tx: tx.execute("UPDATE purge_journal SET finished_at = ? WHERE id = ?", (now_instant(), journal_id)))
@@ -553,7 +593,7 @@ _JOURNALED = {
     Entity.RELATION: "relations",
     Entity.ITEM: "items",
 }
-"""The PurgeTarget member that lists the ids of each kind of entity a purge removes."""
+"""The PurgeTarget member that lists the ids of each kind of entity a purge removes, of those purged_at is asked about."""
 
 
 def purged_at(runner: Tx | Snapshot, ref: EntityRef) -> str | None:

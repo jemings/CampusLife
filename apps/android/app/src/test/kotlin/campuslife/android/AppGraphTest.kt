@@ -24,6 +24,7 @@ import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DeletingProvider
 import campuslife.android.data.Excerpt
 import campuslife.android.data.Excerpts
+import campuslife.android.data.FeedRead
 import campuslife.android.data.inTransaction
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
@@ -37,6 +38,7 @@ import campuslife.android.sync.SyncOutcome
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CourseDraft
+import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.SlotDraft
@@ -71,9 +73,11 @@ import java.time.temporal.ChronoUnit
 import java.util.TimeZone
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -489,6 +493,68 @@ class AppGraphTest {
         graph.materialsModel.chosen(EXPORTED, Uri.parse("content://campuslife.test.graph/documents/empty"))
 
         waitFor { "android:deleteDocument" in DeletingProvider.asked }
+    }
+
+    /** The feed and the materials the app gives "강의" are its own: cut from either, it would say what is not so, or open nothing. */
+    @Test
+    fun `a lecture's note is read through the app's materials, and its page tells how much of the feed is here`() {
+        offMain { LectureRows.put(app, graph) }
+        val lectures = graph.lectures
+        val reads = mutableListOf<FeedRead>()
+        runBlocking {
+            withTimeout(10_000) {
+                val page = launch(start = CoroutineStart.UNDISPATCHED) { lectures.detail.filterNotNull().collect { reads += it.read } }
+                lectures.open(lectures.list.filterNotNull().first { it.courses.isNotEmpty() }.courses.single().lectures.single())
+                lectures.note.first { it?.step is LecturesModel.Text.Shown }
+                lectures.view(lectures.detail.filterNotNull().first { it.files.isNotEmpty() }.files.single())
+                assertEquals(MaterialsModel.Step.Unavailable(MaterialFiles.Reason.NOT_PAIRED), lectures.material.first { it?.step is MaterialsModel.Step.Unavailable }?.step)
+                page.cancel()
+            }
+        }
+        assertEquals(setOf(FeedRead.UNKNOWN), reads.toSet())
+    }
+
+    /** The other Hub has other lectures: none of the one before stays open, nor is called gone. */
+    @Test
+    fun `moving to another Hub closes the lecture open, with its note`() {
+        offMain { LectureRows.put(app, graph) }
+        val lectures = graph.lectures
+        runBlocking {
+            withTimeout(10_000) {
+                val page = launch(start = CoroutineStart.UNDISPATCHED) { lectures.detail.collect {} }
+                lectures.open(lectures.list.filterNotNull().first { it.courses.isNotEmpty() }.courses.single().lectures.single())
+                lectures.note.first { it?.step is LecturesModel.Text.Shown }
+                page.cancel()
+            }
+        }
+
+        offMain { graph.store.changeHub() }
+
+        waitFor { lectures.open.value == null }
+        waitFor { lectures.note.value == null }
+    }
+
+    /** A purge answers a request to delete: what "Hub의 자료" has open of it closes, once the whole feed says so. */
+    @Test
+    fun `a material open is closed once the whole feed was read and nothing names its Blob`() {
+        val bytes = "%PDF-1.7 과제".toByteArray()
+        val sha = digest(bytes)
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        val row = HubRows.attachment(31, 30, sha, "file", "과제.pdf", "application/pdf")
+        offMain {
+            graph.store.knowHub(HUB_ID, EPOCH)
+            graph.db.cache().put(row)
+        }
+        val materials = graph.materialsModel
+        materials.view(runBlocking { withTimeout(10_000) { materials.entries.first { it.isNotEmpty() } } }.single())
+        waitFor { materials.session.value?.step is MaterialsModel.Step.Showing }
+
+        offMain { graph.db.cache().remove(row.entity, row.id) }
+        Thread.sleep(200)
+        assertTrue(materials.session.value?.step is MaterialsModel.Step.Showing)
+        offMain { graph.store.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false)) }
+
+        waitFor { materials.session.value?.step !is MaterialsModel.Step.Showing }
     }
 
     @Test

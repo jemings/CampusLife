@@ -23,8 +23,8 @@ a body, so the block ids stay those of the same Blob, extractor, version and par
 Both handlers run the child through running.run_child in work/<job id>/, which they empty before and after. The
 Hub builds and validates the body (bodies) off the event loop, as the child's work is, and stores it as a Blob of its
 own, staged in the Blob store and never in the child's directory; that Blob is the content of the job's Artifact. A
-converter instead writes a PDF in its directory, which the Hub checks and stores as it is: that PDF is the content of
-the rendition Artifact, and no Relation is written (D1; D26).
+converter instead writes a PDF in its directory, which the Hub checks and stores with one line added (renditions): that PDF
+is the content of the rendition Artifact, and no Relation is written (D1; D26).
 """
 
 from __future__ import annotations
@@ -38,8 +38,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import artifacts, jobs, media, store
+from .. import artifacts, jobs, media, renditions, store
 from ..db import Snapshot, Tx
+from ..identity import read_identity
 from ..ingest import REPROCESS, CaptureView, FileStatus, enqueue_held
 from ..jobs import Failed, Finished, Job, JobSpec, OutcomeCode, Pipeline, Succeeded
 from ..artifacts import WEB_SNAPSHOT
@@ -351,9 +352,10 @@ class Files:
         return await self._read(job, context, {"op": "extract", "entry": extractor.entry, "params": params}, made, extractor.limits)
 
     async def render(self, job: Job, context: JobContext) -> Finished:
-        """The converter writes a PDF in the work directory; that file, as it is, is the content of the job's rendition
-        Artifact (D12 and the PR1 decision: no body, no Relation)."""
+        """The converter writes a PDF in the work directory; that file, with a line naming its document (renditions), is
+        the content of the job's rendition Artifact (D12 and the PR1 decision: no body, no Relation)."""
         converter = self.extractors[job.job_type]
+        hub_id = (await context.db.read(read_identity)).hub_id
         out = context.work_dir(job) / RENDITION
 
         def made(sha256: str, result: dict):
@@ -365,6 +367,7 @@ class Files:
             with out.open("rb") as handle:
                 if handle.read(len(PDF_MAGIC)) != PDF_MAGIC:
                     raise bodies.Rejected(f"the converter's {RENDITION} is not a PDF")
+            renditions.add_line(out, sha256, hub_id)
             return out, lambda tx, content: artifacts.record(tx, job, "rendition", content)
 
         request = {"op": "render", "entry": converter.entry, "params": reading(job.params), "out": str(out), "tool": list(converter.tool)}
