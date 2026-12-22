@@ -144,7 +144,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     override fun close() = beginning.update { now ->
         val id = now.open
         val stays = id == null || id in now.storing ||
-            shown.value?.awaits(id) == true
+            (shown.value?.awaits(id) == true && !now.edits[id]?.changes.isNullOrEmpty())
         if (stays) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
     }
 

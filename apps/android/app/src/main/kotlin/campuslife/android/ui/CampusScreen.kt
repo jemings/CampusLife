@@ -129,7 +129,7 @@ private fun toldOf(forms: CampusModel.Forms, timetable: Campus.Timetable, model:
             val gone = bar == Bar.GONE
             val name = nameOf(form.typed)
             if (bar == Bar.AWAITED && form.changed) {
-                add(awaited(key, R.string.campus_edit_awaited, name, { model.dismiss(form) }, onOpen = { model.edit(form.began) }))
+                add(awaited(key, R.string.campus_edit_awaited, name, { model.forget(form) }, onOpen = { model.edit(form.began) }))
                 continue
             }
             if (!gone && form.notice == null) continue
