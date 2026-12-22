@@ -257,6 +257,10 @@ interface BlobDao {
     @Query("SELECT * FROM blob_transfer WHERE state <> 'stored' ORDER BY rowid")
     fun unstored(): List<BlobRow>
 
+    /** The sha256 of every copy a row names: one to upload or uploaded, or an Attachment's. */
+    @Query("SELECT sha256 FROM blob_transfer UNION SELECT sha256 FROM local_attachment")
+    fun named(): List<String>
+
     @Query("SELECT COALESCE(SUM(size), 0) FROM blob_transfer")
     fun bytes(): Long
 }

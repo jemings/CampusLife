@@ -22,6 +22,9 @@ open class BlobFiles(private val dir: File) {
 
     private val lock = Any()
 
+    /** The parts the [put]s going on hold, by name; every other part was abandoned (#209). Guarded by [lock]. */
+    private val writing = mutableSetOf<String>()
+
     fun file(sha256: String): File = File(dir, sha256)
 
     fun has(sha256: String): Boolean = file(sha256).isFile
@@ -43,7 +46,7 @@ open class BlobFiles(private val dir: File) {
                 record(parts.map { it.kept })
             }
         } finally {
-            for (part in parts) part.file.delete()
+            for (part in parts) endPart(part.file)
         }
     }
 
@@ -53,15 +56,31 @@ open class BlobFiles(private val dir: File) {
      */
     fun forget(unname: () -> Set<String>): Forgotten = synchronized(lock) {
         val copies = unname()
+        Forgotten(copies, dropEach(copies))
+    }
+
+    /**
+     * Deletes the copies not in [named], which reads the sha256 of every copy a row names, and the parts no [put] is
+     * writing, while no [put] puts a copy in place (#209). A file with any other name stays. Returns the names whose
+     * delete failed, with why; the next sweep finds them again.
+     */
+    fun sweep(named: () -> Set<String>): Map<String, IOException> = synchronized(lock) {
+        val owned = named()
+        val stored = dir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
+        dropEach(stored.filter { if (isSha256(it)) it !in owned else isPart(it) && it !in writing })
+    }
+
+    /** Holding [lock]: deletes each of [names]; returns those whose delete failed, with why. */
+    private fun dropEach(names: Collection<String>): Map<String, IOException> {
         val left = mutableMapOf<String, IOException>()
-        for (sha256 in copies) {
+        for (name in names) {
             try {
-                drop(sha256)
+                drop(name)
             } catch (failure: IOException) {
-                left[sha256] = failure
+                left[name] = failure
             }
         }
-        Forgotten(copies, left)
+        return left
     }
 
     /** Whether the copy of [sha256] is here and still holds those bytes; a read that fails throws instead. */
@@ -73,23 +92,38 @@ open class BlobFiles(private val dir: File) {
         return hex(digest) == sha256
     }
 
-    /** Deletes the copy of [sha256], if there is one; a delete that fails throws. [forget] is how others delete. */
-    protected open fun drop(sha256: String) {
-        Files.deleteIfExists(file(sha256).toPath())
+    /**
+     * Deletes the copy or part [name], if there is one; a delete that fails throws. [forget] and [sweep] are how others
+     * delete.
+     */
+    protected open fun drop(name: String) {
+        Files.deleteIfExists(File(dir, name).toPath())
     }
 
     private fun copyIn(source: InputStream): Part {
-        dir.mkdirs()
-        val part = File.createTempFile("incoming-", ".part", dir)
+        val part = beginPart()
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             val size = FileOutputStream(part).use { out -> pump(source, digest, out).also { out.fd.sync() } }
             return Part(part, Kept(hex(digest), size))
         } catch (failure: Throwable) {
-            part.delete()
+            endPart(part)
             throw failure
         }
     }
+
+    private fun beginPart(): File = synchronized(lock) {
+        dir.mkdirs()
+        File.createTempFile(PART_PREFIX, PART_SUFFIX, dir).also { writing += it.name }
+    }
+
+    /** Deletes [part] unless it was put in place; one whose delete fails is abandoned to [sweep]. */
+    private fun endPart(part: File) = synchronized(lock) {
+        part.delete()
+        writing -= part.name
+    }
+
+    private fun isPart(name: String): Boolean = name.startsWith(PART_PREFIX) && name.endsWith(PART_SUFFIX)
 
     private fun pump(source: InputStream, digest: MessageDigest, out: OutputStream?): Long {
         val buffer = ByteArray(BUFFER_BYTES)
@@ -110,5 +144,7 @@ open class BlobFiles(private val dir: File) {
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val PART_PREFIX = "incoming-"
+        const val PART_SUFFIX = ".part"
     }
 }

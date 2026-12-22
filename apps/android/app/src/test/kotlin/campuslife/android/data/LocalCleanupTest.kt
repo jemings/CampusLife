@@ -654,17 +654,17 @@ class LocalCleanupTest {
     }
 
     /**
-     * The Blob store, running [beforeDrop] once as the next copy is about to be deleted, and failing to delete the copy
-     * of [failing].
+     * The Blob store, running [beforeDrop] once as the next file is about to be deleted, and failing to delete the file
+     * [failing].
      */
     private class DropSeam(dir: File) : BlobFiles(dir) {
         var beforeDrop: (() -> Unit)? = null
         var failing: String? = null
 
-        override fun drop(sha256: String) {
+        override fun drop(name: String) {
             beforeDrop?.also { beforeDrop = null }?.invoke()
-            if (sha256 == failing) throw IOException("the copy $sha256 is held")
-            super.drop(sha256)
+            if (name == failing) throw IOException("the file $name is held")
+            super.drop(name)
         }
     }
 
