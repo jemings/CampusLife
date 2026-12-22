@@ -392,11 +392,18 @@ def _page_row(each: capture_policy.PageOutcome) -> str:
     return f"<li>page {escape(each.name)}: {'; '.join(said)}</li>"
 
 
-def _kept_why(kept: capture_policy.Kept | None, to: str) -> str:
-    if kept is None:
-        return ""
+def _kept_why(kept: capture_policy.Kept, to: str) -> str:
     whose = "an open conflict over its course's default asked for" if kept is capture_policy.Kept.BY_CONFLICT else "its course's default was"
-    return f" (stricter than the {escape(to)} chosen: {whose} blocked, and {escape(to)} would have loosened it; it stays blocked until you let it go)"
+    return f"stricter than the {escape(to)} chosen: {whose} blocked, and {escape(to)} would have loosened it"
+
+
+def _past_default(holder: capture_policy.Holder) -> str:
+    """A link let go further than its course's default: the default may have become stricter since the page was drawn,
+    and the link's own value goes over it from now on (#187)."""
+    if not holder.past_default:
+        return ""
+    whose = " (an open conflict over its course's default asks for that)" if holder.default.by_conflict else ""
+    return f"; the default it would take is {escape(holder.default.policy)} now{whose}, and it keeps {escape(holder.shown)} of its own until you restrict it"
 
 
 def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way) -> str:
@@ -408,9 +415,16 @@ def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.
     waits = "".join(f"; held back: {escape(why)}" for why in each.held)
     if each.change is capture_policy.Change.MADE:
         went = already_sent(each.sent)
-        return f"<li>{name}: made {escape(capture_policy.stored_as(to, each.kept))}{_kept_why(each.kept, to)}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
+        made = escape(capture_policy.stored_as(to, each.kept))
+        if each.kept is not None:
+            made += f" ({_kept_why(each.kept, to)}; it stays blocked until you let it go)"
+        if way is capture_policy.LOOSEN:
+            made += _past_default(holder)
+        return f"<li>{name}: made {made}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
     if each.change is capture_policy.Change.LOST and each.open_records:
         records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
+        if each.kept is not None:
+            records += f" asks for {escape(capture_policy.stored_as(to, each.kept))} ({_kept_why(each.kept, to)})"
         return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}{waits}</li>"
     if each.change is capture_policy.Change.LOST:
         return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}{waits}</li>"

@@ -6,8 +6,8 @@ itself when it has no file or has a cloud_policy of its own (#195 decision 1). A
 value of its own until the user sets it, and its policy then is the default it takes (policy.default_policies); a
 Capture with files is a holder only while it has one, set through the Mutation API, so the same form lets it go with
 the files. Below, a file stands for any holder; the page and the patches read a Capture only through its holders, so
-neither knows a link from a file. One difference: a Capture the page showed at its default is patched whatever that
-default is now, so the user's choice is kept as its own value and a course default that changes later does not change it
+neither knows a link from a file. One difference: a Capture the page showed at its default, or that is at its default
+now, is patched whatever that default is now, so the user's choice is kept as its own value and a course default that changes later does not change it
 (#187 Fix 1). A restrict then keeps the stricter of the choice and of the default (kept_default): an open conflict
 over the course may be what makes the default the stricter one, and to store nothing would let the link go once that is
 settled, as to store the choice would loosen it at once (#228 decision 2). A form drawn while the Capture had a value of
@@ -192,6 +192,11 @@ class Holder:
         return self.stored is None and self.default.by_conflict
 
     @property
+    def past_default(self) -> bool:
+        """Whether its own value lets it go further than the default it would take without it."""
+        return self.stored is not None and self.default is not None and _looser(self.stored, self.default.policy)
+
+    @property
     def shown(self) -> str:
         """The policy it holds in effect."""
         return self.in_effect(self.stored)
@@ -216,7 +221,7 @@ class FileOutcome:
     held: tuple[str, ...] = ()
     """After a loosen, why each job its policy held back still waits, read now; none when nothing does."""
     kept: Kept | None = None
-    """Why its patch stored blocked in place of the choice (kept_default); None when it stored the choice."""
+    """Why its patch asks for blocked in place of the choice (kept_default); None when it asks for the choice."""
 
 
 @dataclass(frozen=True)
@@ -392,7 +397,7 @@ async def _patch(core: Core, capture_id: str, seen: Mapping[str, str | None], to
             or any(not (stored in CLOUD_POLICIES if each in gone else held[each].could_have(stored)) for each, stored in seen.items()) or looked.lecture):
         raise refused
     shown = {each: held[each].in_effect(stored) for each, stored in seen.items() if each in held}
-    chosen = [each for each, stored in seen.items() if each in held and stored is None]
+    chosen = [each for each, stored in seen.items() if each in held and None in (stored, held[each].stored)]
     order = sorted({*patched(shown, {each: holder.shown for each, holder in held.items()}, to, way), *chosen})
     patches = [
         {"mutation_id": mutation_id(seed, each, to, way, looked.kept.get(each)), "op": "patch",
