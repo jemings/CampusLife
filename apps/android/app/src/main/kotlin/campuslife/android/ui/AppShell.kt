@@ -1,5 +1,9 @@
 package campuslife.android.ui
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,11 +83,23 @@ fun AppShell(
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current)) {
             if (!layout.rail) TopRow(shown, onGo)
-            // At most half of what is left, and scrolled in it, so that a destination has room in the lowest window.
-            Box(Modifier.atMostHalf().verticalScroll(rememberScrollState())) { status() }
+            StatusArea(status)
             content()
         }
     }
+}
+
+/**
+ * [status] in at most half of what is left, and scrolled in it, so that a destination has room in the lowest window.
+ * Nothing in it takes focus, and a keyboard scrolls only around what has it, so the area does while there is more of it.
+ */
+@Composable
+private fun StatusArea(status: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    val focus = remember { MutableInteractionSource() }
+    // Before it is measured its end is not known, and maxValue is not 0.
+    val more = scroll.viewportSize > 0 && scroll.maxValue > 0
+    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) { status() }
 }
 
 private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->
