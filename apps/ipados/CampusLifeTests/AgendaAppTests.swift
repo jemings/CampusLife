@@ -432,10 +432,16 @@ final class AgendaAppTests {
     @Test func aKeptFormThatCannotBeReadIsSaidOverTheListAndToldOnce() async throws {
         let window = services.agenda.window()
         window.restore(new: "{}")
-        let (shown, _) = try show(draw(window, in: .active))
+        let (shown, host) = try show(draw(window, in: .background))
         defer { shown.isHidden = true }
         window.enter()
+        host.view.layoutIfNeeded()
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
+        host.rootView = draw(window, in: .active)
         #expect(try await eventually { told.texts == ["적던 새 항목을 읽지 못했습니다."] })
+        host.rootView = draw(window, in: .background)
+        try await Task.sleep(for: .milliseconds(200))
+        host.rootView = draw(window, in: .active)
         #expect(try await !eventually(times: 20) { told.texts.count > 1 })
 
         window.leave()
