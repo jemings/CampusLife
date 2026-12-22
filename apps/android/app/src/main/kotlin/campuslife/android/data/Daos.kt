@@ -381,12 +381,14 @@ data class CaptureSummary(
 
 /**
  * One Attachment of a local Capture, with what its cleanup is decided by (decision 8): the state of its Capture's
- * capture.commit, null while it has none, and the Hub's feed row of the Attachment, null before it came.
+ * capture.commit, null while it has none; whether the Hub's feed row of the Capture is here; and that of the Attachment,
+ * null before it came and once the Hub purged it.
  */
 data class KeptAttachment(
     val sha256: String,
     val captureId: String,
     val commitState: String?,
+    val captureCached: Boolean,
     val feedRow: String?,
 )
 
@@ -477,6 +479,7 @@ interface CaptureDao {
         SELECT a.sha256 AS sha256, a.capture_id AS captureId,
             (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = a.capture_id
                 ORDER BY o.seq DESC LIMIT 1) AS commitState,
+            EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS captureCached,
             (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feedRow
         FROM local_attachment a ORDER BY a.sha256
         """,

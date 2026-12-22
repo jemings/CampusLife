@@ -72,12 +72,13 @@ struct LocalCapture: Hashable {
 }
 
 /// An Attachment of a local Capture with what its cleanup is decided by: the state of its Capture's capture.commit, nil
-/// while there is none or this build does not know the state, and the Hub's feed row of the Attachment, nil before it
-/// came.
+/// while there is none or this build does not know the state; whether the Hub's feed row of the Capture is here; and that
+/// of the Attachment, nil before it came and once the Hub purged it.
 struct KeptAttachment: Sendable, Hashable {
     var sha256: String
     var captureID: String
     var commitState: TransferState?
+    var captureCached: Bool
     var feedRow: String?
 }
 
@@ -545,13 +546,15 @@ extension StoreDatabase {
             SELECT a.sha256 AS sha256, a.capture_id AS capture_id,
                 (SELECT o.state FROM mutation_outbox o WHERE o.op = 'capture.commit' AND o.entity = 'capture'
                     AND o.entity_id = a.capture_id ORDER BY o.seq DESC LIMIT 1) AS commit_state,
+                EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS capture_cached,
                 (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feed_row
             FROM local_attachment a
             """
         ).map { row in
             KeptAttachment(
                 sha256: try row.required("sha256"), captureID: try row.required("capture_id"),
-                commitState: row.text("commit_state").flatMap(TransferState.init(rawValue:)), feedRow: row.text("feed_row")
+                commitState: row.text("commit_state").flatMap(TransferState.init(rawValue:)),
+                captureCached: row.integer("capture_cached") == 1, feedRow: row.text("feed_row")
             )
         }
     }
