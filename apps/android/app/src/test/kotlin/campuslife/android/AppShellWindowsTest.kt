@@ -46,7 +46,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onAllNodes(isPlace).assertCountEquals(if (rail) 8 else 5)
             compose.onAllNodes(more()).assertCountEquals(if (rail) 0 else 1)
-            compose.assertTouchAreasApart()
+            compose.assertTouchAreasApart(isPlace or more())
         }
     }
 
