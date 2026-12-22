@@ -298,6 +298,31 @@ class AgendaModelTest {
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
     }
 
+    /** #15 decision 15, both ways: the form opened closes the Item with what was typed on it, and an Item opened ends the form. */
+    @Test
+    fun `the create form open means no Item open, and close closes whichever is`() {
+        pull(task(TASK, "보고서", "planned"))
+        model.open(TASK)
+        model.editor.typeReminder(TASK, "2026-03-05", "08:00")
+
+        model.creator.start()
+
+        assertNull(model.openItem.value)
+        assertNull(model.editor.reminder.value)
+        model.creator.type { it.copy(title = "새 일") }
+        model.creator.start()
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+
+        model.close()
+        assertNull(model.creator.form.value)
+
+        model.creator.start()
+        model.open(TASK)
+        assertNull(model.creator.form.value)
+        model.close()
+        assertNull(model.openItem.value)
+    }
+
     /**
      * #205 decision 1: a create form's save the store fails after the form closed is told on the tab, and neither the
      * tab left nor an Item opened, both ways a form closes, takes that away; only 닫기 does. The store is held, as a

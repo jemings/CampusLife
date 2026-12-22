@@ -12,7 +12,6 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -92,7 +91,7 @@ class HomeStartTest {
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner, LocalLifecycleOwner provides screen) {
                 HomeScreen(
-                    AppLayout(NavigationSuiteType.ShortNavigationBarCompact),
+                    ONE_PANE,
                     home,
                     record,
                     note,

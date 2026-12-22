@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
                             list = inboxList,
                             onOpenItem = ::openItem,
                         )
-                        Destination.AGENDA -> AgendaScreen(graph.agenda)
+                        Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
                     }
                 }
             }

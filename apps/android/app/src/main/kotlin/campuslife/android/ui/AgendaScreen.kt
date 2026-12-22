@@ -50,7 +50,7 @@ import java.time.format.DateTimeFormatter
  * row pressed through [AgendaModel.open] and opens nothing itself (#117, #15).
  */
 @Composable
-fun AgendaScreen(model: AgendaModel, modifier: Modifier = Modifier) {
+fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Modifier) {
     val open by model.openItem.collectAsStateWithLifecycle()
     val items by model.items.collectAsStateWithLifecycle()
     val conflicted by model.conflicted.collectAsStateWithLifecycle()

@@ -63,7 +63,7 @@ class ItemCreateScreenTest {
         sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
         store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
         model = AgendaModel(UserData(store.db) { writes += 1 }, clock, store.scope())
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(AGENDA_CREATE).performClick()
         compose.waitForIdle()

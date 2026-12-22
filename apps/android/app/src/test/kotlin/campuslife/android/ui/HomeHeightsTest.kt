@@ -2,7 +2,6 @@ package campuslife.android.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +52,7 @@ class HomeHeightsTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, type)) {
                 Box(Modifier.size(320.dp, height.dp).testTag(ROOM)) {
-                    HomeContent(AppLayout(NavigationSuiteType.ShortNavigationBarCompact), shown, HomeActions({}, {}, {}, {}, {}, {}))
+                    HomeContent(ONE_PANE, shown, HomeActions({}, {}, {}, {}, {}, {}))
                 }
             }
         }

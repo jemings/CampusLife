@@ -359,6 +359,7 @@
     <string name="agenda_undo">되돌리기</string>
     <string name="agenda_pending">보내는 중</string>
     <string name="agenda_conflict">다른 기기의 값이 이김 — Hub 충돌 화면에서 고르세요</string>
+    <string name="agenda_none_open">목록에서 항목을 누르면 여기에 보입니다.</string>
     <string name="item_back">목록으로</string>
     <string name="item_missing">이 기기에 없음</string>
     <string name="item_reminders">리마인더</string>

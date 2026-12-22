@@ -41,11 +41,28 @@ class AppLayoutTest {
         assertEquals(RAIL, layout(600, 480, Posture(hingeList = listOf(hinge(vertical = true)))))
     }
 
+    @Test
+    fun `the panes part at a hinge that parts the window side by side, and at no other`() {
+        val book = hinge(vertical = true)
+        fun at(vararg hinges: HingeInfo) = AppLayout.of(WindowAdaptiveInfo(WindowSizeClass(600, 480), Posture(hingeList = hinges.toList()))).hinge
+
+        assertEquals(book.bounds, at(book))
+        assertEquals(book.bounds, at(hinge(vertical = false), book))
+        assertEquals(null, at(hinge(vertical = false)))
+        assertEquals(null, at(hinge(vertical = true, separating = false)))
+        assertEquals(null, at())
+    }
+
     private fun layout(width: Int, height: Int, posture: Posture = Posture()): Pair<NavigationSuiteType, Boolean> =
         AppLayout.of(WindowAdaptiveInfo(WindowSizeClass(width, height), posture)).let { it.navigation to it.rail }
 
-    private fun hinge(vertical: Boolean) =
-        HingeInfo(Rect(0f, 400f, 800f, 400f), isFlat = false, isVertical = vertical, isSeparating = true, isOccluding = false)
+    private fun hinge(vertical: Boolean, separating: Boolean = true) = HingeInfo(
+        if (vertical) Rect(400f, 0f, 400f, 800f) else Rect(0f, 400f, 800f, 400f),
+        isFlat = !separating,
+        isVertical = vertical,
+        isSeparating = separating,
+        isOccluding = false,
+    )
 
     private companion object {
         val BAR = NavigationSuiteType.ShortNavigationBarCompact to false
