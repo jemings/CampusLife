@@ -351,7 +351,7 @@ class InboxPanesTest {
     fun `an accept being stored as the process went is told, with what was typed, when its card is gone`() {
         val gone = HubRows.id(9)
         val edit = InboxModel.Edit("지워진 제안", mapOf(Cell.TITLE to CellValue.Text("고친 제목")))
-        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = setOf(gone)))
+        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = mapOf(gone to 0L)))
         compose.setContent { InboxScreen(ONE_PANE, model) }
 
         waitFor(context.getString(R.string.inbox_edit_gone, "지워진 제안"))
