@@ -54,6 +54,7 @@ import campuslife.wire.MutationResult
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Progress
+import campuslife.wire.Rating
 import campuslife.wire.TaskFields
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -203,6 +204,21 @@ class AppGraphTest {
         val work = WorkManager.getInstance(app)
         assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC).get().size)
         assertEquals(1, work.getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().size)
+    }
+
+    @Test
+    fun `a card rated with a link starts the passes again`() {
+        linked("https://hub.example.invalid/")
+        offMain { graph.db.cache().put(HubRows.flashcard(1, "스택은?")) }
+        runBlocking { withTimeout(10_000) { graph.cards.deck.first { it?.due?.size == 1 } } }
+
+        graph.cards.start(null, every = false)
+        graph.cards.reveal(HubRows.id(1))
+        graph.cards.rate(HubRows.id(1), Rating.GOOD)
+        waitFor { graph.cards.state.value.round?.rated == 1 }
+
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork(SyncScheduler.SYNC).get().size)
+        assertEquals(1, offMain { graph.db.outbox().inState("pending") }.size)
     }
 
     @Test

@@ -89,6 +89,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         linked = false,
         toSend = 12,
         awaiting = 34,
+        cardsDue = 56,
     )
 
     private var activity: ActivityScenario<ComponentActivity>? = null
@@ -112,6 +113,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         for ((label, count) in listOf(R.string.home_this_week to 3, R.string.home_remaining to 9, R.string.home_to_send to 12, R.string.home_awaiting to 34)) {
             reach(hasText(app.getString(label)) and hasText("$count"))
         }
+        reach(hasText(app.getString(R.string.home_cards_due, 56)))
         reach(hasText("today 8"))
         if (twoPanes) {
             reach(hasText("선형대수"))

@@ -68,6 +68,8 @@ data class HomeShown(
     /** Captures the Hub refused or this phone cannot send, which wait on the user. */
     val attention: Int = 0,
     val awaiting: Int = 0,
+    /** Cards to review today (#66). */
+    val cardsDue: Int = 0,
     /** How the last quick note ended; null with nothing to say. */
     val noteKept: Boolean? = null,
 )
@@ -103,6 +105,7 @@ fun HomeScreen(
     onOpenItem: (itemId: String) -> Unit,
     onGo: (Destination) -> Unit,
     modifier: Modifier = Modifier,
+    cardsDue: Int = 0,
 ) {
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
@@ -117,7 +120,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, cardsDue, typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)
@@ -157,6 +160,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
             detail = {
                 LazyColumn(Modifier.fillMaxSize().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
                     quickActions(shown, actions)
+                    cards(shown, actions)
                     counts(shown, actions)
                     rows(shown, AgendaList.Bucket.entries, actions)
                 }
@@ -171,6 +175,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
                     item(key = "first") { First(shown, actions) }
                     if (!fits) item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
                     quickActions(shown, actions)
+                    cards(shown, actions)
                     counts(shown, actions)
                     rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
                 }
@@ -277,6 +282,16 @@ private fun LazyListScope.quickActions(shown: HomeShown, actions: HomeActions) {
                 false -> Text(stringResource(R.string.capture_failed), color = MaterialTheme.colorScheme.error)
                 null -> Unit
             }
+        }
+    }
+}
+
+/** The cards to review today, in a line that is there only when there are some (#66), and leads to them. */
+private fun LazyListScope.cards(shown: HomeShown, actions: HomeActions) {
+    if (shown.cardsDue == 0) return
+    item(key = "cards") {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { actions.onGo(Destination.CARDS) }, contentAlignment = Alignment.CenterStart) {
+            Text(stringResource(R.string.home_cards_due, shown.cardsDue))
         }
     }
 }

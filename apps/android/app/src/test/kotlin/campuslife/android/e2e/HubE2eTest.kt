@@ -5,16 +5,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.BlobFiles
-import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.CaptureOutbox.NewFile
+import campuslife.android.data.HubCopies
+import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.TransferState
 import campuslife.android.data.UserData
 import campuslife.android.sync.Answer
 import campuslife.android.sync.HubClient
+import campuslife.android.sync.HubClock
 import campuslife.android.sync.HubHttp
 import campuslife.android.sync.Pairing
 import campuslife.android.sync.SyncEngine
@@ -36,11 +38,14 @@ import campuslife.wire.PairRequest
 import campuslife.wire.PairingOffer
 import campuslife.wire.Platform
 import campuslife.wire.Proposal
+import campuslife.wire.Rating
+import campuslife.wire.RejectReason
 import campuslife.wire.Suggestion
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.IOException
 import java.time.Clock
+import java.time.Duration
 import java.time.ZoneId
 import java.util.Collections
 import kotlinx.coroutines.flow.first
@@ -101,6 +106,12 @@ class HubE2eTest {
     fun `a phone pairs, uploads a capture across a cut mid-chunk, commits it once, reads it back, accepts a suggestion, follows an epoch change and reissues its token`() {
         val paired = Pairing().pair(url, PairRequest(offer.secret, Platform.ANDROID, "e2e phone", APP_VERSION), expectedHubId = offer.hubId)
         val course = items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))
+        val flashcard = items.create(ItemData(kind = ItemKind.FLASHCARD, title = "스택은?", fields = JsonObject(emptyMap())))
+        val recalls = Recalls(db, items)
+        val now = clock.instant()
+        assertEquals(Recalls.Recorded.STORED, recalls.record(ROUND, flashcard, Rating.GOOD, now))
+        // As a phone two days ahead makes one: the Hub refuses it, and what is told of that rests on its reason (D41).
+        assertEquals(Recalls.Recorded.STORED, recalls.record(AHEAD_ROUND, flashcard, Rating.AGAIN, now + Duration.ofDays(2)))
         val capture = captures.open(Origin(OriginType.CAMERA))
         captures.addFile(capture, ByteArray(LARGE) { (it % 251).toByte() }.inputStream(), photo)
         captures.addFile(capture, "칠판 사진 한 장".toByteArray().inputStream(), photo)
@@ -118,7 +129,8 @@ class HubE2eTest {
                 chain.proceed(request)
             }
         }.build()
-        val hub = HubClient(url, paired.hubId, paired.token, http)
+        val hubClock = HubClock(clock) { System.nanoTime() / 1_000_000 }
+        val hub = HubClient(url, paired.hubId, paired.token, http, hubClock::hear)
         val engine = SyncEngine(store, hub, clock, APP_VERSION)
 
         assertEquals(SyncOutcome.HubNotReached, engine.run(false))
@@ -134,6 +146,9 @@ class HubE2eTest {
         assertEquals(MutationOutcome.DUPLICATE, resent.result)
         assertEquals(MutationOutcome.APPLIED, resent.original?.result)
         assertFed(course, capture)
+        assertRecalled(recalls, flashcard)
+        assertNotNull(hubClock.heard.value)
+        assertFalse(hubClock.phoneAhead())
 
         val review = Review(db, ZoneId.of("Asia/Seoul"))
         val before = runBlocking { review.observe().first() }
@@ -157,6 +172,7 @@ class HubE2eTest {
         assertEquals(TransferState.SETTLED.column, commitOf(capture).state)
         assertEquals(listOf(chunk(large, 1), chunk(small, 0)), puts)
         assertFed(course, capture)
+        assertRecalled(recalls, flashcard)
 
         val reissued = (hub.reissue() as Answer.Ok).value
         assertEquals(paired.deviceId, reissued.deviceId)
@@ -166,6 +182,15 @@ class HubE2eTest {
 
     private fun commitOf(captureId: String) =
         db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == captureId }
+
+    /** One recall of [card] counts, which the Hub has too, and one is told as refused for its time. */
+    private fun assertRecalled(recalls: Recalls, card: String) {
+        val id = Recalls.recallId(ROUND, card)
+        assertNotNull(db.cache().get("recall", id))
+        val cards = runBlocking { recalls.observe().first() }
+        assertEquals(listOf(id), cards.cards.single { it.id == card }.recalls.map { it.id })
+        assertEquals(listOf(RejectReason.SCHEMA to 1), cards.refused.map { it.reason to it.seqs.size })
+    }
 
     private fun assertFed(course: String, capture: String) {
         assertNotNull(db.cache().get("item", course))
@@ -193,6 +218,8 @@ class HubE2eTest {
 
     private companion object {
         const val APP_VERSION = "0.1.0"
+        const val ROUND = "7a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a61"
+        const val AHEAD_ROUND = "7a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a62"
         const val STALE_EPOCH = "3f2c1b0a-9e8d-4c7b-a6f5-e4d3c2b1a090"
 
         /** The title of the note the Suggestion hub_session.py seeds proposes, and the one this accept edits it to. */

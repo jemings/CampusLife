@@ -3,28 +3,21 @@ package campuslife.android.ui
 import campuslife.android.agenda.AgendaList
 import campuslife.android.data.EntityRef
 import campuslife.android.data.UserData
-import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import campuslife.wire.wireJson
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +32,8 @@ class AgendaModel(
     private val data: UserData,
     private val clock: Clock,
     private val scope: CoroutineScope,
+    /** The day the list is bucketed by: anew on a new day with no data change. */
+    private val today: Today = Today(clock),
 ) {
     /**
      * What "되돌리기" puts back: the progress [before] as the row showed it, over the completed the check wrote. It is
@@ -49,7 +44,6 @@ class AgendaModel(
     private val opened = MutableStateFlow<String?>(null)
     private val undoing = MutableStateFlow<Undo?>(null)
     private var expiry: Job? = null
-    private val looks = MutableStateFlow(0)
 
     /** The Items as shown; null until the first read. */
     val items: StateFlow<List<UserData.ItemView>?> = data.observeItems().stateIn(scope, SharingStarted.Eagerly, null)
@@ -63,14 +57,8 @@ class AgendaModel(
     /** The tab's create form (#117 decision 7). It open means no Item open, and an Item opened ends it (#15 decision 15). */
     val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem)
 
-    /**
-     * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again
-     * ([lookAgain]), as a sleeping phone's timer runs late. The list is bucketed anew on a new day with no data change.
-     */
-    private val days: Flow<LocalDate> = merge(midnights(), looks.map { today() }).distinctUntilChanged()
-
     /** The list as shown today in Seoul; null until the first read. */
-    val list: StateFlow<AgendaList?> = combine(items, conflicted, days) { shown, lost, today ->
+    val list: StateFlow<AgendaList?> = combine(items, conflicted, today.days) { shown, lost, today ->
         shown?.let { AgendaList.of(it, lost, today) }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -106,9 +94,7 @@ class AgendaModel(
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */
-    fun lookAgain() {
-        looks.value += 1
-    }
+    fun lookAgain() = today.lookAgain()
 
     /**
      * Marks [row] completed over the progress it showed (decision 4); "되돌리기" puts that back for [UNDO_FOR] after,
@@ -163,17 +149,6 @@ class AgendaModel(
         }
     }
 
-    private fun today(): LocalDate = LocalDate.now(clock.withZone(SEOUL))
-
-    private fun midnights(): Flow<LocalDate> = flow {
-        while (true) {
-            val today = today()
-            emit(today)
-            val next = today.plusDays(1).atStartOfDay(SEOUL).toInstant()
-            delay(Duration.between(clock.instant(), next).toMillis().coerceAtLeast(1))
-        }
-    }
-
     private fun progress(value: Progress): JsonElement = wireJson.encodeToJsonElement(Progress.serializer(), value)
 
     companion object {
@@ -181,6 +156,5 @@ class AgendaModel(
         val UNDO_FOR: Duration = Duration.ofSeconds(10)
 
         private const val PROGRESS = "fields.progress"
-        private val SEOUL: ZoneId = ZoneId.of(DISPLAY_ZONE)
     }
 }

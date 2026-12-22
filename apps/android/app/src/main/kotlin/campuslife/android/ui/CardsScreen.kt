@@ -1,0 +1,392 @@
+package campuslife.android.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import campuslife.android.R
+import campuslife.android.cards.Deck
+import campuslife.android.cards.Exam
+import campuslife.android.cards.RefusedRecalls
+import campuslife.android.cards.StudyCard
+import campuslife.android.data.Recalls
+import campuslife.android.ui.CardsModel.Round
+import campuslife.wire.Locator
+import campuslife.wire.Rating
+import campuslife.wire.RejectReason
+import java.time.LocalDate
+
+/** The tag of the list of "카드 복습". */
+const val CARDS_LIST = "cards-list"
+
+/** The tag of a review: the card asked about, or its end. */
+const val CARDS_ROUND = "cards-round"
+
+/**
+ * "카드 복습" (#66): the cards due today, those often got wrong and the exams to come, of one course or of all, and beside
+ * them or in their place the review going on. [sources] open the PDF pages a card cites, over the review. [list] is where
+ * the list is scrolled.
+ */
+@Composable
+fun CardsScreen(
+    layout: AppLayout,
+    model: CardsModel,
+    sources: EvidenceSources,
+    modifier: Modifier = Modifier,
+    list: LazyListState = rememberLazyListState(),
+    onOpenItem: (String) -> Unit = {},
+) {
+    val shown by model.deck.collectAsStateWithLifecycle()
+    val state by model.state.collectAsStateWithLifecycle()
+    val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
+    val page by sources.citations.session.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
+    MaterialExport(sources.citations, page)
+    val deck = shown
+    if (deck == null) {
+        Text(stringResource(R.string.agenda_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
+        return
+    }
+    val cited = page
+    val round = state.round?.takeIf { state.open }
+    // An original being saved stays until that is told, and no review takes its place.
+    val opens = cited?.exporting != true
+    val begin: (() -> Unit) -> Unit = { start ->
+        if (opens) sources.citations.close()
+        start()
+    }
+    BackHandler(enabled = round != null && cited == null, onBack = model::close)
+    Panes(
+        layout,
+        detailOpen = cited != null || round != null,
+        modifier,
+        detailTitle = when {
+            cited != null -> cited.subject.name ?: stringResource(R.string.materials_unnamed)
+            round != null -> if (round.card == null) stringResource(R.string.cards_ended) else round.front
+            else -> null
+        },
+        list = {
+            Column(Modifier.fillMaxSize()) {
+                StatusArea(toldOf(deck, phoneAhead, model), each = true)
+                Listed(deck, state, model, opens, list, Modifier.weight(1f), begin, onOpenItem)
+            }
+        },
+        detail = {
+            when {
+                cited != null -> MaterialOpen(cited, sources.citations, sources.onPair, sources.onSettings, viewer = sources.viewer)
+                // Each card from its top.
+                round != null -> key(round.id, round.card) {
+                    Review(deck, round, model, model::cited, sources, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
+                }
+                else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
+            }
+        },
+    )
+}
+
+/** What the user is to know before rating a card: a clock that would have it refused, and the ratings that were. */
+@Composable
+private fun toldOf(deck: Deck, phoneAhead: Boolean, actions: CardsActions): List<StatusLine> {
+    val line = Modifier.padding(horizontal = 16.dp)
+    return buildList {
+        if (phoneAhead) add(StatusLine("ahead") { PhoneAhead(line.padding(vertical = 8.dp)) })
+        for (refused in deck.refused) {
+            val why = stringResource(refused.words())
+            val text = stringResource(R.string.cards_refused, refused.seqs.size, why)
+            add(StatusLine("refused:${refused.reason}") { ToldLine(text, why, { actions.dismiss(refused) }, line) })
+        }
+    }
+}
+
+@StringRes
+private fun RefusedRecalls.words(): Int = when (reason) {
+    // A client's recall is refused as schema only for its time (D41).
+    RejectReason.SCHEMA -> R.string.cards_refused_ahead
+    RejectReason.LINK_TARGET_MISSING -> R.string.cards_refused_gone
+    else -> R.string.cards_refused_other
+}
+
+@Composable
+private fun PhoneAhead(modifier: Modifier = Modifier) =
+    Text(stringResource(R.string.cards_phone_ahead), modifier, color = MaterialTheme.colorScheme.error)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Listed(
+    deck: Deck,
+    state: CardsModel.State,
+    actions: CardsActions,
+    opens: Boolean,
+    list: LazyListState,
+    modifier: Modifier,
+    begin: (() -> Unit) -> Unit,
+    onOpenItem: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier.fillMaxWidth().testTag(CARDS_LIST),
+        state = list,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (deck.again) {
+            item(key = "again") { Text(stringResource(R.string.cards_again)) }
+            return@LazyColumn
+        }
+        // The courses and what begins a review are one item, so that neither comes above what the list began with.
+        item(key = "first") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (deck.courses.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(deck.course == null, { actions.choose(null) }, { Text(stringResource(R.string.cards_every_course)) })
+                        for (course in deck.courses) FilterChip(deck.course == course.id, { actions.choose(course.id) }, { Text(course.title) })
+                    }
+                }
+                Begin(deck, state, actions, opens, begin)
+            }
+        }
+        rows(deck.due, R.string.cards_due, "due", onOpenItem) { card ->
+            card.schedule?.nextOn?.let { stringResource(R.string.cards_due_since, dayOf(it, deck.today)) } ?: stringResource(R.string.cards_new)
+        }
+        if (deck.exams.isNotEmpty()) {
+            item(key = "exams") { Heading(R.string.cards_exams) }
+            items(deck.exams, key = { (exam, _) -> "exam:${exam.id}" }) { (exam, count) ->
+                BeforeExam(exam, count, deck, opens) { begin { actions.start(exam.courseId, every = true) } }
+            }
+        }
+        rows(deck.wrong, R.string.cards_wrong, "wrong", onOpenItem) { stringResource(R.string.cards_wrong_times, it.lapses) }
+    }
+}
+
+/** What there is to review today, or when there is again, and what begins it. */
+@Composable
+private fun Begin(deck: Deck, state: CardsModel.State, actions: CardsActions, opens: Boolean, begin: (() -> Unit) -> Unit) {
+    if (state.round?.card != null && !state.open) {
+        Text(stringResource(R.string.cards_set_aside, state.round.front))
+        Button(onClick = { begin(actions::resume) }, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
+    }
+    when {
+        deck.size == 0 -> Text(stringResource(R.string.cards_none))
+        deck.due.isEmpty() -> Text(
+            deck.nextOn?.let { stringResource(R.string.cards_none_due, dayOf(it, deck.today)) } ?: stringResource(R.string.cards_never_due),
+        )
+        else -> Button(onClick = { begin { actions.start(deck.course, every = false) } }, enabled = opens) {
+            Text(stringResource(R.string.cards_start, deck.due.size))
+        }
+    }
+    if (deck.course != null && deck.size > 0) {
+        OutlinedButton(onClick = { begin { actions.start(deck.course, every = true) } }, enabled = opens) {
+            Text(stringResource(R.string.cards_start_every, deck.size))
+        }
+    }
+}
+
+/** The cards of [of], each with what [said] says of it; one pressed opens its Item on "할 일". */
+private fun LazyListScope.rows(
+    of: List<StudyCard>,
+    @StringRes title: Int,
+    part: String,
+    onOpenItem: (String) -> Unit,
+    said: @Composable (StudyCard) -> String,
+) {
+    if (of.isEmpty()) return
+    item(key = part) { Heading(title) }
+    items(of, key = { "$part:${it.id}" }) { card ->
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpenItem(card.id) }.padding(vertical = 4.dp)) {
+            Text(card.front)
+            Text(said(card), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** An exam to come, and the review of every card of its course, due or not (decision 8). */
+@Composable
+private fun BeforeExam(exam: Exam, count: Int, deck: Deck, opens: Boolean, onStart: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(exam.title)
+        val day = exam.day?.let { dayOf(it, deck.today) } ?: stringResource(R.string.cards_exam_undated)
+        Text(listOfNotNull(day, deck.courseTitle(exam.courseId)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+        if (count == 0) {
+            Text(stringResource(R.string.cards_exam_none), style = MaterialTheme.typography.bodySmall)
+        } else {
+            val named = stringResource(R.string.cards_start_exam_named, exam.title, count)
+            OutlinedButton(onClick = onStart, Modifier.semantics { contentDescription = named }, enabled = opens) {
+                Text(stringResource(R.string.cards_start_every, count))
+            }
+        }
+    }
+}
+
+/** The review going on: its card, what became of it, or that there is no other. [back] in one pane, which has no list. */
+@Composable
+private fun Review(
+    deck: Deck,
+    round: Round,
+    actions: CardsActions,
+    cited: suspend (List<Locator>) -> Recalls.Cited,
+    sources: EvidenceSources,
+    back: Boolean,
+    phoneAhead: Boolean,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CARDS_ROUND),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (back) TextButton(onClick = actions::close) { Text(stringResource(R.string.item_back)) }
+        if (phoneAhead) PhoneAhead()
+        val id = round.card
+        val card = id?.let(deck::card)
+        when {
+            deck.again -> Text(stringResource(R.string.cards_again))
+            id == null -> Ended(deck, round, actions)
+            card == null -> {
+                Text(
+                    stringResource(if (deck.whole) R.string.cards_gone else R.string.cards_not_here, round.front),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
+            }
+            else -> Asked(deck, card, round, actions, cited, sources)
+        }
+    }
+}
+
+@Composable
+private fun Ended(deck: Deck, round: Round, actions: CardsActions) {
+    Text(stringResource(R.string.cards_ended), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.cards_rated, round.rated))
+    val left = deck.left(round.course, every = false, from = "")
+    if (left > 0) Button(onClick = { actions.start(round.course, every = false) }) { Text(stringResource(R.string.cards_start_left, left)) }
+    OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.cards_end)) }
+}
+
+/**
+ * A card: its front, and once asked for, what it holds of the answer, the evidence it rests on, and how well it was
+ * recalled. Until then a screen reader finds none of that, and it is told as it comes.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Asked(
+    deck: Deck,
+    card: StudyCard,
+    round: Round,
+    actions: CardsActions,
+    cited: suspend (List<Locator>) -> Recalls.Cited,
+    sources: EvidenceSources,
+) {
+    val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
+    Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+    Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
+    if (!round.revealed) {
+        Button(onClick = { actions.reveal(card.id) }) { Text(stringResource(R.string.cards_reveal)) }
+    }
+    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (round.revealed) Answer(card)
+    }
+    if (round.revealed) {
+        RestsOn(card, deck, cited, sources)
+        if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored))
+        Text(stringResource(R.string.cards_how), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (rating in Rating.entries) Rate(card, rating, deck.today, enabled = !round.storing) { actions.rate(card.id, rating) }
+        }
+        if (round.every) Text(stringResource(R.string.cards_every_note), style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(onClick = { actions.skip(card.id) }, enabled = !round.storing) { Text(stringResource(R.string.cards_skip)) }
+}
+
+/** What the card itself holds of the answer; a card that asks without claiming one says so (decision 5). */
+@Composable
+private fun Answer(card: StudyCard) {
+    card.mcq?.let { mcq -> Text(stringResource(R.string.cards_answer, mcq.answer + 1, mcq.choices[mcq.answer.toInt()]), style = MaterialTheme.typography.titleMedium) }
+    card.explanation?.let { Text(it) }
+    if (card.mcq == null && card.explanation == null) {
+        Text(stringResource(if (card.evidence.isEmpty()) R.string.cards_no_answer else R.string.cards_no_answer_but_evidence))
+    }
+}
+
+/** Where the card's evidence is, as an Inbox card shows it. */
+@Composable
+private fun RestsOn(card: StudyCard, deck: Deck, cited: suspend (List<Locator>) -> Recalls.Cited, sources: EvidenceSources) {
+    if (card.evidence.isEmpty()) return
+    val words = locatorWords()
+    val known by produceState(Recalls.Cited(), card.evidence, deck) { value = cited(card.evidence) }
+    Text(stringResource(R.string.cards_evidence), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    for (locator in card.evidence) Evidence(locator, known.snapshots, known.extractions, words, sources, opens = true)
+}
+
+/** One of the four answers to "how well", with what it does to when the card is next asked about. */
+@Composable
+private fun Rate(card: StudyCard, rating: Rating, today: LocalDate, enabled: Boolean, onClick: () -> Unit) {
+    val label = stringResource(nameOf(rating))
+    val after = card.after(rating, today)
+    val next = after.nextOn?.let { dayOf(it, today) } ?: stringResource(R.string.cards_next_never)
+    // A pass before the card's day is recorded and moves nothing (decision 4).
+    val said = if (after == card.schedule) stringResource(R.string.cards_next_kept, next) else next
+    val described = stringResource(R.string.cards_rate_named, label, said)
+    Button(onClick, Modifier.heightIn(min = 48.dp).semantics { contentDescription = described }, enabled) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label)
+            Text(said, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@StringRes
+private fun nameOf(rating: Rating): Int = when (rating) {
+    Rating.AGAIN -> R.string.cards_again_rating
+    Rating.HARD -> R.string.cards_hard
+    Rating.GOOD -> R.string.cards_good
+    Rating.EASY -> R.string.cards_easy
+}
+
+/** [day] as said on [today]: with its year only when that is another. */
+@Composable
+internal fun dayOf(day: LocalDate, today: LocalDate): String = when {
+    day == today -> stringResource(R.string.cards_day_today)
+    day == today.plusDays(1) -> stringResource(R.string.cards_day_tomorrow)
+    day.year == today.year -> stringResource(R.string.cards_day, day.monthValue, day.dayOfMonth)
+    else -> stringResource(R.string.cards_day_of_year, day.year, day.monthValue, day.dayOfMonth)
+}
+
+@Composable
+private fun Heading(@StringRes text: Int) =
+    Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
