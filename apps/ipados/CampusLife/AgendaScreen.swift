@@ -16,8 +16,14 @@ final class AgendaScreen: ObservableObject {
         self.model = model
         self.time = time
         state = model.state
+        // A press is made on the main thread, and is taken in with it: a window's line is read off both states, and one drawn
+        // between them would lack the check just made, or say an older failure in its place.
         model.changed = { [weak self] in
-            Task { @MainActor in self?.take() }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.take() }
+            } else {
+                Task { @MainActor in self?.take() }
+            }
         }
     }
 
