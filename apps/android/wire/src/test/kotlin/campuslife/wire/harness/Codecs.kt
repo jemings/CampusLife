@@ -1,5 +1,6 @@
 package campuslife.wire.harness
 
+import campuslife.wire.AnnotationLayer
 import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.Capture
@@ -36,6 +37,7 @@ import campuslife.wire.Proposal
 import campuslife.wire.Recall
 import campuslife.wire.Relation
 import campuslife.wire.StoredBlob
+import campuslife.wire.Strokes
 import campuslife.wire.Suggestion
 import campuslife.wire.Tag
 import campuslife.wire.Timeline
@@ -73,6 +75,8 @@ fun codecFor(schemaId: String): Codec<*> =
  * app uses (#64).
  */
 private val typed: Map<String, Codec<*>> = mapOf(
+    "annotation_layer/annotation_layer" to Codec(AnnotationLayer.serializer()),
+    "annotation_layer/strokes" to Codec(Strokes.serializer()),
     "artifact/artifact" to Codec(Artifact.serializer()),
     "blob/stored" to Codec(StoredBlob.serializer()),
     "blob/upload_request" to Codec(UploadRequest.serializer()),

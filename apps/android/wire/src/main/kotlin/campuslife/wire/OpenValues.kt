@@ -107,6 +107,18 @@ value class EntityName(val value: String) {
         val SUGGESTION = EntityName("suggestion")
         val CONFLICT_RECORD = EntityName("conflict_record")
         val RECALL = EntityName("recall")
+        val ANNOTATION_LAYER = EntityName("annotation_layer")
+    }
+}
+
+/** What a stroke was drawn with; a renderer draws one it does not know as [PEN]. */
+@Serializable
+@JvmInline
+value class Ink(val value: String) {
+    companion object {
+        val PEN = Ink("pen")
+        val PENCIL = Ink("pencil")
+        val MARKER = Ink("marker")
     }
 }
 

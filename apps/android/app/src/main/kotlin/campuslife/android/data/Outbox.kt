@@ -1,6 +1,7 @@
 package campuslife.android.data
 
 import campuslife.wire.AcceptSuggestion
+import campuslife.wire.AdoptLayer
 import campuslife.wire.CommitCapture
 import campuslife.wire.CreateItem
 import campuslife.wire.CreateRecall
@@ -16,7 +17,9 @@ import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.ResolveConflict
+import campuslife.wire.ResolveLayer
 import campuslife.wire.Restore
+import campuslife.wire.SaveLayer
 import campuslife.wire.wireJson
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -66,6 +69,9 @@ private fun target(mutation: Mutation): Pair<String, String> = when (mutation) {
     is AcceptSuggestion -> EntityName.SUGGESTION.value to mutation.suggestionId
     is DismissSuggestion -> EntityName.SUGGESTION.value to mutation.suggestionId
     is ResolveConflict -> EntityName.CONFLICT_RECORD.value to mutation.conflictRecordId
+    is SaveLayer -> EntityName.ANNOTATION_LAYER.value to mutation.layer.id
+    is AdoptLayer -> EntityName.ANNOTATION_LAYER.value to mutation.id
+    is ResolveLayer -> EntityName.ANNOTATION_LAYER.value to mutation.siblingId
 }
 
 internal fun MutableEntity.wireName(): String =

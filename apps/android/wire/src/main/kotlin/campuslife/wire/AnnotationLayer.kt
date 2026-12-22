@@ -23,3 +23,13 @@ data class AnnotationLayer(
     /** The copy that goes on in this layer's place; this one is no longer drawn. */
     @SerialName("adopted_by") val adoptedBy: String? = null,
 )
+
+/** The columns of a layer a client writes in layer.save. */
+@Serializable
+data class LayerRevision(
+    val id: String,
+    @SerialName("target_blob_sha256") val targetBlobSha256: String,
+    @SerialName("page_number") val pageNumber: Long,
+    @SerialName("drawing_blob") val drawingBlob: String,
+    @SerialName("strokes_blob") val strokesBlob: String,
+)

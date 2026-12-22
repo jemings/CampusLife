@@ -110,6 +110,41 @@ data class ResolveConflict(
     val set: Map<String, SetEntry>? = null,
 ) : Mutation
 
+/**
+ * Saves one revision of a layer. When the Hub cannot write it over the layer, the revision becomes a sibling layer whose
+ * id is [mutationId], and the result is applied either way (D42).
+ */
+@Serializable
+data class SaveLayer(
+    @SerialName("mutation_id") override val mutationId: String,
+    val layer: LayerRevision,
+    /** The strokes_blob the drawing was made from; null for the layer's first save, and then written as null. */
+    @SerialName("base_strokes") val baseStrokes: String?,
+) : Mutation
+
+/** Copies another Device's layer [sourceId] to a new layer [id] of this Device's, to go on writing it. */
+@Serializable
+data class AdoptLayer(
+    @SerialName("mutation_id") override val mutationId: String,
+    @SerialName("source_id") val sourceId: String,
+    val id: String,
+) : Mutation
+
+/** What the user keeps of a sibling layer and the layer its conflict_of names. */
+@Serializable
+data class ResolveLayer(
+    @SerialName("mutation_id") override val mutationId: String,
+    @SerialName("sibling_id") val siblingId: String,
+    val keep: LayerKept,
+) : Mutation
+
+@Serializable
+enum class LayerKept {
+    @SerialName("both") BOTH,
+    @SerialName("sibling") SIBLING,
+    @SerialName("original") ORIGINAL,
+}
+
 /** The entities patch, delete, restore and conflict.resolve name. */
 @Serializable
 enum class MutableEntity {
@@ -148,6 +183,9 @@ object MutationSerializer : KSerializer<Mutation> {
         Branch("suggestion.accept", null, AcceptSuggestion::class, AcceptSuggestion.serializer()),
         Branch("suggestion.dismiss", null, DismissSuggestion::class, DismissSuggestion.serializer()),
         Branch("conflict.resolve", null, ResolveConflict::class, ResolveConflict.serializer()),
+        Branch("layer.save", null, SaveLayer::class, SaveLayer.serializer()),
+        Branch("layer.adopt", null, AdoptLayer::class, AdoptLayer.serializer()),
+        Branch("layer.resolve", null, ResolveLayer::class, ResolveLayer.serializer()),
     )
 
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("campuslife.mutation")
