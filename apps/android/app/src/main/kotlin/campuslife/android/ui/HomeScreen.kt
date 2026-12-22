@@ -284,7 +284,7 @@ private fun LazyListScope.counts(shown: HomeShown, actions: HomeActions) {
                 Count(board.remaining, R.string.home_remaining, Modifier.weight(1f)) { actions.onGo(Destination.AGENDA) }
             }
             CountRow {
-                val attention = if (shown.attention >= 0) stringResource(R.string.home_attention, shown.attention) else null
+                val attention = if (shown.attention > 0) stringResource(R.string.home_attention, shown.attention) else null
                 Count(shown.toSend, R.string.home_to_send, Modifier.weight(1f), attention) { actions.onGo(Destination.CAPTURE) }
                 Count(shown.awaiting, R.string.home_awaiting, Modifier.weight(1f)) { actions.onGo(Destination.INBOX) }
             }

@@ -360,7 +360,7 @@ interface CaptureDao {
     fun observeToSend(): Flow<Int>
 
     /** Sealed Captures whose capture.commit goes no further by itself. */
-    @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state IN ('rejected', 'pending')")
+    @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state = 'rejected'")
     fun observeNeedingAttention(): Flow<Int>
 
     @Query(SUMMARIES)
