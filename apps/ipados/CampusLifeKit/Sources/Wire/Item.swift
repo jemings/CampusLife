@@ -233,8 +233,9 @@ public struct TaskFields: Sendable, Hashable, Codable {
 
 /// common/progress: a task's state, and an assignment's or an application's when the user tracks it (#10 decision 5).
 public enum ItemProgress: String, Sendable, Hashable, Codable, CaseIterable {
-    case inbox, planned, blocked, completed, cancelled
+    case inbox, planned
     case inProgress = "in_progress"
+    case blocked, completed, cancelled
 }
 
 /// common/priority; an Item without one is of normal priority (#10 decision 4).

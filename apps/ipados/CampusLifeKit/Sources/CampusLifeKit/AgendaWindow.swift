@@ -24,10 +24,25 @@ public final class AgendaWindow: @unchecked Sendable {
         /// The presses whose failures were on the line here since "할 일" was entered.
         fileprivate var shown: Set<Int> = []
 
-        fileprivate mutating func endEdits() {  }
+        /// The Item takes an edit of its reminders: not while its due time is edited, whose save moves the array it drew.
+        fileprivate mutating func free(_ itemID: String) -> Bool {
+            guard due?.itemID == itemID else { return true }
+            refusal = .dueOpen
+            return false
+        }
+
+        fileprivate mutating func endEdits() {
+            due = nil
+            reminder = nil
+            refusal = nil
+        }
 
         /// The failure the screen of the Item open says: the last of that Item not seen yet, a check of its row too.
-        public func itemLine(over list: AgendaModel.State) -> Line? { nil }
+        public func itemLine(over list: AgendaModel.State) -> Line? {
+            guard isEntered, let openItem else { return nil }
+            let failure = list.failures.last { $0.itemID == openItem && (!$0.seen || shown.contains($0.press.number)) }
+            return failure.map { Line($0.answer, others: 0) }
+        }
 
         /// The one line under the list, while the list is on screen: the later of the check to take back and the last
         /// failure not seen yet. One this window shows stays, though another that showed it was left.
@@ -234,36 +249,160 @@ public final class AgendaWindow: @unchecked Sendable {
 
     /// Sets the progress of item, none for nil; the one it has already writes nothing. A check of it is none to take back
     /// any more.
-    public func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {  }
+    public func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {
+        update { state in
+            let shown = item.shown(ItemEdits.progress)
+            let chosen: JSONValue = progress.map { .string($0.rawValue) } ?? .null
+            guard model.standing(shown)[ItemEdits.progress] != chosen else { return }
+            if state.lastCheck?.row.itemID == item.view.id { state.lastCheck = nil }
+            state.refusal = nil
+            model.edit([ItemEdits.progress: chosen], over: shown)
+        }
+    }
 
     /// Begins to add a reminder to item, at its due time if that is still to come.
-    public func startReminder(of item: AgendaModel.ItemDrawn) {  }
+    public func startReminder(of item: AgendaModel.ItemDrawn) {
+        update { state in
+            guard state.free(item.view.id) else { return }
+            let now = now()
+            let due = ItemEdits.dateValue(model.standing(item.shown(ItemEdits.due))[ItemEdits.due])
+            let first = if case .at(let at)? = due, at > now { ItemEdits.minute(.at(at)) } else { ItemEdits.nextHour(after: now) }
+            guard let first else { return }
+            state.reminder = ReminderDraft(itemID: item.view.id, picked: first, start: first)
+        }
+    }
 
-    public func pickReminder(_ picked: DisplayedMinute) {  }
+    public func pickReminder(_ picked: DisplayedMinute) {
+        update { state in
+            guard let draft = state.reminder, draft.saving != .storing else { return }
+            state.reminder?.picked = picked
+            state.refusal = nil
+        }
+    }
 
-    public func cancelReminder() {  }
+    public func cancelReminder() {
+        update { state in
+            state.reminder = nil
+            state.refusal = nil
+        }
+    }
 
     /// Adds the reminder picked for item after its own; the draft closes once it is stored.
-    public func addReminder(to item: AgendaModel.ItemDrawn) {  }
+    public func addReminder(to item: AgendaModel.ItemDrawn) {
+        update { state in
+            guard let draft = state.reminder, draft.itemID == item.view.id, draft.saving != .storing, state.free(item.view.id) else { return }
+            guard let at = draft.picked.instant else {
+                state.refusal = .outOfYears
+                return
+            }
+            var asked = draft
+            asked.saving = .storing
+            let isWritten = write(&state, item, { ItemEdits.added($0, at) }) { [weak self, asked] written in
+                self?.update { state in
+                    guard state.reminder == asked else { return }
+                    if written == .failed { state.reminder?.saving = .failed } else { state.reminder = nil }
+                }
+            }
+            if isWritten { state.reminder = asked }
+        }
+    }
 
-    public func removeReminder(_ at: Instant, of item: AgendaModel.ItemDrawn) {  }
+    public func removeReminder(_ at: Instant, of item: AgendaModel.ItemDrawn) {
+        update { state in
+            guard state.free(item.view.id) else { return }
+            _ = write(&state, item, { ItemEdits.removed($0, at) }) { _ in }
+        }
+    }
+
+    /// Holding the lock: writes the reminders change makes of those item holds, over the array as it is held, or says why
+    /// not. Ones this build cannot read are the Hub's to edit.
+    private func write(
+        _ state: inout State, _ item: AgendaModel.ItemDrawn, _ change: ([Instant]) -> Result<[Instant], ItemEdits.Refusal>,
+        ended: @escaping @Sendable (AgendaModel.Written) -> Void
+    ) -> Bool {
+        let shown = item.shown(ItemEdits.reminders)
+        guard let held = ItemEdits.held(model.standing(shown)[ItemEdits.reminders]) else { return false }
+        switch change(held) {
+        case .success(let reminders):
+            state.refusal = nil
+            model.edit([ItemEdits.reminders: ItemEdits.json(reminders)], over: shown) { _, written in ended(written) }
+            return true
+        case .failure(let why):
+            state.refusal = why
+            return false
+        }
+    }
 
     /// Begins to edit the due time of item from the one it shows, its reminders moving with it.
-    public func startDue(of item: AgendaModel.ItemDrawn) {  }
+    public func startDue(of item: AgendaModel.ItemDrawn) {
+        update { state in
+            let drawn = model.standing(item.shown(ItemEdits.due, ItemEdits.reminders))
+            let allDay = item.view.item?.allDay == true
+            guard var start = ItemEdits.dateValue(drawn[ItemEdits.due]).flatMap(ItemEdits.minute) ?? ItemEdits.nextHour(after: now()) else { return }
+            if allDay { start.time = .midnight }
+            state.due = DueDraft(itemID: item.view.id, allDay: allDay, picked: start, start: start, drawn: drawn)
+            state.reminder = nil
+            state.refusal = nil
+        }
+    }
 
-    public func pickDue(_ picked: DisplayedMinute) {  }
+    public func pickDue(_ picked: DisplayedMinute) {
+        update { state in
+            guard let draft = state.due, draft.saving != .storing else { return }
+            state.due?.picked = draft.allDay ? DisplayedMinute(date: picked.date, time: .midnight) : picked
+            state.refusal = nil
+        }
+    }
 
-    public func moveReminders(_ move: Bool) {  }
+    public func moveReminders(_ move: Bool) {
+        update { if let draft = $0.due, draft.saving != .storing { $0.due?.movesReminders = move } }
+    }
 
     /// Ends the edit of the due time; a save asked for still ends, and says so if it is not stored.
-    public func cancelDue() {  }
+    public func cancelDue() {
+        update { state in
+            state.due = nil
+            state.refusal = nil
+        }
+    }
 
     /// What saving the due time picked does now; nil while none is edited.
-    public var dueChange: ItemEdits.DueChange? { nil }
+    public var dueChange: ItemEdits.DueChange? { state.due.map(change) }
+
+    private func change(_ draft: DueDraft) -> ItemEdits.DueChange {
+        if draft.isMove, !draft.isChanged { return .unchanged }
+        // Another window of this device may have written these since the draft began.
+        let standing = model.standing(draft.drawn)
+        let drawn = ItemEdits.Drawn(due: standing[ItemEdits.due], reminders: standing[ItemEdits.reminders], allDay: draft.allDay)
+        return ItemEdits.dueChange(draft.picked, over: drawn, move: draft.movesReminders)
+    }
 
     /// Saves the due time picked in one patch with the reminders it moves, as the Hub's Item form does; one left as drawn
     /// writes nothing and closes the draft, which any other closes once it is stored.
-    public func saveDue() {  }
+    public func saveDue() {
+        update { state in
+            guard let draft = state.due, draft.saving != .storing else { return }
+            state.refusal = nil
+            switch change(draft) {
+            case .unchanged:
+                state.due = nil
+            case .refused(let why):
+                state.refusal = why
+            case .saves(let move):
+                var changes: [String: JSONValue] = [ItemEdits.due: ItemEdits.json(move.to)]
+                if let moved = move.reminders { changes[ItemEdits.reminders] = ItemEdits.json(moved) }
+                var asked = draft
+                asked.saving = .storing
+                state.due = asked
+                model.edit(changes, over: draft.drawn) { [weak self, asked] _, written in
+                    self?.update { state in
+                        guard state.due == asked else { return }
+                        if written == .failed { state.due?.saving = .failed } else { state.due = nil }
+                    }
+                }
+            }
+        }
+    }
 
     // MARK: -
 
@@ -299,5 +438,5 @@ public final class AgendaWindow: @unchecked Sendable {
 
 extension AgendaModel.Failure {
     /// How a line says it.
-    fileprivate var answer: AgendaWindow.Line.Answer { .failed(press) }
+    fileprivate var answer: AgendaWindow.Line.Answer { isCheck ? .failed(press) : .unsaved(press) }
 }
