@@ -112,6 +112,8 @@ class LecturesModelTest {
     private fun shownText(of: LecturesModel = model): String =
         eventually(of.note) { it?.step is Text.Shown }.let { (it!!.step as Text.Shown).body.blocks.first().text!! }
 
+    private fun turn(page: Int) = model.turned((model.material.value?.step as Step.Showing).attempt, page)
+
     private fun detail(holds: (LectureDetail) -> Boolean) = eventually(model.detail) { it != null && holds(it) }!!
 
     @Test
@@ -200,6 +202,49 @@ class LecturesModelTest {
             detail { it.files.singleOrNull()?.material is Material.Opens }
             model.close()
         }
+    }
+
+    /** As a Hub restored from a backup may hold again what it had purged. */
+    @Test
+    fun `a note purged and at the Hub again is read again`() {
+        openLecture()
+        shownText()
+        gone(HubRows.note(41, 1, NOTE))
+        eventually(model.note) { it?.step == Text.Purged }
+
+        put(HubRows.note(41, 1, NOTE))
+
+        assertEquals("연결 리스트", shownText())
+    }
+
+    @Test
+    fun `of the notes left after a purge the latest is asked for, though it is an older one`() {
+        rig.here(NEWER, body(block("a", "새로 만든 노트")))
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        openLecture()
+        assertEquals("새로 만든 노트", shownText())
+        gone(HubRows.note(42, 1, NEWER))
+        eventually(model.note) { it?.step == Text.Purged }
+        detail { it.current?.id == id(41) }
+
+        model.read(null)
+
+        assertEquals("연결 리스트", eventually(model.note) { it?.version?.id == id(41) && it.step is Text.Shown }.let { (it!!.step as Text.Shown).body.blocks.first().text })
+    }
+
+    @Test
+    fun `another Hub closes all that is open, an original on its way to be saved too`() {
+        rig.here(DECK, "원본")
+        openLecture()
+        shownText()
+        model.export(Subject.Shelved(detail { it.files.isNotEmpty() }.files.single()))
+        eventually(model.material) { it?.step == Step.Choosing }
+
+        rig.moves.value++
+
+        eventually(model.open) { it == null }
+        eventually(model.note) { it == null }
+        eventually(model.material) { it == null }
     }
 
     @Test
@@ -320,7 +365,7 @@ class LecturesModelTest {
         model.cite(Locator.Slide(1, DECK, 7))
 
         val place = eventually(model.open) { (it?.material?.place as? Place.Slide)?.counted != null }?.material?.place
-        assertEquals(0, place?.first(12))
+        assertEquals(0, (place as Place.InPages).first(12))
     }
 
     @Test
@@ -332,7 +377,7 @@ class LecturesModelTest {
         eventually(model.material) { it?.step is Step.Showing }
         assertEquals(OpenMaterial("blob:$RENDITION", "슬라이드.pptx", Place.Page(6)), model.open.value?.material)
 
-        model.turned(8)
+        turn(8)
         assertEquals(Place.Page(8), model.open.value?.material?.place)
         model.back()
         assertNull(model.open.value?.material)
@@ -374,8 +419,10 @@ class LecturesModelTest {
         shownText()
         model.view(detail { it.files.isNotEmpty() }.files.single())
         eventually(model.material) { it?.step is Step.Showing }
-        model.turned(5)
+        turn(5)
         val saved = model.open.value!!.toBundle()
+        val unfound = OpenLecture(id(1), "3주차", material = OpenMaterial(id(11), "슬라이드.pptx", Place.Page(0), unfound = 7))
+        assertEquals(unfound, lectureOf(unfound.toBundle()))
         put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
 
         val again = followed()

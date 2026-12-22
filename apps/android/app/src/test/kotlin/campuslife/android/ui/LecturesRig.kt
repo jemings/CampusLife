@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.flow
 internal class LecturesRig(private val db: CampusLifeDatabase, private val folder: File) {
     val feed = MutableStateFlow(FeedRead.WHOLE)
 
+    /** The moves to another Hub. */
+    val moves = MutableStateFlow(0)
+
     /** The Blobs asked for, in turn. */
     val asked = CopyOnWriteArrayList<String>()
 
@@ -41,7 +44,8 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             Lectures(db, UserData(db), feed),
             ::open,
             shelf::named,
-            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, feed) },
+            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed) },
+            moves,
             scope,
         )
     }

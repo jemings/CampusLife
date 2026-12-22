@@ -19,16 +19,6 @@ class OpenLectureTest {
     }
 
     @Test
-    fun `back closes the material, then the lecture, and then has nothing to close`() {
-        val once = paged.after(LectureEvent.Back)
-        val twice = once.after(LectureEvent.Back)
-
-        assertEquals(reading, once)
-        assertNull(twice)
-        assertNull(twice.after(LectureEvent.Back))
-    }
-
-    @Test
     fun `the lectures are gone back to from a material at once`() = assertNull(paged.after(LectureEvent.Left))
 
     @Test
@@ -46,12 +36,11 @@ class OpenLectureTest {
     }
 
     @Test
-    fun `the user chooses an earlier note, and the current one whichever it is by then`() {
-        assertEquals(NEWER, reading.after(LectureEvent.NoteChosen(NEWER))?.note)
+    fun `a note the user chooses is the one read before its text is here, and one that comes late does not take its place`() {
+        val chosen = reading.after(LectureEvent.NoteChosen(NEWER))
 
-        val latest = reading.after(LectureEvent.NoteChosen(null))
-        assertNull(latest?.note)
-        assertEquals(NEWER, latest.after(LectureEvent.NoteShown("s1", NEWER))?.note)
+        assertEquals(NEWER, chosen?.note)
+        assertEquals(chosen, chosen.after(LectureEvent.NoteShown("s1", NOTE)))
     }
 
     @Test
@@ -100,6 +89,25 @@ class OpenLectureTest {
         assertEquals(0, first(null, 12))
         assertEquals(0, Place.Slide(DECK, 13, Slides(12)).first(12))
         assertEquals(6, Place.Page(6).first(12))
+    }
+
+    @Test
+    fun `a slide with no page known to be its is remembered as the document opens at its start, until another opens`() {
+        val slide = Place.Slide(DECK, 7, Slides(12))
+        val opened = reading.copy(material = OpenMaterial("m1", "슬라이드.pptx", slide))
+
+        assertEquals(OpenMaterial("m1", "슬라이드.pptx", Place.Page(6)), opened.after(LectureEvent.SlidePlaced(slide, 12))?.material)
+        val unfound = opened.after(LectureEvent.SlidePlaced(slide, 13))
+        assertEquals(OpenMaterial("m1", "슬라이드.pptx", Place.Page(0), unfound = 7), unfound?.material)
+        assertEquals(7L, unfound.after(LectureEvent.Turned("m1", 3))?.material?.unfound)
+        assertNull(unfound.after(LectureEvent.MaterialOpened(OpenMaterial("m1", "슬라이드.pptx")))?.material?.unfound)
+    }
+
+    /** What a viewer tells late is of the place it was given, not of one opened or turned to since. */
+    @Test
+    fun `a slide placed late moves no other place`() {
+        assertEquals(paged, paged.after(LectureEvent.SlidePlaced(Place.Slide(DECK, 7, Slides(12)), 12)))
+        assertNull(none.after(LectureEvent.SlidePlaced(Place.Slide(DECK, 7, Slides(12)), 12)))
     }
 
     private companion object {

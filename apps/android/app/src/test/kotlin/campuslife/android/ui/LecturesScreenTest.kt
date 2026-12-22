@@ -87,6 +87,9 @@ class LecturesScreenTest {
     private lateinit var back: OnBackPressedDispatcher
     private var layout by mutableStateOf(ONE_PANE)
 
+    private val unfound = text(R.string.lectures_unfound, 7)
+    private val closed = text(R.string.materials_purged)
+
     /** What the viewer was given, each time it was drawn. */
     private val viewings = mutableListOf<Viewing>()
 
@@ -239,7 +242,7 @@ class LecturesScreenTest {
         compose.onNodeWithContentDescription(text(R.string.inbox_open_slide_named, 7)).performScrollTo().performClick()
 
         waitFor("page 7")
-        compose.onNodeWithText(UNFOUND).assertDoesNotExist()
+        compose.onNodeWithText(unfound).assertDoesNotExist()
     }
 
     /** A rendition with a page more than the deck has slides, and a deck with no extraction here to count them in. */
@@ -262,18 +265,18 @@ class LecturesScreenTest {
 
         cited.performScrollTo().performClick()
         waitFor("page 1")
-        waitFor(UNFOUND)
+        waitFor(unfound)
         compose.runOnUiThread { viewings.last().onPage(3) }
         compose.waitForIdle()
-        compose.onNodeWithText(UNFOUND).assertIsDisplayed()
+        compose.onNodeWithText(unfound).assertIsDisplayed()
 
         compose.runOnUiThread { model.close() }
         compose.waitForIdle()
-        compose.onNodeWithText(UNFOUND).assertDoesNotExist()
+        compose.onNodeWithText(unfound).assertDoesNotExist()
         store.db.cache().remove("artifact", id(13))
         compose.waitForIdle()
         cited.performScrollTo().performClick()
-        waitFor(UNFOUND)
+        waitFor(unfound)
     }
 
     /** A viewer still scrolling as another page of its document is cited. */
@@ -451,6 +454,27 @@ class LecturesScreenTest {
         compose.onNodeWithText(text(R.string.lectures_note_latest)).assertDoesNotExist()
     }
 
+    /** "최신 노트로" leads to no older note: what is left after a purge is called that. */
+    @Test
+    fun `after a purge an older note is offered as the one left`() {
+        lectureWith(block("a", "옛 노트"))
+        rig.here(NEWER, body(block("a", "새 노트")))
+        val newer = HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z")
+        put(newer)
+        openLecture(ONE_PANE)
+        waitFor("새 노트")
+
+        store.db.cache().remove(newer.entity, newer.id)
+        waitFor(text(R.string.lectures_note_gone))
+        waitFor(text(R.string.lectures_note_left))
+        compose.onNodeWithText("새 노트").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_note_latest)).assertDoesNotExist()
+
+        press(text(R.string.lectures_note_left))
+        waitFor("옛 노트")
+        compose.onNodeWithText(text(R.string.lectures_note_gone)).assertDoesNotExist()
+    }
+
     @Test
     fun `while the feed is read again nothing is said of a newer note`() {
         lectureWith(block("a", "옛 노트"))
@@ -556,11 +580,11 @@ class LecturesScreenTest {
         for (row in pdf()) store.db.cache().remove(row.entity, row.id)
         copy.delete()
         waitUntil { model.detail.value?.files?.isEmpty() == true }
-        compose.onNodeWithText(CLOSED).assertDoesNotExist()
+        compose.onNodeWithText(closed).assertDoesNotExist()
         compose.onNodeWithText("page 1").assertIsDisplayed()
 
         rig.feed.value = FeedRead.WHOLE
-        waitFor(CLOSED)
+        waitFor(closed)
         compose.onNodeWithText("page 1").assertDoesNotExist()
         onPage("본문")
         compose.onNodeWithText(text(R.string.materials_close)).performClick()
@@ -579,7 +603,7 @@ class LecturesScreenTest {
 
         for (row in pdf()) store.db.cache().remove(row.entity, row.id)
 
-        waitFor(CLOSED)
+        waitFor(closed)
         compose.onNodeWithText("page 7").assertDoesNotExist()
     }
 
@@ -682,8 +706,6 @@ class LecturesScreenTest {
 
         /** The pages of any document the viewer shows. */
         const val PAGES = 12
-        const val UNFOUND = "슬라이드 7의 쪽을 찾지 못해 처음부터 보입니다."
-        const val CLOSED = "Hub에 더는 없는 자료라 닫았습니다."
         const val TITLE = "3주차 연결 리스트"
         const val COURSE = "자료구조"
         const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"

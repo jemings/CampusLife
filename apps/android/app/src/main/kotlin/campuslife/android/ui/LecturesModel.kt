@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -58,7 +60,7 @@ interface LectureActions : MaterialActions {
     /** Back to the lectures, whatever is open. */
     fun leave()
 
-    /** Shows [version] of the note, or with null the current one. */
+    /** Shows [version] of the note; with null the latest, when that is not the one read ([LectureDetail.latestAfter]). */
     fun read(version: NoteVersion?)
 
     /** Fetches the text of the note again. */
@@ -66,6 +68,9 @@ interface LectureActions : MaterialActions {
 
     /** Opens the page, the slide or the file [locator] names, and nothing for another kind ([opens]). */
     fun cite(locator: Locator)
+
+    /** The document [slide] is in has [pages] pages. */
+    fun placed(slide: Place.Slide, pages: Int)
 
     /** Ends what is told of a citation that did not open. */
     fun dismissRefused()
@@ -80,7 +85,8 @@ internal fun opens(locator: Locator): Jump? = when (val jump = Jump.of(locator) 
 /**
  * "강의" (#179): the lectures as [data] has them, and what is open, which [OpenLecture] is and this alone changes. The text
  * of the note is read when it is first shown and kept while its session is open, so neither a fold, another tab, a copy
- * pruned nor the cache read again takes it from the reader. [fetch] is MaterialFiles.open; [materials] makes the model
+ * pruned nor the cache read again takes it from the reader. A purge does, whatever screen shows, and a move to another Hub
+ * ([moves], as SyncStore counts them) closes all. [fetch] is MaterialFiles.open; [materials] makes the model
  * that opens this session's files, given the shelf to find them on, and holds how far each came; which one is open and
  * where in it is [open]'s. [named] is MaterialShelf.named. The work runs in [scope], off the main thread in the app.
  */
@@ -89,6 +95,7 @@ class LecturesModel(
     private val fetch: (sha256: String, large: Boolean) -> Flow<Opened>,
     private val named: (sha256: String) -> MaterialShelf.Named,
     materials: (Flow<List<MaterialShelf.Entry>>) -> MaterialsModel,
+    moves: StateFlow<Int>,
     private val scope: CoroutineScope,
 ) : LectureActions {
     /** The text of [version], as far as it came. */
@@ -103,6 +110,9 @@ class LecturesModel(
 
         /** The bytes are here and are no note this build reads. */
         data object Unreadable : Text
+
+        /** The Hub purged the note, so its text is not kept. */
+        data object Purged : Text
     }
 
     /** A citation whose file does not open, and what it is here ([material]); null when it is not among the session's. */
@@ -140,6 +150,31 @@ class LecturesModel(
     private var naming: Job? = null
     private var counting: Job? = null
 
+    init {
+        val begun = moves.value
+        scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
+        scope.launch { readPurged().collect { (version, purged) -> judge(version, purged) } }
+    }
+
+    /** The note being read and whether the Hub purged it: followed whatever screen shows, and only while there is one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun readPurged(): Flow<Pair<NoteVersion, Boolean>> =
+        reading.map { it?.version }.distinctUntilChanged()
+            .flatMapLatest { version -> if (version == null) emptyFlow() else data.observePurged(version).map { version to it } }
+
+    /** Drops the text of [version] once it is [purged]; and reads it again if the Hub has it after all, as restored. */
+    private fun judge(version: NoteVersion, purged: Boolean) {
+        synchronized(lock) {
+            val now = reading.value?.takeIf { it.version == version } ?: return
+            if (purged) {
+                fetching?.cancel()
+                reading.value = Reading(version, Text.Purged)
+            } else if (now.step == Text.Purged) {
+                load(version)
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun details(): Flow<LectureDetail?> =
         now.map { it?.session }.distinctUntilChanged().flatMapLatest { if (it == null) flowOf(null) else data.observe(it) }
@@ -160,20 +195,32 @@ class LecturesModel(
     override fun back() = synchronized(lock) { if (now.value?.material != null) close() else leave() }
 
     override fun leave() {
+        synchronized(lock) { if (!saving()) forget() }
+    }
+
+    /** Drops all that is open. */
+    private fun forget() = synchronized(lock) {
+        closing()
+        fetching?.cancel()
+        reading.value = null
+        refusal.value = null
+        on(LectureEvent.Left)
+    }
+
+    override fun read(version: NoteVersion?) {
         synchronized(lock) {
-            if (saving()) return
-            closing()
-            fetching?.cancel()
-            reading.value = null
-            refusal.value = null
-            on(LectureEvent.Left)
+            if (now.value == null) return
+            val chosen = version ?: latest() ?: return
+            on(LectureEvent.NoteChosen(chosen))
+            bring(chosen)
         }
     }
 
-    override fun read(version: NoteVersion?) = synchronized(lock) {
-        on(LectureEvent.NoteChosen(version))
-        now.value?.let { noteOf(it, detail.value) }?.let(::bring)
-        Unit
+    /** Holding [lock]: what "the latest note" is now, for the one read. */
+    private fun latest(): NoteVersion? {
+        val open = now.value ?: return null
+        val read = open.note ?: return null
+        return detail.value?.takeIf { it.id == open.session }?.latestAfter(read, purged = reading.value == Reading(read, Text.Purged))
     }
 
     override fun readAgain() = synchronized(lock) { reading.value?.let { load(it.version) } ?: Unit }
@@ -219,10 +266,12 @@ class LecturesModel(
         on(LectureEvent.MaterialClosed)
     }
 
+    override fun placed(slide: Place.Slide, pages: Int) = on(LectureEvent.SlidePlaced(slide, pages))
+
     /** A viewer on its way out for another open tells of the page it had, which is not the one to show. */
-    override fun turned(page: Int) {
+    override fun turned(attempt: Int, page: Int) {
         synchronized(lock) {
-            val shown = opener.session.value?.takeIf { it.step is Step.Showing } ?: return
+            val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
             on(LectureEvent.Turned(shown.subject.key, page))
         }
     }

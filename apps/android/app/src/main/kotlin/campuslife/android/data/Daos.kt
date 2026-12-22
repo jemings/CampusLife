@@ -262,6 +262,23 @@ interface CacheDao {
     @Query("SELECT id, data AS json FROM entity_cache WHERE entity = 'recall' ORDER BY id")
     fun observeRecalls(): Flow<List<RecallRow>>
 
+    /** Whether the cache has the row [id] of [entity], again each time the cache changes. */
+    @Query("SELECT EXISTS (SELECT 1 FROM entity_cache WHERE entity = :entity AND id = :id)")
+    fun observeHas(entity: String, id: String): Flow<Boolean>
+
+    /**
+     * Whether an Attachment or an Artifact has the Blob [sha256] as its bytes, again each time the cache changes; found as
+     * [attachmentsOf] finds.
+     */
+    @Query(
+        """
+        SELECT EXISTS (SELECT 1 FROM entity_cache WHERE
+            (entity = 'attachment' AND instr(data, '"blob_sha256":"' || :sha256 || '"') > 0)
+            OR (entity = 'artifact' AND instr(data, '"content_blob":"' || :sha256 || '"') > 0))
+        """,
+    )
+    fun observeNamed(sha256: String): Flow<Boolean>
+
     /** The ids of the Hub's Relations with [end] at either end, read from the ids ([OutboxDao.reaches]), again each time the cache changes. */
     @Query(
         """

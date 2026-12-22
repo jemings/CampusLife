@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
@@ -96,7 +97,15 @@ class MaterialsModelTest {
         discard = { discarded += it },
         scope = store.scope(),
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
+        held = { held },
+        feed = feed,
     )
+
+    /** Whether a row names the Blob shown, and how much of the feed is here. */
+    private val held = MutableStateFlow(true)
+    private val feed = MutableStateFlow(FeedRead.WHOLE)
+
+    private fun turn(page: Int) = model.turned((step() as Step.Showing).attempt, page)
 
     /** What the cache knows of a cited Blob, by its sha256. */
     private val named = mutableMapOf(
@@ -206,7 +215,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         model.view(original)
 
-        model.turned(7)
+        turn(7)
         model.lost()
 
         assertEquals(7, model.session.value?.page)
@@ -214,6 +223,52 @@ class MaterialsModelTest {
         model.view(rendered)
 
         assertEquals(0, model.session.value?.page)
+    }
+
+    @Test
+    fun `a viewer that was given way to moves no page`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.view(original)
+        val before = (step() as Step.Showing).attempt
+        model.view(rendered)
+
+        model.turned(before, 7)
+
+        assertEquals(0, model.session.value?.page)
+    }
+
+    @Test
+    fun `what the viewer shows is closed once the Hub purged it, and not while that is not known`() {
+        answer(Opened.Ready(file))
+        model.view(original)
+
+        for (read in listOf(FeedRead.AGAIN, FeedRead.UNKNOWN)) {
+            feed.value = read
+            held.value = false
+            assertEquals(Step.Showing(file, 1), step())
+            held.value = true
+        }
+        feed.value = FeedRead.WHOLE
+        assertEquals(Step.Showing(file, 1), step())
+
+        held.value = false
+        runBlocking { withTimeout(10_000) { model.session.first { it?.step == Step.Purged } } }
+        assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
+    /** The user asked for the file before it was purged, and what became of the save is still to be told. */
+    @Test
+    fun `an original on its way to where the user saves it is not taken by a purge`() {
+        answer(Opened.Ready(file))
+        answer(Opened.Ready(file))
+        model.export(original)
+
+        held.value = false
+        assertEquals(Step.Choosing, step())
+        model.chosen(original.attachment.id, TARGET)
+
+        assertEquals(Step.Saved, step())
     }
 
     @Test
@@ -333,6 +388,7 @@ class MaterialsModelTest {
                 discard = {},
                 scope = scope,
                 named = { MaterialShelf.Named(null, null) },
+                held = { flowOf(true) },
             )
             again.chosen(original.attachment.id, TARGET)
             both10()
@@ -610,7 +666,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         model.cite(Jump.Page(ORIGINAL, 3))
-        model.turned(5)
+        turn(5)
 
         model.lost()
 
@@ -661,6 +717,7 @@ class MaterialsModelTest {
             {},
             store.scope(),
             { named.getValue(it) },
+            { flowOf(true) },
         )
 
         before.cite(Jump.Page(RENDITION, 0))
@@ -680,7 +737,7 @@ class MaterialsModelTest {
             reading.countDown()
             go.await()
             named.getValue(it)
-        })
+        }, { flowOf(true) })
         try {
             slow.cite(Jump.Page(RENDITION, 0))
             reading.await()

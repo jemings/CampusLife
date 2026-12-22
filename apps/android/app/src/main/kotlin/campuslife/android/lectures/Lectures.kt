@@ -54,8 +54,14 @@ data class LectureDetail(
     /** How much of the feed the rows are of: one missing is gone only when that is the whole. */
     val read: FeedRead,
 ) {
-    /** Whether [version] is a note of the session still. */
-    fun has(version: NoteVersion): Boolean = version == current || version in earlier
+    /**
+     * The latest note, to go to from [version], the one read, which the Hub purged when [purged]; null when there is none
+     * known to be later. While the feed is read again the latest one here may be an old one, and nothing is told of it.
+     * After a purge it is whatever note is left.
+     */
+    fun latestAfter(version: NoteVersion, purged: Boolean): NoteVersion? = current?.takeIf {
+        if (purged) read == FeedRead.WHOLE && it != version else read != FeedRead.AGAIN && it > version
+    }
 }
 
 /** The note the page shows: the one read, and until there is one the current. */

@@ -58,6 +58,9 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             .conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
+    /** Whether the Hub purged [note], as far as the feed tells ([purged]). */
+    fun observePurged(note: NoteVersion): Flow<Boolean> = feed.purged(db.cache().observeHas(EntityName.ARTIFACT.value, note.id))
+
     /** The content Blob of the current extraction of [blob]; off the main thread. */
     fun extractionOf(blob: String): String? =
         currentArtifact(artifacts(db.cache().artifactsOf(item = "", listOf("$BLOB$blob"))), "$BLOB$blob", ArtifactType.EXTRACTION.value)

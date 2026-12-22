@@ -275,6 +275,7 @@ class AppGraph(
             materials::open,
             MaterialShelf(db)::named,
             ::materialsModel,
+            store.moves,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }
@@ -289,6 +290,7 @@ class AppGraph(
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
+            shelf::observeNamed,
             store.feed,
         )
     }

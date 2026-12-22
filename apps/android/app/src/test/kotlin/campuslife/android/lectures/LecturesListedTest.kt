@@ -2,9 +2,11 @@ package campuslife.android.lectures
 
 import campuslife.android.data.FeedRead
 import campuslife.wire.wireJson
+import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** The order of the lectures, and what the Hub's processing_summary says of a session's note (#179). */
@@ -28,6 +30,32 @@ class LecturesListedTest {
         assertEquals(listOf("운영체제", "자료구조", null), list.courses.map { it.title })
         assertEquals(listOf(listOf("d"), listOf("h", "b", "a", "c"), listOf("f", "e")), list.courses.map { course -> course.lectures.map { it.id } })
     }
+
+    @Test
+    fun `the latest note is one made after the one read, and none while the feed is read again`() {
+        fun latest(current: NoteVersion?, read: FeedRead, purged: Boolean = false) =
+            LectureDetail("s1", lecture = null, current = current, read = read).latestAfter(note("b", 5), purged)
+
+        for (read in listOf(FeedRead.WHOLE, FeedRead.UNKNOWN)) {
+            assertEquals(note("c", 6), latest(note("c", 6), read))
+            assertEquals("made at once, the greater id", note("c", 5), latest(note("c", 5), read))
+            for (other in listOf(note("b", 5), note("a", 5), note("c", 4), null)) assertNull("$read $other", latest(other, read))
+        }
+        assertNull(latest(note("c", 6), FeedRead.AGAIN))
+    }
+
+    @Test
+    fun `after a purge the latest note is any that is left, once all was read`() {
+        fun left(current: NoteVersion?, read: FeedRead) =
+            LectureDetail("s1", lecture = null, current = current, read = read).latestAfter(note("b", 5), purged = true)
+
+        assertEquals(note("a", 4), left(note("a", 4), FeedRead.WHOLE))
+        assertNull(left(null, FeedRead.WHOLE))
+        assertNull(left(note("a", 4), FeedRead.AGAIN))
+        assertNull(left(note("a", 4), FeedRead.UNKNOWN))
+    }
+
+    private fun note(id: String, day: Int) = NoteVersion(id, "ab".repeat(32), Instant.parse("2026-03-0${day}T05:00:00Z"))
 
     private fun status(summary: String?, hasNote: Boolean = false) =
         NoteStatus.of(summary?.let { wireJson.parseToJsonElement(it).jsonObject }, hasNote)

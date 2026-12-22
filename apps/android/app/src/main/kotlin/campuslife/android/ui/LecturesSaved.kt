@@ -30,6 +30,7 @@ internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
             Bundle().apply {
                 putString(KEY, material.key)
                 putString(NAME, material.name)
+                material.unfound?.let { putLong(UNFOUND, it) }
                 when (val place = material.place) {
                     is Place.Page -> putInt(PAGE, place.page)
                     is Place.Slide -> {
@@ -54,7 +55,7 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
     val material = saved.getBundle(MATERIAL)?.let { of ->
         of.getString(KEY)?.let { key ->
             val place = of.getString(DECK)?.let { Place.Slide(it, of.getLong(SLIDE)) } ?: Place.Page(of.getInt(PAGE))
-            OpenMaterial(key, of.getString(NAME), place)
+            OpenMaterial(key, of.getString(NAME), place, unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null)
         }
     }
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
@@ -69,6 +70,7 @@ private const val BODY = "body"
 private const val CREATED_AT = "created_at"
 private const val KEY = "key"
 private const val NAME = "name"
+private const val UNFOUND = "unfound"
 private const val PAGE = "page"
 private const val DECK = "deck"
 private const val SLIDE = "slide"

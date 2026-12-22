@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -221,14 +222,17 @@ private fun MaterialPane(
     val cited = Subject.Cited.blobOf(open.key) != null
     if (session != null) {
         Column(Modifier.fillMaxSize()) {
-            if (!cited && row == null && detail?.read == FeedRead.WHOLE) {
+            if (!cited && row == null && detail?.read == FeedRead.WHOLE && session.step != Step.Purged) {
                 Text(
                     stringResource(R.string.lectures_material_gone),
                     Modifier.padding(horizontal = 16.dp),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            MaterialOpen(session, actions, onPair, onSettings, Modifier.weight(1f), viewer = { viewing, room -> Placed(open.place, viewing, room, viewer) })
+            if (open.unfound != null && session.step is Step.Showing) {
+                Text(stringResource(R.string.lectures_unfound, open.unfound), Modifier.padding(horizontal = 16.dp))
+            }
+            MaterialOpen(session, actions, onPair, onSettings, Modifier.weight(1f), viewer = { viewing, room -> Placed(open.place, viewing, actions, room, viewer) })
         }
         return
     }
@@ -251,7 +255,7 @@ private fun MaterialPane(
 
 /** [viewer] from [place]; for a slide once the slides are counted, as only then its page is known. */
 @Composable
-private fun Placed(place: Place, viewing: Viewing, modifier: Modifier, viewer: MaterialViewer) {
+private fun Placed(place: Place, viewing: Viewing, actions: LectureActions, modifier: Modifier, viewer: MaterialViewer) {
     if (place is Place.Slide && place.counted == null) {
         Column(modifier) {
             Text(stringResource(R.string.lectures_counting))
@@ -259,8 +263,17 @@ private fun Placed(place: Place, viewing: Viewing, modifier: Modifier, viewer: M
         }
         return
     }
-    val page = (place as? Place.Page)?.page ?: 0
-    viewer(Viewing(viewing.file, page, viewing.onPage, viewing.onLost, place::first, viewing.onSave), modifier)
+    // The viewer asks for the first page of as many as the document has, and then tells of each page it shows.
+    val pages = remember { IntArray(1) }
+    val onPage = { shown: Int ->
+        if (place is Place.Slide) actions.placed(place, pages[0])
+        viewing.onPage(shown)
+    }
+    val first = { count: Int ->
+        pages[0] = count
+        (place as? Place.InPages)?.first(count) ?: 0
+    }
+    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.onSave), modifier)
 }
 
 /** The page of [open]: what is to be known of it, its note, the notes before, and [alone] in the window all it has. */
@@ -287,7 +300,7 @@ private fun Page(
         state.requestScrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        StatusArea(toldOf(open, detail, refused, actions, onLatest = { read(null) }), each = true)
+        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }), each = true)
         val words = locatorWords()
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag(LECTURE_PAGE),
@@ -329,7 +342,14 @@ private fun Page(
 
 /** What the user is to know of the lecture whatever part of its page shows. */
 @Composable
-private fun toldOf(open: OpenLecture, detail: LectureDetail?, refused: Refused?, actions: LectureActions, onLatest: () -> Unit): List<StatusLine> {
+private fun toldOf(
+    open: OpenLecture,
+    detail: LectureDetail?,
+    reading: Reading?,
+    refused: Refused?,
+    actions: LectureActions,
+    onLatest: () -> Unit,
+): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     return buildList {
         if (detail != null && (detail.lecture == null || detail.read == FeedRead.AGAIN)) {
@@ -350,10 +370,11 @@ private fun toldOf(open: OpenLecture, detail: LectureDetail?, refused: Refused?,
             )
         }
         val read = open.note
-        if (detail != null && read != null && read != detail.current) {
-            val gone = !detail.has(read) && detail.read == FeedRead.WHOLE
-            if (gone || detail.current != null) {
-                add(StatusLine("note:$gone:${detail.current?.id}") { NotCurrent(gone, detail.current != null, onLatest, line) })
+        if (read != null) {
+            val purged = reading == Reading(read, LecturesModel.Text.Purged)
+            val latest = detail?.latestAfter(read, purged)
+            if (purged || latest != null) {
+                add(StatusLine("note:$purged:${latest?.id}") { NotCurrent(read, purged, latest, onLatest, line) })
             }
         }
         if (detail?.unsent == true) add(StatusLine("unsent") { Text(stringResource(R.string.lectures_unsent), line) })
@@ -372,12 +393,14 @@ private fun toldOf(open: OpenLecture, detail: LectureDetail?, refused: Refused?,
     }
 }
 
-/** That the note read is not the current one, or is [gone] from the Hub, and what shows the current, when there is one ([other]). */
+/** That the note [read] is not the latest, or was [purged] at the Hub, and what shows [latest], which after a purge may be an older one. */
 @Composable
-private fun NotCurrent(gone: Boolean, other: Boolean, onLatest: () -> Unit, modifier: Modifier) {
+private fun NotCurrent(read: NoteVersion, purged: Boolean, latest: NoteVersion?, onLatest: () -> Unit, modifier: Modifier) {
     Column(modifier) {
-        Text(stringResource(if (gone) R.string.lectures_note_gone else R.string.lectures_note_earlier))
-        if (other) TextButton(onClick = onLatest) { Text(stringResource(R.string.lectures_note_latest)) }
+        Text(stringResource(if (purged) R.string.lectures_note_gone else R.string.lectures_note_earlier))
+        if (latest != null) {
+            TextButton(onClick = onLatest) { Text(stringResource(if (latest > read) R.string.lectures_note_latest else R.string.lectures_note_left)) }
+        }
     }
 }
 
@@ -407,6 +430,8 @@ private fun NoteHead(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             is LecturesModel.Text.Unavailable -> Unavailable(step.reason, actions::readAgain, onClose = null, onPair, onSettings)
+            // It is told above the note, wherever in it the page is.
+            LecturesModel.Text.Purged -> Unit
             LecturesModel.Text.Unreadable -> Text(stringResource(R.string.lectures_note_unreadable))
             is LecturesModel.Text.Shown -> {
                 for (warning in step.body.warnings) Text(wordsOf(warning), color = MaterialTheme.colorScheme.error)

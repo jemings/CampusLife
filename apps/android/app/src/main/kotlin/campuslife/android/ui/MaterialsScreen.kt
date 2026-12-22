@@ -273,7 +273,7 @@ fun MaterialSessionView(
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }
         }
-        if (removed) Text(stringResource(R.string.materials_removed), color = MaterialTheme.colorScheme.error)
+        if (removed && session.step != Step.Purged) Text(stringResource(R.string.materials_removed), color = MaterialTheme.colorScheme.error)
         when (val step = session.step) {
             is Step.Fetching -> {
                 val progress = step.progress
@@ -288,7 +288,7 @@ fun MaterialSessionView(
             }
             is Step.Showing -> key(step.attempt) {
                 viewer(
-                    Viewing(step.file, session.page, actions::turned, actions::lost) { actions.export(session.subject) },
+                    Viewing(step.file, session.page, { page -> actions.turned(step.attempt, page) }, actions::lost) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -309,6 +309,7 @@ fun MaterialSessionView(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Step.Saved -> Text(stringResource(R.string.materials_saved))
+            Step.Purged -> Text(stringResource(R.string.materials_purged), color = MaterialTheme.colorScheme.error)
             Step.NotSaved -> {
                 Text(stringResource(R.string.materials_not_saved), color = MaterialTheme.colorScheme.error)
                 Button(onClick = actions::retry) { Text(stringResource(R.string.materials_retry)) }
