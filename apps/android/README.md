@@ -22,11 +22,11 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 | `databases/campuslife.db` | Room. sync 상태(`meta`), Hub에서 받은 행(`entity_cache`), Mutation Outbox, Blob 전송 상태, 이 휴대폰에서 만든 Capture |
 | `filesDir/blobs/<sha256>` | 원본 사본. sha256마다 파일 하나이고, 같은 바이트를 담은 Attachment가 여럿이어도 하나입니다 |
 | `filesDir/hub-copies/<sha256>` | Hub에서 받아 둔 자료 사본. 받는 중인 것은 `<sha256>.part`입니다. 아래 "Hub에서 받은 자료" |
-| `filesDir/recordings/<capture id>/` | 진행 중이거나 아직 봉인하지 못한 녹음. 세그먼트 `seg-00000.m4a`부터와 journal `recording.json` |
+| `filesDir/recordings/<capture id>/` | 진행 중이거나 아직 봉인하지 못한 녹음. 세그먼트 `seg-00000.m4a`부터와 journal `recording.json`. DB를 새로 만들어 되살리는 녹음의 폴더에는 새 Capture의 id를 적은 `revived-as`도 있습니다 |
 | `filesDir/recordings/recovered.json` | "복구된 녹음" 목록. 이 휴대폰에서만 보입니다 |
 | `noBackupFilesDir/hub-link` | Hub 연결 정보(Hub 주소, hub_id, device_id, 토큰). Keystore 키로 봉인합니다 |
 | `noBackupFilesDir/pairing-secrets` | 이 휴대폰이 보낸 pairing secret의 SHA-256. 같은 secret을 두 번 보내지 않으려고 둡니다(D23) |
-| 작업 중의 임시 파일(평문) | 사진을 찍는 동안 `cacheDir/photo-*.jpg`, 원본을 복사하는 동안 `filesDir/blobs/incoming-*.part`, journal과 복구 목록을 쓰는 동안 `filesDir/recordings/` 아래의 `*.json.partial`. 일이 끝나면 지우거나 제 이름으로 바꾸지만, 그 사이에 프로세스가 죽으면 남을 수 있습니다. `incoming-*.part`는 다음 sync pass 뒤의 정리가 지웁니다 |
+| 작업 중의 임시 파일(평문) | 사진을 찍는 동안 `cacheDir/photo-*.jpg`, 원본을 복사하는 동안 `filesDir/blobs/incoming-*.part`, journal, 복구 목록, `revived-as`를 쓰는 동안 `filesDir/recordings/` 아래의 `*.json.partial`과 `revived-as.partial`. 일이 끝나면 지우거나 제 이름으로 바꾸지만, 그 사이에 프로세스가 죽으면 남을 수 있습니다. `incoming-*.part`는 다음 sync pass 뒤의 정리가 지웁니다 |
 | SharedPreferences `sync`·`alarm-settings`·`alarms` | 아래 "설정"과 "수업 전 알림" |
 
 ## 설정
@@ -61,7 +61,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 
 - 사진 찍기, 파일 가져오기(시스템 파일 선택기), "최근에 담은 것" 목록, 그리고 Hub에서 받아 보는 "Hub의 자료"(아래)가 있습니다.
 - 목록은 이 휴대폰에서 만든 Capture 최근 50개를 종류(녹음·사진·공유·가져오기·기타), 만든 시각(Asia/Seoul, `M/d HH:mm`), 전송 상태로 보입니다.
-- 전송 상태는 여섯 가지입니다: 보낼 차례, 올리는 중, 다시 시도 대기, 보냄, 확인 필요, 이전 Hub에 보냄.
+- 전송 상태는 여섯 가지입니다: 보낼 차례, 올리는 중, 다시 시도 대기, 보냄, 확인 필요, 이전 Hub에 보냄. 아직 봉인하지 않은 Capture에는 전송 상태가 없습니다. 진행 중인 녹음이면 상태 줄과 같은 말(예: "자료구조 녹음 중")을, 아니면 "아직 저장하지 않음"을 보입니다.
 - **이전 Hub에 보냄:** 다른 Hub로 다시 연결하기 전에 이전 Hub가 받은 Capture입니다. 새 Hub로 다시 보내지 않고, 자동 정리에서 빠지며, "공간 확보"로만 지울 수 있습니다.
 - 녹음 중에 앱 안에서 찍은 사진은 그 녹음 Capture에 들어가고, 이 탭은 "녹음 중입니다. 찍은 사진은 이 녹음에 들어갑니다."를 보입니다. 찍는 사이에 녹음이 끝났으면 사진은 따로 Capture가 되어 그 녹음의 세션을 링크하고 녹음의 `cloud_policy`를 따릅니다. 녹음 밖의 사진은 사진 하나로 된 Capture가 되고 `local_only`입니다.
 
@@ -184,8 +184,8 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 - 마이크 foreground service(`foregroundServiceType="microphone"`)에서 녹음합니다. 녹음하는 동안 알림이 떠 있습니다.
 - AAC 64 kbit/s, 44.1 kHz입니다(한 시간에 약 29 MB). 세그먼트는 2,400,000바이트(64 kbit/s로 5분)에서 다음 파일로 넘어갑니다. MediaRecorder가 크기로 회전하므로 세그먼트 하나는 약 5분입니다(실기기 확인은 #53).
 - 진행 중인 녹음은 `filesDir/recordings/<capture id>/`에 세그먼트와 journal(`recording.json`: 과목, cloud policy, 시작 시각, 타임라인)로 남습니다. 폴더 이름이 capture id입니다. 녹음을 마치면 세그먼트를 원본 사본으로 옮겨 봉인하고 폴더를 지웁니다.
-- **프로세스가 죽은 녹음:** 서비스는 `START_NOT_STICKY`라 시스템이 다시 시작하지 않습니다. 앱 프로세스가 새로 시작될 때(예: 설정에서 강제 종료한 뒤 다시 엶) 백그라운드 스레드가 남은 폴더에서 녹음을 봉인합니다. 쓰던 세그먼트도 넣고, 0바이트 파일은 버리며, 타임라인은 `stop` 없이 끝납니다. 이렇게 봉인한 녹음은 "복구된 녹음"으로 보이고, "확인"을 누르면 목록(`recovered.json`)에서 빠집니다. journal을 읽지 못한 녹음은 `blocked`로 봉인하고, "복구된 녹음"에는 나오지 않습니다.
-- **저장하지 못한 녹음:** 저장 공간이 가득 차는 등으로 봉인이 실패하면 폴더를 그대로 두고 "녹음 N개를 저장하지 못했습니다. 저장 공간을 확보하면 앱이 다시 시작될 때 다시 저장합니다."를 보입니다. 사용자는 공간을 확보한 뒤 앱 프로세스를 새로 시작합니다(예: 설정에서 강제 종료한 뒤 다시 엶). 그때 같은 복구가 다시 봉인합니다.
+- **프로세스가 죽은 녹음:** 서비스는 `START_NOT_STICKY`라 시스템이 다시 시작하지 않습니다. 앱 프로세스가 새로 시작될 때(예: 설정에서 강제 종료한 뒤 다시 엶) 백그라운드 스레드가 남은 폴더에서 녹음을 봉인합니다. 쓰던 세그먼트도 넣고, 0바이트 파일은 버리며, 타임라인은 `stop` 없이 끝납니다. 이렇게 봉인한 녹음은 "복구된 녹음"으로 보이고, "확인"을 누르면 목록(`recovered.json`)에서 빠집니다. journal을 읽지 못한 녹음은 `blocked`로 봉인하고, "복구된 녹음"에는 나오지 않습니다. Capture 행이 DB와 함께 사라진 녹음은 새 Capture로 봉인합니다. 강의 세션은 연결하지 않고, 메모에 "되살린 녹음"과 시작 시각(journal을 읽지 못하면 "시작 시각을 알 수 없음")을 적습니다.
+- **저장하지 못한 녹음:** 저장 공간이 가득 차는 등으로 봉인이 실패하면 폴더를 그대로 두고 "녹음 N개를 저장하지 못했습니다. 저장 공간을 확보하면 앱이 다시 시작될 때 다시 저장합니다."를 보입니다. 사용자는 공간을 확보한 뒤 앱 프로세스를 새로 시작합니다(예: 설정에서 강제 종료한 뒤 다시 엶). 그때 같은 복구가 다시 봉인합니다. 폴더에 닿지 못하거나 목록을 읽지 못한 녹음도 저장하지 못한 녹음으로 셉니다.
 
 ## 수업 전 알림과 리마인더 (D19, D25)
 
