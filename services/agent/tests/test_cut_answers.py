@@ -605,13 +605,13 @@ async def test_reading_the_pages_again_goes_by_the_policy_and_the_route_set_now(
             await hub.core.db.write(another_model)
             await read_again(client, await client.get("/"))
             await hub.settle()
-            await client.post(f"/jobs/{held.id}/retry", headers=ORIGIN)
+            retried = await client.post(f"/jobs/{held.id}/retry", headers=ORIGIN)
             await hub.settle()
         current = await hub.core.db.read(lambda snap: artifacts.current(snap, first["subject_ref"], OCR_TEXT))
         old = next(job for job in await hub.jobs(OCR) if job.id == held.id)
     assert (held.outcome_code, sent) == (OutcomeCode.POLICY_BLOCKED, 2)
     assert current["model"] == "another-model" and len(hub.sent(Capability.SEE)) == 3
-    assert old.state is JobState.FAILED and old.error == lectures.READ_SINCE
+    assert (old.state, old.error, retried.status_code) == (JobState.CANCELLED, lectures.SUPERSEDED, 409)
 
 
 async def test_reading_the_pages_again_tries_a_blocked_reading_of_them_again_rather_than_starting_another(tmp_path):
