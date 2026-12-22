@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -32,11 +34,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -126,8 +131,9 @@ fun HomeScreen(
 }
 
 /**
- * One column with "녹음 시작" below it, by the thumb, wherever it is scrolled to (decision 18); or, with room for two
- * panes, today's classes beside the "할 일" list. A row of the list is read here and changed there (decision 17).
+ * One column with "녹음 시작" below it, by the thumb, wherever it is scrolled to (decision 18), unless that leaves the list
+ * too little to scroll in; or, with room for two panes, today's classes beside the "할 일" list. A row of the list is read
+ * here and changed there (decision 17).
  */
 @Composable
 fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modifier: Modifier = Modifier) {
@@ -147,15 +153,35 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
             }
         }
     } else {
-        Column(modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
-                item(key = "first") { First(shown, actions) }
-                quickActions(shown, actions)
-                counts(shown, actions)
-                rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
+        val scrolled = rememberLazyListState()
+        val below = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        BelowIfRoom(modifier, below = { RecordButton(shown, actions, below) }) { fits ->
+            Column(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(HOME_LIST), scrolled, padding, verticalArrangement = apart) {
+                    item(key = "first") { First(shown, actions) }
+                    if (!fits) item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
+                    quickActions(shown, actions)
+                    counts(shown, actions)
+                    rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
+                }
+                if (fits) RecordButton(shown, actions, below)
             }
-            RecordButton(shown, actions, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         }
+    }
+}
+
+/**
+ * [content], told whether [below] fits under a list that keeps [LEAST_LIST]. Only its height is asked of [below]: it is
+ * never placed, and no screen reader finds it.
+ */
+@Composable
+private fun BelowIfRoom(modifier: Modifier, below: @Composable () -> Unit, content: @Composable (fits: Boolean) -> Unit) {
+    SubcomposeLayout(modifier.fillMaxSize()) { room ->
+        val height = subcompose("below") { Box(Modifier.clearAndSetSemantics {}) { below() } }
+            .single().measure(Constraints(maxWidth = room.maxWidth)).height
+        val fits = room.maxHeight - height >= LEAST_LIST.roundToPx()
+        val placed = subcompose("content") { content(fits) }.single().measure(room)
+        layout(placed.width, placed.height) { placed.place(0, 0) }
     }
 }
 
@@ -311,6 +337,9 @@ private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZ
 private val DAY_AND_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d(E) HH:mm", Locale.KOREAN).withZone(ZoneId.of(DISPLAY_ZONE))
 
 private const val TITLE_LINES = 2
+
+/** A touch area scrolled fully into sight, with as much again to drag by. */
+private val LEAST_LIST = 96.dp
 
 const val HOME_LIST = "home-list"
 const val HOME_RECORD = "home-record"

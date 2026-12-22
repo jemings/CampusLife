@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.WindowInsetsRulers
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -78,10 +79,16 @@ fun AppShell(
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current)) {
             if (!layout.rail) TopRow(shown, onGo)
-            status()
+            // At most half of what is left, and scrolled in it, so that a destination has room in the lowest window.
+            Box(Modifier.atMostHalf().verticalScroll(rememberScrollState())) { status() }
             content()
         }
     }
+}
+
+private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->
+    val placed = measurable.measure(room.copy(maxHeight = room.maxHeight / 2))
+    layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
 /**
