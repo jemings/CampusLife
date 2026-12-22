@@ -252,6 +252,11 @@ final class AgendaAppTests {
         window.state.line(over: services.agenda.state).map(AgendaRows.text)
     }
 
+    /// Whether window says failed and drew it since before: a window keeps the failures it drew in its state.
+    func drew(_ failed: String, in window: AgendaWindowScreen, since before: AgendaWindow.State) -> Bool {
+        says(window) == failed && window.state != before
+    }
+
     /// "할 일" of window drawn on the simulator's screen, as in a window of the app in phase.
     func draw(_ window: AgendaWindowScreen, in phase: ScenePhase) -> AnyView {
         AnyView(
@@ -286,17 +291,17 @@ final class AgendaAppTests {
         defer { shown.forEach { $0.0.isHidden = true } }
         let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
 
-        first.check(row)
-        #expect(try await eventually { says(second) == failed && !told.texts.isEmpty })
-        #expect(told.texts == [failed])
+        for times in 1...2 {
+            let before = (first.state, second.state)
+            first.check(row)
+            #expect(try await eventually { drew(failed, in: first, since: before.0) && drew(failed, in: second, since: before.1) })
+            #expect(told.texts == Array(repeating: failed, count: times))
+        }
 
-        first.check(row)
-        #expect(try await eventually { told.texts.count >= 2 })
-        #expect(told.texts == [failed, failed])
-
+        // The list takes that the failure was seen in a later turn.
         first.leave()
         first.enter()
-        #expect(says(first) == nil)
+        #expect(try await eventually { says(first) == nil })
         #expect(says(second) == failed)
     }
 
@@ -314,7 +319,7 @@ final class AgendaAppTests {
         host.view.layoutIfNeeded()
 
         window.check(row)
-        #expect(try await eventually { says(window) != nil && services.agenda.state.storing.isEmpty })
+        #expect(try await eventually { says(window) == "'트리 복습' 저장하지 못했습니다. 다시 누르세요." })
         #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
 
         host.rootView = draw(window, in: .active)

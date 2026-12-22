@@ -332,8 +332,10 @@ final class CampusLifeUITests: XCTestCase {
 
         open(app, section: "notes")
         comes()
+        // Its detail is read from the store as it opens, so it shows only once the pass that held the store ended.
+        openLecture(app)
         open(app, section: "inbox")
-        expect(app, element(app, "inbox.accept"), "the pass did not end")
+        expect(app, element(app, "inbox.accept"), "the Inbox does not open")
         open(app, section: "agenda")
         let failed = element(app, "agenda.failed")
         expect(app, failed, "the check that failed was never said")
