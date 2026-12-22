@@ -117,7 +117,7 @@ fun Playing.after(event: PlayEvent): Playing = if (this == Playing.Unplayable) t
     PlayEvent.NotHere -> if (this is Playing.Waiting) Playing.Paused(if (goingOn) Stop.NEXT else null) else this
     PlayEvent.Failed -> Playing.Unplayable
     // One that rests has nothing to be told: it plays when asked.
-    PlayEvent.Died -> if (this is Playing.Paused) this else Playing.Paused(Stop.BROKE_OFF)
+    PlayEvent.Died -> Playing.Paused(Stop.BROKE_OFF)
 }
 
 /** Where [ms] of the recording is; null when no part here has it (Recording.place). */
