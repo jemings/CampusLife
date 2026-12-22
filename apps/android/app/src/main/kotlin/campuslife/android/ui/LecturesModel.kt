@@ -227,7 +227,7 @@ class LecturesModel(
 
     override fun cite(locator: Locator) {
         when (val jump = opens(locator)) {
-            is Jump.Page -> cite(jump.blob, Place.Page(jump.page))
+            is Jump.Page -> cite(jump.blob) { name -> OpenMaterial(Subject.Cited.keyOf(jump.blob), name, Place.Page(jump.page)) }
             is Jump.Slide -> citeFile(jump.blob, Place.Slide(jump.blob, jump.slide))
             else -> jump?.let { citeFile(it.blob, Place.Page(0)) }
         }
@@ -296,14 +296,14 @@ class LecturesModel(
             val material = open.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
             when (val blob = Subject.Cited.blobOf(material.key)) {
                 null -> found.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }
-                    ?.let { view(Subject.Shelved(it), material.place) }
-                else -> cite(blob, material.place)
+                    ?.let { view(Subject.Shelved(it), material) }
+                else -> cite(blob) { material }
             }
         }
     }
 
-    /** Opens the PDF Blob [blob] a citation names, itself, once its file's name is read. */
-    private fun cite(blob: String, place: Place) = synchronized(lock) {
+    /** Opens the PDF Blob [blob] a citation names, itself, once its file's name is read, as [material] has it of that name. */
+    private fun cite(blob: String, material: (name: String?) -> OpenMaterial) = synchronized(lock) {
         naming?.cancel()
         naming = scope.launch(start = CoroutineStart.LAZY) {
             val job = coroutineContext.job
@@ -311,7 +311,7 @@ class LecturesModel(
             synchronized(lock) {
                 if (naming !== job || !job.isActive) return@launch
                 naming = null
-                view(Subject.Cited(blob, file.name, file.mediaType), place)
+                view(Subject.Cited(blob, file.name, file.mediaType), material(file.name))
             }
         }.also { it.start() }
     }
@@ -322,13 +322,17 @@ class LecturesModel(
         if (entry?.material is Material.Opens) view(Subject.Shelved(entry), place) else refusal.value = Refused(entry?.material)
     }
 
-    private fun view(subject: Subject, place: Place) {
+    private fun view(subject: Subject, place: Place) = view(subject, OpenMaterial(subject.key, subject.name, place))
+
+    /** Opens [subject] as [material] has it: one a process before had open keeps all that was known of it. */
+    private fun view(subject: Subject, material: OpenMaterial) {
         synchronized(lock) {
             if (saving() || now.value == null) return
             naming?.cancel()
             refusal.value = null
-            on(LectureEvent.MaterialOpened(OpenMaterial(subject.key, subject.name, place)))
+            on(LectureEvent.MaterialOpened(material))
             opener.view(subject)
+            val place = material.place
             if (place is Place.Slide && place.counted == null) count(place.deck)
         }
     }

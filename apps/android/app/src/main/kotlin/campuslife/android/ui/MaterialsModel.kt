@@ -137,9 +137,12 @@ class MaterialsModel(
          * the type the cache knows it as; null when it knows none.
          */
         data class Cited(val blob: String, override val name: String?, val mediaType: String? = null) : Subject {
-            override val key: String get() = CITED + blob
+            override val key: String get() = keyOf(blob)
 
             companion object {
+                /** The key of the cited subject of [blob]. */
+                fun keyOf(blob: String): String = CITED + blob
+
                 /** The Blob of the cited subject whose key is [key]; null for a shelf file's. */
                 fun blobOf(key: String): String? = key.takeIf { it.startsWith(CITED) }?.removePrefix(CITED)
             }
