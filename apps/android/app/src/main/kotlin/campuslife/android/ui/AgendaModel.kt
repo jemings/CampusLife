@@ -95,6 +95,7 @@ class AgendaModel(
     /** Closes what is open, the Item or the create form, as the back key does (#15 decision 19). */
     fun close() {
         closeItem()
+        creator.clear()
     }
 
     private fun closeItem() {

@@ -54,7 +54,7 @@ fun Panes(
 /** A screen reader reads a pane to its end before the next: side by side they are otherwise read across, line by line. */
 @Composable
 private fun Pane(tag: String, content: @Composable () -> Unit) {
-    Box(Modifier.testTag(tag)) { content() }
+    Box(Modifier.testTag(tag).semantics { isTraversalGroup = true }) { content() }
 }
 
 /** What is alone in a destination lies on the wider side of a [hinge] that parts the window, so that none of it is on it. */
@@ -77,7 +77,7 @@ private data class Side(val from: Int, val to: Int) {
 }
 
 /** Where what is laid out begins in the window, whose measure the hinge's place is given in. */
-private fun Placeable.PlacementScope.left(): Float = 0f
+private fun Placeable.PlacementScope.left(): Float = coordinates?.positionInWindow()?.x ?: 0f
 
 /** The two sides of [hinge], when it lies within [width] from [left]. */
 private fun parted(left: Float, width: Int, hinge: Rect?): Pair<Side, Side>? {

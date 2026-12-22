@@ -61,6 +61,7 @@ class ItemCreator(
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
     fun start() {
+        onStart()
         opened.update { it ?: Form(forms.incrementAndGet(), ItemCreate.Draft()) }
     }
 
