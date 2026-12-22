@@ -5,7 +5,7 @@ import Wire
 /// "강의" as the screens observe it (#16 PR8d decision 12): the sessions by course and the notes forked from lecture
 /// notes, shared by every window; each 강의 상세 reads its own session through detailScreen() (orchestrator decision
 /// 2026-12-16), so opening or leaving one in a window never changes another window's. A pass reaches every 강의 상세
-/// from here, not through a view (re-review row 1). The views take this state and a jump closure only, so #15 can lay
+/// from here, not through a view (re-review row 1). The views take this state and a jump closure only, so #178 can lay
 /// them out otherwise.
 @MainActor
 final class LecturesScreen: ObservableObject {
