@@ -86,6 +86,9 @@ CREATES = {Entity.ITEM: create_item, Entity.TAG: _create_tag, Entity.RELATION: c
 
 
 def create(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
+    """The contract may name an entity this Hub does not make yet, and so has no Entity for."""
+    if mutation["entity"] not in CREATES:
+        return Rejected(Reason.UNSUPPORTED_ENTITY)
     ref = EntityRef(Entity(mutation["entity"]), mutation["id"])
     return CREATES[ref.entity](tx, ref, mutation["data"])
 

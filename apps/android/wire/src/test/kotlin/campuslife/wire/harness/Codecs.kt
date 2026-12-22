@@ -33,6 +33,7 @@ import campuslife.wire.Platform
 import campuslife.wire.Priority
 import campuslife.wire.Progress
 import campuslife.wire.Proposal
+import campuslife.wire.Recall
 import campuslife.wire.Relation
 import campuslife.wire.StoredBlob
 import campuslife.wire.Suggestion
@@ -86,6 +87,8 @@ private val typed: Map<String, Codec<*>> = mapOf(
     "common/cloud_policy" to Codec(CloudPolicy.serializer()),
     "common/entity_ref" to Codec(String.serializer()),
     "common/error" to Codec(ErrorBody.serializer()),
+    "common/evidence_refs" to Codec(JsonArray.serializer()),
+    "common/forked_from_artifact" to Codec(String.serializer()),
     "common/instant" to Codec(InstantSerializer),
     "common/int64" to Codec(Long.serializer()),
     "common/local_date" to Codec(LocalDay.serializer()),
@@ -109,6 +112,7 @@ private val typed: Map<String, Codec<*>> = mapOf(
     "mutation/batch_response" to Codec(MutationResults.serializer()),
     "mutation/mutation" to Codec(MutationSerializer, ::typedMutation),
     "mutation/result" to Codec(MutationResult.serializer()),
+    "recall/recall" to Codec(Recall.serializer()),
     "relation/relation" to Codec(Relation.serializer()),
     "sync/changes_page" to Codec(ChangesPage.serializer()) { it.copy(changes = it.changes.map(::typedChange)) },
     "sync/changes_query" to Codec(ChangesQuery.serializer()),

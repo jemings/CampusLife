@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/common/forked_from_artifact.json",
+  "title": "Forked from Artifact",
+  "description": "id of the Artifact the Item was forked from (D9): the AI note a user's note or flashcards were made of.",
+  "$ref": "uuid.json"
+}

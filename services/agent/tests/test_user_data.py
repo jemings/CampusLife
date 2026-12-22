@@ -265,6 +265,19 @@ async def test_an_op_that_does_not_apply_to_the_entity_is_unsupported_entity(db,
     assert await apply(db, device, unsupported) == [{"mutation_id": unsupported["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
 
 
+async def test_a_create_of_an_entity_this_hub_does_not_make_yet_is_refused_and_the_rest_of_its_batch_applies(db, device):
+    """#66 PR1: the contract has recall before the Hub does."""
+    task, recall, course = mutation("create_task"), mutation("create_recall"), mutation("create_course")
+
+    refused = {"mutation_id": recall["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}
+    assert await apply(db, device, recall) == [refused]
+    assert await feed(db) == []
+
+    results = await apply(db, device, task, {**recall, "mutation_id": new_id()}, {**course, "id": OTHER_ITEM})
+    assert [result["result"] for result in results] == ["applied", "rejected", "applied"]
+    assert set(rows(await feed(db), "item")) == {task["id"], OTHER_ITEM}
+
+
 async def link_capture(db, device):
     """A link Capture: no Attachment, so its own cloud_policy is the one a patch writes (#187 decision 5)."""
     capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "url": "https://example.edu/notice/42",
@@ -622,16 +635,19 @@ async def test_a_patch_moving_the_start_past_the_end_is_rejected_as_schema(db, d
     assert outcome(result) == {"result": "rejected", "reason": "schema"}
 
 
-@pytest.mark.parametrize(("kind", "fields", "result"), [
-    ("task", {"progress": "planned"}, {"result": "rejected", "reason": "schema"}),
-    ("assignment", {"course_id": OTHER_ITEM, "progress": "planned"}, {"result": "applied", "applied_fields": ["fields.progress"]}),
+@pytest.mark.parametrize(("kind", "fields", "removes", "result"), [
+    ("task", {"progress": "planned"}, "progress", {"result": "rejected", "reason": "schema"}),
+    ("assignment", {"course_id": OTHER_ITEM, "progress": "planned"}, "progress", {"result": "applied", "applied_fields": ["fields.progress"]}),
+    ("assignment", {"course_id": OTHER_ITEM}, "course_id", {"result": "rejected", "reason": "schema"}),
+    ("exam", {"course_id": OTHER_ITEM}, "course_id", {"result": "rejected", "reason": "schema"}),
+    ("flashcard", {"course_id": OTHER_ITEM}, "course_id", {"result": "applied", "applied_fields": ["fields.course_id"]}),
 ])
-async def test_removing_progress_is_up_to_whether_the_kind_requires_it(db, device, kind, fields, result):
-    """#10 decision 5: progress is shared, required by a task and optional for an assignment, so the contract lets a
-    patch remove it and the Hub judges the Item it would leave."""
+async def test_removing_a_shared_field_is_up_to_whether_the_kind_requires_it(db, device, kind, fields, removes, result):
+    """progress is required by a task and optional for an assignment (#10 decision 5), course_id is optional for a
+    flashcard alone (#66), so the contract lets a patch remove either and the Hub judges the Item it would leave."""
     await apply(db, device, task(kind=kind, fields=fields))
 
-    [removed] = await apply(db, device, patch_item(fields__progress={"from": "planned", "to": None}))
+    [removed] = await apply(db, device, patch_item(**{f"fields__{removes}": {"from": fields[removes], "to": None}}))
 
     assert outcome(removed) == result
 

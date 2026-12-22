@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.wire.AcceptSuggestion
 import campuslife.wire.CommitCapture
 import campuslife.wire.CreateItem
+import campuslife.wire.CreateRecall
 import campuslife.wire.CreateRelation
 import campuslife.wire.CreateTag
 import campuslife.wire.Delete
@@ -58,6 +59,7 @@ private fun target(mutation: Mutation): Pair<String, String> = when (mutation) {
     is CreateItem -> EntityName.ITEM.value to mutation.id
     is CreateRelation -> EntityName.RELATION.value to mutation.id
     is CreateTag -> EntityName.TAG.value to mutation.id
+    is CreateRecall -> EntityName.RECALL.value to mutation.id
     is Patch -> mutation.entity.wireName() to mutation.id
     is Delete -> mutation.entity.wireName() to mutation.id
     is Restore -> mutation.entity.wireName() to mutation.id

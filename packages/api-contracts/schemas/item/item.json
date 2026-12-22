@@ -8,7 +8,7 @@
   "properties": {
     "id": { "$ref": "../common/uuid.json", "x-owner": "client" },
     "kind": {
-      "description": "Known kinds are the MVP term, course, lecture_session, note, task, assignment and exam and the later event, announcement, opportunity and organization; more arrive additively.",
+      "description": "Known kinds are the MVP term, course, lecture_session, note, task, assignment and exam and the later event, announcement, opportunity, organization and flashcard; more arrive additively.",
       "type": "string",
       "pattern": "^[a-z][a-z_]*$",
       "x-owner": "client"
@@ -23,7 +23,7 @@
     "fields": { "description": "Kind-specific members, checked against item/fields/<kind> for the known kinds.", "type": "object", "x-owner": "user" },
     "rev": { "description": "change_seq of the row's last write (D3).", "$ref": "../common/int64.json#/$defs/non_negative", "x-owner": "hub" },
     "deleted_at": { "$ref": "../common/instant.json", "x-owner": "hub" },
-    "evidence_purged_at": { "description": "When a purge (U2) removed the Artifact this note was forked from (fields.forked_from_artifact): the note stays, its evidence links are gone, and the Hub keeps the Artifact id as it was.", "$ref": "../common/instant.json", "x-owner": "hub" },
+    "evidence_purged_at": { "description": "When a purge (U2) removed the Artifact this Item was forked from (fields.forked_from_artifact): the Item stays, its evidence links are gone, and the Hub keeps the Artifact id as it was.", "$ref": "../common/instant.json", "x-owner": "hub" },
     "processing_summary": { "description": "How the Hub's jobs about the row stand (#8 decision 13).", "$ref": "../sync/changes_page.json#/$defs/processing_summary", "x-owner": "hub" },
     "status": { "description": "Removed from the common columns (U4); refused even in this open shape so it does not come back by accident.", "not": {} }
   },
@@ -56,7 +56,8 @@
         { "if": { "$ref": "#/$defs/kind_is/event" }, "then": { "properties": { "fields": { "$ref": "fields/event.json" } } } },
         { "if": { "$ref": "#/$defs/kind_is/announcement" }, "then": { "properties": { "fields": { "$ref": "fields/announcement.json" } } } },
         { "if": { "$ref": "#/$defs/kind_is/opportunity" }, "then": { "properties": { "fields": { "$ref": "fields/opportunity.json" } } } },
-        { "if": { "$ref": "#/$defs/kind_is/organization" }, "then": { "properties": { "fields": { "$ref": "fields/organization.json" } } } }
+        { "if": { "$ref": "#/$defs/kind_is/organization" }, "then": { "properties": { "fields": { "$ref": "fields/organization.json" } } } },
+        { "if": { "$ref": "#/$defs/kind_is/flashcard" }, "then": { "properties": { "fields": { "$ref": "fields/flashcard.json" } } } }
       ]
     },
     "kind_is": {
@@ -70,7 +71,8 @@
       "event": { "properties": { "kind": { "const": "event" } }, "required": ["kind"] },
       "announcement": { "properties": { "kind": { "const": "announcement" } }, "required": ["kind"] },
       "opportunity": { "properties": { "kind": { "const": "opportunity" } }, "required": ["kind"] },
-      "organization": { "properties": { "kind": { "const": "organization" } }, "required": ["kind"] }
+      "organization": { "properties": { "kind": { "const": "organization" } }, "required": ["kind"] },
+      "flashcard": { "properties": { "kind": { "const": "flashcard" } }, "required": ["kind"] }
     }
   }
 }

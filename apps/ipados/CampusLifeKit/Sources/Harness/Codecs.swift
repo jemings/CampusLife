@@ -37,6 +37,8 @@ func codec(for schemaID: String) throws -> Codec {
     case "common/cloud_policy": return Codec(CloudPolicy.self)
     case "common/entity_ref": return Codec(String.self)
     case "common/error": return Codec(ErrorBody.self)
+    case "common/evidence_refs": return Codec([JSONValue].self)
+    case "common/forked_from_artifact": return Codec(String.self)
     case "common/instant": return Codec(Instant.self)
     case "common/int64": return Codec(Int64.self)
     case "common/local_date": return Codec(LocalDay.self)
@@ -64,6 +66,7 @@ func codec(for schemaID: String) throws -> Codec {
     case "mutation/batch_response": return Codec(MutationResults.self)
     case "mutation/mutation": return Codec(Mutation.self, view: typedMutation)
     case "mutation/result": return Codec(MutationResult.self)
+    case "recall/recall": return Codec(Recall.self)
     case "relation/relation": return Codec(Relation.self)
     case "sync/changes_page":
         return Codec(ChangesPage.self) { page in
