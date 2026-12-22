@@ -40,7 +40,7 @@ STEPPED_POINTS = 100_000
 SMALLEST_PT = 0.001
 """The last place written. A line of width 0 is drawn as thin as the device can, not as nothing."""
 _DOT_PT = 0.01
-"""How long a dot's line is: not every viewer draws the round ends of a line of no length."""
+"""How long a dot's line is, so that no viewer has to draw the round ends of a line of no length."""
 
 type Point = tuple[float, float, float, float]
 """x and y on the overlay's page, origin bottom left, width and opacity."""
@@ -254,7 +254,7 @@ ROUND = "1 J 1 j"
 
 
 def _states(writer: _Writer, strokes: _Strokes) -> tuple[list[tuple[_Way, str] | None], list[int]]:
-    """How each stroke is laid and the graphics state it is laid under, None for one that shows nothing; and the states'
+    """How each stroke is laid and the graphics state it is laid under, None for one off the page; and the states'
     objects, S<index> each. The masks are written here, before the page that uses them."""
     laid, states, alphas = [], [], {}
 
@@ -265,7 +265,7 @@ def _states(writer: _Writer, strokes: _Strokes) -> tuple[list[tuple[_Way, str] |
 
     for _, alpha, points in strokes:
         bounds = _bounds(points, strokes.w, strokes.h)
-        if bounds is None or alpha * max(point[3] for point in points) == 0:
+        if bounds is None:
             laid.append(None)
             continue
         way = _way(points, alpha)
