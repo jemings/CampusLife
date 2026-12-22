@@ -25,8 +25,6 @@ struct NotesView: View {
     let toConflict: (String) -> Void
     let jump: (Locator) -> Void
     let toLecture: (String) -> Void
-    /// Hears whether a note is open, whose text is lost if the section goes.
-    let writing: (Bool) -> Void
     @State private var editing: Editing?
 
     var body: some View {
@@ -52,8 +50,6 @@ struct NotesView: View {
             }
         }
         .navigationTitle("노트")
-        .onChange(of: editing != nil) { _, open in writing(open) }
-        .onDisappear { writing(false) }
         .toolbar {
             Button("새 노트") { editing = .new }
         }
@@ -112,6 +108,7 @@ struct NewNoteSheet: View {
                         .accessibilityIdentifier("note.body")
                 }
             }
+            .keepsText(changed)
             .navigationTitle("새 노트")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -160,6 +157,7 @@ struct NoteEditorSheet: View {
     var body: some View {
         NavigationStack {
             form
+                .keepsText(editor.draft.isChanged)
                 .navigationTitle(note.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

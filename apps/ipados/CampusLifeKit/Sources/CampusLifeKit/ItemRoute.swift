@@ -20,8 +20,23 @@ public enum AlarmRoute {
     }
 }
 
-/// The one way to an Item that waits for a window (#176 decision 3): the first window in front takes it, and no other
-/// does. The app holds one; the last asked replaces one not taken yet.
+/// The text typed in one window that is not saved and that leaving its screen would lose (#176 decision 3). Each editor
+/// says whether it has some; the window has some while any does.
+public struct UnsavedText: Sendable, Hashable {
+    private var editors: Set<UUID> = []
+
+    public init() {}
+
+    public var isEmpty: Bool { editors.isEmpty }
+
+    /// editor has typed text not saved, or has none any more, as once it is saved, thrown away or closed.
+    public mutating func set(_ editor: UUID, typed: Bool) {
+        if typed { editors.insert(editor) } else { editors.remove(editor) }
+    }
+}
+
+/// The one way to an Item that waits for a window (#176 decision 3): the first window in front with no unsaved text takes
+/// it, and no other does. The app holds one; the last asked replaces one not taken yet.
 public struct ItemRoute: Sendable, Hashable {
     public private(set) var waiting: String?
 
@@ -31,9 +46,14 @@ public struct ItemRoute: Sendable, Hashable {
         waiting = itemID
     }
 
-    /// The Item a window opens now; nil when none waits or the window is not in front.
-    public mutating func take(inFront: Bool) -> String? {
-        guard inFront, let itemID = waiting else { return nil }
+    /// The user does not want it, or went elsewhere on their own.
+    public mutating func drop() {
+        waiting = nil
+    }
+
+    /// The Item a window opens now; nil when none waits, or the window is not in front or would lose text by it.
+    public mutating func take(inFront: Bool, over text: UnsavedText) -> String? {
+        guard inFront, text.isEmpty, let itemID = waiting else { return nil }
         waiting = nil
         return itemID
     }

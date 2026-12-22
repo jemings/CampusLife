@@ -6,7 +6,7 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row, and the
-/// original of a sent file freed after its warning.
+/// original of a sent file freed after its warning, and what a tapped reminder and a file opened here do to typed text.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -461,6 +461,31 @@ final class CampusLifeUITests: XCTestCase {
         comes()
 
         expect(app, showing(app, "합성 공유자료.pdf"), "\"수집\" does not show the file")
+    }
+
+    /// #176 decision 9: the Item open is the window's, kept as the system ends the app in the background.
+    func testTheItemOpenComesBackAsTheSystemMakesTheWindowAgain() {
+        let app = launch()
+        open(app, section: "agenda")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch
+        expect(app, row, "the task is not on the list")
+        row.tap()
+        expect(app, element(app, "item.title"), "the Item does not open")
+        leave(app)
+
+        app.launch()
+
+        expect(app, element(app, "item.title"), "the Item open did not come back")
+        open(app, section: "link")
+        app.terminate()
+    }
+
+    /// The app goes to the background, where the system keeps its windows' state, and ends there.
+    func leave(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.wait))
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        app.terminate()
     }
 
     func testAnItemWithAnOpenConflictLeadsToItsRecord() {

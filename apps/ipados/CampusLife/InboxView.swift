@@ -278,6 +278,7 @@ struct AcceptSheet: View {
                         .accessibilityIdentifier("accept.notSent")
                 }
             }
+            .keepsText(editor.isChanged)
             .navigationTitle(CardRow.title(card))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

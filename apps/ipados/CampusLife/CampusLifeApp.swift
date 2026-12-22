@@ -121,8 +121,8 @@ struct RootView: View {
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
-    /// A note is open in this window.
-    @State private var writing = false
+    /// The unsaved text of this window's editors.
+    @StateObject private var text: WindowText
 
     init(services: AppServices) {
         self.services = services
@@ -133,6 +133,7 @@ struct RootView: View {
         lectures = services.lectures
         routes = services.routes
         _agenda = StateObject(wrappedValue: services.agenda.window())
+        _text = StateObject(wrappedValue: WindowText(routes: services.routes))
     }
 
     var body: some View {
@@ -193,8 +194,7 @@ struct RootView: View {
                     toLecture: { session in
                         lectureFocus = session
                         go(.lectures)
-                    },
-                    writing: { writing = $0 }
+                    }
                 )
             case .conflicts:
                 ConflictsView(screen: services.conflicts, focus: $conflictFocus)
@@ -220,6 +220,7 @@ struct RootView: View {
                 StorageView(screen: services.storage)
             }
         }
+        .environmentObject(text)
         .overlay(alignment: .bottomLeading) {
             // Read as RootView draws again, which it does as the Inbox reads again after a pass.
             if let took = services.took?(), !took.isEmpty {
@@ -231,13 +232,13 @@ struct RootView: View {
             services.reload()
         }
         .onAppear {
-            if agenda.state.openItem == nil, let keptItem { agenda.open(keptItem) }
+            agenda.restore(keptItem)
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: chosen) { _, section in
             if section != SidebarSection.agenda.rawValue { agenda.leave() }
         }
-        .onChange(of: takesRoute, initial: true) { takeRoute() }
+        .onChange(of: phase == .active && text.unsaved.isEmpty, initial: true) { takeRoute() }
         .onChange(of: routes.route.waiting) { takeRoute() }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
         .onOpenURL { arrived($0) }
@@ -249,19 +250,14 @@ struct RootView: View {
     }
 
     private func arrived(_ url: URL) {
-        services.opened(url)
-        go(.capture)
+        if text.open(url, with: services) { show(.capture) }
     }
 
-    /// This window is in front, with no text typed that leaving its section would lose: the way waits for the note or the
-    /// accept editor to close, or for another window.
-    private var takesRoute: Bool {
-        phase == .active && !writing && !(chosen == SidebarSection.inbox.rawValue && inbox.edited != nil)
-    }
-
-    /// Opens the Item a tapped notification led to, unless another window took it.
+    /// Opens the Item a tapped notification led to, unless it waits for this window's text or another window took it.
     private func takeRoute() {
-        if let itemID = routes.take(inFront: takesRoute) { open(item: itemID) }
+        guard let itemID = text.take(inFront: phase == .active) else { return }
+        agenda.open(itemID)
+        show(.agenda)
     }
 
     private func open(item itemID: String) {
@@ -269,11 +265,17 @@ struct RootView: View {
         go(.agenda)
     }
 
+    /// The user goes to section on their own: a way that waited is no longer theirs.
     private func go(_ section: SidebarSection) {
+        routes.drop()
+        show(section)
+    }
+
+    private func show(_ section: SidebarSection) {
         chosen = section.rawValue
     }
 
     private var selection: Binding<String?> {
-        Binding(get: { chosen }, set: { chosen = $0 ?? SidebarSection.link.rawValue })
+        Binding(get: { chosen }, set: { go($0.flatMap(SidebarSection.init(rawValue:)) ?? .link) })
     }
 }

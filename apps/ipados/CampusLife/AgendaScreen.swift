@@ -110,6 +110,9 @@ final class ItemRoutes: ObservableObject {
 
     func ask(_ itemID: String) { route.ask(itemID) }
 
-    /// The Item the window that calls opens now, if it is in front and none took it before.
-    func take(inFront: Bool) -> String? { route.take(inFront: inFront) }
+    /// The user does not want the Item that waits, or went elsewhere on their own.
+    func drop() { route.drop() }
+
+    /// The Item the window that calls opens now, if it is in front, would lose no text by it and none took it before.
+    func take(inFront: Bool, over text: UnsavedText) -> String? { route.take(inFront: inFront, over: text) }
 }

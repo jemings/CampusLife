@@ -42,13 +42,13 @@ struct ItemRouteTests {
 
     @Test func theWayWaitsForAWindowInFrontAndOnlyTheFirstTakesIt() {
         var route = ItemRoute()
-        #expect(route.take(inFront: true) == nil)
+        #expect(route.take(inFront: true, over: UnsavedText()) == nil)
         route.ask(Self.item)
 
-        #expect(route.take(inFront: false) == nil)
+        #expect(route.take(inFront: false, over: UnsavedText()) == nil)
         #expect(route.waiting == Self.item)
-        #expect(route.take(inFront: true) == Self.item)
-        #expect(route.take(inFront: true) == nil)
+        #expect(route.take(inFront: true, over: UnsavedText()) == Self.item)
+        #expect(route.take(inFront: true, over: UnsavedText()) == nil)
         #expect(route.waiting == nil)
     }
 
@@ -57,7 +57,48 @@ struct ItemRouteTests {
         route.ask(Self.item)
         route.ask(Self.other)
 
-        #expect(route.take(inFront: true) == Self.other)
-        #expect(route.take(inFront: true) == nil)
+        #expect(route.take(inFront: true, over: UnsavedText()) == Self.other)
+        #expect(route.take(inFront: true, over: UnsavedText()) == nil)
+    }
+
+    /// The window with text typed in it keeps the way waiting while any of its editors has some.
+    @Test func aWindowWithUnsavedTextTakesNoWayUntilTheLastOfItIsGone() {
+        let note = UUID()
+        let conflict = UUID()
+        var text = UnsavedText()
+        text.set(note, typed: true)
+        text.set(note, typed: true)
+        text.set(conflict, typed: true)
+        var route = ItemRoute()
+        route.ask(Self.item)
+
+        #expect(route.take(inFront: true, over: text) == nil)
+        text.set(note, typed: false)
+        #expect(route.take(inFront: true, over: text) == nil)
+        #expect(route.waiting == Self.item)
+        text.set(conflict, typed: false)
+        text.set(conflict, typed: false)
+        #expect(route.take(inFront: true, over: text) == Self.item)
+    }
+
+    @Test func aWindowWithNoneTakesTheWayAnotherWindowsTextKeepsWaiting() {
+        var writing = UnsavedText()
+        writing.set(UUID(), typed: true)
+        var route = ItemRoute()
+        route.ask(Self.item)
+
+        #expect(route.take(inFront: true, over: writing) == nil)
+        #expect(route.take(inFront: true, over: UnsavedText()) == Self.item)
+        #expect(route.waiting == nil)
+    }
+
+    @Test func aWayDroppedOpensNothingAndTheNextOneDoes() {
+        var route = ItemRoute()
+        route.ask(Self.item)
+        route.drop()
+        #expect(route.take(inFront: true, over: UnsavedText()) == nil)
+
+        route.ask(Self.other)
+        #expect(route.take(inFront: true, over: UnsavedText()) == Self.other)
     }
 }
