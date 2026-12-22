@@ -81,6 +81,18 @@ class HandwritingTest {
         )
     }
 
+    /** The choice still waits on the iPad, though only one version has something to show. */
+    @Test
+    fun `a page in conflict says so though all of one version was erased`() {
+        put(
+            HubRows.layer(1, PDF, 1, blob(31)),
+            HubRows.layer(2, PDF, 1, blob(32), conflictOf = 1, ink = false),
+            HubRows.overlay(51, blob(31), blob(41)),
+        )
+
+        assertEquals(listOf(WrittenPage(0, listOf(WrittenLayer(id(1), blob(41))), conflict = true)), written())
+    }
+
     @Test
     fun `a layer the Hub has not drawn as it is now is on its page without an overlay, until the overlay comes`() {
         put(HubRows.layer(1, PDF, 1, blob(32)), HubRows.overlay(51, blob(31), blob(41)))

@@ -247,8 +247,9 @@ interface CacheDao {
 
     /**
      * What "Hub의 자료" lists (#76 decision 2): the cached Attachments and Captures, the handwriting that chooses among
-     * renditions (#17 decision 14), and the Artifacts that may be renditions, again each time the cache changes. The JSON kotlinx wrote escapes no letter nor _, so a rendition holds
-     * "rendition" as is; another Artifact that holds it is passed over by its artifact_type.
+     * renditions (#17 decision 14), and the Artifacts that may be renditions, again each time the cache changes. The JSON
+     * kotlinx wrote escapes no letter nor _, so a rendition holds "rendition" as is; another Artifact that holds it is
+     * passed over by its artifact_type.
      */
     @Query(
         """

@@ -2,7 +2,6 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.text.format.Formatter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -432,7 +431,7 @@ class PdfViewTest {
             }
         }
 
-        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_unreadable)).fetchSemanticsNodes().isNotEmpty() }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_part_unreadable)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(File(folder.root, "gone")), lost.toList())
         assertEquals(listOf("page", "c"), drawings.map { it.first })
         assertTrue(described(R.string.pdf_page_ink))
@@ -451,7 +450,7 @@ class PdfViewTest {
         compose.runOnIdle { layer = layer.copy(drawn = Ink.Copy(File(folder.root, "before"))) }
         says(text(R.string.pdf_ink_before))
 
-        compose.runOnIdle { layer = Ink.Layer("a", "a", null, Ink.Missing.Coming()) }
+        compose.runOnIdle { layer = Ink.Layer("a", "a", null, Ink.Missing.Coming) }
         says(text(R.string.pdf_ink_coming))
 
         compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Unavailable(Reason.OFFLINE)) }
@@ -459,8 +458,64 @@ class PdfViewTest {
         compose.onNodeWithText(text(R.string.pdf_ink_fetch, 1)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(0), fetched.toList())
 
-        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Large(60_000_000)) }
-        says(text(R.string.pdf_ink_large, Formatter.formatShortFileSize(context, 60_000_000)))
+        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Unavailable(Reason.CLEARED)) }
+        says(text(R.string.pdf_ink_unavailable, text(R.string.pdf_ink_cleared)))
+
+        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.TooMuch) }
+        says(text(R.string.pdf_ink_too_much))
+        compose.onNodeWithText(text(R.string.pdf_ink_fetch, 1)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a page says one sentence of its handwriting, whatever its layers lack`() {
+        val offline = Ink.Missing.Unavailable(Reason.OFFLINE)
+        val reason = text(R.string.materials_reason_offline)
+        fun out(why: Ink.Missing) = Ink.Layer("out", "out", null, why)
+        fun old(why: Ink.Missing) = Ink.Layer("old", "new", Ink.Copy(File(folder.root, "old")), why)
+        val table = listOf(
+            listOf(old(Ink.Missing.NotDrawn)) to text(R.string.pdf_ink_before),
+            listOf(old(Ink.Missing.Coming), overlay("a")) to text(R.string.pdf_ink_before),
+            listOf(old(offline)) to text(R.string.pdf_ink_before_unavailable, reason),
+            listOf(old(Ink.Missing.TooMuch)) to text(R.string.pdf_ink_before_too_much),
+            listOf(overlay("a"), out(Ink.Missing.NotDrawn)) to text(R.string.pdf_ink_part_not_drawn),
+            listOf(overlay("a"), out(Ink.Missing.Coming)) to text(R.string.pdf_ink_part_coming),
+            listOf(old(Ink.Missing.NotDrawn), out(offline)) to text(R.string.pdf_ink_part_unavailable, reason),
+            listOf(overlay("a"), out(Ink.Missing.TooMuch)) to text(R.string.pdf_ink_part_too_much),
+            listOf(out(Ink.Missing.Coming), out(Ink.Missing.NotDrawn)) to text(R.string.pdf_ink_not_drawn),
+            listOf(overlay("broken")) to text(R.string.pdf_ink_unreadable),
+        )
+        var layers by mutableStateOf(listOf(overlay("a")))
+        showInk({ inkOf(*layers.toTypedArray()) }) { if (it == "broken") throw IOException(it) else told(it) }
+
+        for ((state, sentence) in table) {
+            compose.runOnIdle { layers = state }
+            eventually { compose.onAllNodesWithText(sentence).fetchSemanticsNodes().isNotEmpty() }
+            val said = listOf("이 쪽의 필기", "이 쪽에 필기").sumOf { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().size }
+            assertEquals("$state", 1, said)
+        }
+    }
+
+    @Test
+    fun `handwriting lies on its own page, and the page beside it says nothing of it`() {
+        val file = pdf()
+        val pages = slides(3)
+        val ink = Ink(mapOf(1 to Ink.Page(listOf(overlay("a")), conflict = false)))
+        compose.setContent { PdfView(file, onLost = {}, ink = InkView(ink), open = { if (it == file) pages else told(it.name) }) }
+        fun has(id: Int, page: Int) = compose.onAllNodesWithContentDescription(text(id, page)).fetchSemanticsNodes().isNotEmpty()
+
+        eventually { has(R.string.pdf_page, 1) && has(R.string.pdf_page_ink, 2) }
+        assertEquals(listOf("a"), drawings.map { it.first })
+    }
+
+    @Test
+    fun `while the feed is read again the document says that its handwriting is not all known`() {
+        var ink by mutableStateOf(Ink(again = true))
+        showInk({ ink })
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_again)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.runOnIdle { ink = Ink() }
+
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_again)).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

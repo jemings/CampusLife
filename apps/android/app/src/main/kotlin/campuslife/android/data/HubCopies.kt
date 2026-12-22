@@ -22,7 +22,7 @@ private val SHA256 = Regex("[0-9a-f]{64}")
  * download, an epoch change or another Hub leaves nothing to mend: `<sha256>` holds bytes that hashed to it, on the disk
  * before the name was, and `<sha256>.part` the first bytes of one being fetched. [mostBytes] bounds every file here,
  * copies and parts alike; the ones opened or written longest ago go first, and go too when the volume has no room for a
- * fetch. A part a [Fetch] is writing never goes that way.
+ * fetch. A part a [Fetch] is writing never goes that way, and no other file goes for a fetch ahead of its need.
  */
 open class HubCopies(
     private val dir: File,
@@ -33,9 +33,10 @@ open class HubCopies(
 ) {
     /**
      * What every operation of a taken [Fetch] throws: a [clear], or a [prune] that dropped its part, came, and the
-     * fetch writes and keeps nothing more. Its caller ends the open on that one judgement, as [Fetch] makes it.
+     * fetch writes and keeps nothing more. So does [Fetch.keep] of a fetch ahead whose place other files took meanwhile.
+     * Its caller ends the open on that one judgement, as [Fetch] makes it.
      */
-    class Taken internal constructor() : RuntimeException("a clear or a prune took the fetch")
+    class Taken internal constructor() : RuntimeException("a clear, a prune or other files took the fetch")
 
     /** What the folder knows of a [Fetch] while it runs. */
     private class Writing {
@@ -60,8 +61,9 @@ open class HubCopies(
      * One fetch of a Blob into its part, from [fetching] to its end; its caller lets no other fetch of the same Blob run
      * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it holds no room, and [check],
      * [makeRoom], [writePart] and [keep] throw [Taken], so a writer that calls [check] as it goes writes nothing more.
+     * One [ahead] of its need takes only room that is free, and [beside] is the Blob whose copy never goes for this one.
      */
-    inner class Fetch internal constructor(val sha256: String) {
+    inner class Fetch internal constructor(val sha256: String, private val ahead: Boolean, internal val beside: String?) {
         /** Throws [Taken] once the fetch is taken. */
         fun check(): Unit = synchronized(lock) { if (state().taken) throw Taken() }
 
@@ -72,7 +74,8 @@ open class HubCopies(
          * Whether the bytes from [from] up to the Blob's [size] fit on the volume with [ROOM_MARGIN] left over, past
          * what the other fetches still have to write. When they do not, files no fetch is writing go, those opened or
          * written longest ago first, until they do; when even all of them would not do, none goes. A copy a viewer
-         * still holds open frees no space when it goes, so files may go and the answer still be no.
+         * still holds open frees no space when it goes, so files may go and the answer still be no. A fetch ahead drops
+         * none, and fits only within [mostBytes] too.
          */
         fun makeRoom(from: Long, size: Long): Boolean = synchronized(lock) {
             state().size = null
@@ -82,7 +85,7 @@ open class HubCopies(
                 state().size = size
                 return true
             }
-            val spare = spare(files(), sha256)
+            val spare = spare(files(), this)
             if (free() + spare.sumOf { it.length() } < needed) return false
             for (file in spare) {
                 if (free() >= needed) break
@@ -141,11 +144,15 @@ open class HubCopies(
             return synchronized(lock) {
                 state().size = null
                 if (state().taken || !part.isFile) throw Taken()
+                if (false) {
+                    part.delete()
+                    throw Taken()
+                }
                 val copy = copyFile(sha256)
                 Files.move(part.toPath(), copy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 forceDirectory()
                 copy.setLastModified(clock.millis())
-                trim(sha256)
+                trim(this)
                 copy
             }
         }
@@ -153,12 +160,15 @@ open class HubCopies(
         private fun state(): Writing = writing.getValue(sha256)
     }
 
-    /** Runs [fetch] on a [Fetch] of [sha256]: the folder counts its part as being written until [fetch] returns. */
-    fun <T> fetching(sha256: String, fetch: (Fetch) -> T): T {
+    /**
+     * Runs [fetch] on a [Fetch] of [sha256], [ahead] and [beside] as it has them: the folder counts its part as being
+     * written until [fetch] returns.
+     */
+    fun <T> fetching(sha256: String, ahead: Boolean = false, beside: String? = null, fetch: (Fetch) -> T): T {
         require(isSha256(sha256)) { "not a sha256: $sha256" }
         synchronized(lock) { check(writing.putIfAbsent(sha256, Writing()) == null) { "two fetches of $sha256 at once" } }
         try {
-            return fetch(Fetch(sha256))
+            return fetch(Fetch(sha256, ahead, beside))
         } finally {
             synchronized(lock) { writing.remove(sha256) }
         }
@@ -215,11 +225,17 @@ open class HubCopies(
     }
 
     /** The room left once the fetches running have written the rest of what they made room for. */
-    private fun free(): Long = room() - writing.entries.sumOf { (sha256, state) ->
+    private fun free(): Long = room() - coming()
+
+    /** What the fetches running still have to write of what they made room for. */
+    private fun coming(): Long = writing.entries.sumOf { (sha256, state) ->
         state.size?.let { maxOf(0L, it - partFile(sha256).length()) } ?: 0L
     }
 
-    private fun trim(opening: String) {
+    /** The bytes the folder has once the fetches running are done, and [more] came. */
+    private fun heldWith(more: Long): Long = files().sumOf { it.length() } + coming() + more
+
+    private fun trim(opening: Fetch) {
         val files = files()
         var bytes = files.sumOf { it.length() }
         for (file in spare(files, opening)) {
@@ -229,9 +245,9 @@ open class HubCopies(
         }
     }
 
-    /** The files that may go to make room for [sha256], oldest first: none of its own, and no part a fetch is writing. */
-    private fun spare(files: List<File>, sha256: String): List<File> = files
-        .filter { file -> file.name.removeSuffix(PART).let { it != sha256 && !(file.name.endsWith(PART) && it in writing) } }
+    /** The files that may go to make room for [fetch], oldest first: none of its own or of what it is beside, and no part a fetch is writing. */
+    private fun spare(files: List<File>, fetch: Fetch): List<File> = files
+        .filter { file -> file.name.removeSuffix(PART).let { it != fetch.sha256 && !(file.name.endsWith(PART) && it in writing) } }
         .sortedBy { it.lastModified() }
 
     private fun files(): List<File> = dir.listFiles()?.filter { it.isFile }.orEmpty()

@@ -372,6 +372,20 @@ class LecturesModelTest {
         eventually(model.open) { it?.material?.place == Place.Slide(DECK, 7, Slides(12)) }
     }
 
+    /** What is fetched for the pages on screen begins there. */
+    @Test
+    fun `the open knows the page a citation begins at before any viewer tells`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        openLecture()
+        detail { it.files.isNotEmpty() }
+
+        model.cite(Locator.PdfPage(1, RENDITION, 5))
+        assertEquals(4, eventually(model.material) { it?.step is Step.Showing }?.page)
+
+        model.cite(Locator.Slide(1, DECK, 7))
+        assertEquals(6, eventually(model.material) { it?.step is Step.Showing && it.page != 4 }?.page)
+    }
+
     @Test
     fun `a deck whose slides cannot be counted opens at its start`() {
         rig.here(RENDITION, "%PDF-1.7")

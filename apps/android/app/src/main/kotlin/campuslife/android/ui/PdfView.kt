@@ -256,6 +256,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     Column(modifier) {
         Position(list, count)
+        if (ink.ink.again) Text(stringResource(R.string.pdf_ink_again), Modifier.padding(horizontal = 8.dp))
         if (ink.ink.pages.isNotEmpty()) InkSwitch(ink)
         BoxWithConstraints(
             Modifier
@@ -379,8 +380,8 @@ private sealed interface Drawn {
 
     data object Failed : Drawn
 
-    /** A page with the handwriting there was for it, but for the files [gone] and what could not be read ([unread]). */
-    class Page(val bitmap: Bitmap, val gone: List<File>, val unread: Boolean) : Drawn
+    /** A page with the handwriting there was for it, but for the files [gone] and those that could not be read ([unread]). */
+    class Page(val bitmap: Bitmap, val gone: List<File>, val unread: Set<File>) : Drawn
 }
 
 /**
@@ -418,13 +419,13 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
             bitmap.eraseColor(Color.WHITE)
             document.render(index, bitmap)
             val gone = mutableListOf<File>()
-            var unread = false
+            val unread = mutableSetOf<File>()
             for (overlay in overlays) {
                 ensureActive()
                 when (over(overlay, bitmap)) {
                     Over.DRAWN -> Unit
                     Over.GONE -> gone += overlay
-                    Over.UNREAD -> unread = true
+                    Over.UNREAD -> unread += overlay
                 }
             }
             Drawn.Page(bitmap, gone, unread)

@@ -10,15 +10,14 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.WrittenLayer
 import campuslife.android.data.WrittenPage
 import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Overlay
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.Ink.Missing
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,11 +41,13 @@ class MaterialsInkTest {
     private val written = MutableStateFlow<List<WrittenPage>>(emptyList())
     private val feed = MutableStateFlow(FeedRead.WHOLE)
     private val held = mutableMapOf<String, File>()
-    private var metered = false
+    private val metered = MutableStateFlow(false)
+    private var clears = 0L
 
-    /** The overlays asked for, in turn, each with the yes to a large one; and what comes of each, a copy of it if not set. */
-    private val asked = mutableListOf<Pair<String, Boolean>>()
-    private val answers = mutableMapOf<String, Flow<Opened>>()
+    /** The overlays asked for, in turn, and those of them that were asked for ahead; what comes of each is a copy of it if not set. */
+    private val asked = mutableListOf<String>()
+    private val ahead = mutableListOf<String>()
+    private val answers = mutableMapOf<String, suspend (ahead: Boolean) -> Overlay>()
 
     @Before
     fun open() {
@@ -54,14 +55,7 @@ class MaterialsInkTest {
         val document = folder.newFile("document.pdf")
         model = MaterialsModel(
             MutableStateFlow(emptyList()),
-            open = { sha256, large ->
-                if (sha256 == PDF) {
-                    flowOf(Opened.Ready(document))
-                } else {
-                    asked += sha256 to large
-                    answers[sha256] ?: flowOf(Opened.Ready(file(sha256)))
-                }
-            },
+            open = { _, _ -> flowOf(Opened.Ready(document)) },
             save = { _, _ -> },
             discard = {},
             scope = store.scope(),
@@ -69,7 +63,18 @@ class MaterialsInkTest {
             held = { flowOf(true) },
             moves = MutableStateFlow(0),
             feed = feed,
-            ink = InkSource({ pdf -> if (pdf == PDF) written else flowOf(emptyList()) }, held::get) { metered },
+            ink = InkSource(
+                { pdf -> if (pdf == PDF) written else flowOf(emptyList()) },
+                held::get,
+                fetch = { sha256, pdf, before ->
+                    assertEquals(PDF, pdf)
+                    asked += sha256
+                    if (before) ahead += sha256
+                    answers[sha256]?.invoke(before) ?: Overlay.Here(file(sha256))
+                },
+                clears = { clears },
+                metered = metered,
+            ),
         )
     }
 
@@ -82,7 +87,7 @@ class MaterialsInkTest {
     private fun page(page: Int, vararg overlays: String?, conflict: Boolean = false) =
         WrittenPage(page, overlays.mapIndexed { at, overlay -> WrittenLayer("$page-$at", overlay) }, conflict)
 
-    private fun view() = model.view(Subject.Cited(PDF, "3주차.pdf"))
+    private fun view(page: Int = 0) = model.view(Subject.Cited(PDF, "3주차.pdf"), page)
 
     private fun ink() = model.session.value!!.ink
 
@@ -116,39 +121,136 @@ class MaterialsInkTest {
     @Test
     fun `the page turned to comes before the rest of the document, and that before what is behind`() {
         val first = CompletableDeferred<Unit>()
-        answers["p0"] = flow {
+        answers["p0"] = {
             first.await()
-            emit(Opened.Ready(file("p0")))
+            Overlay.Here(file("p0"))
         }
         written.value = listOf(page(0, "p0"), page(1, "p1"), page(20, "p20"), page(30, "p30"))
         view()
-        assertEquals(listOf("p0"), asked.map { it.first })
+        assertEquals(listOf("p0"), asked)
 
         model.turned(attempt(), 20)
         first.complete(Unit)
 
-        assertEquals(listOf("p0", "p20", "p30", "p1"), asked.map { it.first })
+        assertEquals(listOf("p0", "p20", "p30", "p1"), asked)
+        assertEquals(listOf("p30", "p1"), ahead)
     }
 
     @Test
     fun `over a metered network only what is on screen comes, and the rest as it is turned to`() {
-        metered = true
+        metered.value = true
         written.value = listOf(page(0, "p0"), page(20, "p20"), page(30, "p30"))
         view()
-        assertEquals(listOf("p0"), asked.map { it.first })
-        assertEquals(Missing.Coming(), layer(20).missing)
+        assertEquals(listOf("p0"), asked)
+        assertEquals(Missing.Coming, layer(20).missing)
 
         model.turned(attempt(), 20)
 
-        assertEquals(listOf("p0", "p20"), asked.map { it.first })
+        assertEquals(listOf("p0", "p20"), asked)
+        assertEquals(emptyList<String>(), ahead)
+    }
+
+    @Test
+    fun `over a metered network the three pages after the first on screen come too, and no more`() {
+        metered.value = true
+        written.value = (0..5).map { page(it, "p$it") }
+
+        view()
+
+        assertEquals(listOf("p0", "p1", "p2", "p3"), asked)
+    }
+
+    @Test
+    fun `once the network is not metered the rest comes by itself`() {
+        metered.value = true
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        view()
+        assertEquals(listOf("p0"), asked)
+
+        metered.value = false
+
+        assertEquals(listOf("p0", "p20"), asked)
+        assertEquals(file("p20"), layer(20).drawn?.file)
+    }
+
+    @Test
+    fun `what found no way to the Hub over a metered network is tried again over the next that is not`() {
+        metered.value = true
+        answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
+        written.value = listOf(page(0, "p0"))
+        view()
+        assertEquals(Missing.Unavailable(Reason.OFFLINE), layer().missing)
+
+        answers.clear()
+        metered.value = false
+
+        assertEquals(file("p0"), layer().drawn?.file)
+    }
+
+    @Test
+    fun `fetching starts from the page that is opened`() {
+        written.value = listOf(page(0, "p0"), page(20, "p20"), page(30, "p30"))
+
+        view(page = 20)
+
+        assertEquals(listOf("p20", "p30", "p0"), asked)
+    }
+
+    /** A page nobody looks at yet takes no other material's place: it says so once it is opened, or fetches its own. */
+    @Test
+    fun `with no place for more, what is off the screen waits until its page is turned to`() {
+        answers["p20"] = { ahead -> if (ahead) Overlay.Unavailable(Reason.NO_ROOM) else Overlay.Here(file("p20")) }
+        written.value = listOf(page(0, "p0"), page(20, "p20"), page(30, "p30"))
+        view()
+        assertEquals(listOf("p0", "p20"), asked)
+        assertEquals(listOf(Missing.Coming, Missing.Coming), listOf(layer(20).missing, layer(30).missing))
+
+        model.turned(attempt(), 20)
+
+        assertEquals(listOf("p0", "p20", "p20"), asked)
+        assertEquals(listOf("p20"), ahead)
+        assertEquals(file("p20"), layer(20).drawn?.file)
+    }
+
+    @Test
+    fun `what the user cleared does not come back by itself, but for a page turned to`() {
+        answers["p0"] = {
+            clears++
+            Overlay.Unavailable(Reason.CLEARED)
+        }
+        written.value = listOf(page(0, "p0"), page(1, "p1"), page(20, "p20"), page(30, "p30"))
+        view()
+        assertEquals(listOf("p0"), asked)
+        assertEquals(Missing.Unavailable(Reason.CLEARED), layer(1).missing)
+
+        model.turned(attempt(), 20)
+
+        assertEquals(listOf("p0", "p20"), asked)
+        assertEquals(Missing.Coming, layer(30).missing)
+    }
+
+    @Test
+    fun `after a clear nothing more is fetched ahead for the document, its file fetched again or another page cited too`() {
+        written.value = listOf(page(0, "p0"))
+        view()
+
+        clears++
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        model.lost()
+        view(page = 1)
+        assertEquals(emptyList<String>(), ahead)
+
+        model.close()
+        view()
+        assertEquals(listOf("p20"), ahead)
     }
 
     @Test
     fun `with no way to the Hub one is asked for and all that wait say so, until the user asks again`() {
-        answers["p0"] = flowOf(Opened.Unavailable(Reason.OFFLINE))
+        answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
         written.value = listOf(page(0, "p0"), page(1, "p1"))
         view()
-        assertEquals(listOf("p0"), asked.map { it.first })
+        assertEquals(listOf("p0"), asked)
         assertEquals(listOf(Missing.Unavailable(Reason.OFFLINE), Missing.Unavailable(Reason.OFFLINE)), listOf(layer(0).missing, layer(1).missing))
 
         answers.clear()
@@ -157,9 +259,26 @@ class MaterialsInkTest {
         assertEquals(listOf(file("p0"), file("p1")), listOf(layer(0).drawn?.file, layer(1).drawn?.file))
     }
 
+    /** Short pages may show further down than the pages counted as on screen, and their button is there to press. */
+    @Test
+    fun `the page the user asks for comes though it is far from the first on screen`() {
+        metered.value = true
+        answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
+        written.value = listOf(page(0, "p0"), page(9, "p9"), page(10, "p10"))
+        view()
+
+        model.fetchInk(10)
+
+        assertEquals(listOf("p0", "p0"), asked)
+        answers.clear()
+        model.fetchInk(10)
+        assertEquals(listOf("p0", "p0", "p0", "p10"), asked)
+        assertEquals(Missing.Coming, layer(9).missing)
+    }
+
     @Test
     fun `an overlay the Hub no longer has keeps no other from coming`() {
-        answers["p0"] = flowOf(Opened.Unavailable(Reason.NOT_ON_HUB))
+        answers["p0"] = { Overlay.Unavailable(Reason.NOT_ON_HUB) }
         written.value = listOf(page(0, "p0"), page(1, "p1"))
 
         view()
@@ -169,18 +288,18 @@ class MaterialsInkTest {
     }
 
     @Test
-    fun `a large overlay over a metered network waits for the user's yes to its page`() {
-        for (overlay in listOf("p0", "p1")) answers[overlay] = flowOf(Opened.Large(60_000_000))
-        written.value = listOf(page(0, "p0"), page(1, "p1"))
+    fun `an overlay that is too much for this phone is asked for once, and the page stays as it was`() {
+        written.value = listOf(page(0, "old"))
         view()
-        assertEquals(Missing.Large(60_000_000), layer(1).missing)
 
-        answers.clear()
-        model.fetchInk(1)
+        answers["huge"] = { Overlay.TooMuch }
+        written.value = listOf(page(0, "huge"))
+        written.value = listOf(page(0, "huge"), page(1, "p1"))
+        model.fetchInk(0)
 
-        assertEquals("p1" to true, asked.last())
-        assertEquals(file("p1"), layer(1).drawn?.file)
-        assertEquals(Missing.Large(60_000_000), layer(0).missing)
+        assertEquals(listOf("old", "huge", "p1"), asked)
+        assertEquals(Missing.TooMuch, layer(0).missing)
+        assertEquals(file("old"), layer(0).drawn?.file)
     }
 
     @Test
@@ -210,6 +329,38 @@ class MaterialsInkTest {
         assertEquals(emptyMap<Int, Ink.Page>(), ink().pages)
     }
 
+    /** A layer's row comes before what the Hub drew of it, as it was written first. */
+    @Test
+    fun `while the feed is read again, an overlay that is not here yet is no change of the handwriting`() {
+        written.value = listOf(page(0, "a"))
+        view()
+
+        feed.value = FeedRead.AGAIN
+        written.value = listOf(page(0, null))
+        assertEquals(null, layer().missing)
+        assertEquals(file("a"), layer().drawn?.file)
+
+        feed.value = FeedRead.WHOLE
+        assertEquals(Missing.NotDrawn, layer().missing)
+        assertEquals(file("a"), layer().drawn?.file)
+    }
+
+    @Test
+    fun `a document opened while the feed is read again says that its handwriting is not all known`() {
+        feed.value = FeedRead.AGAIN
+        view()
+        assertTrue(ink().again)
+
+        written.value = listOf(page(0, null))
+        assertEquals(Missing.Coming, layer().missing)
+        assertEquals(emptyList<String>(), asked)
+
+        written.value = listOf(page(0, "a"))
+        feed.value = FeedRead.WHOLE
+        assertFalse(ink().again)
+        assertEquals(file("a"), layer().drawn?.file)
+    }
+
     @Test
     fun `an overlay gone before it was drawn is fetched again once, and drawn again`() {
         written.value = listOf(page(0, "a"))
@@ -217,17 +368,43 @@ class MaterialsInkTest {
         val before = layer().drawn
 
         model.inkLost(file("a"))
-        assertEquals(listOf("a", "a"), asked.map { it.first })
+        assertEquals(listOf("a", "a"), asked)
         assertEquals(file("a"), layer().drawn?.file)
         assertFalse("the page would not draw it again", before == layer().drawn)
 
         model.inkLost(file("a"))
         assertEquals(Missing.Unavailable(Reason.CLEARED), layer().missing)
-        assertEquals(listOf("a", "a"), asked.map { it.first })
+        assertEquals(listOf("a", "a"), asked)
     }
 
     @Test
-    fun `hidden handwriting stays hidden while the document is open, its file fetched again too, and not in the next`() {
+    fun `once the user asked again, a loss is made good by itself once more`() {
+        written.value = listOf(page(0, "a"))
+        view()
+        repeat(2) { model.inkLost(file("a")) }
+
+        model.fetchInk(0)
+        model.inkLost(file("a"))
+
+        assertEquals(listOf("a", "a", "a", "a"), asked)
+        assertEquals(file("a"), layer().drawn?.file)
+    }
+
+    @Test
+    fun `of handwriting that changed, the file as it was before is not fetched again once it is gone`() {
+        written.value = listOf(page(0, "old"))
+        view()
+        written.value = listOf(page(0, null))
+
+        model.inkLost(file("old"))
+
+        assertEquals(null, layer().drawn)
+        assertEquals(Missing.NotDrawn, layer().missing)
+        assertEquals(listOf("old"), asked)
+    }
+
+    @Test
+    fun `hidden handwriting stays hidden while the document is open, another page of it cited too, and not in the next`() {
         written.value = listOf(page(0, "a"))
         view()
 
@@ -237,6 +414,16 @@ class MaterialsInkTest {
         assertFalse(ink().shown)
         assertEquals(file("a"), layer().drawn?.file)
 
+        view(page = 7)
+        assertFalse(ink().shown)
+        assertEquals(file("a"), layer().drawn?.file)
+
+        model.view(Subject.Cited("another", "4주차.pdf"))
+        assertTrue(ink().shown)
+
+        view()
+        model.showInk(false)
+        model.close()
         view()
         assertTrue(ink().shown)
     }
