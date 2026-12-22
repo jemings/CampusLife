@@ -2,7 +2,9 @@ package campuslife.wire.harness
 
 import java.nio.file.Files
 import java.nio.file.Paths
+import kotlin.io.path.createDirectories
 import kotlin.io.path.name
+import kotlin.io.path.writeText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,6 +35,21 @@ class ContractHarnessTest {
 
         assertEquals(vectors, runHarness(root, out.root.toPath()).vectorsRun)
         assertTrue(Files.list(root.resolve("time_rule").resolve("expand")).use { it.count() } >= 14)
+    }
+
+    @Test
+    fun `every Artifact body goes through the reader the app opens it with`() {
+        for (type in listOf("body", "extraction", "identify", "lecture_note", "transcript")) {
+            val fixtures = out.newFolder(type).toPath()
+            val bodies = fixtures.resolve("valid/artifact/$type").createDirectories()
+            bodies.resolve("good.json").writeText("""{"v": 1, "blocks": [{"id": "a", "block_type": "paragraph", "refs": []}]}""")
+            bodies.resolve("no_id.json").writeText("""{"v": 1, "blocks": [{"block_type": "paragraph", "refs": []}]}""")
+
+            val report = runHarness(fixtures, out.newFolder("$type-out").toPath())
+
+            assertEquals(type, 1, report.written)
+            assertTrue("${report.problems}", report.problems.single().startsWith("valid/artifact/$type/no_id.json"))
+        }
     }
 
     private companion object {
