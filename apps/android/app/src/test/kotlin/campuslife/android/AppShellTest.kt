@@ -151,8 +151,13 @@ class AppShellTest {
             compose.waitForIdle()
             assertInView(Destination.SETTINGS)
 
-            // The alarm's "녹음 시작" shows it without a tap on its place, which is above the view now.
-            scenario.onActivity { it.onNewIntent(Intent(AlarmScheduler.ACTION_RECORD)) }
+            // The alarm's "녹음 시작" shows it without a tap on its place, which is above the view now. ActivityScenario finds
+            // its activity by the intent it launched, which onNewIntent replaces, so that one goes back.
+            scenario.onActivity {
+                val launched = it.intent
+                it.onNewIntent(Intent(AlarmScheduler.ACTION_RECORD))
+                it.intent = launched
+            }
             compose.waitForIdle()
             assertInView(Destination.RECORD)
         }
