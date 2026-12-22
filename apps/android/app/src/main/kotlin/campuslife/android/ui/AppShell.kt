@@ -64,7 +64,7 @@ fun AppShell(
         navigationItems = {
             if (layout.rail) {
                 // Material's rail does not scroll, and a low window or large type leaves no room for all of them.
-                Column(verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
                     for (each in Destination.entries) {
                         NavigationItem(layout, each, shown, onGo, awaiting, Modifier.heightIn(min = RAIL_ITEM_HEIGHT))
                     }
