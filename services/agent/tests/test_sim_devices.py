@@ -9,9 +9,12 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from lecture_harness import timeline
 from sim_device import RETRIES, SimDevice, kept_by_hub, outcome_of, sim_hub, value_of
 
-from campuslife_hub import devices, mutations, trash
+from campuslife_hub import devices, evidence, mutations, trash
+from campuslife_hub.backup import generations
+from campuslife_hub.blobs import has_blob
 
 
 async def paired(hub, *names):
@@ -515,6 +518,150 @@ async def test_a_capture_whose_originals_are_gone_goes_to_the_rejected_list_and_
         status = await hub.core.db.read(lambda snap: devices.device(snap, phone.device_id))
         assert status.last_status["rejected_mutation_count"] == 1
         await assert_nothing_lost(hub, phone)
+
+
+def shas_of(photo):
+    return [attachment["blob_sha256"] for attachment in photo["capture"]["attachments"]]
+
+
+async def held_of(hub, shas):
+    return [sha for sha in shas if await hub.core.db.read(lambda snap, sha=sha: has_blob(snap, sha))]
+
+
+async def test_a_capture_never_taken_goes_to_the_rejected_list_whole_when_one_of_its_originals_is_gone(tmp_path):
+    """#218 decision 7: no Hub took it, so an original lost before that is an accident the user is told of."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        photos = phone.capture(b"synthetic photo 1", b"synthetic photo 2")
+        del phone.originals[shas_of(photos)[0]]
+
+        await settle(phone)
+
+        assert [mutation for mutation, _ in phone.rejected] == [photos]
+        assert ("capture", photos["capture"]["id"]) not in phone.cache
+        await assert_nothing_lost(hub, phone)
+
+
+@pytest.mark.parametrize("purged", [True, False], ids=["purged", "freed on the device"])
+async def test_a_capture_some_of_whose_originals_are_gone_comes_back_with_the_rest_after_a_restore(tmp_path, purged):
+    """#218 decision 7: the Hub took it before, so the new commit names only what is left; the original that is gone is
+    not asked for, and does not come back."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await settle(phone)
+        await hub.back_up()
+        photos = phone.capture(b"synthetic photo 1", b"synthetic photo 2", b"synthetic photo 3")
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        gone, *left = shas_of(photos)
+        if purged:
+            await hub.purge(gone)
+            await settle(phone)
+        del phone.originals[gone]
+
+        await restored_and_approved(hub, phone)
+
+        feed = await hub.feed()
+        assert [identifier for entity, identifier in feed if entity == "capture"] == [photos["capture"]["id"]]
+        assert {row["blob_sha256"] for (entity, _), row in feed.items() if entity == "attachment"} == set(left)
+        assert await held_of(hub, shas_of(photos)) == left
+        assert phone.rejected == [] and ("item", homework) in feed
+        [commit] = [kept.mutation for kept in phone.sent if kept.mutation["op"] == "capture.commit"]
+        assert commit["mutation_id"] != photos["mutation_id"]
+        assert commit["capture"] == {**photos["capture"], "attachments": photos["capture"]["attachments"][1:]}
+        await assert_nothing_lost(hub, phone)
+
+        await restored_and_approved(hub, phone)
+
+        assert [kept.mutation for kept in phone.sent if kept.mutation["op"] == "capture.commit"] == [commit]
+        assert await held_of(hub, shas_of(photos)) == left and phone.rejected == []
+        await assert_nothing_lost(hub, phone)
+
+
+@pytest.mark.parametrize("purged", [0, 1, 2])
+async def test_a_recording_that_comes_back_without_a_segment_is_what_the_purge_of_that_segment_left(tmp_path, purged):
+    """#218 decision 7: the timeline stays whole, as after the purge, so what reads it finds the same segment missing."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        course = phone.create_item("course", "자료구조", {})
+        await settle(phone)
+        await hub.back_up()
+        recording = phone.capture(b"segment 0", b"segment 1", b"segment 2", timeline=timeline([60_000, 60_000, 60_000]), about=course)
+        await settle(phone)
+        gone = shas_of(recording)[purged]
+        await hub.purge(gone)
+        await settle(phone)
+        del phone.originals[gone]
+        of_the_recording = ("capture", "attachment", "relation")
+        after_the_purge = {key: row for key, row in (await hub.feed()).items() if key[0] in of_the_recording}
+
+        await restored_and_approved(hub, phone)
+
+        assert {key: row for key, row in (await hub.feed()).items() if key[0] in of_the_recording} == after_the_purge
+        assert len(after_the_purge) == 1 + 2 + 2
+        places = [
+            await hub.core.db.read(lambda snap, at=at: evidence.place(
+                snap, {"v": 1, "kind": "media_time", "capture": recording["capture"]["id"], "start_ms": at, "end_ms": at + 1_000}
+            ))
+            for at in (30_000, 90_000, 150_000)
+        ]
+        assert isinstance(places[purged], evidence.Unplaceable) and "purged" in places[purged].reason
+        await assert_nothing_lost(hub, phone)
+
+
+async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_and_the_rest_is_sent_on(tmp_path):
+    """#218 decision 7: a Relation of the Attachment that is gone goes to the rejected list, and an edit of it to a
+    ConflictRecord, as of any row the Hub does not hold."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        course = phone.create_item("course", "자료구조", {})
+        await settle(phone)
+        await hub.back_up()
+        photos = phone.capture(b"synthetic photo 1", b"synthetic photo 2")
+        gone, left = [attachment["id"] for attachment in photos["capture"]["attachments"]]
+        await settle(phone)
+        about = [phone.relate(f"attachment:{identifier}", "about", f"item:{course}") for identifier in (gone, left)]
+        edits = [phone.patch("attachment", identifier, cloud_policy="blocked") for identifier in (gone, left)]
+        homework = phone.create_item("task", "과제 제출", {"progress": "planned"})
+        await settle(phone)
+        assert phone.rejected == []
+        await hub.purge(shas_of(photos)[0])
+        await settle(phone)
+        del phone.originals[shas_of(photos)[0]]
+
+        await restored_and_approved(hub, phone)
+
+        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(about[0], "link_target_missing")]
+        assert list(phone.open_records()) == [edits[0]["mutation_id"]]
+        assert phone.cache[("attachment", left)]["cloud_policy"] == "blocked"
+        assert ("relation", about[1]["id"]) in phone.cache and ("item", homework) in phone.cache
+        await assert_nothing_lost(hub, phone)
+
+
+async def test_the_rest_of_a_capture_sent_to_a_hub_that_has_all_of_it_is_refused_and_no_original_goes(tmp_path):
+    """#218 decision 7: a Hub restored to before the Capture took the rest of it; one restored from a later backup, from
+    before the purge, holds the whole and keeps it. The user sees the refusal, and the originals stay."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await settle(phone)
+        await hub.back_up()
+        photos = phone.capture(b"synthetic photo 1", b"synthetic photo 2")
+        await settle(phone)
+        await hub.back_up()
+        before, whole = generations(hub.drive)
+        gone, left = shas_of(photos)
+        await hub.purge(gone)
+        await settle(phone)
+        del phone.originals[gone]
+        await restored_and_approved(hub, phone, restored=await hub.restore(before))
+        assert await held_of(hub, shas_of(photos)) == [left]
+
+        await restored_and_approved(hub, phone, restored=await hub.restore(whole))
+
+        [(commit, refusal)] = phone.rejected
+        assert commit["capture"]["attachments"] == photos["capture"]["attachments"][1:] and refusal["reason"] == "id_reuse"
+        assert {row["blob_sha256"] for (entity, _), row in phone.cache.items() if entity == "attachment"} == {gone, left}
+        assert list(phone.originals) == [left]
 
 
 async def test_a_capture_the_hub_keeps_answering_retry_goes_to_the_rejected_list_after_a_few(tmp_path):

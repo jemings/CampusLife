@@ -901,7 +901,8 @@ async def test_the_purge_page_says_the_originals_on_the_devices_go_too_and_what_
         page = await client.get(f"/blobs/{sha}/purge")
 
     assert (
-        "이 파일을 담은 휴대폰과 iPad의 원본도 다음 동기화 때 지워집니다. 사용자가 따로 저장한 파일과 아직 보내지 않은 Capture는 남습니다." in page.text
+        "이 파일을 담은 휴대폰과 iPad의 원본도 다음 동기화 때 지워집니다. 사용자가 따로 저장한 파일과 아직 보내지 않은 Capture는 남습니다. "
+        "동기화하지 않는 기기와 다른 Hub로 옮긴 기기의 원본도 남습니다." in page.text
     )
 
 

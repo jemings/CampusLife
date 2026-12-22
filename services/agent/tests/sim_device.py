@@ -33,7 +33,7 @@ from device_bench import Clock
 from sync_client import CONTRACT, Waking
 from sync_contract import checked
 
-from campuslife_hub import backup, changes, devices
+from campuslife_hub import backup, changes, devices, purge
 from campuslife_hub.core import Core, open_core
 from campuslife_hub.devices import DeviceSettings
 from campuslife_hub.host import Hosted
@@ -150,17 +150,22 @@ class SimHub:
         await backup.back_up(self.core, self.drive, clock=self.clock)
         self._backed_up = len(self.received)
 
-    async def restore(self) -> backup.Restored:
-        """Stop serving, restore the newest generation into a new root and serve that: what a user does after losing
-        the laptop's disk. A delete's deleted_at is the Hub's wall clock, not this clock (#18), hence set_wall."""
+    async def restore(self, generation: str | None = None) -> backup.Restored:
+        """Stop serving, restore the newest generation, or the one named, into a new root and serve that: what a user
+        does after losing the laptop's disk. A delete's deleted_at is the Hub's wall clock, not this clock (#18), hence
+        set_wall. `received` drops what came after the newest backup, whichever was restored."""
         await self.close()
         self.clock.set_wall(max(self.clock(), datetime.now(UTC)))
         self.restores += 1
         self.root = self.tmp_path / f"restored-{self.restores}"
-        restored = await backup.restore(self.drive, self.root, sync_roots=[], clock=self.clock)
+        restored = await backup.restore(self.drive, self.root, generation=generation, sync_roots=[], clock=self.clock)
         del self.received[self._backed_up:]
         await self.open()
         return restored
+
+    async def purge(self, sha256: str) -> None:
+        purged = await purge.purge_blob(self.core.db, self.core.blobs, sha256, hooks=self.core.purge_hooks)
+        assert purged.finished
 
     async def feed(self) -> dict[tuple[str, str], dict]:
         """Every row since=0 gives, as a client that starts from nothing caches it."""
@@ -411,6 +416,10 @@ class SimDevice:
         values = {key.replace("__", "."): value for key, value in values.items()}
         return self._queue({"mutation_id": self.hub.new_id(), "op": "patch", "entity": entity, "id": identifier, "set": self.changes_to(entity, identifier, values)})
 
+    def relate(self, source: str, kind: str, to: str) -> dict:
+        data = {"from": source, "type": kind, "to": to}
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "create", "entity": "relation", "id": f"{source}|{kind}|{to}", "data": data})
+
     def delete(self, entity: str, identifier: str) -> dict:
         return self._queue({"mutation_id": self.hub.new_id(), "op": "delete", "entity": entity, "id": identifier})
 
@@ -426,11 +435,20 @@ class SimDevice:
             mutation["set"] = self.changes_to(entity, identifier, values)
         return self._queue(mutation)
 
-    def capture(self, data: bytes) -> dict:
-        sha = hashlib.sha256(data).hexdigest()
-        self.originals[sha] = data
-        attachment = {"id": self.hub.new_id(), "blob_sha256": sha, "role": "photo", "declared_mime": "image/jpeg", "cloud_policy": "local_only"}
-        capture = {"id": self.hub.new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera"}, "links": [], "attachments": [attachment]}
+    def capture(self, *files: bytes, timeline: dict | None = None, about: str | None = None) -> dict:
+        """Queue the commit of a Capture of files, about an Item if given: photos, or the segments of the recording that
+        timeline is of."""
+        shas = [hashlib.sha256(data).hexdigest() for data in files]
+        self.originals.update(zip(shas, files, strict=True))
+        attachments = [
+            {"id": self.hub.new_id(), "blob_sha256": sha, "cloud_policy": "local_only"}
+            | ({"role": "photo", "declared_mime": "image/jpeg"} if timeline is None else {"role": "audio_segment", "seq": seq, "declared_mime": "audio/mp4"})
+            for seq, sha in enumerate(shas)
+        ]
+        capture = {
+            "id": self.hub.new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera" if timeline is None else "record"},
+            "links": [{"type": "about", "to": f"item:{about}"}] if about else [], "attachments": attachments,
+        } | ({} if timeline is None else {"timeline": timeline})
         return self._queue({"mutation_id": self.hub.new_id(), "op": "capture.commit", "capture": capture})
 
     def open_records(self) -> dict[str, dict]:

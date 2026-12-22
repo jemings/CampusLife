@@ -281,6 +281,26 @@ struct SyncEngineTests {
         #expect(try commitState(id) == .settled)
     }
 
+    /// #218 decision 7: the file that is gone from the iPad, as one the Hub purged, does not reach the Hub again.
+    @Test func aHubRestoredFromBeforeACaptureGetsItWithoutTheFileThatIsGoneHereInOnePass() throws {
+        let backup = hub.backup()
+        let id = try sealedCapture(F.abc, F.nist448)
+        _ = try engine().run(allowLarge: false)
+        try store.deleteBlobFile(F.abcSHA)
+        try store.db.removeBlob(sha256: F.abcSHA)
+        hub.restore(backup, epoch: F.epoch2)
+        hub.requests.removeAll()
+
+        #expect(try engine().run(allowLarge: false) == .synced())
+
+        #expect(Set(hub.stored.keys) == [F.nist448SHA])
+        #expect(blobRequests().filter { $0.contains(F.abcSHA) } == [])
+        #expect(hub.row("capture", id) != nil)
+        #expect(try commitState(id) == .settled)
+        #expect(try store.captures.recent().map(\.files) == [1])
+        #expect(hub.statuses.last?["rejected_mutation_count"] == .integer(0))
+    }
+
     @Test func aCommitRefusedByAHubRestoredWithoutItsBlobStaysWithTheRejectedWhenAHubRestoredWithItComes() throws {
         let withoutBlob = hub.backup()
         let id = try sealedCapture(F.abc)

@@ -309,6 +309,27 @@ class SyncEngineTest {
         assertEquals(CaptureTransfer.COMMITTED, transferOf(id))
     }
 
+    /** #218 decision 7: the file that is gone from the phone, as one the Hub purged, does not reach the Hub again. */
+    @Test
+    fun `a Hub restored from before a capture gets it without the file that is gone here, in one pass`() {
+        val backup = hub.backup()
+        val id = sealedCapture(ABC, NIST_448)
+        engine().run(false)
+        assertTrue(File(blobDir, ABC_SHA).delete())
+        db.blobs().remove(ABC_SHA)
+        hub.restore(backup, EPOCH_2)
+        hub.requests.clear()
+
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertEquals(setOf(NIST_448_SHA), hub.stored.keys)
+        assertEquals(emptyList<String>(), blobRequests().filter { ABC_SHA in it })
+        assertNotNull(hub.row("capture", id))
+        assertEquals(CaptureTransfer.COMMITTED, transferOf(id))
+        assertEquals(1, runBlocking { captures.observe().first() }.single().attachments)
+        assertEquals(0L, hub.statuses.last()["rejected_mutation_count"]?.jsonPrimitive?.long)
+    }
+
     @Test
     fun `a commit refused by a Hub restored without its Blob stays with the rejected when a Hub restored with it comes`() {
         val withoutBlob = hub.backup()

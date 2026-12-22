@@ -1042,6 +1042,50 @@ async def test_content_two_artifacts_share_that_goes_with_both_is_traced_to_what
         await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
 
 
+async def test_content_made_again_is_not_traced_to_what_the_same_content_that_went_was_made_of(db, device, blob_store, tmp_path):
+    """A purge took the content with the last Artifact that had it: the same text made later of another file is other
+    content (#218)."""
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abcde"}
+    await commit_files(db, device, *files.values())
+    await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"], files["b"]], b"nothing on it")
+    await made(db, blob_store, tmp_path, "see.c", f"blob:{files['c']}", [files["c"], files["e"]], b"nothing on it")
+    for name in "ac":
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+    again = await made(db, blob_store, tmp_path, "see.d", f"blob:{files['d']}", [files["d"]], b"nothing on it")
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{again['id']}", [again["content_blob"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+    seen = {}
+    for name in "dbe":
+        seen[name] = [each.id for each in (await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))).dependents]
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+    assert seen == {"d": [fork], "b": [], "e": []}
+
+
+async def test_a_purge_made_before_an_unfinished_one_is_finished_reaches_what_that_one_took(db, device, blob_store, tmp_path):
+    """A hook that failed leaves the first purge unfinished, not undone: what it wrote down is read at once."""
+    made_ = await chain(db, device, blob_store, tmp_path)
+    failing, hooks, seen = PurgeHooks(), PurgeHooks(), []
+
+    def locked(target):
+        raise OSError("index locked")
+
+    failing.register("index", locked)
+    hooks.register("index", seen.append)
+    first = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=failing)
+    assert not first.finished
+
+    assert await reached(db, made_, made_.files["b"]) == REACHED_BY["b"]
+    second = await purge.purge_blob(db, blob_store, made_.files["b"], hooks=hooks)
+    assert set(second.marked) == {made_.items[each] for each in REACHED_BY["b"]} and second.finished
+
+    [finish] = await purge.finish_unfinished(db, blob_store, hooks)
+
+    assert finish.finished and seen == [second.target, first.target]
+    assert await reached(db, made_, made_.files["a"]) == REACHED_BY["a"]
+
+
 async def test_the_journal_keeps_ids_and_hashes_of_what_went_and_the_rest_reads_as_before(db, device, blob_store, tmp_path):
     made_ = await chain(db, device, blob_store, tmp_path)
     purged = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=PurgeHooks())
