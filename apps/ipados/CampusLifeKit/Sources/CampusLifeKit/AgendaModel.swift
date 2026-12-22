@@ -39,7 +39,8 @@ public final class AgendaModel: @unchecked Sendable {
     }
 
     /// The last press of an Item's row, when its write was not stored. It ends with the next press of that Item, and once
-    /// the Item shows what was asked or is gone: then nothing the user wants is lost.
+    /// the Item shows what was asked or is gone: then nothing the user wants is lost. So it does once the Item is
+    /// cancelled, as its row takes no press.
     struct Failure: Sendable {
         let itemID: String
         let press: Press
@@ -47,6 +48,12 @@ public final class AgendaModel: @unchecked Sendable {
         let asked: JSONValue
         /// A window showed it until "할 일" was left there.
         fileprivate(set) var seen = false
+
+        /// Whether nothing is left to press for, as items show.
+        fileprivate func isOver(in items: [String: UserData.ItemView]) -> Bool {
+            guard let progress = items[itemID]?.progress else { return true }
+            return progress == asked || progress == .string(ItemProgress.cancelled.rawValue)
+        }
     }
 
     public enum ItemShown: Sendable, Hashable {
@@ -217,7 +224,7 @@ public final class AgendaModel: @unchecked Sendable {
                 drawn = number
                 let shown = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 state.items = shown
-                state.failures.removeAll { failure in shown[failure.itemID].map { $0.progress == failure.asked } ?? true }
+                state.failures.removeAll { $0.isOver(in: shown) }
                 draw(items, &state)
             case .failure(let error):
                 state.unread = "\(error)"

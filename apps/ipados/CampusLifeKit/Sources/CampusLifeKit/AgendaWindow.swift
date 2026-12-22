@@ -18,9 +18,11 @@ public final class AgendaWindow: @unchecked Sendable {
         /// failure not seen yet. One this window shows stays, though another that showed it was left.
         public func line(over list: AgendaModel.State) -> Line? {
             guard isEntered, openItem == nil else { return nil }
-            let failure = list.failures.last { !$0.seen || shown.contains($0.press.number) }
-            if let failure, failure.press.number > lastCheck?.number ?? 0 { return Line(.failed(failure.press)) }
-            return lastCheck.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press)) }
+            let failures = list.failures.filter { !$0.seen || shown.contains($0.press.number) }
+            if let last = failures.last, last.press.number > lastCheck?.number ?? 0 {
+                return Line(.failed(last.press), others: failures.count - 1)
+            }
+            return lastCheck.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press), others: failures.count) }
         }
     }
 
@@ -38,7 +40,7 @@ public final class AgendaWindow: @unchecked Sendable {
         /// The failures this window has still to say or says already, but for the one that answer names.
         public let others: Int
 
-        public init(_ answer: Answer, others: Int = 0) {
+        public init(_ answer: Answer, others: Int) {
             self.answer = answer
             self.others = others
         }
