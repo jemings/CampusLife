@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                             onGo = { tab = it },
                         )
                         Destination.LINK -> PairingScreen(pairing, alone) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
-                        Destination.CAMPUS -> CampusScreen(graph.campus, alone)
+                        Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                         Destination.CAPTURE -> CaptureScreen(
                             layout,

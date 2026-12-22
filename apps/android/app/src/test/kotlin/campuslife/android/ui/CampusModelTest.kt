@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,7 +57,7 @@ class CampusModelTest {
 
         val saved = shown().courses.single()
         assertEquals("자료구조" to DS, saved.title to saved.fields)
-        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals(CampusModel.Notice.SAVED, notice())
         val draft = CourseDraft.of(saved)
         assertEquals(saved, draft.original)
         assertEquals(COURSE.copy(slots = COURSE.slots.map { it.copy(tz = "Asia/Seoul", shownOrder = listOf(1, 3)) }), draft.copy(original = null))
@@ -95,7 +96,7 @@ class CampusModelTest {
 
         for ((save, notice) in cases) {
             save()
-            assertEquals(notice, model.notice.value)
+            assertEquals(notice, notice())
         }
         assertEquals(Campus.Timetable(emptyList(), emptyList()), runBlocking { campus.observe().first() })
     }
@@ -104,9 +105,10 @@ class CampusModelTest {
     fun `removing takes it off what is shown`() {
         model.saveCourse(null, COURSE)
 
-        model.remove(shown().courses.single().id)
+        model.edit(CampusModel.Editing.Course(shown().courses.single().id, CourseDraft.of(shown().courses.single())))
+        model.remove()
 
-        assertEquals(CampusModel.Notice.REMOVED, model.notice.value)
+        assertEquals(CampusModel.Notice.REMOVED, notice())
         assertEquals(emptyList<Campus.Course>(), runBlocking { campus.observe().first() }.courses)
     }
 
@@ -150,7 +152,7 @@ class CampusModelTest {
 
         model.saveTerm(id, TermDraft.of(shown().terms.single()).copy(title = "Fall 2026"))
 
-        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals(CampusModel.Notice.SAVED, notice())
         assertEquals("Fall 2026" to ny, shown().terms.single().let { it.title to it.fields })
     }
 
@@ -216,16 +218,16 @@ class CampusModelTest {
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
         model.saveTerm(shown().terms.single().id, TermDraft.of(shown().terms.single()))
 
-        assertEquals(CampusModel.Notice.SAVED, model.notice.value)
+        assertEquals(CampusModel.Notice.SAVED, notice())
         assertEquals(queued, pending())
     }
 
     @Test
     fun `a date of year 0000 is refused before anything is queued`() {
         model.saveTerm(null, TERM.copy(startsOn = "0000-03-02"))
-        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+        assertEquals(CampusModel.Notice.REFUSED, notice())
         model.saveCourse(null, COURSE.copy(slots = listOf(COURSE.slots.single().copy(from = "0000-03-02"))))
-        assertEquals(CampusModel.Notice.REFUSED, model.notice.value)
+        assertEquals(CampusModel.Notice.REFUSED, notice())
 
         assertEquals(Campus.Timetable(emptyList(), emptyList()), shown())
     }
@@ -235,10 +237,24 @@ class CampusModelTest {
         val editing = CampusModel.Editing.Course(null, COURSE)
 
         model.edit(editing)
-        assertEquals(editing, model.editing.value)
+        assertEquals(editing, model.forms.value.shown?.typed)
 
-        model.edit(null)
-        assertEquals(null, model.editing.value)
+        model.close()
+        assertNull(model.forms.value.shown)
+    }
+
+    /** What the last save said: the editor why it was not stored, or the lists that it was. */
+    private fun notice(): CampusModel.Notice? = model.forms.value.let { it.shown?.notice ?: it.done }
+
+    private fun CampusModel.saveTerm(id: String?, draft: TermDraft) = save(CampusModel.Editing.Term(id, draft))
+
+    private fun CampusModel.saveCourse(id: String?, draft: CourseDraft) = save(CampusModel.Editing.Course(id, draft))
+
+    /** Saves [typed] in an editor of its own. */
+    private fun CampusModel.save(typed: CampusModel.Editing) {
+        close()
+        edit(typed)
+        save()
     }
 
     private fun pending(): Int = db.outbox().inStates(listOf("pending")).size
