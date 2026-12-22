@@ -10,7 +10,7 @@ public struct AnnotationLayer: Sendable, Hashable, Codable {
     public var strokesBlob: String
     /// False once everything was erased: such a layer does not hold its rendition open (Material.of).
     public var hasInk: Bool
-    /// The layer this one is a sibling of, until the user resolves the two.
+    /// The layer this one is a sibling of, until the user resolves the two: a drawn one that is no sibling itself.
     public var conflictOf: String?
     /// The copy that goes on in this layer's place; this one is no longer drawn.
     public var adoptedBy: String?

@@ -292,6 +292,14 @@ public struct SaveLayer: Sendable, Hashable, Codable {
         case baseStrokes = "base_strokes"
     }
 
+    /// base_strokes has to be there: a save that does not say what it was made from is not a first save.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mutationID = try container.decode(String.self, forKey: .mutationID)
+        layer = try container.decode(LayerRevision.self, forKey: .layer)
+        baseStrokes = try container.decode(String?.self, forKey: .baseStrokes)
+    }
+
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(mutationID, forKey: .mutationID)
@@ -313,16 +321,23 @@ public struct AdoptLayer: Sendable, Hashable, Codable {
     }
 }
 
-/// What the user keeps of a sibling layer and the layer its conflict_of names.
+/// What the user keeps of a sibling layer and the layer its conflict_of names, each with the strokes_blob the screen
+/// showed: the Hub changes nothing when either has others now.
 public struct ResolveLayer: Sendable, Hashable, Codable {
     public var mutationID: String
     public var siblingID: String
+    public var siblingStrokes: String
+    public var originalID: String
+    public var originalStrokes: String
     public var keep: LayerKept
 
     enum CodingKeys: String, CodingKey {
         case keep
         case mutationID = "mutation_id"
         case siblingID = "sibling_id"
+        case siblingStrokes = "sibling_strokes"
+        case originalID = "original_id"
+        case originalStrokes = "original_strokes"
     }
 }
 

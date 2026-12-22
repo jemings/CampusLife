@@ -1,5 +1,5 @@
 /// annotation_layer/strokes (strokes.v1): the file a layer's strokes_blob holds. Coordinates are fractions of the page as
-/// displayed, its CropBox and rotation applied, origin top left, and may lie outside it (D12, D42).
+/// displayed, its box and rotation applied, origin top left, and may lie outside it (D12, D42).
 public struct Strokes: Sendable, Hashable, Codable {
     public var v: Int64
     public var pageBox: PageBox
@@ -25,11 +25,15 @@ public struct Stroke: Sendable, Hashable, Codable {
     public var color: String
     /// In points of the PageBox, for the points that have none of their own.
     public var width: Double
+    /// Points on the curve, joined by straight segments; one point is a dot.
     public var points: [StrokePoint]
 }
 
 public struct StrokePoint: Sendable, Hashable, Codable {
     public var x: Double
     public var y: Double
+    /// In place of the stroke's.
     public var width: Double?
+    /// How much of the color's own alpha is left here: all of it when absent.
+    public var opacity: Double?
 }

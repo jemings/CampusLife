@@ -29,13 +29,13 @@ public enum Material: Sendable, Hashable {
     ]
 
     /// A PDF the Hub detected opens itself. Otherwise a rendition of the Attachment's Blob opens, whatever the type, since
-    /// a newer Hub may render more: the current one of those written on, or of all when none is (#17 decision 4).
-    /// `artifacts` and `layers` are the ones the app keeps, the Artifacts as the Hub sent them. Without a rendition, an
-    /// Attachment the Hub has not identified is `identifying` (a declared type is the sender's word, not the bytes), one
-    /// of a type the Hub renders has `noRendition`, and any other is `unsupported`. Throws when the rendition that opens
+    /// a newer Hub may render more: the current one of those a drawn layer has ink on, or of all when none is (#17 decision
+    /// 14). `artifacts` and `layers` are the ones the app keeps, the Artifacts as the Hub sent them; an app that keeps no
+    /// layers passes none, and then handwriting does not hold its rendition open. Without a rendition, an Attachment the Hub
+    /// has not identified is `identifying` (a declared type is the sender's word, not the bytes), one of a type the Hub renders has `noRendition`, and any other is `unsupported`. Throws when the rendition that opens
     /// has no content Blob.
     public static func of(
-        _ attachment: Attachment, artifacts: [[String: JSONValue]], layers: [AnnotationLayer] = []
+        _ attachment: Attachment, artifacts: [[String: JSONValue]], layers: [AnnotationLayer]
     ) throws -> Material {
         let detected = attachment.detectedMime
         if detected == pdf { return .original(blob: attachment.blobSHA256) }
@@ -52,7 +52,7 @@ public enum Material: Sendable, Hashable {
     private static func renditionToOpen(
         _ artifacts: [[String: JSONValue]], layers: [AnnotationLayer], subjectRef: String
     ) -> [String: JSONValue]? {
-        let writtenOn = Set(layers.filter(\.hasInk).map { JSONValue.string($0.targetBlobSHA256) })
+        let writtenOn = Set(layers.filter { $0.hasInk && $0.adoptedBy == nil }.map { JSONValue.string($0.targetBlobSHA256) })
         let withInk = artifacts.filter { artifact in artifact["content_blob"].map { writtenOn.contains($0) } ?? false }
         return currentArtifact(withInk, subjectRef: subjectRef, artifactType: "rendition")
             ?? currentArtifact(artifacts, subjectRef: subjectRef, artifactType: "rendition")
