@@ -46,12 +46,12 @@ data class ArtifactBody(val blocks: List<Block>, val warnings: List<Warning>) {
          * for one past MAX_BYTES or one that is not an artifact/body, and passes on the IOException of [input].
          */
         fun read(input: InputStream): ArtifactBody {
-            val bytes = input.readAtMost(MAX_BYTES)
+            val bytes = input.readAtMost(MAX_BYTES + 1)
             if (bytes.size > MAX_BYTES) notABody("more than $MAX_BYTES bytes")
             val body = parsed(bytes) as? JsonObject ?: notABody("no object")
             val blocks = body["blocks"] as? JsonArray ?: notABody("no array of blocks")
             val warnings = body.optional("warnings") { it as? JsonArray }.orEmpty()
-            return ArtifactBody(blocks.map(::block), warnings.map(::warning).filter { it.code.startsWith("inputs_") })
+            return ArtifactBody(blocks.map(::block), warnings.map(::warning))
         }
     }
 }
@@ -78,6 +78,7 @@ private fun parsed(bytes: ByteArray): JsonElement {
     } catch (_: CharacterCodingException) {
         notABody("its bytes are not UTF-8")
     }
+    if (nestsPast(MAX_DEPTH, text)) notABody("nested past $MAX_DEPTH")
     return wireJson.parseToJsonElement(text)
 }
 
@@ -134,7 +135,7 @@ private fun quiz(payload: JsonObject): ArtifactBody.Quiz {
         .map { it.content }
     return ArtifactBody.Quiz(
         choices = choices,
-        answer = payload.integer("answer")?.takeIf { it.toInt() in choices.indices }?.toInt(),
+        answer = payload.integer("answer")?.takeIf { it in 0L until choices.size.toLong() }?.toInt(),
         explanation = payload.text("explanation"),
     )
 }
