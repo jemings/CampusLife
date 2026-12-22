@@ -90,7 +90,7 @@ class MaterialsModelTest {
     @After
     fun close() = store.close()
 
-    private fun model() = MaterialsModel(
+    private fun model(scope: CoroutineScope = store.scope()) = MaterialsModel(
         shelf,
         open = { sha256, large ->
             asked += sha256 to large
@@ -101,7 +101,7 @@ class MaterialsModelTest {
             saved += from to to
         },
         discard = { discarded += it },
-        scope = store.scope(),
+        scope = scope,
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
         held = { held },
         moves = MutableStateFlow(0),
@@ -262,6 +262,30 @@ class MaterialsModelTest {
         held.value = false
         runBlocking { withTimeout(10_000) { model.session.first { it?.step == Step.Purged } } }
         assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
+    /** The copy may still be on the phone, and what follows the purge may come to see only that the file shows, as before. */
+    @Test
+    fun `what is opened again just as the Hub's purge closed it is closed again`() {
+        val threads = Held()
+        try {
+            model = model(store.scope(threads))
+            answer(Opened.Ready(file))
+            answer(Opened.Ready(file))
+            model.view(original)
+            threads.runAll()
+            assertEquals(Step.Showing(file, 1), step())
+            held.value = false
+            while (step() != Step.Purged) assertTrue("the purge is not told of", threads.runLast())
+
+            model.retry()
+            while (step() != Step.Showing(file, 2)) assertTrue("it does not open again", threads.runLast())
+            threads.runAll()
+
+            assertEquals(Step.Purged, step())
+        } finally {
+            threads.release()
+        }
     }
 
     /** The user asked for the file before it was purged, and what became of the save is still to be told. */

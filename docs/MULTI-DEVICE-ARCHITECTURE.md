@@ -110,7 +110,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
   - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
-    - **버리기** (iPad만, #16·D37. Android에는 없음): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 다시 보내는 동작은 없습니다.
+    - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
     - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
     - 거부된 `capture.commit`은 이 화면이 아니라 "수집" 목록의 그 Capture 행에서 버립니다. 한 트랜잭션에서 Outbox 행, `local_capture`, 다른 Capture가 쓰지 않는 `blob_transfer`를 지우고, 원본 사본은 그 뒤에 지웁니다.
 - 보관 기간은 Hub가 그 Mutation에 대해 정한 답(`applied`·`conflict`·`rejected`)을 받은 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. `duplicate`는 앞선 답이 없을 때만 시작점이 됩니다. `retry`·`not_attempted`와 Hub에 닿지 못한 시도는 시작점이 아닙니다. 시작점은 두 경계 안에 있어야 합니다(D24, #3 PR #114 리뷰).

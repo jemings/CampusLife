@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -209,12 +210,16 @@ class MaterialsModel(
         scope.launch { purgedWhileShown().collect(::closePurged) }
     }
 
-    /** The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. */
+    /**
+     * The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. Each
+     * showing is followed for itself: of a purge and the same Blob shown again right after, only the second may be seen.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun purgedWhileShown(): Flow<String> =
-        current.map { now -> now?.takeIf { it.step is Step.Showing }?.let(::blobOf) }
-            .distinctUntilChanged()
-            .flatMapLatest { blob -> if (blob == null) emptyFlow() else feed.purged(held(blob)).filter { it }.map { blob } }
+        current.distinctUntilChangedBy { it?.step as? Step.Showing }.flatMapLatest { now ->
+            val blob = now?.takeIf { it.step is Step.Showing }?.let(::blobOf) ?: return@flatMapLatest emptyFlow()
+            feed.purged(held(blob)).filter { it }.map { blob }
+        }
 
     private fun closePurged(blob: String) {
         synchronized(lock) {

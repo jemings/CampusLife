@@ -253,6 +253,22 @@ class CardsModelTest {
         assertEquals(1, rig.recorded().size)
     }
 
+    /** The phone's clock was ahead, and a pass brought the Hub's refusal before the app was opened again (D41). */
+    @Test
+    fun `a card whose rating the Hub refused after the process ended takes another, and only then does the review go on`() {
+        begin()
+        model.reveal(id(1))
+        val saved = model.state.value
+        Recalls(store.db, campuslife.android.data.UserData(store.db)).record(saved.round!!.id, id(1), Rating.AGAIN, rig.now + Duration.ofDays(2))
+        store.db.outbox().inState("pending").single().let { store.db.outbox().move(it.seq, "rejected") }
+
+        model = followed(store.scope(Dispatchers.IO), saved = cardsOf(kept(saved.toBundle())))
+        rate(1, Rating.GOOD)
+
+        assertEquals(listOf(id(1) to Rating.GOOD), rig.recorded().map { it.itemId to it.rating })
+        assertEquals(listOf(id(2), 1), round().let { listOf(it.card, it.rated) })
+    }
+
     /** D24: the cache is emptied under a review; the card asked about is neither gone nor passed over. */
     @Test
     fun `while the cards are read again a review waits, and goes on once they are here`() {
@@ -329,7 +345,8 @@ class CardsModelTest {
     }
 
     /** A model as a screen follows it, its cards read. */
-    private fun followed(scope: kotlinx.coroutines.CoroutineScope): CardsModel = rig.model(scope).also { made ->
+    private fun followed(scope: kotlinx.coroutines.CoroutineScope, saved: CardsModel.State = CardsModel.State()): CardsModel = rig.model(scope).also { made ->
+        made.restore(saved)
         store.scope().launch { made.deck.collect {} }
         until(made) { it.deck.value != null }
     }
