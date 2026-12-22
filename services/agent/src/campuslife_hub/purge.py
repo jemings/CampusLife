@@ -561,10 +561,9 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     conflict_records.purge_with(
         tx, [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), *(EntityRef(Entity.ITEM, identifier) for identifier in target.items)]
     )
-    marked = tuple(item["id"] for item in dependents if item["id"] not in target.items)
-    for item in dependents:
-        if item["id"] in marked:
-            store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
+    marked = {item["id"]: item for item in dependents if item["id"] not in target.items}
+    for item_id, item in marked.items():
+        store.write(tx, EntityRef(Entity.ITEM, item_id), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
     end_uploads_of(tx, target.blobs)
     for job_id in waited_for:
@@ -572,7 +571,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
             jobs.owe_end_hooks(tx, job_id)
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
-    return journal_id, target, marked, cancelled
+    return journal_id, target, tuple(marked), cancelled
 
 
 async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id: str, target: PurgeTarget) -> Finish:
