@@ -360,7 +360,8 @@ REQUIRED = {
     "mutation/mutation#/$defs/layer_save": {"mutation_id", "op", "layer", "base_strokes"},
     "mutation/mutation#/$defs/layer_revision": {"id", "target_blob_sha256", "page_number", "drawing_blob", "strokes_blob"},
     "mutation/mutation#/$defs/layer_adopt": {"mutation_id", "op", "source_id", "id"},
-    "mutation/mutation#/$defs/layer_resolve": {"mutation_id", "op", "sibling_id", "keep"},
+    "mutation/mutation#/$defs/layer_resolve": {
+        "mutation_id", "op", "sibling_id", "sibling_strokes", "original_id", "original_strokes", "keep"},
     "mutation/mutation#/$defs/patch": {"mutation_id", "op", "entity", "id", "set"},
     "mutation/mutation#/$defs/relation_data": {"from", "type", "to"},
     "mutation/mutation#/$defs/restore": {"mutation_id", "op", "entity", "id"},

@@ -8,27 +8,47 @@ from campuslife_contracts.jsonio import read_strict
 SCHEMAS = contract_root() / "schemas"
 STROKES = "annotation_layer/strokes"
 
-CROP_BOX = (50, 100, 550, 700)
-"""left, bottom, right, top of the page the cropped_page fixtures write on, in PDF user space."""
+PAPER, CROPPED = (0, 0, 600, 800), (50, 100, 550, 700)
 MARKS = [(100, 550), (300, 400), (25, 730)]
-"""Where their stroke goes in PDF user space, origin bottom left. The last point is off the cropped page."""
+PAGES = {
+    "cropped_page_turned_0": (PAPER, CROPPED, 0, MARKS),
+    "cropped_page_turned_90": (PAPER, CROPPED, 90, MARKS),
+    "cropped_page_turned_180": (PAPER, CROPPED, 180, MARKS),
+    "cropped_page_turned_270": (PAPER, CROPPED, 270, MARKS),
+    "page_turned_by_minus_90": (PAPER, CROPPED, -90, MARKS),
+    "page_whose_crop_box_passes_its_media_box": (PAPER, (-50, -50, 650, 850), 0, [(150, 600), (300, 400), (630, 400)]),
+    "page_without_a_crop_box": ((10, 20, 610, 820), None, 0, [(160, 620), (310, 420), (-20, 20)]),
+}
+"""fixture: MediaBox and CropBox as [left, bottom, right, top], /Rotate, and where its stroke goes, in PDF user space. The
+last mark of each is off the page as displayed."""
 
 
-def displayed(x, y, rotation):
-    """A place in PDF user space on the page as displayed: CropBox applied, then /Rotate clockwise, origin top left."""
-    left, bottom, right, top = CROP_BOX
-    across, down = (x - left) / (right - left), (top - y) / (top - bottom)
+def shown_box(media, crop):
+    if crop is None:
+        return media
+    return (max(media[0], crop[0]), max(media[1], crop[1]), min(media[2], crop[2]), min(media[3], crop[3]))
+
+
+def displayed(mark, box, rotation):
+    """A place in PDF user space on the page as displayed: cut to box, then turned clockwise, origin top left."""
+    left, bottom, right, top = box
+    across, down = (mark[0] - left) / (right - left), (top - mark[1]) / (top - bottom)
     return {0: (across, down), 90: (1 - down, across), 180: (1 - across, 1 - down), 270: (down, 1 - across)}[rotation]
 
 
-@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-def test_a_cropped_page_holds_the_same_marks_however_it_is_turned(rotation):
-    strokes = read_strict(contract_root() / "fixtures" / "valid" / STROKES / f"cropped_page_turned_{rotation}.json")
-    upright = (500, 600)
+@pytest.mark.parametrize(("name", "page"), PAGES.items())
+def test_a_page_holds_its_marks_where_it_displays_them(name, page):
+    media, crop, rotate, marks = page
+    box, rotation = shown_box(media, crop), rotate % 360
+    upright = (box[2] - box[0], box[3] - box[1])
     width, height = upright if rotation in (0, 180) else upright[::-1]
+
+    strokes = read_strict(contract_root() / "fixtures" / "valid" / STROKES / f"{name}.json")
+
     assert strokes["page_box"] == {"w": width, "h": height, "rotation": rotation}
     points = [(point["x"], point["y"]) for point in strokes["strokes"][0]["points"]]
-    assert points == [pytest.approx(displayed(*mark, rotation)) for mark in MARKS]
+    assert points == [pytest.approx(displayed(mark, box, rotation)) for mark in marks]
+    assert not all(0 <= place <= 1 for place in points[-1])
 
 
 def test_the_known_inks_are_the_ones_listed_here():

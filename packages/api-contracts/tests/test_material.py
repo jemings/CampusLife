@@ -46,7 +46,7 @@ def rendition(identifier, content, created_at, subject=SHA):
 
 
 def test_a_pdf_opens_as_itself_even_beside_a_rendition():
-    assert material(attachment(PDF), [rendition(FIRST, "44" * 32, "2026-03-02T01:00:00.000Z")]) == {
+    assert material(attachment(PDF), [rendition(FIRST, "44" * 32, "2026-03-02T01:00:00.000Z")], []) == {
         "material": "original", "blob": SHA,
     }
 
@@ -57,7 +57,7 @@ def test_another_type_opens_the_current_rendition_of_its_blob():
         rendition(SECOND, "45" * 32, "2026-03-02T00:59:59.999Z"),
         rendition("00000000-0000-4000-8000-000000000003", "46" * 32, "2026-03-03T00:00:00.000Z", subject="12" * 32),
     ]
-    assert material(attachment(PPTX), renditions) == {"material": "rendition", "blob": "44" * 32}
+    assert material(attachment(PPTX), renditions, []) == {"material": "rendition", "blob": "44" * 32}
 
 
 def layer(target, has_ink=True):
@@ -76,16 +76,22 @@ def test_a_rendition_with_handwriting_opens_over_a_newer_one_until_it_is_erased(
     assert opened == ["45" * 32, "44" * 32, "45" * 32]
 
 
+def test_the_layers_are_never_left_out_by_accident():
+    """Without them a caller opens the current rendition and hides the handwriting."""
+    with pytest.raises(TypeError):
+        material(attachment(PPTX), [])
+
+
 def test_an_attachment_the_hub_has_not_identified_is_identifying_whatever_was_declared():
-    assert material(attachment(declared=PDF), []) == {"material": "identifying"}
+    assert material(attachment(declared=PDF), [], []) == {"material": "identifying"}
 
 
 def test_a_type_the_hub_renders_waits_for_its_rendition():
-    assert all(material(attachment(media), []) == {"material": "no_rendition"} for media in RENDERED_MEDIA_TYPES)
+    assert all(material(attachment(media), [], []) == {"material": "no_rendition"} for media in RENDERED_MEDIA_TYPES)
 
 
 def test_any_other_type_without_a_rendition_is_unsupported():
-    assert material(attachment("image/jpeg"), []) == {"material": "unsupported"}
+    assert material(attachment("image/jpeg"), [], []) == {"material": "unsupported"}
 
 
 VECTORS = discover_material_vectors(contract_root())
@@ -111,7 +117,8 @@ def test_the_vectors_cover_each_material_and_every_type_the_hub_renders():
         "unknown_bytes_are_unsupported",
         "a_rendition_written_on_opens_over_a_newer_one", "the_newest_rendition_written_on_opens",
         "an_erased_layer_does_not_hold_a_rendition", "a_layer_written_again_holds_its_rendition",
-        "a_sibling_layer_holds_its_rendition", "an_adopted_layer_holds_its_rendition",
+        "a_sibling_layer_holds_its_rendition", "an_adopted_layer_holds_nothing",
+        "an_adopted_layer_erased_in_its_copy_holds_nothing", "the_copy_of_an_adopted_layer_holds_its_rendition",
         "a_pdf_opens_itself_beside_a_rendition_written_on",
     }
 
