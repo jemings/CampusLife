@@ -124,7 +124,7 @@ class Recalls(
         rows.mapNotNull { row -> runCatching { wireJson.decodeFromString(Recall.serializer(), row.json) }.getOrNull() }
 
     private fun own(rows: List<ItemLayer>): Own {
-        val (refused, counted) = rows.partition { it.state == TransferState.REJECTED.column }
+        val (refused, counted) = rows.filter { it.state != TransferState.PENDING.column }.partition { it.state == TransferState.REJECTED.column }
         return Own(
             counted.mapNotNull { row ->
                 (wireJson.decodeFromString(MutationSerializer, row.json) as? CreateRecall)?.let { Recall(it.id, it.data.itemId, it.data.rating, it.data.at) }
@@ -182,7 +182,7 @@ class Recalls(
          * one review, and whatever process rates it, it is one recall.
          */
         fun recallId(round: String, cardId: String): String {
-            val hash = MessageDigest.getInstance("SHA-256").digest("$round/$cardId".toByteArray())
+            val hash = MessageDigest.getInstance("SHA-256").digest("$round/$cardId/${System.nanoTime()}".toByteArray())
             hash[6] = ((hash[6].toInt() and 0x0f) or 0x40).toByte()
             hash[8] = ((hash[8].toInt() and 0x3f) or 0x80).toByte()
             val hex = hash.take(16).joinToString("") { "%02x".format(it) }
