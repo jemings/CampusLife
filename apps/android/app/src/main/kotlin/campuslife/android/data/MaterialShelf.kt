@@ -77,7 +77,7 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
             .toMap()
         val artifacts = rows.filter { it.entity == EntityName.ARTIFACT.value }
             .mapNotNull { row -> parse(row) }
-        val layers = emptyList<AnnotationLayer>()
+        val layers = Handwriting.layersIn(rows)
         return rows.filter { it.entity == EntityName.ATTACHMENT.value }
             .mapNotNull { row -> read(row, Attachment.serializer()) }
             .filter { it.role == AttachmentRole.FILE }

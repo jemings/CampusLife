@@ -335,7 +335,7 @@ private fun Placed(place: Place.InPages, viewing: Viewing, actions: LectureActio
         pages[0] = count
         place.first(count)
     }
-    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, onSave = viewing.onSave), modifier)
+    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.ink, viewing.onSave), modifier)
 }
 
 /** The page of [open]: what is to be known of it, its note, the notes before, and [alone] in the window all it has. */

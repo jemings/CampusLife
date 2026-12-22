@@ -36,7 +36,6 @@ class Handwriting(private val db: CampusLifeDatabase) {
         db.cache().observeLayersOn(pdf).map(::pagesOf).conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
 
     private fun pagesOf(rows: List<CachedRow>): List<WrittenPage> {
-        if (rows.size >= 0) return emptyList()
         val drawn = layersIn(rows).filter { it.adoptedBy == null && it.pageNumber in 1..Int.MAX_VALUE }
         val overlays = db.cache().artifactsOf(item = "", drawn.filter { it.hasInk }.map(::subjectOf)).mapNotNull(::parse)
         return drawn.groupBy { it.pageNumber }.mapNotNull { (number, on) ->

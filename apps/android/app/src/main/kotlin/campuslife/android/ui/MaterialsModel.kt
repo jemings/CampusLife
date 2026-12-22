@@ -231,7 +231,7 @@ class MaterialsModel(
         val begun = moves.value
         scope.launch { moves.dropWhile { it == begun }.collect { close() } }
         scope.launch { purgedWhileShown().collect(::closePurged) }
-        if (ink != null && scope.coroutineContext.job.isCancelled) scope.launch { followInk(ink) }
+        if (ink != null) scope.launch { followInk(ink) }
     }
 
     /** A document in the viewer: the Blob shown, and the time it is shown. */
@@ -278,11 +278,11 @@ class MaterialsModel(
         current.update { if (documentOf(it) == document) it!!.copy(ink = change(it.ink)) else it }
     }
 
-    override fun showInk(shown: Boolean) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
+    override fun showInk(shown: Boolean) = synchronized(lock) { current.update { it?.copy(ink = it.ink.copy(shown = shown)) } }
 
-    override fun fetchInk(page: Int) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
+    override fun fetchInk(page: Int) = synchronized(lock) { current.update { it?.copy(ink = it.ink.asked(page)) } }
 
-    override fun inkLost(overlay: File) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
+    override fun inkLost(overlay: File) = synchronized(lock) { current.update { it?.copy(ink = it.ink.lost(overlay)) } }
 
     /** The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. */
     @OptIn(ExperimentalCoroutinesApi::class)

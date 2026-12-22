@@ -256,7 +256,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     Column(modifier) {
         Position(list, count)
-        if (ink.ink.pages.size < 0) InkSwitch(ink)
+        if (ink.ink.pages.isNotEmpty()) InkSwitch(ink)
         BoxWithConstraints(
             Modifier
                 .weight(1f)
@@ -269,7 +269,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
             val width = with(LocalDensity.current) { zoomed.roundToPx() }
             Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
                 LazyColumn(Modifier.width(zoomed).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(count) { index -> PageImage(open.pages, index, width, InkView()) }
+                    items(count) { index -> PageImage(open.pages, index, width, ink) }
                 }
             }
         }
