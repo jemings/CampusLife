@@ -6,6 +6,8 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
+import campuslife.android.play.Sounds
+import campuslife.android.play.Speaker
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
@@ -21,6 +23,12 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
 
     /** The moves to another Hub. */
     val moves = MutableStateFlow(0)
+
+    /** What the recordings play with. */
+    val sounds = Sounds()
+
+    /** Whether the phone records. */
+    val recording = MutableStateFlow(false)
 
     /** The Blobs asked for, in turn. */
     val asked = CopyOnWriteArrayList<String>()
@@ -44,7 +52,8 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             Lectures(db, UserData(db), feed),
             ::open,
             shelf::named,
-            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed) },
+            Speaker(sounds::open, sounds, recording),
+            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed) },
             moves,
             scope,
         )
@@ -64,6 +73,12 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             """{"id":"$id","block_type":"$type","text":"$text","refs":[$refs]${payload?.let { ""","payload":$it""" }.orEmpty()}}"""
 
         fun slide(deck: String, at: Int) = """{"v":1,"kind":"slide","blob":"$deck","slide":$at}"""
+
+        fun photo(blob: String) = """{"v":1,"kind":"image_region","blob":"$blob","box":[0,0,1,1]}"""
+
+        /** A time of the file [of], or of the recording [of] as a whole ([capture]). */
+        fun time(of: String, from: Long, to: Long, capture: Boolean = false) =
+            """{"v":1,"kind":"media_time","${if (capture) "capture" else "blob"}":"$of","start_ms":$from,"end_ms":$to}"""
 
         fun page(blob: String, at: Int) = """{"v":1,"kind":"pdf_page","blob":"$blob","page":$at}"""
     }

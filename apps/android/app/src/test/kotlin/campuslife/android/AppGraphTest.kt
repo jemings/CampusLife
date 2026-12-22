@@ -51,6 +51,7 @@ import campuslife.wire.CourseFields
 import campuslife.wire.DateValue
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Jump
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
@@ -74,6 +75,7 @@ import java.util.TimeZone
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
@@ -508,6 +510,8 @@ class AppGraphTest {
                 lectures.note.first { it?.step is LecturesModel.Text.Shown }
                 lectures.view(lectures.detail.filterNotNull().first { it.files.isNotEmpty() }.files.single())
                 assertEquals(MaterialsModel.Step.Unavailable(MaterialFiles.Reason.NOT_PAIRED), lectures.material.first { it?.step is MaterialsModel.Step.Unavailable }?.step)
+                // What was awaited may all have been there: the collector then had no turn yet on this one thread.
+                while (reads.isEmpty()) delay(10)
                 page.cancel()
             }
         }
@@ -532,6 +536,23 @@ class AppGraphTest {
 
         waitFor { lectures.open.value == null }
         waitFor { lectures.note.value == null }
+    }
+
+    /** Nothing was purged, so none is to be called gone, and the file of the Hub before is not to stay on the screen. */
+    @Test
+    fun `moving to another Hub closes at once what is open in "Hub의 자료", the Inbox and the cards`() {
+        val bytes = "%PDF-1.7 과제".toByteArray()
+        val sha = digest(bytes)
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        val viewers = listOf(graph.materialsModel, graph.citations, graph.cardCitations)
+        for (viewer in viewers) {
+            viewer.cite(Jump.Page(sha, 0))
+            waitFor { viewer.session.value?.step is MaterialsModel.Step.Showing }
+        }
+
+        offMain { graph.store.changeHub() }
+
+        for (viewer in viewers) waitFor { viewer.session.value == null }
     }
 
     /** A purge answers a request to delete: what "Hub의 자료" has open of it closes, once the whole feed says so. */

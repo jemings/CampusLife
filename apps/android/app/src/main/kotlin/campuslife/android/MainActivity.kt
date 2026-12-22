@@ -39,7 +39,6 @@ import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
-import campuslife.android.ui.lectureOf
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
@@ -61,7 +60,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
-            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(lectureOf(it)) }
+            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -92,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
+                        if (tab != Destination.LECTURES) graph.lectures.hush()
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
@@ -179,6 +179,12 @@ class MainActivity : ComponentActivity() {
         (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
+    /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.lectures.hush()
+    }
+
     /**
      * A notification's intent while there is an activity, which every one comes to (launchMode); after the process is gone,
      * once [onCreate] has taken what was saved. The launcher's changes nothing shown. Public so a test hands it an intent
@@ -228,7 +234,7 @@ class MainActivity : ComponentActivity() {
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
-        graph.lectures.open.value?.let { outState.putBundle(LECTURES, it.toBundle()) }
+        graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
     }
 
     /**

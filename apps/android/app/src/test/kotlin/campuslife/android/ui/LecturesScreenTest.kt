@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.content.Context
+import android.view.View
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,14 +49,18 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
+import campuslife.android.lectures.Stop
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.android.ui.LecturesRig.Companion.page
 import campuslife.android.ui.LecturesRig.Companion.slide
+import campuslife.android.ui.LecturesRig.Companion.time
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
+import campuslife.wire.Locator
+import campuslife.wire.MediaAnchor
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.time.Clock
@@ -85,6 +94,7 @@ class LecturesScreenTest {
     private lateinit var rig: LecturesRig
     private lateinit var model: LecturesModel
     private lateinit var back: OnBackPressedDispatcher
+    private lateinit var view: View
     private var layout by mutableStateOf(ONE_PANE)
 
     private val unfound = text(R.string.lectures_unfound, 7)
@@ -109,6 +119,7 @@ class LecturesScreenTest {
         layout = panes
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            view = LocalView.current
             LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier ->
                 viewings += viewing
                 val first = viewing.first(PAGES)
@@ -313,27 +324,179 @@ class LecturesScreenTest {
         compose.onNodeWithText("본문").assertExists()
     }
 
-    /** PR3 opens them; until then a row is no button that does nothing. */
     @Test
-    fun `recordings and photos are named by when they were taken, and say they do not open yet`() {
+    fun `recordings and photos are named by when they were taken, and each opens under that name`() {
         lectureWith(block("a", "본문"))
-        put(
-            HubRows.captured(20, "2026-03-02T01:00:00.000Z"),
-            HubRows.attachment(21, 20, "b1".repeat(32), "audio_segment"),
-            HubRows.attachment(22, 20, "b2".repeat(32), "photo", more = ""","captured_at":"2026-03-02T01:10:00.000Z""""),
-            HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
-        )
+        put(*recorded(), HubRows.attachment(23, 20, PHOTO, "photo", more = ""","captured_at":"2026-03-02T01:10:00.000Z""""))
+        rig.here(AUDIO, "소리")
+        rig.here(PHOTO, "그림이 아닌 것")
         openLecture(TWO_PANES)
         waitUntil { model.detail.value?.photos?.isNotEmpty() == true }
-
         val recording = text(R.string.lectures_recording, "2026-03-02 10:00")
         val photo = text(R.string.lectures_photo, "2026-03-02 10:10")
-        for ((row, why) in listOf(recording to R.string.lectures_recording_later, photo to R.string.lectures_photo_later)) {
-            compose.onNodeWithTag(LECTURE_MATERIALS).performScrollToNode(hasText(row))
-            compose.onNode(hasText(row) and hasText(text(why))).assertIsDisplayed()
-            compose.onNode(hasText(row) and hasClickAction()).assertDoesNotExist()
-        }
-        assertEquals(emptyList<String>(), rig.asked.filter { it.startsWith("b1") || it.startsWith("b2") })
+
+        pressNamed(text(R.string.lectures_listen_named, recording))
+        waitFor(text(R.string.player_pause))
+        compose.onNode(hasText(recording) and isHeading).assertIsDisplayed()
+        press(text(R.string.materials_close))
+
+        pressNamed(text(R.string.materials_open_named, photo))
+        waitFor(text(R.string.photo_unreadable))
+        compose.onNode(hasText(photo) and isHeading).assertIsDisplayed()
+    }
+
+    @Test
+    fun `what plays shows where it is on the whole recording, and a line of its transcript goes to its time`() {
+        lectureWith(block("a", "본문"))
+        put(*recorded(), HubRows.artifact(51, "transcript", "blob:$NEXT", SPOKEN))
+        for (blob in listOf(AUDIO, NEXT)) rig.here(blob, "소리")
+        rig.here(SPOKEN, body(block("a", "첫 줄", "segment", time(NEXT, 0, 5_000)), block("b", "둘째 줄", "segment", time(NEXT, 5_000, 9_000)), block("c", "시각 없는 줄", "segment")))
+        openLecture(ONE_PANE)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        compose.runOnIdle { model.cite(Locator.MediaTime(1, MediaAnchor.Capture(id(20)), 62_000, 63_000)) }
+
+        waitFor("첫 줄")
+        waitFor(text(R.string.player_at, "00:01:02", "00:02:00"))
+        val now = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.transcript_now))
+        compose.onNode(hasText("첫 줄") and now).assertIsDisplayed()
+        compose.onNodeWithText("00:01:05").assertIsDisplayed()
+        compose.onNode(hasText("시각 없는 줄") and hasClickAction()).assertDoesNotExist()
+
+        press("둘째 줄")
+        waitFor(text(R.string.player_at, "00:01:05", "00:02:00"))
+        compose.onNode(hasText("둘째 줄") and now).assertIsDisplayed()
+        assertEquals(5_000L, rig.sounds.sounding()?.atMs)
+
+        press(text(R.string.player_pause))
+        waitFor(text(R.string.player_play))
+        assertNull(rig.sounds.sounding())
+        press("첫 줄")
+        waitFor(text(R.string.player_pause))
+        assertEquals(0L, rig.sounds.sounding()?.atMs)
+
+        // The bar moves the place, and starts nothing.
+        press(text(R.string.player_pause))
+        waitFor(text(R.string.player_play))
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(30_000f) }
+        waitUntil { model.open.value?.material?.key == "blob:$AUDIO" }
+        waitFor(text(R.string.transcript_none))
+        waitFor(text(R.string.player_at, "00:00:30", "00:02:00"))
+        assertNull(rig.sounds.sounding())
+    }
+
+    /** What the user can press is what gets past it. */
+    @Test
+    fun `past a part that does not play the bar goes on to the next`() {
+        lectureWith(block("a", "본문"))
+        put(*recorded())
+        for (blob in listOf(AUDIO, NEXT)) rig.here(blob, "소리")
+        rig.sounds.unplayable += AUDIO
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        pressNamed(text(R.string.lectures_listen_named, text(R.string.lectures_recording, "2026-03-02 10:00")))
+        waitFor(text(R.string.player_unplayable))
+        compose.onNodeWithText(text(R.string.materials_save)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.player_play)).assertDoesNotExist()
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(70_000f) }
+        waitFor(text(R.string.player_play))
+        compose.onNodeWithText(text(R.string.player_unplayable)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.player_play)).performClick()
+
+        waitUntil { rig.sounds.sounding() != null }
+        assertEquals(10_000L, rig.sounds.sounding()?.atMs)
+        assertEquals("blob:$NEXT", model.open.value?.material?.key)
+    }
+
+    @Test
+    fun `from a part that does not play to one that is gone the bar goes back and says why`() {
+        lectureWith(block("a", "본문"))
+        put(
+            HubRows.captured(20, "2026-03-02T01:00:00.000Z", timeline = HubRows.timeline(0, 60_000, 120_000, end = 180_000)),
+            HubRows.part(21, 20, AUDIO, 0),
+            HubRows.part(23, 20, NEXT, 2),
+            HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
+        )
+        rig.here(AUDIO, "소리")
+        rig.sounds.unplayable += AUDIO
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        pressNamed(text(R.string.lectures_listen_named, text(R.string.lectures_recording, "2026-03-02 10:00")))
+        waitFor(text(R.string.player_unplayable))
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(70_000f) }
+        waitFor(text(R.string.player_absent))
+        compose.onNodeWithText(text(R.string.player_unplayable)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.player_at, "00:00:00", "00:03:00")).assertIsDisplayed()
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(5_000f) }
+        waitFor(text(R.string.player_at, "00:00:05", "00:03:00"))
+        compose.onNodeWithText(text(R.string.player_absent)).assertDoesNotExist()
+    }
+
+    /** One whose name the app that shared it did not give. */
+    @Test
+    fun `an audio file without a name is called that, and the screen is let go dark until it sounds`() {
+        lectureWith(block("a", "본문"))
+        put(
+            HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(31, 30, AUDIO, "file", null, "audio/mp4"),
+            HubRows.relation("attachment:${id(31)}", "about", "item:${id(1)}"),
+        )
+        rig.on(AUDIO) { flow { emit(Opened.Large(60_000_000)) } }
+        openLecture(TWO_PANES)
+        val unnamed = text(R.string.materials_unnamed)
+        waitFor(unnamed)
+        pressNamed(text(R.string.lectures_listen_named, unnamed))
+        waitUntil { model.material.value?.step is MaterialsModel.Step.Large }
+        compose.onNode(hasText(unnamed) and isHeading).assertIsDisplayed()
+        assertFalse(compose.runOnIdle { view.keepScreenOn })
+
+        rig.here(AUDIO, "소리")
+        compose.runOnIdle { model.fetchLarge() }
+        waitUntil { rig.sounds.sounding() != null }
+        compose.onNode(hasText(unnamed) and isHeading).assertIsDisplayed()
+        waitUntil { view.keepScreenOn }
+
+        // The bar of a file alone starts nothing either.
+        press(text(R.string.player_pause))
+        waitFor(text(R.string.player_play))
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(5_000f) }
+        waitFor(text(R.string.player_at, "00:00:05", "00:01:00"))
+        compose.onNodeWithText(text(R.string.player_play)).assertIsDisplayed()
+        assertNull(rig.sounds.sounding())
+    }
+
+    @Test
+    fun `why it does not play is said, and while the phone records nothing is to be pressed to play`() {
+        lectureWith(block("a", "본문", refs = time(id(20), 1_000, 2_000, capture = true)))
+        put(*recorded())
+        rig.here(AUDIO, "소리")
+        openLecture(ONE_PANE)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        val cited = text(R.string.inbox_play_named, "00:00:01")
+        waitUntil { compose.onAllNodesWithContentDescription(cited).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(cited).performScrollTo().performClick()
+        waitFor(text(R.string.player_pause))
+        // A dark screen would stop it.
+        waitUntil { view.keepScreenOn }
+
+        compose.runOnIdle { rig.sounds.lost!!(Stop.HEADPHONES) }
+        waitFor(text(R.string.player_headphones))
+        assertFalse(compose.runOnIdle { view.keepScreenOn })
+
+        rig.recording.value = true
+        waitFor(text(R.string.player_recording))
+        compose.onNodeWithText(text(R.string.player_play)).assertIsNotEnabled()
+        rig.recording.value = false
+        waitFor(text(R.string.player_headphones))
+        press(text(R.string.player_play))
+
+        waitUntil { rig.sounds.sounding() != null }
+        compose.runOnIdle { rig.sounds.sounding()!!.fail() }
+        waitFor(text(R.string.player_unplayable))
+        compose.onNodeWithText(text(R.string.materials_save)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.player_play)).assertDoesNotExist()
     }
 
     @Test
@@ -672,6 +835,19 @@ class LecturesScreenTest {
 
     private fun titled(title: String) = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)
 
+    /** A recording of two parts of a minute each. */
+    private fun recorded() = arrayOf(
+        HubRows.captured(20, "2026-03-02T01:00:00.000Z", timeline = HubRows.timeline(0, 60_000, end = 120_000)),
+        HubRows.part(21, 20, AUDIO, 0),
+        HubRows.part(22, 20, NEXT, 1),
+        HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
+    )
+
+    private fun pressNamed(description: String) {
+        compose.onNodeWithTag(LECTURE_MATERIALS).performScrollToNode(hasContentDescription(description))
+        compose.onNodeWithContentDescription(description).performClick()
+    }
+
     /** A PDF of the lecture, "과제.pdf". */
     private fun pdf() = arrayOf(
         HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
@@ -714,6 +890,10 @@ class LecturesScreenTest {
         val PDF = "a3".repeat(32)
         val DECK = "d1".repeat(32)
         val EXTRACTION = "d3".repeat(32)
+        val AUDIO = "b1".repeat(32)
+        val NEXT = "b2".repeat(32)
+        val PHOTO = "b3".repeat(32)
+        val SPOKEN = "b4".repeat(32)
         val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
     }
 }

@@ -1,5 +1,6 @@
 package campuslife.android
 
+import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -12,21 +13,30 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
+import campuslife.android.campus.Campus
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stop
+import campuslife.android.play.Sounds
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.LIST_PANE
+import campuslife.wire.CourseFields
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** A lecture read as the window unfolds and folds, the activity made again each time, and as another destination shows (#179 decision 8). */
 @RunWith(AndroidJUnit4::class)
@@ -66,6 +76,50 @@ class LecturesFoldTest {
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(LectureRows.FIRST)
             compose.onNodeWithText(LectureRows.FIRST).assertIsDisplayed()
+        }
+    }
+
+    /** #179 decision 4: what plays stops as it is left, and a fold does not leave it. */
+    @Test
+    fun `a recording plays on through a fold, and stops as another destination or another app shows, or the phone records`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val sounds = Sounds()
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, openSound = sounds::open)))
+        runBlocking(Dispatchers.IO) { LectureRows.put(app) }
+        val lectures = app.graph.lectures
+        val stopped = { why: Stop -> compose.waitUntil(TIMEOUT) { lectures.heard.value?.playing == Playing.Paused(why) } }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.LECTURES)
+            waitFor(LectureRows.TITLE)
+            compose.onNode(hasText(LectureRows.TITLE) and hasClickAction()).performClick()
+            compose.waitUntil(TIMEOUT) { lectures.detail.value?.recordings?.isNotEmpty() == true }
+            compose.runOnIdle { lectures.listen(lectures.detail.value!!.recordings.single()) }
+            compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+            val sound = sounds.sounding()!!
+
+            scenario.becomes(UNFOLDED)
+            assertEquals(sound, sounds.sounding())
+
+            compose.goTo(Destination.HOME)
+            stopped(Stop.AWAY)
+            assertNull(sounds.sounding())
+            compose.goTo(Destination.LECTURES)
+            waitFor(app.getString(R.string.player_away))
+            compose.onNodeWithText(app.getString(R.string.player_play)).performClick()
+            compose.waitUntil(TIMEOUT) { sounds.sounding() == sound }
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            stopped(Stop.AWAY)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.onNodeWithText(app.getString(R.string.player_play)).performClick()
+            compose.waitUntil(TIMEOUT) { sounds.sounding() == sound }
+
+            runBlocking(Dispatchers.IO) { app.graph.recordings.start(Campus(app.graph.items).addCourse("자료구조", CourseFields())) }
+            stopped(Stop.RECORDING)
+            waitFor(app.getString(R.string.player_recording))
+            runBlocking(Dispatchers.IO) { app.graph.recordings.stop() }
+            waitFor(app.getString(R.string.player_recorded))
+            assertNull(sounds.sounding())
         }
     }
 

@@ -89,12 +89,22 @@ internal object HubRows {
             name?.let { ""","original_filename":"$it"""" }.orEmpty() + mime?.let { ""","detected_mime":"$it"""" }.orEmpty() + more + "}",
     )
 
-    fun captured(at: Int, on: String, origin: String = "record") = CachedRow(
+    fun captured(at: Int, on: String, origin: String = "record", timeline: String? = null) = CachedRow(
         "capture",
         id(at),
         1,
-        """{"id":"${id(at)}","device_id":"${id(901)}","created_at":"$on","origin":{"type":"$origin"}}""",
+        """{"id":"${id(at)}","device_id":"${id(901)}","created_at":"$on","origin":{"type":"$origin"}${timeline?.let { ""","timeline":$it""" }.orEmpty()}}""",
     )
+
+    /** The timeline of a recording whose parts begin at [starts], in ms, and which stopped at [end]. */
+    fun timeline(vararg starts: Long, end: Long): String {
+        fun event(type: String, ms: Long) = """{"type":"$type","mono_ns":${ms * 1_000_000},"media_pos_ms":$ms}"""
+        val events = starts.map { event("segment_open", it) } + event("stop", end)
+        return """{"boot_id":"boot","anchors":[],"events":[${events.joinToString(",")}]}"""
+    }
+
+    /** Part [seq] of the recording [capture]. */
+    fun part(at: Int, capture: Int, blob: String, seq: Int) = attachment(at, capture, blob, "audio_segment", more = ""","seq":$seq""")
 
     /** A Relation between two refs, as "attachment:<id>" is one. */
     fun relation(from: String, type: String, to: String): CachedRow {

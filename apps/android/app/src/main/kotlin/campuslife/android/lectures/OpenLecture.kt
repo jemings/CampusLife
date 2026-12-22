@@ -3,7 +3,10 @@ package campuslife.android.lectures
 import campuslife.wire.Jump
 import java.time.Instant
 
-/** A lecture_note Artifact of a session: [body] is its content Blob. It never changes; a note made anew is another (D9). */
+/**
+ * An Artifact whose body the app reads, a lecture_note of a session or a transcript of an audio file: [body] is its
+ * content Blob. It never changes; one made anew is another (D9).
+ */
 data class NoteVersion(val id: String, val body: String, val createdAt: Instant) : Comparable<NoteVersion> {
     /** The one made later is the greater, as currentArtifact picks the current one. */
     override fun compareTo(other: NoteVersion): Int = compareValuesBy(this, other, { it.createdAt }, { it.id })
@@ -28,18 +31,32 @@ sealed interface Place {
 
         override fun first(pages: Int): Int = page(pages) ?: 0
     }
+
+    /** [ms] into an audio file, a part of a recording being one: where it rests, or began to sound ([Playing]). */
+    data class Time(val ms: Long) : Place
+
+    /** All of a photo at once. */
+    data object Whole : Place
 }
 
 /** How many slides a deck has; null when nothing here tells. */
 data class Slides(val count: Long?)
 
-/** The material open: [key] is its MaterialsModel.Subject's, [name] its file's. */
+/** That a material was taken on a phone, a recording or a photo, and is called by when; [at] is null when its row does not tell. */
+data class Taken(val at: Instant?)
+
+/**
+ * The material open: [key] is its MaterialsModel.Subject's, [name] its file's. Of a recording it is the part that plays,
+ * and going on into the next one makes that the material.
+ */
 data class OpenMaterial(
     val key: String,
     val name: String?,
     val place: Place = Place.Page(0),
     /** The slide it was opened for, when no page is known to be that one's and it opened at its start. */
     val unfound: Long? = null,
+    /** Set for a recording's part and a photo; null for a file, whether or not that has a name. */
+    val taken: Taken? = null,
 )
 
 /**
@@ -76,6 +93,9 @@ sealed interface LectureEvent {
     /** The viewer of the material [key] shows [page]. */
     data class Turned(val key: String, val page: Int) : LectureEvent
 
+    /** The audio file [key] rests at [ms]. */
+    data class Rested(val key: String, val ms: Long) : LectureEvent
+
     data object MaterialClosed : LectureEvent
 
     /** To the list of lectures, whatever is open. */
@@ -96,6 +116,7 @@ fun OpenLecture?.after(event: LectureEvent): OpenLecture? = when (event) {
         val page = event.slide.page(event.pages)
         open.copy(material = material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null }))
     }
+    is LectureEvent.Rested -> if (this?.material?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
     is LectureEvent.Turned -> if (this?.material?.key == event.key) placed { Place.Page(event.page) } else this
 }
 

@@ -315,6 +315,17 @@ interface CacheDao {
     )
     fun artifactsOf(item: String, blobs: Collection<String>): List<CachedRow>
 
+    /** [artifactsOf], again each time the cache changes. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'artifact' AND (
+            substr(data, instr(data, '"subject_ref":"') + 15, 41) = :item
+            OR substr(data, instr(data, '"subject_ref":"') + 15, 69) IN (:blobs)
+        )
+        """,
+    )
+    fun observeArtifactsOf(item: String, blobs: Collection<String>): Flow<List<CachedRow>>
+
     @Query("DELETE FROM entity_cache")
     fun clear()
 
