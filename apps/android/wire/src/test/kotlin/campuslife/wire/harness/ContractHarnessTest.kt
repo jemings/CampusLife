@@ -1,11 +1,16 @@
 package campuslife.wire.harness
 
+import campuslife.wire.ArtifactBody
+import campuslife.wire.wireJson
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.writeText
+import kotlinx.serialization.json.jsonArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +55,19 @@ class ContractHarnessTest {
             assertEquals(type, 1, report.written)
             assertTrue("${report.problems}", report.problems.single().startsWith("valid/artifact/$type/no_id.json"))
         }
+    }
+
+    @Test
+    fun `a warning read without its count, with another, or made up is not the one written`() {
+        val written = wireJson.parseToJsonElement("""[{"code": "inputs_cut", "payload": {"count": 2, "why": "x"}}]""").jsonArray
+
+        assertEquals(written.toList(), rewritten(written, listOf(ArtifactBody.Warning("inputs_cut", 2))))
+        for (read in listOf(ArtifactBody.Warning("inputs_cut", null), ArtifactBody.Warning("inputs_cut", 3), ArtifactBody.Warning("cut", 2))) {
+            assertNotEquals("$read", written.toList(), rewritten(written, listOf(read)))
+        }
+        val read = ArtifactBody.Warning("inputs_cut", 2)
+        assertThrows(IllegalStateException::class.java) { rewritten(written, listOf(read, read)) }
+        assertThrows(IllegalStateException::class.java) { rewritten(written, emptyList()) }
     }
 
     private companion object {

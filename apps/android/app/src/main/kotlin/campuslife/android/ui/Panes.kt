@@ -29,6 +29,7 @@ fun Panes(
     detailOpen: Boolean,
     modifier: Modifier = Modifier,
     detailTitle: String? = null,
+    listTitle: String? = null,
     list: @Composable () -> Unit,
     detail: @Composable () -> Unit,
 ) {
@@ -36,7 +37,7 @@ fun Panes(
     val detailShown = layout.twoPanes || detailOpen
     Layout(
         content = {
-            Pane(LIST_PANE) { if (listShown) list() }
+            Pane(LIST_PANE, listTitle) { if (listShown) list() }
             Pane(DETAIL_PANE, detailTitle) { if (detailShown) detail() }
         },
         modifier = modifier.fillMaxSize(),

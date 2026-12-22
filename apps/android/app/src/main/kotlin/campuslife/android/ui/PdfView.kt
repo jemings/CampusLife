@@ -154,10 +154,10 @@ internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
  * shows of how many, and a slider to move to a page. [open] opens the document; the descriptor it holds stays open
  * while the pages show, so a copy deleted meanwhile still reads, and it is closed whichever way the view goes, even
  * while it still opens. A file that cannot be opened calls [onLost]; one locked by a password, or one the renderer
- * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, and [onPage] hears each page the
+ * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, or [first] of as many pages as there are, and [onPage] hears each page the
  * column moves to. Pages draw one at a time on the document's own dispatcher, only those still on screen when their
  * turn comes, each within [MAX_PAGE_SIDE] and [MAX_PAGE_PIXELS]; a page that cannot be drawn says so and the rest show.
- * Another [file] is another document: it shows its own opening and starts at [page], never the pages of the one before.
+ * Another [file] is another document: it shows its own opening and starts at its [first], never the pages of the one before.
  */
 @Composable
 fun PdfView(
@@ -167,16 +167,17 @@ fun PdfView(
     onLost: () -> Unit,
     onPage: (Int) -> Unit = {},
     onSave: (() -> Unit)? = null,
+    first: (pages: Int) -> Int = { page },
     open: (File) -> PdfDocument = PlatformPdf::open,
 ) = key(file) {
-    DocumentView(file, modifier, page, onLost, onPage, onSave, open)
+    DocumentView(file, modifier, first, onLost, onPage, onSave, open)
 }
 
 @Composable
 private fun DocumentView(
     file: File,
     modifier: Modifier,
-    page: Int,
+    first: (pages: Int) -> Int,
     onLost: () -> Unit,
     onPage: (Int) -> Unit,
     onSave: (() -> Unit)?,
@@ -201,7 +202,7 @@ private fun DocumentView(
         }
         Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
         Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
-        is Opening.Open -> PageColumn(now, page, onPage, modifier)
+        is Opening.Open -> PageColumn(now, first(now.count), onPage, modifier)
     }
 }
 

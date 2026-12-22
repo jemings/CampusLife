@@ -14,7 +14,10 @@ sealed interface Jump {
      */
     data class Slide(override val blob: String, val slide: Long) : Jump
 
-    /** The audio [blob] at [offsetMs] into it. */
+    /**
+     * The timed [blob], an audio, a video or a subtitle file, at [offsetMs] into it: which of them it is, and so what
+     * opens it, its media type says.
+     */
     data class Media(override val blob: String, val offsetMs: Long) : Jump
 
     /** A photo, whole: an image_region's box is not drawn. */
@@ -26,7 +29,8 @@ sealed interface Jump {
     companion object {
         /**
          * Where [locator] opens; [recording] gives a Capture's recording. Null when it names nothing this device can
-         * open: a kind it does not know without a Blob, or a place its recording does not have.
+         * open: a kind it does not know without a Blob, a recording [recording] does not know, or a place its recording does
+         * not have.
          */
         fun of(locator: Locator, recording: (capture: String) -> Recording?): Jump? = when (locator) {
             is Locator.PdfPage -> Page(locator.blob, pageFromZero(locator.page))

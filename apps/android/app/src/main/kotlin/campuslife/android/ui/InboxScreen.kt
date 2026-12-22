@@ -60,6 +60,7 @@ import campuslife.wire.CellValue
 import campuslife.wire.Edits
 import campuslife.wire.Inbox
 import campuslife.wire.ItemKind
+import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Proposal
@@ -389,7 +390,7 @@ internal fun Evidence(
     }
     if (sources == null) return
     Excerpts.ask(locator, snapshots, extractions)?.let { ask -> ExcerptOf(ask, sources) }
-    CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources, opens) }
+    (Jump.of(locator) { null } as? Jump.Page)?.let { cited -> OpenCited(cited, opens) { sources.citations.cite(cited) } }
 }
 
 /**
@@ -449,15 +450,16 @@ private fun excerptReason(reason: Reason): Int = when (reason) {
     Reason.CLEARED -> R.string.inbox_excerpt_reason_cleared
 }
 
-/** Opens the cited page [cited] in [sources]' model, which names it after its file. */
+/** What opens [cited], named after where in its file that is. */
 @Composable
-private fun OpenPage(cited: CitedPage, sources: EvidenceSources, enabled: Boolean) {
-    val named = stringResource(R.string.inbox_open_page_named, cited.page + 1)
-    OutlinedButton(
-        onClick = { sources.citations.cite(cited) },
-        modifier = Modifier.semantics { contentDescription = named },
-        enabled = enabled,
-    ) { Text(stringResource(R.string.inbox_open_page)) }
+internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
+    val (label, named) = when (cited) {
+        is Jump.Page -> R.string.inbox_open_page to stringResource(R.string.inbox_open_page_named, cited.page + 1L)
+        is Jump.Slide -> R.string.inbox_open_slide to stringResource(R.string.inbox_open_slide_named, cited.slide)
+        is Jump.Document -> R.string.inbox_open_file to stringResource(R.string.inbox_open_file_named)
+        is Jump.Media, is Jump.Picture -> return
+    }
+    OutlinedButton(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(label)) }
 }
 
 @Composable

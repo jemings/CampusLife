@@ -1,0 +1,76 @@
+package campuslife.android.ui
+
+import android.os.Bundle
+import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.OpenLecture
+import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.Place
+import java.time.Instant
+
+/**
+ * What is open on "강의", for a process the system kills to leave behind ([LecturesModel.restore]). How many slides a deck
+ * has is not of it: they are counted again.
+ */
+internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
+    out.putString(SESSION, session)
+    out.putString(TITLE, title)
+    note?.let { note ->
+        out.putBundle(
+            NOTE,
+            Bundle().apply {
+                putString(ID, note.id)
+                putString(BODY, note.body)
+                putString(CREATED_AT, note.createdAt.toString())
+            },
+        )
+    }
+    material?.let { material ->
+        out.putBundle(
+            MATERIAL,
+            Bundle().apply {
+                putString(KEY, material.key)
+                putString(NAME, material.name)
+                material.unfound?.let { putLong(UNFOUND, it) }
+                when (val place = material.place) {
+                    is Place.Page -> putInt(PAGE, place.page)
+                    is Place.Slide -> {
+                        putString(DECK, place.deck)
+                        putLong(SLIDE, place.slide)
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** What [toBundle] saved. */
+internal fun lectureOf(saved: Bundle): OpenLecture? {
+    val session = saved.getString(SESSION) ?: return null
+    val note = saved.getBundle(NOTE)?.let { of ->
+        val id = of.getString(ID)
+        val body = of.getString(BODY)
+        val createdAt = of.getString(CREATED_AT)?.let(Instant::parse)
+        if (id != null && body != null && createdAt != null) NoteVersion(id, body, createdAt) else null
+    }
+    val material = saved.getBundle(MATERIAL)?.let { of ->
+        of.getString(KEY)?.let { key ->
+            val place = of.getString(DECK)?.let { Place.Slide(it, of.getLong(SLIDE)) } ?: Place.Page(of.getInt(PAGE))
+            OpenMaterial(key, of.getString(NAME), place, unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null)
+        }
+    }
+    return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
+}
+
+private const val SESSION = "session"
+private const val TITLE = "title"
+private const val NOTE = "note"
+private const val MATERIAL = "material"
+private const val ID = "id"
+private const val BODY = "body"
+private const val CREATED_AT = "created_at"
+private const val KEY = "key"
+private const val NAME = "name"
+private const val UNFOUND = "unfound"
+private const val PAGE = "page"
+private const val DECK = "deck"
+private const val SLIDE = "slide"

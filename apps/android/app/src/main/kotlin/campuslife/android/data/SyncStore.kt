@@ -15,6 +15,7 @@ import java.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.KSerializer
 
 /**
@@ -44,6 +45,11 @@ class SyncStore(
 
     /** How much of the feed the cache holds, for the screens that tell of what is gone from the Hub. */
     val feed: StateFlow<FeedRead> = reading.asStateFlow()
+
+    private val moved = MutableStateFlow(0)
+
+    /** How many times this process moved to another Hub: what a screen has open of the one before is not the new one's. */
+    val moves: StateFlow<Int> = moved.asStateFlow()
 
     /** The Hub this store syncs with, its base epoch and the feed cursor; null before the first GET /v1/hub. */
     fun standing(): SyncMeta? = db.syncMeta().get()
@@ -88,6 +94,7 @@ class SyncStore(
     fun changeHub() {
         reading.value = FeedRead.AGAIN
         db.inTransaction(::forgetHub)
+        moved.update { it + 1 }
         copies.clear()
     }
 

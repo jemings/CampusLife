@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -290,6 +291,16 @@ class ArtifactBodyTest {
         body[body.indexOf('?'.code.toByte())] = 0xFF.toByte()
 
         assertThrows(IllegalArgumentException::class.java) { ArtifactBody.read(body.inputStream()) }
+    }
+
+    /** The message goes to the log with the exception. */
+    @Test
+    fun `a body whose JSON does not parse is refused without a word of its text`() {
+        val refused = assertThrows(IllegalArgumentException::class.java) {
+            read("""{"blocks": [{"id": "a", "block_type": "paragraph", "refs": [], "text": "상담 내용" "다음 상담"}]}""")
+        }
+
+        assertFalse("$refused", generateSequence<Throwable>(refused) { it.cause }.any { "상담" in it.toString() })
     }
 
     @Test

@@ -38,6 +38,7 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
@@ -98,6 +99,7 @@ class InboxEvidenceTest {
             {},
             store.scope(),
             MaterialShelf(store.db)::named,
+            { flowOf(true) },
         )
         // The file cited pages are named after: a document and its rendition, as the Hub sends them.
         store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))
@@ -293,6 +295,18 @@ class InboxEvidenceTest {
     }
 
     @Test
+    fun `a page before the first is named as the first, and one past every document by its number`() {
+        val cited = suggestion(
+            """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":-9223372036854775808},
+                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":2147483648}]""",
+        )
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 1)).assertExists()
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 2147483648L)).assertExists()
+    }
+
+    @Test
     fun `a pdf_page opens its Blob at its page in the Inbox, and Back returns to the card where it was`() {
         val cited = suggestion("""[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""", "근거 있는 제안")
         // The Inbox shows the greatest rev first: the cited card, cached first, is the last.
@@ -331,7 +345,7 @@ class InboxEvidenceTest {
                 InboxScreen(ONE_PANE, inbox, sources = sources())
             }
         }
-        compose.runOnIdle { citations.cite(CitedPage(RENDITION, 0)) }
+        compose.runOnIdle { citations.cite(Jump.Page(RENDITION, 0)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("save from the viewer").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("save from the viewer").performClick()
