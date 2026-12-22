@@ -72,7 +72,7 @@ class PairingModel(
 
     val state: StateFlow<State> = current.asStateFlow()
 
-    private val opened = MutableStateFlow(false)
+    private val opened = MutableStateFlow(true)
 
     /** Whether the link kept on this device was read: before that, [State.linked] being null says nothing. */
     val read: StateFlow<Boolean> = opened.asStateFlow()

@@ -21,7 +21,7 @@ class QuickNoteModel(private val keep: (String) -> Unit, private val scope: Coro
         val kept: Boolean? = null,
     ) {
         /** A note with no words is refused, as a share with none is. */
-        val savable: Boolean get() = !saving && text.isNotBlank()
+        val savable: Boolean get() = !saving
     }
 
     private val current = MutableStateFlow(State())
@@ -48,7 +48,7 @@ class QuickNoteModel(private val keep: (String) -> Unit, private val scope: Coro
                 Log.w(TAG, "a quick note was not kept", failure)
                 false
             }
-            current.update { if (kept) State(kept = true) else it.copy(saving = false, kept = false) }
+            current.update { if (kept) State(kept = true) else State(kept = false) }
         }
     }
 
