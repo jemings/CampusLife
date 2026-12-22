@@ -14,7 +14,8 @@ final class Announcer {
 
     /// Tells text unless thing, which it is about, was told before.
     func tell(_ text: String, once thing: AnyHashable) {
-        if told.insert(thing).inserted { post(text) }
+        told.insert(thing)
+        post(text)
     }
 
     /// Of high priority: a tapped notification brings the app to the front, and what VoiceOver then reads of the screen

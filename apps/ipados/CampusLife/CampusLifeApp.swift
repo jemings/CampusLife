@@ -239,7 +239,7 @@ struct RootView: View {
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: chosen, initial: true) { _, section in
-            if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
+            if section == SidebarSection.agenda.rawValue { agenda.enter() }
         }
         .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
         .onChange(of: routes.route) { takeRoute() }
