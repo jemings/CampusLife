@@ -24,7 +24,7 @@ data class AppLayout(
         /** Material's own rule: a rail from Medium width up, unless the window is low or half folded as on a table. */
         fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(
             NavigationSuiteScaffoldDefaults.navigationSuiteType(window),
-            hinge = window.windowPosture.hingeList.firstOrNull { it.isVertical && it.isSeparating }?.bounds,
+            hinge = window.windowPosture.hingeList.firstOrNull { it.isVertical }?.bounds,
         )
     }
 }

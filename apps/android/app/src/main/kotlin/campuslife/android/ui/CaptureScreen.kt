@@ -216,7 +216,7 @@ fun CaptureList(
     // The list follows by its key the row it had first, and one that comes to stand before that row, as a refused one
     // does, would be above the screen. A list at its top stays there.
     DisposableEffect(entries) {
-        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) Unit
         onDispose {}
     }
     LazyColumn(modifier, list, verticalArrangement = Arrangement.spacedBy(4.dp)) {

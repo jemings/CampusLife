@@ -86,7 +86,6 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 onUncheck = model::uncheck,
                 onUndo = model::undo,
                 onDismissLost = model.creator::dismissLost,
-                state = scrolled,
                 onCreate = model.creator::start,
                 open = open,
             )
@@ -96,7 +95,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
             when {
                 creating != null -> ItemCreateScreen(model.creator)
                 // Each Item from its top, and not where the one before it was scrolled to.
-                id != null -> key(id) {
+                id != null -> key(Unit) {
                     ItemScreen(
                         items?.let { shown -> ItemShown.of(shown.firstOrNull { it.id == id }) },
                         conflicted = id in conflicted,
@@ -195,7 +194,7 @@ private fun AgendaRow(
                 modifier = Modifier.semantics { contentDescription = named },
             )
         }
-        val shown = if (open) Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true } else Modifier
+        val shown = if (open) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier
         AgendaRowText(row, Modifier.weight(1f).then(shown).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp))
     }
 }
