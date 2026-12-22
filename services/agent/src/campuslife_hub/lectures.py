@@ -1520,32 +1520,45 @@ def _keep_read(kept: Path, page: int, read: _PageRead, route: Route) -> None:
     written.replace(kept / f"{page}.json")
 
 
-async def take_over(context: JobContext, job: Job) -> None:
+async def take_over(context: JobContext, job: Job) -> bool:
     """Keep, in the work directory of a job that reads pages again, the pages read by each such job that ended for a
-    later one, then remove those jobs' directories, as a job's end removes its own (#233 decisions 11 and 13). Run as
-    the later one is asked for and again as it starts, since it may start first; the pages a blocked reading of the
-    whole file holds are copied then too, and stay its own."""
+    later one, then remove those jobs' directories, as a job's end removes its own (#233 decisions 11 and 13). One a
+    page of which could not be copied (a full disk) stays, and False is returned: it is copied the next time (decision
+    18). Run as the later one is asked for and again as it starts, since it may start first; the pages a blocked
+    reading of the whole file holds are copied then too, and stay its own."""
     if context.work_root is None or READS_AGAIN not in job.params:
-        return
+        return True
     ended = await context.db.read(lambda snap: [
         each for each in jobs.of_subject(snap, job.subject_ref) if each.job_type == OCR and jobs.is_superseded(each) and each.id != job.id])
 
-    def moved() -> None:
+    def moved() -> bool:
+        whole = True
         for each in ended:
-            if (earlier := context.work_dir(each)).is_dir():
-                _copy_read(earlier / READ_PAGES, context.work_dir(job) / READ_PAGES)
+            if not (earlier := context.work_dir(each)).is_dir():
+                continue
+            if _copy_read(earlier / READ_PAGES, context.work_dir(job) / READ_PAGES):
                 shutil.rmtree(earlier, ignore_errors=True)
-    await asyncio.to_thread(moved)
+            else:
+                whole = False
+        return whole
+    return await asyncio.to_thread(moved)
 
 
-def _copy_read(earlier: Path, kept: Path) -> None:
-    """Copy each page with an answer to keep that kept lacks. A page that ended without text is not copied: the model
-    set now is asked."""
+def _copy_read(earlier: Path, kept: Path) -> bool:
+    """Copy each page with an answer to keep that kept lacks, and say whether none is left to copy. A page that ended
+    without text is not copied: the model set now is asked. Nor is a file that holds no page."""
+    copied = True
     for path in sorted(earlier.glob("*.json")):
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        try:
             page = json.loads(path.read_text(encoding="utf-8"))
             if (page["cut"] is None or page["text"]) and not (kept / path.name).exists():
                 _keep_read(kept, page["page"], _PageRead(page["text"], page["cut"]), Route(page["route"]["provider"], page["route"]["model"]))
+        except OSError as error:
+            log.warning("a page read before could not be kept: %s", type(error).__name__)
+            copied = False
+        except (ValueError, KeyError, TypeError):
+            continue
+    return copied
 
 
 def _held(context: JobContext, sha256: str) -> Path:
@@ -1885,14 +1898,15 @@ class Lectures:
 
         A job that reads pages again (READS_AGAIN) sends those the PDF's current Artifact still names as unread, the
         ones never sent first and the ones that failed last, but those the requests it took the place of had read
-        (take_over), and records that Artifact's blocks and marks with what it read; one that reads none of them fails,
+        (take_over; an attempt that cannot copy them sends nothing, unless it is the last), and records that Artifact's blocks and marks with what it read; one that reads none of them fails,
         and the current Artifact stands. A job that waited while a Reprocess read the file sends and records nothing
         (_overtaken)."""
         if (before := await _recorded_before(context, job, OCR_TEXT)) is not None:
             return before
         if await context.db.read(lambda snap: _overtaken(snap, job)):
             return Failed(READ_SINCE)
-        await take_over(context, job)
+        if not await take_over(context, job) and job.attempts < MAX_ATTEMPTS:
+            raise OSError("the pages an earlier request read could not be copied yet")
         last_try = asyncio.timeout(context.registry.timeout(OCR).total_seconds() * LAST_TRY_SHARE) if job.attempts >= MAX_ATTEMPTS else None
         route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.SEE))
         if route is None:

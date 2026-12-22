@@ -54,7 +54,7 @@ def why_cut(cut: WhyUnread, limit: int | None = None) -> str:
         case "tries_ran_out":
             return "no answer came before the job's tries ran out"
         case "not_sent":
-            return "not sent, since the provider failed on the pages before it"
+            return "not sent, since the job stopped before it"
         case Cut.OUTPUT_LIMIT:
             return "the provider's answer reached its output limit" + (f" ({limit} tokens)" if limit is not None else "")
         case Cut.CONTENT_FILTER:
