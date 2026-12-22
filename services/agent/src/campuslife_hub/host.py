@@ -195,6 +195,7 @@ async def _maintain(core: Core, stopping: asyncio.Event, config: HostConfig, clo
             await forget_old_results(core.db, now)
             await renditions.plan_rejoins(core.db, core.blobs)
             await overlays.plan(core.db)
+            await overlays.replace_lost(core.db, core.blobs)
             for finish in await purge.finish_unfinished(core.db, core.blobs, core.purge_hooks):
                 kept += finish.kept
                 if finish.wal_kept:

@@ -248,6 +248,19 @@ def summaries(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[Written]:
     return sorted(found, key=lambda each: (each.last_saved_at, each.pdf), reverse=True)
 
 
+def with_ink(runner: Tx | Snapshot, limit: int, after: tuple[str, str] | None = None) -> list[Written]:
+    """The PDFs with ink a drawn layer holds, with the pages that ink is on, the one last saved on first; after is the
+    last_saved_at and pdf of the one before them, so that no save or purge of a PDF passes over another."""
+    ink = "CASE WHEN json_extract(data, '$.has_ink') AND json_extract(data, '$.adopted_by') IS NULL THEN page_number END"
+    rows = runner.execute(
+        f"SELECT target_blob_sha256 AS pdf, count(DISTINCT {ink}) AS pages, min({ink}),"
+        " max((SELECT max(saved_at) FROM annotation_layer_revisions AS revision WHERE revision.id = layer.id)) AS last"
+        " FROM annotation_layers AS layer GROUP BY pdf HAVING pages > 0 AND (? IS NULL OR (last, pdf) < (?, ?)) ORDER BY last DESC, pdf DESC LIMIT ?",
+        (*([None] * 3 if after is None else [1, *after]), limit),
+    )
+    return [Written(*row) for row in rows]
+
+
 def unkept_pdfs(runner: Tx | Snapshot) -> set[str]:
     """The PDFs handwriting is on that no Attachment and no Artifact holds: an app brought them back after a restore."""
     rows = runner.execute(

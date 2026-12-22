@@ -3,7 +3,8 @@
 What is on a page is the drawn layers of it (handwriting), siblings among them, in the order of their ids. A picture is
 drawn by a child (extract/page_view.py) from the PDF and the overlays, one at a time, since each may take a GiB. Pictures
 are kept in memory alone, the last looked at, at most KEPT_BYTES of them: a restart or any purge drops them all, so no
-picture of what a purge took is kept, and none is on disk but while it is drawn.
+picture of what a purge took is kept, and none is on disk but while it is drawn. A page that broke a limit would break it
+again and hold every other page up meanwhile, so that it did is kept with them, until the user asks for it again.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from .blobs import BlobStore
 from .db import Snapshot
 from .extract import page_view
 from .extract.running import Answer, ChildCrashed, run_once
+from .jobs import OutcomeCode
 
 KEPT_BYTES = 64 << 20
 
@@ -66,14 +68,16 @@ def is_written_on(snap: Snapshot, pdf: str) -> bool:
     return snap.execute("SELECT 1 FROM annotation_layers WHERE target_blob_sha256 = ? LIMIT 1", (pdf,)).fetchone() is not None
 
 
-def name_of(snap: Snapshot, pdf: str) -> str:
-    """The file name the PDF, or the document it renders, came under."""
+def names_of(snap: Snapshot, pdfs: Iterable[str]) -> dict[str, str]:
+    """The file name each PDF, or the document it renders, came under."""
+    pdfs = list(pdfs)
     rows = snap.execute(
-        "SELECT json_extract(data, '$.original_filename') FROM attachments WHERE blob_sha256 = :pdf OR 'blob:' || blob_sha256 IN"
-        " (SELECT json_extract(data, '$.subject_ref') FROM artifacts WHERE content_blob = :pdf AND artifact_type = 'rendition')"
-        " ORDER BY blob_sha256 != :pdf, rowid", {"pdf": pdf},
+        "WITH pdfs AS (SELECT value AS pdf FROM json_each(?)), held AS (SELECT pdf, pdf AS blob, 0 AS rendered FROM pdfs"
+        " UNION ALL SELECT pdf, substr(json_extract(data, '$.subject_ref'), 6), 1 FROM pdfs JOIN artifacts ON content_blob = pdf AND artifact_type = 'rendition')"
+        " SELECT pdf, json_extract(attachments.data, '$.original_filename') AS name FROM held JOIN attachments ON blob_sha256 = blob"
+        " WHERE name != '' ORDER BY rendered DESC, attachments.rowid DESC", (json.dumps(pdfs),),
     )
-    return next((name for (name,) in rows if name), f"{pdf[:12]}.pdf")
+    return {pdf: f"{pdf[:12]}.pdf" for pdf in pdfs} | dict(rows)
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,12 @@ class NoPicture:
     """Why the page could not be drawn."""
 
     reason: str
+    kept: bool = False
+    """It broke a limit, and is not tried again until draw_again or forget."""
+
+
+def _bytes(kept: Picture | NoPicture) -> int:
+    return len(kept.png) if isinstance(kept, Picture) else len(kept.reason)
 
 
 class PageViews:
@@ -127,7 +137,7 @@ class PageViews:
         self._blobs, self._work = blobs, work
         self._drawing = asyncio.Lock()
         self._held = threading.Lock()
-        self._kept: OrderedDict[tuple, Picture] = OrderedDict()
+        self._kept: OrderedDict[tuple, Picture | NoPicture] = OrderedDict()
         self._forgotten = 0
 
     @property
@@ -142,29 +152,38 @@ class PageViews:
             self._kept.clear()
             self._forgotten += 1
 
-    def _look(self, key: tuple) -> Picture | None:
+    def draw_again(self, pdf: str, number: int, overlays: Iterable[str]) -> None:
+        """Try the page again the next time it is looked at, if it broke a limit."""
+        with self._held:
+            if isinstance(self._kept.get(key := (pdf, number, *overlays)), NoPicture):
+                del self._kept[key]
+
+    def _look(self, key: tuple) -> Picture | NoPicture | None:
         with self._held:
             if key in self._kept:
                 self._kept.move_to_end(key)
             return self._kept.get(key)
 
-    def _keep(self, key: tuple, picture: Picture, forgotten: int) -> None:
+    def _keep(self, key: tuple, picture: Picture | NoPicture, forgotten: int) -> None:
         with self._held:
             if forgotten != self._forgotten:
                 return
             self._kept[key] = picture
-            while sum(len(each.png) for each in self._kept.values()) > KEPT_BYTES:
+            while sum(map(_bytes, self._kept.values())) > KEPT_BYTES:
                 self._kept.popitem(last=False)
 
     async def picture(self, pdf: str, number: int, overlays: Iterable[str], *, forgotten: int) -> Picture | NoPicture:
         """Page number of the PDF Blob with the overlay Blobs over it, the last on top. forgotten is what it was before the
         caller read which."""
         key = (pdf, number, *overlays)
+        picture = self._look(key)
+        if picture is not None:
+            return picture
         async with self._drawing:
             picture = self._look(key)
             if picture is None:
                 picture = await self._draw(pdf, number, key[2:])
-                if isinstance(picture, Picture):
+                if isinstance(picture, Picture) or picture.kept:
                     self._keep(key, picture, forgotten)
             return picture
 
@@ -180,7 +199,7 @@ class PageViews:
         try:
             judged = await run_once(request, page_view.LIMITS, work)
             if not isinstance(judged, Answer):
-                return NoPicture(judged.error)
+                return NoPicture(judged.error, kept=judged.outcome_code is OutcomeCode.UNSAFE_INPUT)
             return await asyncio.to_thread(self._read, work / "drawn" / page_view.IMAGE, judged.result["page_count"])
         except ChildCrashed as error:
             return NoPicture(str(error))
@@ -190,5 +209,5 @@ class PageViews:
     @staticmethod
     def _read(image: Path, page_count: int) -> Picture | NoPicture:
         if image.stat().st_size > page_view.LIMITS.rendition_max_bytes:
-            return NoPicture("its picture is too large")
+            return NoPicture("its picture is too large", kept=True)
         return Picture(image.read_bytes(), page_count)
