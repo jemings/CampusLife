@@ -10,6 +10,7 @@ from .headers import contract_headers
 from .jsonio import canonical_json
 from .material import material
 from .policy import effective_cloud_policy, resolve_cloud_policy
+from .srs import Schedule, schedule
 from .text_hash import text_hash
 from .time_rule import expand_time_rule
 from .timeline import capture_ms, position_at, segment_at, segment_starts
@@ -56,6 +57,7 @@ __all__ = [
     "Rule",
     "RuleViolation",
     "SENT_RETENTION_DAYS",
+    "Schedule",
     "SchemaViolation",
     "Violation",
     "bundled_contract",
@@ -69,6 +71,7 @@ __all__ = [
     "material",
     "position_at",
     "resolve_cloud_policy",
+    "schedule",
     "segment_at",
     "segment_starts",
     "text_hash",

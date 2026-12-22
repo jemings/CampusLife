@@ -1,0 +1,23 @@
+{
+  "recalls": [
+    {
+      "id": "80000000-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "easy",
+      "at": "2026-03-02T00:30:00.000Z"
+    },
+    {
+      "id": "7fffffff-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "hard",
+      "at": "2026-03-02T00:30:00.000Z"
+    }
+  ],
+  "expected": {
+    "ease": 2360,
+    "reps": 1,
+    "lapses": 0,
+    "interval": 1,
+    "next_on": "2026-03-03"
+  }
+}

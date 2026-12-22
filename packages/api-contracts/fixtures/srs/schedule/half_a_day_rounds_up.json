@@ -1,0 +1,41 @@
+{
+  "recalls": [
+    {
+      "id": "00000001-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "easy",
+      "at": "2026-03-02T00:30:00.000Z"
+    },
+    {
+      "id": "00000002-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "easy",
+      "at": "2026-03-03T00:30:00.000Z"
+    },
+    {
+      "id": "00000003-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "easy",
+      "at": "2026-03-09T00:30:00.000Z"
+    },
+    {
+      "id": "00000004-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "easy",
+      "at": "2026-03-25T00:30:00.000Z"
+    },
+    {
+      "id": "00000005-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "good",
+      "at": "2026-05-09T00:30:00.000Z"
+    }
+  ],
+  "expected": {
+    "ease": 2900,
+    "reps": 5,
+    "lapses": 0,
+    "interval": 131,
+    "next_on": "2026-09-17"
+  }
+}
