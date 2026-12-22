@@ -38,6 +38,7 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OutboxRow
+import campuslife.android.data.Recalls
 import campuslife.android.data.TransferState
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.wire.CreateRecall
@@ -53,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -127,6 +129,11 @@ class CardsScreenTest {
         compose.onNodeWithText(text(R.string.cards_evidence)).assertDoesNotExist()
     }
 
+    @Test
+    fun `the four answers have the names the glossary gives them`() {
+        assertEquals(listOf("다시", "어려움", "보통", "쉬움"), RATINGS.map(::text))
+    }
+
     /** Each says when the card comes next by the vectors' rule: a second pass goes 6 days, a pass before the day none. */
     @Test
     fun `each of the four answers says when the card comes next, to a screen reader too`() {
@@ -183,6 +190,21 @@ class CardsScreenTest {
         waitFor(format(R.string.cards_none_due, tomorrow()))
     }
 
+    /** A process that ended as the cards were read again leaves a cache that does not tell what the Hub has (D40). */
+    @Test
+    fun `with no cards here none are said to be only once the whole feed was read`() {
+        put(HubRows.course(10, COURSE), HubRows.exam(20, "중간고사", course = 10, startsAt = "2026-04-20T01:00:00.000Z"))
+        rig.feed.value = FeedRead.UNKNOWN
+        show(TWO_PANES)
+        sees(text(R.string.cards_none_here), text(R.string.cards_exam_none_here))
+        for (none in listOf(R.string.cards_none, R.string.cards_exam_none)) compose.onNodeWithText(text(none)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.WHOLE
+
+        sees(text(R.string.cards_none), text(R.string.cards_exam_none))
+        for (unknown in listOf(R.string.cards_none_here, R.string.cards_exam_none_here)) compose.onNodeWithText(text(unknown)).assertDoesNotExist()
+    }
+
     @Test
     fun `a course chosen lists its own, and offers all of them`() {
         put(HubRows.course(10, COURSE), HubRows.course(11, "선형대수"), HubRows.flashcard(1, STACK, course = 10), HubRows.flashcard(2, "기저는?", course = 11))
@@ -233,6 +255,61 @@ class CardsScreenTest {
         press(text(R.string.cards_resume))
         compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_good), tomorrow())).assertExists()
         compose.onNode(hasText(QUEUE) and hasAnyAncestor(hasTestTag(CARDS_ROUND))).assertExists()
+    }
+
+    @Test
+    fun `another review asks once before it takes the place of the one set aside`() = asksBeforeAnother(ONE_PANE) { press(begin(2)) }
+
+    @Test
+    fun `another review asks once before it takes the place of the one open beside the list`() = asksBeforeAnother(TWO_PANES) { press(begin(2)) }
+
+    @Test
+    fun `the review of a course before an exam asks too`() = asksBeforeAnother(TWO_PANES) {
+        compose.onNodeWithContentDescription(format(R.string.cards_start_exam_named, "중간고사", 3)).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    /** [another] is pressed for as the second of three cards is asked about. */
+    private fun asksBeforeAnother(layout: AppLayout, another: () -> Unit) {
+        put(HubRows.course(10, COURSE), HubRows.exam(20, "중간고사", course = 10, startsAt = "2026-04-20T01:00:00.000Z"))
+        put(HubRows.flashcard(1, STACK, course = 10), HubRows.flashcard(2, QUEUE, course = 10), HubRows.flashcard(3, "트리는?", course = 10))
+        show(layout)
+        press(begin(3))
+        press(text(R.string.cards_reveal))
+        rate(R.string.cards_good, tomorrow())
+        if (!layout.twoPanes) compose.runOnIdle { back.onBackPressed() }
+        val going = model.state.value.round
+        assertEquals(HubRows.id(2), going?.card)
+
+        another()
+        sees(text(R.string.cards_quit), format(R.string.cards_quit_loses, QUEUE))
+        assertEquals(going, model.state.value.round)
+        answer(R.string.cards_quit_no)
+        compose.onNodeWithText(text(R.string.cards_quit)).assertDoesNotExist()
+        assertEquals(going, model.state.value.round)
+
+        another()
+        answer(R.string.cards_quit_yes)
+
+        compose.onNodeWithText(text(R.string.cards_quit)).assertDoesNotExist()
+        assertNotEquals(going?.id, model.state.value.round?.id)
+        assertEquals(0 to true, model.state.value.let { it.round?.rated to it.open })
+        assertEquals("what was answered stays", listOf(HubRows.id(1)), rig.recorded().map { it.itemId })
+    }
+
+    @Test
+    fun `a review at its end is in the way of none`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(TWO_PANES)
+        press(begin(2))
+        press(text(R.string.cards_skip))
+        press(text(R.string.cards_skip))
+        sees(text(R.string.cards_ended))
+
+        press(begin(2))
+
+        compose.onNodeWithText(text(R.string.cards_quit)).assertDoesNotExist()
+        sees(text(R.string.cards_reveal))
     }
 
     @Test
@@ -320,6 +397,23 @@ class CardsScreenTest {
         sees(gone)
     }
 
+    @Test
+    fun `a card whose answer the Hub refused says so where it is answered again, and why`() {
+        put(HubRows.flashcard(1, STACK))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        val told = format(R.string.cards_answer_refused, text(R.string.cards_refused_ahead))
+        compose.onNodeWithText(told).assertDoesNotExist()
+        refused(1, "schema", Recalls.recallId(model.state.value.round!!.id, HubRows.id(1)))
+        waitFor(told)
+
+        rate(R.string.cards_good, tomorrow())
+
+        waitFor(text(R.string.cards_ended))
+        assertEquals(1, rig.recorded().size)
+    }
+
     /** Before the user reviews forty cards for nothing. */
     @Test
     fun `a phone a day ahead of the Hub is told of before a review begins, and in one`() {
@@ -361,8 +455,8 @@ class CardsScreenTest {
         waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
     }
 
-    private fun refused(at: Int, reason: String) {
-        val recall = CreateRecall(HubRows.id(800 + at), HubRows.id(900 + at), RecallData(HubRows.id(1), Rating.GOOD, rig.now))
+    private fun refused(at: Int, reason: String, id: String = HubRows.id(900 + at)) {
+        val recall = CreateRecall(HubRows.id(800 + at), id, RecallData(HubRows.id(1), Rating.GOOD, rig.now))
         store.db.outbox().add(
             OutboxRow(
                 mutationId = recall.mutationId,
@@ -395,6 +489,12 @@ class CardsScreenTest {
     private fun press(text: String) {
         waitFor(text)
         compose.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    /** Answers the question asked over the screen, which nothing scrolls. */
+    private fun answer(button: Int) {
+        compose.onNodeWithText(text(button)).performClick()
         compose.waitForIdle()
     }
 

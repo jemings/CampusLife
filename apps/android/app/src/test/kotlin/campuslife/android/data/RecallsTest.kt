@@ -25,6 +25,7 @@ import campuslife.wire.RecallData
 import campuslife.wire.RejectReason
 import campuslife.wire.isUuid
 import campuslife.wire.wireJson
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.Callable
@@ -158,6 +159,24 @@ class RecallsTest {
         assertEquals(listOf(RefusedRecalls(RejectReason.LINK_TARGET_MISSING, listOf(sent[1].seq))), cards().refused)
         // What else the Hub refused is not this screen's to forget.
         assertEquals(listOf(sent[1].seq, sent[3].seq), db.outbox().inState(TransferState.REJECTED.column).map { it.seq })
+    }
+
+    /** One recall of an id is kept: moved to another Hub, the refused one would be sent again beside the one in its place. */
+    @Test
+    fun `a card whose recall the Hub refused is rated again in the same review, in the place of the one refused`() {
+        recalls.record(ROUND, CARD, Rating.AGAIN, NOW.plus(Duration.ofDays(2)))
+        val refused = pending().single()
+        sync.onResults(listOf(MutationResult(refused.mutationId, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
+
+        assertEquals(Recorded.STORED, recalls.record(ROUND, CARD, Rating.GOOD, NOW))
+
+        val again = pending().single()
+        assertEquals(refused.entityId, again.entityId)
+        assertNotEquals("the Hub answers a Mutation it refused as it did", refused.mutationId, again.mutationId)
+        assertEquals(RecallData(CARD, Rating.GOOD, NOW), (wireJson.decodeFromString(MutationSerializer, again.body) as CreateRecall).data)
+        assertEquals(emptyList<RefusedRecalls>(), cards().refused)
+        assertEquals(1L to 0L, card().schedule?.let { it.reps to it.lapses })
+        assertEquals(Recorded.ALREADY, recalls.record(ROUND, CARD, Rating.AGAIN, NOW))
     }
 
     /** D24: the cache goes, and what this phone made goes to the restored Hub again; the card's day does not move meanwhile. */
