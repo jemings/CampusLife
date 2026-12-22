@@ -87,11 +87,12 @@ public final class LocalCleanup: @unchecked Sendable {
         try drop { plan.copies.contains($0.sha256) && Self.freeable($0) }
     }
 
-    /// Deletes the copies no row names, as a process that died, or a delete that failed, leaves them.
+    /// Deletes the copies no row names, as a process that died, or a delete that failed, leaves them; those a lost
+    /// database named stay (BlobFiles.keepUnnamed).
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
         try gate.betweenPasses {
-            let named = try db.namedBlobs()
+            let named = try db.namedBlobs().union(files.keptUnnamed())
             return delete(try files.stored().subtracting(named))
         }
     }

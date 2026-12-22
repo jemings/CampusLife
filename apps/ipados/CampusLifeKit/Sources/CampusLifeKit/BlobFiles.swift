@@ -62,7 +62,25 @@ public struct BlobFiles: Sendable {
         return Set(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { isSHA256($0) && has($0) })
     }
 
-    public func keepUnnamed() throws {}
+    /// Notes every copy here as one that stays though no row names it: a database made anew has lost the rows that named
+    /// them, and they may be on no Hub. A copy noted before is here too unless a cleanup by its rows took it, so the note
+    /// is written whole each time.
+    public func keepUnnamed() throws {
+        let names = try stored()
+        if names.isEmpty { return }
+        let note = try copyIn(InputStream(data: Data(names.sorted().map { "\($0)\n" }.joined().utf8)))
+        defer { discard(note) }
+        try move(note, to: keptUnnamedNote)
+        try syncDirectory()
+    }
+
+    /// The copies keepUnnamed noted; a note that does not read whole throws.
+    func keptUnnamed() throws -> Set<String> {
+        guard FileManager.default.fileExists(atPath: keptUnnamedNote.path) else { return [] }
+        let names = try String(contentsOf: keptUnnamedNote, encoding: .utf8).split(separator: "\n").map(String.init)
+        guard names.allSatisfy(isSHA256) else { throw StoreError.corrupt("\(keptUnnamedNote.path) names what is no sha256") }
+        return Set(names)
+    }
 
     public func size(_ sha256: String) -> Int64 {
         Int64((try? file(sha256).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
@@ -107,9 +125,7 @@ public struct BlobFiles: Sendable {
     /// Puts each copy in place of any under the same sha256, durably.
     public func place(_ copies: [Copy]) throws {
         for copy in copies {
-            guard rename(copy.part.path, file(copy.kept.sha256).path) == 0 else {
-                throw StoreError.refused("cannot move \(copy.part.path) into place: errno \(errno)")
-            }
+            try move(copy, to: file(copy.kept.sha256))
         }
         if !copies.isEmpty {
             try syncDirectory()
@@ -145,6 +161,16 @@ public struct BlobFiles: Sendable {
             try remove(file(sha256))
         } catch {
             throw BlobFileFailure(sha256: sha256, reason: "\(error)")
+        }
+    }
+
+    private var keptUnnamedNote: URL {
+        directory.appending(path: "kept-unnamed", directoryHint: .notDirectory)
+    }
+
+    private func move(_ copy: Copy, to place: URL) throws {
+        guard rename(copy.part.path, place.path) == 0 else {
+            throw StoreError.refused("cannot move \(copy.part.path) into place: errno \(errno)")
         }
     }
 
