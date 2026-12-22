@@ -31,7 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +82,7 @@ fun CardsScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
     val page by sources.citations.session.collectAsStateWithLifecycle()
-    var quitting by remember { mutableStateOf<Quitting?>(null) }
+    var quitting by rememberSaveable { mutableStateOf<Quitting?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     MaterialExport(sources.citations, page)
     val deck = shown
@@ -106,10 +106,7 @@ fun CardsScreen(
                 quitting = null
                 begin(wanted)
             },
-            onKeep = {
-                quitting = null
-                begin(wanted)
-            },
+            onKeep = { quitting = null },
         )
     }
     BackHandler(enabled = round != null && cited == null, onBack = model::close)
@@ -133,7 +130,7 @@ fun CardsScreen(
                     list,
                     Modifier.weight(1f),
                     onStart = { wanted ->
-                        val going = state.round?.takeIf { !state.open || it.card == null }
+                        val going = state.round?.takeIf { it.card != null }
                         if (going == null) begin(wanted) else quitting = Quitting(going.front, wanted)
                     },
                     onResume = { inPlaceOfPage(model::resume) },
@@ -294,7 +291,7 @@ private fun BeforeExam(exam: Exam, count: Int, deck: Deck, opens: Boolean, onSta
         val day = exam.day?.let { dayOf(it, deck.today) } ?: stringResource(R.string.cards_exam_undated)
         Text(listOfNotNull(day, deck.courseTitle(exam.courseId)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         if (count == 0) {
-            Text(stringResource(R.string.cards_exam_none), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(if (deck.whole) R.string.cards_exam_none else R.string.cards_exam_none_here), style = MaterialTheme.typography.bodySmall)
         } else {
             val named = stringResource(R.string.cards_start_exam_named, exam.title, count)
             OutlinedButton(onClick = onStart, Modifier.semantics { contentDescription = named }, enabled = opens) {
@@ -363,6 +360,9 @@ private fun Asked(
 ) {
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+    card.refusalOf(Recalls.recallId(round.id, card.id))?.let {
+        Text(stringResource(R.string.cards_answer_refused, stringResource(wordsOf(it.reason))), color = MaterialTheme.colorScheme.error)
+    }
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
     if (!round.revealed) {

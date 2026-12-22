@@ -174,7 +174,7 @@ class AppGraph(
             store,
             schedule,
             Pairing(),
-            { HubClient(it.url, it.hubId, it.token, client) },
+            { HubClient(it.url, it.hubId, it.token, client, hubClock::hear) },
             { SyncEngine(store, it, clock, BuildConfig.VERSION_NAME) },
             BuildConfig.VERSION_NAME,
             passed = {
@@ -262,7 +262,7 @@ class AppGraph(
      * over a metered network waits for the user's yes, whatever the upload setting says (#76 decision 4).
      */
     val materials: MaterialFiles by lazy {
-        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, client) } }, metered = ::metered)
+        MaterialFiles(files, copies, { link.current()?.let { HubClient(it.url, it.hubId, it.token, client, hubClock::hear) } }, metered = ::metered)
     }
 
     /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
