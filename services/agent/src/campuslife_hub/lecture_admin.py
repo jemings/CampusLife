@@ -200,7 +200,7 @@ class _Seen:
     forks: list[dict]
 
 
-def _seen(snap: Snapshot, session_id: str, version: str | None) -> _Seen | None:
+def _seen(admin: Admin, snap: Snapshot, session_id: str, version: str | None) -> _Seen | None:
     session = lecture_session(snap, session_id)
     if session is None:
         return None
@@ -212,7 +212,8 @@ def _seen(snap: Snapshot, session_id: str, version: str | None) -> _Seen | None:
     current = artifacts.current(snap, subject, lectures.LECTURE_NOTE)
     shown = next((note for note in notes if note["id"] == version), None) if version else current
     forks = [fork for fork in purge.forks_of(snap, [note["id"] for note in notes]) if fork["kind"] == "note"]
-    return _Seen(session, notes, current, shown, lectures.note_job(snap, session_id), forks)
+    takes = frozenset() if admin.gateway is None else admin.gateway.takes_in(snap, Capability.GENERATE)
+    return _Seen(session, notes, current, shown, lectures.note_job(snap, session_id, takes), forks)
 
 
 async def _body(admin: Admin, note: dict) -> dict | None:
@@ -425,7 +426,7 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             allowable.setdefault(release.captures[0], (release, set()))[1].update(snapshots)
     parts = [_allow_form(session_id, release, [target for target in release.targets.values() if target.ref.id in chosen])
              for release, chosen in allowable.values()]
-    blocked = [job for job in [*(lectures.input_job(snap, each) for each in inputs), lectures.note_job(snap, session_id)]
+    blocked = [job for job in [*(lectures.input_job(snap, each) for each in inputs), lectures.note_job(snap, session_id, gateway.takes_in(snap, Capability.GENERATE))]
                if job is not None and job.state is JobState.BLOCKED]
     unset: set[Capability] = set()
     off_list: set[str] = set()
@@ -501,7 +502,7 @@ async def sessions_page(request: Request) -> Response:
 async def session_page(request: Request, session_id: str) -> Response:
     admin = _admin(request)
     version = request.query_params.get("version")
-    seen = await admin.core.db.read(lambda snap: _seen(snap, session_id, version))
+    seen = await admin.core.db.read(lambda snap: _seen(admin, snap, session_id, version))
     if seen is None or (version and seen.shown is None):
         return page("Not found", "<p>No such lecture session, or no such note of it.</p>", status=404)
     body = await _body(admin, seen.shown) if seen.shown is not None else None

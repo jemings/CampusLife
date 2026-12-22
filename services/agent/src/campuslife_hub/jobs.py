@@ -475,13 +475,14 @@ def skip(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     return get(tx, job_id)
 
 
-def supersede(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
+def supersede(tx: Tx, job_id: str, *, itself: bool = False, now: datetime | None = None) -> Job:
     """A job that waits, to run, to be tried again or blocked for any reason, ends cancelled without sending because a
-    later one took its place, its error SUPERSEDED (#233); a running, finished or released one stays as it is. No end
-    hooks run: what would be planned at its end is planned already."""
+    later one took its place, its error SUPERSEDED (#233); a finished or released one stays as it is, and so does a
+    running one unless its own handler asks (itself), before it sends. No end hooks run: what would be planned at its
+    end is planned by who asks."""
     if not is_released(get(tx, job_id)):
-        _change(tx, job_id, JobState.CANCELLED, now, sources={JobState.PENDING, JobState.RETRY_WAIT, JobState.BLOCKED}, guarded={},
-                error=SUPERSEDED, next_attempt_at=None, estimate=None)
+        sources = {JobState.PENDING, JobState.RETRY_WAIT, JobState.BLOCKED} | ({JobState.RUNNING} if itself else set())
+        _change(tx, job_id, JobState.CANCELLED, now, sources=sources, guarded={}, error=SUPERSEDED, next_attempt_at=None, estimate=None)
     return get(tx, job_id)
 
 

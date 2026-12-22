@@ -142,7 +142,7 @@ def _found(snap: Snapshot, gateway: ProviderGateway, period: Period) -> _Found |
         elif qa.policy_of(snap, note) not in takes:
             excluded += 1
         else:
-            notes.append((session, note, lectures.note_writing(snap, session.id)))
+            notes.append((session, note, lectures.note_writing(snap, session.id, takes)))
     course_ref = f"{Entity.ITEM}:{period.course_id}"
     names, default = gateway.names_go(snap, [course_ref], route), policy.course_default(snap, [course_ref])
     names_conflict = default.policy if not names and default.by_conflict and gateway.route_takes(snap, default.stored, route) else None
