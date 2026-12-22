@@ -599,8 +599,9 @@
     <string name="player_end">끝까지 들었습니다.</string>
     <string name="player_gap">이어지는 녹음이 이 휴대폰에 없어 멈췄습니다. 그 부분이 지워졌거나 아직 오지 않았을 수 있습니다.</string>
     <string name="player_next">이어지는 녹음을 받지 못해 멈췄습니다.</string>
-    <string name="player_past_end">그 시각은 이 녹음의 길이를 넘습니다. 처음부터 들을 수 있습니다.</string>
+    <string name="player_past_end">그 시각은 이 파일의 길이를 넘습니다. 이 파일의 처음부터 들을 수 있습니다.</string>
     <string name="player_absent">그 시각의 녹음이 이 휴대폰에 없습니다. 그 부분이 지워졌거나 아직 오지 않았을 수 있습니다.</string>
+    <string name="player_broke_off">휴대폰의 재생 기능이 끊겨 멈췄습니다. 재생을 누르면 멈춘 곳부터 다시 들을 수 있습니다.</string>
     <string name="player_unplayable">이 휴대폰이 재생할 수 없는 파일입니다. 원본을 저장할 수 있습니다.</string>
     <string name="transcript">전사</string>
     <string name="transcript_none">전사가 아직 없습니다.</string>
@@ -610,5 +611,5 @@
     <string name="transcript_purged">읽던 전사는 Hub에서 지워져 닫았습니다.</string>
     <string name="transcript_empty">이 전사에는 내용이 없습니다.</string>
     <string name="transcript_now">지금</string>
-    <string name="transcript_go">이 시각으로</string>
+    <string name="transcript_go">이 시각부터 듣기</string>
 </resources>

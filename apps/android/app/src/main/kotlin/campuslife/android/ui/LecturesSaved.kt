@@ -5,6 +5,7 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
+import campuslife.android.lectures.Taken
 import java.time.Instant
 
 /**
@@ -32,7 +33,10 @@ internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { 
                 putString(KEY, material.key)
                 putString(NAME, material.name)
                 material.unfound?.let { putLong(UNFOUND, it) }
-                putString(AT, material.at?.toString())
+                material.taken?.let {
+                    putBoolean(TAKEN, true)
+                    putString(AT, it.at?.toString())
+                }
                 when (val place = material.place) {
                     is Place.Page -> putInt(PAGE, place.page)
                     is Place.Slide -> {
@@ -69,7 +73,8 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
                 else -> Place.Page(of.getInt(PAGE))
             }
             val unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null
-            OpenMaterial(key, of.getString(NAME), place, unfound, of.getString(AT)?.let(Instant::parse))
+            val taken = if (of.getBoolean(TAKEN)) Taken(of.getString(AT)?.let(Instant::parse)) else null
+            OpenMaterial(key, of.getString(NAME), place, unfound, taken)
         }
     }
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
@@ -91,4 +96,5 @@ private const val DECK = "deck"
 private const val SLIDE = "slide"
 private const val TIME = "time"
 private const val WHOLE = "whole"
+private const val TAKEN = "taken"
 private const val AT = "at"

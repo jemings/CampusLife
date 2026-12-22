@@ -68,7 +68,7 @@ private val APART_FROM = 360.dp
 
 /**
  * The audio file [blob] as [heard], a part of [recording] when the rows here say so, with the transcript of it (#179
- * decisions 4 and 11): a line pressed goes to its time, sounding or not as it was. The times of a recording are of the
+ * decisions 4 and 11): a line pressed plays from its time, though it was silent, and the bar moves the place and no more. The times of a recording are of the
  * whole of it when its timeline tells where its parts begin. [onSave] keeps the original of one that does not play.
  */
 @Composable
@@ -113,7 +113,10 @@ internal fun Listening(
     }
 }
 
-/** Plays and stops, and where it is: on a recording [startMs] into which the part open begins, or in the file alone. */
+/**
+ * Plays and stops, and where it is: on a recording [startMs] into which the part open begins, or in the file alone. The
+ * bar of a recording stays by a part that does not play, as the others are gone to with it.
+ */
 @Composable
 private fun Controls(
     heard: Heard,
@@ -126,8 +129,7 @@ private fun Controls(
 ) {
     val playing = heard.playing
     Column(Modifier.fillMaxWidth().testTag(PLAYER), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (playing == Playing.Paused(Stop.UNPLAYABLE)) {
-            // The pane says that it does not play.
+        if (playing == Playing.Unplayable) {
             if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
             return@Column
         }
@@ -139,7 +141,7 @@ private fun Controls(
         val said = if (length == null) clock(at) else stringResource(R.string.player_at, clock(at), clock(length))
         if (!whole && part != null) Text(stringResource(R.string.player_part, part.first, part.second))
         Text(said)
-        if (length != null && length > 0) {
+        if (length != null && length > 0 && (whole || playing != Playing.Unplayable)) {
             val named = stringResource(R.string.player_slider)
             Slider(
                 value = at.toFloat().coerceIn(0f, length.toFloat()),
@@ -156,10 +158,11 @@ private fun Controls(
             )
         }
         if (playing is Playing.Waiting) Text(stringResource(R.string.player_opening))
-        if (playing is Playing.Paused) {
-            Button(onClick = actions::play, enabled = !recordingNow) { Text(stringResource(R.string.player_play)) }
-        } else {
-            Button(onClick = actions::pause) { Text(stringResource(R.string.player_pause)) }
+        when (playing) {
+            is Playing.Paused -> Button(onClick = actions::play, enabled = !recordingNow) { Text(stringResource(R.string.player_play)) }
+            // The pane says that it does not play.
+            Playing.Unplayable -> if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
+            is Playing.Waiting, Playing.Sounding -> Button(onClick = actions::pause) { Text(stringResource(R.string.player_pause)) }
         }
     }
 }
@@ -215,7 +218,7 @@ private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: Lect
     val goes = if (startMs == null) {
         Modifier.semantics(mergeDescendants = true) {}
     } else {
-        Modifier.clickable(onClickLabel = stringResource(R.string.transcript_go)) { actions.seek(startMs) }
+        Modifier.clickable(onClickLabel = stringResource(R.string.transcript_go)) { actions.playFrom(startMs) }
     }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(shown).then(goes).padding(vertical = 4.dp)) {
         if (startMs != null) Text(clock(fromMs + startMs), style = MaterialTheme.typography.bodySmall)
@@ -226,7 +229,7 @@ private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: Lect
 /** Why it does not sound, when the user did not stop it; null when there is nothing to say. */
 internal fun saidOf(playing: Playing?, recordingNow: Boolean): Int? = when {
     playing == null -> null
-    playing == Playing.Paused(Stop.UNPLAYABLE) -> R.string.player_unplayable
+    playing == Playing.Unplayable -> R.string.player_unplayable
     recordingNow -> R.string.player_recording
     playing !is Playing.Paused -> null
     else -> when (playing.why) {
@@ -240,11 +243,11 @@ internal fun saidOf(playing: Playing?, recordingNow: Boolean): Int? = when {
         Stop.NEXT -> R.string.player_next
         Stop.PAST_END -> R.string.player_past_end
         Stop.ABSENT -> R.string.player_absent
-        Stop.UNPLAYABLE -> R.string.player_unplayable
+        Stop.BROKE_OFF -> R.string.player_broke_off
     }
 }
 
-/** Keeps the screen lit while it sounds ([lit]): a dark screen stops it, as one that is left does. */
+/** Keeps the screen lit while there is sound ([lit]): a dark screen stops it, as one that is left does. */
 @Composable
 internal fun KeepLit(lit: Boolean) {
     val view = LocalView.current

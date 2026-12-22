@@ -28,8 +28,11 @@ interface SoundEvents {
     /** It played to its end. */
     fun onEnd()
 
-    /** It cannot go on, and is good for nothing more. */
+    /** The phone cannot play the file. The [Sound] is good for nothing more. */
     fun onFailed()
+
+    /** The system's player died under it, and not for the file: opened again it plays. The [Sound] is good for nothing more. */
+    fun onDied()
 }
 
 /**
@@ -86,8 +89,8 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
                 player.setAudioAttributes(SPEECH)
                 FileInputStream(file).use { player.setDataSource(it.fd) }
                 player.setOnCompletionListener { events.onEnd() }
-                player.setOnErrorListener { _, _, _ ->
-                    events.onFailed()
+                player.setOnErrorListener { _, what, _ ->
+                    if (what != 0) events.onFailed()
                     true
                 }
                 player.prepare()

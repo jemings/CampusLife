@@ -48,58 +48,75 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /** Null while no recording is open. */
     val heard: StateFlow<Heard?> = now.asStateFlow()
 
-    private var sound: Sound? = null
+    /** The file it was given, from its coming to its player's end. */
+    private sealed class Source(val file: File, val attempt: Int) {
+        class Opening(file: File, attempt: Int) : Source(file, attempt)
 
-    /** The open whose file [sound] is, or is being opened. */
-    private var loaded: Int? = null
+        class Opened(val from: Opening, val sound: Sound) : Source(from.file, from.attempt)
+
+        /** Its player is good for nothing more. */
+        class Spent(file: File, attempt: Int) : Source(file, attempt)
+    }
+
+    /** Null until the file comes. */
+    private var source: Source? = null
+    private val sound: Sound? get() = (source as? Source.Opened)?.sound
     private var ticking: Job? = null
 
     init {
         scope.launch { speaker.recording.collect { if (it) stop(Stop.RECORDING) } }
     }
 
-    /** How one the user asks for begins: waiting for its file, or silent while the phone records. */
-    fun asked(): Playing = Playing.Paused().after(PlayEvent.Asked(ready = false, recording = speaker.recording.value))
-
     /** A recording was opened at [ms] of a file that is to come ([load]), in place of the one before. */
     fun begin(ms: Long, playing: Playing) {
         synchronized(lock) {
             silence()
-            now.value = Heard(playing, ms)
-            if (playing is Playing.Paused) speaker.focus.give()
+            turn(Heard(Playing.Paused(), ms), playing)
         }
     }
 
     /** The part after one that played did not come and is fetched again: it is to sound when it is here. */
     fun goOn() {
-        val asked = asked()
-        synchronized(lock) { now.update { it.copy(playing = if (asked is Playing.Waiting) Playing.Waiting(goingOn = true) else asked) } }
+        synchronized(lock) { now.value?.let { turn(it, Playing.Waiting(goingOn = true)) } }
     }
 
     /** The file came, as the open [attempt]; the same one again changes nothing. */
     fun load(file: File, attempt: Int) {
         synchronized(lock) {
-            if (now.value == null || loaded == attempt) return
+            if (now.value == null || source?.attempt == attempt) return
             silence()
-            loaded = attempt
+            open(file, attempt)
         }
+    }
+
+    /** Holding [lock]. */
+    private fun open(file: File, attempt: Int) {
+        val opening = Source.Opening(file, attempt)
+        source = opening
         scope.launch {
             val opened = try {
-                speaker.open(file, Events(attempt))
+                speaker.open(file, Events(opening))
             } catch (gone: FileNotFoundException) {
-                return@launch synchronized(lock) { if (loaded == attempt) owner.lost() }
+                return@launch synchronized(lock) { if (source === opening) owner.lost() }
             } catch (unreadable: IOException) {
                 Log.w(TAG, "a recording does not play", unreadable)
-                return@launch failed(attempt)
+                return@launch spent(opening, PlayEvent.Failed)
             }
-            synchronized(lock) { if (loaded == attempt) ready(opened) else opened.close() }
+            synchronized(lock) { if (source === opening) ready(opening, opened) else opened.close() }
         }
     }
 
     /** The file did not come. */
     fun notHere() = happened(PlayEvent.NotHere)
 
-    fun play() = synchronized(lock) { happened(PlayEvent.Asked(ready = sound != null, recording = speaker.recording.value)) }
+    fun play() {
+        synchronized(lock) {
+            happened(PlayEvent.Asked(ready = sound != null))
+            // Not before it is asked for: a file that kills the player each time would do so without end.
+            val was = source
+            if (was is Source.Spent && now.value?.playing is Playing.Waiting) open(was.file, was.attempt)
+        }
+    }
 
     fun pause() = happened(PlayEvent.Held)
 
@@ -111,16 +128,19 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /** Its file played to its end, and [next] follows. */
     fun ended(next: Next) = happened(PlayEvent.Ended(next))
 
-    /** To [ms] of the file, sounding on from there or silent as it was. */
-    fun seek(ms: Long) {
-        synchronized(lock) {
-            val was = now.value ?: return
-            val at = ms.coerceIn(0, was.lengthMs ?: Long.MAX_VALUE)
-            sound?.seek(at)
-            now.value = was.copy(ms = at, placed = was.placed + 1)
-            happened(PlayEvent.Moved)
-            owner.rests(at)
-        }
+    /** To [ms] of the file, sounding on from there or silent as it was; false when that is past its end. */
+    fun seek(ms: Long): Boolean = synchronized(lock) {
+        now.update { it.copy(placed = it.placed + 1) }
+        val there = put(minOf(ms, now.value?.lengthMs ?: ms))
+        if (there) happened(PlayEvent.Moved)
+        now.value?.let { owner.rests(it.ms) }
+        there
+    }
+
+    /** Sounds from [ms] of the file, silent as it was or not. */
+    fun playFrom(ms: Long) {
+        // The place first: asked for at the end of its file, it would begin elsewhere.
+        synchronized(lock) { seek(ms) }
     }
 
     /** No recording is open any more. */
@@ -133,37 +153,43 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         }
     }
 
-    private inner class Events(private val attempt: Int) : SoundEvents {
-        override fun onEnd() = synchronized(lock) { if (loaded == attempt && now.value?.playing == Playing.Sounding) owner.ended() }
+    private inner class Events(private val of: Source.Opening) : SoundEvents {
+        override fun onEnd() = synchronized(lock) { if (isOpen(of) && now.value?.playing == Playing.Sounding) owner.ended() }
 
-        override fun onFailed() = failed(attempt)
+        override fun onFailed() = spent(of, PlayEvent.Failed)
+
+        override fun onDied() = spent(of, PlayEvent.Failed)
     }
+
+    /** Whether [opening], or what it opened, is still what plays. */
+    private fun isOpen(opening: Source.Opening): Boolean = source.let { it === opening || (it as? Source.Opened)?.from === opening }
 
     /** Holding [lock]: [opened] is what sounds from now on. */
-    private fun ready(opened: Sound) {
+    private fun ready(opening: Source.Opening, opened: Sound) {
         val was = now.value ?: return opened.close()
-        sound = opened
-        val length = opened.lengthMs
-        if (length != null && was.ms > length + SLACK_MS) {
-            now.value = was.copy(ms = 0, lengthMs = length)
-            owner.rests(0)
-            return happened(PlayEvent.Stopped(Stop.PAST_END))
-        }
-        val at = minOf(was.ms, length ?: was.ms)
-        if (at > 0) opened.seek(at)
-        now.value = was.copy(ms = at, lengthMs = length)
-        happened(PlayEvent.Ready)
+        source = Source.Opened(opening, opened)
+        now.value = was.copy(lengthMs = opened.lengthMs)
+        if (put(was.ms)) happened(PlayEvent.Ready) else owner.rests(0)
     }
 
-    private fun failed(attempt: Int) {
+    /** Holding [lock]: at [ms] of the file, or, when that is past its end, silent at its start; false then. */
+    private fun put(ms: Long): Boolean {
+        val length = now.value?.lengthMs
+        val past = length != null && ms > length + SLACK_MS
+        val at = if (past) 0 else ms.coerceIn(0, length ?: Long.MAX_VALUE)
+        sound?.seek(at)
+        now.update { it.copy(ms = at) }
+        if (past) happened(PlayEvent.PastEnd)
+        return !past
+    }
+
+    /** The player of what [opening] opened is good for nothing more, for [why]. */
+    private fun spent(opening: Source.Opening, why: PlayEvent) {
         synchronized(lock) {
-            if (loaded != attempt) return
-            closeSound()
-            val was = now.value ?: return
-            // Said even of one that rests: it will not play when asked.
-            now.value = was.copy(playing = Playing.Paused(Stop.UNPLAYABLE))
-            speaker.focus.give()
-            owner.rests(was.ms)
+            if (!isOpen(opening)) return
+            happened(why)
+            silence()
+            source = Source.Spent(opening.file, opening.attempt)
         }
     }
 
@@ -171,22 +197,35 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         synchronized(lock) {
             val was = now.value ?: return
             val playing = was.playing.after(event)
-            if (playing == was.playing) return
-            when {
-                playing == Playing.Sounding -> aloud()
-                was.playing == Playing.Sounding -> hush(playing)
-                else -> now.value = was.copy(playing = playing)
-            }
-            if (now.value?.playing is Playing.Paused) speaker.focus.give()
+            if (playing != was.playing) turn(was, playing)
         }
     }
 
+    /**
+     * Holding [lock]: from [was] to [wanted], or to silence and why when the phone does not let it. All that sounds or is
+     * to sound comes through here, so none does while the phone records, and the phone's sound is held from the asking
+     * on: headphones pulled out while the file is awaited are told of too (#179 decision 4).
+     */
+    private fun turn(was: Heard, wanted: Playing) {
+        val why = when {
+            wanted is Playing.Silent -> null
+            speaker.recording.value && was.playing is Playing.Paused && wanted == Playing.Sounding -> Stop.RECORDING
+            wanted == Playing.Sounding && !speaker.focus.take(::stop) -> Stop.OTHER_SOUND
+            else -> null
+        }
+        val playing = if (why == null) wanted else wanted.after(PlayEvent.Stopped(why))
+        when {
+            playing == Playing.Sounding -> aloud(was)
+            was.playing == Playing.Sounding -> hush(was, playing)
+            else -> now.value = was.copy(playing = playing)
+        }
+        if (playing is Playing.Silent) speaker.focus.give()
+    }
+
     /** Holding [lock]. */
-    private fun aloud() {
-        val given = speaker.focus.take(::stop)
-        if (given) sound?.play()
-        now.update { it.copy(playing = if (given) Playing.Sounding else Playing.Paused(Stop.OTHER_SOUND)) }
-        if (!given) return
+    private fun aloud(was: Heard) {
+        sound?.play()
+        now.value = was.copy(playing = Playing.Sounding)
         ticking = scope.launch {
             while (true) {
                 delay(TICK_MS)
@@ -196,26 +235,21 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     }
 
     /** Holding [lock]: silent, and resting where it was heard. */
-    private fun hush(playing: Playing) {
+    private fun hush(was: Heard, playing: Playing) {
         ticking?.cancel()
         val at = sound?.let {
             it.pause()
             it.atMs
-        }
-        now.update { it.copy(playing = playing, ms = at ?: it.ms) }
-        now.value?.let { owner.rests(it.ms) }
+        } ?: was.ms
+        now.value = was.copy(playing = playing, ms = at)
+        owner.rests(at)
     }
 
     /** Holding [lock]: nothing sounds, and what still opens will not. */
     private fun silence() {
-        loaded = null
-        closeSound()
-    }
-
-    private fun closeSound() {
         ticking?.cancel()
         sound?.close()
-        sound = null
+        source = null
     }
 
     private fun MutableStateFlow<Heard?>.update(change: (Heard) -> Heard) {

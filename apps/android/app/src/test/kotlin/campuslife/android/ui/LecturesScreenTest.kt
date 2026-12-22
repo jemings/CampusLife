@@ -72,7 +72,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -371,10 +370,67 @@ class LecturesScreenTest {
         press(text(R.string.player_pause))
         waitFor(text(R.string.player_play))
         assertNull(rig.sounds.sounding())
+        press("첫 줄")
+        waitFor(text(R.string.player_pause))
+        assertEquals(0L, rig.sounds.sounding()?.atMs)
+
+        // The bar moves the place, and starts nothing.
+        press(text(R.string.player_pause))
+        waitFor(text(R.string.player_play))
         compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(30_000f) }
         waitUntil { model.open.value?.material?.key == "blob:$AUDIO" }
         waitFor(text(R.string.transcript_none))
         waitFor(text(R.string.player_at, "00:00:30", "00:02:00"))
+        assertNull(rig.sounds.sounding())
+    }
+
+    /** What the user can press is what gets past it. */
+    @Test
+    fun `past a part that does not play the bar goes on to the next`() {
+        lectureWith(block("a", "본문"))
+        put(*recorded())
+        for (blob in listOf(AUDIO, NEXT)) rig.here(blob, "소리")
+        rig.sounds.unplayable += AUDIO
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.recordings?.isNotEmpty() == true }
+        pressNamed(text(R.string.lectures_listen_named, text(R.string.lectures_recording, "2026-03-02 10:00")))
+        waitFor(text(R.string.player_unplayable))
+        compose.onNodeWithText(text(R.string.materials_save)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.player_play)).assertDoesNotExist()
+
+        compose.onNodeWithTag(PLAYER_SLIDER).performSemanticsAction(SemanticsActions.SetProgress) { it(70_000f) }
+        waitFor(text(R.string.player_play))
+        compose.onNodeWithText(text(R.string.player_unplayable)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.player_play)).performClick()
+
+        waitUntil { rig.sounds.sounding() != null }
+        assertEquals(10_000L, rig.sounds.sounding()?.atMs)
+        assertEquals("blob:$NEXT", model.open.value?.material?.key)
+    }
+
+    /** One whose name the app that shared it did not give. */
+    @Test
+    fun `an audio file without a name is called that, and the screen is let go dark until it sounds`() {
+        lectureWith(block("a", "본문"))
+        put(
+            HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(31, 30, AUDIO, "file", null, "audio/mp4"),
+            HubRows.relation("attachment:${id(31)}", "about", "item:${id(1)}"),
+        )
+        rig.on(AUDIO) { flow { emit(Opened.Large(60_000_000)) } }
+        openLecture(TWO_PANES)
+        val unnamed = text(R.string.materials_unnamed)
+        waitFor(unnamed)
+        pressNamed(text(R.string.lectures_listen_named, unnamed))
+        waitUntil { model.material.value?.step is MaterialsModel.Step.Large }
+        compose.onNode(hasText(unnamed) and isHeading).assertIsDisplayed()
+        assertFalse(compose.runOnIdle { view.keepScreenOn })
+
+        rig.here(AUDIO, "소리")
+        compose.runOnIdle { model.fetchLarge() }
+        waitUntil { rig.sounds.sounding() != null }
+        compose.onNode(hasText(unnamed) and isHeading).assertIsDisplayed()
+        waitUntil { view.keepScreenOn }
     }
 
     @Test
@@ -389,7 +445,7 @@ class LecturesScreenTest {
         compose.onNodeWithContentDescription(cited).performScrollTo().performClick()
         waitFor(text(R.string.player_pause))
         // A dark screen would stop it.
-        assertTrue(compose.runOnIdle { view.keepScreenOn })
+        waitUntil { view.keepScreenOn }
 
         compose.runOnIdle { rig.sounds.lost!!(Stop.HEADPHONES) }
         waitFor(text(R.string.player_headphones))
@@ -745,7 +801,6 @@ class LecturesScreenTest {
 
     private fun titled(title: String) = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)
 
-    /** A PDF of the lecture, "과제.pdf". */
     /** A recording of two parts of a minute each. */
     private fun recorded() = arrayOf(
         HubRows.captured(20, "2026-03-02T01:00:00.000Z", timeline = HubRows.timeline(0, 60_000, end = 120_000)),
@@ -759,6 +814,7 @@ class LecturesScreenTest {
         compose.onNodeWithContentDescription(description).performClick()
     }
 
+    /** A PDF of the lecture, "과제.pdf". */
     private fun pdf() = arrayOf(
         HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
         HubRows.attachment(31, 30, PDF, "file", "과제.pdf", "application/pdf"),

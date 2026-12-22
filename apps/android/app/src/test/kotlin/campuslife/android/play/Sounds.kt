@@ -46,6 +46,9 @@ internal class Sounds : SoundFocus {
         }
 
         fun fail() = events.onFailed()
+
+        /** What the phone plays with dies under it. */
+        fun die() = events.onDied()
     }
 
     val made = CopyOnWriteArrayList<Made>()

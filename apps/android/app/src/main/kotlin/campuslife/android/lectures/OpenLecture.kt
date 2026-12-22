@@ -42,6 +42,9 @@ sealed interface Place {
 /** How many slides a deck has; null when nothing here tells. */
 data class Slides(val count: Long?)
 
+/** That a material was taken on a phone, a recording or a photo, and is called by when; [at] is null when its row does not tell. */
+data class Taken(val at: Instant?)
+
 /**
  * The material open: [key] is its MaterialsModel.Subject's, [name] its file's. Of a recording it is the part that plays,
  * and going on into the next one makes that the material.
@@ -52,8 +55,8 @@ data class OpenMaterial(
     val place: Place = Place.Page(0),
     /** The slide it was opened for, when no page is known to be that one's and it opened at its start. */
     val unfound: Long? = null,
-    /** When it was taken: what names a photo or a recording, which have no name of a file. */
-    val at: Instant? = null,
+    /** Set for a recording's part and a photo; null for a file, whether or not that has a name. */
+    val taken: Taken? = null,
 )
 
 /**

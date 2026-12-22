@@ -101,7 +101,7 @@ fun LecturesScreen(
     val material by model.material.collectAsStateWithLifecycle()
     val refused by model.refused.collectAsStateWithLifecycle()
     val heard by model.heard.collectAsStateWithLifecycle()
-    KeepLit(heard.let { it != null && it.playing !is Playing.Paused })
+    KeepLit(heard.let { it != null && it.playing !is Playing.Silent })
     MaterialExport(model, material)
     BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = model::back)
     val lecture = open
@@ -231,12 +231,11 @@ private fun Taken(name: String, @StringRes open: Int, @StringRes openNamed: Int,
 @Composable
 private fun takenAt(at: Instant?): String = at?.let(MADE_AT::format) ?: stringResource(R.string.lectures_time_unknown)
 
-/** What the material [open] is called: its file's name, or for what has none what it is and when it was taken. */
+/** What the material [open] is called: what was taken by what it is and when, and a file by its name. */
 @Composable
-private fun titleOf(open: OpenMaterial): String = open.name ?: when (open.place) {
-    is Place.Time -> stringResource(R.string.lectures_recording, takenAt(open.at))
-    Place.Whole -> stringResource(R.string.lectures_photo, takenAt(open.at))
-    is Place.InPages -> stringResource(R.string.materials_unnamed)
+private fun titleOf(open: OpenMaterial): String = when (val taken = open.taken) {
+    null -> open.name ?: stringResource(R.string.lectures_recording, takenAt(null))
+    else -> stringResource(if (open.place is Place.Time) R.string.lectures_recording else R.string.lectures_photo, takenAt(taken.at))
 }
 
 /** The material open, once its row is found; and until then, or without one, what is known of it. */

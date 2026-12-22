@@ -20,6 +20,7 @@ import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Slides
 import campuslife.android.lectures.Stop
+import campuslife.android.lectures.Taken
 import campuslife.android.lectures.after
 import campuslife.android.lectures.first
 import campuslife.android.lectures.holds
@@ -94,8 +95,11 @@ interface LectureActions : MaterialActions {
 
     fun pause()
 
-    /** To [ms] into the file that plays, sounding or not as it was. */
+    /** To [ms] into the file open, sounding or not as it was. */
     fun seek(ms: Long)
+
+    /** Sounds from [ms] into the file open, though it was silent; while this phone records it goes there and says why it does not. */
+    fun playFrom(ms: Long)
 
     /** To [ms] of the recording as a whole, in whichever part of it that is. */
     fun goTo(ms: Long)
@@ -355,48 +359,49 @@ class LecturesModel(
     }
 
     override fun see(photo: LecturePhoto) {
-        view(Subject.Cited(photo.blob, null), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, at = photo.at))
+        view(Subject.Cited(photo.blob, null), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, taken = Taken(photo.at)))
     }
 
     /** Plays the part [blob] of [of] from [ms]: at once when it is the one open, and else once its file is here. */
-    private fun hear(blob: String, ms: Long, of: LectureRecording, playing: Playing = player.asked()) {
-        sound(Subject.Cited(blob, null), OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(ms), at = of.at), playing)
-    }
+    private fun hear(blob: String, ms: Long, of: LectureRecording) = sound(Subject.Cited(blob, null), materialOf(blob, ms, of))
 
     /** Plays the audio file [file] from [ms]. */
     private fun hear(file: MaterialShelf.Entry, ms: Long) {
         val attachment = file.attachment
         val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
-        sound(subject, OpenMaterial(subject.key, subject.name, Place.Time(ms)), player.asked())
+        sound(subject, OpenMaterial(subject.key, subject.name, Place.Time(ms)))
     }
 
-    private fun sound(subject: Subject, material: OpenMaterial, playing: Playing) {
+    private fun sound(subject: Subject, material: OpenMaterial) {
         synchronized(lock) {
             val session = opener.session.value
             val open = session?.step is Step.Showing && session.subject.key == subject.key && now.value?.material?.key == subject.key
-            if (!open || player.heard.value == null) return view(subject, material, playing)
+            if (!open || player.heard.value == null) return view(subject, material, Playing.Waiting())
             refusal.value = null
-            player.seek((material.place as Place.Time).ms)
-            if (playing != Playing.Paused()) player.play()
+            player.playFrom((material.place as Place.Time).ms)
+            player.play()
         }
     }
+
+    /** Opens the part [blob] of [of] at [ms], [playing] as it is to. */
+    private fun turnTo(blob: String, ms: Long, of: LectureRecording, playing: Playing) =
+        view(Subject.Cited(blob, null), materialOf(blob, ms, of), playing)
+
+    private fun materialOf(blob: String, ms: Long, of: LectureRecording) =
+        OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(ms), taken = Taken(of.at))
 
     override fun play() {
         synchronized(lock) {
             val blob = playedBlob() ?: return
             val why = (player.heard.value?.playing as? Playing.Paused)?.why
             val of = recordingOf(blob)
+            // What follows a gap may be here by now.
+            val next = if (why == Stop.GAP) of?.next(blob) else null
             when {
                 why == Stop.END && of != null -> listen(of)
-                why == Stop.END -> {
-                    player.seek(0)
-                    player.play()
-                }
-                // What follows may be here by now.
-                why == Stop.GAP -> when (val next = nextOf(blob)) {
-                    is Next.Part -> goOn(next.blob, player.asked())
-                    else -> Unit
-                }
+                of != null && next is Next.Part -> turnTo(next.blob, 0, of, Playing.Waiting())
+                why == Stop.END -> player.playFrom(0).also { player.play() }
+                why == Stop.GAP -> Unit
                 else -> player.play()
             }
         }
@@ -404,16 +409,20 @@ class LecturesModel(
 
     override fun pause() = player.pause()
 
-    override fun seek(ms: Long) = player.seek(ms)
+    override fun seek(ms: Long) {
+        player.seek(ms)
+    }
+
+    override fun playFrom(ms: Long) = player.playFrom(ms)
 
     override fun goTo(ms: Long) {
         synchronized(lock) {
             val blob = playedBlob() ?: return
             val of = recordingOf(blob) ?: return
             val at = of.place(ms) ?: return player.nowhere()
-            if (at.blob == blob) return player.seek(at.offsetMs)
-            val rests = player.heard.value?.playing is Playing.Paused
-            hear(at.blob, at.offsetMs, of, if (rests) Playing.Paused() else player.asked())
+            if (at.blob == blob) return seek(at.offsetMs)
+            val rests = player.heard.value?.playing is Playing.Silent
+            turnTo(at.blob, at.offsetMs, of, if (rests) Playing.Paused() else Playing.Waiting())
         }
     }
 
@@ -426,15 +435,12 @@ class LecturesModel(
 
     /** Holding [lock]: it goes on into the next part, or stops and says why (#179 decision 4). */
     private fun partEnded() {
-        val next = playedBlob()?.let(::nextOf) ?: Next.Unknown
+        val blob = playedBlob() ?: return
+        val of = recordingOf(blob)
+        // Nothing follows a file; and of a recording whose rows are not here nothing tells.
+        val next = of?.next(blob) ?: if (now.value?.material?.name != null) Next.End else Next.Unknown
         player.ended(next)
-        if (next is Next.Part) goOn(next.blob, Playing.Waiting(goingOn = true))
-    }
-
-    /** Holding [lock]: from the part that ended into [blob], the next one. */
-    private fun goOn(blob: String, playing: Playing) {
-        val at = now.value?.material?.at
-        view(Subject.Cited(blob, null), OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(0), at = at), playing)
+        if (of != null && next is Next.Part) turnTo(next.blob, 0, of, Playing.Waiting(goingOn = true))
     }
 
     /** The audio file open; null while none is. */
@@ -444,10 +450,6 @@ class LecturesModel(
         open?.material?.takeIf { it.place is Place.Time }?.let { Subject.Cited.blobOf(it.key) }
 
     private fun recordingOf(blob: String): LectureRecording? = detail.value?.recordings?.firstOrNull { it.holds(blob) }
-
-    /** What follows [blob]: nothing after a file that is no recording's part, as one that has a name is. */
-    private fun nextOf(blob: String): Next =
-        recordingOf(blob)?.next(blob) ?: if (now.value?.material?.name != null) Next.End else Next.Unknown
 
     /** Holding [lock]: [player] is given the file the material open came as, or told that there is none. */
     private fun hand() {

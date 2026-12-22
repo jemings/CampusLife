@@ -14,6 +14,7 @@ import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
+import campuslife.android.lectures.Taken
 import campuslife.android.play.Sounds
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
@@ -132,7 +133,7 @@ class LecturesListenTest {
         listen()
         val first = sounding(A)
         assertEquals(0L, first.atMs)
-        assertEquals(OpenMaterial("blob:$A", null, Place.Time(0), at = Instant.parse(TAKEN)), model.open.value?.material)
+        assertEquals(OpenMaterial("blob:$A", null, Place.Time(0), taken = Taken(Instant.parse(TAKEN))), model.open.value?.material)
 
         first.end()
         val second = sounding(B)
@@ -190,6 +191,13 @@ class LecturesListenTest {
         stopped(Stop.GAP)
         assertEquals("blob:$A", model.open.value?.material?.key)
 
+        // With nothing to go on into, what is asked for is this part again.
+        model.play()
+        val again = sounding(A)
+        assertEquals(0L, again.atMs)
+        again.end()
+        stopped(Stop.GAP)
+
         // It came after all, and what is asked for goes on into it.
         put(parts[1])
         detail { it.recordings.single().recording.segments.size == 3 }
@@ -222,6 +230,58 @@ class LecturesListenTest {
         assertNull(sounds.sounding())
         model.play()
         assertEquals(10_000L, sounding(B).atMs)
+    }
+
+    @Test
+    fun `the next part, when the phone begins to record while it is awaited, does not sound`() {
+        rig.on(B) { flow { delay(300); emit(Opened.Ready(folder.root.resolve(B))) } }
+        listen()
+        sounding(A).end()
+        until(Playing.Waiting(goingOn = true))
+        rig.recording.value = true
+
+        stopped(Stop.RECORDING)
+        eventually(model.material) { it?.step is Step.Showing && it.subject.key == "blob:$B" }
+        shortly()
+        assertNull(sounds.sounding())
+        stopped(Stop.RECORDING)
+    }
+
+    /** Who presses a line wants to hear it; the bar only moves the place. */
+    @Test
+    fun `a line of the transcript pressed plays from its time, though it was silent, ended or stopped at a gap`() {
+        listen()
+        val sound = sounding(A)
+        model.playFrom(4_000)
+        assertEquals(4_000L, sounding(A).atMs)
+
+        model.pause()
+        model.seek(8_000)
+        assertEquals(Playing.Paused(), model.heard.value?.playing)
+        assertNull(sounds.sounding())
+        model.playFrom(5_000)
+        assertEquals(5_000L, sounding(A).atMs)
+
+        gone(parts[1])
+        detail { it.recordings.single().recording.segments.size == 2 }
+        sound.end()
+        stopped(Stop.GAP)
+        model.playFrom(6_000)
+        assertEquals(6_000L, sounding(A).atMs)
+
+        model.goTo(121_000)
+        val last = sounding(C)
+        last.end()
+        stopped(Stop.END)
+        model.playFrom(7_000)
+        assertEquals(last, sounding(C))
+        assertEquals(7_000L, last.atMs)
+
+        rig.recording.value = true
+        stopped(Stop.RECORDING)
+        model.playFrom(9_000)
+        stopped(Stop.RECORDING)
+        assertEquals(Place.Time(9_000), place())
     }
 
     @Test
@@ -334,7 +394,7 @@ class LecturesListenTest {
         again.restore(saved)
 
         eventually(again.heard) { it?.lengthMs != null }
-        assertEquals(OpenMaterial("blob:$B", null, Place.Time(7_000), at = Instant.parse(TAKEN)), again.open.value?.material)
+        assertEquals(OpenMaterial("blob:$B", null, Place.Time(7_000), taken = Taken(Instant.parse(TAKEN))), again.open.value?.material)
         assertEquals(Playing.Paused(), again.heard.value?.playing)
         assertEquals(7_000L, sounds.made.last().atMs)
         assertFalse(sounds.made.last().sounds)
@@ -411,16 +471,17 @@ class LecturesListenTest {
     fun `a file the phone does not play, or that fails as it plays, says so and stays so`() {
         sounds.unplayable += A
         listen()
-        stopped(Stop.UNPLAYABLE)
+        assertNull(until(Playing.Unplayable))
         model.play()
-        stopped(Stop.UNPLAYABLE)
+        model.playFrom(1_000)
+        assertNull(until(Playing.Unplayable))
 
         model.goTo(61_000)
         eventually(model.heard) { it?.lengthMs != null }
         model.play()
         val sound = sounding(B)
         sound.fail()
-        stopped(Stop.UNPLAYABLE)
+        assertNull(until(Playing.Unplayable))
         assertTrue(sound.closed)
         assertNull(sounds.lost)
     }
@@ -435,6 +496,46 @@ class LecturesListenTest {
         assertEquals(Place.Time(0), place())
         model.play()
         assertEquals(0L, sounding(A).atMs)
+    }
+
+    @Test
+    fun `a time past the end of the file already open is told too, sounding or not, and nothing else plays`() {
+        sounds.lengths[A] = 10_000
+        listen()
+        sounding(A)
+        for (rests in listOf(false, true)) {
+            if (rests) model.pause()
+            model.cite(at(50_000))
+            stopped(Stop.PAST_END)
+            assertEquals(Place.Time(0), place())
+            assertEquals("blob:$A", model.open.value?.material?.key)
+            model.play()
+            assertEquals(0L, sounding(A).atMs)
+        }
+    }
+
+    /** What it is says that nothing follows it, not that it has a name; and that is known while the rows are read again. */
+    @Test
+    fun `an audio file without a name ends as one with a name does, and plays again`() {
+        put(
+            HubRows.captured(30, TAKEN, origin = "import"),
+            HubRows.attachment(32, 30, IMPORTED, "file", null, "audio/mp4"),
+            HubRows.relation("capture:${id(30)}", "about", "item:${id(1)}"),
+        )
+        rig.here(IMPORTED, "소리")
+        model.view(detail { it.files.size == 1 }.files.single())
+        sounding(IMPORTED).end()
+        stopped(Stop.END)
+        model.play()
+        val again = sounding(IMPORTED)
+        assertEquals(0L, again.atMs)
+        assertEquals(model.open.value, lectureOf(model.saved()!!))
+
+        rig.feed.value = FeedRead.AGAIN
+        store.db.cache().clear()
+        detail { it.read == FeedRead.AGAIN && it.files.isEmpty() }
+        again.end()
+        stopped(Stop.END)
     }
 
     /** Decision 7: the file goes by its type, and Material's rules are what they were. */
@@ -476,7 +577,7 @@ class LecturesListenTest {
         put(HubRows.attachment(24, 20, PHOTO, "photo", more = ""","captured_at":"2026-03-02T01:10:00.000Z""""))
         rig.here(PHOTO, "그림")
         val photo = detail { it.photos.isNotEmpty() }.photos.single()
-        val open = OpenMaterial("blob:$PHOTO", null, Place.Whole, at = Instant.parse("2026-03-02T01:10:00Z"))
+        val open = OpenMaterial("blob:$PHOTO", null, Place.Whole, taken = Taken(Instant.parse("2026-03-02T01:10:00Z")))
 
         model.see(photo)
         eventually(model.material) { it?.step is Step.Showing }

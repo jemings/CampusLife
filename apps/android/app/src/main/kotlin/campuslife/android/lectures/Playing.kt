@@ -32,17 +32,23 @@ enum class Stop {
     /** The place the user went to is in no part of the recording here. */
     ABSENT,
 
-    /** The phone cannot play the file. */
-    UNPLAYABLE,
+    /** What the phone plays with broke off, and not for the file. */
+    BROKE_OFF,
 }
 
 /**
  * How the recording open on "강의" stands (#179 decision 4); where in it is OpenMaterial's [Place.Time]. Only [after]
- * changes it. A process that begins again, or a recording opened while the phone records, begins [Paused].
+ * changes it. A process that begins again, or a recording opened while the phone records, begins [Paused]. In all but
+ * [Silent] the phone's sound is taken, so what stops one that sounds stops one still awaited too.
  */
 sealed interface Playing {
+    sealed interface Silent : Playing
+
     /** Silent until the user asks; [why] is null when the user stopped it, or nothing was asked yet. */
-    data class Paused(val why: Stop? = null) : Playing
+    data class Paused(val why: Stop? = null) : Silent
+
+    /** The phone cannot play the file, whoever asks: only another one in its place sounds. */
+    data object Unplayable : Silent
 
     /** Asked for, and its file is not ready; [goingOn] when it is the part after one that played. */
     data class Waiting(val goingOn: Boolean = false) : Playing
@@ -61,8 +67,8 @@ sealed interface Next {
 }
 
 sealed interface PlayEvent {
-    /** The user asked for sound: its file is [ready] or not, and the phone is [recording] or not. */
-    data class Asked(val ready: Boolean, val recording: Boolean) : PlayEvent
+    /** The user asked for sound: its file is [ready] or not. */
+    data class Asked(val ready: Boolean) : PlayEvent
 
     /** The file came and was opened. */
     data object Ready : PlayEvent
@@ -78,21 +84,25 @@ sealed interface PlayEvent {
     /** The user went to another place in the file. */
     data object Moved : PlayEvent
 
+    /** The place asked for is past the end of the file. */
+    data object PastEnd : PlayEvent
+
     /** The user went to a place of the recording that no part here has. */
     data object Nowhere : PlayEvent
 
     /** The file did not come. */
     data object NotHere : PlayEvent
+
+    /** The file is none that the phone plays. */
+    data object Failed : PlayEvent
+
+    /** What the phone plays with died, and not for the file: opened anew it plays. */
+    data object Died : PlayEvent
 }
 
-/** How it stands once [event] happened. Nothing but the user's asking takes it out of [Playing.Paused]. */
-fun Playing.after(event: PlayEvent): Playing = when (event) {
-    is PlayEvent.Asked -> when {
-        this == Playing.Paused(Stop.UNPLAYABLE) -> this
-        event.recording -> Playing.Paused(Stop.RECORDING)
-        event.ready -> Playing.Sounding
-        else -> Playing.Waiting()
-    }
+/** How it stands once [event] happened. Nothing but the user's asking takes it out of [Playing.Silent]. */
+fun Playing.after(event: PlayEvent): Playing = if (this == Playing.Unplayable) this else when (event) {
+    is PlayEvent.Asked -> if (event.ready) Playing.Sounding else Playing.Waiting()
     PlayEvent.Ready -> if (this is Playing.Waiting) Playing.Sounding else this
     PlayEvent.Held -> if (this is Playing.Paused) this else Playing.Paused()
     is PlayEvent.Stopped -> if (this is Playing.Paused) this else Playing.Paused(event.why)
@@ -101,9 +111,13 @@ fun Playing.after(event: PlayEvent): Playing = when (event) {
         Next.End -> Playing.Paused(Stop.END)
         Next.Unknown -> Playing.Paused(Stop.GAP)
     }
-    PlayEvent.Moved -> if (this is Playing.Paused && why != Stop.UNPLAYABLE) Playing.Paused() else this
-    PlayEvent.Nowhere -> if (this == Playing.Paused(Stop.UNPLAYABLE)) this else Playing.Paused(Stop.ABSENT)
+    PlayEvent.Moved -> if (this is Playing.Paused) Playing.Paused() else this
+    PlayEvent.PastEnd -> Playing.Paused(Stop.PAST_END)
+    PlayEvent.Nowhere -> Playing.Paused(Stop.ABSENT)
     PlayEvent.NotHere -> if (this is Playing.Waiting) Playing.Paused(if (goingOn) Stop.NEXT else null) else this
+    PlayEvent.Failed -> Playing.Unplayable
+    // One that rests has nothing to be told: it plays when asked.
+    PlayEvent.Died -> if (this is Playing.Paused) this else Playing.Paused(Stop.BROKE_OFF)
 }
 
 /** Where [ms] of the recording is; null when no part here has it (Recording.place). */

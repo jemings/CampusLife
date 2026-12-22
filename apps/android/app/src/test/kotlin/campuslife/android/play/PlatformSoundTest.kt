@@ -3,6 +3,7 @@ package campuslife.android.play
 import android.app.Application
 import android.content.Intent
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,6 +41,10 @@ class PlatformSoundTest {
         override fun onFailed() {
             told += "failed"
         }
+
+        override fun onDied() {
+            told += "died"
+        }
     }
 
     @After
@@ -68,6 +73,19 @@ class PlatformSoundTest {
         assertThrows(FileNotFoundException::class.java) { PlatformSound.open(File(folder.root, "gone"), events) }
         val unread = assertThrows(IOException::class.java) { PlatformSound.open(folder.newFile(), events) }
         assertFalse(unread is FileNotFoundException)
+    }
+
+    @Test
+    fun `a player that died under it is told apart from a file that does not play`() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(10_000, 0) }
+        var platform: ShadowMediaPlayer? = null
+        ShadowMediaPlayer.setCreateListener { _, shadow -> platform = shadow }
+        PlatformSound.open(folder.newFile(), events)
+
+        platform!!.invokeErrorListener(MediaPlayer.MEDIA_ERROR_SERVER_DIED, 0)
+        platform!!.invokeErrorListener(MediaPlayer.MEDIA_ERROR_UNKNOWN, MediaPlayer.MEDIA_ERROR_MALFORMED)
+
+        assertEquals(listOf("died", "failed"), told)
     }
 
     @Test

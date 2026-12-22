@@ -10,30 +10,32 @@ import org.junit.Test
 
 /** How a recording plays, state by event, and what follows each part of it (#179 decision 4). */
 class PlayingTest {
-    private val asked = PlayEvent.Asked(ready = true, recording = false)
+    private val asked = PlayEvent.Asked(ready = true)
 
     @Test
     fun `every state answers every event`() {
         val rests = Playing.Paused()
-        val refused = Playing.Paused(Stop.UNPLAYABLE)
+        val refused = Playing.Unplayable
         val waits = Playing.Waiting()
         val goesOn = Playing.Waiting(goingOn = true)
         val sounds = Playing.Sounding
         val states = listOf(rests, Playing.Paused(Stop.AWAY), refused, waits, goesOn, sounds)
         val away = Playing.Paused(Stop.AWAY)
-        val recorded = Playing.Paused(Stop.RECORDING)
+        val past = Playing.Paused(Stop.PAST_END)
         val absent = Playing.Paused(Stop.ABSENT)
 
         val table = listOf(
             asked to listOf(sounds, sounds, refused, sounds, sounds, sounds),
-            PlayEvent.Asked(ready = false, recording = false) to listOf(waits, waits, refused, waits, waits, waits),
-            PlayEvent.Asked(ready = true, recording = true) to listOf(recorded, recorded, refused, recorded, recorded, recorded),
+            PlayEvent.Asked(ready = false) to listOf(waits, waits, refused, waits, waits, waits),
             PlayEvent.Ready to listOf(rests, away, refused, sounds, sounds, sounds),
             PlayEvent.Held to listOf(rests, away, refused, rests, rests, rests),
             PlayEvent.Stopped(Stop.HEADPHONES) to listOf(rests, away, refused) + List(3) { Playing.Paused(Stop.HEADPHONES) },
             PlayEvent.Moved to listOf(rests, rests, refused, waits, goesOn, sounds),
+            PlayEvent.PastEnd to listOf(past, past, refused, past, past, past),
             PlayEvent.Nowhere to listOf(absent, absent, refused, absent, absent, absent),
             PlayEvent.NotHere to listOf(rests, away, refused, rests, Playing.Paused(Stop.NEXT), sounds),
+            PlayEvent.Failed to List(6) { refused },
+            PlayEvent.Died to listOf(rests, away, refused) + List(3) { Playing.Paused(Stop.BROKE_OFF) },
         )
 
         for ((event, then) in table) assertEquals("$event", then, states.map { it.after(event) })
