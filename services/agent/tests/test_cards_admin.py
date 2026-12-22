@@ -1,6 +1,8 @@
 """Flashcards on the admin listener (#66 decisions 1, 4, 5 and 8): made of a note's questions, reviewed and counted."""
 
+import asyncio
 import re
+import unicodedata
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,13 +14,13 @@ from test_lecture_admin import EVIL
 from test_planner_admin import at
 from test_review_admin import an_item, row
 
-from campuslife_hub import cards, mutations
+from campuslife_hub import cards, mutations, store
 from campuslife_hub.clock import instant
 from campuslife_hub.devices import DeviceSettings
 from campuslife_hub.host import Hosted
-from campuslife_hub.item_form import new_id
+from campuslife_hub.item_form import derived, new_id
 from campuslife_hub.redaction import Redactor
-from campuslife_hub.store import Entity
+from campuslife_hub.store import Entity, EntityRef
 from campuslife_hub.sync_devices import sync_app
 
 NOW = datetime(2026, 3, 2, 0, 30, tzinfo=UTC)
@@ -29,6 +31,10 @@ COURSE = {"kind": "course", "title": "자료구조", "fields": {}}
 
 def card(title, course=None, **data):
     return {"kind": "flashcard", "title": title, "fields": {"course_id": course} if course else {}, **data}
+
+
+def exam(title, course, starts_at):
+    return {"kind": "exam", "title": title, "fields": {"course_id": course}, **({"starts_at": starts_at} if starts_at else {})}
 
 
 async def recalled(admin, item_id, rating, moment):
@@ -47,6 +53,10 @@ async def recalls(admin):
 def section(page, name):
     found = re.search(rf'<section id="{name}">(.*?)</section>', page.text, re.S)
     return found.group(1) if found else ""
+
+
+def links(page, name):
+    return [found.replace("&amp;", "&") for found in re.findall(r'<a href="(/cards/review[^"]*)">', section(page, name) if name else page.text)]
 
 
 def titles(page, name):
@@ -76,6 +86,29 @@ def asked(page):
 async def rated(client, page, rating):
     card_id, form = asked(page)
     return await client.post(f"/cards/{card_id}/recall", data={**form, "rating": rating}, headers=ORIGIN)
+
+
+async def make(client, session, form, *blocks):
+    return await client.post(f"/lectures/{session}/cards", headers=ORIGIN, data={**form, "block": list(blocks)})
+
+
+async def drawn_form(client, session):
+    """The hidden fields of the session page's Make cards form, a name drawn more than once with all its values."""
+    text = (await client.get(f"/lectures/{session}")).text
+    found = re.search(rf'<form method="post" action="/lectures/{session}/cards">(.*?)</form>', text, re.S).group(1)
+    fields: dict = {}
+    for name, value in re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', found):
+        fields.setdefault(name, []).append(value)
+    return fields
+
+
+async def flashcards(lecture):
+    return [item for item in await lecture.items() if item["kind"] == "flashcard" and "deleted_at" not in item]
+
+
+async def changed(lecture, *writes):
+    results = await mutations.apply(lecture.core.db, [{"mutation_id": new_id(), "entity": "item", **write} for write in writes], lecture.core.hub_device)
+    assert [result["result"] for result in results] == ["applied"] * len(writes), results
 
 
 async def noted(lecture, session=None):
@@ -142,6 +175,153 @@ async def test_a_card_in_the_trash_is_not_already_made_and_one_whose_front_the_u
     assert boxes(page) == [(QUESTION, True), (QUIZ, False)]
 
 
+async def test_a_block_another_tab_made_a_card_of_since_is_skipped_and_the_rest_is_made(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            first, second, third = [await drawn_form(client, session) for _ in range(3)]
+            await make(client, session, first, "2")
+            some = await make(client, session, second, "2", "3")
+            after_some = sorted(item["title"] for item in await flashcards(lecture))
+            none = await make(client, session, third, "2", "3")
+            sent_again = await make(client, session, second, "2", "3")
+        made = sorted(item["title"] for item in await flashcards(lecture))
+
+    assert some.status_code == 200 and "1 card made." in some.text
+    assert "1 skipped: a card of it was made after this form was drawn" in some.text and QUESTION in some.text
+    assert none.status_code == 409 and "No card was made." in none.text and "2 skipped" in none.text
+    assert "1 skipped" in sent_again.text
+    assert after_some == made == sorted([QUESTION, QUIZ])
+
+
+async def test_two_tabs_sent_at_once_make_each_card_once(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            forms = [await drawn_form(client, session) for _ in range(4)]
+            answers = await asyncio.gather(*(make(client, session, form, "2", "3") for form in forms))
+        made = await flashcards(lecture)
+
+    assert sorted(answer.status_code for answer in answers) == [303, 409, 409, 409]
+    assert len(made) == 2
+
+
+async def test_a_block_drawn_as_already_made_and_chosen_on_purpose_is_made_again(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            await make(client, session, await drawn_form(client, session), "2")
+            form = await drawn_form(client, session)
+            answers = [await make(client, session, form, "2") for _ in range(2)]
+        made = await flashcards(lecture)
+
+    assert [answer.status_code for answer in answers] == [303, 303]
+    assert [item["title"] for item in made] == [QUESTION] * 2
+
+
+async def test_the_old_form_after_its_card_was_trashed_says_so_and_makes_none(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            form = await drawn_form(client, session)
+            await make(client, session, form, "2")
+            [made] = await flashcards(lecture)
+            await changed(lecture, {"op": "delete", "id": made["id"]})
+            again = await make(client, session, form, "2")
+            with_another = await make(client, session, form, "2", "3")
+        left = await flashcards(lecture)
+
+    assert again.status_code == 409 and "No card was made." in again.text
+    assert "is in the trash" in again.text and f'href="/items/{made["id"]}"' in again.text
+    assert with_another.status_code == 200 and "1 card made." in with_another.text and "is in the trash" in with_another.text
+    assert [item["title"] for item in left] == [QUIZ]
+
+
+async def test_a_session_in_the_trash_makes_no_card_and_says_why(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            form = await drawn_form(client, session)
+            await changed(lecture, {"op": "delete", "id": session})
+            answer = await make(client, session, form, "2")
+        made = await flashcards(lecture)
+
+    assert (answer.status_code, made) == (409, []) and "in the trash" in answer.text
+
+
+async def test_a_batch_refused_in_part_is_no_success_and_names_what_was_refused(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            form = await drawn_form(client, session)
+            await changed(lecture, {"op": "create", "id": derived(form["seed"][0], "card", 3), "data": {"kind": "note", "title": "other", "fields": {}}})
+            answer = await make(client, session, form, "2", "3")
+        made = await flashcards(lecture)
+
+    assert answer.status_code == 409 and "id_reuse" in answer.text and "1 card made." in answer.text
+    assert [item["title"] for item in made] == [QUESTION]
+
+
+async def test_an_edited_card_is_still_already_made_after_the_sessions_course_changed(tmp_path):
+    """Neither the course nor the user's edits of the card count, its own course and choices among them."""
+    async with lecture_hub(tmp_path) as lecture:
+        first, second = await lecture.course("자료구조"), await lecture.course("알고리즘")
+        session = await noted(lecture, await lecture.session(first))
+        async with admin_client(lecture) as client:
+            await make(client, session, await drawn_form(client, session), "2", "3")
+            ids = {item["title"]: item["id"] for item in await flashcards(lecture)}
+            await changed(
+                lecture,
+                {"op": "patch", "id": ids[QUIZ], "set": {
+                    "title": {"from": QUIZ, "to": "탐색 시간은?"}, "fields.course_id": {"from": first, "to": second},
+                    "fields.mcq": {"from": {"choices": ["O(1)", "O(log n)"], "answer": 1}, "to": {"choices": ["O(n)", "O(log n)"], "answer": 1}}}},
+                {"op": "patch", "id": session, "set": {"fields.course_id": {"from": first, "to": second}}},
+            )
+            page = await client.get(f"/lectures/{session}")
+
+    assert boxes(page) == [(QUESTION, False), (QUIZ, False)]
+
+
+async def test_quizzes_of_one_text_with_other_choices_or_another_answer_are_different_cards(tmp_path):
+    text = "다음 중 옳은 것은?"
+    note = {"blocks": [
+        block("quiz", text, "B:1", choices=["가", "나"], answer=0), block("quiz", text, "B:1", choices=["다", "라"], answer=0),
+        block("quiz", text, "B:1", choices=["가", "나"], answer=1), block("question", text, "B:1"),
+        block("quiz", text, "B:2", choices=["가", "나"], answer=0, explanation="같은 문제"),
+    ], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            await make(client, session, await drawn_form(client, session), "0")
+            page = await client.get(f"/lectures/{session}")
+
+    assert [chosen for _, chosen in boxes(page)] == [False, True, True, True, False]
+
+
+async def test_a_card_edited_into_another_question_of_the_note_is_still_the_one_it_was_made_of(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            await make(client, session, await drawn_form(client, session), "3")
+            [made] = await flashcards(lecture)
+            await changed(lecture, {"op": "patch", "id": made["id"], "set": {
+                "title": {"from": QUIZ, "to": QUESTION}, "fields.mcq": {"from": made["fields"]["mcq"], "to": None}}})
+            page = await client.get(f"/lectures/{session}")
+
+    assert boxes(page) == [(QUESTION, True), (QUIZ, False)]
+
+
+async def test_a_card_another_client_made_of_the_note_is_known_by_its_question(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        [note] = await lecture.artifacts("lecture_note")
+        await changed(lecture, {"op": "create", "id": new_id(), "data": {"kind": "flashcard", "title": QUESTION, "fields": {"forked_from_artifact": note["id"]}}})
+        async with admin_client(lecture) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    assert boxes(page) == [(QUESTION, False), (QUIZ, True)]
+
+
 async def test_a_note_without_a_question_offers_no_cards(tmp_path):
     note = {"blocks": [block("paragraph", "질문이 없는 노트", "B:1")], "suggestions": []}
     async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
@@ -164,6 +344,15 @@ async def test_a_form_the_page_did_not_draw_makes_no_card(tmp_path, change, stat
         made = [item for item in await lecture.items() if item["kind"] == "flashcard"]
 
     assert (answer.status_code, made) == (status, [])
+
+
+def test_a_card_is_written_in_nfc_whatever_the_note_was_written_in():
+    decomposed = unicodedata.normalize("NFD", "가나")
+    quiz = {"block_type": "quiz", "refs": [], "text": decomposed, "payload": {"choices": [decomposed, "O(n)"], "answer": 0, "explanation": decomposed}}
+
+    made = cards.data_of(quiz, "a", None)
+
+    assert (made["title"], made["body"], made["fields"]["mcq"]["choices"][0]) == ("가나", "가나", "가나")
 
 
 def test_a_footnote_mark_the_model_wrote_is_taken_out_and_a_quiz_that_is_none_makes_no_card():
@@ -224,7 +413,41 @@ async def test_the_course_filter_keeps_that_courses_cards_on_the_page_and_in_the
 
     assert sorted(titles(everything, "due")) == ["과목 없음", "스택", "페이지"]
     assert titles(filtered, "due") == ["스택"]
+    assert links(filtered, "due") == [f"/cards/review?course={course}"]
+    assert f"/cards/review?course={course}&all=1" in links(filtered, None)
     assert asked(first)[0] == mine and asked(last) is None
+
+
+async def test_with_nothing_due_the_page_says_how_many_cards_there_are_and_when_the_next_is_due(tmp_path):
+    async with hub(tmp_path, clock=at(NOW + timedelta(hours=1))) as (client, admin):
+        await log_in(client)
+        nothing = await client.get("/cards")
+        course, empty = await an_item(admin, COURSE), await an_item(admin, {**COURSE, "title": "운영체제"})
+        for title, of, days in (("스택", course, 6), ("큐", course, 3), ("과목 없음", None, 0)):
+            made = await an_item(admin, card(title, of))
+            await recalled(admin, made, "good", NOW - timedelta(days=days))
+            if days:
+                await recalled(admin, made, "good", NOW)
+        everything, of_course, of_empty = [await client.get(f"/cards{query}") for query in ("", f"?course={course}", f"?course={empty}")]
+
+    assert "No cards yet" in section(nothing, "due") and "Make cards" in section(nothing, "due")
+    assert "No card is due. You have 3 cards; the next one is due on 2026-03-03." in section(everything, "due")
+    assert links(everything, "due") == ["/cards/review?all=1"]
+    assert "You have 2 cards; the next one is due on 2026-03-08." in section(of_course, "due")
+    assert links(of_course, "due") == [f"/cards/review?course={course}&all=1"]
+    assert "No cards of this course yet" in section(of_empty, "due") and links(of_empty, None) == []
+
+
+async def test_a_card_whose_next_day_no_calendar_holds_is_never_due(tmp_path):
+    async with hub(tmp_path, clock=at(NOW)) as (client, admin):
+        await log_in(client)
+        made, at_the_end = await an_item(admin, card("마지막 날")), {"id": new_id(), "rating": "good", "at": "9999-12-31T14:59:59.999Z"}
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.RECALL, at_the_end["id"]), {**at_the_end, "item_id": made}))
+        page = await client.get("/cards")
+        _, review = await started(client)
+
+    assert titles(page, "due") == [] and asked(review) is None
+    assert "You have 1 card; none has a day to come." in section(page, "due")
 
 
 async def test_the_cards_often_got_wrong_come_by_their_lapses(tmp_path):
@@ -317,6 +540,19 @@ async def test_going_back_in_an_exam_review_shows_the_rating_given_and_asks_no_s
     assert asked(anew) is not None
 
 
+async def test_the_next_card_of_one_already_rated_is_the_one_after_it(tmp_path):
+    async with hub(tmp_path, clock=at(NOW)) as (client, admin):
+        await log_in(client)
+        await an_item(admin, card("하나"))
+        await an_item(admin, card("둘"))
+        where, first = await started(client, "?all=1")
+        second = await client.get((await rated(client, first, "good")).headers["location"])
+        back = await client.get(where)
+        onward = await client.get(re.search(r'<a href="([^"]*)">Next card</a>', back.text).group(1).replace("&amp;", "&"))
+
+    assert asked(back) is None and asked(onward)[0] == asked(second)[0] != asked(first)[0]
+
+
 async def test_skipping_a_card_leaves_it_due_and_a_new_review_starts_over(tmp_path):
     async with hub(tmp_path, clock=at(NOW)) as (client, admin):
         await log_in(client)
@@ -363,27 +599,47 @@ async def test_a_review_with_a_query_it_cannot_read_is_refused(tmp_path):
 # Decision 8: the review before an exam.
 
 async def test_the_review_before_an_exam_takes_every_card_of_its_course_and_leaves_the_schedule_of_an_early_pass(tmp_path):
+    """Several cards before their day: a review that fell back to what is due after the first rating would miss some,
+    whichever id comes first."""
     async with hub(tmp_path, clock=at(NOW + timedelta(hours=1))) as (client, admin):
         await log_in(client)
         course = await an_item(admin, COURSE)
-        early, new = await an_item(admin, card("이른 카드", course)), await an_item(admin, card("새 카드", course))
+        early = {await an_item(admin, card(f"이른 카드 {n}", course)) for n in range(3)}
+        new = await an_item(admin, card("새 카드", course))
         await an_item(admin, card("다른 과목", await an_item(admin, {**COURSE, "title": "운영체제"})))
-        await recalled(admin, early, "good", NOW)
-        for title, due_at in (("중간고사", "2026-03-03T01:00:00.000Z"), ("지난 시험", "2026-03-01T01:00:00.000Z")):
-            await an_item(admin, {"kind": "exam", "title": title, "starts_at": due_at, "fields": {"course_id": course}})
+        for each in early:
+            await recalled(admin, each, "good", NOW)
+        await an_item(admin, exam("중간고사", course, "2026-03-03T01:00:00.000Z"))
         page = await client.get("/cards")
-        link = re.search(r'<a href="/cards/review(\?[^"]*)">', section(page, "exams")).group(1).replace("&amp;", "&")
-        _, review = await started(client, link)
-        seen = set()
+        [link] = links(page, "exams")
+        _, review = await started(client, link.removeprefix("/cards/review"))
+        seen = []
         while asked(review):
-            seen.add(asked(review)[0])
+            seen.append(asked(review)[0])
             review = await client.get((await rated(client, review, "good")).headers["location"])
         kept = await admin.core.db.read(lambda snap: cards.deck(snap))
 
-    assert "중간고사" in section(page, "exams") and "지난 시험" not in page.text
-    assert seen == {early, new}
-    [after] = [each.schedule for each in kept if each.item["id"] == early]
-    assert (after.next_on, after.reps) == ("2026-03-03", 1)
+    assert "Review all 4" in section(page, "exams")
+    assert sorted(seen) == sorted(early | {new})
+    assert {(each.schedule.next_on, each.schedule.reps) for each in kept if each.item["id"] in early} == {("2026-03-03", 1)}
+
+
+async def test_the_exams_listed_are_those_of_today_or_later_of_the_course_shown_and_out_of_the_trash(tmp_path):
+    async with hub(tmp_path, clock=at(NOW)) as (client, admin):
+        await log_in(client)
+        course, other = await an_item(admin, COURSE), await an_item(admin, {**COURSE, "title": "운영체제"})
+        for title, of, starts_at in (("어제 시험", course, "2026-03-01T14:59:59.999Z"), ("오늘 시험", course, "2026-03-01T15:00:00.000Z"),
+                                     ("다른 과목 시험", other, "2026-03-09T01:00:00.000Z"), ("날짜 없는 시험", course, None)):
+            await an_item(admin, exam(title, of, starts_at))
+        gone = await an_item(admin, exam("지운 시험", course, "2026-03-09T01:00:00.000Z"))
+        await mutations.apply(admin.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": gone}], admin.core.hub_device)
+        everything, filtered = await client.get("/cards"), await client.get(f"/cards?course={course}")
+
+    def listed(page):
+        return re.findall(r"<td>([^<]*시험)</td>", section(page, "exams"))
+
+    assert listed(everything) == ["오늘 시험", "다른 과목 시험", "날짜 없는 시험"]
+    assert listed(filtered) == ["오늘 시험", "날짜 없는 시험"]
 
 
 # Protections shared with the rest of the local UI.
