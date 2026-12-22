@@ -1,16 +1,21 @@
-"""The local UI's part of handwriting (#17 decision 5 and 14): what a purge says of it, and the PDFs only it holds."""
+"""The local UI's part of handwriting (#17 decision 5 and 14): what a purge says of it, the list of the PDFs with it, and the
+ones only it holds."""
+
+import html
+import re
 
 import pytest
 from handwriting_bench import Bench, add_device, adopt, new_id
 from test_admin import ORIGIN, hub, log_in
 
-from campuslife_hub import artifacts, handwriting, jobs, mutations
+from campuslife_hub import admin as admin_module
+from campuslife_hub import artifacts, handwriting, jobs, mutations, page_views
 from campuslife_hub.jobs import JobSpec, Pipeline
 
 
-async def attached(core, sha256):
+async def attached(core, sha256, name="week3.pdf"):
     capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [],
-               "attachments": [{"id": new_id(), "blob_sha256": sha256, "role": "file", "cloud_policy": "local_only", "original_filename": "week3.pdf"}]}
+               "attachments": [{"id": new_id(), "blob_sha256": sha256, "role": "file", "cloud_policy": "local_only", **({"original_filename": name} if name else {})}]}
     [result] = await mutations.apply(core.db, [{"mutation_id": new_id(), "op": "capture.commit", "capture": capture}], core.hub_device)
     assert result["result"] == "applied"
 
@@ -32,6 +37,85 @@ async def test_the_purge_pages_say_how_many_pages_of_handwriting_go(tmp_path):
     assert "3 layers of handwriting" in done.text
 
 
+LOOK_AFTER = ("Handwriting without a Capture", "Handwriting its document does not open")
+
+
+def parts(text):
+    """The groups to look after, and the list of every PDF with handwriting."""
+    groups, _, every = text.split("<main>")[1].partition("<h2>Every PDF with handwriting</h2>")
+    return groups.removeprefix("<h1>Handwriting</h1>"), every
+
+
+def rows(every):
+    """The PDF, name, pages and state of each row."""
+    found = re.findall(r'<tr><td><a href="/handwriting/(\w+)/pages/(\d+)">([^<]*)</a></td><td>필기 (\d+)쪽</td><td>[^<]*</td><td>([^<]*)</td></tr>', every)
+    return [(pdf, html.unescape(name), (int(first), int(pages)), said) for pdf, first, name, pages, said in found]
+
+
+def older(every):
+    link = re.search(r'<a rel="next" href="([^"]+)">', every)
+    return link and html.unescape(link[1])
+
+
+async def saved_on(monkeypatch, bench, pad, day, pdf, *ink, layer=None, **more):
+    monkeypatch.setattr(handwriting, "now_instant", lambda: f"2026-03-{day:02}T00:00:00.000Z")
+    assert (await bench.write(pad, layer or new_id(), pdf, *ink, **more))["result"] == "applied"
+
+
+async def test_handwriting_is_reached_from_every_page_however_many_captures_came_after(tmp_path, monkeypatch):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        bench, pad = Bench(admin.core.db, admin.core.blobs), await add_device(admin.core.db)
+        none = (await client.get("/handwriting")).text
+        pdf, note = await bench.pdf(), await bench.put(b"a later note")
+        await attached(admin.core, pdf, "강의 <1>.pdf")
+        await saved_on(monkeypatch, bench, pad, 2, pdf, 1, page=3)
+        await saved_on(monkeypatch, bench, pad, 2, pdf, 1, page=7)
+        monkeypatch.setattr(admin_module, "PAGE_ROWS", 1)
+        await attached(admin.core, note)
+        captures, listed, jobs_page = [(await client.get(path)).text for path in ("/", "/handwriting", "/jobs")]
+
+    assert "No PDF has handwriting yet" in none and older(none) is None
+    assert pdf not in captures and all('<a href="/handwriting">Handwriting</a>' in each.split("</nav>")[0] for each in (captures, listed, jobs_page))
+    assert rows(parts(listed)[1]) == [(pdf, "강의 <1>.pdf", (3, 2), "")] and older(listed) is None
+
+
+async def test_every_pdf_with_handwriting_is_listed_once_the_last_saved_first_with_a_link_to_the_rest(tmp_path, monkeypatch):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        core = admin.core
+        bench, pad = Bench(core.db, core.blobs), await add_device(core.db)
+        named = {name: await bench.pdf(name) for name in ("a", "b", "c", "d", "e", "erased")}
+        for name, pdf in named.items():
+            if name != "e":
+                await attached(core, pdf, None if name == "d" else f"{name}.pdf")
+        for day, name in ((1, "e"), (2, "d"), (3, "b"), (3, "c"), (4, "a")):
+            await saved_on(monkeypatch, bench, pad, day, named[name], 1)
+        await saved_on(monkeypatch, bench, pad, 5, named["erased"], 1, layer=(layer := new_id()))
+        await adopted_and_erased(core, bench, pad, layer, named["erased"])
+        monkeypatch.setattr(admin_module, "PAGE_ROWS", 2)
+        tied = sorted((named["b"], named["c"]), reverse=True)
+
+        at, pages, groups = "/handwriting", [], []
+        while at:
+            text = (await client.get(at)).text
+            group, every = parts(text)
+            pages.append(rows(every))
+            groups.append(group)
+            at = older(every)
+            if len(pages) == 1:
+                await saved_on(monkeypatch, bench, pad, 9, named["a"], 2)
+                await client.post(f"/blobs/{tied[0]}/purge", headers=ORIGIN)
+        again = rows(parts((await client.get("/handwriting")).text)[1])
+        broken = [(await client.get(path)).status_code for path in ("/handwriting?saved=x", "/handwriting?pdf=x", "/handwriting?saved=x&pdf=x")]
+
+    assert [[pdf for pdf, *_ in page] for page in pages] == [[named["a"], tied[0]], [tied[1], named["d"]], [named["e"]]]
+    names = {pdf: (name, said) for page in pages for pdf, name, _, said in page}
+    assert names[named["d"]] == (f"{named['d'][:12]}.pdf", "") and names[named["c"]] == ("c.pdf", "") and names[named["e"]][1] == "No Capture"
+    assert LOOK_AFTER[0] in groups[0] and groups[1:] == ["", ""]
+    assert again[0][0] == named["a"] and broken == [200] * 3
+
+
 async def test_a_pdf_only_handwriting_holds_is_listed_downloaded_and_purged(tmp_path):
     """After a restore from before its Capture no other page names it, and it would stay for good."""
     async with hub(tmp_path) as (client, admin):
@@ -50,9 +134,11 @@ async def test_a_pdf_only_handwriting_holds_is_listed_downloaded_and_purged(tmp_
         purged = await client.post(f"/blobs/{left}/purge", headers=ORIGIN)
         after = (await client.get("/handwriting")).text
 
-    assert 'href="/handwriting"' not in nothing[0] and left not in nothing[1]
-    assert 'href="/handwriting"' in captures and "PDF 1개" in captures
-    assert f'href="/blobs/{left}/purge"' in listed and "필기 2쪽" in listed and kept not in listed
+    assert "필기만 남은" not in nothing[0] and left not in nothing[1] and LOOK_AFTER[0] not in nothing[1]
+    assert '<a href="/handwriting">보기</a>' in captures and "PDF 1개" in captures
+    looked_after, every = parts(listed)
+    assert f'href="/blobs/{left}/purge"' in looked_after and "필기 2쪽" in looked_after and kept not in looked_after
+    assert {pdf: said for pdf, _, _, said in rows(every)} == {kept: "", left: "No Capture"}
     assert (download.status_code, download.content) == (200, bench.stored[left])
     assert download.headers["content-disposition"].startswith("attachment")
     assert refused == [404] * 3
@@ -87,10 +173,25 @@ async def test_a_rendition_whose_ink_its_document_does_not_open_is_listed_until_
         await bench.write(pad, layers[new], new, base=(2,), page=2)
         erased = (await client.get("/handwriting")).text
 
-    assert old not in one_with_ink and new not in one_with_ink
-    assert "렌디션 1개" in captures and 'href="/handwriting"' in captures
-    assert old in listed and new not in listed and statuses == [200, 404]
-    assert old not in erased
+    assert [parts(text)[0] for text in (one_with_ink, erased)] == ["", ""]
+    assert "렌디션 1개" in captures and '<a href="/handwriting">보기</a>' in captures
+    looked_after, every = parts(listed)
+    assert old in looked_after and new not in looked_after and statuses == [200, 404]
+    assert {pdf: (name, said) for pdf, name, _, said in rows(every)} == {old: ("week3.pdf", "Its document opens a newer PDF"), new: ("week3.pdf", "")}
+
+
+async def test_a_pdf_goes_by_its_own_file_name_before_the_name_of_the_document_it_renders(tmp_path):
+    async with hub(tmp_path) as (_, admin):
+        core = admin.core
+        bench = Bench(core.db, core.blobs)
+        office = await bench.put(b"PK synthetic deck")
+        await attached(core, office, "deck.pptx")
+        made = await rendition(bench, office, "slides")
+        names = []
+        for name in (None, "exported.pdf", "exported again.pdf"):
+            await attached(core, made, name)
+            names.append((await core.db.read(lambda snap: page_views.names_of(snap, [made])))[made])
+    assert names == ["deck.pptx", "exported.pdf", "exported.pdf"]
 
 
 async def adopted_and_erased(core, bench, pad, layer, rendition):

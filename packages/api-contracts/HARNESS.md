@@ -359,9 +359,20 @@ Hub는 적용하는 op의 이름을 모두 `GET /v1/hub`의 `applied_ops`에 적
 
 `rendition`은 envelope을 쓰지 않습니다. `content_blob`이 렌디션 PDF Blob 그 자체이고, 필기 레이어가 고정되는 Blob도 이것입니다(D12). 무엇의 렌디션인지는 `artifact_type`, `subject_ref`(`blob:<원본>`), `pipeline_version`이 말합니다. Hub가 만든 렌디션에는 마지막 `startxref` 바로 앞에 원본을 적은 PDF 주석 한 줄이 있습니다(`%CampusLife-rendition-of:<원본 sha256> <이 줄을 뺀 PDF의 sha256> <MAC>`). 복원 뒤 Hub가 스스로 읽어 필기를 이어 주는 데만 쓰고, 자기가 바로 그 바이트에 쓴 줄만 믿습니다(D42). 클라이언트는 읽지 않습니다.
 
+`overlay`도 envelope을 쓰지 않습니다. `content_blob`은 strokes Blob 하나를 그린 PDF이고, `subject_ref`는 `blob:<strokes_blob>`, `input_hashes`는 그 strokes 하나입니다(#17 결정 3, D42). 클라이언트가 믿어도 되는 것은 다음과 같습니다. Hub의 `tests/test_overlay_drawing.py`가 PDFium이 그린 픽셀로 확인합니다.
+
+- **크기와 좌표:** 쪽은 언제나 하나이고 크기는 strokes의 `page_box` `w`×`h` pt입니다. MediaBox의 원점은 0이고 CropBox와 `/Rotate`는 없습니다. 이미 표시 방향이므로 **돌리거나 자르지 않고**, 화면에 보인 쪽(쪽 상자와 회전을 적용한 것)의 네 변에 맞춰 늘려 그 위에 그립니다.
+- **바탕은 투명합니다.** 잉크 말고는 아무것도 그리지 않습니다. 흰 바탕을 채우고 그리면 쪽이 가려집니다. 투명도와 soft mask를 씁니다.
+- **획:** 이웃한 점을 잇는 선분, 고르게 변하는 굵기와 `opacity`, 둥근 끝입니다. 한 획은 자기 위를 다시 지나도 한 번만 칠합니다. 뒤의 획이 앞의 획을 덮습니다. 쪽 밖은 잘립니다. 잉크의 이름은 모양을 바꾸지 않습니다: `pen`, `pencil`, `marker`, 모르는 `ink` 모두 `color`·`width`·`opacity`대로 그립니다. 색은 DeviceRGB로 적습니다.
+- **모르는 `v`나 멤버:** 아는 멤버로 그립니다. 아는 획이 하나도 없으면 빈 쪽입니다.
+- **어느 레이어에 있나:** 그리는 레이어 가운데 `has_ink`가 참인 것의 지금 strokes입니다. **`has_ink`가 거짓이면 overlay가 없고, 그릴 것도 없습니다.** 앞선 저장본의 overlay는 남아 있을 수도 없을 수도 있습니다. `has_ink`가 참인데 없으면 아직 그리지 않았거나 그리지 못한 것입니다(strokes가 상한에 가까울 때, 크기가 0.001 pt보다 작은 쪽). 필기가 없다고 말하지 않습니다.
+- **고르기:** 여럿이면 다른 Artifact와 같이 current입니다. 새 렌더러가 다시 그리거나 Hub가 잃은 파일을 다시 그리면 하나 더 생깁니다. 뒤의 것은 `content_blob`이 같습니다.
+- **겹치는 순서:** 한 쪽에 그리는 레이어가 여럿이면 레이어의 `id` 순서로 그리고, 뒤의 것이 위입니다. 형제도 함께 그립니다. Hub 화면이 이 순서입니다.
+- 파일은 128 MiB 이하입니다. 그리는 데 드는 시간은 재지 않은 기기에서는 모릅니다.
+
 `web_snapshot`도 envelope을 쓰지 않습니다. `content_blob`은 Hub가 `url`이 있는 Capture(subject `capture:<id>`)의 페이지를 가져와 받은 응답 본문 바이트 그대로이고, `web_snapshot` Locator가 가리키는 Blob도 이것입니다(D13). 입력 Blob이 없으므로 `input_hashes`는 빈 배열입니다. Blob에서 파생하는 `extraction`·`rendition`·`identify`는 `input_hashes`가 1개 이상이어야 합니다. purge가 파생 Artifact를 `input_hashes`와 `content_blob`으로 찾기 때문입니다(D2). 유효 정책은 입력이 없으므로 subject Capture의 것을 씁니다(#8). 가져온 시각은 `created_at`, 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type은 Hub 소유 멤버 `fetched{final_url, media_type}`에 있고, 200 응답만 저장하므로 상태 코드는 없습니다. `artifact_type`이 `web_snapshot`이면 `fetched`가 필수입니다. 다른 객체처럼 `fetched`도 열려 있어 모르는 멤버를 무시합니다.
 
-어느 type이 JSON 본문 스키마를 갖는지는 `tests/test_schema_conventions.py`의 `ARTIFACT_BODY_SCHEMAS`가 고정하고, 바이트 자체가 본문인 type(`rendition`, `web_snapshot`)은 `BYTES_AS_BODY`가 고정합니다.
+어느 type이 JSON 본문 스키마를 갖는지는 `tests/test_schema_conventions.py`의 `ARTIFACT_BODY_SCHEMAS`가 고정하고, 바이트 자체가 본문인 type(`rendition`, `overlay`, `web_snapshot`)은 `BYTES_AS_BODY`가 고정합니다.
 
 - `blocks`의 순서가 ordinal(0부터)입니다. `refs`는 블록의 근거 위치이고, 비어 있으면 근거 없는 블록으로 표시합니다. 모르는 `block_type`은 `text`만으로 표시하고 `payload`는 해석하지 않습니다.
 - 알려진 `block_type`은 `block_type`의 `examples`입니다(D20: 규범 목록). 문서 추출기(#6), 한글 문서 추출기(#7), 코드·자막·압축·미디어 추출기(#13, D33), 강의 노트(#8)가 정한 어휘는 다음과 같습니다. `tests/test_open_closed.py`의 `KNOWN_BLOCK_TYPES`가 목록을 고정합니다.

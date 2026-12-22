@@ -62,7 +62,17 @@ def unsafe(reason: str) -> Failed:
 
 
 async def run_child(job: Job, request: Mapping[str, object], limits: Limits, work: Path) -> Judged:
-    """Run the child on request in work, and judge it; ChildCrashed to try again."""
+    """Run the job's child on request in work, and judge it; ChildCrashed to try again."""
+    try:
+        return await run_once(request, limits, work)
+    except ChildCrashed as error:
+        if job.attempts >= CRASHES_BEFORE_FAILING:
+            return Failed(str(error))
+        raise
+
+
+async def run_once(request: Mapping[str, object], limits: Limits, work: Path) -> Judged:
+    """Run a child on request in work, and judge it; ChildCrashed when it ended without a result."""
     work.mkdir(parents=True, exist_ok=True)
     ran = await isolate.run(
         CHILD, stdin=json.dumps({**request, "limits": limits.to_json()}).encode("utf-8"), timeout_s=limits.timeout_s,
@@ -75,10 +85,7 @@ async def run_child(job: Job, request: Mapping[str, object], limits: Limits, wor
     if ran.stdout_exceeded:
         return unsafe(f"the child printed more than {limits.stdout_max_bytes} bytes")
     if ran.exit_code != 0 or not ran.stdout:
-        error = f"the child exited {ran.exit_code} without a result: {ran.stderr_tail.decode('utf-8', 'replace')[-500:]}"
-        if job.attempts >= CRASHES_BEFORE_FAILING:
-            return Failed(error)
-        raise ChildCrashed(error)
+        raise ChildCrashed(f"the child exited {ran.exit_code} without a result: {ran.stderr_tail.decode('utf-8', 'replace')[-500:]}")
     try:
         result = await asyncio.to_thread(json.loads, ran.stdout)
         status = Status(result["status"])

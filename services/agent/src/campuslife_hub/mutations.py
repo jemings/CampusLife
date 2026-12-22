@@ -66,6 +66,7 @@ HANDLERS: dict[str, Handler] = {
 """The ops that need nothing but the database. LAYER_SAVE and CAPTURE_COMMIT take what _look saw of their Blobs too."""
 
 LAYER_SAVE = "layer.save"
+LAYER_OPS = (LAYER_SAVE, "layer.adopt", "layer.resolve")
 CAPTURE_COMMIT = "capture.commit"
 
 
