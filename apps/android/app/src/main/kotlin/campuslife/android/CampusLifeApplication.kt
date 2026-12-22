@@ -72,6 +72,7 @@ import campuslife.android.ui.PairingModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
+import campuslife.android.ui.Today
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
@@ -199,10 +200,13 @@ class AppGraph(
 
     val alarms: AlarmScheduler by lazy { AlarmScheduler(context, { items.items() }, alarmSettings, clock) }
 
+    /** The day the "할 일" list, home and the cards are of: looked at again on one, it is on each. */
+    private val today = Today(clock)
+
     /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
     val agenda: AgendaModel by lazy {
         // The list's day turns at once (#117).
-        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { onTimeSet(it::lookAgain) }
+        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today).also { onTimeSet(it::lookAgain) }
     }
 
     /** Home (#15 decision 5), and the quick note typed there (decision 6). */
@@ -222,7 +226,7 @@ class AppGraph(
 
     /** "카드 복습" (#66); a recall queued starts the passes again, as a write of user data does. */
     val cards: CardsModel by lazy {
-        CardsModel(Recalls(db, items, store.feed) { link.wrote() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), hubClock)
+        CardsModel(Recalls(db, items, store.feed) { link.wrote() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), hubClock, today)
             .also { onTimeSet(it::lookAgain) }
     }
 

@@ -160,6 +160,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
             detail = {
                 LazyColumn(Modifier.fillMaxSize().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
                     quickActions(shown, actions)
+                    cards(shown, actions)
                     counts(shown, actions)
                     rows(shown, AgendaList.Bucket.entries, actions)
                 }
@@ -174,6 +175,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
                     item(key = "first") { First(shown, actions) }
                     if (!fits) item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
                     quickActions(shown, actions)
+                    cards(shown, actions)
                     counts(shown, actions)
                     rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
                 }
@@ -280,6 +282,16 @@ private fun LazyListScope.quickActions(shown: HomeShown, actions: HomeActions) {
                 false -> Text(stringResource(R.string.capture_failed), color = MaterialTheme.colorScheme.error)
                 null -> Unit
             }
+        }
+    }
+}
+
+/** The cards to review today, in a line that is there only when there are some (#66), and leads to them. */
+private fun LazyListScope.cards(shown: HomeShown, actions: HomeActions) {
+    if (shown.cardsDue == 0) return
+    item(key = "cards") {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { actions.onGo(Destination.CARDS) }, contentAlignment = Alignment.CenterStart) {
+            Text(stringResource(R.string.home_cards_due, shown.cardsDue))
         }
     }
 }
