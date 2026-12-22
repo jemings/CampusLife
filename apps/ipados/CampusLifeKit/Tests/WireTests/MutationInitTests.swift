@@ -52,6 +52,19 @@ struct MutationInitTests {
         ])
     }
 
+    /// Saving a layer without saying what the drawing was made from is not a first save.
+    @Test func aSaveWithoutBaseStrokesDoesNotRead() throws {
+        let first = try ArtifactBodyTests.fixture("valid/mutation/mutation/layer_save_first.json")
+        guard case .saveLayer(let save) = try WireJSON.decode(Mutation.self, from: first) else {
+            Issue.record("layer.save did not read as one")
+            return
+        }
+        #expect(save.baseStrokes == nil)
+
+        let without = try ArtifactBodyTests.fixture("invalid/mutation/mutation/layer_save_without_base_strokes.json")
+        #expect(throws: (any Error).self) { try WireJSON.decode(Mutation.self, from: without) }
+    }
+
     @Test func timesShowInSeoul() {
         #expect(displayZone == "Asia/Seoul")
         #expect(TimeZone(identifier: displayZone) != nil)

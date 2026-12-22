@@ -70,6 +70,17 @@ sealed interface Locator {
     @Serializable
     data class Document(val v: Long, override val blob: String) : Locator
 
+    /** Handwriting on a page of the PDF [blob]: the layer, and by its sha256 the revision that was read (D42). */
+    @Serializable
+    data class Annotation(
+        val v: Long,
+        override val blob: String,
+        val page: Long,
+        val layer: String,
+        val strokes: String,
+        val box: JsonArray? = null,
+    ) : Locator
+
     /** A kind this build does not know: shown as evidence of its Blob when it has one (HARNESS "Locator·Suggestion"). */
     data class Unknown(val kind: String, val json: JsonObject) : Locator {
         override val blob: String? get() = (json["blob"] as? JsonPrimitive)?.contentOrNull
@@ -145,6 +156,7 @@ private val knownKinds = listOf(
     KnownLocator("line_range", Locator.LineRange::class, Locator.LineRange.serializer()),
     KnownLocator("archive_member", Locator.ArchiveMember::class, Locator.ArchiveMember.serializer()),
     KnownLocator("document", Locator.Document::class, Locator.Document.serializer()),
+    KnownLocator("annotation", Locator.Annotation::class, Locator.Annotation.serializer()),
 )
 
 /**
@@ -168,6 +180,7 @@ class LocatorWords(
 /** Where the Locator points, as a person reads it (#9 decision 10). */
 fun Locator.text(words: LocatorWords): String = when (this) {
     is Locator.PdfPage -> words.page(page) + if (box != null) words.partOfPage else ""
+    is Locator.Annotation -> words.page(page) + if (box != null) words.partOfPage else ""
     is Locator.Slide -> words.slide(slide) + (shape?.let(words.shape) ?: "")
     is Locator.DocPath -> {
         val paragraph = words.paragraph(blockIndex.toULong() + 1u)

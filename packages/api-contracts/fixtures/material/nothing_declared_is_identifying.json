@@ -8,6 +8,7 @@
     "cloud_policy": "local_only"
   },
   "artifacts": [],
+  "layers": [],
   "expected": {
     "material": "identifying"
   }

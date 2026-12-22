@@ -33,7 +33,7 @@ OPEN = {
     "blob/range_not_satisfiable_headers",
     "locator/locator", "artifact/artifact", "artifact/body", "artifact/extraction", "artifact/identify", "artifact/transcript",
     "artifact/lecture_note", "suggestion/suggestion",
-    "conflict_record/conflict_record", "recall/recall",
+    "conflict_record/conflict_record", "recall/recall", "annotation_layer/annotation_layer", "annotation_layer/strokes",
     *(schema_id for schema_id in CONTRACT.schema_ids if schema_id.startswith("item/fields/")),
 }
 
@@ -235,6 +235,18 @@ def test_a_recall_is_only_created():
     """#66 decision 2: with no op that changes a recall, two devices that review one card never conflict."""
     assert "recall" in MUTATION["create"]["properties"]["entity"]["enum"]
     assert "recall" not in MUTATION["entity"]["enum"]
+
+
+def test_a_save_writes_the_layer_columns_minus_the_hubs():
+    """#17 decision 13: the Hub names the author and the siblings, and counts the ink itself."""
+    layer = schema("annotation_layer/annotation_layer")
+    hub_owned = {name for name, member in layer["properties"].items() if member["x-owner"] == "hub"}
+    assert names(MUTATION["layer_revision"]) == names(layer) - hub_owned == set(MUTATION["layer_revision"]["required"])
+
+
+def test_a_layer_changes_only_by_its_own_ops():
+    """#17 decision 1: a create or a patch would answer a stale write with a ConflictRecord, not a sibling layer."""
+    assert "annotation_layer" not in MUTATION["create"]["properties"]["entity"]["enum"] + MUTATION["entity"]["enum"]
 
 
 def free_form(at):
@@ -454,7 +466,7 @@ def view(schema_id, pointer):
     ("instance", "expected"),
     [
         ({"v": 1, "kind": "document", "blob": "ab" * 32}, set()),
-        ({"v": 1, "kind": "annotation", "blob": "ab" * 32}, {("/kind", "enum")}),
+        ({"v": 1, "kind": "hologram", "blob": "ab" * 32}, {("/kind", "enum")}),
         ({"v": 2, "kind": "document", "blob": "ab" * 32}, {("/v", "maximum")}),
     ],
     ids=["known", "unknown-kind", "newer-version"],

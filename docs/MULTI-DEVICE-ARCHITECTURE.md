@@ -123,6 +123,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
   - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
   - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
 ### 3.4 동기화 시점
@@ -192,10 +193,10 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 ## 6. 불변 데이터와 Annotation
 
 - Capture, Attachment, Blob, Artifact는 불변입니다. 파일 교체는 새 Blob + `supersedes` Relation입니다.
-- 필기는 `AnnotationLayer(target_blob, page_number, author_device)` 단위이고 작성자가 하나라서 정상 경로에서는 충돌이 없습니다. 화면에서는 같은 페이지의 레이어를 겹쳐 그립니다(D12).
-- 기기를 바꾸면 `layer.adopt`로 이어 씁니다. 예외적으로 rev가 맞지 않으면 형제 레이어(`conflict_of`)로 보존하고 사용자가 고릅니다.
+- 필기는 `AnnotationLayer(target_blob, page_number, author_device)` 단위이고 작성자가 하나라서 정상 경로에서는 충돌이 없습니다. 화면에서는 같은 페이지의 레이어를 adopt된 원본만 빼고 겹쳐 그립니다(D12·D42). 한 장치가 한 페이지에 둘 이상 가질 수 있어 레이어는 id로 구별합니다.
+- 기기를 바꾸면 `layer.adopt`로 이어 씁니다. 예외적으로 `base_strokes`가 지금 strokes와 맞지 않으면 형제 레이어(`conflict_of`)로 보존하고 사용자가 고릅니다(D42).
 - payload는 PencilKit 원본과 `strokes.v1.json`(정규화 좌표) 두 가지입니다. overlay PDF는 Hub가 strokes로 렌더링합니다.
-- PPT·DOCX·HWP는 Hub가 만든 PDF 렌디션 위에 필기하며, 필기가 붙은 렌디션은 pin됩니다.
+- PPT·DOCX·HWP는 Hub가 만든 PDF 렌디션 위에 필기하며, 필기가 남아 있는 동안 새 렌디션보다 그 렌디션을 먼저 엽니다(D42).
 
 ## 7. iPadOS Native Study Client
 
@@ -233,7 +234,7 @@ iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Mana
 장치별로 다음을 보여 줍니다(heartbeat 기반).
 - last_seen_at, last_successful_sync_at
 - pending_upload_count, pending_mutation_count, rejected_mutation_count(클라이언트의 rejected 목록에 있는 Mutation 수, §3.3, D24)
-  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`이 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
+  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`, 달라는 Blob이 없어 포기한 `layer.save`가 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
   - 열린 ConflictRecord 수는 클라이언트가 보내지 않습니다. Hub가 세어 admin `/api/status`의 `conflicts.open`, 장치 화면, 로컬 UI의 `Conflicts (N)`에 보입니다(D1).
 - last_error, retry_after
 - app_version, platform

@@ -12,13 +12,13 @@
       "enum": ["applied", "duplicate", "conflict", "rejected", "retry", "not_attempted"]
     },
     "reason": {
-      "description": "Why a Mutation was rejected (A4). id_reuse: same id, different content. not_canonical: a string is not NFC (U2). owner: set writes a column the user does not own. schema: the Mutation breaks the contract, a rule this schema cannot state included (a recall dated too far ahead). deleted: patch on a soft-deleted entity. link_target_missing: a commit links[] target, or the card of a recall, does not exist. unsupported_entity: the op does not apply to that entity.",
+      "description": "Why a Mutation was rejected (A4). id_reuse: same id, different content. not_canonical: a string is not NFC (U2). owner: set writes a column the user does not own. schema: the Mutation breaks the contract, a rule this schema cannot state included (a recall dated too far ahead, a strokes_blob that does not read as strokes). deleted: patch on a soft-deleted entity, or a layer op that would bring purged handwriting back. link_target_missing: a commit links[] target, the card of a recall, the source of a layer.adopt, or the PDF of a layer.save when it was purged, does not exist. unsupported_entity: the op does not apply to that entity.",
       "enum": ["id_reuse", "not_canonical", "owner", "schema", "deleted", "link_target_missing", "unsupported_entity"]
     },
     "applied_fields": { "type": "array", "uniqueItems": true, "items": { "$ref": "mutation.json#/$defs/set_key" } },
     "conflicted_fields": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "mutation.json#/$defs/set_key" } },
     "conflict_record_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "../common/uuid.json" } },
-    "missing_blobs": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "../common/sha256.json" } },
+    "missing_blobs": { "description": "Blobs the Hub does not hold yet. For a layer.save the PDF written on can be one of them: a Hub restored from a backup older than the PDF asks for it too (#17 decision 14).", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "../common/sha256.json" } },
     "original": { "$ref": "#/$defs/first_result" }
   },
   "allOf": [

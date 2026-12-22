@@ -33,6 +33,7 @@ class MaterialTest {
                 rendition(FIRST, "44".repeat(32), "2026-03-02T01:00:00.000Z"),
                 rendition(SECOND, "45".repeat(32), "2026-03-02T00:59:59.999Z"),
             ),
+            emptyList(),
         )
 
         val artifact = (opened as Material.Rendition).artifact
@@ -60,7 +61,7 @@ class MaterialTest {
     fun `a current rendition the Hub wrote without its content Blob does not read`() {
         val broken = JsonObject(rendition(FIRST, "44".repeat(32), "2026-03-02T01:00:00.000Z") - "content_blob")
 
-        assertThrows(IllegalArgumentException::class.java) { Material.of(slides, listOf(broken)) }
+        assertThrows(IllegalArgumentException::class.java) { Material.of(slides, listOf(broken), emptyList()) }
     }
 
     private companion object {

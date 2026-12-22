@@ -9,6 +9,7 @@
     "declared_mime": "application/pdf"
   },
   "artifacts": [],
+  "layers": [],
   "expected": {
     "material": "identifying"
   }

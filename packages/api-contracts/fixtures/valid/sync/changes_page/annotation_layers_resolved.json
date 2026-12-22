@@ -1,0 +1,64 @@
+{
+  "hub_id": "c56a4180-65aa-42ec-a945-5fd21dec0538",
+  "epoch": "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70",
+  "changes": [
+    {
+      "entity": "annotation_layer",
+      "id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+      "rev": 60,
+      "deleted": true
+    },
+    {
+      "entity": "annotation_layer",
+      "id": "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "rev": 61,
+      "deleted": false,
+      "data": {
+        "id": "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+        "target_blob_sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+        "page_number": 3,
+        "author_device_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "rev": 61,
+        "drawing_blob": "4444444444444444444444444444444444444444444444444444444444444444",
+        "strokes_blob": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+        "has_ink": true
+      }
+    },
+    {
+      "entity": "annotation_layer",
+      "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+      "rev": 62,
+      "deleted": false,
+      "data": {
+        "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        "target_blob_sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+        "page_number": 3,
+        "author_device_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "rev": 62,
+        "drawing_blob": "5555555555555555555555555555555555555555555555555555555555555555",
+        "strokes_blob": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "has_ink": true,
+        "conflict_of": "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d"
+      }
+    },
+    {
+      "entity": "annotation_layer",
+      "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+      "rev": 64,
+      "deleted": false,
+      "data": {
+        "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+        "target_blob_sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+        "page_number": 3,
+        "author_device_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "rev": 64,
+        "drawing_blob": "6666666666666666666666666666666666666666666666666666666666666666",
+        "strokes_blob": "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+        "has_ink": true,
+        "conflict_of": "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d"
+      }
+    }
+  ],
+  "next_since": 64,
+  "has_more": false
+}

@@ -11,6 +11,9 @@ public enum Mutation: Sendable, Hashable, Codable {
     case acceptSuggestion(AcceptSuggestion)
     case dismissSuggestion(DismissSuggestion)
     case resolveConflict(ResolveConflict)
+    case saveLayer(SaveLayer)
+    case adoptLayer(AdoptLayer)
+    case resolveLayer(ResolveLayer)
 
     private enum Tags: String, CodingKey {
         case op, entity
@@ -29,6 +32,9 @@ public enum Mutation: Sendable, Hashable, Codable {
         case .acceptSuggestion(let mutation): return mutation.mutationID
         case .dismissSuggestion(let mutation): return mutation.mutationID
         case .resolveConflict(let mutation): return mutation.mutationID
+        case .saveLayer(let mutation): return mutation.mutationID
+        case .adoptLayer(let mutation): return mutation.mutationID
+        case .resolveLayer(let mutation): return mutation.mutationID
         }
     }
 
@@ -49,6 +55,9 @@ public enum Mutation: Sendable, Hashable, Codable {
         case ("suggestion.accept", _): self = .acceptSuggestion(try AcceptSuggestion(from: decoder))
         case ("suggestion.dismiss", _): self = .dismissSuggestion(try DismissSuggestion(from: decoder))
         case ("conflict.resolve", _): self = .resolveConflict(try ResolveConflict(from: decoder))
+        case ("layer.save", _): self = .saveLayer(try SaveLayer(from: decoder))
+        case ("layer.adopt", _): self = .adoptLayer(try AdoptLayer(from: decoder))
+        case ("layer.resolve", _): self = .resolveLayer(try ResolveLayer(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .op, in: tags, debugDescription: "no Mutation has op \(op) and entity \(entity ?? "absent")")
@@ -70,6 +79,9 @@ public enum Mutation: Sendable, Hashable, Codable {
         case .acceptSuggestion(let mutation): members = try Self.tagged(mutation, op: "suggestion.accept")
         case .dismissSuggestion(let mutation): members = try Self.tagged(mutation, op: "suggestion.dismiss")
         case .resolveConflict(let mutation): members = try Self.tagged(mutation, op: "conflict.resolve")
+        case .saveLayer(let mutation): members = try Self.tagged(mutation, op: "layer.save")
+        case .adoptLayer(let mutation): members = try Self.tagged(mutation, op: "layer.adopt")
+        case .resolveLayer(let mutation): members = try Self.tagged(mutation, op: "layer.resolve")
         }
         try JSONValue.object(members).encode(to: encoder)
     }
@@ -264,6 +276,73 @@ public struct ResolveConflict: Sendable, Hashable, Codable {
         case mutationID = "mutation_id"
         case conflictRecordID = "conflict_record_id"
     }
+}
+
+/// Saves one revision of a layer. When the Hub cannot write it over the layer, the revision becomes a sibling layer whose
+/// id is mutationID, and the result is applied either way (D42).
+public struct SaveLayer: Sendable, Hashable, Codable {
+    public var mutationID: String
+    public var layer: LayerRevision
+    /// The strokes_blob the drawing was made from; nil for the layer's first save, and then written as null.
+    public var baseStrokes: String?
+
+    enum CodingKeys: String, CodingKey {
+        case layer
+        case mutationID = "mutation_id"
+        case baseStrokes = "base_strokes"
+    }
+
+    /// base_strokes has to be there: a save that does not say what it was made from is not a first save.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mutationID = try container.decode(String.self, forKey: .mutationID)
+        layer = try container.decode(LayerRevision.self, forKey: .layer)
+        baseStrokes = try container.decode(String?.self, forKey: .baseStrokes)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(mutationID, forKey: .mutationID)
+        try container.encode(layer, forKey: .layer)
+        try container.encode(baseStrokes, forKey: .baseStrokes)
+    }
+}
+
+/// Copies another Device's layer sourceID to a new layer id of this Device's, to go on writing it.
+public struct AdoptLayer: Sendable, Hashable, Codable {
+    public var mutationID: String
+    public var sourceID: String
+    public var id: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case mutationID = "mutation_id"
+        case sourceID = "source_id"
+    }
+}
+
+/// What the user keeps of a sibling layer and the layer its conflict_of names, each with the strokes_blob the screen
+/// showed: the Hub changes nothing when either has others now.
+public struct ResolveLayer: Sendable, Hashable, Codable {
+    public var mutationID: String
+    public var siblingID: String
+    public var siblingStrokes: String
+    public var originalID: String
+    public var originalStrokes: String
+    public var keep: LayerKept
+
+    enum CodingKeys: String, CodingKey {
+        case keep
+        case mutationID = "mutation_id"
+        case siblingID = "sibling_id"
+        case siblingStrokes = "sibling_strokes"
+        case originalID = "original_id"
+        case originalStrokes = "original_strokes"
+    }
+}
+
+public enum LayerKept: String, Sendable, Hashable, Codable, CaseIterable {
+    case both, sibling, original
 }
 
 /// The entities patch, delete, restore and conflict.resolve name.

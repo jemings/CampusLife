@@ -13,7 +13,7 @@ class InboxTest {
     fun `rows of an entity this build does not know are left out`() {
         val rows = listOf(
             capture(1, rev = 1),
-            CachedEntity(EntityName("annotation_layer"), uuid(0x99), 2, buildJsonObject { put("id", uuid(0x99)) }),
+            CachedEntity(EntityName("hologram"), uuid(0x99), 2, buildJsonObject { put("id", uuid(0x99)) }),
         )
 
         assertEquals(listOf(uuid(1)), Inbox.of(rows).captures.map { it.id })

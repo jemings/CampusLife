@@ -8,10 +8,10 @@
   "properties": {
     "v": { "$ref": "#/$defs/version" },
     "kind": {
-      "description": "Known kinds are the examples; a newer Hub may send others (#17 adds annotation).",
+      "description": "Known kinds are the examples; a newer Hub may send others.",
       "type": "string",
       "pattern": "^[a-z][a-z_]*$",
-      "examples": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document"],
+      "examples": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document", "annotation"],
       "x-open": true
     },
     "blob": { "$ref": "#/$defs/blob" },
@@ -29,7 +29,7 @@
       "type": "object",
       "required": ["v", "kind"],
       "properties": {
-        "kind": { "enum": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document"] }
+        "kind": { "enum": ["pdf_page", "slide", "doc_path", "sheet_range", "media_time", "image_region", "web_snapshot", "line_range", "archive_member", "document", "annotation"] }
       },
       "oneOf": [
         { "$ref": "#/$defs/pdf_page" },
@@ -41,7 +41,8 @@
         { "$ref": "#/$defs/web_snapshot" },
         { "$ref": "#/$defs/line_range" },
         { "$ref": "#/$defs/archive_member" },
-        { "$ref": "#/$defs/document" }
+        { "$ref": "#/$defs/document" },
+        { "$ref": "#/$defs/annotation" }
       ],
       "discriminator": {
         "propertyName": "kind",
@@ -55,7 +56,8 @@
           "web_snapshot": "#/$defs/web_snapshot",
           "line_range": "#/$defs/line_range",
           "archive_member": "#/$defs/archive_member",
-          "document": "#/$defs/document"
+          "document": "#/$defs/document",
+          "annotation": "#/$defs/annotation"
         }
       }
     },
@@ -193,6 +195,20 @@
         "v": { "$ref": "#/$defs/version" },
         "kind": { "const": "document" },
         "blob": { "$ref": "#/$defs/blob" }
+      }
+    },
+    "annotation": {
+      "description": "Handwriting on a page of a PDF, optionally one region of it: the layer and the revision that was read (#17 decision 11). blob is the PDF written on, so a client that does not know this kind still shows it as evidence at document level. The Hub keeps every revision a layer had, so strokes stays readable after the layer changes.",
+      "type": "object",
+      "required": ["v", "kind", "blob", "page", "layer", "strokes"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "kind": { "const": "annotation" },
+        "blob": { "$ref": "#/$defs/blob" },
+        "page": { "$ref": "#/$defs/ordinal" },
+        "layer": { "description": "id of the annotation_layer.", "$ref": "../common/uuid.json" },
+        "strokes": { "description": "The strokes_blob it had.", "$ref": "../common/sha256.json" },
+        "box": { "$ref": "../common/box.json" }
       }
     }
   }

@@ -10,6 +10,7 @@
     "detected_mime": "application/octet-stream"
   },
   "artifacts": [],
+  "layers": [],
   "expected": {
     "material": "unsupported"
   }

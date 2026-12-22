@@ -10,6 +10,7 @@
     "detected_mime": "application/pdf"
   },
   "artifacts": [],
+  "layers": [],
   "expected": {
     "material": "original",
     "blob": "1111111111111111111111111111111111111111111111111111111111111111"

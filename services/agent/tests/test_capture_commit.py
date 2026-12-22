@@ -266,7 +266,7 @@ async def test_a_batch_with_an_op_this_hub_does_not_apply_yet_is_refused_before_
 
 
 async def test_an_op_outside_the_contract_is_a_schema_rejection_not_a_refused_batch(db, device):
-    mutation = {"mutation_id": new_id(), "op": "layer.adopt"}
+    mutation = {"mutation_id": new_id(), "op": "hologram"}
     assert await apply(db, device, mutation) == [{"mutation_id": mutation["mutation_id"], "result": "rejected", "reason": "schema"}]
 
 

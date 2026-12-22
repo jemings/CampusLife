@@ -15,7 +15,7 @@ sealed interface Material {
     /** The Attachment's own Blob: a PDF. */
     data class Original(override val blob: String) : Opens
 
-    /** The current rendition of the Attachment's Blob. */
+    /** The rendition of the Attachment's Blob that opens. */
     data class Rendition(val artifact: Artifact) : Opens {
         override val blob: String get() = artifact.contentBlob
     }
@@ -49,22 +49,30 @@ sealed interface Material {
         )
 
         /**
-         * A PDF the Hub detected opens itself. Otherwise the current rendition of the Attachment's Blob opens, whatever
-         * the type, since a newer Hub may render more; [artifacts] are the Artifacts the app keeps, as the Hub sent
-         * them. Without one, an Attachment the Hub has not identified is [Identifying] (a declared type is the sender's
-         * word, not the bytes), one of a type the Hub renders has [NoRendition], and any other is [Unsupported].
-         * Throws an IllegalArgumentException when the current rendition is not an Artifact.
+         * A PDF the Hub detected opens itself. Otherwise a rendition of the Attachment's Blob opens, whatever the type,
+         * since a newer Hub may render more: the current one of those a drawn layer has ink on, or of all when none is
+         * (#17 decision 14). [artifacts] and [layers] are the ones the app keeps, the Artifacts as the Hub sent them; an
+         * app that keeps no layers passes none, and then handwriting does not hold its rendition open. Without a
+         * rendition, an Attachment the Hub has not identified is [Identifying] (a declared type is the sender's word,
+         * not the bytes), one of a type the Hub renders has [NoRendition], and any other is [Unsupported].
+         * Throws an IllegalArgumentException when the rendition that opens is not an Artifact.
          */
-        fun of(attachment: Attachment, artifacts: List<JsonObject>): Material {
+        fun of(attachment: Attachment, artifacts: List<JsonObject>, layers: List<AnnotationLayer>): Material {
             val detected = attachment.detectedMime
             if (detected == PDF) return Original(attachment.blobSha256)
-            currentArtifact(artifacts, "blob:${attachment.blobSha256}", ArtifactType.RENDITION.value)
-                ?.let { return Rendition(Artifact.read(it)) }
+            renditionToOpen(artifacts, layers, "blob:${attachment.blobSha256}")?.let { return Rendition(Artifact.read(it)) }
             return when (detected) {
                 null -> Identifying
                 in RENDERED_MEDIA_TYPES -> NoRendition
                 else -> Unsupported
             }
+        }
+
+        private fun renditionToOpen(artifacts: List<JsonObject>, layers: List<AnnotationLayer>, subjectRef: String): JsonObject? {
+            val writtenOn = layers.filter { it.hasInk && it.adoptedBy == null }.map { it.targetBlobSha256 }.toSet()
+            val withInk = artifacts.filter { it.text("content_blob") in writtenOn }
+            return currentArtifact(withInk, subjectRef, ArtifactType.RENDITION.value)
+                ?: currentArtifact(artifacts, subjectRef, ArtifactType.RENDITION.value)
         }
     }
 }

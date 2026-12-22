@@ -39,13 +39,13 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Relation | id = `"{from}\|{type}\|{to}"`, from, type, to, locators[]?(Hub) |
 | Tag | id, name, color(`#rrggbb`) |
 | Recall | id, item_id(flashcard Item), rating: again\|hard\|good\|easy, at(instant). 카드를 한 번 복습한 기록. 만들기만 하고 고치거나 지우는 op가 없음. 카드가 휴지통에서 만료되거나 purge로 지워지면 함께 tombstone이 됨(#66, D41) |
-| AnnotationLayer | id, target_blob_sha256, page_number, author_device_id, rev, drawing_blob, strokes_blob, page_box, conflict_of? |
+| AnnotationLayer | id, target_blob_sha256, page_number, author_device_id, rev, drawing_blob, strokes_blob, has_ink, conflict_of?, adopted_by? |
 | ConflictRecord | id(= 그 patch 또는 conflict.resolve의 mutation_id), entity_ref, set?{key: change}(열림, patch 또는 conflict.resolve가 진 키), resolved?{at, mutation_id}(해소). 모든 멤버를 Hub가 씀. `rejected{deleted}`인 conflict.resolve는 기록을 만들지 않음 |
 
 - Item에는 `status` 열이 없습니다. task의 상태는 `fields.progress` 하나입니다(U4). assignment와 opportunity도 같은 `progress`를 선택 field로 씁니다(#10 결정 5).
 - Relation `type`은 `about, supersedes, rendition_of, evidence, tagged, conflicts_with`이며 Hub가 보내는 쪽에서 열린 값입니다. Tag 부여는 `item:<id>` → `tag:<id>`인 `tagged` Relation입니다. `rendition_of`는 사용자가 수동으로 잇는 Relation(교수가 배포한 PDF가 PPTX의 렌디션)이고, Hub가 만든 렌디션은 Relation이 아니라 rendition Artifact입니다(D26).
 - Relation `locators`는 사용자가 Suggestion을 수락할 때 Hub가 그 evidence에서 복사하는 근거 위치들입니다(D10). evidence Relation에만 있고, 각 Locator의 anchor(blob 또는 capture)는 `to`와 같습니다. 모르는 Relation type의 locators는 막지 않습니다(알려진 type은 Relation `type`의 `examples`, 곧 알려진 값 목록으로 판정합니다). 한 원본의 여러 곳(예: p.2와 p.5)은 Relation 하나의 locators에 함께 담깁니다. 클라이언트는 쓰지 않습니다.
-- AnnotationLayer(#17)의 스키마는 그 이슈가 추가합니다(E20).
+- AnnotationLayer의 스키마는 `annotation_layer/annotation_layer`이고, `strokes_blob`의 내용은 `annotation_layer/strokes`입니다(#17, D42).
 - ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hub가 쓰지 않은 값을 보존합니다(D24). Mutation 하나에 기록 하나라서 재전송이 기록을 겹쳐 만들지 않습니다.
   - 대상은 `conflict` 결과의 `conflicted_fields` 전부(스칼라·날짜 묶음 포함)와 `rejected{deleted}`된 patch의 키 전부입니다. 즉시 purge한 엔터티에 온 patch와 `suggestion.accept`가 거절된 것(Suggestion이 의도를 가짐)은 기록하지 않습니다.
   - `set`(patch의 set 모양 그대로)과 `resolved` 중 정확히 하나를 가집니다. 클라이언트는 `set`이 있을 때만 열린 기록으로 봅니다. 해소는 어느 기기에서든 `conflict.resolve` op로 하고, Hub가 `set`을 지우고 `resolved`를 씁니다.
@@ -206,7 +206,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 ## 7. 출처 (D13)
 
 - 본문이 있는 Artifact는 `artifact/body` envelope `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고, ref는 공통 Locator를 가리킵니다. #5가 envelope과 extraction·identify 본문을 정했고 #8이 additive로 넓힙니다(D26). `rendition`처럼 PDF 등 파일 자체가 내용인 Artifact는 envelope을 쓰지 않습니다.
-- Locator(`locator/locator`)의 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, line_range, archive_member, document`입니다. `media_time`은 `capture`(Capture 녹음 타임라인)나 `blob`(그 Blob 자신의 타임라인) 가운데 정확히 하나를 앵커로 가지고, extraction 블록의 `media_time`은 `blob` 앵커입니다. `line_range`는 텍스트 파일의 줄 범위(1부터, 양 끝 포함), `archive_member`는 압축 파일 안의 멤버 경로입니다(D33). kind는 Hub가 보내는 쪽에서 열린 값이고, 모르는 kind는 `blob`이 있으면 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 이 계약의 `v`는 1이고, page·slide·shape는 1부터, `block_index`는 0부터 셉니다. `box`는 표시 방향 기준 `[x, y, w, h]`입니다(E17). `annotation` kind는 #17이 추가합니다. 모르는 kind도 `blob`(sha256), `capture`(UUID), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지킵니다. 시트 이름의 31자 한도는 코드 포인트 기준이고, 스프레드시트의 한도는 UTF-16 31단위입니다. `sheet_range`의 `sheet`는 선택이고, 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위입니다(#6).
+- Locator(`locator/locator`)의 kind는 `pdf_page, slide, doc_path, sheet_range, media_time, image_region, web_snapshot, line_range, archive_member, document, annotation`입니다. `media_time`은 `capture`(Capture 녹음 타임라인)나 `blob`(그 Blob 자신의 타임라인) 가운데 정확히 하나를 앵커로 가지고, extraction 블록의 `media_time`은 `blob` 앵커입니다. `line_range`는 텍스트 파일의 줄 범위(1부터, 양 끝 포함), `archive_member`는 압축 파일 안의 멤버 경로입니다(D33). kind는 Hub가 보내는 쪽에서 열린 값이고, 모르는 kind는 `blob`이 있으면 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 이 계약의 `v`는 1이고, page·slide·shape는 1부터, `block_index`는 0부터 셉니다. `box`는 표시 방향 기준 `[x, y, w, h]`입니다(E17). `annotation`은 쪽의 필기로, 대상 PDF(`blob`)·`page`·`layer`·그때의 `strokes`(sha256)와 선택인 `box`를 가집니다(D42). 모르는 kind도 `blob`(sha256), `capture`(UUID), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지킵니다. 시트 이름의 31자 한도는 코드 포인트 기준이고, 스프레드시트의 한도는 UTF-16 31단위입니다. `sheet_range`의 `sheet`는 선택이고, 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위입니다(#6).
 - 앵커는 Blob 해시입니다(녹음은 Capture 타임라인, 필기는 레이어 revision).
 - LLM은 입력 블록(extraction·ocr·transcript·image_description 본문의 block)을 프롬프트 별칭 `[B:n]`으로만 인용하고, Hub가 별칭을 블록으로 사상·검증해 Locator로 치환합니다(D13, D36).
 - 정확한 위치가 없으면 `document`를 쓰고 추정하지 않습니다.
@@ -219,11 +219,13 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 
 ## 9. Annotation (D12)
 
-- `AnnotationLayer(target_blob, page_number, author_device)`는 작성자가 하나입니다. 화면에서는 같은 (Blob, page)의 모든 레이어를 겹쳐 그립니다.
-- payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표)
+- `AnnotationLayer(target_blob, page_number, author_device)`는 작성자가 하나입니다. 이 셋은 유일하지 않습니다. adopt한 뒤나 충돌에서 둘 다 남긴 뒤에는 한 장치가 한 쪽에 둘 이상 가지므로 레이어는 id로 구별합니다. 화면에서는 같은 (Blob, page)의 레이어를 adopt된 원본만 빼고 겹쳐 그립니다.
+- payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표, 잉크만). `page_box{w, h, rotation}`은 `strokes.v1.json`에만 있습니다(D42).
+- 레이어는 `layer.save`·`layer.adopt`·`layer.resolve`로만 바뀝니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
+- `has_ink`는 Hub가 strokes에서 셉니다. 획을 모두 지운 레이어는 거짓입니다.
 - overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다.
-- Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다.
-- 클라이언트가 Attachment에서 여는 자료: `detected_mime`이 PDF면 원본, 아니면 그 Blob의 렌디션이고, 렌디션 고르기는 current 규칙(#8 결정 4)을 따릅니다. 렌디션이 없으면 판별 전(`detected_mime` 없음), 렌디션 대기(Hub 변환기가 렌디션하는 형식), 지원하지 않는 형식으로 나뉩니다(#76 결정 1, 계약 `fixtures/material`과 형식 목록 `fixtures/rendered_media_types`, HARNESS "material vector").
+- Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다. pin은 저장하는 표시가 아니라, 그리는 레이어 가운데 `has_ink`가 참인 것이 있는 렌디션을 먼저 고르고 지우지 않는다는 규칙입니다(D42).
+- 클라이언트가 Attachment에서 여는 자료: `detected_mime`이 PDF면 원본, 아니면 그 Blob의 렌디션이고, `adopted_by`가 없고 `has_ink`가 참인 레이어가 있는 렌디션이 있으면 그 가운데서, 없으면 전부 가운데서 current 규칙(#8 결정 4)으로 고릅니다. 렌디션이 없으면 판별 전(`detected_mime` 없음), 렌디션 대기(Hub 변환기가 렌디션하는 형식), 지원하지 않는 형식으로 나뉩니다(#76 결정 1, 계약 `fixtures/material`과 형식 목록 `fixtures/rendered_media_types`, HARNESS "material vector").
 
 ## 10. 동기화와 충돌
 

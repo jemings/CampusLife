@@ -136,7 +136,8 @@ public struct MaterialShelf {
     /// A current rendition this build cannot read counts as none: what the Attachment's type gives without one. A Blob
     /// name that is not a sha256 opens nothing: it would name a path, not a copy.
     private static func materialOf(_ attachment: Attachment, _ artifacts: [[String: JSONValue]]) -> Material {
-        let material = (try? Material.of(attachment, artifacts: artifacts)) ?? ((try? Material.of(attachment, artifacts: [])) ?? .unsupported)
+        let material = (try? Material.of(attachment, artifacts: artifacts, layers: []))
+            ?? ((try? Material.of(attachment, artifacts: [], layers: [])) ?? .unsupported)
         switch material {
         case .original(let blob) where !isSHA256(blob): return .unsupported
         case .rendition(_, let blob) where !isSHA256(blob): return .noRendition

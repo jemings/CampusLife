@@ -50,7 +50,7 @@
           "description": "Known entities are the examples; a client does not interpret rows of entities it does not know, and may keep them as an opaque cache for a later version that does.",
           "type": "string",
           "pattern": "^[a-z][a-z_]*$",
-          "examples": ["capture", "attachment", "item", "relation", "tag", "artifact", "suggestion", "conflict_record", "recall"],
+          "examples": ["capture", "attachment", "item", "relation", "tag", "artifact", "suggestion", "conflict_record", "recall", "annotation_layer"],
           "x-open": true
         },
         "id": { "type": "string", "minLength": 1 },
@@ -72,7 +72,8 @@
         { "if": { "$ref": "#/$defs/entity_is/artifact" }, "then": { "properties": { "data": { "$ref": "../artifact/artifact.json" } } } },
         { "if": { "$ref": "#/$defs/entity_is/suggestion" }, "then": { "properties": { "data": { "$ref": "../suggestion/suggestion.json" } } } },
         { "if": { "$ref": "#/$defs/entity_is/conflict_record" }, "then": { "properties": { "data": { "$ref": "../conflict_record/conflict_record.json" } } } },
-        { "if": { "$ref": "#/$defs/entity_is/recall" }, "then": { "properties": { "data": { "$ref": "../recall/recall.json" } } } }
+        { "if": { "$ref": "#/$defs/entity_is/recall" }, "then": { "properties": { "data": { "$ref": "../recall/recall.json" } } } },
+        { "if": { "$ref": "#/$defs/entity_is/annotation_layer" }, "then": { "properties": { "data": { "$ref": "../annotation_layer/annotation_layer.json" } } } }
       ]
     },
     "entity_is": {
@@ -84,7 +85,8 @@
       "artifact": { "properties": { "entity": { "const": "artifact" } }, "required": ["entity"] },
       "suggestion": { "properties": { "entity": { "const": "suggestion" } }, "required": ["entity"] },
       "conflict_record": { "properties": { "entity": { "const": "conflict_record" } }, "required": ["entity"] },
-      "recall": { "properties": { "entity": { "const": "recall" } }, "required": ["entity"] }
+      "recall": { "properties": { "entity": { "const": "recall" } }, "required": ["entity"] },
+      "annotation_layer": { "properties": { "entity": { "const": "annotation_layer" } }, "required": ["entity"] }
     }
   }
 }

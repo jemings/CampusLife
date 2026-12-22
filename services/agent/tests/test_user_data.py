@@ -789,8 +789,27 @@ ONE_PER_OP = {
 }
 
 
+NOT_APPLIED_YET = {"layer.save": "layer_save_first", "layer.adopt": "layer_adopt", "layer.resolve": "layer_resolve_keeping_both"}
+"""Ops the contract has and this Hub does not apply before #17 PR2."""
+
+
 def test_every_contract_op_has_a_case_below():
-    assert ONE_PER_OP.keys() == mutations.CONTRACT_OPS
+    assert ONE_PER_OP.keys() | NOT_APPLIED_YET.keys() == mutations.CONTRACT_OPS
+    assert mutations.HANDLERS.keys() == ONE_PER_OP.keys()
+
+
+@pytest.mark.parametrize(("op_name", "case"), NOT_APPLIED_YET.items())
+async def test_a_batch_with_an_op_not_applied_yet_writes_nothing(db, device, op_name, case):
+    """HARNESS "필기 레이어". The app sets a Mutation the Hub answers 400 aside and does not send it again by itself, so
+    this keeps the Hub clean, not the handwriting: apps send the ops only once the Hub says it applies them."""
+    task, layer = mutation("create_task"), mutation(case)
+    assert layer["op"] == op_name
+
+    with pytest.raises(mutations.UnsupportedOp):
+        await mutations.apply(db, [task, layer], device)
+
+    assert await feed(db) == []
+    assert await db.read(lambda snap: snap.execute("SELECT count(*) FROM applied_mutations").fetchone()[0]) == 0
 
 
 @pytest.mark.parametrize(("op_name", "case"), ONE_PER_OP.items())
