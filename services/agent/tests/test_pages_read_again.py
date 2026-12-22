@@ -623,6 +623,32 @@ async def test_the_pages_read_are_taken_over_through_each_model_asked_and_the_en
     assert len(hub.sent(Capability.SEE)) == 8
 
 
+async def test_a_page_refused_in_an_earlier_asking_is_asked_again_when_the_model_is_set_back(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, REFUSED, REFUSED, "둘째 쪽", "셋째 쪽"), inbox=True) as hub:
+        await scanned(hub, "inbox", 3)
+        call = hub.provider.call
+
+        async def then_stricter(capability, *sent):
+            reply = await call(capability, *sent)
+            hub.provider.call = call
+            await policy(hub, "cloud_allowed", "local_only")
+            return reply
+        async with admin_client(hub) as client:
+            page = await client.get("/")
+            hub.provider.call = then_stricter
+            await read_again(client, page)
+            await hub.settle()
+            for route in (Route(VISION.provider, "model-b"), VISION):
+                await another_model(hub, Capability.SEE, VISION, route.model)
+                await read_again(client, await client.get("/"))
+                await hub.settle()
+            await policy(hub, "local_only", "cloud_allowed")
+            await client.post(f"/jobs/{latest(await hub.jobs(OCR)).id}/retry", headers=ORIGIN)
+            await hub.settle()
+        _, body = await current(hub)
+    assert texts(body) == [(1, "첫 쪽"), (2, "둘째 쪽"), (3, "셋째 쪽")] and len(hub.sent(Capability.SEE)) == 6
+
+
 async def test_the_text_a_failed_asking_took_over_is_gone_with_it(tmp_path):
     async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, REFUSED, "둘째 쪽"), inbox=True) as hub:
         await scanned(hub, "inbox")

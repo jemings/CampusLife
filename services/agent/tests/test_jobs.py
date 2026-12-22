@@ -344,19 +344,22 @@ SKIP_TABLE = [
 ]
 
 
+async def placed(db, state, code):
+    if state is JobState.FAILED:
+        running = await in_state(db, JobState.RUNNING)
+        return await db.write(lambda tx: jobs.finish(tx, running.id, Failed("broken", OutcomeCode.CORRUPT)))
+    if state is JobState.BLOCKED:
+        return await blocked_with(db, code)
+    if state == RELEASED:
+        return await released_with(db, code)
+    return await in_state(db, state)
+
+
 @pytest.mark.parametrize("state, code, awaiting", SKIP_TABLE, ids=[f"{state}-{code}" for state, code, _ in SKIP_TABLE])
 async def test_only_a_job_blocked_awaiting_an_approval_is_skipped_into_cancelled(db, state, code, awaiting):
     """#189 decision 3: a send held for the user's approval can be declined; a job held back by its policy, a setting
     or a conversion, one whose input went (released), and one not blocked at all, stays as it is."""
-    if state is JobState.FAILED:
-        before = await in_state(db, JobState.RUNNING)
-        before = await db.write(lambda tx: jobs.finish(tx, before.id, Failed("broken", OutcomeCode.CORRUPT)))
-    elif state is JobState.BLOCKED:
-        before = await blocked_with(db, code)
-    elif state == RELEASED:
-        before = await released_with(db, code)
-    else:
-        before = await in_state(db, state)
+    before = await placed(db, state, code)
     if state != RELEASED:
         assert (before.state, before.outcome_code if state is JobState.BLOCKED else None) == (state, code)
 
@@ -370,6 +373,23 @@ async def test_only_a_job_blocked_awaiting_an_approval_is_skipped_into_cancelled
             await db.write(lambda tx: jobs.retry(tx, before.id, now=NOW))
     else:
         assert skipped == before == await job(db, before.id)
+
+
+@pytest.mark.parametrize("state, code", [row[:2] for row in SKIP_TABLE], ids=[f"{state}-{code}" for state, code, _ in SKIP_TABLE])
+async def test_a_job_that_waits_ends_when_a_later_one_takes_its_place(db, state, code):
+    """#233: whatever it waits for; a running, finished or released job stays as it is."""
+    before = await placed(db, state, code)
+
+    ended = await db.write(lambda tx: jobs.supersede(tx, before.id, now=NOW + timedelta(hours=1)))
+
+    if state in (JobState.BLOCKED, JobState.PENDING, JobState.RETRY_WAIT):
+        assert (ended.state, ended.error, ended.next_attempt_at, ended.estimate) == (JobState.CANCELLED, jobs.SUPERSEDED, None, None)
+        assert jobs.is_superseded(ended) and await claim(db, now=NOW + timedelta(days=1)) is None
+        assert await db.read(jobs.owing_end_hooks) == []
+        with pytest.raises(NotRetryable):
+            await db.write(lambda tx: jobs.retry(tx, before.id, now=NOW))
+    else:
+        assert ended == before == await job(db, before.id) and not jobs.is_superseded(ended)
 
 
 async def test_cancelling_a_job_awaiting_an_approval_changes_nothing(db):
