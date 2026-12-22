@@ -131,7 +131,7 @@ class CardsModel(
             var recorded = Recorded.GONE
             val outcome = written { recorded = data.record(round.id, cardId, rating, at) }
             if (outcome != Written.STORED || recorded == Recorded.GONE) {
-                on(cardId, round.id) { it.copy(storing = false, failed = false) }
+                on(cardId, round.id) { it.copy(storing = false, failed = outcome.failed) }
                 return@launch
             }
             goOn(round, cardId)
@@ -176,7 +176,7 @@ class CardsModel(
         if (held.again) return
         val round = now.value.round?.takeUnless { it.storing } ?: return
         val card = round.card?.let(held::card) ?: return
-        if (card.recalls.isNotEmpty()) on(card.id, round.id) { it.copy(rated = it.rated + 1).onto(held) }
+        if (card.counts(Recalls.recallId(round.id, card.id))) on(card.id, round.id) { it.copy(rated = it.rated + 1).onto(held) }
     }
 
     /** This review at the first card after the one asked about. */

@@ -93,7 +93,7 @@ fun CardsScreen(
         if (opens) sources.citations.close()
         start()
     }
-    BackHandler(enabled = false, onBack = model::close)
+    BackHandler(enabled = round != null && cited == null, onBack = model::close)
     Panes(
         layout,
         detailOpen = cited != null || round != null,
@@ -278,7 +278,7 @@ private fun Review(
             id == null -> Ended(deck, round, actions)
             card == null -> {
                 Text(
-                    stringResource(R.string.cards_gone, round.front),
+                    stringResource(if (deck.whole) R.string.cards_gone else R.string.cards_not_here, round.front),
                     color = MaterialTheme.colorScheme.error,
                 )
                 Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
