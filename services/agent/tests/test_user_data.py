@@ -265,19 +265,6 @@ async def test_an_op_that_does_not_apply_to_the_entity_is_unsupported_entity(db,
     assert await apply(db, device, unsupported) == [{"mutation_id": unsupported["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}]
 
 
-async def test_a_create_of_an_entity_this_hub_does_not_make_yet_is_refused_and_the_rest_of_its_batch_applies(db, device):
-    """#66 PR1: the contract has recall before the Hub does."""
-    task, recall, course = mutation("create_task"), mutation("create_recall"), mutation("create_course")
-
-    refused = {"mutation_id": recall["mutation_id"], "result": "rejected", "reason": "unsupported_entity"}
-    assert await apply(db, device, recall) == [refused]
-    assert await feed(db) == []
-
-    results = await apply(db, device, task, {**recall, "mutation_id": new_id()}, {**course, "id": OTHER_ITEM})
-    assert [result["result"] for result in results] == ["applied", "rejected", "applied"]
-    assert set(rows(await feed(db), "item")) == {task["id"], OTHER_ITEM}
-
-
 async def link_capture(db, device):
     """A link Capture: no Attachment, so its own cloud_policy is the one a patch writes (#187 decision 5)."""
     capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "url": "https://example.edu/notice/42",

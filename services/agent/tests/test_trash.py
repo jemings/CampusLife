@@ -165,7 +165,7 @@ async def test_letting_an_item_go_is_audited_by_reference_only(db, device):
     [entry] = await db.read(lambda snap: audit.entries(snap, after=seen))
     assert (entry.at, entry.event, entry.subject, entry.details) == (
         instant(now), AuditEvent.TRASH_EXPIRED, f"item:{ITEM}",
-        {"relation_ids": sorted([linking["id"], tagging["id"]]), "conflict_record_ids": [late["mutation_id"]]},
+        {"relation_ids": sorted([linking["id"], tagging["id"]]), "conflict_record_ids": [late["mutation_id"]], "recall_ids": []},
     )
 
 

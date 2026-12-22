@@ -888,8 +888,8 @@ async def test_the_purge_page_shows_what_goes_asks_about_fork_notes_and_says_bac
     assert f'href="/blobs/{sha}/purge"' in captures.text
     assert page.status_code == 200
     assert "week3.pdf" in page.text and "1 Artifacts" in page.text
-    assert f'name="delete_note" value="{note_id}"' in page.text and "3주차 &lt;정리&gt;" in page.text
-    assert "Delete these Notes too?" in page.text
+    assert f'name="delete_fork" value="{note_id}"' in page.text and "3주차 &lt;정리&gt;" in page.text
+    assert "Delete these Notes and cards too?" in page.text
     assert "backup generations" in page.text.lower()
 
 
@@ -899,7 +899,7 @@ async def test_purging_from_the_local_ui_removes_the_blob_and_the_notes_chosen(t
         await log_in(client)
         sha, note_id = await a_fork_note(admin, tmp_path)
 
-        response = await client.post(f"/blobs/{sha}/purge", data={"delete_note": note_id} if chosen else {}, headers=ORIGIN)
+        response = await client.post(f"/blobs/{sha}/purge", data={"delete_fork": note_id} if chosen else {}, headers=ORIGIN)
 
         note = await admin.core.db.read(lambda snap: snap.execute("SELECT data FROM items WHERE id = ?", (note_id,)).fetchone())
         attachments = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM attachments").fetchone())
@@ -910,6 +910,26 @@ async def test_purging_from_the_local_ui_removes_the_blob_and_the_notes_chosen(t
     assert (note is None) is chosen
     if not chosen:
         assert "evidence_purged_at" in json.loads(note[0])
+
+
+async def test_the_purge_pages_ask_about_a_card_and_count_the_recalls_that_go_with_it(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        sha, note_id = await a_fork_note(admin, tmp_path)
+        note = await admin.core.db.read(lambda snap: store.get(snap, EntityRef(Entity.ITEM, note_id)))
+        card_id, recall_id = "1b4e28ba-2fa1-4d2e-883f-0016d3cca427", "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d"
+        card = {"mutation_id": card_id, "op": "create", "entity": "item", "id": card_id,
+                "data": {"kind": "flashcard", "title": "스택 <연산>", "fields": note["fields"]}}
+        recall = {"mutation_id": recall_id, "op": "create", "entity": "recall", "id": recall_id,
+                  "data": {"item_id": card_id, "rating": "good", "at": "2026-03-02T00:30:00.000Z"}}
+        assert [each["result"] for each in await mutations.apply(admin.core.db, [card, recall], admin.core.hub_device)] == ["applied"] * 2
+
+        asked = await client.get(f"/blobs/{sha}/purge")
+        purged = await client.post(f"/blobs/{sha}/purge", data={"delete_fork": card_id}, headers=ORIGIN)
+
+    assert f'value="{card_id}"> 스택 &lt;연산&gt; (card)</label>' in asked.text and "3주차 &lt;정리&gt;</label>" in asked.text
+    assert "1 Notes and cards and 1 recalls" in purged.text
+    assert "1 Notes and cards stay, marked as having lost their evidence." in purged.text
 
 
 async def test_purging_from_the_local_ui_stops_a_job_running_on_what_goes(tmp_path):
