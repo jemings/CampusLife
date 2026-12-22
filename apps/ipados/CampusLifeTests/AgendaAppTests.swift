@@ -1,5 +1,6 @@
 import CampusLifeKit
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import Wire
@@ -52,9 +53,18 @@ final class AgendaAppTests {
         @MainActor func end(_ id: UIBackgroundTaskIdentifier) { steps.append("end \(id.rawValue)") }
     }
 
+    /// What VoiceOver was told, in order.
+    @MainActor
+    final class Told {
+        private(set) var texts: [String] = []
+
+        func tell(_ text: String) { texts.append(text) }
+    }
+
     static let task = UITestHub.task
 
     let checkTime = CheckTime()
+    let told = Told()
     let inbox: URL
     let directory: URL
     let parts: Parts
@@ -75,7 +85,7 @@ final class AgendaAppTests {
         presenter = AlarmPresenter(routes: ItemRoutes())
         services = AppServices(
             parts: parts, opened: launch.inbox, wake: Wake(), routes: presenter.routes, now: { clock.now }, timer: AsleepTimer(),
-            checkTime: checkTime, permission: { .refused }
+            checkTime: checkTime, announcer: Announcer(post: { [told] in told.tell($0) }), permission: { .refused }
         )
     }
 
@@ -136,8 +146,8 @@ final class AgendaAppTests {
 
     /// A tap that launched the app waits until a window is in front; the second window finds nothing left to open.
     @Test func aTappedRemindersItemIsTakenByOneWindowInFrontAndAClasssLeadsNowhere() {
-        let first = WindowText(routes: services.routes)
-        let second = WindowText(routes: services.routes)
+        let first = WindowText(routes: services.routes, announcer: services.announcer)
+        let second = WindowText(routes: services.routes, announcer: services.announcer)
         presenter.tapped("class:\(Self.task):1772496000000")
         #expect(first.take(inFront: true) == nil)
 
@@ -150,10 +160,10 @@ final class AgendaAppTests {
 
     /// The text typed in one window holds back that window alone.
     @Test func theItemWaitsForTheTextOfTheWindowItIsTypedInAndAnotherWindowTakesIt() {
-        let writing = WindowText(routes: services.routes)
-        let other = WindowText(routes: services.routes)
+        let writing = WindowText(routes: services.routes, announcer: services.announcer)
+        let other = WindowText(routes: services.routes, announcer: services.announcer)
         let note = UUID()
-        writing.set(note, typed: true)
+        writing.changed(note)
 
         presenter.tapped("reminder:\(Self.task):1772496000000")
         #expect(writing.take(inFront: true) == nil)
@@ -161,23 +171,28 @@ final class AgendaAppTests {
 
         presenter.tapped("reminder:\(Self.task):1772496000000")
         #expect(writing.take(inFront: true) == nil)
-        writing.set(note, typed: false)
+        writing.closed(note)
         #expect(writing.take(inFront: true) == Self.task)
     }
 
     /// The file is taken in either way; the window with text says so and stays.
     @Test func aFileOpenedInAWindowWithTextIsTakenInAndTheWindowSaysSoAndStays() async throws {
-        let window = WindowText(routes: services.routes)
+        let window = WindowText(routes: services.routes, announcer: services.announcer)
         let editor = UUID()
         let file = inbox.appending(path: "합성.txt", directoryHint: .notDirectory)
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-        window.set(editor, typed: true)
+        window.changed(editor)
 
         try Data("synthetic".utf8).write(to: file)
         #expect(!window.open(file, with: services))
         #expect(try await eventually { window.received == .kept })
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        window.set(editor, typed: false)
+        #expect(told.texts == ["다른 앱에서 연 파일을 담았습니다. \"수집\"에 있습니다."])
+
+        try Data("synthetic 1".utf8).write(to: file)
+        #expect(!window.open(file, with: services))
+        #expect(try await eventually { told.texts.count == 2 })
+        window.closed(editor)
         #expect(window.received == nil)
 
         try Data("synthetic 2".utf8).write(to: file)
@@ -203,6 +218,7 @@ final class AgendaAppTests {
         #expect(try await eventually { bucket() == .today })
         let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
         let window = services.agenda.window()
+        window.enter()
         let link = parts.link
         let taken = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
@@ -216,7 +232,7 @@ final class AgendaAppTests {
         #expect(checkTime.steps.isEmpty)
 
         window.check(row)
-        #expect(window.state.line(over: services.agenda.state) == .storing(title: "트리 복습"))
+        #expect(says(window) == "'트리 복습' 저장하는 중")
         #expect(try await eventually { checkTime.steps == ["begin"] })
         checkTime.expired?()
         #expect(checkTime.steps == ["begin", "end 7"])
@@ -225,7 +241,126 @@ final class AgendaAppTests {
 
         release.signal()
         #expect(try await eventually { checkTime.steps == ["begin", "end 7", "begin", "end 7"] })
-        #expect(try await eventually { window.state.line(over: services.agenda.state) == .stored(title: "트리 복습") })
+        #expect(try await eventually { says(window) == "'트리 복습' 끝냄으로 표시했습니다." })
+    }
+
+    static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
+
+    /// What window says under its list.
+    func says(_ window: AgendaWindowScreen) -> String? {
+        window.state.line(over: services.agenda.state).map(AgendaRows.text)
+    }
+
+    /// "할 일" of window drawn on the simulator's screen, as in a window of the app in phase.
+    func draw(_ window: AgendaWindowScreen, in phase: ScenePhase) -> AnyView {
+        AnyView(
+            AgendaView(
+                screen: services.agenda, window: window, conflicts: services.conflicts, announcer: services.announcer, toConflict: { _ in }
+            )
+            .environment(\.scenePhase, phase)
+        )
+    }
+
+    func show(_ view: AnyView) throws -> (UIWindow, UIHostingController<AnyView>) {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let shown = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: view)
+        shown.rootViewController = host
+        shown.isHidden = false
+        return (shown, host)
+    }
+
+    /// #219 re-review 7: two windows show the line of one check not stored, and VoiceOver is told once; the same check
+    /// failing again is told again. The window that drew it shows it no more once left.
+    @Test func eachFailureIsToldOnceThoughTwoWindowsShowItAndItsLineGoesWithTheWindowThatDrewIt() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        first.enter()
+        second.enter()
+        let shown = [try show(draw(first, in: .active)), try show(draw(second, in: .active))]
+        defer { shown.forEach { $0.0.isHidden = true } }
+        let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
+
+        first.check(row)
+        #expect(try await eventually { says(second) == failed && !told.texts.isEmpty })
+        #expect(told.texts == [failed])
+
+        first.check(row)
+        #expect(try await eventually { told.texts.count >= 2 })
+        #expect(told.texts == [failed, failed])
+
+        first.leave()
+        first.enter()
+        #expect(says(first) == nil)
+        #expect(says(second) == failed)
+    }
+
+    /// Nobody hears what is said while the app is behind: it is told as the window comes to the front.
+    @Test func aFailureThatCameWhileTheAppWasBehindIsToldAsItComesToTheFront() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .background))
+        defer { shown.isHidden = true }
+
+        window.check(row)
+        #expect(try await eventually { says(window) != nil && services.agenda.state.storing.isEmpty })
+        host.view.layoutIfNeeded()
+        #expect(told.texts.isEmpty)
+
+        host.rootView = draw(window, in: .active)
+        #expect(try await eventually { !told.texts.isEmpty })
+        #expect(told.texts == ["'트리 복습' 저장하지 못했습니다. 다시 누르세요."])
+    }
+
+    /// #219 re-review 6: VoiceOver is told that an Item waits, once for each reminder tapped, by a window in front alone.
+    @Test func anItemThatWaitsIsToldOnceForEachTapThoughTwoWindowsKeepItWaiting() async throws {
+        let first = WindowText(routes: services.routes, announcer: services.announcer)
+        let second = WindowText(routes: services.routes, announcer: services.announcer)
+        first.changed(UUID())
+        second.changed(UUID())
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(first.take(inFront: false) == nil)
+        await turn()
+        #expect(told.texts.isEmpty)
+        #expect(first.take(inFront: true) == nil)
+        #expect(second.take(inFront: true) == nil)
+        await turn()
+        #expect(first.take(inFront: true) == nil)
+        await turn()
+        #expect(told.texts == ["알림의 항목이 기다립니다. 저장하거나 버리면 엽니다."])
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(first.take(inFront: true) == nil)
+        await turn()
+        #expect(told.texts.count == 2)
+    }
+
+    /// An Item another window opens at once does not wait, so nobody is told so.
+    @Test func anItemAnotherWindowTakesIsNotToldToWait() async throws {
+        let writing = WindowText(routes: services.routes, announcer: services.announcer)
+        let other = WindowText(routes: services.routes, announcer: services.announcer)
+        writing.changed(UUID())
+
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(writing.take(inFront: true) == nil)
+        #expect(other.take(inFront: true) == Self.task)
+        await turn()
+
+        #expect(told.texts.isEmpty)
+    }
+
+    /// What the main actor was asked to do by now is done.
+    func turn() async {
+        await Task { @MainActor in }.value
     }
 
     nonisolated static func wait(for semaphore: DispatchSemaphore) -> Bool {
@@ -233,12 +368,12 @@ final class AgendaAppTests {
     }
 
     @Test func theLineNamesTheItemAndVoiceOverHearsItOnceTheCheckIsStoredOrFailed() {
-        #expect(AgendaRows.text(.storing(title: "보고서")) == "'보고서' 저장하는 중")
-        #expect(AgendaRows.announcement(.storing(title: "보고서")) == nil)
-        #expect(AgendaRows.text(.stored(title: "보고서")) == "'보고서' 끝냄으로 표시했습니다.")
-        #expect(AgendaRows.announcement(.stored(title: "보고서"))?.contains("되돌리기") == true)
-        #expect(AgendaRows.text(.failed(title: "보고서")) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
-        #expect(AgendaRows.announcement(.failed(title: "보고서")) == AgendaRows.text(.failed(title: "보고서")))
+        #expect(AgendaRows.text(.storing(Self.press("보고서"))) == "'보고서' 저장하는 중")
+        #expect(AgendaRows.announcement(.storing(Self.press("보고서"))) == nil)
+        #expect(AgendaRows.text(.stored(Self.press("보고서"))) == "'보고서' 끝냄으로 표시했습니다.")
+        #expect(AgendaRows.announcement(.stored(Self.press("보고서")))?.contains("되돌리기") == true)
+        #expect(AgendaRows.text(.failed(Self.press("보고서"))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.announcement(.failed(Self.press("보고서"))) == AgendaRows.text(.failed(Self.press("보고서"))))
     }
 
     @Test func theRowSaysWhatItIsWhenAndThatItIsCancelled() async throws {

@@ -133,7 +133,7 @@ struct RootView: View {
         lectures = services.lectures
         routes = services.routes
         _agenda = StateObject(wrappedValue: services.agenda.window())
-        _text = StateObject(wrappedValue: WindowText(routes: services.routes))
+        _text = StateObject(wrappedValue: WindowText(routes: services.routes, announcer: services.announcer))
     }
 
     var body: some View {
@@ -152,10 +152,13 @@ struct RootView: View {
                     go(.materials)
                 }, toItem: open(item:))
             case .agenda:
-                AgendaView(screen: services.agenda, window: agenda, conflicts: services.conflicts, toConflict: { id in
-                    conflictFocus = id
-                    go(.conflicts)
-                })
+                AgendaView(
+                    screen: services.agenda, window: agenda, conflicts: services.conflicts, announcer: services.announcer,
+                    toConflict: { id in
+                        conflictFocus = id
+                        go(.conflicts)
+                    }
+                )
             case .lectures:
                 LecturesView(
                     screen: services.lectures, focus: $lectureFocus,

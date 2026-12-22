@@ -19,9 +19,11 @@ import Wire
 /// suggestion.accept and dismiss; "drops-first-excerpt" adds to the Suggestion's evidence a web page whose extraction
 /// it has, and answers the first fetch of that extraction's body 503; "refuses-captures" rejects every capture.commit;
 /// "takes-no-uploads" answers every upload request 404, as before it took any; "conflicts-on-task" adds an open conflict
-/// on the task's progress. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in place of the system's
-/// file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin notification laterName:
-/// "tap" is a tap on the notification of the task's reminder, "open" another app's synthetic PDF opened in this one.
+/// on the task's progress; "full-disk" is this device's: once paired, nothing more goes into its Outbox. With
+/// -UITestHubPicks pdf the import takes a synthetic two-page PDF in place of the system's file picker. With
+/// -UITestHubLater the app does one thing each time the test posts the Darwin notification laterName: "tap" is a tap on
+/// the notification of the task's reminder, "open" another app's synthetic PDF opened in this one, and "pass" the start of
+/// a pass that holds the store and, the next time, its end.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -34,11 +36,31 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case refusesCaptures = "refuses-captures"
         case takesNoUploads = "takes-no-uploads"
         case conflictsOnTask = "conflicts-on-task"
+        case fullDisk = "full-disk"
     }
 
     enum Later: String {
         case tap
         case open
+        case pass
+    }
+
+    /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
+    /// alone.
+    private final class LongPass: @unchecked Sendable {
+        var link: DeviceLink?
+        private let end = DispatchSemaphore(value: 0)
+        private var holds = false
+
+        func toggle() {
+            holds.toggle()
+            guard holds else {
+                end.signal()
+                return
+            }
+            guard let link else { return }
+            DispatchQueue.global().async { [end] in try? link.betweenPasses { end.wait() } }
+        }
     }
 
     /// The UI test runs in a process of its own: a Darwin notification is what reaches this one when the test says.
@@ -136,17 +158,20 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             clock = { (try? Instant(millisecondsSinceEpoch: Instant.current().millisecondsSinceEpoch + ahead)) ?? .current() }
         }
         let inbox = directory.appending(path: "Inbox", directoryHint: .isDirectory)
+        let pass = LongPass()
         if let later {
             guard let later = Later(rawValue: later) else { throw OpenFailure(description: "no UI test later \(later)") }
-            listen(for: later, inbox: inbox)
+            listen(for: later, inbox: inbox, pass: pass)
         }
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
             transports: Transports(pairing: hub, hub: { hub }),
             started: { parts in
+                pass.link = parts.link
                 guard scenario == .seeded else { return }
                 _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
+                if trouble == .fullDisk { try? parts.link.betweenPasses { try fillTheDisk(in: directory) } }
             },
             took: { hub.tookEdits() },
             inbox: inbox,
@@ -156,11 +181,20 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         )
     }
 
-    private static func listen(for later: Later, inbox: URL) {
+    /// Each write to the Outbox of the store in directory fails from now on, as on a full disk; what the Hub sends is kept.
+    static func fillTheDisk(in directory: URL) throws {
+        try SQLiteConnection(path: directory.appending(path: "store.db").path).execute(script: """
+            PRAGMA busy_timeout = 5000;
+            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+    }
+
+    private static func listen(for later: Later, inbox: URL, pass: LongPass) {
         NotificationCenter.default.addObserver(forName: Notification.Name(laterName), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 switch later {
                 case .tap: AlarmPresenter.shared.tapped("reminder:\(task):1772665200000")
+                case .pass: pass.toggle()
                 case .open:
                     let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)
                     try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)

@@ -66,30 +66,42 @@ struct ItemRouteTests {
         let note = UUID()
         let conflict = UUID()
         var text = UnsavedText()
-        text.set(note, typed: true)
-        text.set(note, typed: true)
-        text.set(conflict, typed: true)
+        text.changed(note)
+        text.changed(note)
+        text.changed(conflict)
         var route = ItemRoute()
         route.ask(Self.item)
 
         #expect(route.take(inFront: true, over: text) == nil)
-        text.set(note, typed: false)
+        text.closed(note)
         #expect(route.take(inFront: true, over: text) == nil)
         #expect(route.waiting == Self.item)
-        text.set(conflict, typed: false)
-        text.set(conflict, typed: false)
+        text.closed(conflict)
+        text.closed(conflict)
         #expect(route.take(inFront: true, over: text) == Self.item)
     }
 
     @Test func aWindowWithNoneTakesTheWayAnotherWindowsTextKeepsWaiting() {
         var writing = UnsavedText()
-        writing.set(UUID(), typed: true)
+        writing.changed(UUID())
         var route = ItemRoute()
         route.ask(Self.item)
 
         #expect(route.take(inFront: true, over: writing) == nil)
         #expect(route.take(inFront: true, over: UnsavedText()) == Self.item)
         #expect(route.waiting == nil)
+    }
+
+    /// #219 re-review 6: a second reminder of the Item that waits is another way, told again.
+    @Test func aWayAskedForAgainIsAnotherThoughItLeadsToTheSameItem() {
+        var route = ItemRoute()
+        route.ask(Self.item)
+        let first = route
+
+        route.ask(Self.item)
+
+        #expect(route != first)
+        #expect(route.waiting == first.waiting)
     }
 
     @Test func aWayDroppedOpensNothingAndTheNextOneDoes() {

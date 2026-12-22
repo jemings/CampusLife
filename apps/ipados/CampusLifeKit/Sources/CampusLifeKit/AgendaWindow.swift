@@ -15,18 +15,23 @@ public final class AgendaWindow: @unchecked Sendable {
         /// The one line under the list. A check that was not stored comes before one that can be taken back: it is the one
         /// the user has to do again.
         public func line(over list: AgendaModel.State) -> Line? {
-            if let failure = list.checkFailed, failure.number != leftFailure { return .failed(title: failure.title) }
-            return lastCheck.map { $0.phase == .storing ? .storing(title: $0.row.title) : .stored(title: $0.row.title) }
+            if let failure = list.checkFailed, failure.number != leftFailure {
+                return .failed(AgendaModel.Press(title: failure.title, number: 0))
+            }
+            return lastCheck.map {
+                let press = AgendaModel.Press(title: $0.row.title, number: 0)
+                return $0.phase == .storing ? .storing(press) : .stored(press)
+            }
         }
     }
 
     public enum Line: Sendable, Hashable {
-        /// title's check waits to be stored, and can be taken back.
-        case storing(title: String)
-        /// title's check is stored, and can be taken back.
-        case stored(title: String)
-        /// A write of title's progress was not stored.
-        case failed(title: String)
+        /// The check waits to be stored, and can be taken back.
+        case storing(AgendaModel.Press)
+        /// The check is stored, and can be taken back.
+        case stored(AgendaModel.Press)
+        /// What was pressed was not stored.
+        case failed(AgendaModel.Press)
     }
 
     /// "되돌리기" is "right after" its check (#117 decision 4): while it waits to be stored, and from then until a time on the
@@ -77,6 +82,12 @@ public final class AgendaWindow: @unchecked Sendable {
     public func close() {
         update { $0.openItem = nil }
     }
+
+    /// "할 일" comes on screen in this window.
+    public func enter() {}
+
+    /// The list of this window drew line under it.
+    public func showed(_ line: Line?) {}
 
     /// "할 일" is left in this window: the check is no longer "right after", and the line of one not stored was seen.
     public func leave() {

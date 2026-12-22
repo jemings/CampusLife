@@ -80,6 +80,7 @@ final class AgendaModelTests {
         work = OrderedStoreWork(gate: gate)
         model = AgendaModel(data: store.items, work: work, now: { clock.now }, timer: timer)
         window = model.window()
+        window.enter()
     }
 
     // MARK: the check and its seen
@@ -352,36 +353,62 @@ final class AgendaModelTests {
     @Test func theLineOfACheckNotStoredGoesWithTheWindowThatIsLeft() throws {
         try pull(task(Self.task, "보고서", "planned"))
         let second = model.window()
+        second.enter()
         try fillTheDisk()
         window.check(try row(Self.task))
         work.idle()
         #expect(fails(in: window))
+        look(at: window, second)
 
         window.leave()
 
         #expect(!fails(in: window))
+        window.enter()
+        #expect(!fails(in: window))
         #expect(fails(in: second))
+        second.leave()
+        second.enter()
+        #expect(!fails(in: second))
+    }
+
+    /// #219 re-review 5: seen in one window, it is not told again in one that opens "할 일" later, made by then or not.
+    @Test func aFailureSeenAndLeftDoesNotComeBackInAWindowThatOpensTheListLater() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let elsewhere = model.window()
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        look(at: window)
+        window.leave()
+
+        let later = model.window()
+        later.enter()
+        elsewhere.enter()
+
+        #expect(!fails(in: later))
+        #expect(!fails(in: elsewhere))
     }
 
     /// #219 review 3 and 6: one line at a time, and it says stored only of what is.
     @Test func theLineSaysTheCheckWaitsThenThatItIsStoredAndAFailureAlone() throws {
         try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
         let second = model.window()
-        #expect(window.state.line(over: model.state) == nil)
+        second.enter()
+        #expect(says(window) == nil)
         gate.hold()
         window.check(try row(Self.task))
-        #expect(window.state.line(over: model.state) == .storing(title: "보고서"))
-        #expect(second.state.line(over: model.state) == nil)
+        #expect(says(window) == .storing("보고서"))
+        #expect(says(second) == nil)
         gate.release()
         work.idle()
-        #expect(window.state.line(over: model.state) == .stored(title: "보고서"))
+        #expect(says(window) == .stored("보고서"))
 
         try fillTheDisk()
         second.check(try row(Self.other))
         work.idle()
 
-        #expect(window.state.line(over: model.state) == .failed(title: "읽기"))
-        #expect(second.state.line(over: model.state) == .failed(title: "읽기"))
+        #expect(says(window) == .failed("읽기"))
+        #expect(says(second) == .failed("읽기"))
     }
 
     /// A write that fails after its window was left is told when the user comes back.
@@ -391,12 +418,177 @@ final class AgendaModelTests {
         gate.hold()
         window.check(try row(Self.task))
         window.leave()
-        #expect(window.state.line(over: model.state) == nil)
+        #expect(says(window) == nil)
 
         gate.release()
         work.idle()
+        window.enter()
 
-        #expect(window.state.line(over: model.state) == .failed(title: "보고서"))
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// #219 re-review 1: from another section to a third, "할 일" is not what is left, so nothing on it was seen.
+    @Test func aFailureThatCameWhileAwayIsStillSaidAfterMovingBetweenOtherSections() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        gate.hold()
+        window.check(try row(Self.task))
+        window.leave()
+        gate.release()
+        work.idle()
+
+        window.leave()
+        window.enter()
+
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// The Item open over the list hides the line, so leaving from there leaves nothing seen; one that was on the list
+    /// before the Item opened was.
+    @Test func aFailureThatCameBehindTheItemOpenOverTheListIsSaidOnceTheListShows() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        gate.hold()
+        window.check(try row(Self.task))
+        window.open(Self.task)
+        gate.release()
+        work.idle()
+        #expect(says(window) == nil)
+        look(at: window)
+        window.leave()
+        window.enter()
+        window.close()
+        #expect(says(window) == .failed("보고서"))
+
+        look(at: window)
+        window.open(Self.task)
+        window.leave()
+        window.enter()
+        window.close()
+        #expect(says(window) == nil)
+    }
+
+    /// #219 re-review 12.
+    @Test func aFailureAfterOneThatWasLeftIsSaid() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        look(at: window)
+        window.leave()
+        window.enter()
+
+        window.check(try row(Self.other))
+        work.idle()
+
+        #expect(says(window) == .failed("읽기"))
+    }
+
+    /// #219 re-review 3: the later of a check and a failure has the line; a failure not seen comes back after.
+    @Test func aStoredCheckCanBeTakenBackThoughTheOneBeforeItFailedWhichIsSaidAfterwards() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+        try failWrites(of: Self.task)
+        gate.hold()
+        window.check(try row(Self.task))
+        window.check(try row(Self.other))
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed")])
+        #expect(says(window) == .stored("읽기"))
+        try pass(milliseconds: 10_000)
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// A check of another row does not end the line of one that failed before it, and neither does taking it back.
+    @Test func aFailureShownBeforeTheNextCheckComesBackAsThatOneIsTakenBack() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+        try failWrites(of: Self.task)
+        window.check(try row(Self.task))
+        work.idle()
+        look(at: window)
+
+        window.check(try row(Self.other))
+        work.idle()
+        #expect(says(window) == .stored("읽기"))
+        window.undoCheck()
+
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// Two checks that waited both fail: the last is on the line, and the one before it once the last is seen or stored.
+    @Test func theFailureBehindAnotherIsSaidOnceThatOneIsSeenAndLeft() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+        try fillTheDisk()
+        gate.hold()
+        window.check(try row(Self.task))
+        window.check(try row(Self.other))
+        gate.release()
+        work.idle()
+        #expect(says(window) == .failed("읽기"))
+        look(at: window)
+
+        window.leave()
+        window.enter()
+
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// #219 re-review 7: the second is another line though it names the same Item, so it is told too.
+    @Test func twoFailuresOfOneItemInARowAreTwoLines() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        let first = window.state.line(over: model.state)
+
+        window.check(try row(Self.task))
+        work.idle()
+
+        #expect(says(window) == .failed("보고서"))
+        #expect(window.state.line(over: model.state) != first)
+    }
+
+    /// #219 re-review 4: neither write is stored, and the row is as the user wants it.
+    @Test func aCheckTakenBackWhileItWaitedIsNotAskedForAgainAsItFails() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        gate.hold()
+        window.check(try row(Self.task))
+        window.undoCheck()
+        gate.release()
+        work.idle()
+
+        #expect(says(window) == nil)
+        #expect(try !row(Self.task).checked)
+    }
+
+    /// The check is stored and what takes it back is not: the row stays checked against the user's wish.
+    @Test func anUndoThatIsNotStoredIsSaid() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+        work.idle()
+        try fillTheDisk()
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try row(Self.task).checked)
+        #expect(says(window) == .failed("보고서"))
+    }
+
+    /// Another device did what this one could not store, or threw the Item away: there is nothing left to press again.
+    @Test(arguments: [true, false])
+    func aFailureEndsAsItsItemIsDoneOrGoneByAnotherDevice(_ done: Bool) throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(says(window) == .failed("보고서"))
+
+        try pull(done ? task(Self.task, "보고서", "completed") : Change(entity: .item, id: Self.task, rev: rev + 1, deleted: true))
+
+        #expect(says(window) == nil)
     }
 
     /// Stored is what the write said, though the Items cannot be read back.
@@ -409,7 +601,7 @@ final class AgendaModelTests {
 
         #expect(model.state.unread != nil)
         #expect(model.state.storing.isEmpty)
-        #expect(window.state.line(over: model.state) == .stored(title: "보고서"))
+        #expect(says(window) == .stored("보고서"))
         #expect(try sent() == [set("planned", "completed")])
     }
 
@@ -436,7 +628,7 @@ final class AgendaModelTests {
         window.check(drawn)
         work.idle()
 
-        #expect(window.state.line(over: model.state) == .failed(title: "보고서"))
+        #expect(says(window) == .failed("보고서"))
         #expect(window.state.lastCheck == nil)
         #expect(try sent().isEmpty)
         #expect(try !row(Self.task).checked)
@@ -444,9 +636,9 @@ final class AgendaModelTests {
 
         try store.db.connection.execute(script: "DROP TRIGGER full;")
         window.check(drawn)
-        #expect(model.state.checkFailed == nil)
+        #expect(!fails(in: window))
         work.idle()
-        #expect(model.state.checkFailed == nil)
+        #expect(!fails(in: window))
         #expect(try sent() == [set("planned", "completed")])
     }
 
@@ -459,7 +651,7 @@ final class AgendaModelTests {
         window.check(drawn)
         work.idle()
 
-        #expect(model.state.checkFailed == nil)
+        #expect(!fails(in: window))
         #expect(window.state.lastCheck == nil)
         #expect(try sent().isEmpty)
         #expect(model.state.list?.rows.isEmpty == true)
@@ -599,6 +791,20 @@ final class AgendaModelTests {
         #expect(try sent() == [set("in_progress", "completed"), set("completed", "in_progress")])
     }
 
+    /// #219 re-review 12.
+    @Test func aScreenReaderTurnedOnWhileACheckWaitsDoesNotSayItIsStored() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        gate.hold()
+        window.check(try row(Self.task))
+
+        window.screenReader(isOn: true)
+
+        #expect(says(window) == .storing("보고서"))
+        gate.release()
+        work.idle()
+        #expect(says(window) == .stored("보고서"))
+    }
+
     @Test func anUndoPressedAfterItsWhileOnTheClockSendsNothingThoughTheTimerHasNotRun() throws {
         try pull(task(Self.task, "보고서", "planned"))
         window.check(try row(Self.task))
@@ -614,15 +820,45 @@ final class AgendaModelTests {
 
     // MARK: -
 
+    /// A line by the title it names, without the number of its press.
+    private enum Says: Equatable {
+        case storing(String)
+        case stored(String)
+        case failed(String)
+    }
+
+    /// What window says under its list.
+    private func says(_ window: AgendaWindow) -> Says? {
+        switch window.state.line(over: model.state) {
+        case nil: nil
+        case .storing(let press)?: .storing(press.title)
+        case .stored(let press)?: .stored(press.title)
+        case .failed(let press)?: .failed(press.title)
+        }
+    }
+
     /// Whether window says a check was not stored.
     private func fails(in window: AgendaWindow) -> Bool {
-        if case .failed = window.state.line(over: model.state) { true } else { false }
+        if case .failed = says(window) { true } else { false }
+    }
+
+    /// Each window's list is drawn as it stands, and says so as the app's does.
+    private func look(at windows: AgendaWindow...) {
+        for window in windows { window.showed(window.state.line(over: model.state)) }
     }
 
     /// Each write to the Outbox fails, as on a full disk.
     private func fillTheDisk() throws {
         try store.db.connection.execute(script: """
             CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+    }
+
+    /// Each write of the Item id fails, and no other.
+    private func failWrites(of id: String) throws {
+        try store.db.connection.execute(script: """
+            CREATE TRIGGER one BEFORE INSERT ON mutation_outbox WHEN NEW.body LIKE '%\(id)%'
+            BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
             """)
     }
 

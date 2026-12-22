@@ -28,6 +28,17 @@ public final class AgendaModel: @unchecked Sendable {
         }
     }
 
+    /// One press of a row: its title, and the number of the write it asked for, which tells two presses of one title apart.
+    public struct Press: Sendable, Hashable {
+        public let title: String
+        public let number: Int
+
+        public init(title: String, number: Int) {
+            self.title = title
+            self.number = number
+        }
+    }
+
     /// A write that was not stored, by the title of the row pressed.
     public struct Failure: Sendable, Hashable {
         public let title: String

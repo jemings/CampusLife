@@ -1,4 +1,3 @@
-import Accessibility
 import CampusLifeKit
 import SwiftUI
 import Wire
@@ -8,6 +7,7 @@ struct AgendaView: View {
     @ObservedObject var screen: AgendaScreen
     @ObservedObject var window: AgendaWindowScreen
     @ObservedObject var conflicts: ConflictsScreen
+    let announcer: Announcer
     let toConflict: (String) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -25,7 +25,7 @@ struct AgendaView: View {
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         .onChange(of: window.state.line(over: screen.state)) { _, line in
-            if let line, let said = AgendaRows.announcement(line) { AccessibilityNotification.Announcement(said).post() }
+            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
         }
     }
 
@@ -134,9 +134,9 @@ struct AgendaRows: View {
 
     static func text(_ line: AgendaWindow.Line) -> String {
         switch line {
-        case .storing(let title): "'\(title)' 저장하는 중"
-        case .stored(let title): "'\(title)' 끝냄으로 표시했습니다."
-        case .failed(let title): "'\(title)' 저장하지 못했습니다. 다시 누르세요."
+        case .storing(let press): "'\(press.title)' 저장하는 중"
+        case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다."
+        case .failed(let press): "'\(press.title)' 저장하지 못했습니다. 다시 누르세요."
         }
     }
 

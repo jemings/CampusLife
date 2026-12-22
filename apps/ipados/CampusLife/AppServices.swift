@@ -25,6 +25,7 @@ final class AppServices {
     let agenda: AgendaScreen
     /// The way from a tapped notification to its Item.
     let routes: ItemRoutes
+    let announcer: Announcer
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
@@ -48,6 +49,7 @@ final class AppServices {
         parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
         routes: ItemRoutes = AlarmPresenter.shared.routes, now: @escaping @Sendable () -> Instant = { Instant.current() },
         timer: any PassTimer = QueueTimer(), checkTime: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check"),
+        announcer: Announcer = Announcer(),
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -67,6 +69,7 @@ final class AppServices {
             model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer), time: checkTime
         )
         self.routes = routes
+        self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(

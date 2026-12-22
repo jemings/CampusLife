@@ -10,14 +10,19 @@ final class WindowText: ObservableObject {
     /// How taking in the file opened here meanwhile went, until the text is gone.
     @Published private(set) var received: CaptureScreen.Notice?
     let routes: ItemRoutes
+    private let announcer: Announcer
 
-    init(routes: ItemRoutes) {
+    init(routes: ItemRoutes, announcer: Announcer) {
         self.routes = routes
+        self.announcer = announcer
     }
 
-    /// editor has typed text not saved, or has none any more.
-    func set(_ editor: UUID, typed: Bool) {
-        unsaved.set(editor, typed: typed)
+    /// The user changed the text of editor.
+    func changed(_ editor: UUID) { unsaved.changed(editor) }
+
+    /// editor closed, its text saved or thrown away.
+    func closed(_ editor: UUID) {
+        unsaved.closed(editor)
         if unsaved.isEmpty { received = nil }
     }
 
@@ -31,6 +36,12 @@ final class WindowText: ObservableObject {
             self.received = notice
         }
         return unsaved.isEmpty
+    }
+
+    static let waiting = "알림의 항목이 기다립니다. 저장하거나 버리면 엽니다."
+
+    static func text(_ received: CaptureScreen.Notice) -> String {
+        received == .kept ? "다른 앱에서 연 파일을 담았습니다. \"수집\"에 있습니다." : "다른 앱에서 연 파일: \(CaptureView.text(received))"
     }
 }
 
@@ -47,9 +58,10 @@ private struct KeptText: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { window.set(editor, typed: typed) }
-            .onChange(of: typed) { _, typed in window.set(editor, typed: typed) }
-            .onDisappear { window.set(editor, typed: false) }
+            .onChange(of: typed, initial: true) { _, typed in
+                if typed { window.changed(editor) } else { window.closed(editor) }
+            }
+            .onDisappear { window.closed(editor) }
             .safeAreaInset(edge: .bottom) {
                 if typed { WaitingLines(window: window, routes: window.routes) }
             }
@@ -66,7 +78,7 @@ private struct WaitingLines: View {
             VStack(alignment: .leading) {
                 if routes.route.waiting != nil {
                     HStack {
-                        Text("알림의 항목이 기다립니다. 저장하거나 버리면 엽니다.")
+                        Text(WindowText.waiting)
                             .accessibilityIdentifier("window.waiting")
                         Spacer()
                         Button("열지 않기") { routes.drop() }
@@ -74,7 +86,7 @@ private struct WaitingLines: View {
                     }
                 }
                 if let received = window.received {
-                    Text(Self.text(received))
+                    Text(WindowText.text(received))
                         .accessibilityIdentifier("window.received")
                 }
             }
@@ -82,9 +94,5 @@ private struct WaitingLines: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.bar)
         }
-    }
-
-    private static func text(_ received: CaptureScreen.Notice) -> String {
-        received == .kept ? "다른 앱에서 연 파일을 담았습니다. \"수집\"에 있습니다." : "다른 앱에서 연 파일: \(CaptureView.text(received))"
     }
 }

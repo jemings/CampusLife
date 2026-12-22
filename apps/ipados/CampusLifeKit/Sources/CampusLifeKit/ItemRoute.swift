@@ -29,9 +29,14 @@ public struct UnsavedText: Sendable, Hashable {
 
     public var isEmpty: Bool { editors.isEmpty }
 
-    /// editor has typed text not saved, or has none any more, as once it is saved, thrown away or closed.
-    public mutating func set(_ editor: UUID, typed: Bool) {
-        if typed { editors.insert(editor) } else { editors.remove(editor) }
+    /// The user changed the text of editor.
+    public mutating func changed(_ editor: UUID) {
+        editors.insert(editor)
+    }
+
+    /// editor closed, its text saved or thrown away.
+    public mutating func closed(_ editor: UUID) {
+        editors.remove(editor)
     }
 }
 

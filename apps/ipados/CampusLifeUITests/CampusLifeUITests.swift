@@ -6,7 +6,8 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row, and the
-/// original of a sent file freed after its warning, and what a tapped reminder and a file opened here do to typed text.
+/// original of a sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, and
+/// a check that fails while the user is elsewhere.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -318,6 +319,31 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
     }
 
+    /// #219 re-review 1: a check that fails while the user is elsewhere is told as they come back, whichever sections they
+    /// went through, and no more once they saw it and left.
+    func testACheckThatFailsWhileTheUserIsElsewhereIsSaidOnReturnAndNoMoreOnceSeen() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "agenda")
+        let check = app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch
+        expect(app, check, "the task is not on the list")
+        comes()
+        check.tap()
+        expect(app, element(app, "agenda.answer"), "the check does not wait for the pass")
+
+        open(app, section: "notes")
+        comes()
+        open(app, section: "inbox")
+        expect(app, element(app, "inbox.accept"), "the pass did not end")
+        open(app, section: "agenda")
+        let failed = element(app, "agenda.failed")
+        expect(app, failed, "the check that failed was never said")
+
+        open(app, section: "notes")
+        open(app, section: "agenda")
+        expect(app, check, "the list does not come back")
+        XCTAssertTrue(eventually { !failed.exists }, "a failure seen and left is said again")
+    }
+
     /// The app against the seeded Hub, on the day the task is due, doing later each time comes(_:) says.
     func launch(later: String? = nil, trouble: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
@@ -408,6 +434,27 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertFalse(element(app, "note.title").exists)
     }
 
+    /// #219 re-review 2: a text cleared to be typed again is still being written; closed, the editor lets the way go.
+    func testAWayDoesNotTakeTheWindowWhileTheTextIsClearedToBeTypedAgain() {
+        let app = launch(later: "tap")
+        open(app, section: "notes")
+        app.buttons["새 노트"].tap()
+        let title = element(app, "note.title")
+        expect(app, title, "no new note opens")
+        title.tap()
+        title.typeText("ab")
+        comes()
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+
+        title.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+
+        XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way took the window from the editor")
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(element(app, "window.waiting").exists, "the window no longer says that the Item waits")
+        app.buttons["닫기"].firstMatch.tap()
+        expect(app, element(app, "item.title"), "the way was lost")
+    }
+
     /// A way declined, and one left behind by going elsewhere, moves the window no more.
     func testAWayDeclinedOrLeftBehindDoesNotMoveTheWindow() {
         let app = launch(later: "tap")
@@ -476,15 +523,19 @@ final class CampusLifeUITests: XCTestCase {
         app.launch()
 
         expect(app, element(app, "item.title"), "the Item open did not come back")
+        app.buttons["BackButton"].firstMatch.tap()
+        expect(app, row, "the Item does not close")
         open(app, section: "link")
-        app.terminate()
+        leave(app)
     }
 
-    /// The app goes to the background, where the system keeps its windows' state, and ends there.
+    /// The app goes to the background, where the system keeps its windows' state, and ends there. The system suspends it
+    /// once that is done.
     func leave(_ app: XCUIApplication) {
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.wait))
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        if !app.wait(for: .runningBackgroundSuspended, timeout: Self.wait) {
+            XCTAssertEqual(app.state, .runningBackground)
+        }
         app.terminate()
     }
 

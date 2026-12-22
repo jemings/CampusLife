@@ -69,8 +69,20 @@ final class AgendaWindowScreen: ObservableObject {
         take()
     }
 
+    /// "할 일" comes on screen in this window.
+    func enter() {
+        window.enter()
+        take()
+    }
+
     func leave() {
         window.leave()
+        take()
+    }
+
+    /// The list drew line under it.
+    func showed(_ line: AgendaWindow.Line?) {
+        window.showed(line)
         take()
     }
 
