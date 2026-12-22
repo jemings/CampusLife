@@ -29,6 +29,8 @@ def test_the_vectors_cover_what_each_language_must_agree_on():
         "seoul_summer_time_moves_the_day", "the_same_time_in_the_order_of_the_ids", "listed_in_another_order",
         "the_longest_interval", "due_on_the_last_date", "due_past_the_last_date",
         "a_pass_before_a_due_day_past_the_last_date_is_early", "recalled_past_the_last_date_in_seoul",
+        "the_time_comes_before_the_id", "a_late_pass_counts_from_its_own_day", "the_ease_has_no_ceiling",
+        "midnight_in_seoul_before_1970", "an_early_pass_past_the_last_date_in_seoul",
     }
 
 
