@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -23,11 +26,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,8 +51,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * The "할 일" tab: the Item [AgendaModel.openItem] names over the list, Back returning to it, or the list, which reports a
- * row pressed through [AgendaModel.open] and opens nothing itself (#117, #15).
+ * The "할 일" tab: the list, which reports a row pressed through [AgendaModel.open] and opens nothing itself (#117), and
+ * beside it or in its place the Item [AgendaModel.openItem] names or the create form. Back closes whichever is open (#15).
  */
 @Composable
 fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Modifier) {
@@ -62,36 +67,47 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
-    if (creating != null) {
-        BackHandler(onBack = model.creator::cancel)
-        ItemCreateScreen(model.creator, modifier)
-        return
-    }
-    when (val id = open) {
-        null -> AgendaRows(
-            list,
-            undo != null,
-            lost,
-            checkFailed,
-            onOpen = model::open,
-            onCheck = model::check,
-            onUncheck = model::uncheck,
-            onUndo = model::undo,
-            onDismissLost = model.creator::dismissLost,
-            modifier = modifier,
-            onCreate = model.creator::start,
-        )
-        else -> {
-            BackHandler(onBack = model::close)
-            ItemScreen(
-                items?.let { shown -> ItemShown.of(shown.firstOrNull { it.id == id }) },
-                conflicted = id in conflicted,
-                onClose = model::close,
-                modifier = modifier,
-                editor = model.editor,
+    // Kept here, as one pane has the list go while something is open.
+    val scrolled = rememberLazyListState()
+    val detailOpen = creating != null || open != null
+    BackHandler(enabled = detailOpen, onBack = model::close)
+    Panes(
+        layout,
+        detailOpen,
+        modifier,
+        list = {
+            AgendaRows(
+                list,
+                undo != null,
+                lost,
+                checkFailed,
+                onOpen = model::open,
+                onCheck = model::check,
+                onUncheck = model::uncheck,
+                onUndo = model::undo,
+                onDismissLost = model.creator::dismissLost,
+                state = scrolled,
+                onCreate = model.creator::start,
+                open = open,
             )
-        }
-    }
+        },
+        detail = {
+            val id = open
+            when {
+                creating != null -> ItemCreateScreen(model.creator)
+                // Each Item from its top, and not where the one before it was scrolled to.
+                id != null -> key(id) {
+                    ItemScreen(
+                        items?.let { shown -> ItemShown.of(shown.firstOrNull { it.id == id }) },
+                        conflicted = id in conflicted,
+                        onClose = model::close,
+                        editor = model.editor,
+                    )
+                }
+                else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))
+            }
+        },
+    )
 }
 
 /** What the Item screen shows of an Item: [Missing] when this device does not have it (#117 decision 8). */
@@ -109,7 +125,7 @@ sealed interface ItemShown {
  * The list of decision 3, bucket by bucket; a check of decision 4 on each row that takes one, and "되돌리기" while the
  * last check can be taken back ([undoable]). Above it, a create form's save [lost] after the form closed until
  * [onDismissLost], and whether the last check failed to be stored ([checkFailed], #205). A row pressed is reported
- * through [onOpen]; the list opens nothing.
+ * through [onOpen]; the list opens nothing, and shows the rows of the Item [open] as selected.
  */
 @Composable
 fun AgendaRows(
@@ -123,7 +139,9 @@ fun AgendaRows(
     onUndo: () -> Unit,
     onDismissLost: () -> Unit,
     modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
     onCreate: (() -> Unit)? = null,
+    open: String? = null,
 ) {
     if (list == null) {
         Text(stringResource(R.string.agenda_loading), modifier.padding(16.dp))
@@ -131,6 +149,7 @@ fun AgendaRows(
     }
     LazyColumn(
         modifier.fillMaxSize().testTag(AGENDA_LIST),
+        state,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -154,13 +173,19 @@ fun AgendaRows(
             val rows = list.buckets[bucket].orEmpty()
             if (rows.isEmpty()) continue
             item(key = "bucket:${bucket.name}") { Text(stringResource(bucketName(bucket)), style = MaterialTheme.typography.titleSmall) }
-            items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, onOpen, onCheck, onUncheck) }
+            items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
         }
     }
 }
 
 @Composable
-private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (AgendaList.Row) -> Unit, onUncheck: (AgendaList.Row) -> Unit) {
+private fun AgendaRow(
+    row: AgendaList.Row,
+    open: Boolean,
+    onOpen: (String) -> Unit,
+    onCheck: (AgendaList.Row) -> Unit,
+    onUncheck: (AgendaList.Row) -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (row.checkable) {
             val named = stringResource(R.string.agenda_check_named, row.title)
@@ -170,7 +195,8 @@ private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (A
                 modifier = Modifier.semantics { contentDescription = named },
             )
         }
-        AgendaRowText(row, Modifier.weight(1f).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp))
+        val shown = if (open) Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true } else Modifier
+        AgendaRowText(row, Modifier.weight(1f).then(shown).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp))
     }
 }
 

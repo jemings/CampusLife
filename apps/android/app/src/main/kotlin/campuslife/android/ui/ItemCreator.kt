@@ -24,7 +24,12 @@ import kotlinx.coroutines.launch
  * disk, it says so on that form ([Form.failed]) or, the form closed meanwhile, on the tab ([lost]). While it is stored
  * that form takes no typing ([savingForm]), and a form opened meanwhile does.
  */
-class ItemCreator(private val create: (List<ItemData>) -> List<String>, private val scope: CoroutineScope) {
+class ItemCreator(
+    private val create: (List<ItemData>) -> List<String>,
+    private val scope: CoroutineScope,
+    /** Told that the form is opened, so that what may not be open with it closes. */
+    private val onStart: () -> Unit = {},
+) {
     /** The reminder being typed into the form, on Seoul's clock. */
     data class Reminder(val date: String = "", val time: String = "")
 
@@ -56,6 +61,7 @@ class ItemCreator(private val create: (List<ItemData>) -> List<String>, private 
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
     fun start() {
+        onStart()
         opened.update { it ?: Form(forms.incrementAndGet(), ItemCreate.Draft()) }
     }
 
