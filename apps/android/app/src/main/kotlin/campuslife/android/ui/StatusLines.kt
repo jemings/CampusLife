@@ -21,10 +21,10 @@ fun StatusLines(deviceSecure: Boolean, recording: Recordings.State, timetable: C
     val line = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     Column {
         if (!deviceSecure) DeviceNotSecure(line)
-        if (recording is Recordings.State.Recording && recording.paused) {
+        if (recording is Recordings.State.Recording) {
             Text(recordingLine(recording, timetable), line, style = MaterialTheme.typography.bodyMedium)
         }
-        if (toSend > 1) Text(stringResource(R.string.status_to_send, toSend), line, style = MaterialTheme.typography.bodyMedium)
+        if (toSend > 0) Text(stringResource(R.string.status_to_send, toSend), line, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

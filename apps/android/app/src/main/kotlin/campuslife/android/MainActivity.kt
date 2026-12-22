@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
             AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
-            else -> Destination.LINK
+            else -> Destination.HOME
         }
 
         /** The Item a reminder's notification names, read once here; null for another intent or an id that is no UUID. */
