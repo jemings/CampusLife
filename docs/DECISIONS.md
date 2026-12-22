@@ -977,6 +977,9 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 자동 정리는 `committed ∧ backed_up_at ∧ N일`이고, N일은 `backed_up_at`부터 셉니다. N은 장치 설정이며 기본 7, 1–365입니다. 원본 사본은 sha256마다 하나이고, 그 sha를 담은 모든 Attachment가 조건을 채울 때만 지웁니다. 매 sync pass 뒤에 돕니다.
   - 원본을 모두 지운 Capture는 그 `capture.commit`과 함께 지웁니다(MULTI-DEVICE §3.3).
   - 수동 "공간 확보"는 경고한 목록 안에서만 지웁니다. 경고는 "노트북에만 있음"(`backed_up_at` 없음)과 "이전 Hub에만 있음"(아래 `previous_hub`) 두 가지입니다.
+  - 원본 저장소의 파일은 Room 행이 소유합니다(#209). 매 sync pass 뒤의 정리는 `blob_transfer`와 `local_attachment` 어느 행도 가리키지 않는 sha256 사본과, 지금 복사 중이 아닌 `incoming-*.part`도 지웁니다. 행을 쓰지 못한 수집, 복사 중에 죽은 프로세스, 실패한 삭제가 남긴 것입니다. 사용자가 담은 Capture의 원본이 아니므로 D14의 조건을 보지 않습니다. 그 밖의 이름은 건드리지 않습니다.
+    - 사본을 두고 행을 쓰는 일과 행을 읽고 지우는 일은 `BlobFiles`의 한 잠금 안에서 합니다. 복사는 잠금 밖에서 돌므로 `BlobFiles`가 쓰는 중인 `.part`를 기억합니다.
+    - 버린 안: 기동 때 한 번 치우기(삭제 실패를 늦게 치움), 파일 나이로 `.part` 가르기(큰 파일의 복사가 기준보다 길 수 있음).
 - **다른 Hub로 다시 pairing (#3 결정 B, PR8 결정 Q1):**
   - pairing 응답의 `hub_id`가 저장소가 동기화하던 Hub와 다르면 사용자에게 묻습니다. 확인하면 Room 트랜잭션 하나로 meta와 cache를 지우고, 이전 Hub가 답한 Mutation(acked·pulling·settled)을 지우며, rejected는 새 Hub로 다시 보냅니다. 보내지 않은 Mutation은 그대로 갑니다.
   - 이전 Hub가 답한 `capture.commit`은 지우지 않고 `previous_hub`로 둡니다. 다시 보내지 않고(epoch이 바뀌어도), 자동 정리에서 빠지며, "공간 확보"가 "이전 Hub에만 있음" 경고를 거쳐 지웁니다.
