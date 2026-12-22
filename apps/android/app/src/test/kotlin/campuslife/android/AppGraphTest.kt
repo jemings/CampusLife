@@ -22,6 +22,7 @@ import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DeletingProvider
 import campuslife.android.data.Excerpt
 import campuslife.android.data.Excerpts
+import campuslife.android.data.inTransaction
 import campuslife.android.link.GcmSealer
 import campuslife.android.link.PairingVault
 import campuslife.android.sync.FakeHub
@@ -48,6 +49,7 @@ import campuslife.wire.Progress
 import campuslife.wire.TaskFields
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
@@ -74,7 +76,9 @@ import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -244,6 +248,106 @@ class AppGraphTest {
         assertNull(offMain { graph.db.blobs().get(sha256) })
         assertEquals(emptyList<CaptureOutbox.CaptureView>(), offMain { graph.captures.views() })
     }
+
+    /** #209: what a process that died while a capture came in left, a copy and a part. */
+    @Test
+    fun `the end of a pass drops the copies no row names and the abandoned parts, whatever its outcome`() {
+        linked("https://127.0.0.1:9/")
+        val blobs = File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }
+        val named = offMain {
+            val id = graph.captures.open(Origin(OriginType.CAMERA))
+            graph.captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+            graph.db.captures().blobsOf(id).single()
+        }
+        File(blobs, "ab".repeat(32)).writeText("사본")
+        File(blobs, "incoming-123.part").writeText("사")
+
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertEquals(listOf(named), blobs.list().orEmpty().toList())
+    }
+
+    /** #209: a corrupt database is deleted and made anew by the platform; the originals it named may be on no Hub. */
+    @Test
+    fun `originals outlive a database that was corrupt and made anew, and the captures made since`() {
+        linked("https://127.0.0.1:9/")
+        val original = offMain { photographed("칠판").also { graph.db.close() } }
+        val database = app.getDatabasePath(AppGraph.DATABASE)
+        for (suffix in listOf("-wal", "-shm", "-journal")) File(database.path + suffix).delete()
+        database.writeBytes(ByteArray(8192) { 'x'.code.toByte() })
+        graph = AppGraph(app) { key }
+
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertEquals("the database was not made anew", emptyList<CaptureOutbox.CaptureView>(), offMain { graph.captures.views() })
+        assertTrue("the only copy of the original is gone", blob(original).isFile)
+
+        offMain { photographed("새 칠판") }
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertTrue("the original went once a capture was made", blob(original).isFile)
+    }
+
+    @Test
+    fun `no copy goes while the list of those kept cannot be read, and the abandoned parts do`() {
+        linked("https://127.0.0.1:9/")
+        offMain { graph.captures.views() }
+        val unnamed = "ab".repeat(32)
+        File(app.filesDir, AppGraph.BLOBS).mkdirs()
+        blob(unnamed).writeText("사본")
+        blob("incoming-123.part").writeText("사")
+        blob(KEPT_UNNAMED).writeText("no list")
+
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertTrue("a copy went", blob(unnamed).isFile)
+        assertFalse("the abandoned part stayed", blob("incoming-123.part").exists())
+    }
+
+    @Test
+    fun `a database made anew does not open while the copies there cannot be listed as kept`() {
+        val unnamed = "ab".repeat(32)
+        assertTrue(File(blob(KEPT_UNNAMED), "in the way").mkdirs())
+        blob(unnamed).writeText("사본")
+
+        assertThrows(IOException::class.java) { offMain { graph.captures.views() } }
+
+        assertTrue(blob(KEPT_UNNAMED).deleteRecursively())
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), offMain { graph.captures.views() })
+        assertEquals(setOf(unnamed, KEPT_UNNAMED), blob(".").list().orEmpty().toSet())
+    }
+
+    /** #209: in WAL the platform's own setting syncs no commit, so a power cut may take the rows and leave the originals. */
+    @Test
+    fun `the connection writes use syncs every commit, after a transaction and a reopen too`() {
+        val full = "wal" to 2
+        assertEquals(full, offMain { writingMode() })
+
+        offMain { graph.store.knowHub(HUB_ID, EPOCH) }
+        assertEquals(full, offMain { writingMode() })
+
+        offMain { graph.db.close() }
+        graph = AppGraph(app) { key }
+        assertEquals(HUB_ID, offMain { graph.store.standing() }?.hubId)
+        assertEquals(full, offMain { writingMode() })
+    }
+
+    /** The journal and synchronous modes of the connection a write transaction holds. */
+    private fun writingMode(): Pair<String, Int> = graph.db.inTransaction {
+        val database = graph.db.openHelper.writableDatabase
+        val journal = database.query("PRAGMA journal_mode").use { rows -> rows.moveToFirst().let { rows.getString(0) } }
+        val synchronous = database.query("PRAGMA synchronous").use { rows -> rows.moveToFirst().let { rows.getInt(0) } }
+        journal to synchronous
+    }
+
+    /** An open Capture of one photo; returns the sha256 of its copy. */
+    private fun photographed(content: String): String {
+        val id = graph.captures.open(Origin(OriginType.CAMERA))
+        graph.captures.addFile(id, content.byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+        return graph.db.captures().blobsOf(id).single()
+    }
+
+    private fun blob(name: String) = File(File(app.filesDir, AppGraph.BLOBS), name)
 
     /** A course meeting at noon every day of the coming week in the display zone. */
     private fun everyDay(): CourseDraft {
@@ -418,5 +522,6 @@ class AppGraphTest {
         const val HUB_ID = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val DEVICE_ID = "7d444840-9dc0-4c8a-9a1b-2a3b4c5d6e7f"
         const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
+        const val KEPT_UNNAMED = "kept-unnamed"
     }
 }

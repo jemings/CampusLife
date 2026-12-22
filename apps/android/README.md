@@ -26,7 +26,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 | `filesDir/recordings/recovered.json` | "복구된 녹음" 목록. 이 휴대폰에서만 보입니다 |
 | `noBackupFilesDir/hub-link` | Hub 연결 정보(Hub 주소, hub_id, device_id, 토큰). Keystore 키로 봉인합니다 |
 | `noBackupFilesDir/pairing-secrets` | 이 휴대폰이 보낸 pairing secret의 SHA-256. 같은 secret을 두 번 보내지 않으려고 둡니다(D23) |
-| 작업 중의 임시 파일(평문) | 사진을 찍는 동안 `cacheDir/photo-*.jpg`, 원본을 복사하는 동안 `filesDir/blobs/incoming-*.part`, journal과 복구 목록을 쓰는 동안 `filesDir/recordings/` 아래의 `*.json.partial`. 일이 끝나면 지우거나 제 이름으로 바꾸지만, 그 사이에 프로세스가 죽으면 남을 수 있습니다 |
+| 작업 중의 임시 파일(평문) | 사진을 찍는 동안 `cacheDir/photo-*.jpg`, 원본을 복사하는 동안 `filesDir/blobs/incoming-*.part`, journal과 복구 목록을 쓰는 동안 `filesDir/recordings/` 아래의 `*.json.partial`. 일이 끝나면 지우거나 제 이름으로 바꾸지만, 그 사이에 프로세스가 죽으면 남을 수 있습니다. `incoming-*.part`는 다음 sync pass 뒤의 정리가 지웁니다 |
 | SharedPreferences `sync`·`alarm-settings`·`alarms` | 아래 "설정"과 "수업 전 알림" |
 
 ## 설정
@@ -48,7 +48,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
   - 지금 Hub가 commit을 받았음
   - Hub가 그 Attachment를 백업에 넣었음(`backed_up_at`)
   - `backed_up_at`부터 `retention_days`일이 지남
-- 자동 정리는 sync pass가 끝날 때마다 돕니다. Hub 백업이 한 번도 돌지 않았으면 아무것도 지우지 않습니다. Hub가 받았지만 아직 백업에 들지 않은 원본이 있으면 설정 탭이 "Hub 백업에 들지 않은 원본 N개는 저절로 지우지 않습니다. 노트북에서 백업을 실행하세요."를 보입니다.
+- 자동 정리는 sync pass가 끝날 때마다 돕니다. Hub 백업이 한 번도 돌지 않았으면 Capture의 원본은 지우지 않습니다. 어떤 행도 가리키지 않는 사본과 복사가 끊긴 `incoming-*.part`는 백업과 상관없이 이때 함께 지웁니다. 다만 데이터베이스가 손상되어 새로 만들어졌다면, 그때 있던 사본은 `filesDir/blobs/kept-unnamed`에 이름을 적어 두고 지우지 않습니다. 이 사본은 앱 화면에 보이지 않고 "공간 확보"로도 지워지지 않습니다. Hub가 받았지만 아직 백업에 들지 않은 원본이 있으면 설정 탭이 "Hub 백업에 들지 않은 원본 N개는 저절로 지우지 않습니다. 노트북에서 백업을 실행하세요."를 보입니다.
 - **공간 확보(수동):** 설정 탭의 "공간 확보"는 Hub가 받았다고 답한 원본을 지우겠다고 묻습니다. 대상에는 이전 Hub가 받은 원본도 들어갑니다. 대화상자는 지울 개수와 크기를 보이고, 해당하면 두 경고를 붙입니다.
   - "그중 N개는 아직 Hub 백업에 들지 않아 노트북에만 있습니다."
   - "그중 N개는 이전 Hub에만 있습니다. 이 휴대폰은 그 Hub의 백업 여부를 모릅니다."

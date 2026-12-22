@@ -1,6 +1,7 @@
 package campuslife.android.data
 
 import android.util.Log
+import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -15,6 +16,8 @@ import kotlinx.serialization.json.jsonPrimitive
  *
  * A Capture whose every copy is gone goes too, with its capture.commit, which is kept only as long as its originals are
  * (MULTI-DEVICE §3.3); one that holds no file, such as a URL, keeps its commit.
+ *
+ * The rows own the files: what none of them names goes too, except the copies a database made anew found (#209).
  */
 class LocalCleanup(
     private val db: CampusLifeDatabase,
@@ -33,12 +36,15 @@ class LocalCleanup(
     /**
      * Drops each copy whose every Attachment is committed, in a Hub backup, and was backed up retentionDays ago or more.
      * The retention counts from the backup, the latest of the three. A commit the previous Hub answered never qualifies
-     * here (#3 PR8 decision Q1).
+     * here (#3 PR8 decision Q1). Then deletes what no row names, this time's failed deletes and earlier ones included.
+     * Returns how many originals the Hub holds were dropped.
      */
     fun auto(): Int {
         val now = clock.instant()
         val keep = Duration.ofDays(retentionDays().toLong())
-        return drop { it.commitState in COMMITTED && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
+        val dropped = drop { it.commitState in COMMITTED && backedUpAt(it)?.let { at -> !now.isBefore(at.plus(keep)) } == true }
+        sweep()
+        return dropped
     }
 
     fun plan(): Plan {
@@ -68,8 +74,8 @@ class LocalCleanup(
 
     /**
      * Forgets the chosen copies and the Captures left with none in one transaction, then deletes the files before a
-     * capture can put the same bytes back (#136): a process that dies between leaves a file nothing names, never a row
-     * that names a deleted file.
+     * capture can put the same bytes back (#136): a process that dies between leaves a file nothing names, which
+     * [sweep] deletes, never a row that names a deleted file.
      */
     private fun drop(qualifies: (KeptAttachment) -> Boolean): Int {
         val forgotten = files.forget {
@@ -85,8 +91,19 @@ class LocalCleanup(
                 chosen.keys
             }
         }
-        for ((sha256, failure) in forgotten.left) Log.w(TAG, "the local copy $sha256 was not deleted", failure)
+        warn(forgotten.left)
         return forgotten.copies.size
+    }
+
+    /** Deletes the copies no row names and the parts nothing writes: what a failed or cut capture or delete left (#209). */
+    private fun sweep() {
+        val swept = files.sweep { db.blobs().named().toSet() }
+        warn(swept.left)
+        swept.listUnread?.let { Log.w(TAG, "no copy was swept: the list of those kept was not read", it) }
+    }
+
+    private fun warn(left: Map<String, IOException>) {
+        for ((name, failure) in left) Log.w(TAG, "the local file $name was not deleted", failure)
     }
 
     /** When the Hub put the Attachment in a backup, from its feed row; null before that, or before the row came. */
