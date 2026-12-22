@@ -27,11 +27,17 @@ class LocalCleanup(
 ) {
     /**
      * What the user's "free up space" would drop: [files] copies of [bytes] in all, the copies named by sha256 in
-     * [copies], which bounds what [free] drops (#3 PR8 review). Of those, [notBackedUp] have an Attachment the Hub has
-     * not put in a backup yet ("only on the laptop"), and [previousHubOnly] one only the previous Hub acknowledged,
-     * whose backup this device cannot know of.
+     * [copies], which bounds what [free] drops (#3 PR8 review). The user is warned of those in [notBackedUp], which have
+     * an Attachment the Hub has not put in a backup yet ("only on the laptop"), and of those in [previousHubOnly], which
+     * have one only the previous Hub acknowledged, whose backup this device cannot know of.
      */
-    data class Plan(val files: Int, val bytes: Long, val notBackedUp: Int, val previousHubOnly: Int, val copies: Set<String>)
+    data class Plan(
+        val files: Int,
+        val bytes: Long,
+        val notBackedUp: Set<String>,
+        val previousHubOnly: Set<String>,
+        val copies: Set<String>,
+    )
 
     /**
      * Drops each copy whose every Attachment is committed, in a Hub backup, and was backed up retentionDays ago or more.
@@ -52,11 +58,14 @@ class LocalCleanup(
         return Plan(
             files = chosen.size,
             bytes = chosen.keys.sumOf { files.file(it).length() },
-            notBackedUp = chosen.values.count { rows -> rows.any { it.commitState in COMMITTED && backedUpAt(it) == null } },
-            previousHubOnly = chosen.values.count { rows -> rows.any { it.commitState == TransferState.PREVIOUS_HUB.column } },
+            notBackedUp = chosen.having { it.commitState in COMMITTED && backedUpAt(it) == null },
+            previousHubOnly = chosen.having { it.commitState == TransferState.PREVIOUS_HUB.column },
             copies = chosen.keys.toSet(),
         )
     }
+
+    private fun Map<String, List<KeptAttachment>>.having(one: (KeptAttachment) -> Boolean): Set<String> =
+        filterValues { it.any(one) }.keys.toSet()
 
     /**
      * The user's "free up space", after the warnings of [plan]: drops the copies [plan] named whose every Attachment is

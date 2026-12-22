@@ -11,16 +11,17 @@ import Wire
 /// Each call holds gate from the first row it reads to the last file it deletes. A Capture puts its files in place and
 /// writes the rows naming them in one hold of the same gate, so no call sees the one without the other (#136).
 public final class LocalCleanup: @unchecked Sendable {
-    /// What the user's "공간 확보" would drop: copies, named by sha256, which bound what free drops, of bytes in all. Of
-    /// those, notBackedUp have an Attachment the Hub has not put in a backup yet ("노트북에만 있음"), and previousHubOnly
-    /// one only the previous Hub acknowledged, whose backup this device cannot know of.
+    /// What the user's "공간 확보" would drop: copies, named by sha256, which bound what free drops, of bytes in all. The
+    /// user is warned of those in notBackedUp, which have an Attachment the Hub has not put in a backup yet ("노트북에만
+    /// 있음"), and of those in previousHubOnly, which have one only the previous Hub acknowledged, whose backup this device
+    /// cannot know of.
     public struct Plan: Sendable, Hashable {
         public let copies: Set<String>
         public let bytes: Int64
-        public let notBackedUp: Int
-        public let previousHubOnly: Int
+        public let notBackedUp: Set<String>
+        public let previousHubOnly: Set<String>
 
-        public init(copies: Set<String>, bytes: Int64, notBackedUp: Int, previousHubOnly: Int) {
+        public init(copies: Set<String>, bytes: Int64, notBackedUp: Set<String>, previousHubOnly: Set<String>) {
             self.copies = copies
             self.bytes = bytes
             self.notBackedUp = notBackedUp
@@ -74,10 +75,14 @@ public final class LocalCleanup: @unchecked Sendable {
             return Plan(
                 copies: Set(chosen.keys),
                 bytes: chosen.keys.reduce(0) { $0 + files.size($1) },
-                notBackedUp: chosen.values.count(where: { $0.contains { $0.isCommitted && $0.backedUpAt == nil } }),
-                previousHubOnly: chosen.values.count(where: { $0.contains { $0.commitState == .previousHub } })
+                notBackedUp: Self.copies(in: chosen) { $0.isCommitted && $0.backedUpAt == nil },
+                previousHubOnly: Self.copies(in: chosen) { $0.commitState == .previousHub }
             )
         }
+    }
+
+    private static func copies(in chosen: [String: [KeptAttachment]], having one: (KeptAttachment) -> Bool) -> Set<String> {
+        Set(chosen.filter { $0.value.contains(where: one) }.keys)
     }
 
     /// The user's "공간 확보", after the warnings of plan: drops the copies plan named whose every Attachment is still

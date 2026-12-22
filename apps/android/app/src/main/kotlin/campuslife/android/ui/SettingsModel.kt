@@ -43,7 +43,7 @@ class SettingsModel(
 
     fun load() {
         work {
-            val waiting = cleanup.plan().notBackedUp
+            val waiting = cleanup.plan().notBackedUp.size
             current.update {
                 it.copy(
                     retentionDays = settings.retentionDays,
@@ -79,7 +79,7 @@ class SettingsModel(
         current.update { it.copy(freeing = null) }
         work {
             val freed = cleanup.free(plan)
-            val waiting = cleanup.plan().notBackedUp
+            val waiting = cleanup.plan().notBackedUp.size
             current.update { it.copy(freed = freed, waitingForBackup = waiting) }
         }
     }

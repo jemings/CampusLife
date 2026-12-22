@@ -122,8 +122,8 @@ private fun FreeDialog(plan: LocalCleanup.Plan, model: SettingsModel) {
                     Text(stringResource(R.string.settings_free_nothing))
                 } else {
                     Text(stringResource(R.string.settings_free_summary, plan.files, Formatter.formatShortFileSize(context, plan.bytes)))
-                    if (plan.notBackedUp > 0) Text(stringResource(R.string.settings_free_not_backed_up, plan.notBackedUp))
-                    if (plan.previousHubOnly > 0) Text(stringResource(R.string.settings_free_previous_hub, plan.previousHubOnly))
+                    if (plan.notBackedUp.isNotEmpty()) Text(stringResource(R.string.settings_free_not_backed_up, plan.notBackedUp.size))
+                    if (plan.previousHubOnly.isNotEmpty()) Text(stringResource(R.string.settings_free_previous_hub, plan.previousHubOnly.size))
                 }
             }
         },
