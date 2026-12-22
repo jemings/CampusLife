@@ -869,11 +869,11 @@ def _settle(tx: Tx, note: JobSpec, *, sends: bool, now: datetime | None = None) 
 
 
 def _give_way(tx: Tx, session_id: str, stands: Job | None, reads: Iterable[str]) -> None:
-    """End the session's other note jobs for the note of reads, whose job is stands. While that will send, so ends each
-    other that would; once it is over, or stands for a note that needs none, only those that lack something it reads,
-    which would put a note without it in its place: another of the same inputs was asked for (다시 만들기). A blocked
-    one it reads all of ends too; one blocked over what it leaves out stays, and is the note to write, under the
-    approval it may have, once that is allowed."""
+    """End the session's other note jobs for the note of reads, whose job is stands. When that will send, each other that
+    would ends, and each blocked one it reads all of. When it is over, or none was needed, only those that lack
+    something it reads end, as they would put a note without it in its place; one of the same inputs goes on, since
+    the user asked for it (다시 만들기). One blocked over what the note leaves out stays: once that is allowed it is
+    the note to write, under the approval it may have."""
     reads, going = set(reads), stands is not None and _will_send(stands)
     for job in _notes_of(tx, session_id):
         theirs = set(job.params["inputs"])
