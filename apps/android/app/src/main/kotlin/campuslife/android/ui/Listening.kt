@@ -68,8 +68,9 @@ private val APART_FROM = 360.dp
 
 /**
  * The audio file [blob] as [heard], a part of [recording] when the rows here say so, with the transcript of it (#179
- * decisions 4 and 11): a line pressed plays from its time, though it was silent, and the bar moves the place and no more. The times of a recording are of the
- * whole of it when its timeline tells where its parts begin. [onSave] keeps the original of one that does not play.
+ * decisions 4 and 11): a line pressed plays from its time, though it was silent, and the bar moves the place and no more.
+ * The times of a recording are of the whole of it when its timeline tells where its parts begin. [onSave] keeps the
+ * original of one that does not play.
  */
 @Composable
 internal fun Listening(
@@ -129,10 +130,6 @@ private fun Controls(
 ) {
     val playing = heard.playing
     Column(Modifier.fillMaxWidth().testTag(PLAYER), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (playing == Playing.Unplayable) {
-            if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
-            return@Column
-        }
         val whole = startMs != null && wholeMs != null
         val from = if (whole) startMs else 0L
         val length = if (whole) wholeMs else heard.lengthMs

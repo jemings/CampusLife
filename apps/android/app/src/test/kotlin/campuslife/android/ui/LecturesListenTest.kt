@@ -257,6 +257,8 @@ class LecturesListenTest {
 
         model.pause()
         model.seek(8_000)
+        model.goTo(9_000)
+        assertEquals(Place.Time(9_000), place())
         assertEquals(Playing.Paused(), model.heard.value?.playing)
         assertNull(sounds.sounding())
         model.playFrom(5_000)

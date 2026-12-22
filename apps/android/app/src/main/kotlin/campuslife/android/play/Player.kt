@@ -131,7 +131,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /** To [ms] of the file, sounding on from there or silent as it was; false when that is past its end. */
     fun seek(ms: Long): Boolean = synchronized(lock) {
         now.update { it.copy(placed = it.placed + 1) }
-        val there = put(minOf(ms, now.value?.lengthMs ?: ms))
+        val there = put(ms)
         if (there) happened(PlayEvent.Moved)
         now.value?.let { owner.rests(it.ms) }
         there
@@ -139,8 +139,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
 
     /** Sounds from [ms] of the file, silent as it was or not. */
     fun playFrom(ms: Long) {
-        // The place first: asked for at the end of its file, it would begin elsewhere.
-        synchronized(lock) { seek(ms) }
+        // The place first: it would sound from where it was till then, and from its start when there is no such place.
+        synchronized(lock) { if (seek(ms)) play() }
     }
 
     /** No recording is open any more. */
@@ -158,7 +158,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
 
         override fun onFailed() = spent(of, PlayEvent.Failed)
 
-        override fun onDied() = spent(of, PlayEvent.Failed)
+        override fun onDied() = spent(of, PlayEvent.Died)
     }
 
     /** Whether [opening], or what it opened, is still what plays. */
@@ -209,8 +209,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     private fun turn(was: Heard, wanted: Playing) {
         val why = when {
             wanted is Playing.Silent -> null
-            speaker.recording.value && was.playing is Playing.Paused && wanted == Playing.Sounding -> Stop.RECORDING
-            wanted == Playing.Sounding && !speaker.focus.take(::stop) -> Stop.OTHER_SOUND
+            speaker.recording.value -> Stop.RECORDING
+            !speaker.focus.take(::stop) -> Stop.OTHER_SOUND
             else -> null
         }
         val playing = if (why == null) wanted else wanted.after(PlayEvent.Stopped(why))

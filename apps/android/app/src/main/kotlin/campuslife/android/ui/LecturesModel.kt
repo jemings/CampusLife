@@ -379,7 +379,6 @@ class LecturesModel(
             if (!open || player.heard.value == null) return view(subject, material, Playing.Waiting())
             refusal.value = null
             player.playFrom((material.place as Place.Time).ms)
-            player.play()
         }
     }
 
@@ -400,8 +399,7 @@ class LecturesModel(
             when {
                 why == Stop.END && of != null -> listen(of)
                 of != null && next is Next.Part -> turnTo(next.blob, 0, of, Playing.Waiting())
-                why == Stop.END -> player.playFrom(0).also { player.play() }
-                why == Stop.GAP -> Unit
+                why == Stop.END || why == Stop.GAP -> player.playFrom(0)
                 else -> player.play()
             }
         }
@@ -438,7 +436,7 @@ class LecturesModel(
         val blob = playedBlob() ?: return
         val of = recordingOf(blob)
         // Nothing follows a file; and of a recording whose rows are not here nothing tells.
-        val next = of?.next(blob) ?: if (now.value?.material?.name != null) Next.End else Next.Unknown
+        val next = of?.next(blob) ?: if (now.value?.material?.taken == null) Next.End else Next.Unknown
         player.ended(next)
         if (of != null && next is Next.Part) turnTo(next.blob, 0, of, Playing.Waiting(goingOn = true))
     }

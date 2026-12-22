@@ -90,7 +90,7 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
                 FileInputStream(file).use { player.setDataSource(it.fd) }
                 player.setOnCompletionListener { events.onEnd() }
                 player.setOnErrorListener { _, what, _ ->
-                    if (what != 0) events.onFailed()
+                    if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED) events.onDied() else events.onFailed()
                     true
                 }
                 player.prepare()
