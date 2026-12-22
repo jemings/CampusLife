@@ -10,7 +10,7 @@ decision 31), a reprocess of one Capture or of all, and 클라우드 전송 막�
 (capture_policy); the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
 with the overdue warning (U3); and the purge of one Blob, after a page that shows what goes, asks
-about the fork Notes and says the backup generations still hold it (U2). An original is sent as an
+about the forked Notes and cards and says the backup generations still hold it (U2). An original is sent as an
 attachment, as octet-stream, nosniff and in a sandbox, so nothing a file holds runs in this origin; the same
 bytes are played or shown inline at /attachments/{id}/media only as a type media.shown_type allows, under the
 same nosniff and sandbox (#8 decision 21). The admin API under /api/ is what the CLI uses while the Hub runs: login links, imports of
