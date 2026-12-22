@@ -5,7 +5,7 @@ import Foundation
 /// as the Hub takes: here only the first piece waits for it, and the next asks once that one has ended.
 public final class OrderedStoreWork: @unchecked Sendable {
     private let gate: any StoreGate
-    private let queue = DispatchQueue(label: "campuslife.ordered-store-work", qos: .userInitiated, attributes: .concurrent)
+    private let queue = DispatchQueue(label: "campuslife.ordered-store-work", qos: .userInitiated)
 
     public init(gate: any StoreGate) {
         self.gate = gate
