@@ -456,7 +456,7 @@ class LecturesModel(
             when (val step = session?.takeIf { it.purpose == Purpose.View && playedBlob() != null }?.step) {
                 is Step.Showing -> player.load(step.file, step.attempt)
                 is Step.Unavailable -> player.notHere()
-                is Step.Large -> Unit
+                is Step.Large -> player.questioned()
                 is Step.Fetching -> Unit
                 else -> player.drop()
             }

@@ -138,6 +138,7 @@ fun Playing.after(event: PlayEvent): Playing = if (this is Playing.Unplayable) s
 }
 
 private fun Playing.Unplayable.stays(event: PlayEvent): Playing = when (event) {
+    PlayEvent.Nowhere -> Playing.Unplayable(absent = true)
     PlayEvent.Moved -> Playing.Unplayable()
     else -> this
 }
