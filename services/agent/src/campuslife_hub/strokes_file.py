@@ -197,6 +197,8 @@ class Said(enum.StrEnum):
     NO_INK = "no_ink"
     UNREADABLE = "unreadable"
     ABSENT = "absent"
+    OUT_OF_MEMORY = "out_of_memory"
+    """The program's own bound or the machine's, which it cannot tell."""
 
 
 def say(path: Path) -> Said:
@@ -205,7 +207,7 @@ def say(path: Path) -> Said:
     except FileNotFoundError:
         return Said.ABSENT
     except MemoryError:
-        return Said.UNREADABLE
+        return Said.OUT_OF_MEMORY
     return Said.UNREADABLE if ink is None else Said.INK if ink.any else Said.NO_INK
 
 

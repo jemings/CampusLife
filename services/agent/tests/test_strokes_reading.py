@@ -2,13 +2,17 @@
 
 import json
 import random
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from campuslife_contracts import contract_root, validate
 from campuslife_contracts.jsonio import NotStrictJson, loads_strict
+from handwriting_bench import drawn
 from test_capture_commit import blob_store
 
-from campuslife_hub import strokes
+from campuslife_hub import isolate, strokes, strokes_file
 
 __all__ = ["blob_store"]
 
@@ -136,6 +140,66 @@ async def test_the_largest_honest_files_are_read_within_the_bounds(blob_store, d
 
 async def test_a_file_that_needs_more_memory_than_the_bound_is_no_strokes(blob_store):
     assert await strokes.look(blob_store, (await blob_store.put_bytes(filled("[]"))).sha256) is strokes.NoInk.UNREADABLE
+
+
+@pytest.mark.parametrize(
+    ("printed", "reached", "told", "answer"),
+    [
+        ("out_of_memory", True, True, strokes.NoInk.UNREADABLE),
+        ("out_of_memory", False, True, None),
+        ("out_of_memory", False, False, strokes.NoInk.UNREADABLE),
+        ("unreadable", False, True, strokes.NoInk.UNREADABLE),
+    ],
+    ids=["its own limit", "the machine is short", "only its limit can run out", "no strokes"],
+)
+async def test_only_a_file_that_needs_too_much_memory_is_refused_for_it(blob_store, monkeypatch, printed, reached, told, answer):
+    """A machine short of memory for a while must not call handwriting unreadable: that answer is remembered."""
+    async def ended(*_, **__):
+        return isolate.RunResult(0, f"{printed}\n".encode(), b"", False, reached, False)
+
+    monkeypatch.setattr(isolate, "run", ended)
+    monkeypatch.setattr(isolate, "TELLS_MEM_EXCEEDED", told)
+    stored = await blob_store.put_bytes((EMPTY % "").encode().ljust(strokes.INLINE_BYTES + 1))
+    if answer is None:
+        with pytest.raises(strokes.ReadFailed):
+            await strokes.look(blob_store, stored.sha256)
+    else:
+        assert await strokes.look(blob_store, stored.sha256) is answer
+
+
+def test_a_reader_out_of_memory_does_not_call_the_file_unreadable(tmp_path, monkeypatch):
+    def short_of_memory(data):
+        raise MemoryError
+
+    file = tmp_path / "strokes.json"
+    file.write_text(EMPTY % "", encoding="utf-8")
+    monkeypatch.setattr(strokes_file, "read", short_of_memory)
+    assert strokes_file.say(file) == "out_of_memory"
+
+
+NO_CONSOLE_CHILD = """
+import asyncio, sys
+from pathlib import Path
+from types import SimpleNamespace
+sys.stdin = sys.stdout = sys.stderr = None
+from campuslife_hub import strokes
+
+said = asyncio.run(strokes._read_in_child(SimpleNamespace(path_of=lambda sha256: Path({path!r})), "ab" * 32))
+Path({out!r}).write_text(repr(said), encoding="utf-8")
+"""
+
+
+def test_a_hub_without_console_streams_still_reads_strokes_in_a_child(tmp_path):
+    """As the logon task runs the Hub: through pythonw on Windows, with every standard stream None."""
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    interpreter = str(windowless) if sys.platform == "win32" and windowless.exists() else sys.executable
+    file, out = tmp_path / "strokes.json", tmp_path / "out.txt"
+    file.write_bytes(drawn(1))
+
+    finished = subprocess.run([interpreter, "-c", NO_CONSOLE_CHILD.format(path=str(file), out=str(out))], capture_output=True, timeout=120)
+
+    assert finished.returncode == 0, finished.stderr
+    assert out.read_text(encoding="utf-8") == repr(strokes.Ink(True))
 
 
 async def test_a_read_that_did_not_end_says_nothing_of_the_file(blob_store, monkeypatch):

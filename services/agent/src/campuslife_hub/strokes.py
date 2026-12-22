@@ -54,7 +54,12 @@ async def _read_in_child(blobs: BlobStore, sha256: str) -> Ink | NoInk:
     try:
         if ran.timed_out or ran.exit_code != 0:
             raise ValueError("no answer")
-        return _SAID[Said(ran.stdout.decode("ascii").strip())]
+        said = Said(ran.stdout.decode("ascii").strip())
+        if said is not Said.OUT_OF_MEMORY:
+            return _SAID[said]
+        if not isolate.TELLS_MEM_EXCEEDED:
+            return NoInk.UNREADABLE
+        raise ReadFailed(f"the reader of strokes {sha256} got no more memory below its own limit of {READ_BYTES} bytes")
     except ValueError as error:
         ended = f"ran past {READ_SECONDS} s" if ran.timed_out else f"exited {ran.exit_code}: {ran.stderr_tail.decode('utf-8', 'replace')[-500:]}"
         raise ReadFailed(f"the reader of strokes {sha256} {ended}") from error
