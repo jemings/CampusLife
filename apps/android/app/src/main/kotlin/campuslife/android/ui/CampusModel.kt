@@ -240,7 +240,7 @@ class CampusModel(
     fun forget(form: Form) = editors.update { it.without(form.began.key) }
 
     /** Stores what is typed on the editor open and closes it, or says there why not. */
-    fun save() = store(Notice.SAVED) { typed ->
+    fun save() = if (timetable.value.read == FeedRead.UNKNOWN) Unit else store(Notice.SAVED) { typed ->
         when (typed) {
             is Editing.Term -> saveTerm(typed.id, typed.draft)
             is Editing.Course -> saveCourse(typed.id, typed.draft)
