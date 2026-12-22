@@ -31,6 +31,9 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,28 +198,34 @@ class AgendaPanesTest {
     /** #205 decision 1, with the form and the list in sight together: both say it, and either ends it. */
     @Test
     fun `a save lost as a row pressed ended its form is told above the list and on the next form`() {
-        val live = AgendaModel(UserData(store.db), clock, store.scope(busy))
-        show(TWO_PANES, model = live)
-        store.fillDisk()
-        compose.runOnIdle {
-            live.creator.start()
-            live.creator.type { it.copy(title = "새 일") }
-            live.creator.save()
+        // Not of the store's: closing it waits for a scope to end, and none runs what this one dispatches by then.
+        val scope = CoroutineScope(SupervisorJob() + busy)
+        try {
+            val live = AgendaModel(UserData(store.db), clock, scope)
+            show(TWO_PANES, model = live)
+            store.fillDisk()
+            compose.runOnIdle {
+                live.creator.start()
+                live.creator.type { it.copy(title = "새 일") }
+                live.creator.save()
+            }
+            press(0)
+            assertNull(live.creator.form.value)
+            val line = context.getString(R.string.create_lost, "새 일", 1)
+            waitFor(line)
+            assertEquals(id(0), live.openItem.value)
+
+            compose.onNodeWithTag(AGENDA_CREATE).performClick()
+
+            compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(AGENDA_LIST))).assertIsDisplayed()
+            compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(CREATE_SCREEN))).assertIsDisplayed()
+            compose.onAllNodesWithText(text(R.string.create_lost_dismiss))[0].performClick()
+            compose.waitForIdle()
+            assertNull(live.creator.lost.value)
+            assertNotNull(live.creator.form.value)
+        } finally {
+            scope.cancel()
         }
-        press(0)
-        assertNull(live.creator.form.value)
-        val line = context.getString(R.string.create_lost, "새 일", 1)
-        waitFor(line)
-        assertEquals(id(0), live.openItem.value)
-
-        compose.onNodeWithTag(AGENDA_CREATE).performClick()
-
-        compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(AGENDA_LIST))).assertIsDisplayed()
-        compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(CREATE_SCREEN))).assertIsDisplayed()
-        compose.onAllNodesWithText(text(R.string.create_lost_dismiss))[0].performClick()
-        compose.waitForIdle()
-        assertNull(live.creator.lost.value)
-        assertNotNull(live.creator.form.value)
     }
 
     private fun show(layout: AppLayout, height: Dp = 700.dp, model: AgendaModel = this.model) {

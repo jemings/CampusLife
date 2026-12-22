@@ -104,8 +104,9 @@ class AgendaWindowsTest(private val window: String, private val twoPanes: Boolea
         private const val TIMEOUT = 10_000L
         private const val TITLE = "데이터 구조와 알고리즘 그리고 그 응용에 관한 아주 긴 이름의 보고서"
         private const val ITEM = "00000004-0000-4000-8000-000000000004"
+        /** With no due time, it is in the list whatever today is. */
         private const val ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"$TITLE",""" +
-            """"due_at":"2026-03-05T01:00:00.000Z","fields":{"progress":"planned","reminders":["2026-03-04T01:00:00.000Z"]},"rev":1}"""
+            """"fields":{"progress":"planned","reminders":["2026-03-04T01:00:00.000Z"]},"rev":1}"""
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
