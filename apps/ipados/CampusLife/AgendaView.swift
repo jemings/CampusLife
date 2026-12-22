@@ -52,19 +52,6 @@ struct AgendaRows: View {
             if let unread {
                 Text("할 일을 읽지 못했습니다: \(unread)").foregroundStyle(.red)
             }
-            if checkFailed {
-                Text("저장하지 못했습니다. 다시 누르세요.").foregroundStyle(.red)
-                    .accessibilityIdentifier("agenda.failed")
-            }
-            if undoable {
-                HStack {
-                    Text("끝냄으로 표시했습니다.")
-                    Spacer()
-                    Button("되돌리기", action: onUndo)
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("agenda.undo")
-                }
-            }
             if let list {
                 if list.rows.isEmpty {
                     Text("보일 항목이 없습니다.").foregroundStyle(.secondary)
@@ -80,6 +67,31 @@ struct AgendaRows: View {
                 Text("불러오는 중…").foregroundStyle(.secondary)
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if checkFailed || undoable { answer }
+        }
+    }
+
+    /// How the last check went, below the list: in it the line would move the rows as it comes and goes, and stay out of
+    /// sight of a row further down.
+    private var answer: some View {
+        VStack(alignment: .leading) {
+            if checkFailed {
+                Text("저장하지 못했습니다. 다시 누르세요.").foregroundStyle(.red)
+                    .accessibilityIdentifier("agenda.failed")
+            }
+            if undoable {
+                HStack {
+                    Text("끝냄으로 표시했습니다.")
+                    Spacer()
+                    Button("되돌리기", action: onUndo)
+                        .accessibilityIdentifier("agenda.undo")
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
     }
 
     private func row(_ row: AgendaList.Row) -> some View {

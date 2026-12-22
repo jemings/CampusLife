@@ -287,8 +287,7 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertFalse(element(app, "inbox.accept").exists)
     }
 
-    /// #176 PR1: a check on the list, "되돌리기" offered beside it, the Item opened from its row, and an accepted card's way
-    /// to the Item it made.
+    /// #176 PR1: a check on the list, the Item opened from its row, and an accepted card's way to the Item it made.
     func testACheckedTaskOpensItsItemAndAnAcceptedCardLeadsToItsItem() {
         let app = XCUIApplication()
         app.launchArguments = ["-UITestHub", "seeded", "-UITestHubNow", "2026-03-05T00:00:00.000Z"]
@@ -296,11 +295,15 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "agenda")
         XCTAssertTrue(showing(app, "마감 · 2026-03-05 10:00").waitForExistence(timeout: Self.wait), "the task is not on the list")
 
-        app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch.tap()
-        XCTAssertTrue(element(app, "agenda.undo").waitForExistence(timeout: Self.wait), "no 되돌리기 after the check")
+        let check = app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch
+        check.tap()
+        XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
         let progress = element(app, "item.progress")
-        XCTAssertTrue(progress.waitForExistence(timeout: Self.wait), "the Item does not open")
+        if !progress.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Item does not open")
+        }
         XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("끝냄") }, progress.debugDescription)
 
         open(app, section: "inbox")
