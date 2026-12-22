@@ -32,7 +32,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
 | 없음과 `null` | 다릅니다. 원본에 없던 멤버를 `null`로 쓰거나, `null`이던 멤버를 빼면 실패입니다. 선택 필드는 "없음"과 "null"을 구분해 모델링합니다(예: Kotlin `explicitNulls`, Swift `encodeIfPresent`와 `encodeNil`). |
 | 문자열 | 코드 포인트 그대로. NFC·NFD 변환, 공백 정리, 대소문자 변경을 하지 않습니다. 이스케이프 형태(`\uac15`와 `강`)는 자유입니다. 예: `original_filename_raw`는 NFD 그대로, `original_filename`은 NFC 그대로 돌아와야 합니다. 비BMP 문자(이모지)도 서로게이트 쌍이 깨지지 않아야 합니다. |
 | 모르는 Item kind | `item/item`의 `kind`는 닫힌 enum이 아닙니다. 모르는 kind는 공통 열(title, 날짜, body)만 읽고 `fields`는 해석하지 않습니다(forward `item/item/unknown_kind`). |
-| Hub가 보내는 열린 값 | Relation `type`, Attachment `role`, Capture `origin.type`, changes의 `entity`, Artifact `artifact_type`, Artifact 본문 block의 `block_type`, `media_info` payload 트랙의 `type`, extraction 본문 warning의 `code`, lecture_note 본문 warning의 `code`, `processing_summary`의 `blocked_reasons` 키, Locator `kind`, Suggestion `action`, 오류 본문(`common/error`)의 `code`는 Hub가 보내는 쪽에서 닫힌 enum이 아닙니다. 스키마에 `x-open: true`로 표시되어 있고 알려진 값은 그 옆 `examples`에 있습니다. 열린 enum의 값은 모두 같은 모양 `^[a-z][a-z_]*$`(소문자로 시작하고 소문자와 `_`만, 숫자 없음)이므로 디코더는 이 규칙 하나로 모르는 값을 받습니다. 모르는 값도 디코드해 그대로 보존하고, 모르는 `entity`의 행은 건너뛰며, 모르는 오류 `code`는 일반 실패로 다룹니다(forward fixture). 클라이언트가 보내는 `capture.commit`·`create`·`patch`에서는 알려진 값만 씁니다. 다른 곳의 `examples`는 설명일 뿐입니다. |
+| Hub가 보내는 열린 값 | Relation `type`, Attachment `role`, Capture `origin.type`, changes의 `entity`, Artifact `artifact_type`, Artifact 본문 block의 `block_type`, `media_info` payload 트랙의 `type`, extraction 본문 warning의 `code`, lecture_note 본문 warning의 `code`, `processing_summary`의 `blocked_reasons` 키, Locator `kind`, Suggestion `action`, 오류 본문(`common/error`)의 `code`, `strokes.v1` 획의 `ink`(쓴 클라이언트가 정함)는 Hub가 보내는 쪽에서 닫힌 enum이 아닙니다. 스키마에 `x-open: true`로 표시되어 있고 알려진 값은 그 옆 `examples`에 있습니다. 열린 enum의 값은 모두 같은 모양 `^[a-z][a-z_]*$`(소문자로 시작하고 소문자와 `_`만, 숫자 없음)이므로 디코더는 이 규칙 하나로 모르는 값을 받습니다. 모르는 값도 디코드해 그대로 보존하고, 모르는 `entity`의 행은 건너뛰며, 모르는 오류 `code`는 일반 실패로 다룹니다(forward fixture). 클라이언트가 보내는 `capture.commit`·`create`·`patch`에서는 알려진 값만 씁니다. 다른 곳의 `examples`는 설명일 뿐입니다. |
 | processing_summary·refs | Capture·Attachment·Item 행의 `processing_summary`와 note·flashcard의 `fields.refs`(`common/evidence_refs`)는 클라이언트가 해석하지 않는 JSON으로 받아 그대로 보존합니다(#8). refs는 클라이언트가 보낼 때 닫힙니다: create의 `data.fields.refs`와 patch·conflict.resolve의 `fields.refs` `to`는 ref의 `key`·`locators`와 Locator kind별 멤버만 받습니다. `from`은 Hub가 보낸 값이라 열려 있습니다. |
 | Mutation 결과 | 멤버마다 나타나는 `result`가 정해져 있습니다: `reason`은 rejected, `original`은 duplicate, `missing_blobs`는 retry, `conflicted_fields`는 conflict, `applied_fields`는 applied·conflict, `conflict_record_ids`는 conflict와 rejected{deleted}. 없는 멤버를 `null`로 쓰면 다른 값이 됩니다. |
 | Locator·Suggestion | Locator(`locator/locator`)의 `kind`와 Suggestion의 `action`은 Hub가 보내는 열린 값입니다. 알려진 값은 갈래(`$defs/known`의 판별 union)로 검사하고, `^[a-z][a-z_]*$`인 모르는 값은 멤버째 보존합니다(forward fixture `kind_unknown`, `action_unknown`). Locator `v`는 1 이상이고 늘 수 있습니다. 모르는 kind도 `blob`(sha256 문자열), `capture`(UUID 문자열), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지키므로 `blob`을 문자열로 읽어도 됩니다. 클라이언트 규칙: 모르는 kind는 `blob`이 있으면 그 원본의 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 모르는 action은 표시만 하고 수락할 수 없게 합니다. Suggestion `proposed`는 action에 따라 Item create의 data, `{entity, id, set}`, Relation 모양이며 안쪽도 열려 있습니다. 예외로 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보내며, `tests/test_open_closed.py`의 `FREE_FORM_IN_FEED`가 이 자리를 열림 시험에서 면제합니다). Relation `locators`는 Hub만 쓰고, 규칙 `locator_anchor`는 모르는 Relation type의 locators를 막지 않습니다(알려진 type은 Relation `type`의 `examples`로 판정합니다. `x-open` 필드의 `examples`는 문서용이 아니라 알려진 값 목록(규범)이고 규칙 `locator_anchor`·`set_type`이 읽으며, 목록을 바꾸면 규칙 판정이 함께 바뀌고 fixture와 변이 시험이 고정합니다). `media_time`은 `capture`나 `blob` 가운데 정확히 하나를 앵커로 가집니다(D33). `capture`이면 Capture 녹음 타임라인(D15)이고, `blob`이면 그 Blob 자신의 타임라인(오디오·비디오 파일의 시각, 자막 파일이 큐에 적은 시각)을 처음부터 잰 것입니다. 둘 다 있거나 둘 다 없으면 계약 위반입니다(invalid `media_time_with_both_anchors`·`media_time_without_anchor`). `line_range`는 텍스트 파일의 줄 범위 `start_line`–`end_line`(양 끝 포함)이고, 줄은 디코드한 텍스트에서 1부터 세며 LF·CR LF·CR만 줄을 끝냅니다. `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`는 이 정의가 아닙니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 끊습니다. `archive_member`는 압축 파일(`blob`) 안의 멤버이고, `member`는 경로(`/`로 폴더를 나눔)를 바깥 압축 파일부터 차례로 담은 배열입니다. 각 경로는 Hub가 디코드한 이름을 NFC로 바꾸고 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것이고, 스키마가 제어 문자를 거부합니다. 한 압축 파일 안에서 두 멤버의 경로가 같은 일은 없습니다(같아지면 Hub가 그 파일을 `unsafe_input`으로 끝냄). `..`, 절대 경로, 드라이브 문자도 없습니다. 멤버 안의 위치는 아직 없고 나중에 멤버로 더해집니다. 클라이언트는 이 두 kind를 모르면 다른 모르는 kind처럼 문서 수준 근거로 보여 줍니다. `sheet_range`의 `sheet`는 선택 멤버입니다. 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위이고, 클라이언트는 시트 이름 없이 `a1`만 보여 줍니다. 있으면 빈 문자열이 아닙니다. 클라이언트가 보내는 쪽에 Locator가 들어가면 닫힌 view `locator/locator#/$defs/input`(알려진 kind, `v` = 1)을 씁니다. 이 view는 `kind`와 `v`만 닫으므로 멤버는 Locator를 싣는 입력 스키마가 닫습니다. |
@@ -153,15 +153,15 @@ Inbox는 저장하지 않고 계산합니다: 열린 Suggestion과 미분류 Cap
 
 클라이언트는 Office·HWP 원본을 직접 렌더링하지 않고, PDF 원본이나 Hub가 만든 렌디션 PDF를 엽니다(FILE-INGESTION §5). Attachment 하나에 무엇을 여는지가 기기마다 다르면 같은 자료가 iPad와 Android에서 다르게 열리므로 vector를 둡니다(#76 결정 1).
 
-- `fixtures/material/*.json`: `{"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...], "expected": {"material": <이름>, "blob": <sha256>}}`. `artifacts`는 계약에 맞는 행이고 id가 겹치지 않습니다. `blob`은 Blob을 여는 `original`·`rendition`에만 있습니다.
+- `fixtures/material/*.json`: `{"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...], "layers": [<annotation_layer/annotation_layer>, ...], "expected": {"material": <이름>, "blob": <sha256>}}`. `artifacts`와 `layers`는 계약에 맞는 행이고 각각 id가 겹치지 않습니다. `layers`는 클라이언트가 가진 레이어 행 전부이고, tombstone이 된 레이어는 행이 없으므로 들어가지 않습니다. `blob`은 Blob을 여는 `original`·`rendition`에만 있습니다.
 - 규칙(위에서부터 처음 맞는 것):
   1. `detected_mime`이 `application/pdf`면 `original`이고, `blob`은 Attachment의 `blob_sha256`입니다. 렌디션이 있어도 원본입니다(`a_pdf_opens_itself_beside_a_rendition`).
-  2. 그 Blob의 렌디션, 곧 subject_ref `blob:<blob_sha256>`·artifact_type `rendition`의 current Artifact(위 "current vector")가 있으면 `rendition`이고, `blob`은 그 `content_blob`입니다. 형식은 보지 않습니다. 더 새 Hub가 더 많은 형식을 렌디션할 수 있기 때문입니다(`a_rendition_of_a_type_this_build_does_not_render`, `a_rendition_opens_before_the_type_is_known`). 렌디션 사이의 순서는 current vector가 맡고 여기서 다시 다루지 않습니다.
+  2. 그 Blob의 렌디션, 곧 subject_ref `blob:<blob_sha256>`·artifact_type `rendition`인 Artifact가 있으면 `rendition`이고, `blob`은 고른 것의 `content_blob`입니다. 그 가운데 필기가 있는 것, 곧 `target_blob_sha256`이 그 `content_blob`이고 `has_ink`가 참인 레이어가 있는 것이 하나라도 있으면 그것들 가운데서, 없으면 전부 가운데서 current(위 "current vector")를 고릅니다(#17 결정 4·13). 변환기가 바뀌어 새 렌디션이 와도 옛 렌디션에 쓴 필기가 보이게 하기 위해서입니다(`a_rendition_written_on_opens_over_a_newer_one`). 획을 모두 지운 레이어는 렌디션을 붙잡지 않고(`an_erased_layer_does_not_hold_a_rendition`), 다시 쓰면 붙잡습니다(`a_layer_written_again_holds_its_rendition`). 형제 레이어(`conflict_of`)와 adopt된 원본(`adopted_by`)도 똑같이 셉니다. 형식은 보지 않습니다. 더 새 Hub가 더 많은 형식을 렌디션할 수 있기 때문입니다(`a_rendition_of_a_type_this_build_does_not_render`, `a_rendition_opens_before_the_type_is_known`). 렌디션 사이의 순서는 current vector가 맡고 여기서 다시 다루지 않습니다.
   3. `detected_mime`이 없으면 `identifying`입니다. `declared_mime`은 보낸 쪽의 말이라 보지 않습니다(`a_declared_pdf_is_identifying`).
   4. `detected_mime`이 Hub 변환기가 렌디션하는 형식이면 `no_rendition`입니다: DOCX, PPTX, XLSX(`application/vnd.openxmlformats-officedocument.{wordprocessingml.document, presentationml.presentation, spreadsheetml.sheet}`), DOC(`application/msword`), PPT(`application/vnd.ms-powerpoint`), XLS(`application/vnd.ms-excel`), HWP(`application/x-hwp`), HWPX(`application/hwp+zip`). 형식마다 vector가 하나씩 있습니다(`no_rendition_of_<형식>_yet`). 목록 자체는 `fixtures/rendered_media_types/converters.json` 하나에 둡니다(아래).
   5. 그 밖은 `unsupported`입니다(`an_image_is_unsupported`, `unknown_bytes_are_unsupported`, `an_archive_is_unsupported`).
 - 렌디션이 없는 이유(job이 blocked·failed인지, 변환기가 없는지)는 이 규칙이 말하지 않습니다. #8의 `processing_summary`가 맡습니다.
-- Python 참조 함수: `campuslife_contracts.material(attachment, artifacts) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
+- Python 참조 함수: `campuslife_contracts.material(attachment, artifacts, layers=()) -> {"material", "blob"?}`, 형식 목록은 `campuslife_contracts.material.RENDERED_MEDIA_TYPES`. Kotlin은 `Material.of(attachment, artifacts, layers)`(`sealed Material`: `Original`, `Rendition`, `NoRendition`, `Unsupported`, `Identifying`), Swift는 `Material.of(_:artifacts:layers:)`이고, 두 앱은 Artifact를 받은 JSON 그대로 두므로 JSON 객체를 받습니다. `layers`는 typed `AnnotationLayer`이고 기본값이 빈 목록이라, 레이어를 아직 읽지 않는 화면은 전처럼 current를 엽니다. Kotlin은 고른 렌디션을 typed `Artifact`로 읽습니다.
 - 하네스는 모든 vector에 대해 결과의 `material`과 `blob`이 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 - `fixtures/rendered_media_types/converters.json`: `{"types": [<detected_mime>, ...]}`, 위 4번의 형식 목록입니다. 정렬돼 있고 겹치지 않습니다. 세 언어는 각자 상수로 목록을 들고(Python `RENDERED_MEDIA_TYPES`, Kotlin `Material.RENDERED_MEDIA_TYPES`, Swift `Material.renderedMediaTypes`), 하네스가 그 상수와 이 파일이 같은 집합인지 봅니다. 그래서 한 언어에만 형식을 더하거나 빼면 그 언어의 시험이 실패합니다. Hub 시험(`test_extractors.py`)은 soffice와 H2Orestart를 찾은 probe로 `default_registry`를 부르고, 그것이 `build_registry`에 넘긴 추출기 가운데 `kind == "render"`인 것의 입력 형식이 Python 상수와 같은지 봅니다. 그래서 레지스트리에 변환기를 더하면 그 형식도 목록에 있어야 합니다.
 
@@ -234,6 +234,29 @@ agenda·reminder vector의 입력은 연도 9998까지입니다(D11의 실제 �
 3. `at`이 Hub 시계보다 24시간 넘게 앞서면 `rejected{schema}`입니다. 정확히 24시간은 받습니다. 과거 쪽에는 한계가 없습니다. 모양만 보는 schema 검증은 이 규칙을 보지 못합니다.
 
 Hub는 거절을 `mutation_id`로 기억합니다. 그래서 거절된 Mutation을 다시 보내면 `duplicate`와 함께 옛 거절이 돌아옵니다. `recall`을 아직 받지 않는 옛 Hub는 `rejected{unsupported_entity}`나 `rejected{schema}`로 답하고 그것도 기억하므로, 클라이언트는 **Hub가 먼저 받게 된 뒤에** 보내기 시작합니다.
+
+## 필기 레이어 (#17)
+
+PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 셋입니다.
+
+- **레이어 행** `annotation_layer/annotation_layer`: changes의 entity `annotation_layer`. 쪽은 1부터 셉니다. `has_ink`·`author_device_id`·`conflict_of`·`adopted_by`는 Hub가 적습니다. `layer.resolve`에서 진 레이어는 tombstone으로 옵니다.
+- **`strokes.v1`** `annotation_layer/strokes`: `strokes_blob`이 가리키는 JSON 파일의 내용입니다. 좌표와 굵기를 읽는 데 필요한 `page_box`가 이 안에만 있으므로, 그리는 쪽은 레이어 행을 보지 않습니다.
+- **op 셋** `layer.save`·`layer.adopt`·`layer.resolve`(`mutation/mutation`). `annotation_layer`는 `create`·`patch`·`delete`·`restore`의 entity가 아닙니다. 형제 레이어가 생겨도 결과는 `applied`이고, 클라이언트는 피드에서 id = `mutation_id`인 행으로 압니다. `base_strokes`는 필수이고 첫 저장이면 `null`이므로, 멤버를 빼지 않고 `null`을 씁니다.
+
+`strokes.v1`의 좌표는 PDF 사용자 공간의 점 `(X, Y)`(원점 좌하단)를 CropBox `[left, bottom, right, top]`와 쪽의 `/Rotate`로 옮긴 표시 방향 좌표입니다. `u = (X - left) / (right - left)`, `v = (top - Y) / (top - bottom)`일 때:
+
+| `rotation` | `x` | `y` | `page_box` |
+|---|---|---|---|
+| 0 | `u` | `v` | CropBox의 너비, 높이 |
+| 90 | `1 - v` | `u` | 높이, 너비 |
+| 180 | `1 - u` | `1 - v` | 너비, 높이 |
+| 270 | `v` | `1 - u` | 높이, 너비 |
+
+- fixture `annotation_layer/strokes/cropped_page_turned_<회전>` 넷은 CropBox가 있는 한 쪽의 같은 자리 셋을 네 회전으로 담고, `tests/test_strokes.py`가 위 식과 맞춥니다. 셋째 점은 쪽 밖입니다. 쪽 밖의 점은 double이 담는 값이면 그대로 두고 그릴 때 자릅니다.
+- 점의 `width`는 그 점에서 획의 `width`를 대신합니다(필압). 단위는 `page_box`의 pt입니다.
+- 모르는 `ink`는 `pen`처럼 그립니다. 모르는 멤버는 무시하고, `v`가 더 큰 파일도 아는 멤버로 읽습니다.
+
+이 계약만 있고 op를 적용하지 않는 Hub(#17 PR1 뒤, PR2 전)는 세 op 가운데 하나라도 든 배치를 400으로 거부하고 아무것도 쓰지 않습니다. 이 계약보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억하므로, 클라이언트는 Hub가 op를 적용하는 버전이 된 뒤에 보내기 시작합니다.
 
 ## Artifact 본문
 

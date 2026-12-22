@@ -341,7 +341,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 복원 같은 예외 상황에서 `rev`가 맞지 않으면, 제출본을 `conflict_of`가 붙은 형제 레이어로 저장하고 사용자가 "둘 다 유지 / 하나 선택"을 고릅니다. stroke 단위 자동 병합은 하지 않습니다.
 - **payload:** 레이어 revision마다 Blob 두 개를 둡니다.
   - `drawing.pkd`: PKDrawing 원본. 불투명하며 iPad만 편집합니다.
-  - `strokes.v1.json`: 표준 표현. ink stroke(points, 잉크 종류·색·굵기), highlight, text note를 담습니다.
+  - `strokes.v1.json`: 표준 표현. ink stroke(points, 잉크 종류·색·굵기), highlight, text note를 담습니다. *(D42로 좁힘: `strokes.v1`은 ink stroke만 담고 형광펜은 `marker` 잉크임. text note와 글 선택 형광은 뒤에 additive로 더함)*
   - 좌표는 회전·CropBox를 적용한 표시 방향 페이지 기준 `[0,1]` 정규화 좌표입니다. 원점은 좌상단이고, `page_box{w, h, rotation}`을 함께 기록합니다.
   - Hub는 PKDrawing을 해석하지 않습니다.
 - **overlay 렌더링:** overlay PDF·PNG는 **Hub가** `strokes.v1.json`으로 렌더링합니다. Artifact이며 캐시입니다. *(D20으로 대체됨: `artifact_type: overlay`인 Artifact 행으로 동기화되고, 같은 입력이면 다시 만들 수 있음. 백업 여부는 Artifact와 같음)* Android와 Windows는 이것을 엽니다. 렌더러는 Hub 하나입니다.
@@ -2139,6 +2139,28 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **결과:**
 - 백업 뒤에 보낸 recall은 기기가 다시 보내 돌아옵니다(D24). 백업에 있던 recall은 그대로 복원됩니다.
 - recall을 받지 않는 옛 Hub는 거절을 기억합니다. 클라이언트는 Hub가 이 버전이 된 뒤에 보내기 시작합니다.
+
+## D42. 필기 레이어의 계약: 전용 op 셋, `strokes.v1`, 렌디션 고르기 (#17, 2026-12-22)
+
+**문제:** D12는 레이어의 단위와 payload를 정했지만 쓰는 방법, 파일의 모양, pin의 뜻은 정하지 않았습니다. 계약은 더하기만 할 수 있으므로 필기가 저장되기 전에 정해야 합니다.
+
+**검토한 안 (쓰는 방법):**
+- A. 다른 엔터티처럼 `create`·`patch`를 쓴다. 충돌이 ConflictRecord로 가서 형제 레이어(D12)에 예외가 필요합니다.
+- B. 전용 op `layer.save`·`layer.adopt`·`layer.resolve`를 둔다.
+
+**결정:** B (오케스트레이터 결정 2026-12-22, #17 계약서).
+- **적용 규칙 하나 (결정 1):** 호출자가 작성자이고, adopt되지 않았고, `base_strokes`가 지금 strokes와 같을 때만 그 레이어를 바꿉니다. 아니면 id가 `mutation_id`인 형제 레이어를 만듭니다. 둘 다 `applied`입니다. 닫힌 `result`·`reason`에 값을 더하면 옛 클라이언트가 결과를 읽지 못하므로 더하지 않습니다.
+- **`page_box`는 `strokes.v1`에만 (결정 13):** 굵기의 단위가 `page_box`라서, overlay가 strokes만으로 정해지려면(결정 3) 그 안에 있어야 합니다. 레이어 행에도 두는 안은 같은 값의 주인이 둘이 되어 버렸습니다.
+- **`strokes.v1`은 잉크만 (결정 7):** 점은 `{x, y, width?}` 객체입니다. `[x, y]` 배열은 멤버를 더할 수 없고, 획마다 굵기가 하나면 필압이 사라져 뒤에 채울 수 없습니다. `ink`는 열린 이름이고 모르는 잉크는 `pen`처럼 그립니다.
+- **렌디션 고르기 (결정 4):** 필기가 있는 렌디션 가운데 가장 새것을 열고, 없으면 current를 엽니다. D12의 pin은 저장하는 표시가 아니라 이 규칙과 "지우지 않음"입니다.
+- **`has_ink` (결정 13):** 레이어를 지우는 op가 없어, 한 획 긋고 지운 문서에서 새 렌디션이 영영 가려집니다. 그래서 Hub가 저장할 때 strokes에서 세어 행에 적고, 고르기는 참인 행만 셉니다. 모르는 `v`의 strokes는 필기를 숨기지 않도록 참으로 봅니다. 형제와 adopt된 원본도 셉니다.
+- **두 번째 adopt, 진 레이어 (결정 13):** 이미 adopt된 원본을 또 adopt하면 먼저 만든 복사본의 형제로 둡니다. `layer.resolve`에서 진 레이어는 tombstone이 되고, 그것을 가리키던 형제와 뒤늦게 온 저장은 남은 레이어를 가리킵니다. 필기를 버리는 길은 두지 않습니다.
+- **근거 Locator (결정 11):** `annotation`은 대상 PDF, 쪽, 레이어, 그때의 strokes를 가리킵니다. `blob`이 대상 PDF라서 이 kind를 모르는 클라이언트도 그 문서를 엽니다.
+
+**결과:**
+- 필기한 문서에서는 새 렌디션이 가려집니다.
+- 레이어를 읽지 않는 앱은 전처럼 current 렌디션을 엽니다. 옛 렌디션에 쓴 필기는 그 앱이 레이어를 읽을 때부터 우선합니다.
+- 옛 Hub는 세 op의 거절을 기억합니다. 클라이언트는 Hub가 op를 적용하는 버전이 된 뒤에 보내기 시작합니다.
 
 ## 미결 결정
 
