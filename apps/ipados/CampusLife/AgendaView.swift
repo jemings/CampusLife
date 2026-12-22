@@ -10,12 +10,14 @@ struct AgendaView: View {
     let announcer: Announcer
     let toConflict: (String) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        let line = window.state.line(over: screen.state)
         NavigationStack(path: path) {
             AgendaRows(
                 list: screen.state.list, storing: screen.state.storing, conflicted: Set(conflicts.records.map(\.entityID)),
-                line: window.state.line(over: screen.state), unread: screen.state.unread,
+                line: line, unread: screen.state.unread,
                 onOpen: { window.open($0) }, onCheck: { window.check($0) }, onUncheck: { window.uncheck($0) }, onUndo: { window.undoCheck() }
             )
             .navigationTitle("할 일")
@@ -24,7 +26,8 @@ struct AgendaView: View {
             }
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
-        .onChange(of: window.state.line(over: screen.state)) { _, line in
+        .onChange(of: line, initial: true) { _, line in window.showed(line) }
+        .onChange(of: phase == .active ? line : nil, initial: true) { _, line in
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
         }
     }

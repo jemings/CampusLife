@@ -443,6 +443,22 @@ final class AgendaModelTests {
         #expect(says(window) == .failed("보고서"))
     }
 
+    /// What a list still draws as its window goes elsewhere is on no screen.
+    @Test func aLineDrawnAfterItsWindowWasLeftWasNotSeen() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        let late = window.state.line(over: model.state)
+
+        window.leave()
+        window.showed(late)
+        window.leave()
+        window.enter()
+
+        #expect(says(window) == .failed("보고서"))
+    }
+
     /// The Item open over the list hides the line, so leaving from there leaves nothing seen; one that was on the list
     /// before the Item opened was.
     @Test func aFailureThatCameBehindTheItemOpenOverTheListIsSaidOnceTheListShows() throws {

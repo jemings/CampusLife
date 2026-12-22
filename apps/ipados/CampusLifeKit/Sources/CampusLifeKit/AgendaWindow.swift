@@ -9,19 +9,18 @@ public final class AgendaWindow: @unchecked Sendable {
         public fileprivate(set) var openItem: String?
         /// The check just made here, which "되돌리기" takes back; nil when there is none.
         public fileprivate(set) var lastCheck: Check?
-        /// The number of the failure that was on screen as "할 일" was last left here.
-        fileprivate var leftFailure: Int?
+        /// "할 일" is the section on screen here.
+        fileprivate var isEntered = false
+        /// The presses whose failures were on the line here since "할 일" was entered.
+        fileprivate var shown: Set<Int> = []
 
-        /// The one line under the list. A check that was not stored comes before one that can be taken back: it is the one
-        /// the user has to do again.
+        /// The one line under the list, while the list is on screen: the later of the check to take back and the last
+        /// failure not seen yet. One this window shows stays, though another that showed it was left.
         public func line(over list: AgendaModel.State) -> Line? {
-            if let failure = list.checkFailed, failure.number != leftFailure {
-                return .failed(AgendaModel.Press(title: failure.title, number: 0))
-            }
-            return lastCheck.map {
-                let press = AgendaModel.Press(title: $0.row.title, number: 0)
-                return $0.phase == .storing ? .storing(press) : .stored(press)
-            }
+            guard isEntered, openItem == nil else { return nil }
+            let failure = list.failures.last { !$0.seen || shown.contains($0.press.number) }
+            if let failure, failure.press.number > lastCheck?.number ?? 0 { return .failed(failure.press) }
+            return lastCheck.map { $0.phase == .storing ? .storing($0.press) : .stored($0.press) }
         }
     }
 
@@ -45,8 +44,11 @@ public final class AgendaWindow: @unchecked Sendable {
 
         /// The row as it was pressed: its progress is what "되돌리기" puts back.
         public let row: AgendaList.Row
-        let press: Int
+        /// The number of the write that ends the press.
+        let number: Int
         fileprivate(set) var phase = Phase.storing
+
+        var press: AgendaModel.Press { AgendaModel.Press(title: row.title, number: number) }
     }
 
     /// How long after a check is stored "되돌리기" stays, as on Android.
@@ -60,7 +62,6 @@ public final class AgendaWindow: @unchecked Sendable {
     private let timer: any PassTimer
     private let lock = NSRecursiveLock()
     private var current = State()
-    private var presses = 0
     private var timed = true
 
     init(model: AgendaModel, now: @escaping @Sendable () -> Instant, timer: any PassTimer) {
@@ -84,18 +85,27 @@ public final class AgendaWindow: @unchecked Sendable {
     }
 
     /// "할 일" comes on screen in this window.
-    public func enter() {}
+    public func enter() {
+        update { $0.isEntered = true }
+    }
 
     /// The list of this window drew line under it.
-    public func showed(_ line: Line?) {}
+    public func showed(_ line: Line?) {
+        guard case .failed(let press)? = line else { return }
+        update { if $0.isEntered { $0.shown.insert(press.number) } }
+    }
 
-    /// "할 일" is left in this window: the check is no longer "right after", and the line of one not stored was seen.
+    /// "할 일" is no longer on screen in this window: the check is no longer "right after", and the failures its line said
+    /// were seen. Nothing changes in a window that shows another section already.
     public func leave() {
-        let failure = model.state.checkFailed
+        var seen: Set<Int> = []
         update { state in
+            seen = state.shown
+            state.isEntered = false
+            state.shown = []
             state.lastCheck = nil
-            state.leftFailure = failure?.number
         }
+        if !seen.isEmpty { model.saw(seen) }
     }
 
     /// Whether a screen reader is on: with one, the way to "되돌리기" may take longer than its while, so no time ends it.
@@ -110,16 +120,18 @@ public final class AgendaWindow: @unchecked Sendable {
     /// Marks row completed over the progress it showed.
     public func check(_ row: AgendaList.Row) {
         guard row.checkable, !row.checked else { return }
-        let check = Check(row: row, press: nextPress())
-        update { $0.lastCheck = check }
-        model.set(.completed, of: row) { [weak self] written in self?.ended(check, written) }
+        // Within the update, so the end of the write finds the check.
+        update { state in
+            let number = model.set(.completed, of: row) { [weak self] number, written in self?.ended(number, written) }
+            state.lastCheck = Check(row: row, number: number)
+        }
     }
 
     /// Takes a completed row back to planned: in_progress or blocked before it is not known here (#117 decision 4).
     public func uncheck(_ row: AgendaList.Row) {
         guard row.checkable, row.checked else { return }
         update { $0.lastCheck = nil }
-        model.set(.planned, of: row) { _ in }
+        _ = model.set(.planned, of: row)
     }
 
     /// Puts back the progress the last check here wrote over; a timer that ran late lets no late one through.
@@ -131,13 +143,13 @@ public final class AgendaWindow: @unchecked Sendable {
         }
         guard let last else { return }
         if case .stored(let until?) = last.phase, now().millisecondsSinceEpoch >= until { return }
-        model.putBack(last.row) { _ in }
+        model.putBack(last.row)
     }
 
     /// A check taken back, or left, meanwhile stays so.
-    private func ended(_ check: Check, _ written: AgendaModel.Written) {
+    private func ended(_ number: Int, _ written: AgendaModel.Written) {
         update { state in
-            guard state.lastCheck == check else { return }
+            guard let check = state.lastCheck, check.number == number, check.phase == .storing else { return }
             if written == .stored { begin(check, &state) } else { state.lastCheck = nil }
         }
     }
@@ -149,13 +161,6 @@ public final class AgendaWindow: @unchecked Sendable {
         state.lastCheck = stored
         guard timed else { return }
         timer.after(milliseconds: Self.undoMilliseconds) { [weak self, stored] in self?.forget(stored) }
-    }
-
-    private func nextPress() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        presses += 1
-        return presses
     }
 
     private func forget(_ check: Check) {
