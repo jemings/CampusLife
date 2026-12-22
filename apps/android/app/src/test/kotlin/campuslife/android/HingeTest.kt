@@ -30,6 +30,7 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.data.CachedRow
 import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.AGENDA_LIST
+import campuslife.android.ui.CARDS_LIST
 import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.CREATE_TITLE
@@ -219,6 +220,31 @@ class HingeTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w600dp-h480dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a pane of 204dp holds 카드 복습 at a font scale of 2`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val rows = listOf(
+            HubRows.course(5, TITLE),
+            HubRows.flashcard(1, TITLE, course = 5),
+            HubRows.exam(6, TITLE, course = 5, startsAt = "2099-04-20T01:00:00.000Z"),
+            HubRows.recall(7, 1, "again", "2026-03-02T01:00:00.000Z"),
+        )
+        runBlocking(Dispatchers.IO) { for (row in rows) app.graph.db.cache().put(row) }
+        inApp {
+            folds(FoldingFeature(Rect(0, 0, 600, 480), orientation = FoldingFeature.Orientation.VERTICAL))
+            compose.goTo(Destination.CARDS)
+            compose.waitUntil(10_000) { app.graph.cards.deck.value?.due?.isNotEmpty() == true }
+            compose.waitForIdle()
+            assertEquals(96f to 300f, side(LIST_PANE).let { it.left to it.right })
+            assertUncut(LIST_PANE)
+            compose.onNodeWithTag(CARDS_LIST).performScrollToNode(hasText(app.getString(R.string.cards_wrong_times, 1)))
+            compose.waitForIdle()
+            assertUncut(LIST_PANE)
+        }
+    }
+
     /** No text of [pane] runs out of its place, and nothing to press there is narrower than a finger. */
     private fun assertUncut(pane: String) {
         val inPane = hasAnyAncestor(hasTestTag(pane))
@@ -270,7 +296,7 @@ class HingeTest {
 
     private companion object {
         /** The destinations with something beside a list. */
-        val PANED = listOf(Destination.AGENDA, Destination.HOME, Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS)
+        val PANED = listOf(Destination.AGENDA, Destination.HOME, Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS, Destination.CARDS)
 
         const val TITLE = "데이터 구조와 알고리즘 보고서"
         const val ITEM = "00000004-0000-4000-8000-000000000004"

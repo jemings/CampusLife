@@ -481,7 +481,7 @@ def test_the_note_create_passes_the_mutation_contract_and_names_refs_by_mark():
             qa.Cited(3, "B:2", ()),
         ),
         dropped=0,
-        excluded=0, cut=None,
+        excluded=0, cut=None, input_artifacts=(),
     )
     seed = new_id()
 
@@ -515,6 +515,8 @@ async def test_a_note_form_the_answer_page_did_not_sign_as_it_is_writes_nothing(
             {"signature": ""},
             {"seed": "x"},
             {"refs": "not json"},
+            {"inputs": json.dumps([new_id()])},
+            {"inputs": "[]"},
         ]
         answers = [await client.post("/ask/note", headers=ORIGIN, data={**signed, **change}) for change in changes]
         notes = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM items WHERE json_extract(data, '$.kind') = 'note'").fetchone()[0])

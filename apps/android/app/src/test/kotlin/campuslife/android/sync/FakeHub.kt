@@ -66,6 +66,9 @@ class FakeHub(
     var minContractVersion = 1L
     var storageFull = false
 
+    /** The Date each JSON answer carries, as RFC 9110 writes it; null for none. */
+    var date: String? = null
+
     /** Answers every authenticated request with 401 and this code while set. */
     var refuseToken: String? = null
 
@@ -127,6 +130,9 @@ class FakeHub(
     }
 
     fun row(entity: String, id: String): JsonObject? = rows[entity to id]?.data
+
+    @Synchronized
+    fun held(entity: String): List<JsonObject> = rows.values.filter { it.entity == entity }.mapNotNull { it.data }
 
     @Synchronized
     fun asked(method: String, path: String): List<Asked> = requests.filter { it.method == method && it.path == path }
@@ -449,6 +455,7 @@ class FakeHub(
         .message("fake")
         .apply { if (hub != null) header("CampusLife-Hub-Id", hub) }
         .header("CampusLife-Epoch", epoch)
+        .apply { date?.let { header("Date", it) } }
         .body(text.toResponseBody(JSON))
         .build()
 

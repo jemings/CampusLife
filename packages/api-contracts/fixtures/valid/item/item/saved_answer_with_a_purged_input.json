@@ -1,0 +1,29 @@
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "schema_version": 1,
+  "kind": "note",
+  "title": "연결 리스트의 삽입은?",
+  "body": "삽입은 O(1)입니다[^1].",
+  "fields": {
+    "input_artifacts": [
+      "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "16fd2706-8baf-433b-82eb-8c7fada847da"
+    ],
+    "refs": [
+      {
+        "key": "1",
+        "locators": [
+          {
+            "v": 1,
+            "kind": "media_time",
+            "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+            "start_ms": 6200,
+            "end_ms": 14800
+          }
+        ]
+      }
+    ]
+  },
+  "rev": 21,
+  "evidence_purged_at": "2026-03-11T02:00:00.000Z"
+}

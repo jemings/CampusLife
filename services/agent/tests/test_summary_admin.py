@@ -793,7 +793,7 @@ async def test_lectures_without_a_note_or_whose_note_was_purged_are_counted_and_
         await course.lecture_on("2026-03-03", EMPTY)
         purged = await course.lecture_on("2026-03-04", "지워진 강의", note=False)
         capture = await course.recorded(purged)
-        await purge.purge_blob(lecture.core.db, lecture.core.blobs, capture["attachments"][0]["blob_sha256"], delete_forks=[], hooks=lecture.core.purge_hooks)
+        await purge.purge_blob(lecture.core.db, lecture.core.blobs, capture["attachments"][0]["blob_sha256"], delete_items=[], hooks=lecture.core.purge_hooks)
         takes = await lecture.gateway.takes(Capability.GENERATE)
         done = await lecture.core.db.write(lambda tx: lectures.regenerate(tx, lecture.registry, again, new_id(), takes=takes, blobs=lecture.core.blobs))
         assert isinstance(done, lectures.Regenerated)
@@ -880,7 +880,7 @@ async def test_when_not_even_the_first_block_fits_nothing_is_offered_to_send(tmp
 
 # Rule 5: nothing is kept but the Note.
 
-async def test_a_saved_summary_is_a_note_with_every_locator_it_cites_and_the_page_says_what_a_purge_leaves(tmp_path):
+async def test_a_saved_summary_is_a_note_with_every_locator_it_cites(tmp_path):
     async with lecture_hub(tmp_path, answer=writing()) as lecture:
         course, first, second = await two_lectures(lecture)
         refs = []
@@ -893,7 +893,6 @@ async def test_a_saved_summary_is_a_note_with_every_locator_it_cites_and_the_pag
             saved = await client.post("/ask/note", headers=ORIGIN, data=form_of(answer, "/ask/note"))
             again = await client.post("/ask/note", headers=ORIGIN, data=form_of(answer, "/ask/note"))
         [note] = await notes(lecture)
-    assert "When a recording or file it rests on is purged later, the Note stays and the purge page does not list it" in answer.text
     assert saved.status_code == 303 and "sent before" in again.text.lower()
     assert note["title"] == "자료구조 2026-03-02 – 2026-03-08 요약"
     assert note["body"] == "첫 강의는 삽입을 다룬다[^1]. 이어서 회전을 다룬다[^2]."
@@ -965,7 +964,7 @@ async def test_material_purged_while_it_is_sent_asks_to_look_again(tmp_path, mon
         generate = lecture.gateway.generate
 
         async def late(*args, **kwargs):
-            await purge.purge_blob(lecture.core.db, lecture.core.blobs, capture["attachments"][0]["blob_sha256"], delete_forks=[], hooks=lecture.core.purge_hooks)
+            await purge.purge_blob(lecture.core.db, lecture.core.blobs, capture["attachments"][0]["blob_sha256"], delete_items=[], hooks=lecture.core.purge_hooks)
             return await generate(*args, **kwargs)
         async with admin_client(lecture) as client:
             page = await previewed(client, course)

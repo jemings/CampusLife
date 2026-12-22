@@ -49,15 +49,14 @@ def _is_canonical_text(text: object) -> bool:
 
 
 def create_item(tx: Tx, ref: EntityRef, data: dict) -> Outcome:
-    """A Note or a flashcard forked from an Artifact a purge removed, written offline before the purge reached the client, arrives
-    marked as the purge would have marked it (U2)."""
+    """A Note or a flashcard written from an Artifact a purge removed arrives marked as the purge would have marked it (U2):
+    one written offline before the purge reached the client, or an answer saved from a page opened before it (#226)."""
     if data["kind"] not in ITEM_KINDS:
         return Rejected(Reason.SCHEMA)
     if not all(_is_canonical_text(data.get(column)) for column in TEXT_COLUMNS[Entity.ITEM]):
         return Rejected(Reason.NOT_CANONICAL)
     row = {"id": ref.id, "schema_version": SCHEMA_VERSION, **data}
-    forked_from = data["fields"].get("forked_from_artifact")
-    purged = forked_from and purge.purged_at(tx, EntityRef(Entity.ARTIFACT, forked_from))
+    purged = purge.inputs_purged_at(tx, data["fields"])
     return _create_once(tx, ref, data, {**row, "evidence_purged_at": purged} if purged else row)
 
 

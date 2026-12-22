@@ -1,0 +1,454 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
+import campuslife.android.R
+import campuslife.android.data.CachedRow
+import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.Excerpt
+import campuslife.android.data.ExcerptSource
+import campuslife.android.data.Excerpts
+import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialShelf
+import campuslife.android.data.OutboxRow
+import campuslife.android.data.TransferState
+import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.wire.CreateRecall
+import campuslife.wire.MutationSerializer
+import campuslife.wire.Rating
+import campuslife.wire.RecallData
+import campuslife.wire.wireJson
+import java.io.File
+import java.time.Duration
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** What "카드 복습" shows and says, to the eye and to a screen reader, in one pane and in two (#66, #15 decisions 10 and 19). */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w832dp-h1600dp")
+class CardsScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val busy = Held()
+    private val opened = mutableListOf<String>()
+    private lateinit var store: ModelStore
+    private lateinit var rig: CardsRig
+    private lateinit var model: CardsModel
+    private lateinit var back: OnBackPressedDispatcher
+
+    @Before
+    fun open() {
+        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        rig = CardsRig(store.db)
+        model = rig.model(store.scope())
+    }
+
+    @After
+    fun close() {
+        busy.release()
+        store.close()
+    }
+
+    @Test
+    fun `the answer is not there until it is asked for, and is told as it comes`() {
+        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다.", mcq = """{"choices":["선입선출","후입선출"],"answer":1}""", refs = refs(3)))
+        show(ONE_PANE)
+        press(begin(1))
+
+        sees(STACK, "1. 선입선출", "2. 후입선출", format(R.string.cards_left, 1))
+        val answer = format(R.string.cards_answer, 2, "후입선출")
+        val hidden = listOf(answer, "마지막에 넣은 것이 먼저 나온다.", text(R.string.cards_evidence), text(R.string.cards_how))
+        for (each in hidden) compose.onNodeWithText(each).assertDoesNotExist()
+        for (rating in RATINGS) compose.onAllNodes(rated(rating)).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+
+        press(text(R.string.cards_reveal))
+
+        for (each in hidden) compose.onNodeWithText(each).assertExists()
+        compose.onNode(hasText(answer) and hasAnyAncestor(TOLD)).assertExists()
+        compose.onNodeWithText(text(R.string.cards_reveal)).assertDoesNotExist()
+    }
+
+    /** A question a student is to think about claims no answer (decision 5). */
+    @Test
+    fun `a card without an answer says so, and points at its evidence when it has any`() {
+        put(HubRows.flashcard(1, STACK, refs = refs(3)), HubRows.flashcard(2, QUEUE))
+        show(ONE_PANE)
+        press(begin(2))
+        press(text(R.string.cards_reveal))
+        sees(text(R.string.cards_no_answer_but_evidence))
+        rate(R.string.cards_good, tomorrow())
+
+        press(text(R.string.cards_reveal))
+
+        sees(text(R.string.cards_no_answer))
+        compose.onNodeWithText(text(R.string.cards_evidence)).assertDoesNotExist()
+    }
+
+    /** Each says when the card comes next by the vectors' rule: a second pass goes 6 days, a pass before the day none. */
+    @Test
+    fun `each of the four answers says when the card comes next, to a screen reader too`() {
+        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-03T01:00:00.000Z"))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+
+        for ((name, next) in listOf(R.string.cards_again_rating to tomorrow(), R.string.cards_hard to "3월 10일", R.string.cards_good to "3월 10일", R.string.cards_easy to "3월 10일")) {
+            compose.onNode(hasText(text(name)) and hasText(next) and hasClickAction()).assertExists()
+            compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(name), next)).assertHeightIsAtLeast(48.dp).assertIsEnabled()
+        }
+        compose.assertTouchAreasApart()
+    }
+
+    @Test
+    fun `before an exam a pass ahead of its day is said to move nothing`() {
+        put(HubRows.course(10, COURSE), HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "2026-03-04T00:00:00.000Z"))
+        put(HubRows.exam(20, "중간고사", course = 10, startsAt = "2026-04-20T01:00:00.000Z"), HubRows.exam(21, "지난 퀴즈", course = 10, startsAt = "2026-03-01T01:00:00.000Z"))
+        show(ONE_PANE)
+        sees("중간고사", "4월 20일 · $COURSE", format(R.string.cards_none_due, tomorrow()))
+        compose.onNodeWithText("지난 퀴즈").assertDoesNotExist()
+
+        compose.onNodeWithContentDescription(format(R.string.cards_start_exam_named, "중간고사", 1)).performClick()
+        press(text(R.string.cards_reveal))
+
+        sees(text(R.string.cards_every_note))
+        val kept = format(R.string.cards_next_kept, tomorrow())
+        for (name in RATINGS.drop(1)) compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(name), kept)).assertExists()
+        rate(R.string.cards_again_rating, tomorrow())
+        sees(text(R.string.cards_ended), format(R.string.cards_rated, 1))
+        assertEquals(listOf(Rating.AGAIN), rig.recorded().map { it.rating })
+    }
+
+    @Test
+    fun `cards due, got wrong and new are told apart, and one pressed opens its item`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE), HubRows.recall(50, 2, "again", "2026-03-02T01:00:00.000Z"), HubRows.recall(51, 2, "again", "2026-03-01T01:00:00.000Z"))
+        show(TWO_PANES)
+
+        compose.onNode(hasText(STACK) and hasText(text(R.string.cards_new))).assertExists()
+        compose.onNode(hasText(QUEUE) and hasText(format(R.string.cards_due_since, "3월 3일"))).assertExists()
+        compose.onNode(hasText(QUEUE) and hasText(format(R.string.cards_wrong_times, 2))).performClick()
+
+        assertEquals(listOf(HubRows.id(2)), opened)
+    }
+
+    @Test
+    fun `with nothing due the list says when there is, and with no cards where they come from`() {
+        show(TWO_PANES)
+        sees(text(R.string.cards_none), text(R.string.cards_none_open))
+
+        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-04T00:00:00.000Z"))
+
+        waitFor(format(R.string.cards_none_due, tomorrow()))
+    }
+
+    @Test
+    fun `a course chosen lists its own, and offers all of them`() {
+        put(HubRows.course(10, COURSE), HubRows.course(11, "선형대수"), HubRows.flashcard(1, STACK, course = 10), HubRows.flashcard(2, "기저는?", course = 11))
+        show(TWO_PANES)
+        sees(begin(2))
+        compose.onNodeWithText(format(R.string.cards_start_every, 1)).assertDoesNotExist()
+
+        compose.onNode(hasText(COURSE) and hasClickAction()).performClick()
+
+        waitFor(begin(1))
+        compose.onNodeWithText("기저는?").assertDoesNotExist()
+        compose.onNodeWithText(format(R.string.cards_start_every, 1)).assertIsEnabled()
+    }
+
+    @Test
+    fun `two panes ask beside the list, and one in its place`() {
+        put(HubRows.flashcard(1, STACK))
+        show(TWO_PANES)
+        press(begin(1))
+
+        compose.onNodeWithTag(LIST_PANE).assertIsDisplayed()
+        compose.onNodeWithTag(CARDS_ROUND).assertIsDisplayed()
+        assertEquals(STACK, compose.onNodeWithTag(DETAIL_PANE).fetchSemanticsNode().config.getOrNull(SemanticsProperties.PaneTitle))
+        compose.onNodeWithText(text(R.string.item_back)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `back sets a review aside in one pane, and with none open is the app's`() = backSetsAside(ONE_PANE)
+
+    @Test
+    fun `back sets a review aside beside the list, and with none open is the app's`() = backSetsAside(TWO_PANES)
+
+    private fun backSetsAside(layout: AppLayout) {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(layout)
+        assertFalse(back.hasEnabledCallbacks())
+        press(begin(2))
+        press(text(R.string.cards_reveal))
+        rate(R.string.cards_good, tomorrow())
+        press(text(R.string.cards_reveal))
+
+        assertTrue(back.hasEnabledCallbacks())
+        compose.runOnIdle { back.onBackPressed() }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag(CARDS_ROUND).assertDoesNotExist()
+        assertFalse(back.hasEnabledCallbacks())
+        press(text(R.string.cards_resume))
+        compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_good), tomorrow())).assertExists()
+        compose.onNode(hasText(QUEUE) and hasAnyAncestor(hasTestTag(CARDS_ROUND))).assertExists()
+    }
+
+    @Test
+    fun `a card gone meanwhile is said to be, and the review goes on`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(ONE_PANE)
+        press(begin(2))
+        press(text(R.string.cards_reveal))
+        store.db.cache().remove("item", HubRows.id(1))
+
+        waitFor(format(R.string.cards_gone, STACK))
+        for (rating in RATINGS) assertTrue(compose.onAllNodes(rated(rating)).fetchSemanticsNodes().isEmpty())
+        press(text(R.string.cards_next))
+
+        sees(QUEUE, format(R.string.cards_left, 1))
+    }
+
+    /** After a restore, or a process that ended in the middle of one, a card not here is not known to be deleted. */
+    @Test
+    fun `a card not here while the cards are read again is not said to be deleted`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(ONE_PANE)
+        press(begin(2))
+        rig.feed.value = FeedRead.AGAIN
+        store.db.cache().clear()
+        waitFor(text(R.string.cards_again))
+        compose.onNodeWithText(format(R.string.cards_gone, STACK)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.UNKNOWN
+        waitFor(format(R.string.cards_not_here, STACK))
+
+        put(HubRows.flashcard(1, STACK))
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.cards_reveal))
+    }
+
+    @Test
+    fun `a rating a full disk took is told, and the card is still there to be rated`() {
+        put(HubRows.flashcard(1, STACK))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        store.fillDisk()
+        rate(R.string.cards_good, tomorrow())
+        waitFor(text(R.string.cards_not_stored))
+        sees(STACK)
+
+        store.freeDisk()
+        rate(R.string.cards_good, tomorrow())
+
+        waitFor(text(R.string.cards_ended))
+    }
+
+    @Test
+    fun `while a rating is on its way to the store nothing takes another`() {
+        put(HubRows.flashcard(1, STACK))
+        model = rig.model(store.scope(busy))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        rate(R.string.cards_good, tomorrow())
+
+        compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_again_rating), tomorrow())).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.cards_skip)).assertIsNotEnabled()
+
+        waitFor(text(R.string.cards_ended))
+        assertEquals(1, rig.recorded().size)
+    }
+
+    @Test
+    fun `ratings the Hub refused are told by why until read, and the card is due again`() {
+        put(HubRows.flashcard(1, STACK))
+        refused(1, "schema")
+        refused(2, "schema")
+        refused(3, "link_target_missing")
+        show(TWO_PANES)
+        val ahead = format(R.string.cards_refused, 2, text(R.string.cards_refused_ahead))
+        val gone = format(R.string.cards_refused, 1, text(R.string.cards_refused_gone))
+        sees(ahead, gone, begin(1))
+
+        compose.onAllNodes(hasText(text(R.string.create_lost_dismiss)) and hasClickAction()).fetchSemanticsNodes().let { assertEquals(2, it.size) }
+        model.dismiss(model.deck.value!!.refused.first { it.seqs.size == 2 })
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(ahead).fetchSemanticsNodes().isEmpty() }
+
+        sees(gone)
+    }
+
+    /** Before the user reviews forty cards for nothing. */
+    @Test
+    fun `a phone a day ahead of the Hub is told of before a review begins, and in one`() {
+        put(HubRows.flashcard(1, STACK))
+        rig.hubClock.hear(rig.now - Duration.ofDays(3))
+        show(ONE_PANE)
+        waitFor(text(R.string.cards_phone_ahead))
+
+        press(begin(1))
+
+        sees(text(R.string.cards_phone_ahead), STACK)
+    }
+
+    @Test
+    fun `a page a card cites opens over its review, and back returns to the card as it was`() {
+        put(HubRows.flashcard(1, STACK, refs = refs(3)))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+
+        compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3)).performScrollTo().performClick()
+        waitFor("page 3")
+        compose.runOnIdle { back.onBackPressed() }
+
+        waitFor(text(R.string.cards_how))
+        sees(STACK)
+    }
+
+    @Test
+    fun `the excerpt of a web page a card cites shows with it`() {
+        val artifact = """{"artifact_type":"%s","subject_ref":"%s","id":"%s","content_blob":"%s","created_at":"2026-03-01T00:00:00.000Z"%s}"""
+        val fetched = ""","fetched":{"final_url":"https://example.invalid/notice","media_type":"text/html"}"""
+        put(CachedRow("artifact", HubRows.id(60), 1, artifact.format("web_snapshot", "capture:${HubRows.id(70)}", HubRows.id(60), PAGE, fetched)))
+        put(HubRows.flashcard(1, STACK, refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+
+        waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
+    }
+
+    private fun refused(at: Int, reason: String) {
+        val recall = CreateRecall(HubRows.id(800 + at), HubRows.id(900 + at), RecallData(HubRows.id(1), Rating.GOOD, rig.now))
+        store.db.outbox().add(
+            OutboxRow(
+                mutationId = recall.mutationId,
+                op = "create",
+                entity = "recall",
+                entityId = recall.id,
+                body = wireJson.encodeToString(MutationSerializer, recall),
+                state = TransferState.REJECTED.column,
+                result = """{"mutation_id":"${recall.mutationId}","result":"rejected","reason":"$reason"}""",
+            ),
+        )
+    }
+
+    private fun refs(page: Int) = """[{"key":"1","locators":[{"v":1,"kind":"pdf_page","blob":"${"ab".repeat(32)}","page":$page}]}]"""
+
+    private fun rated(name: Int) =
+        SemanticsMatcher("is the answer ${text(name)}") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(text(name) + ",") }
+        }
+
+    private fun rate(name: Int, next: String) {
+        compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(name), next)).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun begin(count: Int) = format(R.string.cards_start, count)
+
+    private fun tomorrow() = text(R.string.cards_day_tomorrow)
+
+    private fun press(text: String) {
+        waitFor(text)
+        compose.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun sees(vararg texts: String) {
+        for (each in texts) {
+            waitFor(each)
+            compose.onAllNodesWithText(each).fetchSemanticsNodes().let { assertTrue(each, it.isNotEmpty()) }
+        }
+    }
+
+    private fun waitFor(text: String) {
+        compose.waitUntil(TIMEOUT) {
+            busy.runAll()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
+
+    private fun show(layout: AppLayout) {
+        val file: File = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
+        val citations = MaterialsModel(MutableStateFlow(emptyList()), { _, _ -> flowOf(Opened.Ready(file)) }, { _, _ -> }, {}, store.scope(), MaterialShelf(store.db)::named)
+        val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            CardsScreen(layout, model, sources, onOpenItem = opened::add)
+        }
+        compose.waitUntil(TIMEOUT) {
+            busy.runAll()
+            model.deck.value != null
+        }
+        compose.waitForIdle()
+    }
+
+    private object NoExcerpts : ExcerptSource {
+        override fun kept(ask: Excerpts.Ask): Excerpt? = null
+
+        override fun of(ask: Excerpts.Ask, large: Boolean): Flow<Excerpt> = flowOf(Excerpt.None)
+    }
+
+    private fun text(id: Int): String = context.getString(id)
+
+    private fun format(id: Int, vararg args: Any): String = context.getString(id, *args)
+
+    private companion object {
+        const val TIMEOUT = 10_000L
+        const val STACK = "스택은 무엇인가?"
+        const val QUEUE = "큐는 무엇인가?"
+        const val COURSE = "자료구조"
+        val PAGE = "cd".repeat(32)
+        val RATINGS = listOf(R.string.cards_again_rating, R.string.cards_hard, R.string.cards_good, R.string.cards_easy)
+
+        /** What a screen reader tells of as it changes. */
+        val TOLD = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    }
+}

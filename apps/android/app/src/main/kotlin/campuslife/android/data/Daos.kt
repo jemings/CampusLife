@@ -137,6 +137,13 @@ interface OutboxDao {
     @Query("SELECT seq, entity_id AS id, body, result FROM mutation_outbox WHERE entity = :entity AND result IS NOT NULL ORDER BY seq")
     fun observeAnswersOf(entity: String): Flow<List<EntityAnswer>>
 
+    /**
+     * The recalls this device made and keeps (#66), whatever became of them. One settled is here beside its cached row, so
+     * it is never missing from both while the one takes over from the other.
+     */
+    @Query("SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox WHERE entity = 'recall' ORDER BY seq")
+    fun observeRecalls(): Flow<List<ItemLayer>>
+
     @Query(REVIEW_LAYERS)
     fun observeReviewLayers(): Flow<List<ReviewLayer>>
 
@@ -193,6 +200,9 @@ data class ReviewLayer(
 /** The answer the Hub gave to the Mutation [seq] of the row [id], whose [body] it is, as kept. */
 data class EntityAnswer(val seq: Long, val id: String, val body: String, val result: String?)
 
+/** A cached recall. */
+data class RecallRow(val id: String, val json: String)
+
 /** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)
 
@@ -232,6 +242,10 @@ interface CacheDao {
         """,
     )
     fun observeMaterialRows(): Flow<List<CachedRow>>
+
+    /** The Hub's recalls (#66), again each time the cache changes and not with the Outbox. */
+    @Query("SELECT id, data AS json FROM entity_cache WHERE entity = 'recall' ORDER BY id")
+    fun observeRecalls(): Flow<List<RecallRow>>
 
     @Query("DELETE FROM entity_cache")
     fun clear()

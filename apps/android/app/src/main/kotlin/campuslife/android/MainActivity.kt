@@ -25,6 +25,7 @@ import campuslife.android.ui.AppLayout
 import campuslife.android.ui.AppShell
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
+import campuslife.android.ui.CardsScreen
 import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
@@ -34,6 +35,7 @@ import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
+import campuslife.android.ui.cardsOf
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
@@ -49,10 +51,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         tab = savedInstanceState?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
-        // The Item open and what was typed on the Inbox are the models', which a process the system killed lost.
+        // The Item open, what was typed on the Inbox and the review going on are the models', which a process the system
+        // killed lost.
         if (graph.beginsProcess() && savedInstanceState != null) {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
+            savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -86,25 +90,30 @@ class MainActivity : ComponentActivity() {
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
+                    val cardsList = rememberLazyListState()
                     val alone = Modifier.besideHinge(layout.hinge)
                     when (tab) {
-                        Destination.HOME -> HomeScreen(
-                            layout,
-                            graph.home,
-                            graph.record,
-                            graph.quickNote,
-                            linked = if (pairingRead) pairingState.linked != null else null,
-                            toSend = toSend,
-                            attention = attention,
-                            awaiting = awaiting,
-                            onPhoto = ::takePhoto,
-                            onImport = {
-                                graph.capture.import(it)
-                                tab = Destination.CAPTURE
-                            },
-                            onOpenItem = ::openItem,
-                            onGo = { tab = it },
-                        )
+                        Destination.HOME -> {
+                            val cards by graph.cards.deck.collectAsStateWithLifecycle()
+                            HomeScreen(
+                                layout,
+                                graph.home,
+                                graph.record,
+                                graph.quickNote,
+                                linked = if (pairingRead) pairingState.linked != null else null,
+                                toSend = toSend,
+                                attention = attention,
+                                awaiting = awaiting,
+                                onPhoto = ::takePhoto,
+                                onImport = {
+                                    graph.capture.import(it)
+                                    tab = Destination.CAPTURE
+                                },
+                                onOpenItem = ::openItem,
+                                onGo = { tab = it },
+                                cardsDue = cards?.dueInAll ?: 0,
+                            )
+                        }
                         Destination.LINK -> PairingScreen(pairing, alone) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                         Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
@@ -130,6 +139,18 @@ class MainActivity : ComponentActivity() {
                             onOpenItem = ::openItem,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
+                        Destination.CARDS -> CardsScreen(
+                            layout,
+                            graph.cards,
+                            sources = EvidenceSources(
+                                graph.cardCitations,
+                                graph.excerpts,
+                                onPair = { tab = Destination.LINK },
+                                onSettings = { tab = Destination.SETTINGS },
+                            ),
+                            list = cardsList,
+                            onOpenItem = ::openItem,
+                        )
                     }
                 }
             }
@@ -162,7 +183,7 @@ class MainActivity : ComponentActivity() {
         itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
-    /** An accepted Inbox card's Item, or one pressed on home, on the "할 일" tab (#117, #64, #15 decision 17). */
+    /** An accepted Inbox card's Item, or one pressed on home or on "카드 복습", on the "할 일" tab (#117, #64, #15 decision 17). */
     internal fun openItem(itemId: String) {
         (application as CampusLifeApplication).graph.agenda.open(itemId)
         tab = Destination.AGENDA
@@ -190,6 +211,7 @@ class MainActivity : ComponentActivity() {
         val graph = (application as CampusLifeApplication).graph
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
+        outState.putBundle(CARDS, graph.cards.state.value.toBundle())
     }
 
     /**
@@ -202,6 +224,7 @@ class MainActivity : ComponentActivity() {
         CAPTURE(R.string.tab_capture, R.drawable.ic_capture, inBar = true),
         AGENDA(R.string.tab_agenda, R.drawable.ic_agenda, inBar = true),
         INBOX(R.string.tab_inbox, R.drawable.ic_inbox, inBar = true),
+        CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
         LINK(R.string.tab_link, R.drawable.ic_link, inBar = false),
         SETTINGS(R.string.tab_settings, R.drawable.ic_settings, inBar = false),
@@ -213,6 +236,7 @@ class MainActivity : ComponentActivity() {
         private const val DESTINATION = "destination"
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
+        private const val CARDS = "cards"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

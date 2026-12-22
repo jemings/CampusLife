@@ -404,6 +404,7 @@ LENGTHS = {
     "item/fields/course#/properties/room": NON_EMPTY,
     "item/fields/exam#/properties/scope_text": NON_EMPTY,
     "item/fields/event#/properties/place_text": NON_EMPTY,
+    "item/fields/note#/properties/input_artifacts": {("minItems", 1)},
     "item/fields/opportunity#/properties/eligibility_text": NON_EMPTY,
     "item/item#/properties/title": NON_EMPTY,
     "tag/tag#/properties/name": NON_EMPTY,

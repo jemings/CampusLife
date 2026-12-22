@@ -137,7 +137,7 @@
       "term": { "$ref": "../item/fields/term.json", "properties": { "year": true, "semester": true, "starts_on": true, "ends_on": true }, "additionalProperties": false },
       "course": { "$ref": "../item/fields/course.json", "properties": { "term_id": true, "instructor": true, "room": true, "credits": true, "schedule_slots": true, "default_cloud_policy": true, "confirm_each_send": true }, "additionalProperties": false },
       "lecture_session": { "$ref": "../item/fields/lecture_session.json", "properties": { "course_id": true, "date": true }, "additionalProperties": false },
-      "note": { "$ref": "../item/fields/note.json", "properties": { "forked_from_artifact": true, "refs": { "items": { "$ref": "#/$defs/closed_ref" } } }, "additionalProperties": false },
+      "note": { "$ref": "../item/fields/note.json", "properties": { "forked_from_artifact": true, "input_artifacts": true, "refs": { "items": { "$ref": "#/$defs/closed_ref" } } }, "additionalProperties": false },
       "task": { "$ref": "../item/fields/task.json", "properties": { "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "assignment": { "$ref": "../item/fields/assignment.json", "properties": { "course_id": true, "due_text": true, "submission": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "exam": { "$ref": "../item/fields/exam.json", "properties": { "course_id": true, "scope_text": true, "priority": true, "reminders": true }, "additionalProperties": false },
