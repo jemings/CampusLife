@@ -63,6 +63,7 @@ import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Proposal
+import campuslife.wire.Snapshot
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -326,7 +327,7 @@ private fun SuggestionCard(
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
-            for (locator in suggestion.locators()) Evidence(locator, card, words, sources, opens)
+            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, card.extractions, words, sources, opens)
             if (editing) Text(stringResource(R.string.inbox_editing)) else DecisionOf(card, actions, begun, suggestion.id in pressed, opens, onEdit)
             // #117: the Item an accept made, this device's or another's, on the "할 일" tab, or that this device lacks it.
             card.acceptedItemId?.let { id -> TextButton(onClick = { onOpenItem(id) }) { Text(stringResource(R.string.inbox_open_item)) } }
@@ -359,16 +360,23 @@ private fun nameOf(card: Review.Card): String = when (val proposal = card.sugges
  * excerpt of its text (#76 PR3 decision 2); for a PDF page, with [sources], a button that opens it there.
  */
 @Composable
-private fun Evidence(locator: Locator, card: Review.Card, words: LocatorWords, sources: EvidenceSources?, opens: Boolean) {
+internal fun Evidence(
+    locator: Locator,
+    snapshots: Map<String, Snapshot>,
+    extractions: Map<String, Excerpts.Extraction>,
+    words: LocatorWords,
+    sources: EvidenceSources?,
+    opens: Boolean,
+) {
     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-    Excerpts.pageOf(locator)?.let { card.snapshots[it] }?.let { snapshot ->
+    Excerpts.pageOf(locator)?.let { snapshots[it] }?.let { snapshot ->
         Text(
             stringResource(R.string.inbox_snapshot, snapshot.finalUrl, snapshot.mediaType, SHOWN_AT.format(snapshot.fetchedAt)),
             style = MaterialTheme.typography.bodySmall,
         )
     }
     if (sources == null) return
-    Excerpts.ask(locator, card.snapshots, card.extractions)?.let { ask -> ExcerptOf(ask, sources) }
+    Excerpts.ask(locator, snapshots, extractions)?.let { ask -> ExcerptOf(ask, sources) }
     CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources, opens) }
 }
 
@@ -532,7 +540,7 @@ internal fun kindName(kind: ItemKind): String = InboxNames.kind(kind)?.let { str
 
 /** The words of the Locator text rule (#64 decision 6), in Korean. */
 @Composable
-private fun locatorWords(): LocatorWords {
+internal fun locatorWords(): LocatorWords {
     val resources = LocalResources.current
     return remember(resources) {
         LocatorWords(

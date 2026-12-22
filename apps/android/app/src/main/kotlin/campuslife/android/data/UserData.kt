@@ -156,11 +156,15 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     private class Shown(val row: JsonObject, val deleted: Boolean, val pending: Boolean)
 
-    private fun requireShown(ref: EntityRef): Shown {
+    /** Whether the row [ref] names is shown now, not deleted here or at the Hub; holding the transaction. */
+    internal fun shows(ref: EntityRef): Boolean = shown(ref) != null
+
+    private fun requireShown(ref: EntityRef): Shown = requireNotNull(shown(ref)) { "${ref.entity.wireName()} ${ref.id} is not shown" }
+
+    private fun shown(ref: EntityRef): Shown? {
         val entity = ref.entity.wireName()
         val base = db.cache().get(entity, ref.id)?.data
-        val shown = fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })
-        return requireNotNull(shown?.takeUnless { it.deleted }) { "$entity ${ref.id} is not shown" }
+        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })?.takeUnless { it.deleted }
     }
 
     private fun fold(base: String?, layers: List<Layer>): Shown? {

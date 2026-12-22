@@ -336,25 +336,6 @@ class Review(
      */
     private fun lostState(result: MutationResult): Boolean = result.result == MutationOutcome.CONFLICT
 
-    /**
-     * The current extraction (currentArtifact) of each Blob among [artifacts]' extractions, by its sha256; one this build
-     * cannot read counts as none.
-     */
-    private fun extractionsOf(artifacts: List<JsonObject>): Map<String, Excerpts.Extraction> =
-        artifacts.filter { (it["artifact_type"] as? JsonPrimitive)?.content == ArtifactType.EXTRACTION.value }
-            .groupBy { (it["subject_ref"] as? JsonPrimitive)?.content.orEmpty() }
-            .filterKeys { it.startsWith(BLOB_REF) }
-            .mapNotNull { (subject, rows) ->
-                val current = currentArtifact(rows, subject, ArtifactType.EXTRACTION.value) ?: return@mapNotNull null
-                try {
-                    val artifact = Artifact.read(current)
-                    subject.removePrefix(BLOB_REF) to Excerpts.Extraction(artifact.id, artifact.contentBlob)
-                } catch (unreadable: IllegalArgumentException) {
-                    null
-                }
-            }
-            .toMap()
-
     private fun isAccept(layer: ReviewLayer): Boolean = wireJson.decodeFromString(MutationSerializer, layer.json) is AcceptSuggestion
 
     private fun madeItem(row: JsonObject): MadeItem =
@@ -366,7 +347,6 @@ class Review(
         private const val ITEM = "item"
         private const val CAPTURE = "capture"
         private const val CAPTURE_REF = "capture:"
-        private const val BLOB_REF = "blob:"
         private const val ATTACHMENT = "attachment"
 
         /** Under SQLite's least limit of bound variables, 999. */
@@ -390,3 +370,24 @@ class Review(
         )
     }
 }
+
+/**
+ * The current extraction (currentArtifact) of each Blob among [artifacts]' extractions, by its sha256; one this build
+ * cannot read counts as none.
+ */
+internal fun extractionsOf(artifacts: List<JsonObject>): Map<String, Excerpts.Extraction> =
+    artifacts.filter { (it["artifact_type"] as? JsonPrimitive)?.content == ArtifactType.EXTRACTION.value }
+        .groupBy { (it["subject_ref"] as? JsonPrimitive)?.content.orEmpty() }
+        .filterKeys { it.startsWith(BLOB_REF) }
+        .mapNotNull { (subject, rows) ->
+            val current = currentArtifact(rows, subject, ArtifactType.EXTRACTION.value) ?: return@mapNotNull null
+            try {
+                val artifact = Artifact.read(current)
+                subject.removePrefix(BLOB_REF) to Excerpts.Extraction(artifact.id, artifact.contentBlob)
+            } catch (unreadable: IllegalArgumentException) {
+                null
+            }
+        }
+        .toMap()
+
+private const val BLOB_REF = "blob:"
