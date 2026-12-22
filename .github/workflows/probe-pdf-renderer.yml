@@ -1,0 +1,52 @@
+# Temporary (#17 PR4): what PdfRenderer shows of an overlay, on emulators. Removed once it has answered.
+name: probe-pdf-renderer
+
+on:
+  push:
+    branches: [issue-17-pr4]
+    paths: ["tools/probe/**", ".github/workflows/probe-pdf-renderer.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 31, image: "system-images;android-31;default;x86_64" }
+          - { api: 34, image: "system-images;android-34;default;x86_64" }
+          - { api: 35, image: "system-images;android-35;google_apis;x86_64" }
+          - { api: 36, image: "system-images;android-36;google_apis;x86_64" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulator and the probe's dex
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" --licenses > /dev/null || true
+          "$tools/sdkmanager" "platform-tools" "emulator" "platforms;android-36" "$IMAGE" > sdk.log 2>&1 || { tail -20 sdk.log; exit 1; }
+          echo no | "$tools/avdmanager" create avd -n probe -k "$IMAGE" --force > /dev/null
+          "$ANDROID_HOME/emulator/emulator" -version | head -1
+          mkdir -p classes dex
+          javac --release 17 -cp "$ANDROID_HOME/platforms/android-36/android.jar" -d classes tools/probe/Probe.java
+          d8="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)d8"
+          "$d8" --min-api 31 --output dex --lib "$ANDROID_HOME/platforms/android-36/android.jar" classes/*.class
+      - name: Draw
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd probe -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          timeout 600 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          "$adb" shell mkdir -p /data/local/tmp/probe
+          "$adb" push dex/classes.dex /data/local/tmp/probe/classes.dex
+          "$adb" push tools/probe/fixtures/. /data/local/tmp/probe/
+          "$adb" shell 'CLASSPATH=/data/local/tmp/probe/classes.dex timeout 120 app_process / Probe /data/local/tmp/probe' | tee out.txt
+          grep -q "^PROBE empty on the page" out.txt || { "$adb" logcat -d | grep -i "AndroidRuntime\|pdf\|DEBUG" | tail -60; exit 1; }
