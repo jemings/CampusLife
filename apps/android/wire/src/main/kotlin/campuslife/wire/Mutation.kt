@@ -130,11 +130,17 @@ data class AdoptLayer(
     val id: String,
 ) : Mutation
 
-/** What the user keeps of a sibling layer and the layer its conflict_of names. */
+/**
+ * What the user keeps of a sibling layer and the layer its conflict_of names, each with the strokes_blob the screen
+ * showed: the Hub changes nothing when either has others now.
+ */
 @Serializable
 data class ResolveLayer(
     @SerialName("mutation_id") override val mutationId: String,
     @SerialName("sibling_id") val siblingId: String,
+    @SerialName("sibling_strokes") val siblingStrokes: String,
+    @SerialName("original_id") val originalId: String,
+    @SerialName("original_strokes") val originalStrokes: String,
     val keep: LayerKept,
 ) : Mutation
 

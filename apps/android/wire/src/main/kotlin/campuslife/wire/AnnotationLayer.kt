@@ -18,7 +18,7 @@ data class AnnotationLayer(
     @SerialName("strokes_blob") val strokesBlob: String,
     /** False once everything was erased: such a layer does not hold its rendition open ([Material.of]). */
     @SerialName("has_ink") val hasInk: Boolean,
-    /** The layer this one is a sibling of, until the user resolves the two. */
+    /** The layer this one is a sibling of, until the user resolves the two: a drawn one that is no sibling itself. */
     @SerialName("conflict_of") val conflictOf: String? = null,
     /** The copy that goes on in this layer's place; this one is no longer drawn. */
     @SerialName("adopted_by") val adoptedBy: String? = null,

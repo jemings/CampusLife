@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * annotation_layer/strokes (strokes.v1): the file a layer's strokes_blob holds. Coordinates are fractions of the page as
- * displayed, its CropBox and rotation applied, origin top left, and may lie outside it (D12, D42).
+ * displayed, its box and rotation applied, origin top left, and may lie outside it (D12, D42).
  */
 @Serializable
 data class Strokes(
@@ -26,8 +26,10 @@ data class Stroke(
     val color: String,
     /** In points of the [PageBox], for the points that have none of their own. */
     val width: Double,
+    /** Points on the curve, joined by straight segments; one point is a dot. */
     val points: List<StrokePoint>,
 )
 
+/** Its [width] in place of the stroke's, and how much of the color's own alpha is left: all of it without [opacity]. */
 @Serializable
-data class StrokePoint(val x: Double, val y: Double, val width: Double? = null)
+data class StrokePoint(val x: Double, val y: Double, val width: Double? = null, val opacity: Double? = null)

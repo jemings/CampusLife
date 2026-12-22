@@ -50,13 +50,14 @@ sealed interface Material {
 
         /**
          * A PDF the Hub detected opens itself. Otherwise a rendition of the Attachment's Blob opens, whatever the type,
-         * since a newer Hub may render more: the current one of those written on, or of all when none is (#17 decision
-         * 4). [artifacts] and [layers] are the ones the app keeps, the Artifacts as the Hub sent them. Without a
+         * since a newer Hub may render more: the current one of those a drawn layer has ink on, or of all when none is
+         * (#17 decision 14). [artifacts] and [layers] are the ones the app keeps, the Artifacts as the Hub sent them; an
+         * app that keeps no layers passes none, and then handwriting does not hold its rendition open. Without a
          * rendition, an Attachment the Hub has not identified is [Identifying] (a declared type is the sender's word,
          * not the bytes), one of a type the Hub renders has [NoRendition], and any other is [Unsupported].
          * Throws an IllegalArgumentException when the rendition that opens is not an Artifact.
          */
-        fun of(attachment: Attachment, artifacts: List<JsonObject>, layers: List<AnnotationLayer> = emptyList()): Material {
+        fun of(attachment: Attachment, artifacts: List<JsonObject>, layers: List<AnnotationLayer>): Material {
             val detected = attachment.detectedMime
             if (detected == PDF) return Original(attachment.blobSha256)
             renditionToOpen(artifacts, layers, "blob:${attachment.blobSha256}")?.let { return Rendition(Artifact.read(it)) }
@@ -68,7 +69,7 @@ sealed interface Material {
         }
 
         private fun renditionToOpen(artifacts: List<JsonObject>, layers: List<AnnotationLayer>, subjectRef: String): JsonObject? {
-            val writtenOn = layers.filter { it.hasInk }.map { it.targetBlobSha256 }.toSet()
+            val writtenOn = layers.filter { it.hasInk && it.adoptedBy == null }.map { it.targetBlobSha256 }.toSet()
             val withInk = artifacts.filter { it.text("content_blob") in writtenOn }
             return currentArtifact(withInk, subjectRef, ArtifactType.RENDITION.value)
                 ?: currentArtifact(artifacts, subjectRef, ArtifactType.RENDITION.value)

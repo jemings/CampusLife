@@ -81,10 +81,10 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
 
     /** A current rendition this build cannot read counts as none: what the Attachment's type gives without one. */
     private fun materialOf(attachment: Attachment, artifacts: List<JsonObject>): Material = try {
-        Material.of(attachment, artifacts)
+        Material.of(attachment, artifacts, emptyList())
     } catch (unreadable: IllegalArgumentException) {
         Log.w(TAG, "the current rendition of attachment ${attachment.id} cannot be read", unreadable)
-        Material.of(attachment, emptyList())
+        Material.of(attachment, emptyList(), emptyList())
     }
 
     /** Null, and the row left out, when it does not decode. */
