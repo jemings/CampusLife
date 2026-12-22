@@ -59,7 +59,7 @@ internal class Position {
 
     /** The place, as the player [answered]. */
     fun read(answered: Long): Long {
-        if (answered > 0) ms = answered
+        ms = answered
         return ms
     }
 }
