@@ -27,10 +27,12 @@ from .devices import DeviceId, ensure_hub_device
 from .identity import HubIdentity, ensure_identity, read_identity
 from .lock import HubLock
 from .mutations import forget_old_results
+from .page_views import PageViews
 from .search.index import SearchIndex
 
 SEARCH_HOOK = "search"
 WORK_HOOK = "work"
+PAGE_VIEWS_HOOK = "page_views"
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ class Core:
     hub_device: DeviceId
     search: SearchIndex
     purge_hooks: purge.PurgeHooks
+    page_views: PageViews
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,8 @@ async def open_core(
             hooks.register(WORK_HOOK, lambda target: _forget_work(layout.work, target))
             identity, hub_device = await db.write(_issue_identity_and_hub_device)
             blobs = BlobStore(db, blobs_dir=layout.blobs, staging_dir=layout.staging, uploads_dir=layout.uploads)
+            page_views = PageViews(blobs, layout.work)
+            hooks.register(PAGE_VIEWS_HOOK, lambda target: page_views.forget())
             now = datetime.now(UTC)
             kept = blobs.discard_staging_leftovers() + await blobs.expire_sessions(now) + await blobs.collect_garbage(now)
             shutil.rmtree(layout.work, ignore_errors=True)
@@ -137,7 +142,7 @@ async def open_core(
                     log.warning("purge %s is still unfinished: %s", finish.journal_id, purge.WAL_KEPT_REASON)
             for leftover in kept:
                 log.warning("left %s for a later clean-up: %s", leftover.path, leftover.reason)
-            yield Core(layout, db, blobs, identity, hub_device, search, hooks)
+            yield Core(layout, db, blobs, identity, hub_device, search, hooks, page_views)
         finally:
             await asyncio.to_thread(search.close)
             await db.close()

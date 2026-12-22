@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -86,6 +86,7 @@ input[name=target] { width: 100%; box-sizing: border-box; }
 .drop:hover { border-color: #333; }
 td form { display: inline; }
 .fact { color: #8a5300; }
+.page { display: block; max-width: 100%; height: auto; border: 1px solid #ddd; background: #fff; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
 .calendar { table-layout: fixed; }
@@ -167,6 +168,8 @@ class _Shown:
     """The content of each Capture's current snapshot."""
     unread: dict[str, lectures.Unread]
     """The pages not read of the files and snapshots, by Blob."""
+    written: dict[str, page_views.Written]
+    """The PDF of each Attachment that has handwriting."""
 
 
 def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobStore) -> _Shown:
@@ -188,7 +191,8 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobSto
     snapshots = {capture_id: contents[0] for capture_id, contents in given.items()}
     unread = lectures.unread_of(snap, blobs, [*(attachment.blob_sha256 for capture in captures for attachment in capture.attachments), *snapshots.values()])
     lecture_inputs = capture_policy.holding_lecture_inputs(snap, [capture.id for capture in captures])
-    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread)
+    written = page_views.written_on(snap, [attachment.id for capture in captures for attachment in capture.attachments])
+    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread, written)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -295,6 +299,7 @@ async def captures_page(request: Request) -> Response:
             f'<a href="/attachments/{escape(attachment.id)}/original">{escape(attachment.original_filename or attachment.blob_sha256[:12])}</a>'
             f' <small>{escape(attachment.cloud_policy)}{_held_by_conflict(by_id.get(attachment.id))}{sent_times(sent.get(attachment.blob_sha256))}</small>'
             f' <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
+            + handwriting_admin.link(shown.written.get(attachment.id))
             + _file_status(statuses[attachment.id], admin.redactor) + pages_admin.unread_html(admin, shown.unread.get(attachment.blob_sha256))
             for attachment in capture.attachments
         )

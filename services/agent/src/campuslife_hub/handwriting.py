@@ -232,6 +232,7 @@ class Written:
 
     pdf: str
     pages: int
+    first_page: int
     last_saved_at: str
 
 
@@ -243,7 +244,7 @@ def summaries(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[Written]:
         (last,) = runner.execute(
             "SELECT max(saved_at) FROM annotation_layer_revisions WHERE id IN (SELECT value FROM json_each(?))", (_listed(layers_on(runner, pages)),)
         ).fetchone()
-        found.append(Written(pdf, len(pages), last))
+        found.append(Written(pdf, len(pages), min(page.number for page in pages), last))
     return sorted(found, key=lambda each: (each.last_saved_at, each.pdf), reverse=True)
 
 
