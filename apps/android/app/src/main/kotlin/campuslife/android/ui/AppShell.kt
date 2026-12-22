@@ -111,7 +111,7 @@ internal fun StatusArea(lines: List<StatusLine>) {
     val keys = lines.map { it.key }
     var had by rememberSaveable { mutableStateOf(keys) }
     LaunchedEffect(keys) {
-        val begins = keys.isNotEmpty() && keys.first() !in had
+        val begins = keys != had
         had = keys
         if (begins) scroll.scrollTo(0)
     }

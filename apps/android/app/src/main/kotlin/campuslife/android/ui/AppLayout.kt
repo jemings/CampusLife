@@ -26,7 +26,7 @@ data class AppLayout(
      */
     fun within(left: Float, right: Float, least: Float): AppLayout {
         if (!twoPanes || hinge == null || hinge.right <= left || hinge.left >= right) return this
-        return if (minOf(hinge.left - left, right - hinge.right) < least) copy(twoPanes = false) else this
+        return if (hinge.left - left < least) copy(twoPanes = false) else this
     }
 
     companion object {

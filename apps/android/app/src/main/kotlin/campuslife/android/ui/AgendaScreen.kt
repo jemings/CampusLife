@@ -157,15 +157,13 @@ fun AgendaRows(
     onDismissEdit: (itemId: String) -> Unit = {},
 ) = Column(modifier.fillMaxSize()) {
     val line = Modifier.padding(horizontal = 16.dp)
-    StatusArea(
-        buildList {
+    val told = buildList {
             if (lost != null) add(StatusLine("lost") { LostSave(lost, onDismissLost, line) })
             if (checkFailed) add(StatusLine("check-failed") { Text(stringResource(R.string.item_failed), line, MaterialTheme.colorScheme.error) })
             for (item in editsFailed) {
                 add(StatusLine("edit:${item.id}") { FailedLine(stringResource(R.string.item_lost, item.title), { onDismissEdit(item.id) }, line) })
             }
-        },
-    )
+        }
     if (list == null) {
         Text(stringResource(R.string.agenda_loading), Modifier.padding(16.dp))
         return@Column
@@ -181,6 +179,7 @@ fun AgendaRows(
                 TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
             }
         }
+        for (line in told) item(key = line.key) { line.content() }
         if (undoable) {
             item(key = "undo") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
