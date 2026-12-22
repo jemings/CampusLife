@@ -29,7 +29,9 @@ public final class AgendaWindow: @unchecked Sendable {
         fileprivate var shown: Set<Int> = []
 
         /// The text to keep for this window made again.
-        public var kept: String? { new.flatMap { $0.isTyped ? $0.text : nil } }
+        public var kept: String? {
+            if let new, new.isTyped { new.text } else { unreadable }
+        }
 
         /// The Item takes an edit of its reminders: not while its due time is edited, whose save moves the array it drew.
         fileprivate mutating func free(_ itemID: String) -> Bool {
@@ -211,6 +213,7 @@ public final class AgendaWindow: @unchecked Sendable {
         var seen: Set<Int> = []
         update { state in
             seen = state.shown
+            if state.isEntered { state.unreadable = nil }
             state.isEntered = false
             state.shown = []
             state.lastCheck = nil
@@ -489,7 +492,8 @@ public final class AgendaWindow: @unchecked Sendable {
     /// the store tells, it is as one being stored.
     public func restore(_ text: String) {
         update { state in
-            guard state.new == nil, let kept = NewItem(text: text) else { return }
+            guard state.new == nil else { return }
+            guard let kept = NewItem(text: text) else { return state.unreadable = text }
             state.new = kept
             state.new?.saving = .storing
             model.recall(kept) { [weak self] end in self?.ended(kept, as: end) ?? false }

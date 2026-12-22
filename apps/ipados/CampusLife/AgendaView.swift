@@ -17,7 +17,7 @@ struct AgendaView: View {
         NavigationStack(path: path) {
             AgendaRows(
                 list: screen.state.list, storing: screen.state.storing, conflicted: Set(conflicts.records.map(\.entityID)),
-                line: line, lost: screen.state.lost, unread: screen.state.unread,
+                line: line, lost: screen.state.lost, isFormUnreadable: window.state.unreadable != nil, unread: screen.state.unread,
                 onOpen: { window.open($0) }, onCheck: { window.check($0) }, onUncheck: { window.uncheck($0) }, onUndo: { window.undoCheck() },
                 onReopen: { window.reopen($0) }, onDrop: { window.drop($0) }
             )
@@ -47,6 +47,9 @@ struct AgendaView: View {
         }
         .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
+        }
+        .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
+            if let text { announcer.tell(AgendaRows.unreadable, once: text) }
         }
     }
 
@@ -91,6 +94,8 @@ struct AgendaRows: View {
     let line: AgendaWindow.Line?
     /// The new Items not stored whose form has closed.
     let lost: [NewItem]
+    /// The form this window kept cannot be read.
+    let isFormUnreadable: Bool
     let unread: String?
     let onOpen: (String) -> Void
     let onCheck: (AgendaList.Row) -> Void
@@ -103,6 +108,9 @@ struct AgendaRows: View {
 
     var body: some View {
         List {
+            if isFormUnreadable {
+                Text(Self.unreadable).foregroundStyle(.red).accessibilityIdentifier("agenda.unreadable")
+            }
             ForEach(lost) { new in
                 VStack(alignment: .leading) {
                     Text(Self.text(new)).foregroundStyle(.red).accessibilityIdentifier("agenda.lost")
@@ -209,10 +217,13 @@ struct AgendaRows: View {
         }
     }
 
+    /// Of a form kept as the system closed its window, by another build as a rule.
+    static let unreadable = "적던 새 항목을 읽지 못했습니다."
+
     /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
     static func text(_ lost: NewItem) -> String {
         let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
-        return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 다시 열어 만드세요."
+        return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
     }
 
     /// What VoiceOver says as line comes; nil for one that only waits.
