@@ -12,6 +12,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -122,6 +123,7 @@ fun CaptureScreen(
         return
     }
     // Kept here, as one pane has the lists go while a material is open.
+    val lists = rememberScrollState()
     val captured = rememberLazyListState()
     val shelved = rememberLazyListState()
     val open = session
@@ -132,6 +134,7 @@ fun CaptureScreen(
         detailTitle = open?.let { it.subject.name ?: stringResource(R.string.materials_unnamed) },
         list = {
             ListsUnder(
+                lists,
                 above = {
                     if (recording is Recordings.State.Recording) Text(stringResource(R.string.capture_recording_photo))
                     Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
@@ -177,10 +180,11 @@ private val LEAST_LIST = 200.dp
 
 /**
  * Two lists that share what [above] leaves of the pane, each at least [LEAST_LIST] high: a pane too low for both scrolls to
- * them. Each gives its rows the place it is told.
+ * them, as [scroll] says. Each gives its rows the place it is told.
  */
 @Composable
 private fun ListsUnder(
+    scroll: ScrollState,
     above: @Composable ColumnScope.() -> Unit,
     first: @Composable ColumnScope.(Modifier) -> Unit,
     second: @Composable ColumnScope.(Modifier) -> Unit,
@@ -194,7 +198,7 @@ private fun ListsUnder(
             Column(below, verticalArrangement = spaced) { first(Modifier.weight(1f).fillMaxWidth()) }
             Column(below, verticalArrangement = spaced) { second(Modifier.weight(1f).fillMaxWidth()) }
         },
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().verticalScroll(scroll),
     ) { (top, one, other), limits ->
         val placed = top.measure(limits.copy(minHeight = 0))
         val share = ((room - placed.height) / 2).coerceAtLeast(LEAST_LIST.roundToPx())
