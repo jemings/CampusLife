@@ -19,6 +19,8 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -582,6 +584,86 @@ class LocalCleanupTest {
 
         cleanup.auto()
         val capturing = requireNotNull(writer) { "cleanup deleted no unnamed copy" }
+        capturing.join(WRITER_MS)
+
+        assertFalse("the capture did not finish", capturing.isAlive)
+        failure?.let { throw it }
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again!!))
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+    }
+
+    @Test
+    fun `the part of a copy whose source fails to close goes`() {
+        val source = object : FilterInputStream(ABC.byteInputStream()) {
+            override fun close(): Unit = throw IOException("the source did not close")
+        }
+        assertThrows(IOException::class.java) { files.put(listOf({ source })) { } }
+
+        cleanup.auto()
+
+        assertEquals(emptySet<String>(), stored())
+    }
+
+    /** #136, #209: a copy that came in before cleanup began is put in place only once cleanup is done. */
+    @Test
+    fun `a copy already made waits to be put in place until cleanup ends`() {
+        unnamed(ABC)
+        val copied = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        // Closed once its bytes are in the part, outside the lock.
+        val source = object : FilterInputStream(ABC.byteInputStream()) {
+            override fun close() {
+                copied.countDown()
+                go.await(WRITER_MS, TimeUnit.MILLISECONDS)
+                super.close()
+            }
+        }
+        var again: String? = null
+        var failure: Throwable? = null
+        val capturing = thread {
+            try {
+                again = captures.capture(Origin(OriginType.SHARE), listOf(Incoming({ source }, photo)))
+            } catch (thrown: Throwable) {
+                failure = thrown
+            }
+        }
+        assertTrue("the copy was not made", copied.await(WRITER_MS, TimeUnit.MILLISECONDS))
+        files.beforeDrop = {
+            go.countDown()
+            capturing.join(WINDOW_MS)
+            assertEquals("the capture did not wait for cleanup", Thread.State.BLOCKED, capturing.state)
+        }
+
+        cleanup.auto()
+        assertEquals("cleanup deleted no unnamed copy", 0L, go.count)
+        capturing.join(WRITER_MS)
+
+        assertFalse("the capture did not finish", capturing.isAlive)
+        failure?.let { throw it }
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again!!))
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+    }
+
+    /** #209: no capture writes its rows between cleanup reading which copies rows name and deleting the others. */
+    @Test
+    fun `a capture waits while cleanup reads which copies rows name`() {
+        var again: String? = null
+        var failure: Throwable? = null
+        lateinit var capturing: Thread
+
+        files.sweep {
+            val named = db.blobs().named().toSet()
+            capturing = thread {
+                try {
+                    again = sealed(ABC)
+                } catch (thrown: Throwable) {
+                    failure = thrown
+                }
+            }
+            capturing.join(WINDOW_MS)
+            assertTrue("a capture wrote its rows after cleanup had read them", capturing.isAlive)
+            named
+        }
         capturing.join(WRITER_MS)
 
         assertFalse("the capture did not finish", capturing.isAlive)
