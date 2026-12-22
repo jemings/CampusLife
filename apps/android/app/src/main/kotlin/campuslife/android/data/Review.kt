@@ -36,6 +36,8 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
@@ -47,9 +49,14 @@ import kotlinx.serialization.json.jsonPrimitive
  * The review seam (#64): the Inbox as shown, and the decisions on it, each a Mutation queued as [UserData]'s writes
  * are. What it shows is the cache with this device's Mutations of Suggestions and its unfinished creates of Relations
  * laid over it; a card's decision is read from those two alone, never stored (D1). Times show in [zone]. [wrote] runs
- * after each call that queued a Mutation, once it is queued.
+ * after each call that queued a Mutation, once it is queued. [feed] is how much of the feed the cache holds.
  */
-class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, private val wrote: () -> Unit = {}) {
+class Review(
+    private val db: CampusLifeDatabase,
+    private val zone: ZoneId,
+    private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
+    private val wrote: () -> Unit = {},
+) {
     /** Where a card's decision stands. */
     sealed interface Decision {
         data object Open : Decision
@@ -57,8 +64,11 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         /** Queued, or applied and not pulled yet: decided no more, as a queued decision is not taken back (decision 12). */
         data object Sending : Decision
 
-        /** The Hub refused this device's last decision, which is made again as a new Mutation (decision 8). */
-        data class Refused(val reason: RejectReason?) : Decision
+        /**
+         * The Hub refused this device's last decision, which is made again as a new Mutation (decision 8); [edited] when
+         * it was an accept with changes, which that new one starts without.
+         */
+        data class Refused(val reason: RejectReason?, val edited: Boolean = false) : Decision
 
         /** [item] is the Item accepting made, as cached; null when accepting made none, or before its row came. */
         data class Accepted(val item: MadeItem?) : Decision
@@ -109,6 +119,10 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val captures: List<Capture>,
         val decided: List<Card>,
         private val seqs: Map<String, Long> = emptyMap(),
+        /** The Captures cached. */
+        private val held: Set<String> = emptySet(),
+        /** Whether the feed was read to its end, so that what is missing is gone. */
+        private val whole: Boolean = true,
         private val cardOf: (String) -> Card?,
     ) {
         private val lock = Any()
@@ -125,10 +139,20 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
          * within the patch's set, its [Card.patchedTitle] and [Decision.Accepted.item] are null.
          */
         fun card(suggestionId: String): Card? = synchronized(lock) { cardOf(suggestionId) }
+
+        /** Whether the Suggestion or the Capture [id] is cached, however it was decided. */
+        fun holds(id: String): Boolean = id in held || card(id) != null
+
+        /**
+         * Whether the Suggestion or the Capture [id] is missing here while the cache may still lack rows the Hub has, as
+         * when it is read again after an epoch change (D24): it is not known to be gone.
+         */
+        fun awaits(id: String): Boolean = !whole && !holds(id)
     }
 
     /** The Inbox, again each time the cache or the Outbox changes; it is computed, and its Items read, on [Dispatchers.IO]. */
-    fun observe(): Flow<Shown> = db.outbox().observeReviewLayers().map(::shownOf).flowOn(Dispatchers.IO)
+    fun observe(): Flow<Shown> =
+        feed.over(db.outbox().observeReviewLayers()) { layers, read -> shownOf(layers, whole = read == FeedRead.WHOLE) }.flowOn(Dispatchers.IO)
 
     /**
      * Accepts an open Suggestion, or one whose last decision was refused, with the edits [changes] make (decision 2);
@@ -173,7 +197,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             val cached = db.cache().get(SUGGESTION, suggestionId) ?: return@inTransaction false
             val suggestion = wireJson.decodeFromString(Suggestion.serializer(), cached.data)
             val last = db.outbox().lastOf(SUGGESTION, suggestionId)
-            val decision = decisionOf(suggestion, last?.state, last?.result) { null }
+            val decision = decisionOf(suggestion, last?.state, last?.result, last?.body) { null }
             if (decision != Decision.Open && decision !is Decision.Refused) return@inTransaction false
             db.enqueue(mutation(suggestion), TransferState.PENDING)
             true
@@ -197,6 +221,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
         val snapshots: Map<String, Snapshot>,
         val extractions: Map<String, Excerpts.Extraction>,
         val last: Map<String, ReviewLayer>,
+        val captures: Set<String>,
         val captureSeqs: Map<String, Long>,
     )
 
@@ -227,6 +252,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             snapshots = snapshotsOf(artifacts.map { it.data }),
             extractions = extractionsOf(artifacts.map { it.data }),
             last = last,
+            captures = rows.filter { it.entity == EntityName.CAPTURE }.mapTo(HashSet()) { it.id },
             captureSeqs = captureSeqs,
         )
     }
@@ -235,7 +261,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
      * Reads, by id, the Items the shown cards need besides [layers]: the one each patch shown, open or decided here,
      * changes, and the one each accept of this device made.
      */
-    private fun shownOf(layers: List<ReviewLayer>): Shown {
+    private fun shownOf(layers: List<ReviewLayer>, whole: Boolean): Shown {
         val read = read(layers)
         val decoded = HashMap<String, Suggestion?>()
         read.inbox.suggestions.associateByTo(decoded) { it.id }
@@ -264,7 +290,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             val patch = suggestion.proposal() as? Proposal.ItemPatch
             return Card(
                 suggestion = suggestion,
-                decision = decisionOf(suggestion, last?.state, last?.result) { id -> items[id]?.let(::madeItem) },
+                decision = decisionOf(suggestion, last?.state, last?.result, last?.json) { id -> items[id]?.let(::madeItem) },
                 pairAccepted = suggestion.conflictsWith.orEmpty().any(::accepted),
                 form = AcceptForm.of(suggestion, zone, patch?.let { items[it.id] }),
                 snapshots = suggestion.locators().mapNotNull(Excerpts::pageOf)
@@ -284,17 +310,22 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             captures = read.inbox.captures,
             decided = decided.map(::shown),
             seqs = read.last.mapValues { it.value.seq } + read.captureSeqs,
+            held = read.captures,
+            whole = whole,
             cardOf = { id -> cards.getOrPut(id) { suggestion(id)?.let(::card) } },
         )
     }
 
-    private fun decisionOf(suggestion: Suggestion, state: String?, result: String?, item: (String) -> MadeItem?): Decision = when {
+    /** [body] is the last Mutation of the Suggestion, [state] and [result] where it stands. */
+    private fun decisionOf(suggestion: Suggestion, state: String?, result: String?, body: String?, item: (String) -> MadeItem?): Decision = when {
         state in SENDING -> Decision.Sending
         suggestion.state == SuggestionState.ACCEPTED -> Decision.Accepted(suggestion.createdItemId?.let(item))
         suggestion.state == SuggestionState.DISMISSED -> Decision.Dismissed
         suggestion.state == SuggestionState.SUPERSEDED -> Decision.Superseded
-        state == TransferState.REJECTED.column ->
-            Decision.Refused(result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason })
+        state == TransferState.REJECTED.column -> Decision.Refused(
+            result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason },
+            edited = body?.let { wireJson.decodeFromString(MutationSerializer, it) as? AcceptSuggestion }?.edits != null,
+        )
         result != null && lostState(wireJson.decodeFromString(MutationResult.serializer(), result).decided()) -> Decision.Sending
         else -> Decision.Open
     }

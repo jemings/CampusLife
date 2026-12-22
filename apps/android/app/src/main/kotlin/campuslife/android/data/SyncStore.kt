@@ -12,6 +12,9 @@ import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Duration
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.KSerializer
 
 /**
@@ -37,6 +40,11 @@ class SyncStore(
         val blobBytes: Long,
     )
 
+    private val reading = MutableStateFlow(FeedRead.UNKNOWN)
+
+    /** How much of the feed the cache holds, for the screens that tell of what is gone from the Hub. */
+    val feed: StateFlow<FeedRead> = reading.asStateFlow()
+
     /** The Hub this store syncs with, its base epoch and the feed cursor; null before the first GET /v1/hub. */
     fun standing(): SyncMeta? = db.syncMeta().get()
 
@@ -51,7 +59,12 @@ class SyncStore(
      * first order. The restored Hub then tells which it still has (duplicate) from those it lost. The rejected list
      * stays as it is: whether to send a refused Mutation again is the user's to decide (MULTI-DEVICE §3.2).
      */
-    fun epochChanged(epoch: String): Unit = db.inTransaction {
+    fun epochChanged(epoch: String) {
+        reading.value = FeedRead.AGAIN
+        db.inTransaction { startOver(epoch) }
+    }
+
+    private fun startOver(epoch: String) {
         check(db.syncMeta().restart(epoch) == 1) { "the epoch changed before the Hub is known" }
         db.cache().clear()
         val unsent = db.outbox().inStates(UNSENT)
@@ -73,6 +86,7 @@ class SyncStore(
      * base epoch. The copies fetched from the previous Hub go too.
      */
     fun changeHub() {
+        reading.value = FeedRead.AGAIN
         db.inTransaction(::forgetHub)
         copies.clear()
     }
@@ -145,7 +159,10 @@ class SyncStore(
     fun onResults(results: List<MutationResult>) = db.inTransaction { results.forEach(::answer) }
 
     /** Marks the start of a pull: Mutations applied before it leave the overlay when it finishes (decision 5). */
-    fun beginPull(): Unit = db.inTransaction { moveAll(TransferState.ACKED, OutboxEvent.PULL_BEGUN) }
+    fun beginPull() {
+        if (standing()?.cursor == 0L) reading.value = FeedRead.AGAIN
+        db.inTransaction { moveAll(TransferState.ACKED, OutboxEvent.PULL_BEGUN) }
+    }
 
     /**
      * Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull.
@@ -155,7 +172,9 @@ class SyncStore(
      */
     fun applyPage(page: ChangesPage) {
         db.inTransaction { cache(page) }
-        if (!page.hasMore) copies.prune(::opened)
+        if (page.hasMore) return
+        reading.value = FeedRead.WHOLE
+        copies.prune(::opened)
     }
 
     /**
