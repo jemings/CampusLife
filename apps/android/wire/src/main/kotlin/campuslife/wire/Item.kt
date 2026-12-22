@@ -178,6 +178,8 @@ enum class Priority {
 @Serializable
 data class NoteFields(
     @SerialName("forked_from_artifact") val forkedFromArtifact: String? = null,
+    /** The Artifacts a saved answer was written from, cited in [refs] or not (#226). */
+    @SerialName("input_artifacts") val inputArtifacts: List<String>? = null,
     /** The evidence the body's `[^key]` marks cite (#8 decision 5), kept as JSON: the app does not read Locators yet. */
     val refs: JsonArray? = null,
 ) : ItemFields

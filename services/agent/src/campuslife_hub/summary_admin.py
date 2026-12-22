@@ -50,10 +50,6 @@ if TYPE_CHECKING:
 router = APIRouter()
 FIRST_DAYS = timedelta(days=6)
 """How far back from today the empty form's period starts."""
-PURGE_NOTE = (
-    "<p><small>When a recording or file it rests on is purged later, the Note stays and the purge page does not list "
-    "it: delete it yourself if it has to go too.</small></p>"
-)
 
 
 def _admin(request: Request) -> Admin:
@@ -241,7 +237,7 @@ async def _shown(admin: Admin, period: Period, outcome: _Outcome) -> Response:
     cited = await admin.core.db.read(lambda snap: qa_admin.citations_html(snap, answer))
     seed = planned.key.partition(":")[2]
     return page("Summary", _of(planned.course, period) + _without_note(planned.without_note) + _left_out(planned) + _resting_on_cut(planned)
-                + qa_admin.answer_html(admin, _title(planned, period), answer, cited, of="summary", seed=seed, saving=PURGE_NOTE)
+                + qa_admin.answer_html(admin, _title(planned, period), answer, cited, of="summary", seed=seed)
                 + _look_again(period, "Summarize again"))
 
 

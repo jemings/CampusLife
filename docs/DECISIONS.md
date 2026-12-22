@@ -681,7 +681,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 폐쇄는 실제로 지워질 content Blob만 따라가는 고정점입니다. 남는 계보와 바이트를 공유하는 Artifact에서 만든 것은 남습니다.
   - 지워지는 것을 subject로 가진 job과, 지워지는 Blob을 입력으로 가진 job은 취소합니다. `capture.ingest`는 취소하지 않습니다. 실행할 때 live 상태를 다시 읽고, Attachment 없는 Capture도 ingest 대상이기 때문입니다.
   - fork Note의 표시는 hub 소유 계약 열 `evidence_purged_at`(purge 시각)입니다. 확인 화면에서 고른 fork Note는 휴지통 없이 tombstone이 됩니다. 수락으로 생긴 Item은 표시 없이 근거 Relation만 잃습니다(셋 다 구현자 판단, 2026-11-27 "PR #37 1차"에서 받아들임).
-  - purge 뒤에 오프라인 fork Note가 create로 오면 Hub가 `evidence_purged_at`을 찍습니다(2026-11-27, "PR #37 1차" 6, 오케스트레이터 결정). *(D41로 넓힘: 위의 표시·선택·늦은 create는 fork한 카드에도 같습니다.)*
+  - purge 뒤에 오프라인 fork Note가 create로 오면 Hub가 `evidence_purged_at`을 찍습니다(2026-11-27, "PR #37 1차" 6, 오케스트레이터 결정). *(D41로 넓힘: 위의 표시·선택·늦은 create는 fork한 카드와 저장한 답에도 같습니다. 표시는 마지막으로 purge된 시각이고, 확인 화면은 수락으로 생겨 표시 없이 남는 Item의 수를 말합니다. journal은 지워진 Artifact가 무엇으로 만들어졌는지도 id와 sha256으로 남겨, 다음 purge가 같은 Note를 찾습니다(#226).)*
 - **fsck:** 해시를 다시 계산하고 missing·corrupt·orphan Blob과 끝나지 않은 purge를 보고합니다. 잠그지 않으므로 Hub가 도는 동안에는 그 사이 저장·정리되는 Blob이 거짓 양성으로 보일 수 있습니다.
 
 **보존**
@@ -2234,7 +2234,19 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 퀴즈 블록은 문제만 보냅니다. 화면과 README가 그렇게 말합니다.
   - Locator가 없는 블록(제목 등)은 별칭 없이 보냅니다. 확인된 인용은 모두 원본의 위치를 가리킵니다.
   - 버린 안: `summary` Artifact(subject는 과목). current가 (subject, type)마다 하나라 기간이 다른 요약끼리 다툽니다.
-  - 한계: 저장한 요약 Note는 노트 여럿을 인용하고 `forked_from_artifact`가 없어, 위 purge 규칙이 닿지 않습니다. 원본을 purge해도 남고, 목록에 나오지 않고, 표시되지 않습니다. Ask의 Note와 함께 #226에서 고칩니다.
+- **저장한 답과 purge (#226, 오케스트레이터 결정 2026-12-22):** Ask의 답이나 기간 요약을 저장한 Note도, 바탕이 된 것을 purge하면 위의 fork처럼 목록에 나오고 남기면 표시됩니다.
+  - **입력을 남깁니다.** `fields.input_artifacts`는 그 답을 쓸 때 모델에 보낸 Artifact 전부이고, 인용했는지와 상관없습니다. 저장 폼의 서명이 이 목록도 덮으므로 바꾸면 400입니다. 어느 화면도 이 목록을 그리지 않습니다. 사용자가 다른 도구로 지우면 purge가 그 Note를 입력으로는 찾지 못합니다.
+  - **닿는지는 `purge.sources_of` 하나로 판정합니다.** fork한 Artifact, 보낸 Artifact, refs가 가리키는 Blob, refs가 가리키는 녹음 Capture의 합입니다. 녹음은 세그먼트 하나만 지워도 닿은 것으로 봅니다. 세션 화면의 "My notes"와 "이미 만든 카드"는 fork만 봅니다.
+  - **예전에 저장한 답**은 입력 목록이 없어 인용한 근거로만 찾습니다. 채워 넣지 않고, 그런 Note가 있으면 purge 화면이 수를 말합니다. Locator가 하나도 없는 Note는 답인지 알 수 없어 세지 않습니다.
+  - **표시는 `evidence_purged_at` 하나이고, 근거 가운데 하나라도 마지막으로 purge된 시각입니다.** 몇 개 가운데 몇 개인지는 저장하지 않고 남은 행과 tombstone에서 셉니다. purge 화면은 이번에 지워지는 수와 앞서 지워진 수를 나눠 적습니다. purge 화면의 줄과 Item 화면이 그 수를 보입니다. purge 뒤에 저장한 답은 입력 가운데 마지막으로 purge된 것의 시각을 받습니다.
+  - **지우는 단위는 Note 전체입니다.** 글의 어느 부분이 어느 입력에서 왔는지는 알 수 없습니다.
+  - 단점: 녹음에 놓인 사진만 인용한 예전 Note는, 그 ref가 사진을 찍은 녹음도 가리키므로 그 녹음의 purge에도 나옵니다.
+  - **계보는 purge 기록에 남깁니다.** 세그먼트 하나를 purge하면 노트 Artifact가 지워져, 그 노트로 쓴 답·fork·카드와 남은 세그먼트를 이을 것이 없어집니다. 그래서 `purge_journal.target`의 `made_of`에 지워진 Artifact가 무엇으로 만들어졌는지 적고, 다음 purge가 그것을 읽습니다. 녹음을 세그먼트마다 하나씩 purge해도 매번 목록에 나오고 표시 시각이 옮겨 갑니다. 거친 단계 수와 purge한 순서는 상관없습니다.
+    - 적는 것은 Artifact id와 Blob의 sha256(그때 purge한 것과 아직 남은 것)뿐이고 글은 없습니다. purge한 Blob도 적으므로, 같은 파일을 다시 넣었다가 purge해도 목록에 나옵니다.
+    - 버린 안: 한계로 적고 화면이 말하기(되돌릴 수 없는 일에서 무엇이 빠졌는지 사용자가 알 길이 없음), 답에 Blob 목록을 저장하기(계약이 늘고 이미 저장한 fork는 고치지 못함).
+    - 한계: 이 기능이 들어오기 전에 한 purge의 계보는 없습니다. 그때 지워진 Artifact로 쓴 Note와 카드는, 남은 입력을 purge할 때 인용한 근거로만 찾습니다.
+  - **수락해 만든 Item의 수**는 그 purge가 지우는 Suggestion이 만든 Item과, evidence Relation을 잃는 Item을 하나씩 셉니다. 녹음에서 나온 제안의 근거는 Capture에 걸려 Relation만으로는 세지지 않습니다. Suggestion은 첫 purge에 지워지므로, 같은 녹음의 다음 세그먼트에서는 그 Item을 다시 세지 않습니다.
+  - 비용: purge 화면과 purge가 Item을 한 번 훑습니다. 새 표·색인은 없습니다. 로컬 합성 데이터(WSL2)로 Item 50,000개에 저장한 답이 10%면 약 0.13 s이고, 그 가운데 purge 기록 500건을 읽는 데 7 ms가 듭니다.
 
 **결과:**
 - 백업에 있던 recall은 그대로 복원됩니다. 백업 뒤에 보낸 recall은 그 카드가 복원된 Hub에 있으면 기기가 다시 보내 돌아옵니다(D24). 카드가 없으면 `link_target_missing`으로 거절되어 잃습니다. 다음은 잃습니다.

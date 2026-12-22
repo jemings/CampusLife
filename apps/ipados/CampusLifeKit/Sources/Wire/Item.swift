@@ -103,7 +103,7 @@ public enum ItemFields: Sendable, Hashable {
         case ItemKind.assignment: ["course_id", "due_text", "submission", "progress", "priority", "reminders"]
         case ItemKind.exam: ["course_id", "scope_text", "priority", "reminders"]
         case ItemKind.task: ["progress", "priority", "reminders"]
-        case ItemKind.note: ["forked_from_artifact", "refs"]
+        case ItemKind.note: ["forked_from_artifact", "input_artifacts", "refs"]
         case ItemKind.event: ["category", "place_text", "organization_id", "url", "reminders"]
         case ItemKind.announcement: ["category", "organization_id", "url", "reminders"]
         case ItemKind.opportunity:
@@ -244,12 +244,15 @@ public enum Priority: String, Sendable, Hashable, Codable, CaseIterable {
 
 public struct NoteFields: Sendable, Hashable, Codable {
     public var forkedFromArtifact: String?
+    /// The Artifacts a saved answer was written from, cited in refs or not (#226).
+    public var inputArtifacts: [String]?
     /// The evidence the body's `[^key]` marks cite (#8 decision 5), kept as JSON: the app does not read Locators yet.
     public var refs: [JSONValue]?
 
     enum CodingKeys: String, CodingKey {
         case refs
         case forkedFromArtifact = "forked_from_artifact"
+        case inputArtifacts = "input_artifacts"
     }
 }
 

@@ -15,7 +15,7 @@
   names with the very approve_usd the form shows (None only as None); then asks under the same key. Anything else is a
   new confirmation page, or what asking gives; nothing is approved for a question the Hub did not withhold.
 - POST /ask/note: the answer saved as a note, one create through the Mutation applier, named from a seed the answer
-  page drew so a second send writes nothing. The page signs the title, the body and the refs with another form_mac,
+  page drew so a second send writes nothing. The page signs the title, the body, the refs and the inputs with another form_mac,
   and only what it signed is saved. An answer that cites no block the Hub checked offers no save.
 
 Every POST is a form of these pages, under the session and the Origin check of the admin listener (admin_auth). The
@@ -160,19 +160,19 @@ def citations_html(snap: Snapshot, answer: qa.Answer) -> str:
 
 
 def _note_form(admin: Admin, question: str, answer: qa.Answer, seed: str) -> str:
-    """The save form of an answer, its title, body and refs signed so /ask/note takes only these."""
+    """The save form of an answer, its title, body, refs and inputs signed so /ask/note takes only these."""
     body, refs = normalized(qa.note_body(answer)), normalized(json.dumps(qa.note_refs(answer), ensure_ascii=False))
-    signature = admin.auth.form_mac(NOTE, question, body, refs)
+    inputs = json.dumps(answer.input_artifacts)
+    signature = admin.auth.form_mac(NOTE, question, body, refs, inputs)
     return (
         f'<form method="post" action="/ask/note">{hidden("seed", seed)}{hidden("title", question)}{hidden("body", body)}'
-        f'{hidden("refs", refs)}{hidden("signature", signature)}<button>Note로 저장</button></form>'
+        f'{hidden("refs", refs)}{hidden("inputs", inputs)}{hidden("signature", signature)}<button>Note로 저장</button></form>'
     )
 
 
-def answer_html(admin: Admin, title: str, answer: qa.Answer, cited: str, *, of: str = "question", seed: str | None = None, saving: str = "") -> str:
+def answer_html(admin: Admin, title: str, answer: qa.Answer, cited: str, *, of: str = "question", seed: str | None = None) -> str:
     """The answer with its citations (cited, from citations_html), what was taken out and left out of it, and its save
-    form under the note's title: of names the request in the words, seed the note (one drawn here by default), and
-    saving (HTML) is said beside the form."""
+    form under the note's title: of names the request in the words, and seed the note (one drawn here by default)."""
     written = "".join(escape(text) + (f'<sup><a href="#cite-{number}">{number}</a></sup>' if number is not None else "") for text, number in answer.pieces)
     dropped = (
         f'<p class="warning">Took out {answer.dropped} citation mark{"s" if answer.dropped != 1 else ""} the Hub could not check '
@@ -180,7 +180,7 @@ def answer_html(admin: Admin, title: str, answer: qa.Answer, cited: str, *, of: 
     )
     cut = f'<p class="warning">{qa.CUT[answer.cut]}</p>' if answer.cut is not None else ""
     if answer.cited:
-        save = cut + saving + _note_form(admin, title, answer, seed or new_id())
+        save = cut + _note_form(admin, title, answer, seed or new_id())
     else:
         save = '<p class="warning">Hub가 확인한 근거가 없습니다: the answer cites none of the blocks sent, so it is not saved as a Note.</p>'
     return f'{cut}<p class="answer">{written}</p>{dropped}{cited}{excluded_html(answer.excluded)}{save}'
@@ -282,11 +282,10 @@ async def note_sent(request: Request) -> Response:
     admin = _admin(request)
     form = await request.form()
     seed = str(form.get("seed") or "")
-    title, body, refs_text = (normalized(str(form.get(name) or "")) for name in ("title", "body", "refs"))
-    if not UUID.fullmatch(seed) or not admin.auth.form_mac_matches(str(form.get("signature") or ""), NOTE, title, body, refs_text):
+    title, body, refs, inputs = (normalized(str(form.get(name) or "")) for name in ("title", "body", "refs", "inputs"))
+    if not UUID.fullmatch(seed) or not admin.auth.form_mac_matches(str(form.get("signature") or ""), NOTE, title, body, refs, inputs):
         return refused("Save from the answer page: only the answer it shows, as it shows it, is saved.")
-    refs = json.loads(refs_text)
-    create = qa.note_create(seed, title, body, refs)
+    create = qa.note_create(seed, title, body, json.loads(refs), input_artifacts=json.loads(inputs))
     violations = validate("mutation/mutation", create)
     if violations:
         return refused_lines([violation_line(violation) for violation in violations])

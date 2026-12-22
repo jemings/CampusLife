@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/common/evidence_refs.json",
   "title": "Evidence refs",
-  "description": "The evidence an Item forked from an Artifact cites (#8 decision 5): a note's body marks a place with [^key], and the ref of that key holds its Locators. A client sends refs only to a Hub that takes them; that each key is one of the body's marks, and that no two refs share a key, the contract does not check. Replaced whole, as any array a patch sets (D18).",
+  "description": "The evidence an Item forked from an Artifact, or a saved answer, cites (#8 decision 5): a note's body marks a place with [^key], and the ref of that key holds its Locators. A client sends refs only to a Hub that takes them; that each key is one of the body's marks, and that no two refs share a key, the contract does not check. Replaced whole, as any array a patch sets (D18).",
   "type": "array",
   "items": { "$ref": "#/$defs/ref" },
   "$defs": {

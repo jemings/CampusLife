@@ -45,6 +45,16 @@ REPEAT_LIMIT = 200
 LOCAL_DATE_HINT = escape(f'a date, as 2027-03-16 in {DISPLAY_ZONE.key}, or a local_date, as {{"date": "2027-03-16", "tz": "Asia/Seoul"}}')
 
 
+UNSHOWN_FIELDS = frozenset({"input_artifacts"})
+"""The fields no form draws and no page lists: ids a saved answer keeps for a purge to find it by (#226). A patch without
+the key leaves them as they are."""
+
+
+def form_fields(kind: str | None) -> list[str]:
+    """The keys of the fields a form of an Item of kind draws, in order."""
+    return [f"{FIELDS}{name}" for name in sorted(KIND_FIELDS.get(kind, frozenset()) - UNSHOWN_FIELDS)]
+
+
 class Shape(StrEnum):
     """How a key is drawn and read, by the type the contract gives it."""
 
@@ -397,14 +407,12 @@ def accept(snap: Snapshot, suggestion: dict) -> ItemForm:
     match suggestion["action"]:
         case "create_item":
             kind = proposed["kind"]
-            held = {key: proposed.get(key) for key in COLUMNS} | {
-                f"{FIELDS}{key}": proposed["fields"].get(key) for key in sorted(KIND_FIELDS.get(kind, ()))
-            }
+            held = {key: proposed.get(key) for key in COLUMNS} | {key: proposed["fields"].get(key.removeprefix(FIELDS)) for key in form_fields(kind)}
             all_day = proposed.get("all_day") is True
         case "patch_item":
             item = store.get(snap, EntityRef(Entity.ITEM, proposed["id"])) or {}
             kind, changes = item.get("kind"), proposed["set"]
-            held = {key: change["to"] for key, change in changes.items()}
+            held = {key: change["to"] for key, change in changes.items() if key.removeprefix(FIELDS) not in UNSHOWN_FIELDS}
             all_day = (changes["all_day"]["to"] if "all_day" in changes else item.get("all_day")) is True
         case _:
             return ItemForm(None, {}, False)
@@ -413,7 +421,7 @@ def accept(snap: Snapshot, suggestion: dict) -> ItemForm:
 
 def create(snap: Snapshot, kind: str, all_day: bool, prefill: Mapping[str, object] | None = None) -> ItemForm:
     """The keys a new Item of kind takes, each holding what prefill gives it; all_day is chosen before the form."""
-    keys = [key for key in COLUMNS if key != "all_day"] + [f"{FIELDS}{key}" for key in sorted(KIND_FIELDS[kind])]
+    keys = [key for key in COLUMNS if key != "all_day"] + form_fields(kind)
     return ItemForm(kind, {key: (prefill or {}).get(key) for key in keys}, all_day, picks(snap, kind, keys))
 
 
@@ -493,7 +501,7 @@ def value_of(item: Mapping[str, object], key: str) -> object:
 
 
 def edited_keys(kind: str) -> list[str]:
-    return [*EDITED, *(f"{FIELDS}{key}" for key in sorted(KIND_FIELDS.get(kind, ())))]
+    return [*EDITED, *form_fields(kind)]
 
 
 def edit(kind: str, current: Mapping[str, object], all_day: bool, choices_of: Mapping[str, Sequence[tuple[str, str]]] | None = None) -> ItemForm:
@@ -586,4 +594,4 @@ def prefill(proposed: Mapping[str, object], kind: str, all_day: bool) -> dict[st
     same_dates = (proposed.get("all_day") is True) == all_day
     columns = {key: proposed.get(key) for key in COLUMNS if key != "all_day" and (same_dates or key not in DATE_COLUMNS)}
     fields = proposed.get("fields") if isinstance(proposed.get("fields"), dict) else {}
-    return columns | {f"{FIELDS}{key}": value for key, value in fields.items() if key in KIND_FIELDS.get(kind, ())}
+    return columns | {key: fields[name] for key in form_fields(kind) if (name := key.removeprefix(FIELDS)) in fields}

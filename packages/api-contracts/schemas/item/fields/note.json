@@ -6,6 +6,13 @@
   "type": "object",
   "properties": {
     "forked_from_artifact": { "$ref": "../../common/forked_from_artifact.json" },
+    "input_artifacts": {
+      "description": "ids of the Artifacts a saved answer was written from: every one sent to the model, whether or not refs cites it, so a purge of any of them finds the Note. Not evidence: refs says what the text cites. An id the Hub does not know is taken, as forked_from_artifact's is.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "../../common/uuid.json" }
+    },
     "refs": { "$ref": "../../common/evidence_refs.json" }
   }
 }
