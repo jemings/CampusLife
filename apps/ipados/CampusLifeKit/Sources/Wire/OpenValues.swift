@@ -86,6 +86,20 @@ public struct EntityName: RawRepresentable, Sendable, Hashable, Codable {
     public static let suggestion = EntityName(rawValue: "suggestion")
     public static let conflictRecord = EntityName(rawValue: "conflict_record")
     public static let recall = EntityName(rawValue: "recall")
+    public static let annotationLayer = EntityName(rawValue: "annotation_layer")
+}
+
+/// What a stroke was drawn with; a renderer draws one it does not know as pen.
+public struct Ink: RawRepresentable, Sendable, Hashable, Codable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public static let pen = Ink(rawValue: "pen")
+    public static let pencil = Ink(rawValue: "pencil")
+    public static let marker = Ink(rawValue: "marker")
 }
 
 /// common/error code; a code this build does not know is a plain failure.

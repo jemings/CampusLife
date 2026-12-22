@@ -13,6 +13,8 @@ public enum Locator: Sendable, Hashable {
     case lineRange(blob: String, startLine: Int64, endLine: Int64)
     case archiveMember(blob: String, member: [String])
     case document(blob: String)
+    /// Handwriting on a page of the PDF blob: the layer, and by its sha256 the revision that was read (D42).
+    case annotation(blob: String, page: Int64, layer: String, strokes: String, box: [JSONValue]?)
     /// A kind this build does not know: shown as evidence of its Blob when it has one (HARNESS "Locator·Suggestion").
     case unknown(kind: String, members: [String: JSONValue])
 
@@ -43,6 +45,11 @@ public enum Locator: Sendable, Hashable {
             return try .archiveMember(blob: members.string("blob"), member: members.strings("member"))
         case "document":
             return try .document(blob: members.string("blob"))
+        case "annotation":
+            return try .annotation(
+                blob: members.string("blob"), page: members.integer("page"), layer: members.string("layer"),
+                strokes: members.string("strokes"), box: members.optionalArray("box")
+            )
         default:
             return .unknown(kind: kind, members: json)
         }
@@ -53,7 +60,7 @@ public enum Locator: Sendable, Hashable {
         switch self {
         case .pdfPage(let blob, _, _), .slide(let blob, _, _), .docPath(let blob, _, _), .sheetRange(let blob, _, _),
              .imageRegion(let blob, _), .webSnapshot(let blob, _, _), .lineRange(let blob, _, _), .archiveMember(let blob, _),
-             .document(let blob):
+             .document(let blob), .annotation(let blob, _, _, _, _):
             return blob
         case .mediaTime(.blob(let blob), _, _):
             return blob
@@ -68,7 +75,7 @@ public enum Locator: Sendable, Hashable {
     /// Where the Locator points, as a person reads it (#9 decision 10).
     public func text(_ words: LocatorWords) -> String {
         switch self {
-        case .pdfPage(_, let page, let box):
+        case .pdfPage(_, let page, let box), .annotation(_, let page, _, _, let box):
             return words.page(page) + (box == nil ? "" : words.partOfPage)
         case .slide(_, let slide, let shape):
             return words.slide(slide) + (shape.map(words.shape) ?? "")

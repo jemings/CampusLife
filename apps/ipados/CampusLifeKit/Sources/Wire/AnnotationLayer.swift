@@ -27,3 +27,20 @@ public struct AnnotationLayer: Sendable, Hashable, Codable {
         case adoptedBy = "adopted_by"
     }
 }
+
+/// The columns of a layer a client writes in layer.save.
+public struct LayerRevision: Sendable, Hashable, Codable {
+    public var id: String
+    public var targetBlobSHA256: String
+    public var pageNumber: Int64
+    public var drawingBlob: String
+    public var strokesBlob: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case targetBlobSHA256 = "target_blob_sha256"
+        case pageNumber = "page_number"
+        case drawingBlob = "drawing_blob"
+        case strokesBlob = "strokes_blob"
+    }
+}

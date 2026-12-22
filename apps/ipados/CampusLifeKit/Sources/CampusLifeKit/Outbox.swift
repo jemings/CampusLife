@@ -62,5 +62,11 @@ private func target(of mutation: Mutation) -> (String, String) {
         (EntityName.suggestion.rawValue, dismiss.suggestionID)
     case .resolveConflict(let resolve):
         (EntityName.conflictRecord.rawValue, resolve.conflictRecordID)
+    case .saveLayer(let save):
+        (EntityName.annotationLayer.rawValue, save.layer.id)
+    case .adoptLayer(let adopt):
+        (EntityName.annotationLayer.rawValue, adopt.id)
+    case .resolveLayer(let resolve):
+        (EntityName.annotationLayer.rawValue, resolve.siblingID)
     }
 }

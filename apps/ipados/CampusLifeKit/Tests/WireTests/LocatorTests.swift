@@ -21,6 +21,18 @@ struct LocatorTests {
         #expect(try Locator.read(["v": .integer(1), "kind": .string("hologram")]).blob == nil)
     }
 
+    @Test func handwritingNamesItsLayerAndTheStrokesItHad() throws {
+        let layer = "00000000-0000-4000-8000-0000000001a1"
+        let strokes = String(repeating: "2", count: 64)
+        let locator = try Locator.read([
+            "v": .integer(1), "kind": .string("annotation"), "blob": .string(Self.sha), "page": .integer(3),
+            "layer": .string(layer), "strokes": .string(strokes),
+        ])
+
+        #expect(locator == .annotation(blob: Self.sha, page: 3, layer: layer, strokes: strokes, box: nil))
+        #expect(locator.blob == Self.sha)
+    }
+
     @Test func aMediaTimeIsAnchoredToItsCaptureOrToItsBlob() throws {
         let onCapture = try Locator.read(mediaTime(["capture": .string(Self.recording)]))
         let onBlob = try Locator.read(mediaTime(["blob": .string(Self.sha)]))

@@ -1,0 +1,35 @@
+/// annotation_layer/strokes (strokes.v1): the file a layer's strokes_blob holds. Coordinates are fractions of the page as
+/// displayed, its CropBox and rotation applied, origin top left, and may lie outside it (D12, D42).
+public struct Strokes: Sendable, Hashable, Codable {
+    public var v: Int64
+    public var pageBox: PageBox
+    /// In the order drawn; empty when everything was erased.
+    public var strokes: [Stroke]
+
+    enum CodingKeys: String, CodingKey {
+        case v, strokes
+        case pageBox = "page_box"
+    }
+}
+
+/// The size in points (1/72 inch) the page is displayed at, and the clockwise rotation that size already has.
+public struct PageBox: Sendable, Hashable, Codable {
+    public var w: Double
+    public var h: Double
+    public var rotation: Int64
+}
+
+public struct Stroke: Sendable, Hashable, Codable {
+    public var ink: Ink
+    /// #rrggbbaa in sRGB, as it looks in light mode.
+    public var color: String
+    /// In points of the PageBox, for the points that have none of their own.
+    public var width: Double
+    public var points: [StrokePoint]
+}
+
+public struct StrokePoint: Sendable, Hashable, Codable {
+    public var x: Double
+    public var y: Double
+    public var width: Double?
+}
