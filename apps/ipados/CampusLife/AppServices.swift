@@ -36,7 +36,7 @@ final class AppServices {
     private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
     private let scheduler: AlarmScheduler
-    private var zoneChanges: NSObjectProtocol?
+    private var clockChanges: [NSObjectProtocol] = []
     private let work: StoreWork
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
@@ -85,8 +85,15 @@ final class AppServices {
         self.scheduler = scheduler
         self.link = link
         self.work = work
-        zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
-            scheduler.replanSoon()
+        let agenda = agenda
+        let clockSet: [Notification.Name] = [
+            .NSSystemTimeZoneDidChange, .NSSystemClockDidChange, UIApplication.significantTimeChangeNotification,
+        ]
+        clockChanges = clockSet.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                if name == .NSSystemTimeZoneDidChange { scheduler.replanSoon() }
+                Task { @MainActor in agenda.lookAgain() }
+            }
         }
         // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
         let pass: @Sendable (_ stopping: @escaping @Sendable () -> Bool) throws -> SyncOutcome = { stopping in
@@ -109,9 +116,11 @@ final class AppServices {
     }
 
     /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed, and the
-    /// alarm screen reads the permission again, as the user may have changed it in Settings.
+    /// alarm screen reads the permission again, as the user may have changed it in Settings. "할 일" reads today again: a
+    /// timer does not run on a sleeping iPad.
     func becameActive() async {
         scheduler.replanSoon()
+        agenda.lookAgain()
         await alarms.readPermission()
     }
 
@@ -148,6 +157,7 @@ final class AppServices {
     func reload() {
         materials.reload()
         lectures.reload()
+        agenda.reload()
         inbox.reload()
         notes.reload()
         conflicts.reload()

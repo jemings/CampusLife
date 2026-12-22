@@ -8,6 +8,8 @@ struct InboxView: View {
     @ObservedObject var screen: InboxScreen
     /// Opens a pdf_page in "Hub의 자료".
     let jump: (Locator) -> Void
+    /// Opens the Item an accepted card made or changed.
+    let toItem: (String) -> Void
 
     var body: some View {
         List {
@@ -17,7 +19,7 @@ struct InboxView: View {
             if !screen.cards.isEmpty {
                 Section("검토할 제안") {
                     ForEach(screen.cards.prefix(Inbox.shownRows)) { card in
-                        CardRow(screen: screen, card: card, jump: jump)
+                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
                     }
                     more(screen.cards.count)
                 }
@@ -33,7 +35,7 @@ struct InboxView: View {
             if !screen.decided.isEmpty {
                 Section("이 기기에서 결정한 것") {
                     ForEach(screen.decided) { card in
-                        CardRow(screen: screen, card: card, jump: jump)
+                        CardRow(screen: screen, card: card, jump: jump, toItem: toItem)
                     }
                 }
             }
@@ -80,12 +82,20 @@ struct CardRow: View {
     @ObservedObject var screen: InboxScreen
     let card: Review.Card
     let jump: (Locator) -> Void
+    let toItem: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(Self.title(card)).font(.headline)
             if let line = Self.line(card.decision) {
-                Text(line).font(.caption).foregroundStyle(.orange)
+                if let itemID = card.acceptedItemID {
+                    Button(line) { toItem(itemID) }
+                        .font(.caption)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("inbox.item")
+                } else {
+                    Text(line).font(.caption).foregroundStyle(.orange)
+                }
             }
             if let pair = Self.pairLine(card) {
                 Text(pair).font(.caption).foregroundStyle(.secondary)

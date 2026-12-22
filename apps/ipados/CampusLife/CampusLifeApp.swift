@@ -42,6 +42,7 @@ struct CampusLifeApp: App {
 /// The sidebar sections of the shell; each scene keeps the one chosen.
 enum SidebarSection: String, CaseIterable, Identifiable {
     case inbox
+    case agenda
     case capture
     case lectures
     case materials
@@ -58,6 +59,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .inbox: "Inbox"
+        case .agenda: "할 일"
         case .capture: "수집"
         case .lectures: "강의"
         case .materials: "Hub의 자료"
@@ -74,6 +76,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .inbox: "tray"
+        case .agenda: "checklist"
         case .capture: "square.and.arrow.down"
         case .lectures: "graduationcap"
         case .materials: "folder"
@@ -105,12 +108,21 @@ struct RootView: View {
     @ObservedObject var notes: NotesScreen
     @ObservedObject var inbox: InboxScreen
     @ObservedObject var lectures: LecturesScreen
+    @ObservedObject var routes: ItemRoutes
+    /// This window's part of "할 일".
+    @StateObject private var agenda: AgendaWindowScreen
+    /// This window's own phase: two windows on screen may both be active.
+    @Environment(\.scenePhase) private var phase
+    /// The Item open in "할 일", kept for when the system makes this window again; a draft is not (#176 decision 9).
+    @SceneStorage("agenda.item") private var keptItem: String?
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
+    /// A note is open in this window.
+    @State private var writing = false
 
     init(services: AppServices) {
         self.services = services
@@ -119,6 +131,8 @@ struct RootView: View {
         notes = services.notes
         inbox = services.inbox
         lectures = services.lectures
+        routes = services.routes
+        _agenda = StateObject(wrappedValue: services.agenda.window())
     }
 
     var body: some View {
@@ -135,6 +149,11 @@ struct RootView: View {
                 InboxView(screen: services.inbox, jump: { locator in
                     services.open(locator)
                     go(.materials)
+                }, toItem: open(item:))
+            case .agenda:
+                AgendaView(screen: services.agenda, window: agenda, conflicts: services.conflicts, toConflict: { id in
+                    conflictFocus = id
+                    go(.conflicts)
                 })
             case .lectures:
                 LecturesView(
@@ -174,7 +193,8 @@ struct RootView: View {
                     toLecture: { session in
                         lectureFocus = session
                         go(.lectures)
-                    }
+                    },
+                    writing: { writing = $0 }
                 )
             case .conflicts:
                 ConflictsView(screen: services.conflicts, focus: $conflictFocus)
@@ -210,11 +230,34 @@ struct RootView: View {
             services.pairing.load()
             services.reload()
         }
+        .onAppear {
+            if agenda.state.openItem == nil, let keptItem { agenda.open(keptItem) }
+        }
+        .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
+        .onChange(of: chosen) { _, section in
+            if section != SidebarSection.agenda.rawValue { agenda.leave() }
+        }
+        .onChange(of: takesRoute, initial: true) { takeRoute() }
+        .onChange(of: routes.route.waiting) { takeRoute() }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
         .onOpenURL { url in
             services.opened(url)
             go(.capture)
         }
+    }
+
+    /// This window is in front, with no text typed that leaving its section would lose: the way waits for the note or the
+    /// accept editor to close, or for another window.
+    private var takesRoute: Bool { phase == .active && !writing && inbox.edited == nil }
+
+    /// Opens the Item a tapped notification led to, unless another window took it.
+    private func takeRoute() {
+        if let itemID = routes.take(inFront: takesRoute) { open(item: itemID) }
+    }
+
+    private func open(item itemID: String) {
+        agenda.open(itemID)
+        go(.agenda)
     }
 
     private func go(_ section: SidebarSection) {
