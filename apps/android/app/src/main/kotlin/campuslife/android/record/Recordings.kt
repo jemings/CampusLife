@@ -3,6 +3,7 @@ package campuslife.android.record
 import campuslife.android.campus.Campus
 import campuslife.android.capture.PHOTO_MIME
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.CaptureOutbox.Seal
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
@@ -22,9 +23,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +48,9 @@ import kotlinx.serialization.json.long
  * A recording is the folder `<root>/<capture id>`: its segment files, numbered in recording order, and its journal,
  * the timeline so far. The segments become audio_segment files of the Capture only as it is sealed, until #53 finds
  * whether MediaRecorder has finished a file when it reports the next one started.
+ *
+ * A folder that holds sound and whose Capture is gone, as with a corrupt database the platform made anew, is the only
+ * copy of its recording: it is revived as a new Capture, whose id is kept in the folder until the folder goes (#215).
  *
  * The timeline's media position 0 is the first segment's start. MediaRecorder does not say when that was: it lies
  * between START, taken as the recorder is asked to start, and the first segment_open, and start_uncertainty_ms covers
@@ -222,8 +229,8 @@ class Recordings(
     /**
      * Seals each recording a process that died left, from what it left: its segments, the one being written too, the
      * empty one dropped, and its timeline, which then has no stop (decision 13). One that left nothing is dropped, and
-     * so is a recording Capture whose process died before it made the folder. A recording that cannot be sealed keeps
-     * its folder for the next time and is named in [unsealed].
+     * so is a recording Capture whose process died before it made the folder. One whose Capture is gone is sealed in a
+     * new one (#215). A recording that cannot be sealed keeps its folder for the next time and is named in [unsealed].
      */
     @Synchronized
     fun recover() {
@@ -233,8 +240,9 @@ class Recordings(
         for (captureId in dead) {
             val dir = File(root, captureId)
             val journal = readJournal(dir)
-            if (finish(captureId, dir, journal?.timeline()) && journal != null) {
-                remember { it + Recovered(captureId, journal.courseId, Instant.ofEpochMilli(journal.startedAtMs)) }
+            val sealed = finish(captureId, dir, journal?.timeline())
+            if (sealed != null && journal != null) {
+                remember { it + Recovered(sealed, journal.courseId, Instant.ofEpochMilli(journal.startedAtMs)) }
             }
         }
     }
@@ -307,44 +315,109 @@ class Recordings(
     }
 
     /**
-     * Adds the segments in [dir] the Capture does not hold yet, in order and numbered from 0, and seals it; drops a
-     * Capture that has none, which the Hub would refuse. True when it was sealed here. One that fails, as on a full
-     * disk, keeps [dir] for the next [recover] and is named in [unsealed]; the failure goes no further.
+     * Seals the recording in [dir], started as [captureId], and deletes [dir]. Returns the Capture sealed here, or null
+     * when none was. One that fails, as on a full disk, keeps [dir] for the next [recover] and is named in [unsealed];
+     * the failure goes no further.
      */
-    private fun finish(captureId: String, dir: File, timeline: Timeline?): Boolean = try {
+    private fun finish(captureId: String, dir: File, timeline: Timeline?): String? = try {
         seal(captureId, dir, timeline).also { failing.value -= captureId }
     } catch (failure: Exception) {
         Log.w(TAG, "recording $captureId is not sealed yet", failure)
         if (captureId !in failing.value) failing.value += captureId
-        false
+        null
     }
 
-    private fun seal(captureId: String, dir: File, timeline: Timeline?): Boolean {
-        if (!captures.isOpen(captureId)) {
-            dir.deleteRecursively()
-            return false
+    private fun seal(captureId: String, dir: File, timeline: Timeline?): String? {
+        val sealed = when (captures.sealOf(captureId)) {
+            Seal.OPEN -> sealOpen(captureId, dir, timeline)
+            Seal.SEALED -> null
+            null -> revive(dir, timeline)
         }
-        // A journal that cannot be read leaves the course's policy unknown: the most restrictive one, which the user
-        // can lift later.
-        val policy = readJournal(dir)?.cloudPolicy ?: CloudPolicy.BLOCKED
-        val segments = dir.listFiles { file -> SEGMENT.matches(file.name) }.orEmpty().sortedBy { it.name }.filter { it.length() > 0 }
+        delete(dir)
+        return sealed
+    }
+
+    /**
+     * Adds the segments in [dir] the open Capture does not hold yet, in order and numbered from 0, and seals it; drops a
+     * Capture that has none, which the Hub would refuse.
+     */
+    private fun sealOpen(captureId: String, dir: File, timeline: Timeline?): String? {
+        val segments = segments(dir, readJournal(dir))
         // A partial seal goes on from the segments added; the Capture may hold photos too (D15).
         val held = captures.nextSeq(captureId, AttachmentRole.AUDIO_SEGMENT)
-        val sealed = if (segments.isEmpty() && captures.fileCount(captureId) == 0) {
+        if (segments.isEmpty() && captures.fileCount(captureId) == 0) {
             captures.discard(captureId)
-            false
-        } else {
-            segments.drop(held.toInt()).forEachIndexed { index, file ->
-                file.inputStream().use {
-                    val seq = held + index
-                    captures.addFile(captureId, it, CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = seq))
-                }
-            }
-            captures.seal(captureId, timeline)
-            true
+            return null
+        }
+        for (segment in segments.drop(held.toInt())) segment.open().use { captures.addFile(captureId, it, segment.file) }
+        captures.seal(captureId, timeline)
+        return captureId
+    }
+
+    /**
+     * Seals the sound in [dir], whose Capture is gone, in the new Capture [dir] is paired with; one that is there already
+     * is the work of a revival cut before [dir] was deleted. It links no lecture session: the session's create may be
+     * gone too, and the Hub refuses a link to an Item it does not have. Its note tells the user which recording it is.
+     */
+    private fun revive(dir: File, timeline: Timeline?): String? {
+        val journal = readJournal(dir)
+        val segments = segments(dir, journal)
+        if (segments.isEmpty()) return null
+        val captureId = revivedAs(dir)
+        if (captures.sealOf(captureId) != null) return null
+        Log.w(TAG, "recording ${dir.name} has no capture; it is revived as $captureId")
+        return captures.capture(Origin(OriginType.RECORD), segments, userNote = revivedNote(journal), timeline = timeline, id = captureId)
+    }
+
+    /** The id of the Capture that revives the recording in [dir], the same each time: it is on disk before it is used. */
+    private fun revivedAs(dir: File): String {
+        val pair = File(dir, REVIVED_AS)
+        return try {
+            String(Files.readAllBytes(pair.toPath()), Charsets.UTF_8)
+        } catch (_: NoSuchFileException) {
+            CaptureOutbox.newId().also { replace(pair, it) }
+        }
+    }
+
+    private fun revivedNote(journal: Journal?): String {
+        val started = journal?.let { Instant.ofEpochMilli(it.startedAtMs).atZone(ZoneId.of(Campus.DISPLAY_ZONE)) }
+            ?: return REVIVED_START_UNKNOWN
+        return "$REVIVED, ${started.format(REVIVED_START)} 시작"
+    }
+
+    /**
+     * The segments in [dir] that hold sound, in order and numbered from 0. Without a [journal] the course's policy is
+     * unknown: they get the most restrictive one, which the user can lift later.
+     */
+    private fun segments(dir: File, journal: Journal?): List<CaptureOutbox.Incoming> {
+        val policy = journal?.cloudPolicy ?: CloudPolicy.BLOCKED
+        return segmentFiles(dir).sortedBy { it.name }.filter { Files.size(it.toPath()) > 0 }.mapIndexed { index, file ->
+            val segment = CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = index.toLong())
+            CaptureOutbox.Incoming({ file.inputStream() }, segment)
+        }
+    }
+
+    /** The segment files in [dir], none when there is no [dir]; one that cannot be listed throws, as it may hold sound. */
+    private fun segmentFiles(dir: File): List<File> {
+        if (!dir.exists()) return emptyList()
+        val files = dir.listFiles() ?: throw IOException("cannot list $dir")
+        return files.filter { SEGMENT.matches(it.name) }
+    }
+
+    /**
+     * Deletes [dir], its segments first and on disk: while one is left, so is the Capture they were revived as, or the
+     * next [recover] would revive what is left as another. What cannot be deleted stays for the next [recover].
+     */
+    private fun delete(dir: File) {
+        try {
+            val segments = segmentFiles(dir)
+            for (segment in segments) Files.delete(segment.toPath())
+            if (segments.isNotEmpty()) syncDirectory(dir)
+        } catch (failure: IOException) {
+            Log.w(TAG, "the folder ${dir.name} of a recording that is done was not deleted", failure)
+            return
         }
         dir.deleteRecursively()
-        return sealed
     }
 
     private fun readJournal(dir: File): Journal? = try {
@@ -506,6 +579,12 @@ class Recordings(
         const val TAG = "Recordings"
         const val JOURNAL = "recording.json"
         const val RECOVERED = "recovered.json"
+
+        /** In a recording's folder: the id of the Capture that revives it (#215). */
+        const val REVIVED_AS = "revived-as"
+        const val REVIVED = "되살린 녹음"
+        const val REVIVED_START_UNKNOWN = "$REVIVED, 시작 시각을 알 수 없음"
+        val REVIVED_START: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
         const val CAPTURE_ID = "capture_id"
         const val COURSE_ID = "course_id"
         const val CLOUD_POLICY = "cloud_policy"
@@ -528,7 +607,9 @@ class Recordings(
                 it.fd.sync()
             }
             check(partial.renameTo(file)) { "cannot replace $file" }
-            FileChannel.open(file.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            syncDirectory(file.parentFile!!)
         }
+
+        fun syncDirectory(dir: File) = FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
 }
