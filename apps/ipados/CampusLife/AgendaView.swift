@@ -27,7 +27,7 @@ struct AgendaView: View {
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         .onChange(of: line, initial: true) { _, line in window.showed(line) }
-        .onChange(of: line, initial: true) { _, line in
+        .onChange(of: phase == .active ? line : nil, initial: true) { _, line in
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
         }
     }

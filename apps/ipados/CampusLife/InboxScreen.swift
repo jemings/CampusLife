@@ -298,6 +298,7 @@ final class AcceptEditor: ObservableObject {
 
     /// Whether the user changed what goes out: a proposal that breaks a rule as it came is no change of theirs.
     var isChanged: Bool {
+        guard changes.contains(where: { differs($0, $1) }) else { return false }
         if case .ok(nil)? = judged { return false }
         return true
     }
