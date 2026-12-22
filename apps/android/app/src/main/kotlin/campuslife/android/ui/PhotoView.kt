@@ -54,7 +54,6 @@ internal sealed interface Photo {
  */
 internal fun photoOf(file: File): Photo = try {
     FileInputStream(file).close()
-    throw IOException("no photo is read yet")
     Photo.Shown(
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.

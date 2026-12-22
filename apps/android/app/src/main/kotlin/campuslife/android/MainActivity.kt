@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
+                        if (tab != Destination.LECTURES) graph.lectures.hush()
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
@@ -181,6 +182,7 @@ class MainActivity : ComponentActivity() {
     /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.lectures.hush()
     }
 
     /**

@@ -52,8 +52,8 @@ enum class OpensAs {
             return when {
                 file.material is Material.Opens -> PAGES
                 type == null -> null
-                type == "audio" -> SOUND
-                type == "image" -> PICTURE
+                type.startsWith("audio/") -> SOUND
+                type.startsWith("image/") -> PICTURE
                 else -> null
             }
         }

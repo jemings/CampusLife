@@ -86,7 +86,25 @@ sealed interface PlayEvent {
 }
 
 /** How it stands once [event] happened. Nothing but the user's asking takes it out of [Playing.Paused]. */
-fun Playing.after(event: PlayEvent): Playing = this
+fun Playing.after(event: PlayEvent): Playing = when (event) {
+    is PlayEvent.Asked -> when {
+        this == Playing.Paused(Stop.UNPLAYABLE) -> this
+        event.recording -> Playing.Paused(Stop.RECORDING)
+        event.ready -> Playing.Sounding
+        else -> Playing.Waiting()
+    }
+    PlayEvent.Ready -> if (this is Playing.Waiting) Playing.Sounding else this
+    PlayEvent.Held -> if (this is Playing.Paused) this else Playing.Paused()
+    is PlayEvent.Stopped -> if (this is Playing.Paused) this else Playing.Paused(event.why)
+    is PlayEvent.Ended -> when (event.next) {
+        is Next.Part -> Playing.Waiting(goingOn = true)
+        Next.End -> Playing.Paused(Stop.END)
+        Next.Unknown -> Playing.Paused(Stop.GAP)
+    }
+    PlayEvent.Moved -> if (this is Playing.Paused && why != Stop.UNPLAYABLE) Playing.Paused() else this
+    PlayEvent.Nowhere -> if (this == Playing.Paused(Stop.UNPLAYABLE)) this else Playing.Paused(Stop.ABSENT)
+    PlayEvent.NotHere -> if (this is Playing.Waiting) Playing.Paused(if (goingOn) Stop.NEXT else null) else this
+}
 
 /** Where [ms] of the recording is; null when no part here has it (Recording.place). */
 fun LectureRecording.place(ms: Long): Jump.Media? = recording.place(ms)
@@ -100,7 +118,8 @@ fun LectureRecording.holds(blob: String): Boolean = seqOf(blob) != null
 val LectureRecording.first: String? get() = recording.segments.minByOrNull { it.key }?.value
 
 /** Where each part begins on the recording; null when its timeline does not tell, and then each part has a clock of its own. */
-private fun LectureRecording.starts(): List<Long>? = recording.timeline?.segmentStarts(0)
+private fun LectureRecording.starts(): List<Long>? =
+    recording.segments.keys.maxOrNull()?.let { last -> recording.timeline?.segmentStarts(last + 1) }
 
 /** Where the part [blob] begins on the recording; null when nothing here tells. */
 fun LectureRecording.startOf(blob: String): Long? = seqOf(blob)?.let { seq -> starts()?.getOrNull(seq.toInt()) }
@@ -121,6 +140,7 @@ fun LectureRecording.partOf(blob: String): Pair<Long, Long>? {
  */
 fun LectureRecording.next(blob: String): Next {
     val seq = seqOf(blob) ?: return Next.Unknown
+    recording.segments[seq + 1]?.let { return Next.Part(it) }
     val last = seq == recording.segments.keys.max()
     return if (last && (recording.timeline == null || starts() != null)) Next.End else Next.Unknown
 }

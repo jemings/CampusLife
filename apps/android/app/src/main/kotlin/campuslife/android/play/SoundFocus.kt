@@ -41,7 +41,7 @@ class AndroidSoundFocus(private val context: Context) : SoundFocus {
                 Handler(Looper.getMainLooper()),
             )
             .build()
-        if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
         val headphones = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = lost(Stop.HEADPHONES)
         }

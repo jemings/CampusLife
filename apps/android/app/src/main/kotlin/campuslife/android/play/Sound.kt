@@ -91,7 +91,6 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
                     true
                 }
                 player.prepare()
-                throw IOException("nothing is played yet")
                 return PlatformSound(player)
             } catch (unopened: Exception) {
                 player.release()
