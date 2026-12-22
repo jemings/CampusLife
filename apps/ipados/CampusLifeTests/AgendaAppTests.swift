@@ -549,8 +549,12 @@ final class AgendaAppTests {
         #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
     }
 
-    /// Pulls change into the store the services opened, on a connection of its own.
+    /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.
     private func pull(_ change: Change) throws {
+        try parts.link.betweenPasses { try pulled(change) }
+    }
+
+    private func pulled(_ change: Change) throws {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),

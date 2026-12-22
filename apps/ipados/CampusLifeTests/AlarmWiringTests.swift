@@ -160,8 +160,12 @@ final class AlarmWiringTests {
         ])
     }
 
-    /// Pulls changes into the store these Parts opened, on a connection of its own.
+    /// Pulls changes into the store these Parts opened, on a connection of its own, while the app leaves the store alone.
     func pull(_ changes: [Change]) throws {
+        try parts.link.betweenPasses { try pulled(changes) }
+    }
+
+    private func pulled(_ changes: [Change]) throws {
         let db = try StoreDatabase(path: directory.appending(path: "store.db").path)
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),

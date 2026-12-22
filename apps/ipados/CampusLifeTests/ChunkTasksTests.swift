@@ -203,17 +203,20 @@ final class ChunkTasksTests {
             notifications: CountingCenter(), settings: settings, active: active, largeBlobBytes: 5
         )
         launch.started(parts)
-        let db = try StoreDatabase(path: launch.directory.appending(path: "store.db").path)
-        let captures = CaptureOutbox(
-            db: db, files: BlobFiles(directory: launch.directory.appending(path: "blobs", directoryHint: .isDirectory)),
-            now: { Instant.current() }
-        )
-        let capture = try captures.open(origin: Origin(type: .camera))
-        _ = try captures.addFile(
-            captureID: capture, source: InputStream(data: Data("칠판 사진 한 장".utf8)),
-            file: CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")
-        )
-        try captures.seal(captureID: capture)
+        // On a connection of its own, while the app leaves the store alone.
+        try parts.link.betweenPasses {
+            let db = try StoreDatabase(path: launch.directory.appending(path: "store.db").path)
+            let captures = CaptureOutbox(
+                db: db, files: BlobFiles(directory: launch.directory.appending(path: "blobs", directoryHint: .isDirectory)),
+                now: { Instant.current() }
+            )
+            let capture = try captures.open(origin: Origin(type: .camera))
+            _ = try captures.addFile(
+                captureID: capture, source: InputStream(data: Data("칠판 사진 한 장".utf8)),
+                file: CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")
+            )
+            try captures.seal(captureID: capture)
+        }
         return (AppServices(parts: parts, wake: wake), parts)
     }
 
