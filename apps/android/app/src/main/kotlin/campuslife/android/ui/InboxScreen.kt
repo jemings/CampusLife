@@ -15,8 +15,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -66,9 +64,6 @@ import kotlinx.coroutines.launch
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
 const val INBOX_LIST = "inbox_list"
 
-/** The tag of the count on the Inbox tab. */
-const val INBOX_BADGE = "inbox_badge"
-
 fun cardKey(suggestionId: String): String = "suggestion:$suggestionId"
 
 fun captureKey(captureId: String): String = "capture:$captureId"
@@ -108,14 +103,6 @@ fun InboxScreen(
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.padding(16.dp))
         else -> InboxList(now, model, modifier, pressed.keys, sources, list, onOpenItem)
-    }
-}
-
-/** The Inbox tab's name, with how many wait on the user (decision 11). */
-@Composable
-fun InboxTabLabel(awaiting: Int) {
-    BadgedBox(badge = { if (awaiting > 0) Badge { Text("$awaiting", Modifier.testTag(INBOX_BADGE)) } }) {
-        Text(stringResource(R.string.tab_inbox))
     }
 }
 

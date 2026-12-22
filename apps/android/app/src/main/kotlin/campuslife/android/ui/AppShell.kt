@@ -1,0 +1,139 @@
+package campuslife.android.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import campuslife.android.MainActivity.Destination
+import campuslife.android.R
+
+/** The tag of the count of what waits on the user in the Inbox. */
+const val INBOX_BADGE = "inbox_badge"
+
+/** A rail's item is at least this tall, and this far from the next: Material's sizes for a collapsed rail. */
+private val RAIL_ITEM_HEIGHT = 64.dp
+private val RAIL_ITEM_GAP = 4.dp
+
+/**
+ * The frame every destination shows in (#15): [layout] puts the way to the others below or beside it. A rail holds them
+ * all; a bar holds five, and "더보기" above holds the rest beside the name of the one [shown] (decision 16). [status]
+ * stays above every destination. [content] keeps its one place here whichever way [layout] goes, so what a destination
+ * remembers stays as the window changes.
+ */
+@Composable
+fun AppShell(
+    layout: AppLayout,
+    shown: Destination,
+    onGo: (Destination) -> Unit,
+    awaiting: Int,
+    status: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    NavigationSuiteScaffold(
+        navigationSuiteType = layout.navigation,
+        navigationItems = {
+            if (layout.rail) {
+                // Material's rail does not scroll, and a low window or large type leaves no room for all of them.
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
+                    for (each in Destination.entries) {
+                        NavigationItem(layout, each, shown, onGo, awaiting, Modifier.heightIn(min = RAIL_ITEM_HEIGHT))
+                    }
+                }
+            } else {
+                for (each in Destination.entries.filter { it.inBar }) NavigationItem(layout, each, shown, onGo, awaiting)
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (!layout.rail) TopRow(shown, onGo)
+            status()
+            content()
+        }
+    }
+}
+
+@Composable
+private fun NavigationItem(
+    layout: AppLayout,
+    destination: Destination,
+    shown: Destination,
+    onGo: (Destination) -> Unit,
+    awaiting: Int,
+    modifier: Modifier = Modifier,
+) {
+    val waiting = if (destination == Destination.INBOX) awaiting else 0
+    val badge: (@Composable () -> Unit)? = if (waiting > 0) {
+        { Badge { Text("$waiting", Modifier.testTag(INBOX_BADGE)) } }
+    } else {
+        null
+    }
+    NavigationSuiteItem(
+        selected = destination == shown,
+        onClick = { onGo(destination) },
+        icon = { Icon(painterResource(destination.icon), contentDescription = null) },
+        label = {
+            Text(stringResource(destination.label), textAlign = TextAlign.Center, maxLines = if (layout.rail) Int.MAX_VALUE else 1)
+        },
+        modifier = modifier,
+        navigationSuiteType = layout.navigation,
+        badge = badge,
+    )
+}
+
+/** The name of the destination [shown], which the bar may not hold, and the ones the bar has no room for. */
+@Composable
+private fun TopRow(shown: Destination, onGo: (Destination) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(shown.label),
+            Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Box {
+            IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.nav_more)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for (each in Destination.entries.filterNot { it.inBar }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(each.label)) },
+                        onClick = {
+                            open = false
+                            onGo(each)
+                        },
+                        leadingIcon = { Icon(painterResource(each.icon), contentDescription = null) },
+                    )
+                }
+            }
+        }
+    }
+}
