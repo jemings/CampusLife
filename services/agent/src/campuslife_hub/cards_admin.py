@@ -41,6 +41,7 @@ router = APIRouter()
 
 ROWS = 200
 """Of each list, the most the page shows."""
+WHERE_MADE = 'The page of a <a href="/lectures">lecture session</a> with an AI note makes them: <strong>Make cards</strong>.'
 
 
 def _admin(request: Request) -> Admin:
@@ -100,8 +101,13 @@ def _next(card: Card) -> str:
 
 def _due(snap: Snapshot, deck: Sequence[Card], today: date, course: str) -> str:
     due = sorted((card for card in deck if card.due(today)), key=lambda card: (card.schedule is None, _next(card), card.item["id"]))
+    if not deck:
+        return f"<p>No cards{' of this course' if course else ''} yet. {WHERE_MADE}</p>"
     if not due:
-        return "<p>No card is due.</p>"
+        ahead = min((card.schedule.next_on for card in deck if card.schedule and card.schedule.next_on), default=None)
+        held = "1 card" if len(deck) == 1 else f"{len(deck)} cards"
+        coming = f"the next one is due on {ahead}" if ahead else "none has a day to come"
+        return f'<p>No card is due. You have {held}; {coming}.</p><p><a href="{escape(_Review("", course, True).at())}">Review all {len(deck)}</a>, due or not.</p>'
     return (f'<p><a href="{escape(_Review("", course, False).at())}">Start the review</a></p>'
             + _table([_row(snap, card, _next(card)) for card in due], ("Card", "Course", "Due")))
 
@@ -135,8 +141,7 @@ def _exams(snap: Snapshot, deck: Sequence[Card], today: date, course: str) -> st
 
 
 def _overview(snap: Snapshot, today: date, course: str) -> str:
-    everything = cards.deck(snap)
-    deck = [card for card in everything if not course or card.course == course]
+    deck = [card for card in cards.deck(snap) if not course or card.course == course]
     options = "".join(f'<option value="{escape(value)}"{" selected" if value == course else ""}>{escape(title)}</option>'
                       for value, title in choices(snap)["course"])
     whole = (f'<p><a href="{escape(_Review("", course, True).at())}">Review all {len(deck)} cards of this course</a>, due or not.</p>'
@@ -144,8 +149,7 @@ def _overview(snap: Snapshot, today: date, course: str) -> str:
     return (
         '<form method="get" action="/cards"><label>Course <select name="course"><option value="">any</option>'
         f"{options}</select></label> <button>Show</button></form>"
-        + ("" if everything else "<p>No cards yet. The page of a lecture session with an AI note makes them: <strong>Make cards</strong>.</p>")
-        + f'<h2>Due today</h2><section id="due">{_due(snap, deck, today, course)}</section>'
+        f'<h2>Due today</h2><section id="due">{_due(snap, deck, today, course)}</section>'
         f'<h2>Often got wrong</h2><section id="wrong">{_wrong(snap, deck)}</section>'
         f'<h2>Before an exam</h2>{whole}<section id="exams">{_exams(snap, deck, today, course)}</section>'
     )

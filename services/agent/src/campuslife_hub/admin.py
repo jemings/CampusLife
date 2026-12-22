@@ -116,6 +116,8 @@ class Admin:
     tag_names: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held while the local UI finds a Tag by name and makes one when there is none, so two sends of one name make one
     Tag (#10 decision 13)."""
+    making_cards: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while the local UI looks for the cards a note has and makes those it lacks, so two tabs make one of each."""
 
 
 def _admin(request: Request) -> Admin:

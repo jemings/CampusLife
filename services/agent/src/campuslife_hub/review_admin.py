@@ -537,10 +537,6 @@ def _done(outcomes: list[dict]) -> bool:
     return all(outcome["result"] == "applied" for outcome in outcomes)
 
 
-def not_done(results: list[dict]) -> Response:
-    return page("Not done", "<ul>" + "".join(f"<li>{escape(answer(result))}</li>" for result in results) + "</ul>", status=409)
-
-
 async def applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Response:
     """A batch whose Mutations were all sent before writes nothing and says so; one that a send stopped part way is
     done once each Mutation, the earlier and the new, is applied."""
@@ -550,7 +546,7 @@ async def applied_or_refused(admin: Admin, batch: list[dict], to: str) -> Respon
         return sent_before(outcomes, to if _done(outcomes) else None)
     if _done(outcomes):
         return RedirectResponse(to, status_code=303)
-    return not_done(results)
+    return page("Not done", "<ul>" + "".join(f"<li>{escape(answer(result))}</li>" for result in results) + "</ul>", status=409)
 
 
 @router.post("/items/{item_id}/tags")

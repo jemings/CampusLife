@@ -11,7 +11,9 @@
   block's Locators (decision 25).
 - POST /lectures/{id}/cards: a flashcard of each question or quiz of the note the user chose (#66 decision 1), one create
   a block named from the seed the page drew and the block's place in the note, so the form sent again makes only what it
-  did not make before. A block with a live card says already made and is not chosen beforehand.
+  did not make before. A block with a live card (cards.already_made) says already made and is not chosen beforehand;
+  chosen on purpose it is made again, but one whose card was made after the form was drawn is skipped, and the page says
+  so, as it does of a card the form made before that is in the trash or gone.
 - POST /lectures/{id}/regenerate: lectures.regenerate under the nonce the page drew; the runner is woken either way, for
   an input's job it may have queued.
 - Held back, on the session's page: the recordings, photos and files a policy keeps from the routed provider of their
@@ -46,16 +48,17 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, cards, citations, evidence, jobs, lectures, policy, purge, qa, store
+from . import artifacts, cards, citations, created, evidence, jobs, lectures, mutations, policy, purge, qa, store
 from .admin_page import page
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
 from .item_form import derived, hidden, in_display_zone, new_id
 from .jobs import Job, JobState, OutcomeCode
 from .listing import LectureSessionSummary, lecture_session, lecture_sessions
+from .outcomes import Applied
 from .providers import Capability
 from .providers import settings as provider_settings
-from .review_admin import UUID, applied_or_refused, apply_as_hub, not_done, outcome_of, refused
+from .review_admin import UUID, answer, applied_or_refused, apply_as_hub, outcome_of, refused
 from .search_admin import files_of
 from .store import Entity, EntityRef
 
@@ -305,10 +308,10 @@ def _cards_form(snap: Snapshot, session_id: str, note: dict, body: dict) -> str:
     offered = _cards_of(session, note, body) if session is not None else {}
     if not offered:
         return ""
-    live, rows = cards.live_from(snap, note["id"]), []
+    made, rows = cards.already_made(snap, note["id"], offered), []
     for ordinal, data in offered.items():
-        card = cards.made(snap, live, data)
-        said = f' <small><a href="/items/{escape(card["id"])}">already made</a></small>' if card else ""
+        card = made.get(ordinal)
+        said = f' <small><a href="/items/{escape(card["id"])}">already made</a></small>{hidden("made", str(ordinal))}' if card else ""
         rows.append(f'<li><label><input type="checkbox" name="block" value="{ordinal}"{"" if card else " checked"}> {escape(data["title"])}</label>{said}</li>')
     return (
         f'<h2 id="cards">Make cards</h2><form method="post" action="/lectures/{escape(session_id)}/cards">{hidden("seed", new_id())}'
@@ -534,6 +537,63 @@ async def fork_form(request: Request, session_id: str) -> Response:
     return await applied_or_refused(admin, [create], f"/items/{create['id']}")
 
 
+@dataclass(frozen=True)
+class _Chosen:
+    """What sending the Make cards form does with each block chosen."""
+
+    creates: dict[int, dict]
+    standing: list[int]
+    """Made when the form was sent before, and still out of the trash."""
+    lost: dict[int, dict | None]
+    """Made when the form was sent before; the card, now in the trash, or None when it is gone."""
+    skipped: dict[int, dict]
+    """The card made otherwise since the form was drawn."""
+
+
+def _chosen(snap: Snapshot, seed: str, note_id: str, offered: Mapping[int, dict], blocks: Sequence[int], drawn_made: set[int]) -> _Chosen:
+    made, chosen = cards.already_made(snap, note_id, offered), _Chosen({}, [], {}, {})
+    for ordinal in blocks:
+        ref, mutation_id = EntityRef(Entity.ITEM, derived(seed, "card", ordinal)), derived(seed, "card-mutation", ordinal)
+        first = mutations.first_result(snap, mutation_id)
+        if (first or {}).get("result") == "applied" or created.earlier_create(snap, ref, offered[ordinal]) == Applied():
+            card = store.get(snap, ref)
+            if card is None or "deleted_at" in card:
+                chosen.lost[ordinal] = card
+            else:
+                chosen.standing.append(ordinal)
+        elif ordinal in made and ordinal not in drawn_made:
+            chosen.skipped[ordinal] = made[ordinal]
+        else:
+            chosen.creates[ordinal] = {"mutation_id": mutation_id, "op": "create", "entity": "item", "id": ref.id, "data": offered[ordinal]}
+    return chosen
+
+
+def _cards_answer(session_id: str, offered: Mapping[int, dict], chosen: _Chosen, results: Sequence[dict]) -> Response:
+    """Back to the session when every block chosen has its card; else what became of each that has none of this form's."""
+    refused_ones = {ordinal: result for ordinal, result in zip(chosen.creates, results, strict=True) if outcome_of(result)["result"] != "applied"}
+    made = len(results) - len(refused_ones)
+    if not (refused_ones or chosen.lost or chosen.skipped):
+        return RedirectResponse(f"/lectures/{session_id}#cards", status_code=303)
+
+    def listed(lines: Mapping[int, str]) -> str:
+        return "<ul>" + "".join(f"<li>{escape(offered[ordinal]['title'])}: {line}</li>" for ordinal, line in lines.items()) + "</ul>"
+
+    parts = [f"<p>{_plural(made, '{n} card made.', '{n} cards made.')}</p>" if made else "" if chosen.standing else "<p>No card was made.</p>"]
+    if chosen.standing:
+        parts.append(f"<p>{_plural(len(chosen.standing), '{n} card was', '{n} cards were')} made when this form was sent before.</p>")
+    if chosen.skipped:
+        why = _plural(len(chosen.skipped), "{n} skipped: a card of it was made after this form was drawn.",
+                      "{n} skipped: a card of each was made after this form was drawn.")
+        parts.append(f"<p>{why}</p>" + listed({ordinal: f'<a href="/items/{escape(card["id"])}">the card</a>' for ordinal, card in chosen.skipped.items()}))
+    if chosen.lost:
+        parts.append("<p>Made when this form was sent before, and not made again:</p>" + listed({
+            ordinal: f'<a href="/items/{escape(card["id"])}">its card</a> is in the trash' if card else "its card is gone" for ordinal, card in chosen.lost.items()}))
+    if refused_ones:
+        parts.append("<p>Refused:</p>" + listed({ordinal: escape(answer(result)) for ordinal, result in refused_ones.items()}))
+    parts.append(f'<p><a href="/lectures/{escape(session_id)}#cards">Back to the session</a>, whose form is drawn anew.</p>')
+    return page("Make cards", "".join(parts), status=200 if (made or chosen.standing) and not refused_ones else 409)
+
+
 @router.post("/lectures/{session_id}/cards")
 async def cards_form(request: Request, session_id: str) -> Response:
     admin, form = _admin(request), await request.form()
@@ -544,22 +604,25 @@ async def cards_form(request: Request, session_id: str) -> Response:
     if found is None:
         return page("Not found", "<p>No such lecture session, or no such note of it.</p>", status=404)
     session, note = found
+    if "deleted_at" in session:
+        return page("Make cards", f'<p>No card was made: this lecture session is in the trash. <a href="/items/{escape(session_id)}">Restore it</a> first.</p>', status=409)
     body = await _body(admin, note)
     if body is None:
         return page("Missing", "<p>The note's text is missing from the Blob store.</p>", status=404)
-    offered = {str(ordinal): data for ordinal, data in _cards_of(session, note, body).items()}
-    chosen = list(dict.fromkeys(str(each) for each in form.getlist("block")))
-    if not chosen or not set(chosen) <= offered.keys():
+    offered = _cards_of(session, note, body)
+    named = {str(ordinal): ordinal for ordinal in offered}
+    blocks = list(dict.fromkeys(str(each) for each in form.getlist("block")))
+    if not blocks or not set(blocks) <= named.keys():
         return refused("Choose at least one question or quiz of the note.")
-    batch = [{"mutation_id": derived(seed, "card-mutation", int(ordinal)), "op": "create", "entity": "item",
-              "id": derived(seed, "card", int(ordinal)), "data": offered[ordinal]} for ordinal in chosen]
-    violations = [violation for create in batch for violation in validate("mutation/mutation", create)]
+    violations = [violation for each in blocks for violation in validate("mutation/mutation", {
+        "mutation_id": seed, "op": "create", "entity": "item", "id": seed, "data": offered[named[each]]})]
     if violations:
         return refused_lines([violation_line(violation) for violation in violations])
-    results = await apply_as_hub(admin, batch)
-    if any(outcome_of(result)["result"] != "applied" for result in results):
-        return not_done(results)
-    return RedirectResponse(f"/lectures/{session_id}#cards", status_code=303)
+    drawn_made = {named[str(each)] for each in form.getlist("made") if str(each) in named}
+    async with admin.making_cards:
+        chosen = await admin.core.db.read(lambda snap: _chosen(snap, seed, note["id"], offered, [named[each] for each in blocks], drawn_made))
+        results = await apply_as_hub(admin, list(chosen.creates.values()))
+    return _cards_answer(session_id, offered, chosen, results)
 
 
 @router.post("/lectures/{session_id}/regenerate")

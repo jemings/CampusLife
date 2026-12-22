@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
 
@@ -17,7 +17,6 @@ from campuslife_contracts import Schedule, schedule
 from . import citations, created, purge, store
 from .db import Snapshot
 from .item_form import normalized
-from .outcomes import Applied
 from .store import Entity, EntityRef
 
 KIND = "flashcard"
@@ -55,15 +54,50 @@ def data_of(block: Mapping, artifact_id: str, course_id: str | None) -> dict | N
     return {"kind": KIND, "title": front, "fields": fields, **({"body": explanation} if explanation else {})}
 
 
-def live_from(snap: Snapshot, artifact_id: str) -> list[dict]:
-    """The cards out of the trash that were made from the note artifact_id."""
-    return [item for item in purge.forks_of(snap, [artifact_id]) if item["kind"] == KIND and "deleted_at" not in item]
+def _question(title: str, mcq: object) -> str:
+    """What makes two cards of one note the same: the question, with its choices and answer."""
+    return json.dumps([title, mcq], ensure_ascii=False, sort_keys=True)
 
 
-def made(snap: Snapshot, live: list[dict], data: dict) -> dict | None:
-    """The card of live made from the text data holds: one with its front, or one created from data and edited since."""
-    return next((item for item in live if item["title"] == data["title"]
-                 or created.earlier_create(snap, EntityRef(Entity.ITEM, item["id"]), data) == Applied()), None)
+def _of_course(data: dict, course_id: str | None) -> dict:
+    fields = {name: value for name, value in data["fields"].items() if name != "course_id"}
+    return {**data, "fields": fields | ({"course_id": course_id} if course_id else {})}
+
+
+def _courses(snap: Snapshot, card: dict, offered: Mapping[int, dict]) -> Iterator[str | None]:
+    """The courses a card of the note can have been created with, the likeliest first."""
+    yield from (data["fields"].get("course_id") for data in offered.values())
+    yield card["fields"].get("course_id")
+    yield None
+    yield from (course for (course,) in snap.execute("SELECT id FROM items WHERE json_extract(data, '$.kind') = 'course'"))
+
+
+def already_made(snap: Snapshot, artifact_id: str, offered: Mapping[int, dict]) -> dict[int, dict]:
+    """The card out of the trash made of the same question of the note artifact_id, for each block of offered (data_of by
+    ordinal) that has one.
+
+    What a card was made of is told by the content it was created with, which no later edit changes. The session's
+    course is part of that content and may have changed since, so each course is tried. A card no block of offered
+    explains, as one another client made, is judged by the question it holds now. That also takes a card whose own course
+    the user changed after its first course left the trash for good."""
+    live = [item for item in purge.forks_of(snap, [artifact_id]) if item["kind"] == KIND and "deleted_at" not in item]
+    contents: dict[str | None, dict[str, str]] = {}
+
+    def question_of(card: dict) -> str:
+        first = created.first_content(snap, EntityRef(Entity.ITEM, card["id"]))
+        for course in dict.fromkeys(_courses(snap, card, offered)):
+            if course not in contents:
+                contents[course] = {created.content_sha256(_of_course(data, course)): _question(data["title"], data["fields"].get("mcq"))
+                                    for data in offered.values()}
+            if first in contents[course]:
+                return contents[course][first]
+        return _question(card["title"], card["fields"].get("mcq"))
+
+    made: dict[str, dict] = {}
+    for card in live:
+        made.setdefault(question_of(card), card)
+    found = {ordinal: made.get(_question(data["title"], data["fields"].get("mcq"))) for ordinal, data in offered.items()}
+    return {ordinal: card for ordinal, card in found.items() if card is not None}
 
 
 @dataclass(frozen=True)
