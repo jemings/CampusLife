@@ -20,7 +20,7 @@ def page(title: str, body: str, *, status: int = 200, signed_in: bool = True) ->
     waiting = WAITING_APPROVALS.get()
     approvals = f'<a href="/approvals">Approvals ({waiting})</a>' if waiting else '<a href="/approvals">Approvals</a>'
     nav = (
-        f'<nav><a href="/">Captures</a><a href="/inbox">Inbox</a><a href="/lectures">Lectures</a><a href="/planner">Planner</a>{conflicts}<a href="/items/new">New Item</a><a href="/search">Search</a><a href="/ask">Ask</a><a href="/import">Import</a><a href="/jobs">Jobs</a>{approvals}<a href="/costs">Costs</a><a href="/providers">Providers</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
+        f'<nav><a href="/">Captures</a><a href="/inbox">Inbox</a><a href="/lectures">Lectures</a><a href="/cards">Cards</a><a href="/planner">Planner</a>{conflicts}<a href="/items/new">New Item</a><a href="/search">Search</a><a href="/ask">Ask</a><a href="/import">Import</a><a href="/jobs">Jobs</a>{approvals}<a href="/costs">Costs</a><a href="/providers">Providers</a><a href="/backup">Backup</a><a href="/devices">Devices</a>'
         '<form method="post" action="/logout"><button>Log out</button></form></nav>'
         if signed_in
         else ""

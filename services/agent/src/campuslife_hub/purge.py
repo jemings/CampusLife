@@ -383,7 +383,6 @@ _JOURNALED = {
     Entity.SUGGESTION: "suggestions",
     Entity.RELATION: "relations",
     Entity.ITEM: "items",
-    Entity.RECALL: "recalls",
 }
 """The PurgeTarget member that lists the ids of each kind of entity a purge removes."""
 
