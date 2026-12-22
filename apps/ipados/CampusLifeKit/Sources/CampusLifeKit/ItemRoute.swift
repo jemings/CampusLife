@@ -34,6 +34,7 @@ public struct ItemRoute: Sendable, Hashable {
     /// The Item a window opens now; nil when none waits or the window is not in front.
     public mutating func take(inFront: Bool) -> String? {
         guard inFront, let itemID = waiting else { return nil }
+        waiting = nil
         return itemID
     }
 }
