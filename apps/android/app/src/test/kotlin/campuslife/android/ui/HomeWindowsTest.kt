@@ -121,18 +121,25 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
             val middle = compose.onRoot().fetchSemanticsNode().size.height / 2
             assertTrue("its middle is at ${button.boundsInRoot.center.y}", button.boundsInRoot.center.y > middle)
             val bar = compose.onAllNodes(isPlace).fetchSemanticsNodes().minOf { it.boundsInRoot.top }
-            compose.assertTouchAreasApart()
             assertTrue("it ends at ${button.boundsInRoot.bottom}, the bar begins at $bar", bar - button.boundsInRoot.bottom in 0f..32f)
         }
     }
 
+    /** In a window as wide and tall enough to show it all, as [assertTouchAreasApart] asks. */
     @Test
-    fun `with nothing at all home says what is missing, and touch areas stay apart`() {
+    fun `touch areas stay apart`() {
+        RuntimeEnvironment.setQualifiers(window.replace(Regex("h\\d+dp(-land)?"), "h2400dp"))
+        show(full)
+
+        compose.assertTouchAreasApart()
+    }
+
+    @Test
+    fun `with nothing at all home says what is missing`() {
         show(HomeShown(board("2026-03-04T08:00")))
 
         reach(hasText(app.getString(R.string.record_no_course)))
         compose.onNodeWithTag(HOME_RECORD).assertDoesNotExist()
-        compose.assertTouchAreasApart()
         reach(hasText(app.getString(if (twoPanes) R.string.agenda_empty else R.string.home_nothing_today)))
         if (twoPanes) reach(hasText(app.getString(R.string.home_no_classes)))
     }
