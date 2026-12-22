@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Where this device stands against its Hub (D3): the Hub's id, the base epoch and the changes-feed cursor. One row.

@@ -201,9 +201,9 @@ class LecturesModel(
      */
     internal fun restore(saved: OpenLecture?, of: String? = null) {
         synchronized(lock) {
-            now.value = saved
             restoredOf = of
             ours.value = of == null
+            now.value = saved
         }
         if (of == null) return
         scope.launch {
