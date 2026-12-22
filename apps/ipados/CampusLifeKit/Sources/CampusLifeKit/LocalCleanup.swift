@@ -105,7 +105,7 @@ public final class LocalCleanup: @unchecked Sendable {
     /// The copies here whose every Attachment qualifies, by sha256.
     private func copies(where qualifies: (KeptAttachment) -> Bool) throws -> [String: [KeptAttachment]] {
         Dictionary(grouping: try db.keptAttachments(), by: \.sha256).filter { sha256, attachments in
-            files.has(sha256) && attachments.allSatisfy(qualifies)
+            files.has(sha256) && attachments.contains(where: qualifies)
         }
     }
 
@@ -157,7 +157,7 @@ extension KeptAttachment {
 
     /// The Hub this device syncs with acknowledged the Capture.
     var isCommitted: Bool {
-        commitState.map(keptAsSentStates.contains) ?? false
+        commitState != nil && commitState != .previousHub
     }
 
     /// When the Hub put the Attachment in a backup; nil before that, before its feed row came, and when the row does not
