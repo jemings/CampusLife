@@ -100,7 +100,7 @@
     <string name="alarm_class_title">%1$s 수업</string>
 
     <string name="record_choose_course">녹음할 과목</string>
-    <string name="record_no_course">과목이 없습니다. 학기·과목 탭에서 과목을 추가하세요.</string>
+    <string name="record_no_course">과목이 없습니다. 학기·과목에서 과목을 추가하세요.</string>
     <string name="record_start">녹음 시작</string>
     <string name="record_recording">%1$s 녹음 중</string>
     <string name="record_paused">%1$s 녹음 일시정지</string>
