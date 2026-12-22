@@ -25,6 +25,8 @@ final class AppServices {
     let alarms: AlarmsScreen
     /// "수집" (#16 PR6 6b).
     let capture: CaptureScreen
+    /// "저장 공간" (#168).
+    let storage: StorageScreen
     /// What a UI test's Hub took in the last accept's edits; nil outside a UI test launch.
     private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
@@ -57,6 +59,10 @@ final class AppServices {
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(
             parts: parts, inbox: opened, picks: picks, firstDay: firstDay,
+            run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+        )
+        storage = StorageScreen(
+            cleanup: parts.cleanup, settings: parts.storageSettings, freed: {},
             run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         let scheduler = parts.alarms
@@ -237,6 +243,8 @@ struct Parts {
     /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
     let captures: CaptureOutbox
     let shares: Shares
+    let cleanup: LocalCleanup
+    let storageSettings: StorageSettings
     let conflicts: Conflicts
     let review: Review
     let excerpts: Excerpts
@@ -285,6 +293,8 @@ struct Parts {
             appVersion: version
         )
         let paired = link
+        storageSettings = StorageSettings(store: settings)
+        cleanup = LocalCleanup(db: db, files: files, gate: paired, now: now, retentionDays: { 0 })
         let network = cost
         materials = MaterialFiles(
             originals: files, copies: copies,

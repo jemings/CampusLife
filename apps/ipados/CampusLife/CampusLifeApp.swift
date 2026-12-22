@@ -51,6 +51,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case alarms
     case link
     case sync
+    case storage
 
     var id: String { rawValue }
 
@@ -66,6 +67,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .alarms: "알림"
         case .link: "Hub 연결"
         case .sync: "동기화"
+        case .storage: ""
         }
     }
 
@@ -81,6 +83,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .alarms: "bell"
         case .link: "qrcode.viewfinder"
         case .sync: "arrow.triangle.2.circlepath"
+        case .storage: "internaldrive"
         }
     }
 
@@ -193,6 +196,8 @@ struct RootView: View {
                 PairingView(screen: services.pairing)
             case .sync:
                 SyncView(status: services.status)
+            case .storage:
+                StorageView(screen: services.storage)
             }
         }
         .overlay(alignment: .bottomLeading) {
