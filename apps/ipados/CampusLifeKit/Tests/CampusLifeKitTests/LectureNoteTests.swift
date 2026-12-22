@@ -88,6 +88,12 @@ struct LectureNoteTests {
         ])
     }
 
+    /// #179 decision 10: what did not fit in the note's prompt, and what the model did not read to its end (#228).
+    @Test func aWarningOfWhatWasLeftOutOrCutIsASentenceOfItsCount() {
+        #expect(NoteWords.warning(.init(code: "inputs_truncated", count: 5)) == "노트 하나에 담을 수 있는 양을 넘은 블록 5개가 이 노트에 들어가지 않았습니다.")
+        #expect(NoteWords.warning(.init(code: "inputs_cut", count: 2)) == "잘린 입력 2개: 모델이 사진·쪽 2개를 끝까지 읽지 못해 그 뒤의 글이 이 노트에 들어가지 않았습니다.")
+    }
+
     @Test func aWarningThisBuildCannotSayIsItsCode() {
         #expect(NoteWords.warning(.init(code: "something_new", count: 1)) == "이 기기가 말로 옮기지 못하는 경고가 있습니다: something_new")
         #expect(NoteWords.warning(.init(code: "inputs_excluded", count: nil)) == "이 기기가 말로 옮기지 못하는 경고가 있습니다: inputs_excluded")

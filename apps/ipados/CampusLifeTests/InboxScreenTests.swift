@@ -267,6 +267,23 @@ final class InboxScreenTests {
         #expect(left == 1)
     }
 
+    /// #219 re-review of Fix 2: a title cleared first, to be typed again, goes out as proposed for now, and is a change all
+    /// the same.
+    @Test func aCellClearedFirstIsAChange() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        var left = 0
+        let editor = try #require(AcceptEditor(card: try card(screen, id), leave: { left += 1 }))
+
+        editor.changes[.title] = .text("")
+
+        #expect(editor.isChanged)
+        editor.requestClose()
+        #expect(editor.asking)
+        #expect(left == 0)
+    }
+
     /// The accept form shows what goes out of each cell, and the rule a change breaks.
     @Test func theAcceptFormShowsWhatGoesOutAndWhyItCannot() throws {
         let id = try suggestion([
@@ -462,6 +479,70 @@ final class InboxScreenTests {
         #expect(screen.editing == nil)
         #expect(screen.notSent == nil)
         #expect(try queued() == 1)
+    }
+
+    /// #219 review 9: each window's editor is its own, whatever another window opens, closes or sends.
+    @Test func eachWindowsEditorIsItsOwn() throws {
+        let one = try suggestion(Self.note("메모"))
+        let two = try suggestion(Self.note("읽기"))
+        let screen = screen()
+        screen.reload()
+        let first = screen.window()
+        let second = screen.window()
+        first.edit(try card(screen, one))
+        first.open?.editor.changes[.title] = .text("메모 (고침)")
+
+        second.edit(try card(screen, two))
+        #expect(first.open?.card.id == one)
+        #expect(second.open?.card.id == two)
+        second.close()
+        #expect(second.open == nil)
+        #expect(first.open?.editor.changes[.title] == .text("메모 (고침)"))
+
+        second.edit(try card(screen, two))
+        second.accept()
+        #expect(second.open == nil)
+        #expect(first.open?.editor.changes[.title] == .text("메모 (고침)"))
+        #expect(!first.busy)
+    }
+
+    /// #219 review 9: a card decided on another device, or in another window, takes no change with it that the user made.
+    @Test func anEditorWithAChangeStaysAsItsCardIsDecidedElsewhereAndSaysSo() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        let window = screen.window()
+        window.edit(try card(screen, id))
+        window.open?.editor.changes[.title] = .text("메모 (고침)")
+        #expect(window.open?.decided == false)
+
+        _ = try review.dismiss(id)
+        screen.reload()
+
+        #expect(window.open?.decided == true)
+        #expect(window.open?.editor.changes[.title] == .text("메모 (고침)"))
+        // Typed back as it was, it is still open in front of the user, who closes it.
+        window.open?.editor.changes[.title] = .text("메모")
+        #expect(window.open != nil)
+        window.open?.editor.requestClose()
+        #expect(window.open == nil)
+    }
+
+    /// A way takes the window from an editor nothing was changed in: it does not open again as the user comes back.
+    @Test func anEditorWithoutAChangeGoesAsItsWindowShowsAnotherSection() throws {
+        let id = try suggestion(Self.note("메모"))
+        let screen = screen()
+        screen.reload()
+        let window = screen.window()
+        window.edit(try card(screen, id))
+
+        window.leave()
+        #expect(window.open == nil)
+
+        window.edit(try card(screen, id))
+        window.open?.editor.changes[.title] = .text("메모 (고침)")
+        window.leave()
+        #expect(window.open?.editor.changes[.title] == .text("메모 (고침)"))
     }
 
     struct Locked: StoreGate {

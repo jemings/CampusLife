@@ -247,6 +247,8 @@ final class AgendaAppTests {
 
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
 
+    static func line(_ answer: AgendaWindow.Line.Answer, others: Int = 0) -> AgendaWindow.Line { AgendaWindow.Line(answer, others: others) }
+
     /// What window says under its list.
     func says(_ window: AgendaWindowScreen) -> String? {
         window.state.line(over: services.agenda.state).map(AgendaRows.text)
@@ -327,6 +329,64 @@ final class AgendaAppTests {
         #expect(told.texts == ["'트리 복습' 저장하지 못했습니다. 다시 누르세요."])
     }
 
+    /// #219 re-review of Fix 2: drawn behind, the line was on no screen, so going elsewhere from there leaves it to be said.
+    @Test func aFailureDrawnWhileTheAppWasBehindIsNotSeenAsTheWindowGoesElsewhere() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .background))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+        let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
+
+        let before = window.state
+        window.check(row)
+        #expect(try await eventually { says(window) == failed })
+        #expect(try await !eventually(times: 20) { drew(failed, in: window, since: before) })
+        window.leave()
+        window.enter()
+
+        // The list takes that a failure was seen in a later turn.
+        #expect(try await !eventually(times: 20) { says(window) != failed })
+    }
+
+    /// The app's root drawn on the simulator's screen as a window in phase, which keeps text.
+    func root(_ text: WindowText, in phase: ScenePhase) -> AnyView {
+        AnyView(RootView(services: services, text: text).environment(\.scenePhase, phase))
+    }
+
+    /// A tapped reminder brings the app to the front: a window that holds text says then that the Item waits.
+    @Test func aWindowWithTextThatComesToTheFrontSaysThatTheItemWaits() async throws {
+        let text = WindowText(routes: services.routes, announcer: services.announcer)
+        text.changed(UUID())
+        let (shown, host) = try show(root(text, in: .background))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+        presenter.tapped("reminder:\(Self.task):1772496000000")
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
+
+        host.rootView = root(text, in: .active)
+
+        #expect(try await eventually { told.texts == [WindowText.waiting] })
+    }
+
+    /// The same reminder tapped once more is asked for once more, though the Item that waits is the same.
+    @Test func aWindowWithTextSaysAgainThatTheItemWaitsAsItsReminderIsTappedAgain() async throws {
+        let text = WindowText(routes: services.routes, announcer: services.announcer)
+        text.changed(UUID())
+        let (shown, host) = try show(root(text, in: .active))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+
+        for times in 1...2 {
+            presenter.tapped("reminder:\(Self.task):1772496000000")
+            #expect(try await eventually { told.texts == Array(repeating: WindowText.waiting, count: times) })
+        }
+    }
+
     /// #219 re-review 6: VoiceOver is told that an Item waits, once for each reminder tapped, by a window in front alone.
     @Test func anItemThatWaitsIsToldOnceForEachTapThoughTwoWindowsKeepItWaiting() async throws {
         let first = WindowText(routes: services.routes, announcer: services.announcer)
@@ -375,12 +435,22 @@ final class AgendaAppTests {
     }
 
     @Test func theLineNamesTheItemAndVoiceOverHearsItOnceTheCheckIsStoredOrFailed() {
-        #expect(AgendaRows.text(.storing(Self.press("보고서"))) == "'보고서' 저장하는 중")
-        #expect(AgendaRows.announcement(.storing(Self.press("보고서"))) == nil)
-        #expect(AgendaRows.text(.stored(Self.press("보고서"))) == "'보고서' 끝냄으로 표시했습니다.")
-        #expect(AgendaRows.announcement(.stored(Self.press("보고서")))?.contains("되돌리기") == true)
-        #expect(AgendaRows.text(.failed(Self.press("보고서"))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
-        #expect(AgendaRows.announcement(.failed(Self.press("보고서"))) == AgendaRows.text(.failed(Self.press("보고서"))))
+        let press = Self.press("보고서")
+        #expect(AgendaRows.text(Self.line(.storing(press))) == "'보고서' 저장하는 중")
+        #expect(AgendaRows.announcement(Self.line(.storing(press))) == nil)
+        #expect(AgendaRows.text(Self.line(.stored(press))) == "'보고서' 끝냄으로 표시했습니다.")
+        #expect(AgendaRows.announcement(Self.line(.stored(press)))?.contains("되돌리기") == true)
+        #expect(AgendaRows.text(Self.line(.failed(press))) == "'보고서' 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.announcement(Self.line(.failed(press))) == AgendaRows.text(Self.line(.failed(press))))
+    }
+
+    /// The failures the line does not name are counted on it, for VoiceOver too.
+    @Test func theLineSaysHowManyFailuresItDoesNotName() {
+        let press = Self.press("보고서")
+        #expect(AgendaRows.text(Self.line(.failed(press), others: 2)) == "'보고서' 외 2개 저장하지 못했습니다. 다시 누르세요.")
+        #expect(AgendaRows.text(Self.line(.stored(press), others: 1)) == "'보고서' 끝냄으로 표시했습니다. 저장하지 못한 것이 1개 있습니다.")
+        #expect(AgendaRows.text(Self.line(.storing(press), others: 1)) == "'보고서' 저장하는 중. 저장하지 못한 것이 1개 있습니다.")
+        #expect(AgendaRows.announcement(Self.line(.stored(press), others: 1))?.contains("저장하지 못한 것이 1개") == true)
     }
 
     @Test func theRowSaysWhatItIsWhenAndThatItIsCancelled() async throws {

@@ -550,6 +550,37 @@ final class AgendaModelTests {
         #expect(says(window) == .failed("보고서"))
     }
 
+    /// With a screen reader on, a check that can be taken back keeps the line for as long as the user stays, and would keep
+    /// from them that the one before it was not stored.
+    @Test func theLineSaysHowManyFailuresItLeavesOut() throws {
+        try pull(
+            task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"),
+            item(Self.assignment, "발표", "assignment", fields: [:])
+        )
+        window.screenReader(isOn: true)
+        try failWrites(of: Self.task)
+        gate.hold()
+        window.check(try row(Self.task))
+        window.check(try row(Self.other))
+        gate.release()
+        work.idle()
+        try pass(milliseconds: 3_600_000)
+        #expect(says(window) == .stored("읽기"))
+        #expect(others(window) == 1)
+
+        try fillTheDisk()
+        window.check(try row(Self.assignment))
+        work.idle()
+        #expect(says(window) == .failed("발표"))
+        #expect(others(window) == 1)
+        look(at: window)
+        window.leave()
+        window.enter()
+
+        #expect(says(window) == .failed("보고서"))
+        #expect(others(window) == 0)
+    }
+
     /// #219 re-review 7: the second is another line though it names the same Item, so it is told too.
     @Test func twoFailuresOfOneItemInARowAreTwoLines() throws {
         try pull(task(Self.task, "보고서", "planned"))
@@ -591,6 +622,20 @@ final class AgendaModelTests {
 
         #expect(try row(Self.task).checked)
         #expect(says(window) == .failed("보고서"))
+    }
+
+    /// The row of a cancelled Item takes no check, so the line does not ask for one.
+    @Test func aFailureEndsAsItsItemIsCancelledByAnotherDevice() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(says(window) == .failed("보고서"))
+
+        try pull(task(Self.task, "보고서", "cancelled"))
+
+        #expect(try !row(Self.task).checkable)
+        #expect(says(window) == nil)
     }
 
     /// Another device did what this one could not store, or threw the Item away: there is nothing left to press again.
@@ -806,6 +851,28 @@ final class AgendaModelTests {
         #expect(window.state.lastCheck?.row.itemID == Self.other)
     }
 
+    @Test func uncheckingWithinTheWhileOfTheUndoTakesTheUndoAway() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.uncheck(try row(Self.task))
+        work.idle()
+
+        #expect(says(window) == nil)
+    }
+
+    @Test func aScreenReaderTurnedOnWithinTheWhileKeepsTheUndo() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.screenReader(isOn: true)
+        try pass(milliseconds: 60_000)
+
+        #expect(says(window) == .stored("보고서"))
+    }
+
     /// #219 review 9: with a screen reader on, the way to the button takes as long as it takes.
     @Test func withAScreenReaderOnNoTimeEndsTheUndoAndItsWhileBeginsAsTheReaderGoesOff() throws {
         try pull(task(Self.task, "보고서", "in_progress"))
@@ -864,12 +931,17 @@ final class AgendaModelTests {
 
     /// What window says under its list.
     private func says(_ window: AgendaWindow) -> Says? {
-        switch window.state.line(over: model.state) {
+        switch window.state.line(over: model.state)?.answer {
         case nil: nil
         case .storing(let press)?: .storing(press.title)
         case .stored(let press)?: .stored(press.title)
         case .failed(let press)?: .failed(press.title)
         }
+    }
+
+    /// How many failures the line of window leaves out.
+    private func others(_ window: AgendaWindow) -> Int? {
+        window.state.line(over: model.state)?.others
     }
 
     /// Whether window says a check was not stored.
