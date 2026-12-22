@@ -92,7 +92,7 @@ class Recalls(
         val id = recallId(round, cardId)
         val recorded = db.inTransaction {
             val queued = db.outbox().lastOf(RECALL, id)
-            val refused = queued?.takeIf { it.state != TransferState.PENDING.column }
+            val refused = queued?.takeIf { it.state == TransferState.REJECTED.column }
             when {
                 (queued != null && refused == null) || db.cache().get(RECALL, id) != null -> Recorded.ALREADY
                 !items.shows(EntityRef(MutableEntity.ITEM, cardId)) -> Recorded.GONE

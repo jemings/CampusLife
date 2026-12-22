@@ -165,7 +165,7 @@ private fun AskToQuit(front: String, onQuit: () -> Unit, onKeep: () -> Unit) {
         onDismissRequest = onKeep,
         title = { Text(stringResource(R.string.cards_quit)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.cards_quit_loses, front))
                 Text(stringResource(R.string.cards_quit_keeps))
             }
@@ -386,9 +386,6 @@ private fun Asked(
 ) {
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
-    card.refusalOf(Recalls.recallId(round.id, card.id))?.takeIf { it.reason == RejectReason.SCHEMA }?.let {
-        Text(stringResource(answerWordsOf(it.reason)), color = MaterialTheme.colorScheme.error)
-    }
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
     if (!round.revealed) {
@@ -400,9 +397,7 @@ private fun Asked(
     if (round.revealed) RestsOn(card, deck, cited, sources)
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) {
-            card.refusalOf(Recalls.recallId(round.id, card.id))?.takeIf { it.reason != RejectReason.SCHEMA }?.let {
-                Text(stringResource(answerWordsOf(it.reason)), color = MaterialTheme.colorScheme.error)
-            }
+            card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason))) }
             if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored))
         }
     }
