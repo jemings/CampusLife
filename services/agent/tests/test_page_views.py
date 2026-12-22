@@ -160,7 +160,22 @@ async def test_a_document_leads_to_the_rendition_its_ink_is_on(tmp_path):
         await desk.write(await named_device(desk, "pad"), new_id(), made, line(RED, TOP))
         assert f'href="{address(made)}">필기 1쪽' in (await desk.client.get("/")).text
         text, colors = await desk.look(address(made))
+        newer = await rendition(desk.bench, office, "slides again")
+        captures = (await desk.client.get("/")).text
+        assert f'href="{address(made)}">필기 1쪽' in captures and newer not in captures
         assert "Handwriting on week3.pdf, page 1" in text and colors is None and "The page could not be drawn" in text
+
+
+async def test_the_captures_page_counts_the_pages_with_ink_that_is_drawn(tmp_path):
+    async with at_the_desk(tmp_path) as desk:
+        pdf, pad, layer, copy = await desk.pdf(), await named_device(desk, "pad"), new_id(), new_id()
+        ink = await desk.write(pad, layer, pdf, line(RED, TOP))
+        await desk.write(pad, new_id(), pdf, line(RED, TOP), number=3)
+        both = (await desk.client.get("/")).text
+        await desk.bench.send(pad, adopt(layer, copy))
+        await desk.write(pad, copy, pdf, base=ink)
+        assert "필기 2쪽" in both
+        assert f'href="{address(pdf, 3)}">필기 1쪽' in (await desk.client.get("/")).text
 
 
 async def test_what_was_not_written_on_or_is_no_page_is_not_shown(tmp_path):

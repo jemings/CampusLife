@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import zlib
 
 import pypdfium2
@@ -100,6 +101,20 @@ def test_a_stroke_over_itself_lays_its_ink_once(tmp_path, points):
     assert near(shown.at(100, 50), (255, 127, 127), 2)
 
 
+def test_an_opacity_all_points_share_multiplies_the_alpha_too(tmp_path):
+    half = [{**LEFT, "opacity": 0.5}, {**RIGHT, "opacity": 0.5}]
+    assert near(Shown(drawn(tmp_path, strokes(stroke(*half, color="#ff000080")))).at(100, 50), (255, 191, 191), 2)
+    unseen = [{**LEFT, "opacity": 0}, {**RIGHT, "opacity": 0}]
+    assert Shown(drawn(tmp_path, strokes(stroke(*unseen)))).at(100, 50) == WHITE
+
+
+def test_no_line_of_no_length_is_asked_of_a_viewer(tmp_path):
+    pdf = drawn(tmp_path, strokes(stroke(LEFT), stroke(LEFT, LEFT), stroke({**LEFT, "width": 3}, RIGHT)))
+    content = b"".join(zlib.decompress(stream) for stream in re.findall(rb">>\nstream\n(.*?)\nendstream", pdf, re.DOTALL)).decode()
+    lines = re.findall(r"(\S+ \S+) m\s+(\S+ \S+) l\s", content)
+    assert len(lines) >= 4 and all(start != end for start, end in lines)
+
+
 def test_a_later_stroke_lies_over_an_earlier_and_a_marker_lets_it_through(tmp_path):
     down = [{"x": 0.5, "y": 0.1}, {"x": 0.5, "y": 0.9}]
     shown = Shown(drawn(tmp_path, strokes(stroke(LEFT, RIGHT), stroke(*down, color="#0000ffff"), stroke(LEFT, RIGHT, color="#00ff0080", ink="marker"))))
@@ -118,7 +133,7 @@ def test_an_ink_this_hub_does_not_know_is_drawn_as_a_pen(tmp_path):
 
 
 def test_a_newer_version_and_members_it_adds_are_drawn_by_what_is_known(tmp_path):
-    newer = strokes(stroke({**LEFT, "tilt": 3}, {**RIGHT, "place": {"x": 1, "y": 2}}, texture="rough"), notes=[{"text": "글"}])
+    newer = strokes(stroke({**LEFT, "tilt": 3}, {**RIGHT, "place": {"x": 1, "y": 2}}, texture="rough", x=1, y=2), notes=[{"text": "글"}])
     assert drawn(tmp_path, {**newer, "v": 2}) == drawn(tmp_path, strokes(stroke(LEFT, RIGHT)))
 
 
@@ -239,4 +254,4 @@ def test_overlays_are_drawn_in_order_and_a_page_past_the_last_is_refused(tmp_pat
     assert at(width / 2, height / 2) == (0, 0, 255)
     with pytest.raises(Refused) as past:
         page_view.render(tmp_path / "paper.pdf", {"page": 2, "overlays": []}, page_view.LIMITS, tmp_path / "out")
-    assert past.value.status is Status.CORRUPT
+    assert past.value.status is Status.CORRUPT and "has 1 pages" in past.value.reason
