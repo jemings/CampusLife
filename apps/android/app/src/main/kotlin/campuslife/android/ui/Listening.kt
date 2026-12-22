@@ -132,7 +132,7 @@ private fun Controls(
             return@Column
         }
         val whole = startMs != null && wholeMs != null
-        val from = if (whole) startMs ?: 0L else 0L
+        val from = if (whole) startMs else 0L
         val length = if (whole) wholeMs else heard.lengthMs
         var dragged by remember { mutableStateOf<Float?>(null) }
         val at = dragged?.toLong() ?: (from + heard.ms)
