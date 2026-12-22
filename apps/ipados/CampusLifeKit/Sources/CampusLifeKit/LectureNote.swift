@@ -105,6 +105,10 @@ public enum NoteWords {
         switch warning.code {
         case "inputs_excluded":
             return "\(count)개 제외: 클라우드 정책상 노트를 만드는 곳에 보낼 수 없는 녹음·사진 \(count)개가 이 노트에 들어가지 않았습니다."
+        case "inputs_truncated":
+            return "노트 하나에 담을 수 있는 양을 넘은 블록 \(count)개가 이 노트에 들어가지 않았습니다."
+        case "inputs_cut":
+            return "잘린 입력 \(count)개: 모델이 사진·쪽 \(count)개를 끝까지 읽지 못해 그 뒤의 글이 이 노트에 들어가지 않았습니다."
         case "inputs_unprocessed":
             return "Hub가 읽지 못한 입력 \(count)개가 이 노트에 들어가지 않았습니다."
         case "citations_refused":
