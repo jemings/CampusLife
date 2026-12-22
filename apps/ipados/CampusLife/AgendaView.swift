@@ -250,6 +250,6 @@ enum ItemText {
 
     private static let kinds: [ItemKind: String] = [
         .term: "학기", .course: "과목", .lectureSession: "강의", .assignment: "과제", .exam: "시험", .task: "할 일", .note: "노트",
-        .event: "행사", .announcement: "공지", .opportunity: "기회", .organization: "단체",
+        .event: "행사", .announcement: "공지", .opportunity: "기회", .organization: "단체", .flashcard: "플래시카드",
     ]
 }
