@@ -346,6 +346,18 @@ class InboxPanesTest {
         assertTrue(sent().single().body, "고친 제목" in sent().single().body)
     }
 
+    /** Whether the store had taken the accept is not known: only a card seen decided says it had. */
+    @Test
+    fun `an accept being stored as the process went is told, with what was typed, when its card is gone`() {
+        val gone = HubRows.id(9)
+        val edit = InboxModel.Edit("지워진 제안", mapOf(Cell.TITLE to CellValue.Text("고친 제목")))
+        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = setOf(gone)))
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+
+        waitFor(context.getString(R.string.inbox_edit_gone, "지워진 제안"))
+        assertEquals(edit, model.begun.value.edits[gone])
+    }
+
     private fun pressOf(button: Int): () -> Boolean =
         compose.onNodeWithText(text(button)).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
 
