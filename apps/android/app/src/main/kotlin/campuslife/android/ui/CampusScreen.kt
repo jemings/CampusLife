@@ -156,7 +156,7 @@ private fun Editor(form: CampusModel.Form, bar: Bar?, timetable: Campus.Timetabl
         }
         Actions(
             saves = !form.storing && bar == null,
-            deletes = !form.storing && (bar == null || bar == Bar.TERM_GONE),
+            deletes = !form.storing && bar == null,
             onSave = model::save,
             onDelete = if (form.began.id != null) model::remove else null,
             onCancel = model::cancel,

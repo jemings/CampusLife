@@ -110,7 +110,7 @@ internal fun Campus.Timetable.barOf(form: CampusModel.Form, removed: Set<String>
         here && (term == null || terms.any { it.id == term }) -> null
         read == FeedRead.AGAIN -> CampusModel.Bar.AWAITED
         !here -> CampusModel.Bar.GONE
-        read == FeedRead.WHOLE || term in removed -> CampusModel.Bar.TERM_GONE
+        read != FeedRead.AGAIN || term in removed -> CampusModel.Bar.TERM_GONE
         else -> null
     }
 }
@@ -221,8 +221,7 @@ class CampusModel(
      * was typed stays while its term or course is not here again yet, as the user cannot store it.
      */
     fun close() = editors.update { now ->
-        val form = now.shown
-        if (form?.changed == true && timetable.value.barOf(form, now.removed) == Bar.AWAITED) now.copy(open = null) else now.closed()
+        now.closed()
     }
 
     /** Closes the editor and ends what was typed on it, whatever it waits for. */
@@ -321,7 +320,7 @@ class CampusModel(
                 Written.STORED -> null
                 Written.GONE -> Notice.REFUSED
                 Written.FAILED -> Notice.FAILED
-                Written.BROKEN -> Notice.BROKEN
+                Written.BROKEN -> Notice.FAILED
             }
             editors.update { now ->
                 if (why != null) return@update now.with(form.copy(notice = why))

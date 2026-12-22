@@ -60,8 +60,8 @@ class SyncStore(
      * stays as it is: whether to send a refused Mutation again is the user's to decide (MULTI-DEVICE §3.2).
      */
     fun epochChanged(epoch: String) {
-        reading.value = FeedRead.AGAIN
         db.inTransaction { startOver(epoch) }
+        reading.value = FeedRead.AGAIN
     }
 
     private fun startOver(epoch: String) {

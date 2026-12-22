@@ -152,7 +152,7 @@ class Review(
 
     /** The Inbox, again each time the cache or the Outbox changes; it is computed, and its Items read, on [Dispatchers.IO]. */
     fun observe(): Flow<Shown> =
-        feed.over(db.outbox().observeReviewLayers()) { layers, read -> shownOf(layers, whole = read == FeedRead.WHOLE) }.flowOn(Dispatchers.IO)
+        feed.over(db.outbox().observeReviewLayers()) { layers, read -> shownOf(layers, whole = read != FeedRead.AGAIN) }.flowOn(Dispatchers.IO)
 
     /**
      * Accepts an open Suggestion, or one whose last decision was refused, with the edits [changes] make (decision 2);
