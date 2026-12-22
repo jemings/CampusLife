@@ -1,0 +1,23 @@
+{
+  "recalls": [
+    {
+      "id": "00000001-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "good",
+      "at": "2026-03-02T14:59:59.999Z"
+    },
+    {
+      "id": "00000002-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+      "item_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+      "rating": "good",
+      "at": "2026-03-02T15:00:00.000Z"
+    }
+  ],
+  "expected": {
+    "ease": 2500,
+    "reps": 2,
+    "lapses": 0,
+    "interval": 6,
+    "next_on": "2026-03-09"
+  }
+}

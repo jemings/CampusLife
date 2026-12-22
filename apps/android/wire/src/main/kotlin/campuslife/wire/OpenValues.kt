@@ -21,6 +21,7 @@ value class ItemKind(val value: String) {
         val ANNOUNCEMENT = ItemKind("announcement")
         val OPPORTUNITY = ItemKind("opportunity")
         val ORGANIZATION = ItemKind("organization")
+        val FLASHCARD = ItemKind("flashcard")
     }
 }
 
@@ -105,6 +106,7 @@ value class EntityName(val value: String) {
         val ARTIFACT = EntityName("artifact")
         val SUGGESTION = EntityName("suggestion")
         val CONFLICT_RECORD = EntityName("conflict_record")
+        val RECALL = EntityName("recall")
     }
 }
 

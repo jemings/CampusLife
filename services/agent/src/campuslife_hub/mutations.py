@@ -125,7 +125,7 @@ async def apply(db: Database, batch: Sequence[object], device: DeviceId) -> list
 async def forget_old_results(db: Database, now: datetime) -> None:
     """Drop the results recorded more than RESULT_RETENTION before `now` (D18).
 
-    An older resend is judged again. A create of an Item or a Tag compares with its first payload
+    An older resend is judged again. A create of an Item, a Tag or a recall compares with its first payload
     and a patch with the row, so neither applies twice; a delete, a restore and a Relation create
     have nothing to compare with and apply again. Accepted: on a single-user Hub an Outbox that
     could not send for that long is rare.

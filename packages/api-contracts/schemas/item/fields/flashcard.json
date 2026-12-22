@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/item/fields/flashcard.json",
+  "title": "flashcard fields",
+  "description": "A card to recall (#66): the Item's title is its front and its body the explanation. A card with mcq is multiple choice; one without shows its evidence and claims no answer. When it is next reviewed is computed from its recalls (recall/recall) and is never in the common date members; a date the user sets there shows on the agenda as for any Item. Open.",
+  "type": "object",
+  "properties": {
+    "course_id": { "description": "id of the course Item the card is reviewed with; there are no decks.", "$ref": "../../common/uuid.json" },
+    "forked_from_artifact": { "$ref": "../../common/forked_from_artifact.json" },
+    "refs": { "$ref": "../../common/evidence_refs.json" },
+    "mcq": { "$ref": "#/$defs/mcq" }
+  },
+  "$defs": {
+    "mcq": {
+      "description": "The choices and the right one, as a lecture note's quiz block holds them; compared and replaced whole (D18), so an answer never points into other choices.",
+      "type": "object",
+      "required": ["choices", "answer"],
+      "properties": {
+        "choices": { "$ref": "../../artifact/body.json#/$defs/quiz_payload/properties/choices" },
+        "answer": { "$ref": "../../artifact/body.json#/$defs/quiz_payload/properties/answer" }
+      },
+      "x-choice-index": true
+    }
+  }
+}

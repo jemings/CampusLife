@@ -85,11 +85,13 @@ public enum ItemFields: Sendable, Hashable {
     case announcement(AnnouncementFields)
     case opportunity(OpportunityFields)
     case organization(OrganizationFields)
+    case flashcard(FlashcardFields)
     case unknown([String: JSONValue])
 
     /// The kinds this build reads fields of, one per item/fields/<kind> schema.
     public static let knownKinds: [ItemKind] = [
         .term, .course, .lectureSession, .assignment, .exam, .task, .note, .event, .announcement, .opportunity, .organization,
+        .flashcard,
     ]
 
     /// The field names item/fields/<kind>.json defines for a known kind; none for another.
@@ -107,6 +109,7 @@ public enum ItemFields: Sendable, Hashable {
         case ItemKind.opportunity:
             ["category", "eligibility_text", "due_text", "organization_id", "url", "documents_text", "progress", "priority", "reminders"]
         case ItemKind.organization: ["category", "url"]
+        case ItemKind.flashcard: ["course_id", "forked_from_artifact", "refs", "mcq"]
         default: []
         }
     }
@@ -125,6 +128,7 @@ public enum ItemFields: Sendable, Hashable {
         case ItemKind.announcement: return .announcement(try json.decoded(as: AnnouncementFields.self))
         case ItemKind.opportunity: return .opportunity(try json.decoded(as: OpportunityFields.self))
         case ItemKind.organization: return .organization(try json.decoded(as: OrganizationFields.self))
+        case ItemKind.flashcard: return .flashcard(try json.decoded(as: FlashcardFields.self))
         default: return .unknown(fields)
         }
     }
@@ -142,6 +146,7 @@ public enum ItemFields: Sendable, Hashable {
         case .announcement(let fields): return try JSONValue.members(of: fields)
         case .opportunity(let fields): return try JSONValue.members(of: fields)
         case .organization(let fields): return try JSONValue.members(of: fields)
+        case .flashcard(let fields): return try JSONValue.members(of: fields)
         case .unknown(let fields): return fields
         }
     }
@@ -298,4 +303,26 @@ public struct OpportunityFields: Sendable, Hashable, Codable {
 public struct OrganizationFields: Sendable, Hashable, Codable {
     public var category: String?
     public var url: String?
+}
+
+/// A card to recall (#66): the Item's title is its front and its body the explanation.
+public struct FlashcardFields: Sendable, Hashable, Codable {
+    public var courseID: String?
+    public var forkedFromArtifact: String?
+    /// The evidence the card rests on, kept as JSON like a note's.
+    public var refs: [JSONValue]?
+    /// Absent on a card that asks a question without claiming an answer.
+    public var mcq: Mcq?
+
+    enum CodingKeys: String, CodingKey {
+        case refs, mcq
+        case courseID = "course_id"
+        case forkedFromArtifact = "forked_from_artifact"
+    }
+}
+
+/// A multiple-choice card's choices and the index of the right one, one value a patch replaces whole.
+public struct Mcq: Sendable, Hashable, Codable {
+    public var choices: [String]
+    public var answer: Int64
 }

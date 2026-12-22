@@ -81,9 +81,9 @@ def _refs(item: dict) -> list[dict]:
 
 
 def _newer_version(snap: Snapshot, item: dict) -> str:
-    """D9: a Note forked from an Artifact that is no longer its subject's current one says so, with a link to the
+    """D9: a Note or a flashcard forked from an Artifact that is no longer its subject's current one says so, with a link to the
     lecture session whose note it was."""
-    forked_from = item["fields"].get("forked_from_artifact") if item["kind"] == "note" else None
+    forked_from = item["fields"].get("forked_from_artifact")
     source = store.get(snap, EntityRef(Entity.ARTIFACT, forked_from)) if isinstance(forked_from, str) else None
     if source is None:
         return ""

@@ -96,6 +96,7 @@ private val known = listOf(
     KnownKind(ItemKind.ANNOUNCEMENT, AnnouncementFields::class, AnnouncementFields.serializer()),
     KnownKind(ItemKind.OPPORTUNITY, OpportunityFields::class, OpportunityFields.serializer()),
     KnownKind(ItemKind.ORGANIZATION, OrganizationFields::class, OrganizationFields.serializer()),
+    KnownKind(ItemKind.FLASHCARD, FlashcardFields::class, FlashcardFields.serializer()),
 )
 
 @Serializable
@@ -217,3 +218,18 @@ data class OrganizationFields(
     val category: String? = null,
     val url: String? = null,
 ) : ItemFields
+
+/** A card to recall (#66): the Item's title is its front and its body the explanation. */
+@Serializable
+data class FlashcardFields(
+    @SerialName("course_id") val courseId: String? = null,
+    @SerialName("forked_from_artifact") val forkedFromArtifact: String? = null,
+    /** The evidence the card rests on, kept as JSON like a note's. */
+    val refs: JsonArray? = null,
+    /** Absent on a card that asks a question without claiming an answer. */
+    val mcq: Mcq? = null,
+) : ItemFields
+
+/** A multiple-choice card's choices and the index of the right one, one value a patch replaces whole. */
+@Serializable
+data class Mcq(val choices: List<String>, val answer: Long)

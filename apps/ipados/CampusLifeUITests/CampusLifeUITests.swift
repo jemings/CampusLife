@@ -5,7 +5,8 @@ import XCTest
 /// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
-/// asked again, a file imported into a lecture and sent, and pasted text the Hub refused discarded from its row.
+/// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row, and the
+/// original of a sent file freed after its warning.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -482,5 +483,44 @@ final class CampusLifeUITests: XCTestCase {
 
         XCTAssertTrue(eventually { !self.newestCapture(app).exists }, "the discarded row stays")
         XCTAssertTrue(showing(app, "아직 담은 것이 없습니다").exists)
+    }
+
+    // MARK: 저장 공간 (#168)
+
+    /// "공간 확보" warns that the original of a file just sent is only on the laptop, as UITestHub makes no backup, and
+    /// drops it once the user agrees; its Capture leaves "수집" with it.
+    func testFreeingUpSpaceWarnsOfWhatIsOnlyOnTheLaptopAndDropsIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubPicks", "pdf"]
+        app.launch()
+        open(app, section: "capture")
+        let importing = element(app, "capture.import")
+        XCTAssertTrue(importing.waitForExistence(timeout: Self.wait), "no 가져오기 on 수집")
+        importing.tap()
+        let pick = element(app, "capture.pick")
+        XCTAssertTrue(pick.waitForExistence(timeout: Self.wait))
+        pick.tap()
+        let row = newestCapture(app)
+        XCTAssertTrue(row.waitForExistence(timeout: Self.wait), "no row for the import")
+        XCTAssertTrue(eventually { row.label.contains("보냄") }, "the import is not sent: \(row.label)")
+
+        open(app, section: "storage")
+        XCTAssertTrue(showing(app, "Hub 백업에 들지 않은 원본 1개").waitForExistence(timeout: Self.wait), "no line on what no backup holds")
+        let free = element(app, "storage.free")
+        XCTAssertTrue(free.waitForExistence(timeout: Self.wait), "no 공간 확보")
+        free.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.wait), "공간 확보 asked nothing")
+        let warning = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "그중 1개는 아직 Hub 백업에 들지 않아 노트북에만")).firstMatch
+        if !warning.waitForExistence(timeout: Self.wait) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the question does not say the original is only on the laptop")
+        }
+        alert.buttons["지우기"].tap()
+
+        XCTAssertTrue(showing(app, "원본 1개를 지웠습니다.").waitForExistence(timeout: Self.wait), "nothing says the original went")
+        XCTAssertFalse(showing(app, "Hub 백업에 들지 않은 원본").exists, "the original is still planned")
+        open(app, section: "capture")
+        XCTAssertTrue(showing(app, "아직 담은 것이 없습니다").waitForExistence(timeout: Self.wait), "the Capture whose original went stays")
     }
 }

@@ -86,7 +86,7 @@
       }
     },
     "quiz_payload": {
-      "description": "A multiple-choice question's choices and the index of the right one (#8 decision 15). A quiz Item is #66's.",
+      "description": "A multiple-choice question's choices and the index of the right one (#8 decision 15). A flashcard's fields.mcq takes its choices and answer from here (#66).",
       "type": "object",
       "required": ["choices", "answer"],
       "properties": {

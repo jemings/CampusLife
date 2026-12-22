@@ -27,6 +27,7 @@ class Entity(enum.StrEnum):
     ARTIFACT = "artifact"
     SUGGESTION = "suggestion"
     CONFLICT_RECORD = "conflict_record"
+    RECALL = "recall"
 
 
 TABLES: dict[Entity, str] = {
@@ -38,6 +39,7 @@ TABLES: dict[Entity, str] = {
     Entity.ARTIFACT: "artifacts",
     Entity.SUGGESTION: "suggestions",
     Entity.CONFLICT_RECORD: "conflict_records",
+    Entity.RECALL: "recalls",
 }
 
 

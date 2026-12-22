@@ -141,6 +141,32 @@ private struct MovedVector: Decodable {
     let moved: [Instant]?
 }
 
+private struct ScheduleVector: Decodable, Equatable {
+    let ease: Int64
+    let reps: Int64
+    let lapses: Int64
+    let interval: Int64
+    let nextOn: CalendarDate?
+
+    enum CodingKeys: String, CodingKey {
+        case ease, reps, lapses, interval
+        case nextOn = "next_on"
+    }
+
+    init(_ schedule: Srs.Schedule) {
+        ease = schedule.ease
+        reps = schedule.reps
+        lapses = schedule.lapses
+        interval = schedule.interval
+        nextOn = schedule.nextOn
+    }
+}
+
+private struct SrsVector: Decodable {
+    let recalls: [Recall]
+    let expected: ScheduleVector?
+}
+
 /// A Material as the material vectors write it: its name, and the Blob it opens when it opens one.
 private func vectorMembers(_ material: Material) -> [String: JSONValue] {
     switch material {
@@ -237,6 +263,9 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "done", DoneVector.self) { vector in
         (Agenda.done, Set(vector.progress))
+    }
+    all += checks(root, "srs/schedule", SrsVector.self) { vector in
+        (try Srs.schedule(vector.recalls).map(ScheduleVector.init), vector.expected)
     }
     return all
 }

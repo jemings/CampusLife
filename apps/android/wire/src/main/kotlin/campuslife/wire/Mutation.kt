@@ -51,6 +51,13 @@ data class CreateTag(
     val data: TagData,
 ) : Mutation
 
+@Serializable
+data class CreateRecall(
+    @SerialName("mutation_id") override val mutationId: String,
+    val id: String,
+    val data: RecallData,
+) : Mutation
+
 /** Per-field compare-and-set: each set key is a column or fields.<key> (A3). */
 @Serializable
 data class Patch(
@@ -134,6 +141,7 @@ object MutationSerializer : KSerializer<Mutation> {
         Branch("create", "item", CreateItem::class, CreateItem.serializer()),
         Branch("create", "relation", CreateRelation::class, CreateRelation.serializer()),
         Branch("create", "tag", CreateTag::class, CreateTag.serializer()),
+        Branch("create", "recall", CreateRecall::class, CreateRecall.serializer()),
         Branch("patch", null, Patch::class, Patch.serializer()),
         Branch("delete", null, Delete::class, Delete.serializer()),
         Branch("restore", null, Restore::class, Restore.serializer()),

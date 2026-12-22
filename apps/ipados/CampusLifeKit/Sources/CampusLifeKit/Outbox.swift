@@ -48,6 +48,8 @@ private func target(of mutation: Mutation) -> (String, String) {
         (EntityName.relation.rawValue, create.id)
     case .createTag(let create):
         (EntityName.tag.rawValue, create.id)
+    case .createRecall(let create):
+        (EntityName.recall.rawValue, create.id)
     case .patch(let patch):
         (patch.entity.rawValue, patch.id)
     case .delete(let delete):

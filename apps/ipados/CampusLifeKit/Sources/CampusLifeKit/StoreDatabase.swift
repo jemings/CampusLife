@@ -9,13 +9,18 @@ public final class StoreDatabase {
 
     let connection: SQLiteConnection
 
-    /// Opens the store at path, creating its tables when the file is new; ":memory:" opens a private one.
-    public init(path: String) throws {
+    /// Opens the store at path, creating its tables when the file is new; ":memory:" opens a private one. creating runs
+    /// before the tables are made, and one that throws leaves the store unmade: the next open is as new, and runs it again.
+    /// A file that is no database, or a damaged one, is refused as it is.
+    public init(path: String, creating: () throws -> Void = {}) throws {
         connection = try SQLiteConnection(path: path)
-        try connection.execute(script: "PRAGMA foreign_keys = ON")
+        // EXTRA: a commit is on the disk before it returns, its journal's removal too, so a power cut loses no row of a
+        // Blob file that stays.
+        try connection.execute(script: "PRAGMA foreign_keys = ON; PRAGMA synchronous = EXTRA")
         let version = try connection.rows("PRAGMA user_version").first?.integer("user_version") ?? 0
         switch version {
         case 0:
+            try creating()
             try connection.transaction {
                 try connection.execute(script: Self.clientSchema())
                 try connection.execute(script: "PRAGMA user_version = \(Self.schemaVersion)")

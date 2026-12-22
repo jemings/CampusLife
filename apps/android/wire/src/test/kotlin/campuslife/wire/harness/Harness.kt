@@ -18,7 +18,9 @@ import campuslife.wire.LocatorWords
 import campuslife.wire.Material
 import campuslife.wire.Occurrence
 import campuslife.wire.Progress
+import campuslife.wire.Recall
 import campuslife.wire.Reminders
+import campuslife.wire.Srs
 import campuslife.wire.Timeline
 import campuslife.wire.captureMs
 import campuslife.wire.currentArtifact
@@ -187,6 +189,20 @@ private class DoneVector(val progress: List<Progress>)
 @Serializable
 private class MovedVector(val reminders: List<Instant>, val from: DateValue, val to: DateValue, val moved: List<Instant>?)
 
+@Serializable
+private data class ScheduleVector(
+    val ease: Long,
+    val reps: Long,
+    val lapses: Long,
+    val interval: Long,
+    @SerialName("next_on") val nextOn: LocalDate?,
+)
+
+@Serializable
+private class SrsVector(val recalls: List<Recall>, val expected: ScheduleVector?)
+
+private fun Srs.Schedule.toVector() = ScheduleVector(ease, reps, lapses, interval, nextOn)
+
 private fun Agenda.Entry.toVector() = EntryVector(item.id, role.wire, days.first, days.last.takeIf { end != null })
 
 /** A Material as the material vectors write it: its name, and the Blob it opens when it opens one. */
@@ -258,6 +274,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, MovedVector.serializer()) { Reminders.moved(it.reminders, it.from, it.to) to it.moved }
     } + jsonFiles(root.resolve("done")).map { path ->
         agrees(root, path, DoneVector.serializer()) { Agenda.DONE to it.progress.toSet() }
+    } + jsonFiles(root.resolve("srs").resolve("schedule")).map { path ->
+        agrees(root, path, SrsVector.serializer()) { Srs.schedule(it.recalls)?.toVector() to it.expected }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {

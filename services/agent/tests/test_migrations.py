@@ -405,3 +405,25 @@ def test_migration_0018_gives_a_new_and_an_older_database_an_empty_append_only_r
             conn.execute("DELETE FROM course_default_policy_saves")
         with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
             conn.execute("INSERT INTO course_default_policy_saves VALUES (?, ?, 'local_only', 'cloud_allowed', 0, ?)", (SHA_A, NOTE_ID, row[5]))
+
+
+def test_migration_0019_adds_the_recalls_and_leaves_every_row_a_hub_holds_as_it_was():
+    """#66 decision 2: a Hub that holds cards already, made before it took recalls, keeps them and its feed."""
+    old, new = connect(), connect()
+    migrate(old, MIGRATIONS[:18])
+    card = json.dumps({"id": NOTE_ID, "kind": "flashcard", "title": "스택의 연산은?", "fields": {}, "rev": 1})
+    old.execute("INSERT INTO items (id, data) VALUES (?, ?)", (NOTE_ID, card))
+    old.execute("INSERT INTO sync_index (entity, id, rev, deleted) VALUES ('item', ?, 1, 0)", (NOTE_ID,))
+    held = [old.execute(f"SELECT * FROM {table}").fetchall() for table in ("items", "sync_index", "hub_state")]
+
+    migrate(old)
+    migrate(new)
+
+    assert [old.execute(f"SELECT * FROM {table}").fetchall() for table in ("items", "sync_index", "hub_state")] == held
+    for conn in (old, new):
+        assert user_version(conn) == len(MIGRATIONS)
+        assert conn.execute("SELECT count(*) FROM recalls").fetchone() == (0,)
+        conn.execute("INSERT INTO recalls (id, data) VALUES ('r', ?)", (json.dumps({"id": "r", "item_id": NOTE_ID, "rating": "good"}),))
+        assert conn.execute("SELECT id FROM recalls WHERE item_id = ?", (NOTE_ID,)).fetchall() == [("r",)]
+        [(*_, plan)] = conn.execute("EXPLAIN QUERY PLAN SELECT id FROM recalls WHERE item_id = ?", (NOTE_ID,)).fetchall()
+        assert "recalls_by_item" in plan

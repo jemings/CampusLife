@@ -622,16 +622,19 @@ async def test_a_patch_moving_the_start_past_the_end_is_rejected_as_schema(db, d
     assert outcome(result) == {"result": "rejected", "reason": "schema"}
 
 
-@pytest.mark.parametrize(("kind", "fields", "result"), [
-    ("task", {"progress": "planned"}, {"result": "rejected", "reason": "schema"}),
-    ("assignment", {"course_id": OTHER_ITEM, "progress": "planned"}, {"result": "applied", "applied_fields": ["fields.progress"]}),
+@pytest.mark.parametrize(("kind", "fields", "removes", "result"), [
+    ("task", {"progress": "planned"}, "progress", {"result": "rejected", "reason": "schema"}),
+    ("assignment", {"course_id": OTHER_ITEM, "progress": "planned"}, "progress", {"result": "applied", "applied_fields": ["fields.progress"]}),
+    ("assignment", {"course_id": OTHER_ITEM}, "course_id", {"result": "rejected", "reason": "schema"}),
+    ("exam", {"course_id": OTHER_ITEM}, "course_id", {"result": "rejected", "reason": "schema"}),
+    ("flashcard", {"course_id": OTHER_ITEM}, "course_id", {"result": "applied", "applied_fields": ["fields.course_id"]}),
 ])
-async def test_removing_progress_is_up_to_whether_the_kind_requires_it(db, device, kind, fields, result):
-    """#10 decision 5: progress is shared, required by a task and optional for an assignment, so the contract lets a
-    patch remove it and the Hub judges the Item it would leave."""
+async def test_removing_a_shared_field_is_up_to_whether_the_kind_requires_it(db, device, kind, fields, removes, result):
+    """progress is required by a task and optional for an assignment (#10 decision 5), course_id is optional for a
+    flashcard alone (#66), so the contract lets a patch remove either and the Hub judges the Item it would leave."""
     await apply(db, device, task(kind=kind, fields=fields))
 
-    [removed] = await apply(db, device, patch_item(fields__progress={"from": "planned", "to": None}))
+    [removed] = await apply(db, device, patch_item(**{f"fields__{removes}": {"from": fields[removes], "to": None}}))
 
     assert outcome(removed) == result
 
