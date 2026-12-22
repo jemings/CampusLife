@@ -399,27 +399,35 @@ public final class AgendaWindow: @unchecked Sendable {
             guard let draft = state.due, draft.saving != .storing else { return }
             state.refusal = nil
             switch change(draft) {
-            case .unchanged:
+            case .unchanged where draft.isMove && !draft.isChanged:
                 state.due = nil
             case .refused(let why):
                 state.refusal = why
             case .saves(let move):
+            case .unchanged:
+                // The one this device's writes leave there; the store says whether another device's is there instead.
+                state.due = store([ItemEdits.due: model.standing(draft.drawn)[ItemEdits.due]], of: draft)
                 var changes: [String: JSONValue] = [ItemEdits.due: ItemEdits.json(move.to)]
                 if let moved = move.reminders { changes[ItemEdits.reminders] = ItemEdits.json(moved) }
-                var asked = draft
-                asked.saving = .storing
-                state.due = asked
-                model.edit(changes, over: draft.drawn) { [weak self, asked] _, written in
-                    self?.update { state in
-                        guard state.due == asked else { return }
-                        if written == .failed { state.due?.saving = .failed } else { state.due = nil }
-                    }
-                }
+                state.due = store(changes, of: draft)
+            }
+        }
+    }
+
+    /// Gives draft as it is while changes are being stored; it closes once they are.
+    private func store(_ changes: [String: JSONValue], of draft: DueDraft) -> DueDraft {
+        var asked = draft
+        asked.saving = .storing
+        model.edit(changes, over: draft.drawn) { [weak self, asked] _, written in
+            self?.update { state in
+                guard state.due == asked else { return }
+                if written == .failed { state.due?.saving = .failed } else { state.due = nil }
             }
         }
     }
 
     // MARK: a new Item
+        return asked
 
     /// Opens the form of a new Item, blank.
     public func startNew() {
