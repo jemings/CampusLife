@@ -165,7 +165,7 @@ async def test_a_purged_recording_or_an_unknown_attachment_is_not_found_and_with
         [segment] = ids(recording)
         async with admin_client(hub, logged_in=False) as stranger:
             anonymous = await stranger.get(f"/attachments/{segment}/media")
-        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], delete_notes=[], hooks=PurgeHooks())
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(recording)[0], delete_forks=[], hooks=PurgeHooks())
         async with admin_client(hub) as client:
             purged = await client.get(f"/attachments/{segment}/media")
             unknown = await client.get(f"/attachments/{new_id()}/media")
@@ -237,7 +237,7 @@ async def test_a_place_that_cannot_be_played_says_why_and_a_file_without_a_time_
         unknown_capture = await placed(hub, media_time(1_000, 2_000, capture=new_id()))
         unknown_blob = await placed(hub, media_time(1_000, 2_000, blob="0" * 64))
         a_page = await placed(hub, {"v": 1, "kind": "pdf_page", "blob": blobs(handout)[0], "page": 2})
-        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(timed)[0], delete_notes=[], hooks=PurgeHooks())
+        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(timed)[0], delete_forks=[], hooks=PurgeHooks())
         in_a_purged_segment = await placed(hub, media_time(1_000, 2_000, capture=timed["id"]))
         after_it = await placed(hub, media_time(120_000, 121_000, capture=timed["id"]))
 
@@ -335,7 +335,7 @@ async def test_a_fork_is_a_note_of_the_blocks_in_order_with_a_footnote_for_each_
     create = {"mutation_id": new_id(), "op": "create", "entity": "item", "id": fork["id"],
               "data": {key: fork[key] for key in ("kind", "title", "body", "fields")}}
     assert validate("mutation/mutation", create) == []
-    assert [each.id for each in plan.fork_notes] == [fork["id"]]
+    assert [each.id for each in plan.forks] == [fork["id"]]
     assert "/media#t=0,40" in item_page and "새 버전 있음" not in item_page
     assert f'href="/items/{fork["id"]}"' in session_page
 
@@ -371,6 +371,24 @@ async def test_a_fork_of_a_note_a_newer_one_replaced_says_there_is_a_new_version
     assert regenerated.status_code == 303
     assert "새 버전 있음" in item_page
     assert f'href="/lectures/{session}"' in item_page
+
+
+async def test_a_card_of_a_note_is_not_one_of_my_notes_and_says_when_there_is_a_new_version(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.recording(session, segments=(SEGMENT_1,))
+        await hub.settle()
+        [note] = await hub.artifacts("lecture_note")
+        card_id = await hub._created({"kind": "flashcard", "title": "스택의 연산은?", "fields": {"forked_from_artifact": note["id"]}})
+        async with admin_client(hub) as client:
+            shown = await client.get(f"/lectures/{session}")
+            before = (await client.get(f"/items/{card_id}")).text
+            await client.post(f"/lectures/{session}/regenerate", data=form_of(shown, f"/lectures/{session}/regenerate"), headers=ORIGIN)
+            await hub.settle()
+            after = (await client.get(f"/items/{card_id}")).text
+
+    assert "스택의 연산은?" not in shown.text and "My notes" not in shown.text
+    assert "새 버전 있음" not in before and "새 버전 있음" in after
 
 
 # 7. 다시 만들기: the note alone, written again.

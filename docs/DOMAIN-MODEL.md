@@ -38,7 +38,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Item | id, kind, schema_version(≥ 1), title, body?, starts_at?, ends_at?, due_at?, all_day?, fields{…}, rev(≥ 0), deleted_at? |
 | Relation | id = `"{from}\|{type}\|{to}"`, from, type, to, locators[]?(Hub) |
 | Tag | id, name, color(`#rrggbb`) |
-| Recall | id, item_id(flashcard Item), rating: again\|hard\|good\|easy, at(instant). 카드를 한 번 복습한 기록. 만들기만 하고 고치거나 지우는 op가 없음(#66) |
+| Recall | id, item_id(flashcard Item), rating: again\|hard\|good\|easy, at(instant). 카드를 한 번 복습한 기록. 만들기만 하고 고치거나 지우는 op가 없음. 카드가 휴지통에서 만료되거나 purge로 지워지면 함께 tombstone이 됨(#66, D41) |
 | AnnotationLayer | id, target_blob_sha256, page_number, author_device_id, rev, drawing_blob, strokes_blob, page_box, conflict_of? |
 | ConflictRecord | id(= 그 patch 또는 conflict.resolve의 mutation_id), entity_ref, set?{key: change}(열림, patch 또는 conflict.resolve가 진 키), resolved?{at, mutation_id}(해소). 모든 멤버를 Hub가 씀. `rejected{deleted}`인 conflict.resolve는 기록을 만들지 않음 |
 
@@ -49,7 +49,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hub가 쓰지 않은 값을 보존합니다(D24). Mutation 하나에 기록 하나라서 재전송이 기록을 겹쳐 만들지 않습니다.
   - 대상은 `conflict` 결과의 `conflicted_fields` 전부(스칼라·날짜 묶음 포함)와 `rejected{deleted}`된 patch의 키 전부입니다. 즉시 purge한 엔터티에 온 patch와 `suggestion.accept`가 거절된 것(Suggestion이 의도를 가짐)은 기록하지 않습니다.
   - `set`(patch의 set 모양 그대로)과 `resolved` 중 정확히 하나를 가집니다. 클라이언트는 `set`이 있을 때만 열린 기록으로 봅니다. 해소는 어느 기기에서든 `conflict.resolve` op로 하고, Hub가 `set`을 지우고 `resolved`를 씁니다.
-  - 해소된 기록은 남아 같은 Mutation의 재전송이 기록을 다시 열지 못하게 합니다. 대상 엔터티를 즉시 purge하면 열린 기록까지 tombstone이 되고, Item이 휴지통에서 만료되면 해소된 기록이 함께 tombstone이 됩니다. 열린 기록이 있는 Item은 만료되지 않습니다.
+  - 해소된 기록은 남아 같은 Mutation의 재전송이 기록을 다시 열지 못하게 합니다. 대상 엔터티를 즉시 purge하면 열린 기록까지 tombstone이 되고, Item이 휴지통에서 만료되면 해소된 기록이 함께 tombstone이 됩니다. 카드면 복습 기록도 함께입니다(D41). 열린 기록이 있는 Item은 만료되지 않습니다.
 
 ### Hub 파생 (읽기 전용으로 동기화)
 
@@ -98,6 +98,10 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
+- **카드:** `flashcard` Item. 앞면은 `title`, 해설은 `body`이고 사용자의 것입니다. AI 노트의 문제로 만든 카드는 내 노트처럼 `fields.forked_from_artifact`를 가집니다(#66, D41).
+- **객관식 카드:** `fields.mcq`(선택지와 정답 번호)가 있는 카드. 따로 kind를 두지 않습니다(#66 결정 5).
+- **복습 기록(recall):** 카드를 한 번 복습하고 고른 평가(다시·어려움·보통·쉬움)와 그 시각. 시험의 재현율(recall)과는 관계가 없습니다.
+- **다음 복습일:** 카드의 복습 기록 전부에서 계산한 날짜. 저장하지 않으므로 Item의 날짜 열이나 agenda에 없습니다(#66 결정 4).
 - **노트 다시 만들기:** 노트 job만 nonce(`reprocess`)로 다시 돌려 새 AI 노트를 만드는 것. 전사와 사진 읽기는 다시 하지 않습니다.
 - **재처리:** Capture를 nonce로 다시 ingest하는 것. 녹음은 전사부터 다시 하므로 provider 비용이 다시 듭니다.
 - **전송 승인(provider approval):** 막힌 provider 전송 하나를 사용자가 허락한 기록. kind는 `confirmation`(전송 전 확인)과 `budget`(예산 초과)이고, Hub 로컬 표 `provider_approvals`에 job_key마다 남습니다. 승인하지 않고 건너뛰면(Skip) 그 job은 아무것도 보내지 않고 `cancelled`로 끝납니다(D36 "승인 건너뛰기"). Devices 화면의 장치 승인(dormant 장치 재승인)과는 다른 것입니다.
@@ -224,7 +228,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 ## 10. 동기화와 충돌
 
 - 변경 피드: `GET /v1/changes?since=` → 바뀐 행의 현재 상태와 `hub_id`·`epoch`(D3)
-  - 행은 `{entity, id, rev, deleted, data}`입니다. entity는 capture, attachment, item, relation, tag, artifact, suggestion, conflict_record이고, 클라이언트는 모르는 entity의 행을 건너뜁니다(E18).
+  - 행은 `{entity, id, rev, deleted, data}`입니다. entity는 capture, attachment, item, relation, tag, artifact, suggestion, conflict_record, recall이고, 클라이언트는 모르는 entity의 행을 건너뜁니다(E18).
 - 쓰기: `POST /v1/mutations` → 필드 단위 compare-and-set(D18)
 - 충돌: 같은 키를 함께 바꾼 경우만 충돌로 판정하고, 진 값은 스칼라든 텍스트 본문이든 ConflictRecord 하나에 모두 보존합니다(D24). last-write-wins는 없습니다.
 - 복원·이전 뒤: `GET /v1/changes`와 `POST /v1/mutations`는 기준 epoch(`CampusLife-Epoch`)을 싣습니다. Hub의 epoch과 다르면 Hub가 본문을 읽기 전에 409 `epoch_changed`로 답하고, 클라이언트는 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24). 클라이언트가 보관하고 rejected 목록으로 옮기는 규칙은 MULTI-DEVICE §3.3에 있습니다. 복원은 Hub에 복원 시각(`hub_state.restored_at`)을 남기고, 휴지통은 복원 전에 지운 Item을 복원 뒤 60일(`SENT_RETENTION_DAYS`)이 지날 때까지 만료하지 않습니다. 그 사이 장치가 다시 보내는 restore가 그 Item을 찾아야 하기 때문입니다.

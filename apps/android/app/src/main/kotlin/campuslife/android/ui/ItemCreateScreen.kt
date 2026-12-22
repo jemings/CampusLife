@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -136,7 +135,7 @@ private fun Repeat(draft: ItemCreate.Draft, creator: ItemCreator, typable: Boole
 
 @Composable
 private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Boolean, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    DraftField(
         value = value,
         onValueChange = onChange,
         label = { Text(stringResource(label)) },

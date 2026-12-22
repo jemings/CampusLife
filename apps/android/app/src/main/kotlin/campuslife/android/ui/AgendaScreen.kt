@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -171,17 +170,27 @@ private fun AgendaRow(row: AgendaList.Row, onOpen: (String) -> Unit, onCheck: (A
                 modifier = Modifier.semantics { contentDescription = named },
             )
         }
-        Column(Modifier.weight(1f).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp)) {
-            Text(row.title)
-            val line = listOfNotNull(
-                row.role?.let { stringResource(roleName(it)) },
-                row.start?.let { start -> listOfNotNull(shown(start), row.end?.let(::shown)).joinToString(" ~ ") },
-                stringResource(R.string.progress_cancelled).takeIf { row.cancelled },
-            ).joinToString(" · ")
-            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall)
-            if (row.pending) Text(stringResource(R.string.agenda_pending), style = MaterialTheme.typography.bodySmall)
-            if (row.conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
-        }
+        AgendaRowText(row, Modifier.weight(1f).clickable { onOpen(row.itemId) }.padding(vertical = 4.dp))
+    }
+}
+
+/**
+ * What a row says, here and on home: its title, what it is and when, and how it stands with the Hub. With no check
+ * beside it, [done] has it say that it is done.
+ */
+@Composable
+internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, done: Boolean = false) {
+    Column(modifier) {
+        Text(row.title)
+        val line = listOfNotNull(
+            row.role?.let { stringResource(roleName(it)) },
+            row.start?.let { start -> listOfNotNull(shown(start), row.end?.let(::shown)).joinToString(" ~ ") },
+            stringResource(R.string.progress_completed).takeIf { done && row.checked },
+            stringResource(R.string.progress_cancelled).takeIf { row.cancelled },
+        ).joinToString(" · ")
+        if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall)
+        if (row.pending) Text(stringResource(R.string.agenda_pending), style = MaterialTheme.typography.bodySmall)
+        if (row.conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -277,7 +286,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         return
     }
     val typable = !typing.saving
-    OutlinedTextField(
+    DraftField(
         value = typing.date,
         onValueChange = { editor.typeDue(it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
@@ -286,7 +295,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         modifier = Modifier.testTag(ITEM_DUE_DATE),
     )
     if (!allDay) {
-        OutlinedTextField(
+        DraftField(
             value = typing.time,
             onValueChange = { editor.typeDue(typing.date, it) },
             label = { Text(stringResource(R.string.item_time)) },
@@ -330,14 +339,14 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
 private fun ReminderAdd(view: UserData.ItemView, editor: ItemEditor) {
     val draft by editor.reminder.collectAsStateWithLifecycle()
     val typing = draft?.takeIf { it.itemId == view.id } ?: ItemEditor.ReminderDraft(view.id, "", "")
-    OutlinedTextField(
+    DraftField(
         value = typing.date,
         onValueChange = { editor.typeReminder(view.id, it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
         singleLine = true,
         modifier = Modifier.testTag(ITEM_REMINDER_DATE),
     )
-    OutlinedTextField(
+    DraftField(
         value = typing.time,
         onValueChange = { editor.typeReminder(view.id, typing.date, it) },
         label = { Text(stringResource(R.string.item_time)) },
@@ -369,7 +378,7 @@ private fun Failed(itemId: String, editor: ItemEditor?) {
 }
 
 @StringRes
-private fun bucketName(bucket: AgendaList.Bucket): Int = when (bucket) {
+internal fun bucketName(bucket: AgendaList.Bucket): Int = when (bucket) {
     AgendaList.Bucket.PAST -> R.string.agenda_past
     AgendaList.Bucket.TODAY -> R.string.agenda_today
     AgendaList.Bucket.THIS_WEEK -> R.string.agenda_this_week

@@ -89,6 +89,7 @@ class CaptureScreenTest {
             CaptureOutbox.Listed("4", Origin(OriginType.IMPORT), at, CaptureTransfer.COMMITTED),
             CaptureOutbox.Listed("5", Origin(OriginType.CAMERA), at, CaptureTransfer.NEEDS_ATTENTION),
             CaptureOutbox.Listed("6", Origin(OriginType.RECORD), at, CaptureTransfer.PREVIOUS_HUB),
+            CaptureOutbox.Listed("7", Origin(OriginType.MANUAL), at, transfer = null),
         )
 
         compose.setContent { CaptureList(entries) }
@@ -101,6 +102,7 @@ class CaptureScreenTest {
                 R.string.capture_transfer_committed,
                 R.string.capture_transfer_needs_attention,
                 R.string.capture_transfer_previous_hub,
+                R.string.capture_open,
             )
         ) {
             compose.onNodeWithText(context.getString(state)).assertIsDisplayed()
@@ -139,7 +141,7 @@ class CaptureScreenTest {
                 ),
             )
 
-            compose.setContent { CaptureScreen(model, materials, onPair = {}, onSettings = {}) }
+            compose.setContent { CaptureScreen(model, materials, NO_COURSES, onPair = {}, onSettings = {}) }
 
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText(context.getString(R.string.capture_kind_import)).fetchSemanticsNodes().isNotEmpty()
@@ -307,6 +309,7 @@ class CaptureScreenTest {
                     CaptureScreen(
                         capture,
                         materials,
+                        NO_COURSES,
                         onPair = {},
                         onSettings = {},
                         viewer = { viewing, modifier ->
@@ -340,6 +343,8 @@ class CaptureScreenTest {
     }
 
     private companion object {
+        val NO_COURSES = Campus.Timetable(emptyList(), emptyList())
+
         val MATERIAL = MaterialShelf.Entry(
             Attachment(
                 id = "00000000-0000-4000-8000-000000000021",

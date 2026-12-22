@@ -10,7 +10,7 @@ decision 31), a reprocess of one Capture or of all, and 클라우드 전송 막�
 (capture_policy); the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
 with the overdue warning (U3); and the purge of one Blob, after a page that shows what goes, asks
-about the fork Notes and says the backup generations still hold it (U2). An original is sent as an
+about the forked Notes and cards and says the backup generations still hold it (U2). An original is sent as an
 attachment, as octet-stream, nosniff and in a sandbox, so nothing a file holds runs in this origin; the same
 bytes are played or shown inline at /attachments/{id}/media only as a type media.shown_type allows, under the
 same nosniff and sandbox (#8 decision 21). The admin API under /api/ is what the CLI uses while the Hub runs: login links, imports of
@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -116,6 +116,8 @@ class Admin:
     tag_names: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held while the local UI finds a Tag by name and makes one when there is none, so two sends of one name make one
     Tag (#10 decision 13)."""
+    making_cards: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while the local UI looks for the cards a note has and makes those it lacks, so two tabs make one of each."""
 
 
 def _admin(request: Request) -> Admin:
@@ -642,14 +644,14 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         f"<li>{len(target.suggestions)} Suggestions</li><li>{len(target.relations)} Relations</li>"
     )
     notes = ""
-    if plan.fork_notes:
+    if plan.forks:
         boxes = "".join(
-            f'<li><label><input type="checkbox" name="delete_note" value="{escape(note.id)}"> {escape(note.title)}'
-            f"{' (in the trash)' if note.deleted else ''}</label></li>"
-            for note in plan.fork_notes
+            f'<li><label><input type="checkbox" name="delete_fork" value="{escape(fork.id)}"> {escape(fork.title)}'
+            f"{' (card)' if fork.kind == 'flashcard' else ''}{' (in the trash)' if fork.deleted else ''}</label></li>"
+            for fork in plan.forks
         )
         notes = (
-            "<fieldset><legend>Delete these Notes too?</legend><p>They were forked from what goes. "
+            "<fieldset><legend>Delete these Notes and cards too?</legend><p>They were forked from what goes. A card takes its recalls with it. "
             f"Those not chosen stay, marked as having lost their evidence.</p><ul>{boxes}</ul></fieldset>"
         )
     return page(
@@ -686,9 +688,9 @@ async def purge_form(request: Request, blob: str) -> Response:
     admin = _admin(request)
     if await _plan(admin, blob) is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    chosen = [str(note) for note in (await request.form()).getlist("delete_note")]
+    chosen = [str(fork) for fork in (await request.form()).getlist("delete_fork")]
     try:
-        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_notes=chosen, hooks=admin.core.purge_hooks)
+        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_forks=chosen, hooks=admin.core.purge_hooks)
     except PurgeRefused as error:
         return _refused("Purge refused", str(error))
     for job_id in purged.cancelled:
@@ -705,8 +707,8 @@ async def purge_form(request: Request, blob: str) -> Response:
     return page(
         "Purged",
         f"<p>Removed {len(target.attachments)} Attachments, {len(target.artifacts)} Artifacts, {len(target.suggestions)} Suggestions, "
-        f"{len(target.relations)} Relations and {len(target.items)} Notes.</p>"
-        + (f"<p>{len(purged.marked)} Notes stay, marked as having lost their evidence.</p>" if purged.marked else "")
+        f"{len(target.relations)} Relations, {len(target.items)} Notes and cards and {len(target.recalls)} recalls.</p>"
+        + (f"<p>{len(purged.marked)} Notes and cards stay, marked as having lost their evidence.</p>" if purged.marked else "")
         + left,
     )
 
@@ -857,12 +859,12 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, approval, provider and cost routes included; routers
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, card, approval, provider and cost routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
     for added in (
         router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
-        lecture_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, *routers,
+        lecture_admin.router, cards_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, *routers,
     ):
         app.include_router(added)
     app.state.admin = admin

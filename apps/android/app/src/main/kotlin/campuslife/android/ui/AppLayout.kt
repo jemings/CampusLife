@@ -12,6 +12,9 @@ data class AppLayout(val navigation: NavigationSuiteType) {
     /** Whether a rail at the side leads to the destinations, rather than a bar below them. */
     val rail: Boolean get() = navigation == NavigationSuiteType.WideNavigationRailCollapsed
 
+    /** Whether there is room for two panes side by side; where there is none for a rail there is none for them either. */
+    val twoPanes: Boolean get() = rail
+
     companion object {
         /** Material's own rule: a rail from Medium width up, unless the window is low or half folded as on a table. */
         fun of(window: WindowAdaptiveInfo): AppLayout = AppLayout(NavigationSuiteScaffoldDefaults.navigationSuiteType(window))

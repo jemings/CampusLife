@@ -228,9 +228,10 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - **기록:** 보내기 전에 `provider_send`, 받은 뒤에 `provider_result`(usage, 금액 또는 실패)를 audit log에 남깁니다. 본문은 남기지 않습니다. 텍스트(노트·질문)와 사진 요청에는 `store: false`를 넣습니다. 녹음 전사 요청(전사 endpoint로 보내는 form)에는 그 매개변수가 없으므로, provider가 녹음을 보관하는지는 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다.
 
 **세션 화면**
-- 로컬 UI 메뉴(nav)에 **Lectures**, **Approvals**(승인을 기다리는 job이 있으면 그 수), **Costs**, **Providers**가 있습니다.
+- 로컬 UI 메뉴(nav)에 **Lectures**, **Cards**, **Approvals**(승인을 기다리는 job이 있으면 그 수), **Costs**, **Providers**가 있습니다.
 - AI 노트(current 판)와 옛 판 목록, 블록마다의 근거를 보입니다. 근거마다 녹음의 그 구간을 재생하는 플레이어나 사진을 펼칠 수 있습니다. 재생은 `GET /attachments/{id}/media`가 inline으로 보내고, 허용 목록 밖 형식은 415입니다. `/original`은 그대로 내려받기입니다. 실제 Edge에서 m4a·`#t=` 재생은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)이 확인합니다.
 - **Fork into a Note**는 노트를 내 Note로 복사합니다. 각주 `[^n]`마다 근거가 Note의 refs에 들어가고, 이후 편집은 그 Note에만 합니다. Note 화면의 **Cited** 절이 각주마다 그 근거(재생·사진·발췌)를 보입니다. AI 노트가 새로 만들어지면 Note 화면이 "새 버전 있음"과 링크를 보이고, 내 Note는 바뀌지 않습니다.
+- **Make cards**는 노트의 질문·퀴즈 가운데 고른 것을 플래시카드로 만듭니다. provider를 부르지 않습니다. 이미 카드로 만든 것은 "already made"로 보이고 처음 선택에서 빠집니다(휴지통에 있는 카드는 세지 않음). 같은 노트의 같은 질문(선택지와 답 포함)이면 같은 카드로 보며, 만든 뒤에 카드를 고치거나 강의의 과목을 바꿔도 알아봅니다. 일부러 고르면 하나 더 만듭니다. 화면을 연 뒤 다른 탭에서 만든 것은 건너뛰고 몇 개를 왜 건너뛰었는지 말합니다. 노트를 다시 만들면 새 노트로 보므로 같은 질문도 다시 고를 수 있습니다.
 - **다시 만들기**는 노트 job만 다시 돌려 새 노트를 만듭니다. 전사와 사진 읽기는 다시 하지 않지만 노트 전송의 비용은 다시 듭니다. 노트 job이 아직 끝나지 않았거나 막혀 있으면 버튼 대신 그 상태와 할 일(승인, Retry)을 보입니다.
 - **Held back:** 다음 중 하나가 있을 때 나옵니다. 정책 때문에 provider로 가지 않는 녹음·사진·세션 파일(허용 버튼, 또는 그 파일이 이미 cloud_allowed인데 열린 충돌이 더 엄격한 정책을 묻거나 같은 바이트의 다른 Attachment가 더 엄격하면 "still held back"), provider 설정이 없어(`not_set_up`) 막힌 job, allow-list 밖 provider라서 `policy_blocked`로 막힌 job(이 둘은 **Providers** 안내). 허용 버튼과 "still held back"은 job이 막히기 전(대기 중)에도 보입니다. `needs_conversion`·`confirmation_required`·`budget_blocked`로 막힌 job은 이 절에 나오지 않습니다(Jobs와 Approvals에서 봄).
   - **클라우드 처리 허용**: 녹음·사진·세션 파일(슬라이드 등)이 정책 때문에 provider로 가지 못할 때 Capture마다 나옵니다. provider가 route되어 있고 Hub에 그 adapter가 있는데 실효 정책을 받지 않을 때입니다. 세션 파일의 글은 쪽 OCR 없이도 노트로 가므로, OCR에 쓸 provider가 없어도 노트의 provider가 그 정책을 받지 않으면 버튼이 나옵니다(OCR job은 아래처럼 **Providers**로 안내). 누르면 그 Capture의 녹음·사진·파일 `cloud_policy`를 `cloud_allowed`로 바꾸고(화면이 보인 값과 다르면 바꾸지 않고 **Conflicts**로 안내), 정책에 막혀 있던 job과 노트를 다시 돌립니다. 필요하면 새 노트도 계획합니다. **허용한 녹음·사진·파일은 Hub 밖 provider로 가고 비용이 듭니다.** 다른 Capture나 열린 충돌이 같은 파일을 더 엄격하게 쥐고 있으면 "still held back"과 이유를 보이고 그 파일은 다시 돌리지 않습니다. 중간에 Hub가 멈췄으면 버튼을 다시 누릅니다.
@@ -250,6 +251,15 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - 이 기능이 생기기 전에 들어온 녹음은 세션이 다시 계획될 때(그 세션에 새 Capture가 들어오거나 세션의 job이 끝나거나 재처리할 때) 전사됩니다.
 
 실제 강의·실제 키로 보는 노트 품질, 비용, 예산 기본값, 로컬 STT, 노트 출력 상한(`max_output_tokens` 8192, 측정하지 않은 값)은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)에서 확인합니다.
+
+### 플래시카드 복습
+
+- 로컬 UI의 **Cards**는 오늘 복습할 카드, 자주 틀린 카드(Again을 고른 횟수가 많은 순), 다가오는 시험을 보입니다. 과목으로 거를 수 있습니다. 오늘은 Asia/Seoul의 날짜이고, 한 번도 복습하지 않은 카드는 바로 복습 대상입니다. 복습할 카드가 없으면 카드 수와 가장 가까운 다음 복습일을 보입니다.
+- **Start the review**는 카드를 하나씩 보입니다. **답 보기**를 펴면 답, 해설, 근거와 네 단추(Again, Hard, Good, Easy)가 나옵니다. 질문으로 만든 카드에는 적힌 답이 없고 근거만 있습니다. **Skip**한 카드는 복습 대상으로 남습니다.
+- 한 번의 복습에서 카드 하나는 한 번만 셉니다. 두 번 누르거나 새로 고치거나 뒤로 가도 기록은 처음 것 하나입니다. 고른 평가는 바꿀 수 없습니다.
+- **시험 전 복습(Review all):** 시험의 과목이나 고른 과목의 카드를 복습일과 상관없이 모두 돕니다. 복습일 전에 맞힌 것은 다음 복습일을 미루지 않고, Again은 언제나 셉니다.
+- 다음 복습일은 저장하지 않고 기록에서 계산합니다. 카드 2,000장과 기록 40,000개에서 **Cards** 화면은 약 0.1초, 카드 한 장은 0.1초 안에 열립니다(로컬 합성 측정).
+- 이 화면들은 로컬 UI에만 있고 `tailscale serve` 쪽에는 없습니다.
 
 ### sync 리스너와 tailscale serve (D5, D22)
 
@@ -322,6 +332,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 - 복원으로 되살릴 수 없는 것:
   - 백업 뒤에 했지만 복원보다 60일 넘게 먼저 보낸 편집. 장치가 이미 지웠습니다. 옛 세대로 복원할수록 이 범위가 넓어집니다.
   - Windows 로컬 UI에서 백업 뒤에 한 편집과 `/conflicts` 해소(Outbox가 없음).
+  - 백업 뒤에 만든 카드의 복습 기록 가운데, 기기가 다시 보낼 때 카드가 Hub에 없는 것. Hub 화면에서 만든 카드는 카드도 돌아오지 않습니다. 다른 기기가 만든 카드는 그 기기가 먼저 동기화하면 기록도 돌아옵니다.
   - 백업 뒤 생긴 Suggestion의 수락. 다시 만든 Suggestion은 id가 달라 수락이 장치의 rejected 목록으로 갑니다.
   - 장치에서 원본을 정리한(D14 자동 정리, 또는 "공간 확보" 수동 정리) Capture 가운데 복원한 세대에 없는 것. 보관 기간과 상관없이 올릴 원본이 없어, 장치는 그 commit을 rejected 목록으로 옮깁니다. 자동 정리는 `backed_up_at`이 찍힌 뒤에만 하므로 그 Blob을 담은 세대나 그 뒤 세대로 복원하면 남아 있습니다. 그보다 옛 세대로 복원하거나, `backed_up_at` 없이 "노트북에만 있음" 경고를 넘기고 수동 정리한 원본은 되살릴 수 없습니다.
 - 세대의 Blob이 하나라도 드라이브에 없거나 손상됐으면 복원 전체를 거부합니다(부분 복원은 조용한 데이터 손실이라 그런 옵션은 없습니다). `--generation`으로 다른 세대를 고르거나 다른 백업 드라이브를 씁니다. 원래 Hub가 남아 있으면 `fsck`로 그 Blob을 확인하고 새 백업을 만듭니다.
@@ -338,8 +349,9 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 원본 Blob | 무기한(읽기 전용). Attachment·Artifact·Relation 어느 것도 가리키지 않게 된 Blob은 마지막으로 받은 지 7일 뒤 정리 |
 | tombstone(삭제 표시) | 무기한. purge 뒤에도 남음 |
 | 휴지통의 Item | 지운 지 30일(`serve --trash-days`, 1–3650일, `trash.DEFAULT_TRASH_AFTER`). 복원한 Hub에서 복원 전에 지운 Item은 복원 뒤 60일(`backup.RESEND_WINDOW`)도 지나야 함. 그동안은 restore로 되돌림. 지나면 1시간마다 하는 정리가 Item, 그 Item을 양끝 어느 쪽에 둔 Relation, 해소된 ConflictRecord를 함께 tombstone으로 만들고 audit `trash_expired`(참조만)를 남김. 그 Item과의 Relation으로만 분류됐던 Capture는 Inbox로 돌아옴. 열린 ConflictRecord가 있는 Item은 해소할 때까지 남음 |
+| 복습 기록(recall) | 카드가 있는 동안 무기한. 하나씩 지우는 길은 없음. 카드가 휴지통에 있는 동안은 남고, 휴지통에서 만료되거나 purge로 지워질 때 함께 tombstone으로 만듦 |
 | ConflictRecord | 열린 것은 해소할 때까지. 해소된 것은 대상 Item이 휴지통에서 만료되거나 대상이 purge될 때까지(그 전에는 같은 Mutation의 재전송이 기록을 다시 만들지 않도록 남김). purge는 열린 기록도 함께 지움 |
-| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note는 남기고 근거가 지워졌다고 표시(U2). 백업 세대에는 남음 |
+| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note·카드의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note와 카드는 남기고 근거가 지워졌다고 표시(U2). 확인 화면에서 고르면 함께 지우고, 카드는 복습 기록(recall)도 함께 지움. 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
 | 장치가 보낸 Mutation(클라이언트 Outbox) | Hub가 정한 답(`applied`·`conflict`·`rejected`)을 받은 지 60일(계약 상수 `SENT_RETENTION_DAYS`). 복원 뒤 다시 보내 새로 정한 답을 받으면 그때부터 다시 세고, `duplicate`는 시작점을 옮기지 않음. 답은 적용 뒤에 오고 보통 30일 안에 오므로, 장치가 보관 중이면 Hub(적용한 때부터 90일 결과를 기억)도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |

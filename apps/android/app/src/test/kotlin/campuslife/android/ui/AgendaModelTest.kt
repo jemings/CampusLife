@@ -29,7 +29,6 @@ import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -453,15 +452,6 @@ class AgendaModelTest {
 
     /** The keys this device lost per Item, as the Outbox holds them now. */
     private fun lost(): Map<String, Set<String>> = runBlocking { withTimeout(TIMEOUT) { UserData(db).observeConflicted().first() } }
-
-    /** A clock whose instant is [now]'s, in any zone asked. */
-    private class TestClock(private val zone: ZoneId = ZoneOffset.UTC, private val now: () -> Instant) : Clock() {
-        override fun getZone(): ZoneId = zone
-
-        override fun withZone(zone: ZoneId): Clock = TestClock(zone, now)
-
-        override fun instant(): Instant = now()
-    }
 
     private fun bucketOf(list: AgendaList, id: String): AgendaList.Bucket = list.buckets.entries.single { (_, rows) -> rows.any { it.itemId == id } }.key
 

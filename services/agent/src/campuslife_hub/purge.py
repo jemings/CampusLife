@@ -7,8 +7,8 @@ One transaction removes:
 - the content Blobs of those Artifacts that nothing it keeps still names; an Artifact made from bytes a
   kept row still names stays, since those bytes stay;
 - every Relation with an end at what it removes;
-- the fork Notes the user chose to remove with them.
-A fork Note it does not remove stays, marked with evidence_purged_at, and so does one created later
+- the forks, Notes and flashcards, the user chose to remove with them, a flashcard with its recalls.
+A fork it does not remove stays, marked with evidence_purged_at, and so does one created later
 from an Artifact it removed. Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
 its web snapshot goes; that Capture's page is not fetched again (#63). A job awaiting the user's approval whose input
 Blob goes is released, which ends it, and owes its end hooks to the next runner's pass (#189). What the user approved for a provider send
@@ -30,7 +30,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, fields, replace
 
-from . import conflict_records, jobs, store
+from . import conflict_records, jobs, recalls, store
 from .artifacts import WEB_SNAPSHOT
 from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, has_blob
 from .clock import now_instant
@@ -59,6 +59,7 @@ class PurgeTarget:
     suggestions: tuple[str, ...] = ()
     relations: tuple[str, ...] = ()
     items: tuple[str, ...] = ()
+    recalls: tuple[str, ...] = ()
     snapshots_of: tuple[str, ...] = ()
     """The Captures whose web snapshot went: their pages are not fetched again (D2, U2; #63)."""
     jobs: tuple[str, ...] = ()
@@ -75,19 +76,22 @@ class PurgeTarget:
 
 
 @dataclass(frozen=True)
-class ForkNote:
+class Fork:
+    """An Item forked from an Artifact (D9): a Note, or a flashcard."""
+
     id: str
+    kind: str
     title: str
     deleted: bool
 
 
 @dataclass(frozen=True)
 class PurgePlan:
-    """What purging `blob` removes, and the fork Notes it keeps and marks unless the user chooses them."""
+    """What purging `blob` removes, and the forks it keeps and marks unless the user chooses them."""
 
     blob: str
     target: PurgeTarget
-    fork_notes: tuple[ForkNote, ...]
+    forks: tuple[Fork, ...]
     filenames: tuple[str, ...]
 
 
@@ -108,7 +112,7 @@ class Finish:
 class Purged(Finish):
     target: PurgeTarget = PurgeTarget()
     marked: tuple[str, ...] = ()
-    """The fork Notes kept and marked with evidence_purged_at."""
+    """The forks kept and marked with evidence_purged_at."""
     cancelled: tuple[str, ...] = ()
     """The jobs it cancelled. One that was running goes on until its runner stops it (JobRunner.cancel)."""
 
@@ -174,20 +178,19 @@ def _named_elsewhere(runner: Tx | Snapshot, sha256: str, removed: dict[str, set[
     )
 
 
-def fork_notes(runner: Tx | Snapshot, artifacts: Iterable[str]) -> list[dict]:
-    """The Notes forked from any of artifacts (D9), in the order they were written."""
+def forks_of(runner: Tx | Snapshot, artifacts: Iterable[str]) -> list[dict]:
+    """The Items forked from any of artifacts (D9), in the order they were written."""
     return [
         json.loads(data)
         for (data,) in runner.execute(
-            "SELECT data FROM items WHERE json_extract(data, '$.kind') = 'note'"
-            " AND json_extract(data, '$.fields.forked_from_artifact') IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+            "SELECT data FROM items WHERE json_extract(data, '$.fields.forked_from_artifact') IN (SELECT value FROM json_each(?)) ORDER BY rowid",
             (_listed(artifacts),),
         )
     ]
 
 
 def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[PurgeTarget, list[dict]]:
-    """The target of purging sha256 with the fork Notes in items, and every fork Note it reaches."""
+    """The target of purging sha256 with the forks in items, and every fork it reaches."""
     attachments = _ids(runner, "SELECT id FROM attachments WHERE blob_sha256 = ?", (sha256,))
     artifacts, blobs = _doomed(runner, sha256, attachments)
     if not (attachments or artifacts or has_blob(runner, sha256)):
@@ -211,8 +214,9 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[Pu
             (WEB_SNAPSHOT, _listed(artifacts)),
         )
     }
-    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, snapshots_of)))
-    return target, fork_notes(runner, artifacts)
+    reviews = recalls.ids_of(runner, items)
+    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of)))
+    return target, forks_of(runner, artifacts)
 
 
 def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:
@@ -224,7 +228,7 @@ def snapshot_purged(runner: Tx | Snapshot, capture_id: str) -> bool:
 
 def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
     """What purging sha256 would remove, for the user to confirm; PurgeRefused when the Hub holds nothing of it."""
-    target, notes = _reach(runner, sha256, ())
+    target, forks = _reach(runner, sha256, ())
     filenames = [
         name
         for (name,) in runner.execute(
@@ -233,8 +237,8 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
         )
         if name is not None
     ]
-    forks = tuple(ForkNote(note["id"], note["title"], "deleted_at" in note) for note in notes)
-    return PurgePlan(sha256, target, forks, tuple(filenames))
+    asked = tuple(Fork(fork["id"], fork["kind"], fork["title"], "deleted_at" in fork) for fork in forks)
+    return PurgePlan(sha256, target, asked, tuple(filenames))
 
 
 def _subjects(target: PurgeTarget) -> list[str]:
@@ -307,10 +311,10 @@ def _held_for_approval(tx: Tx, target: PurgeTarget) -> list[str]:
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
-    target, notes = _reach(tx, sha256, chosen)
-    not_reached = set(chosen) - {note["id"] for note in notes}
+    target, forks = _reach(tx, sha256, chosen)
+    not_reached = set(chosen) - {fork["id"] for fork in forks}
     if not_reached:
-        raise PurgeRefused(f"purging {sha256} does not reach the Notes {sorted(not_reached)}; only its fork Notes can go with it")
+        raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only the forks of what goes can go with it")
     now = now_instant()
     held = _held_for_approval(tx, target)
     _forget_approvals(tx, target)
@@ -318,17 +322,17 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     cancelled = _cancel_jobs_on(tx, target)
     for entity, ids in (
         (Entity.RELATION, target.relations), (Entity.SUGGESTION, target.suggestions), (Entity.ARTIFACT, target.artifacts),
-        (Entity.ATTACHMENT, target.attachments), (Entity.ITEM, target.items),
+        (Entity.ATTACHMENT, target.attachments), (Entity.RECALL, target.recalls), (Entity.ITEM, target.items),
     ):
         for identifier in ids:
             store.write(tx, EntityRef(entity, identifier), None)
     conflict_records.purge_with(
         tx, [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), *(EntityRef(Entity.ITEM, identifier) for identifier in target.items)]
     )
-    marked = tuple(note["id"] for note in notes if note["id"] not in target.items)
-    for note in notes:
-        if note["id"] in marked:
-            store.write(tx, EntityRef(Entity.ITEM, note["id"]), {**note, "evidence_purged_at": now})
+    marked = tuple(fork["id"] for fork in forks if fork["id"] not in target.items)
+    for fork in forks:
+        if fork["id"] in marked:
+            store.write(tx, EntityRef(Entity.ITEM, fork["id"]), {**fork, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
     for job_id in held:
         if jobs.is_released(jobs.get(tx, job_id)):
@@ -364,10 +368,10 @@ async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id:
     return Finish(journal_id, tuple(failed), kept, not emptied)
 
 
-async def purge_blob(db: Database, blobs: BlobStore, sha256: str, *, delete_notes: Iterable[str] = (), hooks: PurgeHooks) -> Purged:
-    """Purge sha256 and what was made from it, with the fork Notes in delete_notes; PurgeRefused, writing nothing,
-    when the Hub holds nothing of it or delete_notes names a Note it does not reach."""
-    chosen = tuple(delete_notes)
+async def purge_blob(db: Database, blobs: BlobStore, sha256: str, *, delete_forks: Iterable[str] = (), hooks: PurgeHooks) -> Purged:
+    """Purge sha256 and what was made from it, with the forks in delete_forks; PurgeRefused, writing nothing,
+    when the Hub holds nothing of it or delete_forks names an Item it does not reach."""
+    chosen = tuple(delete_forks)
     journal_id, target, marked, cancelled = await db.write(lambda tx: _purge(tx, sha256, chosen))
     finish = await _finish(db, blobs, hooks, journal_id, target)
     return Purged(journal_id, finish.failed_hooks, finish.kept, finish.wal_kept, target, marked, cancelled)

@@ -403,6 +403,10 @@ class SimDevice:
         self._queue({"mutation_id": self.hub.new_id(), "op": "create", "entity": "item", "id": identifier, "data": {"kind": kind, "title": title, "fields": fields, **columns}})
         return identifier
 
+    def recall(self, item_id: str, rating: str, at: str) -> dict:
+        data = {"item_id": item_id, "rating": rating, "at": at}
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "create", "entity": "recall", "id": self.hub.new_id(), "data": data})
+
     def patch(self, entity: str, identifier: str, **values) -> dict:
         values = {key.replace("__", "."): value for key, value in values.items()}
         return self._queue({"mutation_id": self.hub.new_id(), "op": "patch", "entity": entity, "id": identifier, "set": self.changes_to(entity, identifier, values)})

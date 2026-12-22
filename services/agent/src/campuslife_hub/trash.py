@@ -1,7 +1,7 @@
 """Trash expiry (D18, D24 decision 9): an Item deleted longer ago than the trash period goes for good.
 
 A delete only puts an Item in the trash (deleted_at), where a restore takes it back out. Once the period has passed,
-the Item, every Relation with it at either end and its ConflictRecords are tombstoned in one transaction, and the
+the Item, every Relation with it at either end, its ConflictRecords and a flashcard's recalls are tombstoned in one transaction, and the
 audit log gets a trash_expired entry naming them. An Item with an open record stays in the trash until the user
 resolves it (D24 decision 2). On a Hub restored from a backup, an Item the trash held before the restore also stays
 until RESEND_WINDOW after the restore: until then a device may send again a restore of it it sent after the backup
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 
-from . import audit, conflict_records, identity, store
+from . import audit, conflict_records, identity, recalls, store
 from .audit import AuditEvent
 from .backup import RESEND_WINDOW
 from .clock import instant
@@ -28,11 +28,12 @@ MAX_TRASH_AFTER = timedelta(days=3650)
 
 @dataclass(frozen=True)
 class Expired:
-    """An Item that left the trash for good, with the Relations and ConflictRecords that went with it."""
+    """An Item that left the trash for good, with the Relations, ConflictRecords and recalls that went with it."""
 
     item: str
     relations: tuple[str, ...]
     conflict_records: tuple[str, ...]
+    recalls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,11 +81,14 @@ def _expire(tx: Tx, item_id: str, now: datetime, trash_after: timedelta) -> Expi
         return None
     end = f"{Entity.ITEM.value}:{item_id}"
     relations = _relations_at(tx, end)
-    for relation_id in relations:
-        store.write(tx, EntityRef(Entity.RELATION, relation_id), None)
+    reviews = recalls.ids_of(tx, [item_id])
+    for entity, ids in ((Entity.RELATION, relations), (Entity.RECALL, reviews)):
+        for identifier in ids:
+            store.write(tx, EntityRef(entity, identifier), None)
     store.write(tx, item, None)
-    audit.record(tx, AuditEvent.TRASH_EXPIRED, at=now, subject=end, details={"relation_ids": list(relations), "conflict_record_ids": list(records)})
-    return Expired(item_id, relations, records)
+    details = {"relation_ids": list(relations), "conflict_record_ids": list(records), "recall_ids": list(reviews)}
+    audit.record(tx, AuditEvent.TRASH_EXPIRED, at=now, subject=end, details=details)
+    return Expired(item_id, relations, records, reviews)
 
 
 async def expire(db: Database, *, now: datetime, trash_after: timedelta = DEFAULT_TRASH_AFTER) -> list[Expired]:
