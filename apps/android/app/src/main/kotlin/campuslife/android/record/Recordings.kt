@@ -372,7 +372,11 @@ class Recordings(
     /** The id of the Capture that revives the recording in [dir], the same each time: it is on disk before it is used. */
     private fun revivedAs(dir: File): String {
         val pair = File(dir, REVIVED_AS)
-        return CaptureOutbox.newId().also { replace(pair, it) }
+        return try {
+            String(Files.readAllBytes(pair.toPath()), Charsets.UTF_8)
+        } catch (_: NoSuchFileException) {
+            CaptureOutbox.newId().also { replace(pair, it) }
+        }
     }
 
     private fun revivedNote(journal: Journal?): String {
