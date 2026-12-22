@@ -1,29 +1,52 @@
 package campuslife.android.ui
 
 import android.net.Uri
+import android.util.Log
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
+import campuslife.android.lectures.LectureEvent
 import campuslife.android.lectures.LectureList
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
+import campuslife.android.lectures.OpenMaterial
+import campuslife.android.lectures.Place
+import campuslife.android.lectures.Slides
+import campuslife.android.lectures.after
+import campuslife.android.lectures.noteOf
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.ui.MaterialsModel.Purpose
+import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What pressing on "강의" asks for, beside what is done with a material that is open ([MaterialActions]). */
 interface LectureActions : MaterialActions {
@@ -49,7 +72,10 @@ interface LectureActions : MaterialActions {
 }
 
 /** Where [locator] opens among the materials; null when it is a place in a recording or a photo, or names nothing. */
-internal fun opens(locator: Locator): Jump? = Jump.of(locator) { null }
+internal fun opens(locator: Locator): Jump? = when (val jump = Jump.of(locator) { null }) {
+    is Jump.Page, is Jump.Slide, is Jump.Document -> jump
+    is Jump.Media, is Jump.Picture, null -> null
+}
 
 /**
  * "강의" (#179): the lectures as [data] has them, and what is open, which [OpenLecture] is and this alone changes. The text
@@ -84,49 +110,251 @@ class LecturesModel(
 
     private val now = MutableStateFlow<OpenLecture?>(null)
 
+    /** What is open; null while the lectures are listed. */
     val open: StateFlow<OpenLecture?> = now.asStateFlow()
 
-    val list: StateFlow<LectureList?> = data.observeList().stateIn<LectureList?>(scope, SharingStarted.WhileSubscribed(0), null)
+    /** The lectures; null until they are first read. Followed only while a screen shows them, as [detail] is. */
+    val list: StateFlow<LectureList?> = data.observeList().stateIn<LectureList?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    val detail: StateFlow<LectureDetail?> = MutableStateFlow(null)
+    /** The page of the session open; null while none is, and until it is first read. */
+    val detail: StateFlow<LectureDetail?> = details().onEach { it?.let(::settle) }
+        .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    val note: StateFlow<Reading?> = MutableStateFlow(null)
+    private val reading = MutableStateFlow<Reading?>(null)
 
-    val refused: StateFlow<Refused?> = MutableStateFlow(null)
+    /** The note of the session open; null while there is none to read. */
+    val note: StateFlow<Reading?> = reading.asStateFlow()
 
-    private val opener: MaterialsModel = materials(flowOf(emptyList()))
+    private val refusal = MutableStateFlow<Refused?>(null)
 
+    val refused: StateFlow<Refused?> = refusal.asStateFlow()
+
+    private val opener: MaterialsModel = materials(details().map { it?.files.orEmpty() })
+
+    /** How far the material open came; null while none is, or the one that was is not found again yet. */
     val material: StateFlow<MaterialsModel.Session?> get() = opener.session
 
-    fun restore(saved: OpenLecture?) = Unit
+    /** Guards [now] with what goes with it: the material [opener] has open is the one of [now], and these jobs are for it. */
+    private val lock = Any()
+    private var fetching: Job? = null
+    private var naming: Job? = null
+    private var counting: Job? = null
 
-    override fun open(lecture: Lecture) = Unit
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun details(): Flow<LectureDetail?> =
+        now.map { it?.session }.distinctUntilChanged().flatMapLatest { if (it == null) flowOf(null) else data.observe(it) }
 
-    override fun back() = Unit
+    /** What a process before this one left open ([toBundle]); what it shows is found again as the screen reads the rows. */
+    fun restore(saved: OpenLecture?) {
+        now.value = saved
+    }
 
-    override fun leave() = Unit
+    override fun open(lecture: Lecture) {
+        synchronized(lock) {
+            if (saving()) return
+            leave()
+            on(LectureEvent.Opened(lecture.id, lecture.title))
+        }
+    }
 
-    override fun read(version: NoteVersion?) = Unit
+    override fun back() = synchronized(lock) { if (now.value?.material != null) close() else leave() }
 
-    override fun readAgain() = Unit
+    override fun leave() {
+        synchronized(lock) {
+            if (saving()) return
+            closing()
+            fetching?.cancel()
+            reading.value = null
+            refusal.value = null
+            on(LectureEvent.Left)
+        }
+    }
 
-    override fun cite(locator: Locator) = Unit
+    override fun read(version: NoteVersion?) = synchronized(lock) {
+        on(LectureEvent.NoteChosen(version))
+        now.value?.let { noteOf(it, detail.value) }?.let(::bring)
+        Unit
+    }
 
-    override fun dismissRefused() = Unit
+    override fun readAgain() = synchronized(lock) { reading.value?.let { load(it.version) } ?: Unit }
 
-    override fun view(entry: MaterialShelf.Entry) = Unit
+    override fun cite(locator: Locator) {
+        when (val jump = opens(locator)) {
+            is Jump.Page -> cite(jump.blob, Place.Page(jump.page))
+            is Jump.Slide -> citeFile(jump.blob, Place.Slide(jump.blob, jump.slide))
+            else -> jump?.let { citeFile(it.blob, Place.Page(0)) }
+        }
+    }
 
-    override fun export(subject: Subject) = Unit
+    override fun dismissRefused() {
+        refusal.value = null
+    }
 
-    override fun chosen(subject: String, to: Uri?) = Unit
+    override fun view(entry: MaterialShelf.Entry) = view(Subject.Shelved(entry), Place.Page(0))
 
-    override fun fetchLarge() = Unit
+    override fun export(subject: Subject) {
+        synchronized(lock) {
+            if (saving() || now.value == null) return
+            naming?.cancel()
+            val shown = now.value?.material?.takeIf { it.key == subject.key }
+            on(LectureEvent.MaterialOpened(shown ?: OpenMaterial(subject.key, subject.name)))
+            opener.export(subject)
+        }
+    }
 
-    override fun retry() = Unit
+    /** A save the user gave up closes its material, as it does wherever else one is saved. */
+    override fun chosen(subject: String, to: Uri?) = synchronized(lock) {
+        val ours = opener.session.value?.let { it.purpose == Purpose.Export && it.subject.key == subject } == true
+        if (to != null) opener.chosen(subject, to) else if (ours) close()
+    }
 
-    override fun lost() = Unit
+    override fun fetchLarge() = opener.fetchLarge()
 
-    override fun close() = Unit
+    override fun retry() = opener.retry()
 
-    override fun turned(page: Int) = Unit
+    override fun lost() = opener.lost()
+
+    override fun close() = synchronized(lock) {
+        closing()
+        on(LectureEvent.MaterialClosed)
+    }
+
+    /** A viewer on its way out for another open tells of the page it had, which is not the one to show. */
+    override fun turned(page: Int) {
+        synchronized(lock) {
+            val shown = opener.session.value?.takeIf { it.step is Step.Showing } ?: return
+            on(LectureEvent.Turned(shown.subject.key, page))
+        }
+    }
+
+    private fun on(event: LectureEvent) = now.update { it.after(event) }
+
+    /** An original is on its way to where the user saves it, and stays until that is told. */
+    private fun saving(): Boolean = opener.session.value?.exporting == true
+
+    /** Holding [lock]. */
+    private fun closing() {
+        naming?.cancel()
+        counting?.cancel()
+        opener.close()
+    }
+
+    /** What the rows [found] bring to what is open: its note to read, and the material a process before had open. */
+    private fun settle(found: LectureDetail) {
+        synchronized(lock) {
+            val open = now.value?.takeIf { it.session == found.id } ?: return
+            noteOf(open, found)?.let(::bring)
+            val material = open.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
+            when (val blob = Subject.Cited.blobOf(material.key)) {
+                null -> found.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }
+                    ?.let { view(Subject.Shelved(it), material.place) }
+                else -> cite(blob, material.place)
+            }
+        }
+    }
+
+    /** Opens the PDF Blob [blob] a citation names, itself, once its file's name is read. */
+    private fun cite(blob: String, place: Place) = synchronized(lock) {
+        naming?.cancel()
+        naming = scope.launch(start = CoroutineStart.LAZY) {
+            val job = coroutineContext.job
+            val file = named(blob)
+            synchronized(lock) {
+                if (naming !== job || !job.isActive) return@launch
+                naming = null
+                view(Subject.Cited(blob, file.name, file.mediaType), place)
+            }
+        }.also { it.start() }
+    }
+
+    /** Opens the file of the session whose Blob is [blob] as its row does, or tells why it does not. */
+    private fun citeFile(blob: String, place: Place) {
+        val entry = detail.value?.files?.firstOrNull { it.attachment.blobSha256 == blob }
+        if (entry?.material is Material.Opens) view(Subject.Shelved(entry), place) else refusal.value = Refused(entry?.material)
+    }
+
+    private fun view(subject: Subject, place: Place) {
+        synchronized(lock) {
+            if (saving() || now.value == null) return
+            naming?.cancel()
+            refusal.value = null
+            on(LectureEvent.MaterialOpened(OpenMaterial(subject.key, subject.name, place)))
+            opener.view(subject)
+            if (place is Place.Slide && place.counted == null) count(place.deck)
+        }
+    }
+
+    /** Counts the slides of [deck], in no more than [COUNTS_IN_MS]: past it the deck opens at its start, as with none counted. */
+    private fun count(deck: String) {
+        counting?.cancel()
+        counting = scope.launch {
+            val slides = withTimeoutOrNull(COUNTS_IN_MS) { slidesOf(deck) }
+            on(LectureEvent.Counted(deck, Slides(slides)))
+        }
+    }
+
+    /** The greatest slide the current extraction of [deck] cites (D37), as the feed does not give the count; null without one. */
+    private suspend fun slidesOf(deck: String): Long? {
+        val body = data.extractionOf(deck) ?: return null
+        val file = (fetch(body, false).firstOrNull { it !is Opened.Progress } as? Opened.Ready)?.file ?: return null
+        val read = (bodyOf(file) as? Text.Shown)?.body ?: return null
+        return read.blocks.flatMap { it.refs }.filterIsInstance<Locator.Slide>().filter { it.blob == deck }.maxOfOrNull { it.slide }
+    }
+
+    /** Holding [lock]: reads [version], unless it is the one read already or that did not come. */
+    private fun bring(version: NoteVersion) {
+        if (reading.value?.version != version) load(version)
+    }
+
+    /** Holding [lock]. A copy gone before it was read is fetched again once, as MaterialFiles' Ready says. */
+    private fun load(version: NoteVersion) {
+        val session = now.value?.session ?: return
+        fetching?.cancel()
+        reading.value = Reading(version, Text.Coming(null))
+        fetching = scope.launch(start = CoroutineStart.LAZY) {
+            val job = coroutineContext.job
+            repeat(2) { again ->
+                var gone = false
+                fetch(version.body, false).collect { opened ->
+                    val text = when (opened) {
+                        is Opened.Progress -> Text.Coming(opened)
+                        is Opened.Unavailable -> Text.Unavailable(opened.reason)
+                        // No note is near the size that is asked about: ArtifactBody would not read it.
+                        is Opened.Large -> Text.Unreadable
+                        is Opened.Ready -> bodyOf(opened.file)
+                    }
+                    gone = text == null
+                    if (text != null) show(job, session, version, text)
+                }
+                if (!gone) return@launch
+                if (again == 1) show(job, session, version, Text.Unavailable(Reason.CLEARED))
+            }
+        }.also { it.start() }
+    }
+
+    /** Shows [text] while [job] is the one that reads: one that comes after another note or session was opened is dropped. */
+    private fun show(job: Job, session: String, version: NoteVersion, text: Text) {
+        synchronized(lock) {
+            if (!job.isActive) return
+            reading.value = Reading(version, text)
+            if (text is Text.Shown) on(LectureEvent.NoteShown(session, version))
+        }
+    }
+
+    /** The Artifact body [file] holds; null when the file went before it was read. */
+    private fun bodyOf(file: File): Text? = try {
+        Text.Shown(file.inputStream().use(ArtifactBody::read))
+    } catch (gone: IOException) {
+        null
+    } catch (unreadable: IllegalArgumentException) {
+        // Not the exception itself: what it says may quote the body.
+        Log.w(TAG, "an Artifact body cannot be read: ${unreadable.javaClass.simpleName}")
+        Text.Unreadable
+    }
+
+    private companion object {
+        const val TAG = "LecturesModel"
+        const val STOP_AFTER_MS = 5_000L
+        const val COUNTS_IN_MS = 5_000L
+    }
 }

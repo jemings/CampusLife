@@ -126,6 +126,13 @@ interface OutboxDao {
     )
     fun itemLayers(): List<ItemLayer>
 
+    /** The layers of the Item [id] alone, as they change. */
+    @Query(ITEM_LAYERS_OF)
+    fun observeItemLayersOf(id: String): Flow<List<ItemLayer>>
+
+    @Query(ITEM_LAYERS_OF)
+    fun itemLayersOf(id: String): List<ItemLayer>
+
     @Query(
         """
         SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId ORDER BY seq DESC LIMIT 1
@@ -168,6 +175,14 @@ interface OutboxDao {
     )
     fun reaches(anchor: String): Boolean
 }
+
+private const val ITEM_LAYERS_OF = """
+        SELECT id, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache WHERE entity = 'item' AND id = :id
+        UNION ALL
+        SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
+            WHERE entity = 'item' AND entity_id = :id AND state IN ('held', 'pending', 'acked', 'pulling')
+        ORDER BY seq
+        """
 
 /**
  * What the Inbox is computed from (#64): the cached rows it reads and the web_snapshot Artifacts its cards show, then
@@ -246,6 +261,42 @@ interface CacheDao {
     /** The Hub's recalls (#66), again each time the cache changes and not with the Outbox. */
     @Query("SELECT id, data AS json FROM entity_cache WHERE entity = 'recall' ORDER BY id")
     fun observeRecalls(): Flow<List<RecallRow>>
+
+    /** The ids of the Hub's Relations with [end] at either end, read from the ids ([OutboxDao.reaches]), again each time the cache changes. */
+    @Query(
+        """
+        SELECT id FROM entity_cache WHERE entity = 'relation'
+            AND (substr(id, 1, length(:end) + 1) = :end || '|' OR substr(id, -length(:end) - 1) = '|' || :end)
+        ORDER BY id
+        """,
+    )
+    fun observeRelationsOf(end: String): Flow<List<String>>
+
+    /**
+     * The Attachments of [ids], those of the Captures [captures], and those of the Blobs [blobs]: found in one pass over
+     * the text kotlinx wrote, which has no space between a name and its value.
+     */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'attachment' AND (
+            id IN (:ids)
+            OR substr(data, instr(data, '"capture_id":"') + 14, 36) IN (:captures)
+            OR substr(data, instr(data, '"blob_sha256":"') + 15, 64) IN (:blobs)
+        ) ORDER BY id
+        """,
+    )
+    fun attachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): List<CachedRow>
+
+    /** The Artifacts about the Item [item] (item:<id>) or one of [blobs] (blob:<sha256>), found as [attachmentsOf] finds. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'artifact' AND (
+            substr(data, instr(data, '"subject_ref":"') + 15, 41) = :item
+            OR substr(data, instr(data, '"subject_ref":"') + 15, 69) IN (:blobs)
+        )
+        """,
+    )
+    fun artifactsOf(item: String, blobs: Collection<String>): List<CachedRow>
 
     @Query("DELETE FROM entity_cache")
     fun clear()
@@ -380,6 +431,17 @@ interface CaptureDao {
     /** Sealed Captures whose capture.commit goes no further by itself. */
     @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state = 'rejected'")
     fun observeNeedingAttention(): Flow<Int>
+
+    /** The drafts that hold [text] of the Captures the Hub was not sent yet: open, on their way, or refused. */
+    @Query(
+        """
+        SELECT c.draft FROM local_capture c WHERE instr(c.draft, :text) > 0 AND (c.seal = 'open' OR EXISTS (
+            SELECT 1 FROM mutation_outbox o
+            WHERE o.entity = 'capture' AND o.entity_id = c.id AND o.state IN ('held', 'pending', 'rejected')
+        ))
+        """,
+    )
+    fun observeUnsentHolding(text: String): Flow<List<String>>
 
     @Query(SUMMARIES)
     fun observeSummaries(): Flow<List<CaptureSummary>>

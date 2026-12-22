@@ -202,7 +202,7 @@ private fun DocumentView(
         }
         Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
         Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
-        is Opening.Open -> PageColumn(now, 0, onPage, modifier)
+        is Opening.Open -> PageColumn(now, first(now.count), onPage, modifier)
     }
 }
 

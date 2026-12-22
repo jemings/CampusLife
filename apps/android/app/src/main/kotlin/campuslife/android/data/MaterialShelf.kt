@@ -66,7 +66,8 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         null
     }
 
-    private fun shelfOf(rows: List<CachedRow>): List<Entry> {
+    /** The files among [rows], with the Captures and the Artifacts of them that are there too. */
+    internal fun shelfOf(rows: List<CachedRow>): List<Entry> {
         val made = rows.filter { it.entity == EntityName.CAPTURE.value }
             .mapNotNull { row -> read(row, Capture.serializer())?.let { it.id to it.createdAt } }
             .toMap()

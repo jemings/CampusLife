@@ -112,6 +112,15 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
 
+    /** One Item: as [observeItems] shows it, and null when it is not here or, as [trashed] tells, is deleted. */
+    data class Held(val item: ItemView?, val trashed: Boolean)
+
+    /** The Item [id] alone, as it changes. */
+    fun observeItem(id: String): Flow<Held> = db.outbox().observeItemLayersOf(id).map { heldOf(id, it) }
+
+    /** What [observeItem] shows now. */
+    fun item(id: String): ItemView? = heldOf(id, db.outbox().itemLayersOf(id)).item
+
     /**
      * The Items a conflict line shows on (#117 decisions 5, 6), each with the keys of [CONFLICT_KEYS] whose latest
      * answered Mutation from this device the Hub answered with that key not written, as long as the Outbox keeps the
@@ -141,11 +150,16 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     }
 
     private fun shownItems(layers: List<ItemLayer>): List<ItemView> =
-        layers.groupBy { it.id }.mapNotNull { (id, rows) ->
-            val base = rows.firstOrNull { it.state == null }?.json
-            val shown = fold(base, rows.mapNotNull { row -> row.state?.let { Layer(row.json, it, row.result) } })
-            shown?.takeUnless { it.deleted }?.let { ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending) }
-        }
+        layers.groupBy { it.id }.mapNotNull { (id, rows) -> heldOf(id, rows).item }
+
+    /** The Item [id] of its cached row and the outbox rows over it, all in [rows]. */
+    private fun heldOf(id: String, rows: List<ItemLayer>): Held {
+        val base = rows.firstOrNull { it.state == null }?.json
+        val shown = fold(base, rows.mapNotNull { row -> row.state?.let { Layer(row.json, it, row.result) } })
+        val item = shown?.takeUnless { it.deleted }
+            ?.let { ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending) }
+        return Held(item, trashed = shown?.deleted == true)
+    }
 
     /** One outbox row laid over the cache; [result] is the answer that ended its sending, if any. */
     private class Layer(val body: String, val state: String, val result: String?) {

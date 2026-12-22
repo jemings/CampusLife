@@ -5,6 +5,7 @@ import campuslife.android.data.MaterialShelf
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** A LectureSession Item; [date] and [courseId] are null when its fields do not read. */
 data class Lecture(val id: String, val title: String, val date: LocalDate?, val courseId: String?)
@@ -17,7 +18,11 @@ data class LectureList(val courses: List<CourseLectures>, val read: FeedRead) {
     companion object {
         /** [titles] are the courses' by id. */
         fun of(lectures: List<Lecture>, titles: Map<String, String>, read: FeedRead): LectureList {
-            return LectureList(emptyList(), read)
+            val latestFirst = compareByDescending<Lecture, LocalDate?>(nullsFirst<LocalDate>()) { it.date }.thenBy { it.title }.thenBy { it.id }
+            val courses = lectures.groupBy { it.courseId?.takeIf(titles::containsKey) }
+                .map { (id, of) -> CourseLectures(id, id?.let(titles::get), of.sortedWith(latestFirst)) }
+                .sortedWith(compareBy<CourseLectures, String?>(nullsLast<String>()) { it.title }.thenBy { it.id.orEmpty() })
+            return LectureList(courses, read)
         }
     }
 }
@@ -73,7 +78,14 @@ sealed interface NoteStatus {
          * those may be what is blocked.
          */
         fun of(summary: JsonObject?, hasNote: Boolean): NoteStatus {
-            return None
+            fun count(state: String): Long = (summary?.get(state) as? JsonPrimitive)?.content?.toLongOrNull() ?: 0
+            return when {
+                listOf("pending", "running", "retry_wait").any { count(it) > 0 } -> Making
+                hasNote -> None
+                count("blocked") > 0 -> Blocked((summary?.get("blocked_reasons") as? JsonObject)?.keys.orEmpty().sorted())
+                count("failed") > 0 -> Failed
+                else -> None
+            }
         }
     }
 }

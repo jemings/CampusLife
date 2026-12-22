@@ -130,6 +130,11 @@ class MaterialsModel(
          */
         data class Cited(val blob: String, override val name: String?, val mediaType: String? = null) : Subject {
             override val key: String get() = CITED + blob
+
+            companion object {
+                /** The Blob of the cited subject whose key is [key]; null for a shelf file's. */
+                fun blobOf(key: String): String? = key.takeIf { it.startsWith(CITED) }?.removePrefix(CITED)
+            }
         }
     }
 
@@ -180,9 +185,14 @@ class MaterialsModel(
     private var largeYes: String? = null
 
     override fun view(entry: MaterialShelf.Entry) {
-        if (entry.material !is Material.Opens || exporting()) return
+        if (entry.material is Material.Opens) view(Subject.Shelved(entry))
+    }
+
+    /** Opens [subject], a shelf file that opens or a cited Blob, at [page]; nothing while another original is being saved. */
+    fun view(subject: Subject, page: Int = 0) {
+        if (exporting()) return
         largeYes = null
-        begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
+        begin(Session(subject, Purpose.View, Step.Fetching(null), page))
     }
 
     /**
@@ -196,8 +206,7 @@ class MaterialsModel(
             synchronized(lock) {
                 if (naming !== coroutineContext.job) return@launch
                 naming = null
-                largeYes = null
-                begin(Session(Subject.Cited(cited.blob, file.name, file.mediaType), Purpose.View, Step.Fetching(null), cited.page))
+                view(Subject.Cited(cited.blob, file.name, file.mediaType), cited.page)
             }
         }
         synchronized(lock) {
@@ -233,11 +242,9 @@ class MaterialsModel(
      * Attachment id while the shelf has it.
      */
     private suspend fun subjectOf(key: String): Subject? =
-        if (key.startsWith(CITED)) {
-            val blob = key.removePrefix(CITED)
-            named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
-        } else {
-            shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
+        when (val blob = Subject.Cited.blobOf(key)) {
+            null -> shelf.first().firstOrNull { it.attachment.id == key }?.let(Subject::Shelved)
+            else -> named(blob).let { Subject.Cited(blob, it.name, it.mediaType) }
         }
 
     override fun fetchLarge() {
