@@ -204,6 +204,25 @@ class LecturesModelTest {
         }
     }
 
+    /** The same file handed out in two lectures is one Blob with two rows: a purge of one deletes no bytes. */
+    @Test
+    fun `a PDF whose row went stays open while another row names the same bytes`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        val same = HubRows.attachment(51, 50, RENDITION, "file", "같은 파일.pdf", "application/pdf")
+        put(HubRows.captured(50, "2026-03-01T00:00:00.000Z", origin = "import"), same)
+        openLecture()
+        model.view(detail { it.files.isNotEmpty() }.files.single())
+        eventually(model.material) { it?.step is Step.Showing }
+
+        gone(HubRows.artifact(12, "rendition", "blob:$DECK", RENDITION))
+        detail { it.files.single().material !is Material.Opens }
+        runBlocking { delay(200) }
+        assertTrue(model.material.value?.step is Step.Showing)
+
+        gone(same)
+        eventually(model.material) { it?.step == Step.Purged }
+    }
+
     /** As a Hub restored from a backup may hold again what it had purged. */
     @Test
     fun `a note purged and at the Hub again is read again`() {
@@ -433,6 +452,20 @@ class LecturesModelTest {
         val shown = eventually(again.material) { it?.step is Step.Showing }
         assertEquals(id(11), shown?.subject?.key)
         assertEquals(Place.Page(5), again.open.value?.material?.place)
+    }
+
+    /** What is told of the place is of what is open, not of the press that opened it. */
+    @Test
+    fun `a slide whose page was not found is still told of in a process after this one`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        for (key in listOf(id(11), "blob:$RENDITION")) {
+            val again = followed()
+            again.restore(OpenLecture(id(1), "3주차", material = OpenMaterial(key, "슬라이드.pptx", Place.Page(0), unfound = 7)))
+
+            eventually(again.material) { it?.step is Step.Showing }
+
+            assertEquals(7L, again.open.value?.material?.unfound)
+        }
     }
 
     @Test
