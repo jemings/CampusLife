@@ -42,18 +42,18 @@ struct AgendaView: View {
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
         .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
-            window.showed(line)
-            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
+            window.showed(window.state.line(over: screen.state))
+            if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line) }
         }
         .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
-            for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
+            for new in lost { announcer.tell(AgendaRows.text(new), once: UUID()) }
         }
     }
 
     /// The sheet is open while the window holds a draft or a form; a pull that closes it ends that one.
     private var sheet: Binding<AgendaSheet?> {
         Binding(
-            get: { ItemEdit(window.state).map(AgendaSheet.edit) ?? window.state.new.map(AgendaSheet.new) },
+            get: { window.state.new.map(AgendaSheet.new) },
             set: { if $0 == nil { window.closeSheet() } }
         )
     }

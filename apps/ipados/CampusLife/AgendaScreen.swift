@@ -43,7 +43,7 @@ final class AgendaScreen: ObservableObject {
     /// Takes the model's state as it is now, not the one a change came with: a later change may have come first.
     private func take() {
         state = model.state
-        if !state.isStoring {
+        if state.storing.isEmpty {
             held?.end()
             held = nil
         } else if held == nil {

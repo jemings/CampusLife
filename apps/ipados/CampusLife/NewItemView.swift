@@ -34,7 +34,6 @@ struct NewItemSheet: View {
                 .disabled(new.saving == .storing)
             }
             .safeAreaInset(edge: .bottom) { answer }
-            .keepsText(new.isTyped)
             .navigationTitle("새 항목")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -45,7 +44,6 @@ struct NewItemSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("만들기") { window.saveNew() }
-                        .disabled(new.saving == .storing)
                         .accessibilityIdentifier("new.save")
                 }
             }
@@ -55,11 +53,7 @@ struct NewItemSheet: View {
             }
         }
         // Held on the sheet's root, around its NavigationStack.
-        .interactiveDismissDisabled(new.isTyped)
         // Not of the trouble: a save may fail again before the form was drawn as storing.
-        .onChange(of: new.misses) {
-            if let trouble = Self.trouble(new) { announcer.tell(trouble, once: UUID()) }
-        }
     }
 
     // MARK: one Item
@@ -119,7 +113,7 @@ struct NewItemSheet: View {
                 ForEach(1...7, id: \.self) { weekday in
                     Toggle(Self.weekdays[weekday - 1], isOn: Binding(
                         get: { draft.weekdays.contains(weekday) },
-                        set: { isOn in window.fill { if isOn { $0.weekdays.insert(weekday) } else { $0.weekdays.remove(weekday) } } }
+                        set: { isOn in window.fill { if isOn { $0.weekdays.insert(weekday % 7 + 1) } else { $0.weekdays.remove(weekday) } } }
                     ))
                     .toggleStyle(.button)
                     .frame(maxWidth: .infinity)
