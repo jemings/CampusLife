@@ -1,0 +1,36 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "create",
+  "entity": "item",
+  "id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "data": {
+    "kind": "flashcard",
+    "title": "연결 리스트 맨 앞에 삽입하는 시간은?",
+    "body": "머리 포인터만 바꿉니다.",
+    "fields": {
+      "course_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+      "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "refs": [
+        {
+          "key": "1",
+          "locators": [
+            {
+              "v": 1,
+              "kind": "slide",
+              "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+              "slide": 3
+            }
+          ]
+        }
+      ],
+      "mcq": {
+        "choices": [
+          "O(1)",
+          "O(log n)",
+          "O(n)"
+        ],
+        "answer": 3
+      }
+    }
+  }
+}

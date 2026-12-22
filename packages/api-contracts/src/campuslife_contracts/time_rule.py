@@ -22,7 +22,7 @@ OPERATIONS = ("expand",)
 
 
 @cache
-def _zone(name: str) -> ZoneInfo:
+def read_zone(name: str) -> ZoneInfo:
     # The PyPI tzdata package, as rule tz_exists judges zones by, so every platform reads the same transitions.
     with files("tzdata").joinpath("zoneinfo", *name.split("/")).open("rb") as data:
         return ZoneInfo.from_file(data, key=name)
@@ -60,7 +60,7 @@ def expand_time_rule(rule: dict) -> list[dict[str, str]]:
     An occurrence whose start or end falls outside the instant's years 0001-9999 is left out, and one a skipped day
     moves onto another's start and end is that one (Pacific/Apia's 2011-12-30).
     """
-    zone = _zone(rule["tz"])
+    zone = read_zone(rule["tz"])
     weekdays = set(rule["weekdays"])
     day, last = date.fromisoformat(rule["from_date"]), date.fromisoformat(rule["until_date"])
     occurrences: set[tuple[datetime, datetime]] = set()
