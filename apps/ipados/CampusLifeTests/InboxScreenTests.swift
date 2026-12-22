@@ -207,7 +207,7 @@ final class InboxScreenTests {
         #expect(screen.waiting == 4)
 
         screen.accept(try card(screen, decided))
-        screen.make(try #require(screen.captures.first { $0.id == made }), title: "공지", kind: .announcement)
+        screen.make(made, title: "공지", kind: .announcement) { _ in }
 
         #expect(screen.waiting == 2)
     }
