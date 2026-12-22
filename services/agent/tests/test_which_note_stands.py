@@ -448,6 +448,20 @@ async def test_files_read_by_two_notes_and_by_no_one_note_are_written_together(t
         assert it.sent == ["A B", "A C", "A B C"] and await it.current() == "A B C"
 
 
+async def test_of_two_notes_a_file_held_one_goes_as_it_is_allowed(tmp_path, monkeypatch):
+    """B's policy held the note of A and B, then the one of A, B and C."""
+    async with lecture(tmp_path) as it:
+        await held_by_a_file(it, monkeypatch)
+        await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+        await it.add("C")
+        await it.plan()
+        await tightened(it)
+        await it.hub.settle()
+        await allowed(it)
+        await it.hub.settle()
+        assert it.sent.count("A B C") == 1 and "A B" not in it.sent and await it.current() == "A B C"
+
+
 async def test_a_note_the_allow_list_held_ends_as_the_note_of_what_came_since_goes(tmp_path, monkeypatch):
     async with lecture(tmp_path) as it:
         await planned(it, monkeypatch)
