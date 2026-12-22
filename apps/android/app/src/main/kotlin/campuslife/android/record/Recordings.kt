@@ -92,7 +92,10 @@ class Recordings(
 
     private val failing = MutableStateFlow<List<String>>(emptyList())
 
-    /** The Captures of recordings that could not be sealed, such as on a full disk; their folders stay to try again. */
+    /**
+     * The Captures of recordings that could not be sealed, such as on a full disk or as their journal failed to be read;
+     * their folders stay to try again.
+     */
     val unsealed: StateFlow<List<String>> = failing.asStateFlow()
 
     /**
@@ -149,7 +152,7 @@ class Recordings(
                     // The failure to report is the one that ended the start.
                 }
             }
-            finish(captureId, dir, timeline = null)
+            finish(captureId, dir) { recording.journal }
             throw failure
         }
         return captureId
@@ -241,11 +244,9 @@ class Recordings(
         val dead = (folders + captures.openIds(OriginType.RECORD)).toSortedSet() - setOfNotNull(live?.captureId)
         for (captureId in dead) {
             val dir = File(root, captureId)
-            val journal = readJournal(dir)
-            val sealed = finish(captureId, dir, journal?.timeline())
-            if (sealed != null && journal != null) {
-                remember { it + Recovered(sealed, journal.courseId, journal.startedAt) }
-            }
+            val sealed = finish(captureId, dir) { readJournal(dir) } ?: continue
+            val journal = sealed.journal ?: continue
+            remember { it + Recovered(sealed.captureId, journal.courseId, journal.startedAt) }
         }
     }
 
@@ -313,27 +314,31 @@ class Recordings(
         // The system silences a recording, not the microphone: the next recording starts unsilenced (calls are read
         // again as it starts).
         silencing = false
-        finish(recording.captureId, recording.dir, recording.journal.timeline())
+        finish(recording.captureId, recording.dir) { recording.journal }
     }
+
+    /** A Capture sealed here, and the [journal] it was sealed from, null when that was absent or damaged. */
+    private class Sealed(val captureId: String, val journal: Journal?)
 
     /**
      * Seals the recording in [dir], started as [captureId], and deletes [dir]. Returns the Capture sealed here, or null
      * when none was. One that fails, as on a full disk, keeps [dir] for the next [recover] and is named in [unsealed];
-     * the failure goes no further.
+     * the failure goes no further. [journal] is asked once, and only when there is something to seal: a folder that is
+     * only to be deleted goes whether or not its journal can be read.
      */
-    private fun finish(captureId: String, dir: File, timeline: Timeline?): String? = try {
-        seal(captureId, dir, timeline).also { failing.value -= captureId }
+    private fun finish(captureId: String, dir: File, journal: () -> Journal?): Sealed? = try {
+        seal(captureId, dir, journal).also { failing.value -= captureId }
     } catch (failure: Exception) {
         Log.w(TAG, "recording $captureId is not sealed yet", failure)
         if (captureId !in failing.value) failing.value += captureId
         null
     }
 
-    private fun seal(captureId: String, dir: File, timeline: Timeline?): String? {
+    private fun seal(captureId: String, dir: File, journal: () -> Journal?): Sealed? {
         val sealed = when (captures.sealOf(captureId)) {
-            Seal.OPEN -> sealOpen(captureId, dir, timeline)
+            Seal.OPEN -> sealOpen(captureId, dir, journal)
             Seal.SEALED -> null
-            null -> revive(dir, timeline)
+            null -> revive(dir, journal)
         }
         delete(dir)
         return sealed
@@ -343,17 +348,20 @@ class Recordings(
      * Adds the segments in [dir] the open Capture does not hold yet, in order and numbered from 0, and seals it; drops a
      * Capture that has none, which the Hub would refuse.
      */
-    private fun sealOpen(captureId: String, dir: File, timeline: Timeline?): String? {
-        val segments = segments(dir, readJournal(dir))
-        // A partial seal goes on from the segments added; the Capture may hold photos too (D15).
-        val held = captures.nextSeq(captureId, AttachmentRole.AUDIO_SEGMENT)
-        if (segments.isEmpty() && captures.fileCount(captureId) == 0) {
+    private fun sealOpen(captureId: String, dir: File, journal: () -> Journal?): Sealed? {
+        val sound = soundFiles(dir)
+        if (sound.isEmpty() && captures.fileCount(captureId) == 0) {
             captures.discard(captureId)
             return null
         }
-        for (segment in segments.drop(held.toInt())) segment.open().use { captures.addFile(captureId, it, segment.file) }
-        captures.seal(captureId, timeline)
-        return captureId
+        val kept = journal()
+        // A partial seal goes on from the segments added; the Capture may hold photos too (D15).
+        val held = captures.nextSeq(captureId, AttachmentRole.AUDIO_SEGMENT)
+        for (segment in segments(sound, kept).drop(held.toInt())) {
+            segment.open().use { captures.addFile(captureId, it, segment.file) }
+        }
+        captures.seal(captureId, kept?.timeline())
+        return Sealed(captureId, kept)
     }
 
     /**
@@ -362,21 +370,22 @@ class Recordings(
      * gone too, and the Hub refuses a link to an Item it does not have. Its note tells the user which recording it is,
      * and it was made when the recording started, as any recording's Capture is, if the journal says when.
      */
-    private fun revive(dir: File, timeline: Timeline?): String? {
-        val journal = readJournal(dir)
-        val segments = segments(dir, journal)
-        if (segments.isEmpty()) return null
+    private fun revive(dir: File, journal: () -> Journal?): Sealed? {
+        val sound = soundFiles(dir)
+        if (sound.isEmpty()) return null
         val captureId = revivedAs(dir)
         if (captures.sealOf(captureId) != null) return null
+        val kept = journal()
         Log.w(TAG, "recording ${dir.name} has no capture; it is revived as $captureId")
-        return captures.capture(
+        captures.capture(
             Origin(OriginType.RECORD),
-            segments,
-            userNote = revivedNote(journal?.startedAt),
-            timeline = timeline,
+            segments(sound, kept),
+            userNote = revivedNote(kept?.startedAt),
+            timeline = kept?.timeline(),
             id = captureId,
-            createdAt = journal?.startedAt,
+            createdAt = kept?.startedAt,
         )
+        return Sealed(captureId, kept)
     }
 
     private fun revivedNote(startedAt: Instant?): String =
@@ -397,13 +406,16 @@ class Recordings(
         return paired?.takeIf(::isUuid) ?: CaptureOutbox.newId().also { replace(pair, it) }
     }
 
+    /** The segment files in [dir] that hold sound, in order. */
+    private fun soundFiles(dir: File): List<File> = segmentFiles(dir).sortedBy { it.name }.filter { Files.size(it.toPath()) > 0 }
+
     /**
-     * The segments in [dir] that hold sound, in order and numbered from 0. Without a [journal] the course's policy is
-     * unknown: they get the most restrictive one, which the user can lift later.
+     * The segments of [sound], numbered from 0. Without a [journal] the course's policy is unknown: they get the most
+     * restrictive one, which the user can lift later.
      */
-    private fun segments(dir: File, journal: Journal?): List<CaptureOutbox.Incoming> {
+    private fun segments(sound: List<File>, journal: Journal?): List<CaptureOutbox.Incoming> {
         val policy = journal?.cloudPolicy ?: CloudPolicy.BLOCKED
-        return segmentFiles(dir).sortedBy { it.name }.filter { Files.size(it.toPath()) > 0 }.mapIndexed { index, file ->
+        return sound.mapIndexed { index, file ->
             val segment = CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = index.toLong())
             CaptureOutbox.Incoming({ file.inputStream() }, segment)
         }
@@ -437,14 +449,24 @@ class Recordings(
         dir.deleteRecursively()
     }
 
-    private fun readJournal(dir: File): Journal? = try {
-        Journal.read(File(dir, JOURNAL).readText())
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
-    } catch (_: NoSuchElementException) {
-        null
+    /**
+     * The journal in [dir], or null when there is none to go by, now or later: it is absent or damaged. One that is there
+     * and fails to be read throws, as the next read may give it.
+     */
+    private fun readJournal(dir: File): Journal? {
+        // Not File.readText, which reports a file that cannot be opened as one that is not there.
+        val bytes = try {
+            Files.readAllBytes(File(dir, JOURNAL).toPath())
+        } catch (_: NoSuchFileException) {
+            return null
+        }
+        return try {
+            Journal.read(String(bytes, Charsets.UTF_8))
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: NoSuchElementException) {
+            null
+        }
     }
 
     private fun readRecovered(): List<Recovered> = try {
