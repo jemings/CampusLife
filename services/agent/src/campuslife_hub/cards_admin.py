@@ -169,7 +169,7 @@ def _front(card: dict) -> str:
     return f'<p class="answer"><strong>{escape(card["title"])}</strong></p>{listed}'
 
 
-def _back(snap: Snapshot, card: dict, quotes: Mapping[str, list[str]]) -> str:
+def _back(snap: Snapshot, card: dict, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     mcq, body = card["fields"].get("mcq"), card.get("body")
     said = [f"<p>{mcq['answer'] + 1}. {escape(mcq['choices'][mcq['answer']])}</p>"] if mcq else []
     if body:
@@ -183,7 +183,7 @@ def _locators(card: dict) -> list[dict]:
     return [locator for ref in refs_of(card) for locator in ref["locators"]]
 
 
-def _card_page(snap: Snapshot, review: _Review, card: Card, quotes: Mapping[str, list[str]]) -> str:
+def _card_page(snap: Snapshot, review: _Review, card: Card, quotes: Mapping[str, list[evidence.Quote]]) -> str:
     card_id = card.item["id"]
     course = _title(snap, card.course)
     parts = [f"<p><small>{escape(course)}</small></p>" if course else "", _front(card.item)]
