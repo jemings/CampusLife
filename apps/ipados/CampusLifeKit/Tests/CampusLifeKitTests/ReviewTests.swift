@@ -129,6 +129,28 @@ final class ReviewTests {
         #expect(now.card(dismissed)?.decision == .dismissed)
     }
 
+    @Test func anAcceptedCardLeadsToTheItemItMadeOrPatchedWhetherOrNotThisDeviceHasIt() throws {
+        let made = UUID().uuidString.lowercased()
+        let new = Self.create("과제 2", "assignment")
+        let patch = #"{"entity":"item","id":"\#(Self.item)","set":{"due_at":{"from":null,"to":"2026-03-23T14:59:00.000Z"}}}"#
+        let created = try hubHas(Self.suggestion(new))
+        let patched = try hubHas(Self.suggestion(patch, action: "patch_item"))
+        let dismissed = try hubHas(Self.suggestion(patch, action: "patch_item"))
+        #expect(try review.accept(created))
+        #expect(try review.accept(patched))
+        #expect(try review.dismiss(dismissed))
+        #expect(try [created, patched, dismissed].map { try review.shown().card($0)?.acceptedItemID } == [nil, nil, nil])
+
+        try answerAll(.applied)
+        try pull([
+            try change(.suggestion, Self.suggestion(new, id: created, state: "accepted", created: made)),
+            try change(.suggestion, Self.suggestion(patch, action: "patch_item", id: patched, state: "accepted")),
+            try change(.suggestion, Self.suggestion(patch, action: "patch_item", id: dismissed, state: "dismissed")),
+        ])
+
+        #expect(try [created, patched, dismissed].map { try review.shown().card($0)?.acceptedItemID } == [made, Self.item, nil])
+    }
+
     @Test func aDecisionAnotherDeviceBeatShowsTheHubsDecisionOnceThePullBringsIt() throws {
         let id = try hubHas(Self.suggestion(Self.create("과제 2", "assignment")))
 

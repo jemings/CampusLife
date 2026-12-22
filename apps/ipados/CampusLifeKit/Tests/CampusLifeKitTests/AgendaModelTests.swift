@@ -1,0 +1,448 @@
+import Foundation
+import Testing
+import Wire
+
+@testable import CampusLifeKit
+
+/// "할 일" as its windows observe it (#117 decisions 3 to 5, #176 decisions 1 and 4): the check, its seen, 되돌리기, the turn
+/// of the day and what two windows share; case for case with Android's AgendaModelTest where it has the case.
+final class AgendaModelTests {
+    typealias F = StoreFixture
+
+    static let task = "11111111-0000-4000-8000-000000000001"
+    static let done = "11111111-0000-4000-8000-000000000002"
+    static let other = "11111111-0000-4000-8000-000000000003"
+    static let exam = "11111111-0000-4000-8000-000000000004"
+    static let assignment = "11111111-0000-4000-8000-000000000005"
+    static let course = "0b6c8f2e-3d4a-4e5b-9c6d-7e8f9a0b1c2d"
+    static let progress = "fields.progress"
+
+    /// The store as a pass holds it. Of those that wait for it, the last to come gets it first: a lock promises no order.
+    final class HeldGate: StoreGate, @unchecked Sendable {
+        private let condition = NSCondition()
+        private var held = false
+        private var waiting: [Int] = []
+        private var came = 0
+
+        func hold() {
+            condition.lock()
+            held = true
+            condition.unlock()
+        }
+
+        func release() {
+            condition.lock()
+            held = false
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        /// Whether count wait at once before the time is over.
+        func waits(for count: Int, seconds: TimeInterval) -> Bool {
+            condition.lock()
+            defer { condition.unlock() }
+            let end = Date().addingTimeInterval(seconds)
+            while waiting.count < count {
+                guard condition.wait(until: end) else { return waiting.count >= count }
+            }
+            return true
+        }
+
+        func betweenPasses<T>(_ body: () throws -> T) throws -> T {
+            condition.lock()
+            came += 1
+            let me = came
+            waiting.append(me)
+            condition.broadcast()
+            while held || waiting.max() != me { condition.wait() }
+            held = true
+            waiting.removeAll { $0 == me }
+            condition.unlock()
+            defer { release() }
+            return try body()
+        }
+    }
+
+    let store: StoreFixture
+    let gate = HeldGate()
+    let timer = ManualTimer()
+    let work: OrderedStoreWork
+    let model: AgendaModel
+    let window: AgendaWindow
+    private var rev: Int64 = 0
+
+    /// Wednesday 2026-03-04 10:00 in Seoul.
+    init() throws {
+        let store = try StoreFixture(clock: "2026-03-04T01:00:00.000Z")
+        try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
+        self.store = store
+        let clock = store.clock
+        work = OrderedStoreWork(gate: gate)
+        model = AgendaModel(data: store.items, work: work, now: { clock.now }, timer: timer)
+        window = model.window()
+    }
+
+    // MARK: the check and its seen
+
+    @Test func aCheckSendsCompletedOverTheProgressTheRowShowedAndShowsCheckedAndPendingUntilAnswered() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+
+        window.check(try row(Self.task))
+        work.idle()
+
+        #expect(try sent() == [set("in_progress", "completed")])
+        let shown = try row(Self.task)
+        #expect(shown.checked)
+        #expect(shown.pending)
+        #expect(model.state.storing.isEmpty)
+    }
+
+    /// D18: the check's seen is what the row showed the user, so a value that arrived since shows as a conflict.
+    @Test func aCheckSendsAsSeenTheProgressTheRowShowedNotOneThatArrivedAfterItWasDrawn() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let drawn = try row(Self.task)
+        try pull(task(Self.task, "보고서", "blocked"))
+        #expect(try row(Self.task).progress == .blocked)
+
+        window.check(drawn)
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed")])
+    }
+
+    @Test func undoRightAfterACheckPutsBackTheProgressShownOverTheCompletedItWrote() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        window.check(try row(Self.task))
+        work.idle()
+
+        window.undoCheck()
+        #expect(window.state.lastCheck == nil)
+        work.idle()
+
+        #expect(try sent() == [set("in_progress", "completed"), set("completed", "in_progress")])
+        #expect(try row(Self.task).progress == .inProgress)
+    }
+
+    @Test func undoOfAnAssignmentThatHadNoProgressTakesTheProgressAwayAgain() throws {
+        try pull(item(Self.assignment, "과제", "assignment", fields: ["course_id": .string(Self.course)]))
+        window.check(try row(Self.assignment))
+        work.idle()
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set(nil, "completed"), set("completed", nil)])
+        #expect(try row(Self.assignment).shownProgress == .null)
+    }
+
+    @Test func uncheckingLaterSendsPlannedOverCompletedAndLeavesNothingToTakeBack() throws {
+        try pull(task(Self.task, "보고서", "completed"))
+
+        window.uncheck(try row(Self.task))
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("completed", "planned")])
+        #expect(try row(Self.task).progress == .planned)
+        #expect(window.state.lastCheck == nil)
+    }
+
+    @Test func aCancelledRowAKindWithoutProgressAndARowAlreadyCheckedTakeNoCheck() throws {
+        try pull(
+            task(Self.task, "취소한 일", "cancelled"), item(Self.exam, "중간고사", "exam", fields: ["course_id": .string(Self.course)]),
+            task(Self.done, "끝낸 일", "completed")
+        )
+
+        window.check(try row(Self.task))
+        window.check(try row(Self.exam))
+        window.check(try row(Self.done))
+        window.uncheck(try row(Self.task))
+        work.idle()
+
+        #expect(try sent().isEmpty)
+        #expect(window.state.lastCheck == nil)
+    }
+
+    // MARK: writes that wait for a pass (#176 decision 4)
+
+    /// Until the pass lets the store go the row is drawn as before; the writes are stored in the order they were tapped,
+    /// each over the one before it.
+    @Test func aCheckAndItsUndoTappedWhileAPassHoldsTheStoreAreStoredInThatOrder() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        let drawn = try row(Self.task)
+        gate.hold()
+
+        window.check(drawn)
+        window.undoCheck()
+        #expect(model.state.storing == [Self.task])
+        #expect(try row(Self.task) == drawn)
+        #expect(!gate.waits(for: 2, seconds: 0.5))
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("in_progress", "completed"), set("completed", "in_progress")])
+        #expect(model.state.storing.isEmpty)
+    }
+
+    /// The box of a row not drawn again yet, tapped twice, asks for one thing.
+    @Test func aRowTappedAgainBeforeItIsDrawnAgainWritesOverThisDevicesOwnWrite() throws {
+        try pull(task(Self.task, "보고서", "completed"))
+        let drawn = try row(Self.task)
+        gate.hold()
+
+        window.uncheck(drawn)
+        window.uncheck(drawn)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("completed", "planned")])
+    }
+
+    /// The same row in two windows: the second window's check goes over the first's, not over what both still show.
+    @Test func aCheckInASecondWindowOfARowNotDrawnAgainYetAddsNothing() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let second = model.window()
+        let drawn = try row(Self.task)
+        gate.hold()
+
+        window.check(drawn)
+        second.check(drawn)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed")])
+    }
+
+    /// Once drawn again the row's own value is the seen, another device's included.
+    @Test func aRowDrawnAfterThisDevicesWriteIsWrittenOverAsItShows() throws {
+        try pull(task(Self.task, "보고서", "in_progress"))
+        window.check(try row(Self.task))
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "blocked"))
+
+        window.check(try row(Self.task))
+        work.idle()
+
+        #expect(try sent() == [set("blocked", "completed")])
+    }
+
+    // MARK: a write that is not stored (#205)
+
+    @Test func aCheckTheStoreFailsLeavesTheRowAsItWasTakesUndoAwayAndSaysSoAndTheNextCheckEndsTheLine() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let drawn = try row(Self.task)
+        try store.db.connection.execute(script: """
+            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            """)
+
+        window.check(drawn)
+        work.idle()
+
+        #expect(model.state.checkFailed)
+        #expect(window.state.lastCheck == nil)
+        #expect(try sent().isEmpty)
+        #expect(try !row(Self.task).checked)
+        #expect(model.state.storing.isEmpty)
+
+        try store.db.connection.execute(script: "DROP TRIGGER full;")
+        window.check(drawn)
+        #expect(!model.state.checkFailed)
+        work.idle()
+        #expect(!model.state.checkFailed)
+        #expect(try sent() == [set("planned", "completed")])
+    }
+
+    /// Gone from this device since it was drawn: the row goes, which says enough.
+    @Test func aCheckOfAnItemThatWentToTheTrashMeanwhileWritesNothingAndIsNoFailure() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let drawn = try row(Self.task)
+        try pull(Change(entity: .item, id: Self.task, rev: rev + 1, deleted: true))
+
+        window.check(drawn)
+        work.idle()
+
+        #expect(!model.state.checkFailed)
+        #expect(window.state.lastCheck == nil)
+        #expect(try sent().isEmpty)
+        #expect(model.state.list?.rows.isEmpty == true)
+    }
+
+    // MARK: what each window has of its own (#176 decision 1)
+
+    @Test func theItemOpenAndTheCheckToTakeBackAreEachWindowsOwnAndTheListIsShared() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "in_progress"))
+        let second = model.window()
+
+        window.open(Self.task)
+        #expect(second.state.openItem == nil)
+        second.open(Self.other)
+        #expect(window.state.openItem == Self.task)
+        window.close()
+        #expect(window.state.openItem == nil)
+        #expect(second.state.openItem == Self.other)
+
+        window.check(try row(Self.task))
+        #expect(second.state.lastCheck == nil)
+        second.check(try row(Self.other))
+        second.undoCheck()
+        #expect(window.state.lastCheck?.row.itemID == Self.task)
+        window.leave()
+        work.idle()
+
+        #expect(try row(Self.task).checked)
+        #expect(try row(Self.other).progress == .inProgress)
+        #expect(try sent() == [set("planned", "completed"), set("in_progress", "completed"), set("completed", "in_progress")])
+    }
+
+    @Test func anItemShowsAsTheDeviceHasItAndAsMissingWhenItDoesNot() throws {
+        #expect(model.state.shown(Self.task) == .reading)
+        try pull(task(Self.task, "보고서", "planned"))
+
+        guard case .here(let shown) = model.state.shown(Self.task) else {
+            Issue.record("the Item does not show")
+            return
+        }
+        #expect(shown.title == "보고서")
+        #expect(model.state.shown(Self.other) == .missing)
+    }
+
+    // MARK: the clock
+
+    @Test func todayIsTheInjectedClocksDayInSeoul() throws {
+        let late = try AgendaModel(
+            data: store.items, work: work, now: { [at = try Instant(parsing: "2026-03-04T15:00:00.000Z")] in at }, timer: timer
+        )
+        try pull(
+            task(Self.task, "자정 전", "planned", due: "2026-03-04T14:59:59.999Z"), task(Self.other, "자정", "planned", due: "2026-03-04T15:00:00.000Z")
+        )
+        late.reload()
+        work.idle()
+
+        #expect(buckets(model) == [.today: [Self.task], .thisWeek: [Self.other]])
+        #expect(buckets(late) == [.past: [Self.task], .today: [Self.other]])
+    }
+
+    /// One model across Seoul midnight buckets the list anew with no data change.
+    @Test func theSameModelBucketsTheListAnewAtSeoulMidnightWithNothingElseChanged() throws {
+        try pull(
+            task(Self.task, "오늘 23:59", "planned", due: "2026-03-04T14:59:00.000Z"),
+            task(Self.other, "내일", "planned", due: "2026-03-05T01:00:00.000Z")
+        )
+        try pass(milliseconds: 14 * 3_600_000 - 1)
+        #expect(buckets(model) == [.today: [Self.task], .thisWeek: [Self.other]])
+
+        try pass(milliseconds: 1)
+        #expect(buckets(model) == [.past: [Self.task], .today: [Self.other]])
+
+        try pass(milliseconds: 86_400_000)
+        #expect(buckets(model) == [.past: [Self.task, Self.other]])
+    }
+
+    /// An iPad asleep runs the midnight timer late, and a clock set by hand runs none: the list looked at again reads the
+    /// day from the clock.
+    @Test func lookingAgainReadsTheDayFromTheClockThoughNoTimerRan() throws {
+        try pull(task(Self.task, "오늘 23:59", "planned", due: "2026-03-04T14:59:00.000Z"))
+        #expect(buckets(model) == [.today: [Self.task]])
+
+        try store.clock.advance(milliseconds: 14 * 3_600_000)
+        model.lookAgain()
+
+        #expect(buckets(model) == [.past: [Self.task]])
+        #expect(model.state.today == (try CalendarDate(parsing: "2026-03-05")))
+    }
+
+    @Test func undoLastsAWhileAfterTheCheckAndGoesWithTheScreenOrTheNextCheck() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+
+        window.check(try row(Self.task))
+        try pass(milliseconds: 9_999)
+        #expect(window.state.lastCheck?.row.itemID == Self.task)
+        try pass(milliseconds: 1)
+        #expect(window.state.lastCheck == nil)
+
+        window.check(try row(Self.other))
+        #expect(window.state.lastCheck?.row.itemID == Self.other)
+        window.leave()
+        #expect(window.state.lastCheck == nil)
+    }
+
+    /// The timer of the first check does not end the second's while.
+    @Test func theNextChecksUndoLastsItsOwnWhile() throws {
+        try pull(task(Self.task, "보고서", "planned"), task(Self.other, "읽기", "planned"))
+
+        window.check(try row(Self.task))
+        try pass(milliseconds: 6_000)
+        window.check(try row(Self.other))
+        try pass(milliseconds: 6_000)
+
+        #expect(window.state.lastCheck?.row.itemID == Self.other)
+    }
+
+    @Test func anUndoPressedAfterItsWhileOnTheClockSendsNothingThoughTheTimerHasNotRun() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.check(try row(Self.task))
+
+        try store.clock.advance(milliseconds: 10_000)
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed")])
+        #expect(window.state.lastCheck == nil)
+    }
+
+    // MARK: -
+
+    /// The clock and the timer both go on.
+    private func pass(milliseconds: Int64) throws {
+        try store.clock.advance(milliseconds: milliseconds)
+        timer.advance(by: milliseconds)
+    }
+
+    /// What the Hub sent, stored and read by the model.
+    private func pull(_ changes: Change...) throws {
+        rev = changes.map(\.rev).max() ?? rev
+        try store.sync.beginPull()
+        try store.sync.applyPage(store.lastPage(cursor: rev, changes))
+        model.reload()
+        work.idle()
+    }
+
+    private func answerAll() throws {
+        try store.sync.onResults(try store.batch().map { MutationResult(mutationID: $0, result: .applied) })
+    }
+
+    private func row(_ id: String) throws -> AgendaList.Row {
+        try #require(model.state.list?.rows.first { $0.itemID == id })
+    }
+
+    private func buckets(_ model: AgendaModel) -> [AgendaList.Bucket: [String]] {
+        (model.state.list?.buckets ?? [:]).mapValues { $0.map(\.itemID) }
+    }
+
+    /// The set of each patch that waits for the Hub, in the order it goes out.
+    private func sent() throws -> [[String: SetEntry]] {
+        try store.db.outboxRows(in: [.pending]).sorted { $0.seq < $1.seq }.compactMap { row in
+            guard case .patch(let patch) = try WireJSON.decode(Mutation.self, from: Data(row.body.utf8)) else { return nil }
+            return patch.set
+        }
+    }
+
+    private func set(_ seen: String?, _ to: String?) -> [String: SetEntry] {
+        [Self.progress: SetEntry(seen: .value(seen.map(JSONValue.string) ?? .null), to: to.map(JSONValue.string) ?? .null)]
+    }
+
+    private func task(_ id: String, _ title: String, _ progress: String, due: String = "2026-03-05T01:00:00.000Z") -> Change {
+        item(id, title, "task", due: due, fields: ["progress": .string(progress)])
+    }
+
+    private func item(
+        _ id: String, _ title: String, _ kind: String, due: String = "2026-03-05T01:00:00.000Z", fields: [String: JSONValue]
+    ) -> Change {
+        rev += 1
+        return Change(entity: .item, id: id, rev: rev, deleted: false, data: [
+            "id": .string(id), "kind": .string(kind), "schema_version": .integer(1), "title": .string(title), "due_at": .string(due),
+            "fields": .object(fields), "rev": .integer(rev),
+        ])
+    }
+}

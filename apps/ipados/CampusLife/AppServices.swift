@@ -21,6 +21,10 @@ final class AppServices {
     let inbox: InboxScreen
     let notes: NotesScreen
     let lectures: LecturesScreen
+    /// "할 일" (#176): what its windows show alike.
+    let agenda: AgendaScreen
+    /// The way from a tapped notification to its Item.
+    let routes: ItemRoutes
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
@@ -38,9 +42,12 @@ final class AppServices {
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
     /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
-    /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b).
+    /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b). now and timer:
+    /// the clock "할 일" reads today from, and what runs its midnight.
     init(
         parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
+        routes: ItemRoutes = AlarmPresenter.shared.routes, now: @escaping @Sendable () -> Instant = { Instant.current() },
+        timer: any PassTimer = QueueTimer(),
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -56,6 +63,8 @@ final class AppServices {
         )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         lectures = LecturesScreen(link: link, files: parts.materials)
+        agenda = AgendaScreen(model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer))
+        self.routes = routes
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(
@@ -122,7 +131,7 @@ final class AppServices {
     /// The services of a launch on its parts, with its passes started. A file another app opened in this one while it
     /// was not running, or one a launch that ended left, is taken now.
     static func started(_ parts: Parts, _ launch: Launch, wake: Wake = .shared) -> AppServices {
-        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake)
+        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake, now: launch.now)
         services.took = launch.took
         launch.started(parts)
         services.capture.takeInbox()
@@ -200,6 +209,8 @@ struct Launch {
     var picks: [URL]? = nil
     /// The day the import sheet starts on in a UI test (-UITestHubDay); nil for today.
     var firstDay: Date? = nil
+    /// The clock "할 일" reads today from; a UI test's starts at -UITestHubNow.
+    var now: @Sendable () -> Instant = { Instant.current() }
 
     static func current() throws -> Launch {
         #if DEBUG
@@ -207,7 +218,7 @@ struct Launch {
             return try UITestHub.launch(
                 scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"),
                 picks: UserDefaults.standard.string(forKey: "UITestHubPicks"),
-                day: UserDefaults.standard.string(forKey: "UITestHubDay")
+                day: UserDefaults.standard.string(forKey: "UITestHubDay"), now: UserDefaults.standard.string(forKey: "UITestHubNow")
             )
         }
         #endif

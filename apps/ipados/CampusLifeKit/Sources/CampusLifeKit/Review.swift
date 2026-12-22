@@ -53,6 +53,9 @@ public final class Review: @unchecked Sendable {
         public let patchedTitle: String?
 
         public var id: String { suggestion.id }
+
+        /// The Item an accepted card leads to.
+        public var acceptedItemID: String? { nil }
     }
 
     /// The Inbox as shown: the cards of the open Suggestions and the unclassified captures, each the last written first,

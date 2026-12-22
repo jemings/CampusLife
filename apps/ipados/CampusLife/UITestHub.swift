@@ -55,6 +55,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let fork = "d4f6b8d0-2e4a-4c6e-a8c0-e2a4c6e8a0c2"
     static let currentFork = "e5a7c9e1-3f5b-4d7f-9b1d-3f5b7d9f1b3d"
     static let photo = "f6b8d0f2-4a6c-4e8a-8c2e-4a6c8e0a2c4e"
+    static let task = "07c9e1a3-5b7d-4f9b-8d3f-5b7d9f1b3d5f"
 
     private struct Row {
         let entity: String
@@ -92,7 +93,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     /// The launch a scenario makes: a fresh folder, a Keychain service no other launch uses, this Hub behind every
     /// transport, and for "seeded" a pairing as soon as the passes can run.
     /// day (-UITestHubDay, YYYY-MM-DD): the day the import sheet starts on, noon of it in Asia/Seoul.
-    static func launch(_ name: String, trouble named: String?, picks: String? = nil, day: String? = nil) throws -> Launch {
+    /// now (-UITestHubNow, an instant): what the clock of "할 일" reads at the launch; it goes on from there.
+    static func launch(
+        _ name: String, trouble named: String?, picks: String? = nil, day: String? = nil, now: String? = nil
+    ) throws -> Launch {
         guard let scenario = Scenario(rawValue: name) else { throw OpenFailure(description: "no UI test scenario \(name)") }
         let trouble = try named.map { named in
             guard let trouble = Trouble(rawValue: named) else { throw OpenFailure(description: "no UI test trouble \(named)") }
@@ -112,6 +116,11 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             guard let noon = Self.noon(day) else { throw OpenFailure(description: "no UI test day \(day)") }
             return noon
         }
+        var clock: @Sendable () -> Instant = { Instant.current() }
+        if let now {
+            let ahead = try Instant(parsing: now).millisecondsSinceEpoch - Instant.current().millisecondsSinceEpoch
+            clock = { (try? Instant(millisecondsSinceEpoch: Instant.current().millisecondsSinceEpoch + ahead)) ?? .current() }
+        }
         return Launch(
             directory: directory,
             keychainService: "\(Parts.keychainService).uitest.\(UUID().uuidString)",
@@ -123,7 +132,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             took: { hub.tookEdits() },
             inbox: directory.appending(path: "Inbox", directoryHint: .isDirectory),
             picks: picked,
-            firstDay: firstDay
+            firstDay: firstDay,
+            now: clock
         )
     }
 
@@ -439,6 +449,11 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         write("item", Self.note, [
             "id": .string(Self.note), "kind": .string("note"), "schema_version": .integer(1), "title": .string("트리 정리"),
             "body": .string("트리는 비선형 구조다."), "fields": .object([:]),
+        ])
+        write("item", Self.task, [
+            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
+            "due_at": .string("2026-03-05T01:00:00.000Z"),
+            "fields": .object(["progress": .string("in_progress"), "reminders": .array([.string("2026-03-04T23:00:00.000Z")])]),
         ])
         write("conflict_record", Self.record, [
             "id": .string(Self.record), "entity_ref": .string("item:\(Self.note)"),
