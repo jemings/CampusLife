@@ -925,7 +925,7 @@ class MaterialFilesTest {
     }
 
     @Test
-    fun `an overlay over the most this phone draws is not fetched, nor given when it is here`() {
+    fun `an overlay over the most this phone draws is not fetched`() {
         val most = ByteArray(MaterialFiles.MOST_OVERLAY_BYTES.toInt())
         val more = ByteArray(most.size + 1)
         val (mostSha, moreSha) = FakeHub.digestOf(most) to FakeHub.digestOf(more)
@@ -933,14 +933,20 @@ class MaterialFilesTest {
         val materials = materials()
 
         assertEquals(Overlay.Here(copy(mostSha)), materials.overlaid(ahead = false, sha256 = mostSha))
-        assertEquals(copy(mostSha), materials.overlayHeld(mostSha))
         assertEquals(Overlay.TooMuch, materials.overlaid(ahead = false, sha256 = moreSha))
         assertFalse(copy(moreSha).exists() || part(moreSha).exists())
+    }
 
-        kept(moreSha, minutes = 0, bytes = more.size.toLong())
-        assertNull(materials.overlayHeld(moreSha))
-        assertEquals(Overlay.TooMuch, materials.overlaid(ahead = false, sha256 = moreSha))
-        assertEquals(1, downloads(moreSha).size)
+    @Test
+    fun `an overlay over the most this phone draws is not given though it is here`() {
+        val more = kept(sha, minutes = 0, bytes = MaterialFiles.MOST_OVERLAY_BYTES + 1)
+
+        assertEquals(Overlay.TooMuch, materials().overlaid(ahead = false))
+        assertNull(materials().overlayHeld(sha))
+
+        RandomAccessFile(more, "rw").use { it.setLength(MaterialFiles.MOST_OVERLAY_BYTES) }
+        assertEquals(more, materials().overlayHeld(sha))
+        assertTrue(hub.requests.isEmpty())
     }
 
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }
