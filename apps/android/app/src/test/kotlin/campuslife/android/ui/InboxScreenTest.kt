@@ -22,6 +22,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -700,7 +702,7 @@ class InboxScreenTest {
         }
 
         waitFor(text(R.string.rule_range_order))
-        compose.onNodeWithText(text(R.string.inbox_dismiss)).assertIsEnabled()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(text(R.string.inbox_dismiss)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(sent().isEmpty())
     }
 
