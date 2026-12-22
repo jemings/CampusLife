@@ -1,6 +1,7 @@
 """Flashcards on the admin listener (#66 decisions 1, 4, 5 and 8): made of a note's questions, reviewed and counted."""
 
 import asyncio
+import html
 import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
@@ -235,6 +236,34 @@ async def test_the_old_form_after_its_card_was_trashed_says_so_and_makes_none(tm
     assert "is in the trash" in again.text and f'href="/items/{made["id"]}"' in again.text
     assert with_another.status_code == 200 and "1 card made." in with_another.text and "is in the trash" in with_another.text
     assert [item["title"] for item in left] == [QUIZ]
+
+
+async def test_the_old_form_after_the_course_changed_and_its_card_was_trashed_says_so_and_makes_none(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        first, second = await lecture.course("첫 과목"), await lecture.course("둘째 과목")
+        session = await noted(lecture, await lecture.session(first))
+        async with admin_client(lecture) as client:
+            form = await drawn_form(client, session)
+            await make(client, session, form, "2")
+            [made] = await flashcards(lecture)
+            await changed(lecture, {"op": "patch", "id": session, "set": {"fields.course_id": {"from": first, "to": second}}},
+                          {"op": "delete", "id": made["id"]})
+            again = await make(client, session, form, "2")
+        assert await flashcards(lecture) == []
+
+    assert again.status_code == 409 and "is in the trash" in again.text and f'href="/items/{made["id"]}"' in again.text
+
+
+async def test_a_question_the_note_holds_twice_is_chosen_once_at_first(tmp_path):
+    same = {"choices": ["O(1)", "O(n)"], "answer": 1}
+    note = {"blocks": [block("question", "왜?", "B:1"), block("question", "왜?", "B:2"), block("quiz", "왜?", "B:1", **same), block("quiz", "왜?", "B:2", **same)],
+            "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            drawn = boxes(await client.get(f"/lectures/{session}"))
+
+    assert drawn == [("왜?", True), ("왜?", False), ("왜?", True), ("왜?", False)]
 
 
 async def test_a_session_in_the_trash_makes_no_card_and_says_why(tmp_path):
@@ -666,6 +695,23 @@ async def test_a_blocks_text_with_markup_is_escaped_in_the_make_cards_form(tmp_p
             page = await client.get(f"/lectures/{session}")
 
     assert len(boxes(page)) == 1 and "<script>" not in page.text
+
+
+async def test_a_blocks_text_with_markup_is_escaped_where_the_answer_names_it(tmp_path):
+    note = {"blocks": [block("question", EVIL, "B:1"), block("question", f"{EVIL} 2", "B:1")], "suggestions": []}
+    async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
+        session = await noted(lecture)
+        async with admin_client(lecture) as client:
+            first, second = await drawn_form(client, session), await drawn_form(client, session)
+            await make(client, session, first, "0")
+            skipped = await make(client, session, second, "0", "1")
+            for made in await flashcards(lecture):
+                await changed(lecture, {"op": "delete", "id": made["id"]})
+            lost = await make(client, session, first, "0")
+
+    assert "skipped" in skipped.text and "is in the trash" in lost.text
+    for answer in (skipped, lost):
+        assert EVIL not in answer.text and html.escape(EVIL) in answer.text
 
 
 async def test_the_card_pages_need_a_login_and_their_forms_the_local_origin(tmp_path):

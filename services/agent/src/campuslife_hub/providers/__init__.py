@@ -95,12 +95,29 @@ type Payload = Audio | Image | Prompt
 PAYLOADS: Mapping[Capability, type] = {Capability.TRANSCRIBE: Audio, Capability.SEE: Image, Capability.GENERATE: Prompt}
 
 
+class Cut(enum.StrEnum):
+    """Why an answer ends before the model was done with it."""
+
+    OUTPUT_LIMIT = "output_limit"
+    """It reached the most output its payload allows (max_output_tokens)."""
+    CONTENT_FILTER = "content_filter"
+    UNFINISHED = "unfinished"
+    """The provider does not say it finished the answer, nor one of the reasons above."""
+
+
 @dataclass(frozen=True)
 class Reply:
     """What a provider answered, and what it says it used, by unit."""
 
     text: str
     usage: Mapping[str, int]
+    cut: Cut | None
+    """None: the answer is whole."""
+
+
+def text_even_if_cut(reply: Reply) -> str:
+    """The text of a reply for a caller that does not tell a cut answer from a whole one yet (#228)."""
+    return reply.text
 
 
 class ProviderFailed(Exception):

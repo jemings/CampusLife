@@ -308,11 +308,11 @@ def _cards_form(snap: Snapshot, session_id: str, note: dict, body: dict) -> str:
     offered = _cards_of(session, note, body) if session is not None else {}
     if not offered:
         return ""
-    made, rows = cards.already_made(snap, note["id"], offered), []
+    made, firsts, rows = cards.already_made(snap, note["id"], offered), cards.first_of_each(offered), []
     for ordinal, data in offered.items():
         card = made.get(ordinal)
         said = f' <small><a href="/items/{escape(card["id"])}">already made</a></small>{hidden("made", str(ordinal))}' if card else ""
-        rows.append(f'<li><label><input type="checkbox" name="block" value="{ordinal}"{"" if card else " checked"}> {escape(data["title"])}</label>{said}</li>')
+        rows.append(f'<li><label><input type="checkbox" name="block" value="{ordinal}"{" checked" if card is None and ordinal in firsts else ""}> {escape(data["title"])}</label>{said}</li>')
     return (
         f'<h2 id="cards">Make cards</h2><form method="post" action="/lectures/{escape(session_id)}/cards">{hidden("seed", new_id())}'
         f'{hidden("artifact", note["id"])}<ul>{"".join(rows)}</ul><p><button>Make cards</button> <small>A card of your own for each one '

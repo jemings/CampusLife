@@ -15,7 +15,7 @@ from pathlib import Path
 from campuslife_hub import artifacts
 from campuslife_hub.jobs import Job, Pipeline, Succeeded
 from campuslife_hub.local_import import import_files
-from campuslife_hub.providers import Capability, Prompt, Reply, Route
+from campuslife_hub.providers import Capability, Cut, Prompt, Reply, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.gateway import AlreadyMade, Denied
 
@@ -51,6 +51,8 @@ class FakeProvider:
     """The reply to each call, from its capability and payload, in place of text."""
     usage: Mapping[str, int] | None = None
     """What the reply says was used; the payload's own bound when None."""
+    cut: Cut | None = None
+    """Why the reply says it was cut."""
     fail: Exception | None = None
     on_call: Callable[[], Awaitable[None]] | None = None
     """Runs when the call reaches the provider, before it answers: what was written by then is written before the network."""
@@ -63,7 +65,7 @@ class FakeProvider:
         if self.fail is not None:
             raise self.fail
         text = self.text if self.answer is None else self.answer(capability, payload)
-        return Reply(text, dict(self.usage if self.usage is not None else payload.units()))
+        return Reply(text, dict(self.usage if self.usage is not None else payload.units()), self.cut)
 
 
 def set_up(tx, *, route: Route = LLM, capability: Capability = Capability.GENERATE, prices: Mapping[str, Decimal] = PRICES,

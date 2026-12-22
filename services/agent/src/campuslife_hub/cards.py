@@ -59,6 +59,14 @@ def _question(title: str, mcq: object) -> str:
     return json.dumps([title, mcq], ensure_ascii=False, sort_keys=True)
 
 
+def first_of_each(offered: Mapping[int, dict]) -> set[int]:
+    """The first block of each question of offered (data_of by ordinal), which a note may hold more than once."""
+    firsts: dict[str, int] = {}
+    for ordinal, data in offered.items():
+        firsts.setdefault(_question(data["title"], data["fields"].get("mcq")), ordinal)
+    return set(firsts.values())
+
+
 def _of_course(data: dict, course_id: str | None) -> dict:
     fields = {name: value for name, value in data["fields"].items() if name != "course_id"}
     return {**data, "fields": fields | ({"course_id": course_id} if course_id else {})}

@@ -37,7 +37,7 @@ from .extract.framework import IDENTIFY, Source, attachment_source, snapshot_sou
 from .ingest import CaptureView
 from .jobs import Failed, Finished, Job, JobSpec, JobState, Pipeline, Succeeded
 from .lectures import EXTRACTION, OCR, OCR_PIPELINE, OCR_TEXT, SETTLED, UNREAD_BLOCK_TYPES
-from .providers import Capability, Prompt
+from .providers import Capability, Prompt, text_even_if_cut
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied
 from .store import Entity, EntityRef
@@ -253,7 +253,7 @@ class Classify:
             text = block["text"] if len(block["text"]) <= lectures.BLOCK_CHARS else block["text"][:lectures.BLOCK_CHARS] + "…"
             return citations.unmarked(text)
 
-        blocks, truncated = lectures._bounded([(artifact_id, block, shown(block)) for artifact_id, block, _ in blocks], CLASSIFY_PROMPT_CHARS)
+        blocks, truncated = lectures.bounded([(artifact_id, block, shown(block)) for artifact_id, block, _ in blocks], CLASSIFY_PROMPT_CHARS)
         if not blocks:
             return Failed(f"not even the first block fits the bound of a classification's prompt ({CLASSIFY_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
@@ -265,7 +265,7 @@ class Classify:
         if isinstance(answered, AlreadyMade):
             return Succeeded()
         try:
-            written = json.loads(answered.reply.text)
+            written = json.loads(text_even_if_cut(answered.reply))
         except ValueError:
             return Failed("the model's classification is not JSON")
         if not isinstance(written, Mapping) or not isinstance(written.get("suggestions"), list):

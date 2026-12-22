@@ -72,7 +72,7 @@ from .image_time import LOW, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
-from .providers import Audio, Capability, Image, Prompt, Route
+from .providers import Audio, Capability, Image, Prompt, Route, text_even_if_cut
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .store import Entity, EntityRef
@@ -643,7 +643,7 @@ def note_job(runner: Tx | Snapshot, session_id: str) -> Job | None:
     return _latest(runner, NOTE, f"{Entity.ITEM}:{session_id}")
 
 
-def _note_writing(runner: Tx | Snapshot, session_id: str) -> bool:
+def note_writing(runner: Tx | Snapshot, session_id: str) -> bool:
     """Whether any note job of the session is WRITING, not only its latest: an older one retried writes a note too."""
     return any(job.job_type == NOTE and job.state in WRITING and not jobs.is_released(job)
                for job in jobs.of_subject(runner, f"{Entity.ITEM}:{session_id}"))
@@ -924,7 +924,7 @@ def _note_again(tx: Tx, registry: JobRegistry, session_id: str, takes: Collectio
     current = artifacts.current(tx, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
     if current is not None and current["job_key"] == key:
         return None
-    if _note_writing(tx, session_id):
+    if note_writing(tx, session_id):
         return None
     if _keyed(tx, key) is None:
         return planned
@@ -1062,7 +1062,7 @@ def _label(each: Input, block: Mapping, heard: bool) -> str:
     return f"({' '.join(parts)}) "
 
 
-def _bounded(blocks: list[tuple[str, dict, str]], bound: int | None = None) -> tuple[list[tuple[str, dict, str]], int]:
+def bounded(blocks: list[tuple[str, dict, str]], bound: int | None = None) -> tuple[list[tuple[str, dict, str]], int]:
     """The blocks a prompt lists, in order, while their lines stay within bound, a note's NOTE_PROMPT_CHARS by default,
     and how many are left out past it (PR6a decision 4). A line is a block's mark and its labelled text; the lines are
     joined by a blank line."""
@@ -1484,7 +1484,7 @@ class Lectures:
                 return answered.blocked()
             if isinstance(answered, AlreadyMade):
                 return Succeeded()
-            heard[index] = _Heard(_text(answered.reply.text), answered.route)
+            heard[index] = _Heard(_text(text_even_if_cut(answered.reply)), answered.route)
             await asyncio.to_thread(_keep_heard, kept, index, piece, heard[index])
         spans = [(offset + piece.start_ms, offset + piece.end_ms, heard[index].text) for index, piece in enumerate(cut)]
         if window is not None:
@@ -1513,7 +1513,7 @@ class Lectures:
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
             return Succeeded()
-        text = _text(answered.reply.text)
+        text = _text(text_even_if_cut(answered.reply))
         blocks = [{"id": block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [_whole(sha256)]}] if text else []
         return await _recorded(context, job, IMAGE_DESCRIPTION, {"v": 1, "blocks": blocks}, "artifact/body", route=answered.route)
 
@@ -1567,7 +1567,7 @@ class Lectures:
                         return answered.blocked()
                     if isinstance(answered, AlreadyMade):
                         return Succeeded()
-                    read[page] = _text(answered.reply.text)
+                    read[page] = _text(text_even_if_cut(answered.reply))
                     await asyncio.to_thread(_keep_read, work / READ_PAGES, page, read[page], route)
         finally:
             shutil.rmtree(drawing, ignore_errors=True)
@@ -1606,7 +1606,7 @@ class Lectures:
             text = block["text"] if len(block["text"]) <= BLOCK_CHARS else block["text"][:BLOCK_CHARS] + "…"
             return citations.unmarked(text)
 
-        blocks, truncated = _bounded([(artifact_id, block, f"{label}{shown(block)}") for artifact_id, block, label in blocks])
+        blocks, truncated = bounded([(artifact_id, block, f"{label}{shown(block)}") for artifact_id, block, label in blocks])
         if not blocks:
             return Failed(f"not even the first block fits the bound of a note's prompt ({NOTE_PROMPT_CHARS} characters), so nothing is sent")
         held = citations.allowed((artifact_id, block) for artifact_id, block, _ in blocks)
@@ -1620,7 +1620,7 @@ class Lectures:
         if isinstance(answered, AlreadyMade):
             return Succeeded()
         try:
-            written = json.loads(answered.reply.text)
+            written = json.loads(text_even_if_cut(answered.reply))
         except ValueError:
             return Failed("the model's note is not JSON")
         if not isinstance(written, Mapping) or not isinstance(written.get("blocks"), list) or not isinstance(written.get("suggestions"), list):

@@ -188,6 +188,12 @@ def test_only_the_gateway_reaches_a_provider_adapter():
     assert hub_importers_of("campuslife_hub.providers.openai") == {"providers/gateway.py"}
 
 
+def test_a_replys_text_is_read_only_where_its_cut_is_told_or_passed_over_by_name():
+    """A cut answer must not pass for a whole one: a caller reads Reply.cut, or takes text_even_if_cut."""
+    reading = {path.relative_to(PACKAGE).as_posix() for path in PACKAGE.rglob("*.py") if "reply.text" in path.read_text(encoding="utf-8")}
+    assert reading == {"qa.py", "providers/__init__.py"}
+
+
 def test_the_check_sees_an_adapter_imported_past_the_gateway(monkeypatch, tmp_path):
     monkeypatch.setattr(sys.modules[__name__], "PACKAGE", tmp_path)
     (tmp_path / "providers").mkdir()

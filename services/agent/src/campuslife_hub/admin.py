@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -118,6 +118,8 @@ class Admin:
     Tag (#10 decision 13)."""
     making_cards: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held while the local UI looks for the cards a note has and makes those it lacks, so two tabs make one of each."""
+    summarizing: dict[str, asyncio.Task] = field(default_factory=dict)
+    """The summaries of a period being sent, by request key, so a second send of a form waits for the first one's answer."""
 
 
 def _admin(request: Request) -> Admin:
@@ -859,12 +861,12 @@ for action, change in (("retry", _retry), ("cancel", _cancel)):
 
 
 def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) -> AdminGuard:
-    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, card, approval, provider and cost routes included; routers
+    """The admin app for the listener on 127.0.0.1:port, its device, review, conflict, search, question, lecture, card, summary, approval, provider and cost routes included; routers
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
     for added in (
         router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
-        lecture_admin.router, cards_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, *routers,
+        lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, *routers,
     ):
         app.include_router(added)
     app.state.admin = admin

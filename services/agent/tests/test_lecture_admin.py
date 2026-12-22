@@ -617,7 +617,7 @@ async def test_an_answers_citation_on_a_recording_plays_where_it_points(tmp_path
         place = media_time(110_000, 120_000, capture=recording["id"])
 
         async def answered(*_, **__):
-            return qa.Answer((("들은 내용", 1),), (qa.Cited(1, "B:1", (place,)),), 0, 0)
+            return qa.Answer((("들은 내용", 1),), (qa.Cited(1, "B:1", (place,)),), 0, 0, None)
 
         monkeypatch.setattr(qa, "ask", answered)
         async with admin_client(hub) as client:
