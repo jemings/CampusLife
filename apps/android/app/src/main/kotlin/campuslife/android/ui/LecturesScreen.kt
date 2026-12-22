@@ -53,6 +53,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import campuslife.wire.text
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
