@@ -199,8 +199,9 @@ def _seen_fields(holders: Sequence[capture_policy.Holder]) -> str:
 
 
 def _restrict_form(capture_id: str, holders: Sequence[capture_policy.Holder]) -> str:
-    """클라우드 전송 막기 for one Capture, when what it holds is looser than blocked."""
-    if not holders or all(holder.shown == "blocked" for holder in holders):
+    """클라우드 전송 막기 for one Capture, when what it holds is looser than blocked, or is blocked only while a conflict
+    over its course's default is open: a restrict is what keeps it from going once that is settled (#228 decision 2)."""
+    if not holders or all(holder.shown == "blocked" and not holder.borrowed for holder in holders):
         return ""
     choices = "".join(f"<option>{choice}</option>" for choice in RESTRICTED_TO)
     return (
@@ -230,7 +231,7 @@ def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None
     def whose(holder: capture_policy.Holder) -> str:
         if holder.stored is not None:
             return "명시값"
-        return "기본값, 과목 기본값의 열린 충돌" if holder.default.by_conflict else "기본값"
+        return "기본값, 과목 기본값의 열린 충돌" if holder.borrowed else "기본값"
 
     return "".join(
         f"<small>{escape(holder.shown)} ({whose(holder)}){sent_times(page_sent)}</small><br>"
@@ -391,6 +392,13 @@ def _page_row(each: capture_policy.PageOutcome) -> str:
     return f"<li>page {escape(each.name)}: {'; '.join(said)}</li>"
 
 
+def _kept_why(kept: capture_policy.Kept | None, to: str) -> str:
+    if kept is None:
+        return ""
+    whose = "an open conflict over its course's default asked for" if kept is capture_policy.Kept.BY_CONFLICT else "its course's default was"
+    return f" (stricter than the {escape(to)} chosen: {whose} blocked, and {escape(to)} would have loosened it; it stays blocked until you let it go)"
+
+
 def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way) -> str:
     holder = each.holder
     if holder is None:
@@ -400,7 +408,7 @@ def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.
     waits = "".join(f"; held back: {escape(why)}" for why in each.held)
     if each.change is capture_policy.Change.MADE:
         went = already_sent(each.sent)
-        return f"<li>{name}: made {escape(to)}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
+        return f"<li>{name}: made {escape(capture_policy.stored_as(to, each.kept))}{_kept_why(each.kept, to)}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
     if each.change is capture_policy.Change.LOST and each.open_records:
         records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
         return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}{waits}</li>"
@@ -440,7 +448,8 @@ async def _changed_page(request: Request, capture_id: str, way: capture_policy.W
     if capture_policy.Change.GONE in changes:
         said.append(f"<p>Files purged after the page was drawn are gone; the others were {words.done.lower()}.</p>")
     if capture_policy.Change.MADE in changes:
-        said.append(f"<p>Made {escape(to)}: {words.made}</p>")
+        stored = dict.fromkeys(capture_policy.stored_as(to, each.kept) for each in found if each.change is capture_policy.Change.MADE)
+        said.append(f"<p>Made {escape(', '.join(stored))}: {words.made}</p>")
     if changes == {capture_policy.Change.UNCHANGED}:
         said.append(f"<p>No file of the Capture was {words.beyond} than {escape(to)}; nothing changed.</p>")
     rows = "".join(_outcome_row(each, to, way) for each in found) + (_page_row(page_of) if page_of is not None else "")

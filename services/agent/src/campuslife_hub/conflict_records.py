@@ -87,7 +87,11 @@ def open_count(runner: Tx | Snapshot) -> int:
     return count
 
 
-def submitted(runner: Tx | Snapshot, holder: EntityRef, key: str) -> list[str | None]:
-    """The value each open record of the entity submitted for key; None where it removed the value. What those of a
-    cloud_policy ask for is policy's to say."""
-    return [record["set"][key]["to"] for record in _of(runner, [f"{holder.entity.value}:{holder.id}"]) if key in record.get("set", {})]
+def submitted(runner: Tx | Snapshot, entity_refs: Iterable[str], key: str) -> dict[str, list[str | None]]:
+    """The value each open record of the entities submitted for key, by entity, in one query; None where it removed the
+    value. An entity without one is left out. What those of a cloud_policy ask for is policy's to say."""
+    found: dict[str, list[str | None]] = {}
+    for record in _of(runner, entity_refs):
+        if key in record.get("set", {}):
+            found.setdefault(record["entity_ref"], []).append(record["set"][key]["to"])
+    return found

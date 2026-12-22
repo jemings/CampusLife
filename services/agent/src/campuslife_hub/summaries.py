@@ -11,7 +11,8 @@ Ask answers a question (qa), and kept only as the Note the user saves.
   a place in a source, so a saved one tells by its refs what it cites (#226).
 - The names of the course and of its lectures are of no file, so no note's policy covers them: they go only to a
   provider the course's default policy allows (ProviderGateway.names_go), and otherwise a note goes under its date
-  alone. When they go the course is an input too, so the gateway judges it with the notes as the summary goes (#228).
+  alone. When they go the course and those lectures are inputs too, so the gateway judges them with the notes as the
+  summary goes, a lecture by the course it is in then (#228).
 - plan() sends nothing. Its request key, summary:<uuid>, is made of what would be sent, to whom and how much is
   left out, so a page that tells of any of it otherwise has another key, and of how often the same was sent before. Every key is sent once: sent_under() reads that from
   the audit log's provider_send, which is written before the network is touched, so it holds after a restart too.
@@ -35,7 +36,7 @@ from .db import Snapshot
 from .listing import LectureSessionSummary, lecture_sessions_on
 from .providers import Capability, Prompt, Route
 from .providers import settings as provider_settings
-from .providers.gateway import Denied, Estimate, ProviderGateway
+from .providers.gateway import Denied, DenyReason, Estimate, ProviderGateway
 from .providers.spending import Send, sent_under
 from .store import Entity, EntityRef
 
@@ -87,8 +88,8 @@ class Plan:
     course: str
     names: bool
     """Whether the names of the course and its lectures go."""
-    default: policy.Default
-    """The course's default cloud_policy, which decides names."""
+    names_conflict: str | None
+    """The default an open conflict over the course asks for, when that alone keeps the names from this provider."""
     going: tuple[Going, ...]
     excluded: int
     without_note: int
@@ -111,7 +112,7 @@ class Plan:
 class _Found:
     course: str
     names: bool
-    default: policy.Default
+    names_conflict: str | None
     notes: tuple[tuple[LectureSessionSummary, dict, bool], ...]
     excluded: int
     without_note: int
@@ -140,8 +141,10 @@ def _found(snap: Snapshot, gateway: ProviderGateway, period: Period) -> _Found |
             excluded += 1
         else:
             notes.append((session, note, lectures.note_writing(snap, session.id)))
-    default = policy.course_default(snap, [f"{Entity.ITEM}:{period.course_id}"])
-    return _Found(course["title"], gateway.names_go(snap, period.course_id, route), default, tuple(notes), excluded, without_note, route)
+    course_ref = f"{Entity.ITEM}:{period.course_id}"
+    names, default = gateway.names_go(snap, [course_ref], route), policy.course_default(snap, [course_ref])
+    names_conflict = default.policy if not names and default.by_conflict and gateway.route_takes(snap, default.stored, route) else None
+    return _Found(course["title"], names, names_conflict, tuple(notes), excluded, without_note, route)
 
 
 def _blocks(core: Core, found: _Found) -> list[tuple[str, Mapping, str]]:
@@ -167,17 +170,13 @@ def _unsent(snap: Snapshot, named: Mapping[str, object]) -> tuple[str, tuple[Sen
 
 
 async def plan(core: Core, gateway: ProviderGateway, period: Period) -> Plan | Nothing | qa.NotSetUp:
-    """What summarizing the period would send; raises NoCourse, and qa.MaterialChanged when a note goes meanwhile. A
-    default narrowed between the look and the judgment is looked at again, so the plan goes on without the names."""
+    """What summarizing the period would send; raises NoCourse, and qa.MaterialChanged when a note or a lecture goes
+    meanwhile. What the policy let go at the look and turned down at the judgment is looked at once more, so the plan
+    goes on without it."""
     planned = await _planned(core, gateway, period)
-    if isinstance(planned, Plan) and planned.denied is not None and await names_held(gateway, period, planned, planned.denied):
+    if isinstance(planned, Plan) and planned.denied is not None and planned.denied.reason is DenyReason.POLICY_BLOCKED:
         return await _planned(core, gateway, period)
     return planned
-
-
-async def names_held(gateway: ProviderGateway, period: Period, planned: Plan, denied: Denied) -> bool:
-    """Whether what turned planned down is that the names in it may not go now, so another plan goes without them."""
-    return planned.names and await gateway.held_names(denied, period.course_id, planned.route)
 
 
 async def _planned(core: Core, gateway: ProviderGateway, period: Period) -> Plan | Nothing | qa.NotSetUp:
@@ -198,7 +197,8 @@ async def _planned(core: Core, gateway: ProviderGateway, period: Period) -> Plan
     prompt = Prompt(INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{lines}", SUMMARY_MAX_OUTPUT_TOKENS)
     sent = Counter(artifact_id for artifact_id, _, _ in listed)
     read = tuple(f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in sent)
-    inputs = (*read, f"{Entity.ITEM}:{period.course_id}") if found.names else read
+    names = (period.course_id, *(session.id for session, note, _ in found.notes if note["id"] in sent)) if found.names else ()
+    inputs = (*read, *(f"{Entity.ITEM}:{item_id}" for item_id in names))
     named = {
         "provider": found.route.provider, "model": found.route.model, "inputs": list(read), "instructions": prompt.instructions, "text": prompt.text,
         "max_output_tokens": prompt.max_output_tokens, "left_out": [found.excluded, without_note, len(blocks) - len(listed)],
@@ -210,7 +210,7 @@ async def _planned(core: Core, gateway: ProviderGateway, period: Period) -> Plan
         raise qa.MaterialChanged(str(error)) from None
     denied = judged if isinstance(judged, Denied) else None
     return Plan(
-        found.course, found.names, found.default, tuple(Going(session, rewriting, of_note[note["id"]], sent[note["id"]]) for session, note, rewriting in found.notes if note["id"] in of_note),
+        found.course, found.names, found.names_conflict, tuple(Going(session, rewriting, of_note[note["id"]], sent[note["id"]]) for session, note, rewriting in found.notes if note["id"] in of_note),
         found.excluded, without_note, prompt, held, inputs, found.route, key, before, denied.estimate if denied else judged, denied,
     )
 

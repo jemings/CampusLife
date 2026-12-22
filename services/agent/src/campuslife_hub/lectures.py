@@ -38,6 +38,7 @@ whatever is set when it runs; the Artifact records the one the gateway sent to.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
 import functools
 import hashlib
@@ -74,7 +75,7 @@ from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
 from .providers import Audio, Capability, Image, Prompt, Route, text_even_if_cut
 from .providers import settings as provider_settings
-from .providers.gateway import AlreadyMade, Denied, ProviderGateway
+from .providers.gateway import AlreadyMade, Denied, DenyReason, ProviderGateway
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -1619,14 +1620,17 @@ class Lectures:
         read = [f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in job.params["inputs"]]
         route = _route_of(job) or await context.db.read(lambda snap: provider_settings.read(snap).routes.get(Capability.GENERATE))
 
+        names = [f"{Entity.ITEM}:{session.course_id}", f"{Entity.ITEM}:{job.params['session']}"]
+
         async def written_by(named: bool):
             prompt = Prompt(NOTE_INSTRUCTIONS, f"{session.heading(named)}\n\nBlocks:\n\n{listed}", NOTE_MAX_OUTPUT_TOKENS, NOTE_SCHEMA)
-            inputs = [*read, f"{Entity.ITEM}:{session.course_id}"] if named else read
-            return await gateway.generate(inputs, prompt, job_key=job.job_key, route=route)
+            return await gateway.generate([*read, *names] if named else read, prompt, job_key=job.job_key, route=route)
 
-        named = route is not None and await context.db.read(lambda snap: gateway.names_go(snap, session.course_id, route))
-        answered = await written_by(named)
-        if named and isinstance(answered, Denied) and await gateway.held_names(answered, session.course_id, route):
+        answered = None
+        if route is not None and await context.db.read(lambda snap: gateway.names_go(snap, names, route)):
+            with contextlib.suppress(policy.Untraced):
+                answered = await written_by(named=True)
+        if answered is None or isinstance(answered, Denied) and answered.reason is DenyReason.POLICY_BLOCKED:
             answered = await written_by(named=False)
         if isinstance(answered, Denied):
             return answered.blocked()

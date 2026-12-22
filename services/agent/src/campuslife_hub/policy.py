@@ -1,18 +1,19 @@
 """The cloud_policy of what a provider call sends (D8, #8 decision 8), computed here and nowhere else.
 
 A call names its inputs as entity refs: blob:<sha256>, attachment:<id>, artifact:<id>, capture:<id>, or item:<id> of a
-course whose name, or whose lectures' names, the call sends (#228 decision 3). Each is traced back to where a policy is
-kept, at the call, so a policy made stricter stops the next call:
+course or a lecture_session whose name the call sends (#228 decision 3). Each is traced back to where a policy is kept,
+at the call, so a policy made stricter stops the next call:
 - an Attachment holds its own, made no looser by a stricter one an open ConflictRecord submitted (#18 decision 11);
 - a Blob takes those of the Attachments that hold it, and when it is an Artifact's content, that Artifact's;
 - an Artifact takes those of its inputs (D8's derived rule); a web_snapshot reads no Blob and takes its Capture's;
 - a Capture takes its Attachments' and its own value, the user's (#187 decision 2); a link Capture without an Attachment
   takes D8's resolution: its own value, else the default of the courses it is about, else GLOBAL_DEFAULT_CLOUD_POLICY
   (#63, #187 decision 1). A stricter value an open ConflictRecord of the Capture submitted counts as for an Attachment;
-- a course takes its default, else GLOBAL_DEFAULT_CLOUD_POLICY. Wherever a course's default is read here, a stricter one
+- a course takes its default, else GLOBAL_DEFAULT_CLOUD_POLICY, and a lecture_session that of the course it is in now.
+  Wherever a course's default is read here, a stricter one
   an open ConflictRecord of the course asks for counts (course_default, #228 decision 2).
-The effective policy is the strictest of everything reached. No input, or an input that reaches no policy, is a
-ValueError: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
+The effective policy is the strictest of everything reached. No input is a ValueError and an input that reaches no
+policy is Untraced, one too: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
 (#8 decision 30), so judging a send and recording it read the one trace. held_stricter says, in one place for every
 page that lets a policy go, what still holds a Blob back (#195 decision 2).
 """
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import enum
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from campuslife_contracts import effective_cloud_policy
@@ -38,6 +39,10 @@ GLOBAL_DEFAULT_CLOUD_POLICY = "local_only"
 COURSE_DEFAULT = "fields.default_cloud_policy"
 """What a Mutation, and so a ConflictRecord, calls a course's default."""
 TRACED = frozenset({"blob", Entity.ATTACHMENT.value, Entity.ARTIFACT.value, Entity.CAPTURE.value, Entity.ITEM.value})
+
+
+class Untraced(ValueError):
+    """An input reaches no cloud_policy the Hub holds, as one a purge took does."""
 
 
 def _linked_item(snap: Tx | Snapshot, entity_ref: str) -> dict | None:
@@ -70,48 +75,66 @@ class Default:
     """The cloud_policy something takes with no value of its own."""
 
     policy: str
-    by_conflict: bool
-    """Whether an open ConflictRecord of a course asks for it, where the stored defaults would give a looser one."""
+    """What applies now: stored, or the stricter one an open ConflictRecord of a course asks for."""
+    stored: str
+    """What the defaults the courses hold give, whatever their open records ask for: what is left once those are
+    settled as the Hub has it."""
+
+    @property
+    def by_conflict(self) -> bool:
+        return _stricter(self.policy, self.stored)
+
+    def only_by_conflict(self, to: str) -> bool:
+        """Whether an open record alone keeps it stricter than to: the stored defaults would not."""
+        return _stricter(self.policy, to) and not _stricter(self.stored, to)
 
 
-UNSET = Default(GLOBAL_DEFAULT_CLOUD_POLICY, by_conflict=False)
+UNSET = Default(GLOBAL_DEFAULT_CLOUD_POLICY, GLOBAL_DEFAULT_CLOUD_POLICY)
 """What applies where no course names a default."""
 
 
-def _asked_defaults(snap: Tx | Snapshot, course: dict) -> list[str]:
-    """What the open records of the course ask its default to be, those looser than it is left out; a record that
-    removes the default asks for GLOBAL_DEFAULT_CLOUD_POLICY (#228 decision 2)."""
-    now = course["fields"].get("default_cloud_policy", GLOBAL_DEFAULT_CLOUD_POLICY)
-    asked = [value or GLOBAL_DEFAULT_CLOUD_POLICY for value in submitted(snap, EntityRef(Entity.ITEM, course["id"]), COURSE_DEFAULT)]
-    return [value for value in asked if not _stricter(now, value)]
+def _asked_defaults(snap: Tx | Snapshot, courses: Iterable[dict]) -> dict[str, list[str]]:
+    """What the open records of the courses ask each one's default to be, by course, in one query: those looser than it
+    is left out, and a record that removes it asking for GLOBAL_DEFAULT_CLOUD_POLICY (#228 decision 2)."""
+    now = {f"{Entity.ITEM}:{course['id']}": course["fields"].get("default_cloud_policy", GLOBAL_DEFAULT_CLOUD_POLICY) for course in courses}
+    asked = submitted(snap, now, COURSE_DEFAULT)
+    return {
+        ref.removeprefix(f"{Entity.ITEM}:"): [value for each in values if not _stricter(now[ref], value := each or GLOBAL_DEFAULT_CLOUD_POLICY)]
+        for ref, values in asked.items()
+    }
 
 
-def _default_of(snap: Tx | Snapshot, courses: Iterable[dict]) -> Default | None:
-    """The strictest default of the courses, with what their open records ask for; None when none names one."""
+def _default_of(courses: Iterable[dict], asked: Mapping[str, list[str]]) -> Default | None:
+    """The strictest default of the courses, with what their open records ask for (_asked_defaults); None when none
+    names one."""
     courses = list(courses)
     stored = [course["fields"]["default_cloud_policy"] for course in courses if "default_cloud_policy" in course["fields"]]
-    asked = [value for course in courses for value in _asked_defaults(snap, course)]
-    if not stored and not asked:
+    borrowed = [value for course in courses for value in asked.get(course["id"], ())]
+    if not stored and not borrowed:
         return None
-    strictest = effective_cloud_policy([*stored, *asked])
-    return Default(strictest, by_conflict=_stricter(strictest, effective_cloud_policy(stored) if stored else GLOBAL_DEFAULT_CLOUD_POLICY))
+    return Default(effective_cloud_policy([*stored, *borrowed]), effective_cloud_policy(stored) if stored else GLOBAL_DEFAULT_CLOUD_POLICY)
+
+
+def _linked_default(snap: Tx | Snapshot, links: Iterable[str]) -> Default | None:
+    courses = _courses(snap, links)
+    return _default_of(courses, _asked_defaults(snap, courses))
 
 
 def course_default(snap: Tx | Snapshot, links: Iterable[str]) -> Default:
     """What something new about the links alone takes with no value of its own (D8)."""
-    return _default_of(snap, _courses(snap, links)) or UNSET
+    return _linked_default(snap, links) or UNSET
 
 
 def course_default_policy(snap: Tx | Snapshot, links: Iterable[str]) -> str | None:
     """default_cloud_policy of the courses the links reach, the strictest when they differ (D8), made no looser by a
     stricter one an open ConflictRecord asks for; None when none names one."""
-    default = _default_of(snap, _courses(snap, links))
+    default = _linked_default(snap, links)
     return None if default is None else default.policy
 
 
 class _Reached:
     """What a call's inputs trace back to: the Attachments, the Captures reached themselves (through a capture: input or
-    a snapshot), which of those hold no Attachment, and the courses named."""
+    a snapshot), which of those hold no Attachment, and the courses named, or whose lecture_session is."""
 
     def __init__(self) -> None:
         self.courses: set[str] = set()
@@ -147,7 +170,7 @@ def _trace(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
 def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
     kind, _, identifier = ref.partition(":")
     if kind not in TRACED or not identifier:
-        raise ValueError(f"{ref!r} names nothing a provider call can send: use blob:, attachment:, artifact:, capture: or a course's item:")
+        raise ValueError(f"{ref!r} names nothing a provider call can send: use blob:, attachment:, artifact:, capture: or item:")
     if kind == "blob":
         holders = _rows(runner, "SELECT data FROM attachments WHERE blob_sha256 = ?", identifier)
         made = _rows(runner, "SELECT data FROM artifacts WHERE content_blob = ?", identifier)
@@ -159,10 +182,12 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
     if data is None:
         return False
     if entity is Entity.ITEM:
-        if data["kind"] != "course":
-            raise ValueError(f"{ref!r} is no course: of the Items only a course has a cloud_policy a call is judged by")
-        reached.courses.add(identifier)
-        return True
+        if data["kind"] not in ("course", "lecture_session"):
+            raise ValueError(f"{ref!r} is a {data['kind']}: of the Items only a course and its lecture_sessions have a policy a call is judged by")
+        course = _course_of(runner, data)
+        if course is not None:
+            reached.courses.add(course["id"])
+        return course is not None
     if entity is Entity.ATTACHMENT:
         reached.attachments[identifier] = data
         return True
@@ -187,7 +212,7 @@ def _reach(runner: Tx | Snapshot, inputs: Iterable[str]) -> _Reached:
     reached = _Reached()
     for ref in inputs:
         if not _trace(runner, ref, reached):
-            raise ValueError(f"{ref} reaches no cloud_policy the Hub holds")
+            raise Untraced(f"{ref} reaches no cloud_policy the Hub holds")
     return reached
 
 
@@ -219,8 +244,8 @@ def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
 
 def default_policies(runner: Tx | Snapshot, capture_ids: Iterable[str]) -> dict[str, Default]:
     """What each link Capture takes without a value of its own (D8): the default of the courses it is about, else
-    GLOBAL_DEFAULT_CLOUD_POLICY. One query of the Relations however many there are (the Captures page asks for a page
-    of them)."""
+    GLOBAL_DEFAULT_CLOUD_POLICY. One query of the Relations and one of the ConflictRecords however many there are (the
+    Captures page asks for a page of them)."""
     sources = {f"{Entity.CAPTURE}:{capture_id}": capture_id for capture_id in capture_ids}
     about: dict[str, list[str]] = {capture_id: [] for capture_id in sources.values()}
     for source, target in runner.execute(
@@ -229,7 +254,9 @@ def default_policies(runner: Tx | Snapshot, capture_ids: Iterable[str]) -> dict[
         (json.dumps(sorted(sources)),),
     ):
         about[sources[source]].append(target)
-    return {capture_id: course_default(runner, links) for capture_id, links in about.items()}
+    courses = {capture_id: _courses(runner, links) for capture_id, links in about.items()}
+    asked = _asked_defaults(runner, [course for linked in courses.values() for course in linked])
+    return {capture_id: _default_of(linked, asked) or UNSET for capture_id, linked in courses.items()}
 
 
 def default_policy(runner: Tx | Snapshot, capture_id: str) -> Default:
@@ -247,7 +274,8 @@ def asked_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
     (D8, D24 decision 11, #187 decision 3). A record that removed a link's value asks for the default it then takes; a
     Capture with files takes its policy from them, so there a removal asks for nothing stricter (#187 Fix 1)."""
     asked = []
-    for value in submitted(runner, holder, "cloud_policy"):
+    ref = f"{holder.entity.value}:{holder.id}"
+    for value in submitted(runner, [ref], "cloud_policy").get(ref, ()):
         if value is not None:
             asked.append(value)
         elif holder.entity is Entity.CAPTURE and not _holds_files(runner, holder.id):
@@ -342,6 +370,8 @@ class _Keeper:
     holds: Holds
     """What it is to its own Capture."""
     with_files: bool = False
+    default: Default | None = None
+    """For DEFAULT, the default it takes, whose stored part is policy."""
 
 
 def _keepers(runner: Tx | Snapshot, sha256: str) -> list[_Keeper]:
@@ -366,7 +396,7 @@ def _keepers(runner: Tx | Snapshot, sha256: str) -> list[_Keeper]:
             found.append(_Keeper(ref, capture_id, own, Holds.OWN_VALUE, with_files))
         elif not with_files:
             default = default_policy(runner, capture_id)
-            found.append(_Keeper(ref, capture_id, default.policy, Holds.COURSE_CONFLICT if default.by_conflict else Holds.DEFAULT))
+            found.append(_Keeper(ref, capture_id, default.stored, Holds.DEFAULT, default=default))
         else:
             found.append(_Keeper(ref, capture_id, None, Holds.OWN_VALUE, with_files))
     return found
@@ -374,7 +404,8 @@ def _keepers(runner: Tx | Snapshot, sha256: str) -> list[_Keeper]:
 
 def held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) -> Stricter:
     """Why the Blob is held stricter than `to`, read now and seen from the Capture capture_id: an open conflict that
-    asks for a stricter policy, or for a stricter course default a link takes (#18 decision 11, #228 decision 2), else
+    asks for a stricter policy (#18 decision 11), or for a stricter course default where the stored one would let a link
+    go as far as `to` (#228 decision 2), else
     the first of its keepers stricter than `to` (this file, a file of this Capture, this Capture's own value or
     default, another Capture holding the same bytes), else what it was made into."""
     keepers = _keepers(runner, sha256)
@@ -382,8 +413,8 @@ def held_stricter(runner: Tx | Snapshot, sha256: str, capture_id: str, to: str) 
         asked = asked_cloud_policy(runner, keeper.ref)
         if asked is not None and _stricter(asked, to):
             return Stricter(Holds.CONFLICT, asked)
-        if keeper.holds is Holds.COURSE_CONFLICT and _stricter(keeper.policy, to):
-            return Stricter(Holds.COURSE_CONFLICT, keeper.policy)
+        if keeper.default is not None and keeper.default.only_by_conflict(to):
+            return Stricter(Holds.COURSE_CONFLICT, keeper.default.policy)
     for keeper in keepers:
         if keeper.policy is not None and _stricter(keeper.policy, to):
             return Stricter(keeper.holds if keeper.capture_id == capture_id else Holds.ANOTHER_CAPTURE, keeper.policy, keeper.with_files)

@@ -175,4 +175,5 @@ def box() -> str:
     """The box beside the default on a course's form."""
     return (f'<p><label><input type="checkbox" name="{CONFIRM}" value="yes"> {CONFIRM_LABEL}</label> '
             "<small>Needed only when the default is made cloud_allowed: a new file of this course that names no policy is then cloud_allowed, and "
-            "it and what is made of it may go to the providers outside this computer on the allow-list. Kept on this Hub.</small></p>")
+            "it and what is made of it may go to the providers outside this computer on the allow-list. So may the names of the course and of its lectures, "
+            "and the pages of the links of the course without a cloud_policy of their own, those kept already too. Kept on this Hub.</small></p>")
