@@ -2,8 +2,8 @@ package campuslife.android.data
 
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureCommit
-import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CaptureLink
+import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CommitAttachment
 import campuslife.wire.CommitCapture
@@ -16,6 +16,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -49,7 +50,7 @@ class CaptureOutbox(
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
 
     /** A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state. */
-    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer)
+    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer?)
 
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
     enum class CaptureTransfer { PENDING, UPLOADING, RETRY_WAIT, COMMITTED, NEEDS_ATTENTION, PREVIOUS_HUB }
@@ -214,6 +215,8 @@ class CaptureOutbox(
      * whose capture.commit goes only after its seal.
      */
     fun observeToSend(): Flow<Int> = db.captures().observeToSend()
+
+    fun observeNeedingAttention(): Flow<Int> = flowOf(0)
 
     /** The latest [limit] Captures, newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }

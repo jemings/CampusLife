@@ -3,6 +3,7 @@ package campuslife.android
 import android.Manifest
 import android.content.Intent
 import android.os.Looper
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -32,6 +33,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.MutationSerializer
+import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.wireJson
 import java.time.Instant
@@ -87,6 +89,16 @@ class HomeTest {
                 compose.waitForIdle()
                 scenario.onActivity { assertEquals(Destination.RECORD, it.shown) }
                 assertEquals(1, store { app.graph.captures.openIds(OriginType.RECORD) }.size)
+
+                // Another open Capture is not the recording's.
+                store { app.graph.captures.open(Origin(OriginType.CAMERA)) }
+                compose.goTo(Destination.CAPTURE)
+                val open = app.getString(R.string.capture_open)
+                compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(open)).fetchSemanticsNodes().isNotEmpty() }
+                // The status line, and the recording's own Capture in the list.
+                compose.onAllNodes(hasText(app.getString(R.string.record_recording, "자료구조"))).assertCountEquals(2)
+                compose.onNodeWithText(open).assertExists()
+                compose.onNodeWithText(app.getString(R.string.capture_transfer_pending)).assertDoesNotExist()
             } finally {
                 service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 3)
                 compose.waitUntil(TIMEOUT) { app.graph.recordings.state.value == Recordings.State.Idle }
@@ -142,6 +154,25 @@ class HomeTest {
             compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput(" 아님")
             compose.waitForIdle()
             assertEquals("내일 휴강 아님", app.graph.quickNote.state.value.text)
+        }
+    }
+
+    @Test
+    fun `a quick note a full disk refuses leaves no capture, and is kept once there is room`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            press(R.string.home_note)
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput("내일 휴강")
+            val disk = store { app.graph.db.openHelper.writableDatabase }
+            store { disk.execSQL("CREATE TRIGGER disk_full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END") }
+
+            compose.onNodeWithText(app.getString(R.string.item_save)).performClick()
+            compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(app.getString(R.string.capture_failed))).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0, store { app.graph.captures.views() }.size)
+
+            store { disk.execSQL("DROP TRIGGER disk_full") }
+            compose.onNodeWithText(app.getString(R.string.item_save)).performClick()
+            compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(app.getString(R.string.capture_kept))).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(store { app.graph.captures.views() }.single().sealed)
         }
     }
 

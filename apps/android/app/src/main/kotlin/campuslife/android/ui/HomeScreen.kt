@@ -65,6 +65,8 @@ data class HomeShown(
     /** Null until the link kept on this device is read. */
     val linked: Boolean? = null,
     val toSend: Int = 0,
+    /** Captures the Hub refused or this phone cannot send, which wait on the user. */
+    val attention: Int = 0,
     val awaiting: Int = 0,
     /** How the last quick note ended; null with nothing to say. */
     val noteKept: Boolean? = null,
@@ -114,7 +116,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, awaiting, typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, awaiting = awaiting, noteKept = typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)

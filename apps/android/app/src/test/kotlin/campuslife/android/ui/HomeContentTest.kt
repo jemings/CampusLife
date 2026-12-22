@@ -101,6 +101,17 @@ class HomeContentTest {
         assertEquals(listOf("note", "photo", "import", "go CAMPUS", "go AGENDA", "go CAPTURE", "go INBOX"), pressed)
     }
 
+    @Test
+    fun `captures that need the user are said apart from those to send, and only when there are any`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), toSend = 2, attention = 1))
+        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2") and hasText("확인 필요 1개")).assertExists()
+
+        shown = shown.copy(attention = 0)
+
+        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2")).assertExists()
+        compose.onNode(hasText("확인 필요", substring = true)).assertDoesNotExist()
+    }
+
     /** Decision 17: a check here would leave two places its 되돌리기 ends. */
     @Test
     fun `a row of today is read here and opened where it is changed`() {

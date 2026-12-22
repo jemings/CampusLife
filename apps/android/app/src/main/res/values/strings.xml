@@ -46,6 +46,7 @@
     <string name="home_this_week">이번 주 강의</string>
     <string name="home_remaining">남은 할 일</string>
     <string name="home_to_send">보낼 수집</string>
+    <string name="home_attention">확인 필요 %1$d개</string>
     <string name="home_awaiting">Inbox 대기</string>
     <string name="home_today">오늘 일정</string>
     <string name="home_nothing_today">오늘 일정이 없습니다.</string>
@@ -153,6 +154,7 @@
     <string name="capture_kind_share">공유</string>
     <string name="capture_kind_import">가져오기</string>
     <string name="capture_kind_other">기타</string>
+    <string name="capture_open">아직 저장하지 않음</string>
     <string name="capture_transfer_pending">보낼 차례</string>
     <string name="capture_transfer_uploading">올리는 중</string>
     <string name="capture_transfer_retry_wait">다시 시도 대기</string>

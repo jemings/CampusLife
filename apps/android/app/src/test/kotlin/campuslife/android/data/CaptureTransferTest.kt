@@ -614,6 +614,7 @@ class CaptureTransferTest {
     @Test
     fun `the captures to send are the pending, uploading and waiting ones, not one committed or refused`() {
         fun toSend() = runBlocking { captures.observeToSend().first() }
+        fun needingAttention() = runBlocking { captures.observeNeedingAttention().first() }
         assertEquals(0, toSend())
         sealedCapture(ABC)
         assertEquals(1, toSend())
@@ -629,9 +630,23 @@ class CaptureTransferTest {
         assertEquals(2, toSend())
         sync.onResults(listOf(applied(first)))
         assertEquals(1, toSend())
+        assertEquals(0, needingAttention())
         sync.onResults(listOf(MutationResult(second, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
 
         assertEquals(0, toSend())
+        assertEquals(1, needingAttention())
+    }
+
+    /** Its recording has the capture screen say so, as the status line does (#15). */
+    @Test
+    fun `a capture still open is listed as on no way to the Hub until it is sealed`() {
+        val recording = captures.open(Origin(OriginType.RECORD))
+        captures.addFile(recording, ABC.byteInputStream(), photo)
+        assertEquals(listOf<CaptureTransfer?>(null), captures.recent().map { it.transfer })
+
+        captures.seal(recording)
+
+        assertEquals(listOf<CaptureTransfer?>(CaptureTransfer.PENDING), captures.recent().map { it.transfer })
     }
 
     @Test

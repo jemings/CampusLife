@@ -69,6 +69,7 @@ typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
 fun CaptureScreen(
     model: CaptureModel,
     materials: MaterialsModel,
+    timetable: Campus.Timetable,
     onPair: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -210,7 +211,7 @@ fun CaptureList(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(stringResource(stateOf(entry.transfer)), Modifier.weight(1f))
+                Text(stringResource(stateOf(entry.transfer ?: CaptureOutbox.CaptureTransfer.PENDING)), Modifier.weight(1f))
                 for (material in opens[entry.id].orEmpty()) {
                     val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
                     OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }) {

@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
                         Destination.CAPTURE -> CaptureScreen(
                             graph.capture,
                             graph.materialsModel,
+                            timetable,
                             onPair = { tab = Destination.LINK },
                             onSettings = { tab = Destination.SETTINGS },
                         )
