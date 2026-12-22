@@ -3,6 +3,7 @@ package campuslife.android.ui
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -22,11 +23,14 @@ import campuslife.android.CampusLifeApplication
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.campus.Campus
 import campuslife.android.isPlace
+import campuslife.android.record.Recordings
 import campuslife.android.ui.HomeFixtures.board
 import campuslife.android.ui.HomeFixtures.course
 import campuslife.android.ui.HomeFixtures.row
 import campuslife.android.ui.HomeFixtures.slot
+import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemKind
 import campuslife.wire.Progress
 import kotlin.math.roundToInt
@@ -129,9 +133,25 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
     @Test
     fun `touch areas stay apart`() {
         RuntimeEnvironment.setQualifiers(window.replace(Regex("h\\d+dp(-land)?"), "h2400dp"))
-        show(full)
+        val bar = if (twoPanes) NavigationSuiteType.WideNavigationRailCollapsed else NavigationSuiteType.ShortNavigationBarMedium
+        show(full, AppLayout(bar))
 
         compose.assertTouchAreasApart()
+    }
+
+    /** The start button, what it says of the microphone and the status lines leave the list some of the lowest window. */
+    @Test
+    fun `all is reached under every status line at a font scale of 2`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val recording = Recordings.State.Recording("c", "id of $LONG", paused = false, CloudPolicy.LOCAL_ONLY)
+        show(full.copy(microphoneRefused = true)) {
+            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG))), toSend = 12)
+        }
+
+        for (text in listOf(R.string.home_class_next, R.string.home_note, R.string.home_awaiting)) reach(hasText(app.getString(text)))
+        reach(hasText("today 8"))
+        if (compose.onAllNodes(hasTestTag(HOME_RECORD)).fetchSemanticsNodes().isEmpty()) reach(hasTestTag(HOME_RECORD))
+        compose.onNodeWithTag(HOME_RECORD).assertIsDisplayed()
     }
 
     @Test
@@ -158,14 +178,14 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
     }
 
     /** Launched once the window is set, as an activity keeps the one it began with. */
-    private fun show(shown: HomeShown) {
-        activity = ActivityScenario.launch(ComponentActivity::class.java).onActivity { it.setContent { Home(shown) } }
+    private fun show(shown: HomeShown, layout: AppLayout? = null, status: @Composable () -> Unit = {}) {
+        activity = ActivityScenario.launch(ComponentActivity::class.java).onActivity { it.setContent { Home(shown, layout, status) } }
     }
 
     @Composable
-    private fun Home(shown: HomeShown) {
-        val layout = AppLayout.of(currentWindowAdaptiveInfo())
-        AppShell(layout, Destination.HOME, onGo = {}, awaiting = 0, status = {}) { HomeContent(layout, shown, NOTHING) }
+    private fun Home(shown: HomeShown, given: AppLayout?, status: @Composable () -> Unit) {
+        val layout = given ?: AppLayout.of(currentWindowAdaptiveInfo())
+        AppShell(layout, Destination.HOME, onGo = {}, awaiting = 0, status = status) { HomeContent(layout, shown, NOTHING) }
     }
 
     /** Scrolls the list that has [matcher]'s node to it, and sees it there. */

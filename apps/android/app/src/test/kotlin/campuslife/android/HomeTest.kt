@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,6 +25,7 @@ import campuslife.android.record.Recordings
 import campuslife.android.ui.HOME_LIST
 import campuslife.android.ui.HOME_RECORD
 import campuslife.android.ui.QUICK_NOTE_TEXT
+import campuslife.android.ui.TestClock
 import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
@@ -31,10 +34,17 @@ import campuslife.wire.LocalTimeRule
 import campuslife.wire.MutationSerializer
 import campuslife.wire.OriginType
 import campuslife.wire.wireJson
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -108,6 +118,47 @@ class HomeTest {
             assertEquals(OriginType.MANUAL, commit.origin.type)
             assertEquals(0, commit.attachments.size + commit.links.size)
             assertTrue(store { app.graph.captures.views() }.single().sealed)
+            val toSend = hasText(app.getString(R.string.home_to_send)) and hasText("1")
+            compose.waitUntil(TIMEOUT) { compose.onAllNodes(toSend).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
+    @Test
+    fun `typing goes on where it was left as the window unfolds, and as the note is opened again`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            press(R.string.home_note)
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput("내일 ")
+
+            RuntimeEnvironment.setQualifiers("w750dp-h832dp")
+            scenario.recreate()
+            compose.waitForIdle()
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput("휴강")
+            compose.waitForIdle()
+            assertEquals("내일 휴강", app.graph.quickNote.state.value.text)
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            press(R.string.home_note)
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput(" 아님")
+            compose.waitForIdle()
+            assertEquals("내일 휴강 아님", app.graph.quickNote.state.value.text)
+        }
+    }
+
+    /** A cursor put within the text is kept as the window changes, not only one at its end. */
+    @Test
+    fun `typing within the note goes on there as the window unfolds`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            press(R.string.home_note)
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput("내일 휴강")
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInputSelection(TextRange(3))
+
+            scenario.recreate()
+            compose.waitForIdle()
+            compose.onNodeWithTag(QUICK_NOTE_TEXT).performTextInput("오전 ")
+            compose.waitForIdle()
+
+            assertEquals("내일 오전 휴강", app.graph.quickNote.state.value.text)
         }
     }
 
@@ -138,6 +189,25 @@ class HomeTest {
 
             scenario.onActivity { assertEquals(Destination.AGENDA, it.shown) }
             assertEquals(task, app.graph.agenda.openItem.value)
+        }
+    }
+
+    /** The day stays, as a new day turns the "할 일" list and home with it. */
+    @Test
+    fun `a clock set within the day turns home at once`() {
+        var now = Instant.parse("2026-03-04T01:00:00Z")
+        val graph = AppGraph(app, clock = TestClock { now }) { error("home reads no link") }
+        val following = CoroutineScope(Dispatchers.IO).launch { graph.home.board.collect {} }
+        try {
+            runBlocking { withTimeout(TIMEOUT) { graph.home.board.filterNotNull().first() } }
+
+            now = Instant.parse("2026-03-04T02:00:00Z")
+            app.sendBroadcast(Intent(Intent.ACTION_TIME_CHANGED))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            runBlocking { withTimeout(TIMEOUT) { graph.home.board.filterNotNull().first { it.now == now } } }
+        } finally {
+            runBlocking { following.cancelAndJoin() }
         }
     }
 

@@ -24,6 +24,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -61,6 +65,11 @@ class HomeStartTest {
     private val restoration by lazy { StateRestorationTester(compose) }
     private val system = Dialogs()
     private val asked = mutableListOf<String>()
+    private val screen = Screen()
+
+    /** Wednesday 2026-03-04 08:59 in Seoul. */
+    @Volatile
+    private var now = Instant.parse("2026-03-03T23:59:00Z")
     private lateinit var store: ModelStore
     private lateinit var course: String
 
@@ -71,8 +80,7 @@ class HomeStartTest {
         val data = UserData(store.db)
         val campus = Campus(data)
         course = campus.addCourse("자료구조", CourseFields(scheduleSlots = listOf(HomeFixtures.slot(listOf(3), "09:00", "10:15"))))
-        // Wednesday 2026-03-04 08:59 in Seoul.
-        val clock = TestClock { Instant.parse("2026-03-03T23:59:00Z") }
+        val clock = TestClock { now }
         val captures = CaptureOutbox(store.db, BlobFiles(folder.newFolder("blobs")), clock)
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         val record = RecordModel(recordings, Commands(), campus, store.scope())
@@ -82,7 +90,7 @@ class HomeStartTest {
             override val activityResultRegistry: ActivityResultRegistry = system
         }
         restoration.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner, LocalLifecycleOwner provides screen) {
                 HomeScreen(
                     AppLayout(NavigationSuiteType.ShortNavigationBarCompact),
                     home,
@@ -138,6 +146,29 @@ class HomeStartTest {
     }
 
     @Test
+    fun `tapped again after the window folded under the dialog, it is still asked once`() {
+        tapStart()
+
+        restoration.emulateSavedInstanceStateRestore()
+        tapStart()
+
+        assertEquals(1, system.launched.size)
+    }
+
+    /** A phone asleep runs the timer late: the class began meanwhile. */
+    @Test
+    fun `home that comes back reads the time again`() {
+        compose.onNodeWithText(context.getString(R.string.home_class_next)).assertExists()
+
+        compose.runOnIdle { screen.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
+        now = Instant.parse("2026-03-04T00:30:00Z")
+        compose.runOnIdle { screen.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
+
+        val going = context.getString(R.string.home_class_now)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(going)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun `the answer no starts nothing and says what is missing, and the next tap asks again`() {
         tapStart()
 
@@ -172,6 +203,12 @@ class HomeStartTest {
         compose.onNodeWithTag(HOME_LIST).performScrollToNode(hasText(named))
         compose.onNodeWithText(named).performScrollTo().performClick()
         compose.waitForIdle()
+    }
+
+    /** The lifecycle of the screen home is on, as the test turns it. */
+    private class Screen : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+        override val lifecycle: Lifecycle get() = registry
     }
 
     /** The recording service, told but not run. */

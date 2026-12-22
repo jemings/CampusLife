@@ -113,6 +113,39 @@ class HomeBoardTest {
     }
 
     @Test
+    fun `of two classes going on the one that started last is shown, from its start to its end`() {
+        val long = course("가나다", slot(listOf(3), "09:00", "12:00"))
+        val inside = course("라마바", slot(listOf(3), "10:00", "11:00"))
+
+        val alone = at("2026-03-04T09:30", long, inside)
+        assertEquals("가나다", alone.next?.title)
+        assertEquals(seoul("2026-03-04T10:00"), alone.until)
+
+        val both = at("2026-03-04T10:30", long, inside)
+        assertEquals("라마바", both.next?.title)
+        assertTrue(both.on)
+        assertEquals(seoul("2026-03-04T11:00"), both.until)
+
+        val after = at("2026-03-04T11:00", long, inside)
+        assertEquals("가나다", after.next?.title)
+        assertEquals(seoul("2026-03-04T12:00"), after.until)
+    }
+
+    @Test
+    fun `of two slots of a course that start together the longer stays, whichever comes first`() {
+        val short = slot(listOf(3), "13:00", "14:15")
+        val long = slot(listOf(3), "13:00", "15:00")
+
+        for (slots in listOf(arrayOf(short, long), arrayOf(long, short))) {
+            val board = at("2026-03-04T14:30", course("자료구조", *slots))
+
+            assertEquals(seoul("2026-03-04T15:00"), board.next?.end)
+            assertTrue(board.on)
+            assertEquals(1, board.today.size)
+        }
+    }
+
+    @Test
     fun `a slot in another zone falls on its day in Seoul, and one in a zone unknown here is left out`() {
         // Sunday 19:00 in New York is Monday 09:00 in Seoul, in the winter.
         val abroad = course("화상 강의", slot(listOf(7), "19:00", "20:00", tz = "America/New_York", from = "2026-01-01"))
