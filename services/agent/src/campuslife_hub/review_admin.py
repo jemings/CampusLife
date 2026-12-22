@@ -101,7 +101,7 @@ def _purged_line(snap: Snapshot, item: dict) -> str:
     if "evidence_purged_at" not in item:
         return ""
     share = purge.purged_share(snap, item["fields"])
-    counted = f" {share}입니다." if share.lost else ""
+    counted = f" {share.of} {share.gone}개입니다." if share.gone else ""
     return f'<p class="warning">근거가 purge됐습니다({escape(in_display_zone(item["evidence_purged_at"]))}).{counted} 글은 남아 있습니다.</p>'
 
 

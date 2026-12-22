@@ -49,7 +49,7 @@ from .listing import CaptureSummary, latest_captures, lecture_session, lecture_s
 from .local_import import UnimportableFile, import_files
 from .providers.gateway import ProviderGateway
 from .providers.sent import Sent, of_blobs, of_groups
-from .purge import PurgePlan, PurgeRefused
+from .purge import PurgePlan, PurgeRefused, Share
 from .redaction import Redactor
 from .review_admin import UUID
 from .staged_form import FormRefused, stage_form
@@ -690,6 +690,12 @@ async def backup_form(request: Request) -> Response:
     return page("Backed up", _generation_report(made))
 
 
+def _share_line(share: Share) -> str:
+    if not share.going:
+        return f"{share.of} {share.gone}개는 앞서 지워졌고, 남은 자료가 더 지워집니다"
+    return f"{share.of} {share.going}개가 지워집니다" + (f". {share.gone}개는 앞서 지워졌습니다" if share.gone else "")
+
+
 def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
     target = plan.target
     files = escape(", ".join(plan.filenames)) or "no file names"
@@ -702,7 +708,7 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
     if plan.dependents:
         boxes = "".join(
             f'<li><label><input type="checkbox" name="delete_item" value="{escape(each.id)}"> {escape(each.title)}'
-            f"{' (card)' if each.kind == 'flashcard' else ''}{' (in the trash)' if each.deleted else ''}</label> <small>{each.share}가 지워집니다</small></li>"
+            f"{' (card)' if each.kind == 'flashcard' else ''}{' (in the trash)' if each.deleted else ''}</label> <small>{_share_line(each.share)}</small></li>"
             for each in plan.dependents
         )
         notes = (
@@ -715,7 +721,7 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
             "from, so one written from this file without citing it is not listed.</p>"
         )
     if plan.accepted_kept:
-        notes += f"<p>수락해 만든 Item {plan.accepted_kept}개는 남습니다: they lose their evidence in this file, and nothing marks them.</p>"
+        notes += f"<p>수락해 만든 Item {plan.accepted_kept}개는 남습니다: what they were accepted from goes, and nothing marks them.</p>"
     return page(
         "Purge",
         f"<p>Purging removes this file at once, without the trash, with everything made from it:</p><ul>{gone}</ul>"
@@ -750,7 +756,15 @@ async def purge_form(request: Request, blob: str) -> Response:
     admin = _admin(request)
     if await _plan(admin, blob) is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    chosen = [str(item_id) for item_id in (await request.form()).getlist("delete_item")]
+    form = await request.form()
+    if "delete_fork" in form:
+        return page(
+            "Purge refused",
+            "<p>This page was drawn before the Hub was updated, so what was chosen on it cannot be read. Nothing was purged. "
+            f'<a href="/blobs/{escape(blob)}/purge">Open the page again</a>.</p>',
+            status=400,
+        )
+    chosen = [str(item_id) for item_id in form.getlist("delete_item")]
     try:
         purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_items=chosen, hooks=admin.core.purge_hooks)
     except PurgeRefused as error:

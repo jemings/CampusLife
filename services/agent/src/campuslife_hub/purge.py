@@ -11,7 +11,8 @@ One transaction removes:
 What an Item was written from is read off its fields by sources_of: the Artifact it is a fork of (D9), the Artifacts a
 saved answer was sent (#226), and the files and recordings its refs cite, which alone find an answer saved before its
 inputs were kept. An Item it does not remove stays, marked with evidence_purged_at, and so does one created later from
-an Artifact it removed. Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
+an Artifact it removed. What the removed Artifacts were made of goes into the journal (PurgeTarget.made_of), so a purge
+of another of their sources reaches the same Items once the Artifacts are gone (#226). Jobs still to run on what it removes end cancelled, and so do a Capture's fetches once
 its web snapshot goes; that Capture's page is not fetched again (#63). A job awaiting the user's approval whose input
 Blob goes is released, which ends it, and owes its end hooks to the next runner's pass (#189). What the user approved for a provider send
 of those jobs goes too (#8 decision 9): the same bytes imported again make the same job_key, and a send of them is
@@ -68,6 +69,10 @@ class PurgeTarget:
     recalls: tuple[str, ...] = ()
     snapshots_of: tuple[str, ...] = ()
     """The Captures whose web snapshot went: their pages are not fetched again (D2, U2; #63)."""
+    made_of: tuple[str, ...] = ()
+    """`<Artifact id> <sha256>`, for each Artifact this purge took or an earlier one did that was made, over any number of
+    steps, from the purged Blob: that Blob, and those the Hub still held after the purge that it was made of too. Ids and
+    hashes, no text (#226)."""
     jobs: tuple[str, ...] = ()
     """The jobs on what went that were not running, but an ingest it leaves to run: what they kept in their work
     directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
@@ -93,14 +98,17 @@ class Sources:
 
 @dataclass(frozen=True)
 class Share:
-    """How many of an Item's sources a purge takes or took: of its inputs, or, when it touched none, of what it cites."""
+    """How many of an Item's sources a purge takes and purges before it took: of its inputs, or, when it touches none, of
+    what it cites."""
 
-    lost: int
+    going: int
+    gone: int
     total: int
     of_inputs: bool
 
-    def __str__(self) -> str:
-        return f"{'입력' if self.of_inputs else '인용한 파일과 녹음'} {self.total}개 가운데 {self.lost}개"
+    @property
+    def of(self) -> str:
+        return f"{'입력' if self.of_inputs else '인용한 파일과 녹음'} {self.total}개 가운데"
 
 
 @dataclass(frozen=True)
@@ -126,8 +134,8 @@ class PurgePlan:
     """The Notes that cite evidence and name no input, whatever they cite: one written from what goes without citing it
     is not among the dependents."""
     accepted_kept: int
-    """The Items that lose an evidence Relation, as those accepted from a Suggestion do, and are no dependents: they stay
-    unmarked (E16)."""
+    """The Items accepted from a Suggestion that goes or losing an evidence Relation, each once, that are no dependents: they
+    stay unmarked (E16)."""
 
 
 @dataclass(frozen=True)
@@ -236,9 +244,16 @@ def sources_of(fields: Mapping) -> Sources:
     return Sources(tuple(f"artifact:{artifact}" for artifact in input_artifacts(fields)), tuple(dict.fromkeys(cited)))
 
 
-def _share(sources: Sources, lost: Collection[str]) -> Share:
-    inputs, cited = (sum(source in lost for source in each) for each in (sources.inputs, sources.cited))
-    return Share(cited, len(sources.cited), False) if cited and not inputs else Share(inputs, len(sources.inputs), True)
+def _rests_on(sources: Sources, goes: Collection[str]) -> bool:
+    return any(source in goes for source in (*sources.inputs, *sources.cited))
+
+
+def _share(sources: Sources, goes: Collection[str], gone: Collection[str]) -> Share:
+    """What a purge of goes takes of sources, of which purges before it took gone; goes and gone may overlap, as a
+    recording that loses another segment or an Artifact whose other source goes is in both."""
+    of_inputs = any(source in goes for source in sources.inputs) or not any(source in goes for source in sources.cited)
+    counted = sources.inputs if of_inputs else sources.cited
+    return Share(sum(each in goes and each not in gone for each in counted), sum(each in gone for each in counted), len(counted), of_inputs)
 
 
 def _written_items(runner: Tx | Snapshot) -> Iterator[tuple[dict, Sources]]:
@@ -261,25 +276,66 @@ def _recording_is_whole(runner: Tx | Snapshot, capture_id: str) -> bool:
     return capture is not None and "timeline" in capture and segment_starts(capture["timeline"], held) is not None
 
 
-def purged_share(runner: Tx | Snapshot, fields: Mapping) -> Share:
-    """How many of an Item's sources purges have taken, counted from the rows and tombstones left: an input whose
-    Artifact is tombstoned, a file whose Blob is not held, a recording missing a segment."""
-    sources = sources_of(fields)
+def _gone(runner: Tx | Snapshot, sources: Iterable[Sources]) -> set[str]:
+    """What purges have taken of sources, read from the rows and tombstones left: an input whose Artifact is tombstoned,
+    a file whose Blob is not held, a recording missing a segment."""
+    inputs, cited = set(), set()
+    for each in sources:
+        inputs.update(each.inputs)
+        cited.update(each.cited)
     tombstoned = _ids(
         runner, "SELECT id FROM sync_index WHERE entity = ? AND deleted AND id IN (SELECT value FROM json_each(?))",
-        (Entity.ARTIFACT.value, _listed(input_artifacts(fields))),
+        (Entity.ARTIFACT.value, _listed(each.removeprefix("artifact:") for each in inputs)),
     )
 
-    def is_gone(cited: str) -> bool:
-        anchor, _, identifier = cited.partition(":")
+    def is_gone(source: str) -> bool:
+        anchor, _, identifier = source.partition(":")
         return not (has_blob(runner, identifier) if anchor == "blob" else _recording_is_whole(runner, identifier))
 
-    return _share(sources, {f"artifact:{artifact}" for artifact in tombstoned} | {cited for cited in sources.cited if is_gone(cited)})
+    return {f"artifact:{artifact}" for artifact in tombstoned} | {source for source in cited if is_gone(source)}
+
+
+def purged_share(runner: Tx | Snapshot, fields: Mapping) -> Share:
+    """How many of an Item's sources purges have taken."""
+    sources = sources_of(fields)
+    gone = _gone(runner, [sources])
+    return _share(sources, gone, gone)
+
+
+def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set[str]) -> dict[str, set[str]]:
+    """PurgeTarget.made_of of a purge of sha256 that takes artifacts and blobs, by Artifact: those it takes and those an
+    earlier purge took that were made of a Blob going now. An Artifact made of a content Blob that goes was made of what
+    that content was made of, and is written down as made of it, since no row will say so any more."""
+    made_of: dict[str, set[str]] = {}
+    sources_of_content: dict[str, set[str]] = {}
+    for artifact_id, content, inputs in runner.execute(
+        "SELECT id, content_blob, json_extract(data, '$.input_hashes') FROM artifacts WHERE id IN (SELECT value FROM json_each(?))", (_listed(artifacts),)
+    ):
+        made_of[artifact_id] = set(json.loads(inputs))
+        sources_of_content.setdefault(content, set()).update(made_of[artifact_id])
+    for artifact_id, source in runner.execute(
+        "SELECT substr(made.value, 1, 36), substr(made.value, 38) FROM purge_journal, json_each(target, '$.made_of') AS made"
+        " WHERE substr(made.value, 38) IN (SELECT value FROM json_each(?))",
+        (_listed(blobs),),
+    ):
+        made_of.setdefault(artifact_id, set()).add(source)
+
+    def held_after(sources: set[str]) -> set[str]:
+        """What is left of sources, each content Blob that goes replaced by what it was made of."""
+        seen, left = set(), list(sources)
+        while left:
+            source = left.pop()
+            if source not in seen:
+                seen.add(source)
+                left += sources_of_content.get(source, ()) if source in blobs else ()
+        return seen - blobs
+
+    return {artifact_id: held_after(sources) | {sha256} for artifact_id, sources in made_of.items()}
 
 
 def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[PurgeTarget, set[str]]:
-    """The target of purging sha256 with items, and the sources (Sources) that go: an Artifact, a Blob, or a recording
-    that loses a segment."""
+    """The target of purging sha256 with items, and the sources (Sources) it takes something of: an Artifact that goes, or
+    that an earlier purge took and was made of what goes now; a Blob; a recording that loses a segment."""
     attachments = _ids(runner, "SELECT id FROM attachments WHERE blob_sha256 = ?", (sha256,))
     artifacts, blobs = _doomed(runner, sha256, attachments)
     if not (attachments or artifacts or has_blob(runner, sha256)):
@@ -304,11 +360,13 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> tuple[Pu
         )
     }
     reviews = recalls.ids_of(runner, items)
-    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of)))
+    lineage = _lineage(runner, sha256, artifacts, blobs)
+    made_of = {f"{artifact_id} {source}" for artifact_id, sources in lineage.items() for source in sources}
+    target = PurgeTarget(*(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of, made_of)))
     recordings = _ids(
         runner, "SELECT DISTINCT capture_id FROM attachments WHERE blob_sha256 = ? AND json_extract(data, '$.role') = ?", (sha256, AUDIO_SEGMENT)
     )
-    goes = {f"artifact:{i}" for i in artifacts} | {f"blob:{sha}" for sha in blobs} | {f"capture:{i}" for i in recordings}
+    goes = {f"artifact:{i}" for i in lineage} | {f"blob:{sha}" for sha in blobs} | {f"capture:{i}" for i in recordings}
     return target, goes
 
 
@@ -330,20 +388,22 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
         )
         if name is not None
     ]
-    dependents, by_citation_only = [], 0
+    reached, by_citation_only = [], 0
     for item, sources in _written_items(runner):
         if item["kind"] == "note" and sources.cited and not sources.inputs:
             by_citation_only += 1
-        share = _share(sources, goes)
-        if share.lost:
-            dependents.append(Dependent(item["id"], item["kind"], item["title"], "deleted_at" in item, share))
+        if _rests_on(sources, goes):
+            reached.append((item, sources))
+    gone = _gone(runner, (sources for _, sources in reached))
+    dependents = tuple(Dependent(item["id"], item["kind"], item["title"], "deleted_at" in item, _share(sources, goes, gone)) for item, sources in reached)
     accepted = _ids(
         runner,
-        "SELECT DISTINCT json_extract(data, '$.from') FROM relations WHERE id IN (SELECT value FROM json_each(?))"
-        " AND json_extract(data, '$.type') = 'evidence' AND json_extract(data, '$.from') LIKE 'item:%'",
-        (_listed(target.relations),),
-    ) - {f"item:{each.id}" for each in dependents}
-    return PurgePlan(sha256, target, tuple(dependents), tuple(filenames), by_citation_only, len(accepted))
+        "SELECT id FROM items WHERE id IN (SELECT substr(json_extract(data, '$.from'), 6) FROM relations WHERE id IN (SELECT value FROM json_each(:relations))"
+        " AND json_extract(data, '$.type') = 'evidence' AND json_extract(data, '$.from') LIKE 'item:%')"
+        " OR id IN (SELECT json_extract(data, '$.created_item_id') FROM suggestions WHERE id IN (SELECT value FROM json_each(:suggestions)))",
+        {"relations": _listed(target.relations), "suggestions": _listed(target.suggestions)},
+    ) - {each.id for each in dependents}
+    return PurgePlan(sha256, target, dependents, tuple(filenames), by_citation_only, len(accepted))
 
 
 def _subjects(target: PurgeTarget) -> list[str]:
@@ -417,7 +477,7 @@ def _held_for_approval(tx: Tx, target: PurgeTarget) -> list[str]:
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
     target, goes = _reach(tx, sha256, chosen)
-    dependents = [item for item, sources in _written_items(tx) if _share(sources, goes).lost]
+    dependents = [item for item, sources in _written_items(tx) if _rests_on(sources, goes)]
     not_reached = set(chosen) - {item["id"] for item in dependents}
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only what was written from what goes can go with it")
@@ -506,11 +566,16 @@ def purged_at(runner: Tx | Snapshot, ref: EntityRef) -> str | None:
 
 
 def inputs_purged_at(runner: Tx | Snapshot, fields: Mapping) -> str | None:
-    """When a purge last removed an Artifact an Item's fields say it was written from; None when none did."""
+    """When a purge last took an Artifact an Item's fields say it was written from, or more of what one already gone was
+    made of; None when none did."""
+    inputs = input_artifacts(fields)
+    if not inputs:
+        return None
     (registered_at,) = runner.execute(
-        "SELECT max(registered_at) FROM purge_journal WHERE EXISTS (SELECT 1 FROM json_each(target, '$.artifacts')"
-        " WHERE value IN (SELECT value FROM json_each(?)))",
-        (_listed(input_artifacts(fields)),),
+        "SELECT max(registered_at) FROM purge_journal"
+        " WHERE EXISTS (SELECT 1 FROM json_each(target, '$.artifacts') WHERE value IN (SELECT value FROM json_each(:inputs)))"
+        " OR EXISTS (SELECT 1 FROM json_each(target, '$.made_of') WHERE substr(value, 1, 36) IN (SELECT value FROM json_each(:inputs)))",
+        {"inputs": _listed(inputs)},
     ).fetchone()
     return registered_at
 
