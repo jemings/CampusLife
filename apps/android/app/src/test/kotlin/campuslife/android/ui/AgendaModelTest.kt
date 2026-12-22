@@ -287,14 +287,14 @@ class AgendaModelTest {
         model.check(drawn)
 
         assertEquals(emptyList<Throwable>(), uncaught.toList())
-        assertTrue(model.checkFailed.value)
+        assertEquals(setOf(TASK), model.editor.failed.value)
         assertNull(model.lastCheck.value)
         assertEquals(emptyList<Patch>(), sentPatches())
         assertFalse(row(TASK).checked)
 
         store.freeDisk()
         model.check(drawn)
-        assertFalse(model.checkFailed.value)
+        assertEquals(emptySet<String>(), model.editor.failed.value)
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
     }
 
@@ -415,6 +415,47 @@ class AgendaModelTest {
         model.creator.start()
 
         assertEquals("새 일", model.creator.form.value?.draft?.title)
+    }
+
+    /** Two presses before the screen shows the first. */
+    @Test
+    fun `closing an Item twice keeps the form it was opened over`() {
+        pull(task(TASK, "보고서", "planned"))
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일") }
+        model.open(TASK)
+
+        model.close()
+        model.close()
+        model.creator.start()
+
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+    }
+
+    @Test
+    fun `a form with a reminder alone typed comes back after an Item is opened over it`() {
+        pull(task(TASK, "보고서", "planned"))
+        model.creator.start()
+        model.creator.typeReminder("2026-03-05", "")
+
+        model.open(TASK)
+        model.creator.start()
+
+        assertEquals("2026-03-05", model.creator.form.value?.reminder?.date)
+    }
+
+    @Test
+    fun `a check stored on the Item whose edit failed ends what was told of that edit`() {
+        pull(task(TASK, "보고서", "planned"))
+        store.fillDisk()
+        model.editor.setProgress(UserData(db).items().single { it.id == TASK }, Progress.BLOCKED)
+        assertEquals(setOf(TASK), model.editor.failed.value)
+
+        store.freeDisk()
+        model.check(row(TASK))
+        rowWhen(TASK) { it.checked }
+
+        assertEquals(emptySet<String>(), model.editor.failed.value)
     }
 
     @Test

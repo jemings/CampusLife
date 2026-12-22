@@ -63,10 +63,10 @@ class HingeTest {
 
     @Test
     fun `half folded as a book the two panes part at the hinge, and flat again each has half`() = inApp {
-        for (destination in listOf(Destination.AGENDA, Destination.HOME)) {
+        for (destination in PANED) {
             folds()
             compose.goTo(destination)
-            compose.waitForIdle()
+            waitForPanes()
             val flat = side(LIST_PANE).right
             assertEquals("$destination", flat, side(DETAIL_PANE).left)
 
@@ -152,6 +152,43 @@ class HingeTest {
         }
     }
 
+    /** The least a pane is given is in dp: on a screen of twice the density 150dp are 300 pixels, and still too few. */
+    @Test
+    @Config(qualifiers = "w832dp-h750dp-land-xhdpi")
+    fun `on a dense screen too a hinge that leaves a pane too narrow gives one pane beside it`() = inApp {
+        folds()
+        compose.goTo(Destination.AGENDA)
+        compose.waitForIdle()
+        compose.onNodeWithTag(DETAIL_PANE).assertIsDisplayed()
+
+        folds(FoldingFeature(Rect(0, 0, 1664, 1500), center = 524, size = 64, orientation = FoldingFeature.Orientation.VERTICAL))
+
+        compose.onNodeWithTag(DETAIL_PANE).assertDoesNotExist()
+        assertEquals(556f to 1664f, side(LIST_PANE).let { it.left to it.right })
+    }
+
+    /** The Inbox, "수집" and "학기·과목" in the pane [LEAST_PANE] is taken from. */
+    @Test
+    @Config(qualifiers = "w600dp-h480dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a pane of 204dp holds the Inbox, 수집 and 학기·과목 at a font scale of 2`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val rows = listOf(HubRows.suggestion(1, TITLE), HubRows.capture(2, "칠판 사진"), HubRows.material(3, "1주차.pdf"), HubRows.course(5, TITLE))
+        runBlocking(Dispatchers.IO) { for (row in rows) app.graph.db.cache().put(row) }
+        inApp {
+            folds(FoldingFeature(Rect(0, 0, 600, 480), orientation = FoldingFeature.Orientation.VERTICAL))
+            for (destination in listOf(Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS)) {
+                compose.goTo(destination)
+                waitForPanes()
+                val name = if (destination == Destination.CAPTURE) "1주차.pdf" else TITLE
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitForIdle()
+                assertEquals("$destination", 96f to 300f, side(LIST_PANE).let { it.left to it.right })
+                assertUncut(LIST_PANE)
+            }
+        }
+    }
+
     /** What [LEAST_PANE] is taken from: 600 wide, half folded in its middle, the rail leaves the first pane 204. */
     @Test
     @Config(qualifiers = "w600dp-h480dp")
@@ -203,6 +240,12 @@ class HingeTest {
         compose.waitForIdle()
     }
 
+    /** The Inbox has its panes once it is read. */
+    private fun waitForPanes() {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(LIST_PANE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
     private fun inApp(test: () -> Unit) = ActivityScenario.launch(MainActivity::class.java).use {
         compose.waitForIdle()
         test()
@@ -223,6 +266,9 @@ class HingeTest {
     }
 
     private companion object {
+        /** The destinations with something beside a list. */
+        val PANED = listOf(Destination.AGENDA, Destination.HOME, Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS)
+
         const val TITLE = "데이터 구조와 알고리즘 보고서"
         const val ITEM = "00000004-0000-4000-8000-000000000004"
         const val ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"$TITLE","fields":{"progress":"planned"},"rev":1}"""

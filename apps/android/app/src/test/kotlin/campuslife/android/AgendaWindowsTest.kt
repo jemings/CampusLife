@@ -84,18 +84,20 @@ class AgendaWindowsTest(private val window: String, private val twoPanes: Boolea
                     agenda.creator.type { it.copy(title = title) }
                     agenda.creator.save()
                     agenda.creator.cancel()
-                    agenda.check(agenda.list.value!!.rows.single())
                 }
             }
-            compose.waitUntil(TIMEOUT) { agenda.creator.lost.value != null && agenda.checkFailed.value }
+            compose.waitUntil(TIMEOUT) { agenda.creator.lost.value != null }
             compose.waitForIdle()
-
             compose.onNodeWithText(app.getString(R.string.create_lost, title, 1)).assertIsDisplayed()
-            compose.onNodeWithText(app.getString(R.string.item_failed)).performScrollTo().assertIsDisplayed()
+
+            compose.runOnIdle { agenda.check(agenda.list.value!!.rows.single()) }
+            compose.waitUntil(TIMEOUT) { agenda.editor.failed.value.isNotEmpty() }
+            compose.waitForIdle()
+            compose.onNodeWithText(app.getString(R.string.item_lost, TITLE)).assertIsDisplayed()
             press()
             if (!twoPanes) app.graph.agenda.close()
             compose.waitForIdle()
-            compose.onNodeWithText(app.getString(R.string.create_lost_dismiss)).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription(app.getString(R.string.told_dismiss_named, title)).performScrollTo().assertIsDisplayed().performClick()
             compose.waitForIdle()
             assertNull(agenda.creator.lost.value)
         }

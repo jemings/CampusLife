@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -163,6 +165,27 @@ class ItemCreatorTest {
         assertEquals(ItemCreator.Lost("보고서", 1), creator.lost.value)
         creator.dismissLost()
         assertNull(creator.lost.value)
+    }
+
+    /** The form says it failed a moment before the save says it ended. */
+    @Test
+    fun `a form set aside just as its save fails comes back`() {
+        val held = Held()
+        val creator = ItemCreator(::full, scope(held))
+        typed(creator)
+        creator.save()
+        var storing: Long? = null
+        scope(Dispatchers.Unconfined).launch {
+            creator.form.first { it?.failed == true }
+            storing = creator.savingForm.value
+            creator.setAside()
+        }
+
+        held.runAll()
+
+        assertEquals("the save is still named", true, storing != null)
+        creator.start()
+        assertEquals("보고서", creator.form.value?.draft?.title)
     }
 
     private fun typed(creator: ItemCreator) {

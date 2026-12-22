@@ -106,7 +106,8 @@ fun AppShell(
  * sight. So it goes up for that one, and for no other change: not for a line that says something else.
  */
 @Composable
-internal fun StatusArea(lines: List<StatusLine>) {
+@Suppress("UNUSED_PARAMETER")
+internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val scroll = rememberScrollState()
     val keys = lines.map { it.key }
     var had by rememberSaveable { mutableStateOf(keys) }
