@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -616,15 +616,16 @@ async def jobs_page(request: Request) -> Response:
     admin = _admin(request)
 
     def listed(snap: Snapshot) -> tuple[list[Job], dict[str, lectures.Unread]]:
-        found = jobs.latest(snap, PAGE_ROWS)
+        found = jobs.latest(snap, PAGE_ROWS, quiet=(overlays.OVERLAY,))
         read = [job.subject_ref.removeprefix("blob:") for job in found if job.job_type == lectures.OCR]
         return found, {each.artifact["job_key"]: each for each in lectures.unread_of(snap, admin.core.blobs, read).values()}
 
     latest, unread = await admin.core.db.read(listed)
+    quiet = '<p><small>A job that draws handwriting is listed only when it failed; <a href="/handwriting">Handwriting</a> shows the rest.</small></p>'
     if not latest:
-        return page("Jobs", "<p>No jobs yet.</p>")
+        return page("Jobs", f"<p>No jobs to show.</p>{quiet}")
     head = "<tr><th>Type</th><th>State</th><th>Attempts</th><th>Subject</th><th>Outcome</th><th>Error</th><th>Changed</th><th></th></tr>"
-    return page("Jobs", "<table>" + head + "".join(_job_row(job, admin.redactor, pages_admin.unread_html(admin, unread.get(job.job_key))) for job in latest) + "</table>")
+    return page("Jobs", "<table>" + head + "".join(_job_row(job, admin.redactor, pages_admin.unread_html(admin, unread.get(job.job_key))) for job in latest) + f"</table>{quiet}")
 
 
 async def _retry(admin: Admin, job_id: str) -> Job:
