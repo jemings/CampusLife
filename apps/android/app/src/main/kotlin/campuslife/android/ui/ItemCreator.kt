@@ -80,7 +80,7 @@ class ItemCreator(
     fun setAside() {
         val form = opened.getAndUpdate { null } ?: return
         val typed = form.draft != ItemCreate.Draft() || form.reminder != Reminder()
-        aside = form.takeIf { typed }
+        aside = form.takeIf { typed && (it.id != saving.value || it.failed) }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -128,6 +128,7 @@ class ItemCreator(
     /** Ends the form and what was typed into it, one set aside too. */
     fun clear() {
         opened.value = null
+        aside = null
     }
 
     fun dismissLost() {
