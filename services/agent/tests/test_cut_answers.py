@@ -554,7 +554,7 @@ async def test_a_reading_again_that_reads_nothing_leaves_the_pages_and_what_was_
         read = latest(await hub.artifacts(OCR_TEXT))
         body = await hub.body(read)
     assert failed.state is JobState.FAILED and unchanged == made and late.status_code == 409
-    assert "The last try failed" in page.text
+    assert "The last try failed" in page.text and ("the pages read before stay as they are" in failed.error) == (len(ends) == 1)
     assert [each["text"] for each in body["blocks"]] == ["첫 쪽", "둘째 쪽"] and "warnings" not in body
     assert len(hub.sent(Capability.SEE)) == 3 + len(ends)
 
@@ -631,31 +631,48 @@ async def test_reading_the_pages_again_tries_a_blocked_reading_of_them_again_rat
     assert [(job.id, job.state) for job in after] == [(job.id, JobState.SUCCEEDED) for job in blocked] and len(hub.sent(Capability.SEE)) == 3
 
 
-async def test_what_is_read_again_is_added_to_the_reading_that_is_current_when_it_is_recorded(tmp_path):
-    """A Reprocess that ends while the pages are read again: neither's text is lost."""
-    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), ("", Cut.REFUSED), "둘째 쪽", "셋째 쪽", "다시 읽은 첫 쪽", ("", Cut.REFUSED), "나중의 셋째 쪽")) as hub:
+@pytest.mark.parametrize("when", ["while they are read", "as they are recorded"])
+async def test_what_is_read_again_is_added_to_the_reading_that_is_current_when_it_is_recorded(tmp_path, monkeypatch, when):
+    """A Reprocess that ends while the pages are read again, up to the very recording: neither's text is lost."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", ("", Cut.REFUSED), ("", Cut.REFUSED), "둘째 쪽", "셋째 쪽")) as hub:
         shown_on = await scanned(hub, "lecture")
         [first] = await hub.artifacts(OCR_TEXT)
-        call, sent = hub.provider.call, 0
+        call, reading_now, sent, looked = hub.provider.call, lectures._reading_now, 0, 0
+
+        async def reprocessed():
+            [read] = (await hub.body(first))["blocks"]
+            third = {**read, "id": "a" * 64, "text": "먼저 읽은 셋째 쪽", "refs": [{**read["refs"][0], "page": 3}]}
+            blob = await hub.core.blobs.put_bytes(canonical_json(
+                {"v": 1, "blocks": [{**read, "text": "다시 읽은 첫 쪽"}, third], "warnings": answers.cut_warnings([], {2: Cut.REFUSED, 4: Cut.OUTPUT_LIMIT})}))
+            job = latest(await hub.jobs(OCR))
+            await hub.core.db.write(lambda tx: artifacts.record(tx, replace(job, job_key="b" * 64), OCR_TEXT, blob.sha256))
 
         async def overtaken(capability, model, payload, key):
             nonlocal sent
             reply = await call(capability, model, payload, key)
             sent += 1
             if sent == 2:
-                other = {"v": 1, "blocks": [(await hub.body(first))["blocks"][0] | {"text": "다시 읽은 첫 쪽"}, (await hub.body(first))["blocks"][0] | {
-                    "id": "a" * 64, "text": "먼저 읽은 셋째 쪽", "refs": [{"v": 1, "kind": "pdf_page", "blob": first["input_hashes"][0], "page": 3}]}],
-                    "warnings": answers.cut_warnings([], {2: Cut.REFUSED})}
-                blob = await hub.core.blobs.put_bytes(canonical_json(other))
-                job = latest(await hub.jobs(OCR))
-                await hub.core.db.write(lambda tx: artifacts.record(tx, replace(job, job_key="b" * 64), OCR_TEXT, blob.sha256))
+                await reprocessed()
             return reply
-        hub.provider.call = overtaken
+
+        async def overtaken_after_a_look(context, subject_ref):
+            nonlocal looked
+            seen = await reading_now(context, subject_ref)
+            looked += 1
+            if looked == 2:
+                await reprocessed()
+            return seen
+
+        if when == "while they are read":
+            hub.provider.call = overtaken
+        else:
+            monkeypatch.setattr(lectures, "_reading_now", overtaken_after_a_look)
         async with admin_client(hub) as client:
             await read_again(client, await client.get(shown_on))
             await hub.settle()
         body = await hub.body(latest(await hub.artifacts(OCR_TEXT)))
-    assert [each["text"] for each in body["blocks"]] == ["다시 읽은 첫 쪽", "둘째 쪽", "먼저 읽은 셋째 쪽"] and "warnings" not in body
+    assert [each["text"] for each in body["blocks"]] == ["다시 읽은 첫 쪽", "둘째 쪽", "먼저 읽은 셋째 쪽"]
+    assert answers.unread_pages(body) == {4: Cut.OUTPUT_LIMIT}
 
 
 async def test_an_answer_saved_from_the_reading_before_still_opens_after_the_pages_are_read_again(tmp_path):

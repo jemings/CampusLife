@@ -220,6 +220,14 @@ async def test_one_message_that_is_refused_or_incomplete_keeps_the_answer_from_b
     assert (reply.text, reply.cut) == ("노트 끝", cut)
 
 
+@pytest.mark.parametrize("where", ["type", "code"])
+async def test_a_provider_errors_name_holds_no_character_the_hub_cannot_store(where):
+    backend = RecordingBackend(answer({"error": {"message": "no", "type": "bad", "code": "bad", where: "a\0b\ud800c"}}, 400))
+
+    with pytest.raises(ProviderFailed, match="a\ufffdb\ufffdc"):
+        await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+
+
 async def test_an_answer_past_the_bound_is_a_failure():
     backend = RecordingBackend(answer({"output": [{"type": "message", "content": [{"type": "output_text", "text": "x" * 4096}]}]}))
 
