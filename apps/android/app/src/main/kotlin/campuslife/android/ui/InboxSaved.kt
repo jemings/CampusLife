@@ -41,7 +41,7 @@ internal fun begunOf(saved: Bundle): Begun = Begun(
                 val (cell, value) = line.split("=", limit = 2)
                 Cell.valueOf(cell) to restored(value)
             },
-            null,
+            if (containsKey(OWN)) getBoolean(OWN) else null,
         )
     },
     makes = unbundled(saved.getBundle(MAKES)) { Make(getString(NAME).orEmpty(), getString(KIND)) },

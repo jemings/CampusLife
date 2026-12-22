@@ -152,7 +152,7 @@ fun CaptureScreen(
                 },
                 second = { place ->
                     Text(stringResource(R.string.materials_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                    MaterialList(shelf, materials::view, { materials.export(it) }, place, open = open)
+                    MaterialList(shelf, materials::view, { materials.export(it) }, place, shelved, open)
                 },
             )
         },
@@ -173,7 +173,7 @@ fun CaptureScreen(
 }
 
 /** The least a list of [ListsUnder] is given, its heading in it: a row or two at a font scale of 2. */
-private val LEAST_LIST = 0.dp
+private val LEAST_LIST = 200.dp
 
 /**
  * Two lists that share what [above] leaves of the pane, each at least [LEAST_LIST] high: a pane too low for both scrolls to

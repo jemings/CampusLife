@@ -72,7 +72,7 @@ fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Mod
     val open = forms.shown
     // Kept here, as one pane has the lists go while an editor is open.
     val scrolled = rememberScrollState()
-    BackHandler(enabled = open != null && layout.twoPanes, onBack = model::close)
+    BackHandler(enabled = open != null, onBack = model::close)
     Panes(
         layout,
         detailOpen = open != null,
@@ -113,7 +113,7 @@ private fun nameOf(editing: Editing): String = editing.title.ifBlank {
 private fun Campus.Timetable.lacks(form: CampusModel.Form): Boolean {
     val id = form.began.id ?: return false
     if (form.storing) return false
-    return if (form.began is Editing.Term) terms.none { it.id == id } else false
+    return if (form.began is Editing.Term) terms.none { it.id == id } else courses.none { it.id == id }
 }
 
 /** The editors not open that have something to say: a save that failed since, or that what they change is gone. */

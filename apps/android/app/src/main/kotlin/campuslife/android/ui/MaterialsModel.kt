@@ -159,7 +159,7 @@ class MaterialsModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val removed: StateFlow<Boolean> = current.map { (it?.subject as? Subject.Shelved)?.entry?.attachment?.id }
         .distinctUntilChanged()
-        .flatMapLatest { open -> if (open == null) flowOf(false) else shelf.map { files -> files.isEmpty() && open.isEmpty() } }
+        .flatMapLatest { open -> if (open == null) flowOf(false) else shelf.map { files -> files.none { it.attachment.id == open } } }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), false)
 
     /** Guards [running] and the session it sets, so a step that comes as the user closes is not shown after. */
@@ -181,7 +181,7 @@ class MaterialsModel(
     private var largeYes: String? = null
 
     override fun view(entry: MaterialShelf.Entry) {
-        if (entry.material !is Material.Opens) return
+        if (entry.material !is Material.Opens || exporting()) return
         largeYes = null
         begin(Session(Subject.Shelved(entry), Purpose.View, Step.Fetching(null)))
     }

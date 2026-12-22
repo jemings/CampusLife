@@ -113,7 +113,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
         now.copy(
             open = suggestionId,
             // One opened and left as proposed has nothing to come back to.
-            edits = mapOf(suggestionId to Edit(name)) + now.edits.filter { (id, _) -> id in now.storing },
+            edits = mapOf(suggestionId to Edit(name)) + now.edits.filter { (id, edit) -> edit.changes.isNotEmpty() || id in now.storing },
         )
     }
 
@@ -156,7 +156,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
                 val after = now.copy(storing = now.storing - id)
                 when {
                     taken -> after.without(id)
-                    id == now.open -> after.copy(failed = now.failed + id)
+                    !stored || id in now.edits -> after.copy(failed = now.failed + id)
                     else -> after
                 }
             }

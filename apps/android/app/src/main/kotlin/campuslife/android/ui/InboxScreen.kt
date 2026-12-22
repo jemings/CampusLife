@@ -221,7 +221,7 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         for ((id, edit) in begun.edits) {
             if (id == begun.open || id in begun.storing) continue
             val gone = begun.isGone(id, shown)
-            if (id !in begun.failed) continue
+            if (!gone && id !in begun.failed) continue
             val text = stringResource(if (gone) R.string.inbox_edit_gone else R.string.inbox_edit_lost, edit.name)
             val end = if (gone) actions::forget else actions::dismissFailed
             add(StatusLine("edit:$id:$gone") { ToldLine(text, edit.name, { end(id) }, line, onOpen = { onEdit(id, edit.name) }) })
@@ -479,7 +479,7 @@ private fun Decisions(card: Review.Card, actions: InboxActions, edited: Boolean,
     if (unedited is Edits.Invalid) Text(stringResource(InboxNames.rule(unedited.rule)), color = MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         card.form?.let { form ->
-            if (unedited is Edits.Ok) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
+            if (unedited is Edits.Ok && !edited) Button(onClick = { actions.accept(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_accept)) }
             if (form.cells.isNotEmpty()) OutlinedButton(onClick = onEdit, enabled = !pressed && opens) { Text(stringResource(R.string.inbox_edit)) }
         }
         TextButton(onClick = { actions.dismiss(id) }, enabled = !pressed) { Text(stringResource(R.string.inbox_dismiss)) }
