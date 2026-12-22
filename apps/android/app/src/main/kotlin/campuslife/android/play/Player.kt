@@ -184,9 +184,9 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     /** Holding [lock]. */
     private fun aloud() {
         val given = speaker.focus.take(::stop)
+        if (given) sound?.play()
         now.update { it.copy(playing = if (given) Playing.Sounding else Playing.Paused(Stop.OTHER_SOUND)) }
         if (!given) return
-        sound?.play()
         ticking = scope.launch {
             while (true) {
                 delay(TICK_MS)
