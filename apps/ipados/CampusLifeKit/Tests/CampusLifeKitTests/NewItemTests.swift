@@ -299,7 +299,7 @@ extension AgendaModelTests {
         closing?.fill { $0.title = "보고서" }
         gate.hold()
         closing?.saveNew()
-        let form = try #require(closing?.state.new)
+        let form = try #require(closing?.state.kept)
         closing = nil
         let again = model.window()
         again.restore(form)
@@ -318,13 +318,13 @@ extension AgendaModelTests {
         if isOpenedAgain { other.reopen(first) } else { other.drop(first) }
 
         let again = model.window()
-        again.restore(first)
+        again.restore(try #require(first.text))
         work.idle()
         #expect(again.state.new == nil)
         #expect(model.state.lost.isEmpty)
 
         guard let taken = other.state.new else { return #expect(!isOpenedAgain) }
-        again.restore(taken)
+        again.restore(try #require(taken.text))
         work.idle()
         #expect(again.state.new?.draft == first.draft)
     }
@@ -419,11 +419,8 @@ extension AgendaModelTests {
         return try #require(model.state.lost.last)
     }
 
-    /// The form of window as text and back, as a window of the app keeps it.
-    private func kept() throws -> NewItem {
-        let text = try #require(window.state.new?.text)
-        return try #require(NewItem(text: text))
-    }
+    /// The form of window as the text a window of the app keeps.
+    private func kept() throws -> String { try #require(window.state.kept) }
 
     /// The Items that wait to be made at the Hub, in the order they go out.
     private func made() throws -> [ItemData] {

@@ -224,14 +224,14 @@ public final class AgendaModel: @unchecked Sendable {
             waiting[asked] = (nil, told)
             derive(&state)
             let data = data
-            ask(asked) { try data.createAll(items, first: new.id) }
+            ask(asked) { try data.createAll(items, from: new.id) }
         }
     }
 
     /// As create, of a new Item kept from before: whether it was stored is asked behind the writes asked for before.
     func recall(_ new: NewItem, ended: @escaping @Sendable (AgendaWindow.Saving?) -> Bool) {
         let data = data
-        work.perform({ try data.holds(mutation: new.id) }, then: { [weak self] result in
+        work.perform({ try data.hasMade(from: new.id) }, then: { [weak self] result in
             guard let self else { return }
             var isOver = false
             update { state in

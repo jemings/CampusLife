@@ -19,12 +19,17 @@ public final class AgendaWindow: @unchecked Sendable {
         public fileprivate(set) var reminder: ReminderDraft?
         /// The form of a new Item open over the list; nil when none is.
         public fileprivate(set) var new: NewItem?
+        /// The text of a form kept here that this build cannot read.
+        public fileprivate(set) var unreadable: String?
         /// Why the last edit here was not queued, until the next.
         public fileprivate(set) var refusal: ItemEdits.Refusal?
         /// "할 일" is the section on screen here.
         fileprivate var isEntered = false
         /// The presses whose failures were on the line here since "할 일" was entered.
         fileprivate var shown: Set<Int> = []
+
+        /// The text to keep for this window made again.
+        public var kept: String? { new.flatMap { $0.isTyped ? $0.text : nil } }
 
         /// The Item takes an edit of its reminders: not while its due time is edited, whose save moves the array it drew.
         fileprivate mutating func free(_ itemID: String) -> Bool {
@@ -472,11 +477,11 @@ public final class AgendaWindow: @unchecked Sendable {
         _ = model.drop(lost)
     }
 
-    /// The system made this window again: the form it had comes back as it was, unless it was stored by then. Until the store
-    /// tells, it is as one being stored.
-    public func restore(_ kept: NewItem) {
+    /// The system made this window again: the form it kept as text comes back as it was, unless it was stored by then. Until
+    /// the store tells, it is as one being stored.
+    public func restore(_ text: String) {
         update { state in
-            guard state.new == nil else { return }
+            guard state.new == nil, let kept = NewItem(text: text) else { return }
             state.new = kept
             state.new?.saving = .storing
             model.recall(kept) { [weak self] end in self?.ended(kept, as: end) ?? false }

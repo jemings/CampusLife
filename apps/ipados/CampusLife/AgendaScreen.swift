@@ -202,8 +202,8 @@ final class AgendaWindowScreen: ObservableObject {
 
     /// The system made this window again: the form it kept as text opens, unless it was stored by then.
     func restore(new text: String?) {
-        guard let kept = text.flatMap(NewItem.init(text:)) else { return }
-        window.restore(kept)
+        guard let text else { return }
+        window.restore(text)
         take()
     }
 

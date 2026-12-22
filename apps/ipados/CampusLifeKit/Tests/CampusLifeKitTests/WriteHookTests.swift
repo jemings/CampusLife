@@ -54,15 +54,15 @@ final class WriteHookTests {
     /// #117 decision 7: a repeat's Items are queued in one transaction, all or none, and the passes start once.
     @Test func itemsCreatedTogetherAreQueuedInOrderWithIdsOfTheirOwnAndStartThePassesOnce() throws {
         let made = (1...3).map { ItemData(kind: .event, title: "스터디 \($0)", fields: [:]) }
-        let first = UUID().uuidString.lowercased()
+        let seed = UUID().uuidString.lowercased()
 
-        try items.createAll(made, first: first)
+        try items.createAll(made, from: seed)
 
         let creates: [CreateItem] = try store.db.outboxRows(in: [.pending]).sorted { $0.seq < $1.seq }.compactMap { row in
             if case .createItem(let create) = try WireJSON.decode(Mutation.self, from: Data(row.body.utf8)) { create } else { nil }
         }
         #expect(creates.map(\.data) == made)
-        #expect(creates.first?.mutationID == first)
+        #expect(creates.first?.mutationID == seed)
         let ids = creates.flatMap { [$0.id, $0.mutationID] }
         #expect(Set(ids).count == 6)
         #expect(ids.allSatisfy { $0.wholeMatch(of: #/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/#) != nil })
@@ -71,21 +71,21 @@ final class WriteHookTests {
 
     @Test func itemsCreatedTogetherAgainQueueNothingAndStartNoPass() throws {
         let made = (1...3).map { ItemData(kind: .event, title: "스터디 \($0)", fields: [:]) }
-        let first = UUID().uuidString.lowercased()
-        #expect(try !items.holds(mutation: first))
+        let seed = UUID().uuidString.lowercased()
+        #expect(try !items.hasMade(from: seed))
 
-        try items.createAll(made, first: first)
-        try items.createAll(made, first: first)
-        try items.createAll([], first: UUID().uuidString.lowercased())
+        try items.createAll(made, from: seed)
+        try items.createAll(made, from: seed)
+        try items.createAll([], from: UUID().uuidString.lowercased())
 
-        #expect(try items.holds(mutation: first))
+        #expect(try items.hasMade(from: seed))
         #expect(counter.count == 1)
         #expect(try store.sync.nextBatch().count == 3)
     }
 
     @Test func oneRefusedAmongItemsCreatedTogetherQueuesNoneAndStartsNoPass() throws {
         #expect(throws: StoreError.self) {
-            try self.items.createAll([self.store.course("A"), self.store.course("")], first: UUID().uuidString.lowercased())
+            try self.items.createAll([self.store.course("A"), self.store.course("")], from: UUID().uuidString.lowercased())
         }
 
         #expect(counter.count == 0)
