@@ -164,7 +164,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
      * what a process that goes on once saved may have been stored since.
      */
     fun restore(saved: Begun) {
-        beginning.value = shown.value?.let(saved::over) ?: saved
+        beginning.value = shown.value?.let { saved.over(it) } ?: saved
     }
 
     /** Has the store [decide] on what is held as it is pressed, which the screen may not have drawn yet. */
