@@ -1102,6 +1102,41 @@ extension AgendaModelTests {
         #expect(try sent() == [set("completed", "blocked")])
     }
 
+    /// Two choices wait on a screen that drew one the Hub refuses meanwhile: the first goes over what that went over, and the
+    /// second over the first.
+    @Test func twoChoicesThatWaitOnARefusedOneGoOverEachOther() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        let refused = try drawn()
+        gate.hold()
+        window.setProgress(.completed, of: refused)
+        window.setProgress(.inProgress, of: refused)
+        try refuseAll()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed"), set("completed", "in_progress")])
+    }
+
+    /// This device wrote over planned, another device put planned back, and this device wrote over that: a screen drawn before
+    /// all of it saw only the first planned, so its choice goes over the first write alone and is a conflict.
+    @Test func aChoiceOfAnOldDrawingDoesNotPassTheValueAnotherDevicePutBack() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let old = try drawn()
+        window.setProgress(.blocked, of: old)
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "planned"))
+        window.setProgress(.completed, of: try drawn())
+        work.idle()
+
+        window.setProgress(.inProgress, of: old)
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed"), set("blocked", "in_progress")])
+    }
+
     /// Another device put back the value this device wrote over, and the screen drew that: it is what the user saw.
     @Test func aValueAnotherDevicePutBackIsTheSeenThoughThisDeviceWroteOverItOnce() throws {
         try open(task(Self.task, "보고서", "planned"))
