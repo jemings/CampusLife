@@ -29,10 +29,12 @@ import campuslife.wire.MediaAnchor
 import java.time.Instant
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -97,7 +99,14 @@ class LecturesListenTest {
         }
     }
 
-    private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { flow.first(holds) } }
+    private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking {
+        var last: Any? = "nothing"
+        try {
+            withTimeout(TIMEOUT) { flow.onEach { last = it }.first(holds) }
+        } catch (late: TimeoutCancellationException) {
+            throw AssertionError("last seen: $last\nopen: ${model.open.value}\nmaterial: ${model.material.value}\nheard: ${model.heard.value}", late)
+        }
+    }
 
     private fun openLecture() {
         val list = eventually(model.list) { it?.courses?.isNotEmpty() == true }!!
