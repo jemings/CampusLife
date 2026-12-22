@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from .agenda import DateRange
 from .db import Snapshot
 
 
@@ -78,6 +79,16 @@ def _session(session_json: str, course_json: str | None) -> LectureSessionSummar
 def lecture_sessions(snap: Snapshot, limit: int) -> list[LectureSessionSummary]:
     """The limit lecture sessions not in the trash, the latest date first, for the import form to link files to."""
     rows = snap.execute(f"{SESSIONS} ORDER BY json_extract(sessions.data, '$.fields.date.date') DESC, sessions.rowid DESC LIMIT ?", (limit,))
+    return [_session(*row) for row in rows]
+
+
+def lecture_sessions_on(snap: Snapshot, course_id: str, dates: DateRange) -> list[LectureSessionSummary]:
+    """The course's lecture sessions not in the trash dated on one of dates, whose ends are both given, the earliest first."""
+    rows = snap.execute(
+        f"{SESSIONS} AND json_extract(sessions.data, '$.fields.course_id') = ? AND json_extract(sessions.data, '$.fields.date.date') BETWEEN ? AND ?"
+        " ORDER BY json_extract(sessions.data, '$.fields.date.date'), sessions.rowid",
+        (course_id, dates.first.isoformat(), dates.last.isoformat()),
+    )
     return [_session(*row) for row in rows]
 
 

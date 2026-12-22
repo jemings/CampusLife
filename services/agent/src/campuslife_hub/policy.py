@@ -62,6 +62,11 @@ def course_default_policy(snap: Tx | Snapshot, links: Iterable[str]) -> str | No
     return effective_cloud_policy(defaults) if defaults else None
 
 
+def default_of_course(snap: Tx | Snapshot, course_id: str) -> str:
+    """What something new about the course alone takes with no value of its own (D8)."""
+    return course_default_policy(snap, [f"{Entity.ITEM}:{course_id}"]) or GLOBAL_DEFAULT_CLOUD_POLICY
+
+
 class _Reached:
     """What a call's inputs trace back to: the Attachments, the Captures reached themselves (through a capture: input or
     a snapshot), and which of those hold no Attachment."""

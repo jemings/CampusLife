@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import httpcore
 
-from . import Audio, Capability, Image, Payload, Prompt, ProviderFailed, Reply
+from . import Audio, Capability, Cut, Image, Payload, Prompt, ProviderFailed, Reply
 
 API = "https://api.openai.com/v1"
 TLS = ssl.create_default_context()
@@ -72,6 +72,19 @@ def _counts(usage: object, *names: str) -> dict[str, int]:
     return {name: usage[name] for name in names if isinstance(usage.get(name), int) and usage[name] >= 0}
 
 
+CUT_BY = {"max_output_tokens": Cut.OUTPUT_LIMIT, "content_filter": Cut.CONTENT_FILTER}
+"""Why a response is incomplete, by its incomplete_details.reason."""
+
+
+def _cut(answer: dict) -> Cut | None:
+    """Why the response is not a whole one; one that does not say it is completed is not taken for whole."""
+    if answer.get("status") == "completed":
+        return None
+    details = answer.get("incomplete_details")
+    reason = details.get("reason") if isinstance(details, dict) else None
+    return CUT_BY.get(reason, Cut.UNFINISHED) if isinstance(reason, str) else Cut.UNFINISHED
+
+
 def _responded(answer: dict) -> Reply:
     texts = [
         part["text"]
@@ -80,7 +93,7 @@ def _responded(answer: dict) -> Reply:
     ]
     if not texts:
         raise ProviderFailed("openai answered with no text")
-    return Reply("".join(texts), _counts(answer.get("usage"), "input_tokens", "output_tokens"))
+    return Reply("".join(texts), _counts(answer.get("usage"), "input_tokens", "output_tokens"), _cut(answer))
 
 
 def _transcribed(answer: dict, audio: Audio) -> Reply:
@@ -93,7 +106,7 @@ def _transcribed(answer: dict, audio: Audio) -> Reply:
         used = _counts(usage, "input_tokens", "output_tokens")
     else:
         used = audio.units()
-    return Reply(answer["text"], used)
+    return Reply(answer["text"], used, None)
 
 
 class OpenAI:

@@ -5,7 +5,7 @@ index of the audit log and added up by the rule the gateway judges the budget by
 its result's cost, else its estimate. Grouped by model; by lecture session, through the job a send was for (a note is
 about its session, a recording's or photo's job about the sessions its Blob is about, under each of them), one row per
 session named by its title and course; questions
-(qa: keys); and the inputs since purged, whose job no longer goes by the key the send named. Then the latest sends,
+(qa: keys); summaries of a period (summary: keys); and the inputs since purged, whose job no longer goes by the key the send named. Then the latest sends,
 each with its estimate, what its result cost, what the provider said it used, and a failure.
 """
 
@@ -41,6 +41,7 @@ router = APIRouter()
 MONTH = re.compile(r"([0-9]{4})-([0-9]{2})")
 RECENT_SENDS = 200
 QUESTIONS = "Questions"
+SUMMARIES = "Period summaries"
 PURGED = "Inputs since purged"
 OTHER = "Other"
 SESSION = "session:"
@@ -140,6 +141,8 @@ def _by_whom(snap: Snapshot, sends: list[Send]) -> tuple[Callable[[Send], list[s
             return [OTHER]
         if key.startswith("qa:"):
             return [QUESTIONS]
+        if key.startswith("summary:"):
+            return [SUMMARIES]
         if key not in subjects:
             return [PURGED]
         return sessions[key] or [OTHER]
@@ -200,6 +203,6 @@ async def costs_page(request: Request) -> Response:
         f"<p>{' · '.join(links)}</p>"
         f"<p>Total: {total.usd} USD in {total.sends} send{'s' if total.sends != 1 else ''}</p>"
         + _table("By model", models)
-        + _table("By session, question and purged input", whom, [*sessions, QUESTIONS, PURGED, OTHER], names)
+        + _table("By session, question, summary and purged input", whom, [*sessions, QUESTIONS, SUMMARIES, PURGED, OTHER], names)
         + UNITS_NOTE + (_recent(sends) if sends else "<p>No sends this month.</p>")
     ))

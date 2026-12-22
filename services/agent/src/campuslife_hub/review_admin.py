@@ -8,7 +8,7 @@
 - GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, its evidence quoted as on an Item's page,
   accepted with edits (#9 decision 3); a create_item one also opens the new Item form of another kind (item_admin,
   #10 decision 9).
-- GET /items/{id}: an Item with its evidence and, for a Note, the places its refs cite, each quoted from the blocks of
+- GET /items/{id}: an Item with its evidence and, for a Note or a flashcard, the places its refs cite, each quoted from the blocks of
   its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; a Note forked from a note that was written
   again since says 새 버전 있음 (D9). POST /items/{id}/tags adds a Tag, a new one or one of the same name, and
   POST /items/{id}/tags/{tag_id}/remove takes it off. Editing and the trash are item_admin's.
@@ -67,16 +67,16 @@ def _admin(request: Request) -> Admin:
 
 
 def _evidence_locators(snap: Snapshot, item: dict) -> list[dict]:
-    """The Locators an Item's evidence Relations hold, and those of a Note's refs."""
+    """The Locators an Item's evidence Relations hold, and those of a Note's or a flashcard's refs."""
     item_ref = f"item:{item['id']}"
     held = [locator for relation in _relations(snap, item_ref) if relation["type"] == "evidence" and relation["from"] == item_ref
             for locator in relation.get("locators", [])]
-    return held + [locator for ref in _refs(item) for locator in ref["locators"]]
+    return held + [locator for ref in refs_of(item) for locator in ref["locators"]]
 
 
-def _refs(item: dict) -> list[dict]:
-    """A Note's refs (#8 decision 5), as the contract shaped them when it was written."""
-    refs = item["fields"].get("refs") if item["kind"] == "note" else None
+def refs_of(item: dict) -> list[dict]:
+    """The refs of a Note or a flashcard (#8 decision 5, #66), as the contract shaped them when it was written."""
+    refs = item["fields"].get("refs") if item["kind"] in ("note", "flashcard") else None
     return refs if isinstance(refs, list) else []
 
 
@@ -482,7 +482,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
         )
         or "<p><small>No evidence.</small></p>"
     )
-    refs = _refs(item)
+    refs = refs_of(item)
     if refs:
         parts.append("<h2>Cited</h2><ul>" + "".join(
             f"<li><code>[^{escape(ref['key'])}]</code>{evidence.html(snap, ref['locators'], quotes)}</li>" for ref in refs

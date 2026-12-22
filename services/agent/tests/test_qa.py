@@ -21,7 +21,7 @@ from campuslife_hub import artifacts, audit, jobs, mutations, qa, store
 from campuslife_hub.audit import AuditEvent
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.local_import import import_files
-from campuslife_hub.providers import Capability, Prompt, ProviderFailed, Route
+from campuslife_hub.providers import Capability, Cut, Prompt, ProviderFailed, Route
 from campuslife_hub.providers.gateway import Answered, Denied, ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
 from campuslife_hub.search.index import Hit
@@ -481,7 +481,7 @@ def test_the_note_create_passes_the_mutation_contract_and_names_refs_by_mark():
             qa.Cited(3, "B:2", ()),
         ),
         dropped=0,
-        excluded=0,
+        excluded=0, cut=None,
     )
     seed = new_id()
 
@@ -521,6 +521,30 @@ async def test_a_note_form_the_answer_page_did_not_sign_as_it_is_writes_nothing(
 
     assert [answer.status_code for answer in answers] == [400] * len(changes)
     assert notes == 0
+
+
+CUT = [(Cut.OUTPUT_LIMIT, "잘린 답입니다: 출력 상한에 닿아"), (Cut.CONTENT_FILTER, "잘린 답입니다: provider의 내용 필터가"), (Cut.UNFINISHED, "잘린 답입니다: provider가 끝까지")]
+
+
+@pytest.mark.parametrize(("cut", "said"), CUT)
+async def test_a_cut_answer_says_so_before_its_text_and_its_save_form_and_in_the_note(tmp_path, cut, said):
+    fake = FakeProvider(text="삽입은 O(1)입니다[B:1]. 그리고 가장 중요한 점은", cut=cut)
+    async with hub(tmp_path, gateway_of=gateway_of(fake)) as (client, admin):
+        await log_in(client)
+        await admin.core.db.write(set_up)
+        await material(admin, tmp_path, f"{TERM} 블록", "cloud_allowed")
+        await indexed(admin)
+        answer = await asked(client)
+        assert len(fake.calls) == 1
+        await sent_to(client, answer, "/ask/note")
+        [note] = await admin.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM items WHERE json_extract(data, '$.kind') = 'note'")])
+        fake.cut = None
+        whole = await sent_to(client, answer, "/ask")
+    text, form = answer.text.index('<p class="answer">'), answer.text.index('action="/ask/note"')
+    before_text, before_form = answer.text[:text], answer.text[text:form]
+    assert said in before_text and said in before_form
+    assert note["body"].startswith(said) and note["body"].endswith("삽입은 O(1)입니다[^1]. 그리고 가장 중요한 점은")
+    assert whole.status_code == 200 and "잘린 답" not in whole.text and len(fake.calls) == 2
 
 
 async def test_the_question_the_answer_and_the_blocks_are_escaped_where_the_page_writes_them(tmp_path):

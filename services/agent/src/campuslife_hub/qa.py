@@ -20,6 +20,7 @@
   into the prompt, so the only marks the model sees are the ones the Hub wrote. A footnote mark [^...] the model writes
   is taken out of the answer and counted with the refused marks: a Note's [^n] says ref n holds its evidence, and only
   the citations the Hub checked write one.
+- An answer the provider did not finish (Reply.cut) says so (CUT), on the page and in the Note.
 - With no route or no adapter for generate nothing is searched (NotSetUp): the policy count would otherwise hide why.
   An Artifact or its body gone between the search and the call (a purge) is MaterialChanged.
 - The answer is not stored. Saving it as a Note makes a create of a note whose body marks each cited block [^n] and
@@ -40,7 +41,7 @@ from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
 from .item_form import derived, normalized
-from .providers import Capability, Prompt
+from .providers import Capability, Cut, Prompt, Route
 from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .search.index import INDEXED_ARTIFACT_TYPES, Hit, Query
 from .search.scope import Filter
@@ -54,17 +55,28 @@ EVIDENCE = 8
 BLOCK_CHARS = 4000
 """The most of one block's text a prompt holds; a longer one is cut there."""
 MAX_OUTPUT_TOKENS = 1024
+CUT = {
+    Cut.OUTPUT_LIMIT: "잘린 답입니다: 출력 상한에 닿아 끝까지 쓰이지 않았습니다.",
+    Cut.CONTENT_FILTER: "잘린 답입니다: provider의 내용 필터가 중간에 멈췄습니다.",
+    Cut.UNFINISHED: "잘린 답입니다: provider가 끝까지 쓰지 않았습니다.",
+}
+"""What the page and a Note say of an answer that is not whole."""
 NOT_FOUND = "자료에서 찾지 못함"
+CITING = (
+    "After each statement, write the mark of each block it rests on exactly as the block is given, one mark to a "
+    "bracket, such as [B:1]; write no other mark. "
+)
+"""How a prompt whose answer answer_of reads asks for citations."""
 INSTRUCTIONS = (
     "Answer the question from the blocks below and from nothing else, in the language of the question. "
-    "After each statement, write the mark of each block it rests on exactly as the block is given, one mark to a "
-    "bracket, such as [B:1]; write no other mark. When the blocks do not answer the question, say so."
+    f"{CITING}When the blocks do not answer the question, say so."
 )
 
 
-def request_key(mac: str) -> str:
-    """The request key of a question, made of a hex MAC of what names it: a UUIDv4 in form, so KEY takes it."""
-    return f"qa:{uuid.UUID(bytes=bytes.fromhex(mac)[:16], version=4)}"
+def request_key(digest: str, of: str = "qa") -> str:
+    """The request key of a question, or of another request outside the job runner, made of a hex digest of what names
+    it: a UUIDv4 in form."""
+    return f"{of}:{uuid.UUID(bytes=bytes.fromhex(digest)[:16], version=4)}"
 
 
 def filter_text(filter: Filter) -> str:
@@ -101,6 +113,8 @@ class Answer:
     dropped: int
     """Marks taken out: not the alias of a block this prompt held."""
     excluded: int
+    cut: Cut | None
+    """Why the text ends before the model was done with it; None: it is whole."""
 
 
 @dataclass(frozen=True)
@@ -123,17 +137,30 @@ class Withheld:
     excluded: int
 
 
+def policy_of(snap: Snapshot, artifact: Mapping) -> str | None:
+    """The Artifact's effective policy, or None when it traces to none: no provider takes it, the closed side."""
+    try:
+        return policy.effective_policy(snap, [f"{Entity.ARTIFACT}:{artifact['id']}"])
+    except ValueError:
+        return None
+
+
 def _current(snap: Snapshot, subjects: Sequence[str]) -> dict[tuple[str, str], tuple[dict, str | None]]:
     """The current Artifact of each subject of each type the index reads blocks from, by (subject, type), and its
     policy (None: it traces to none). A subject may have more than one: a scanned PDF's extraction and its page reading."""
     traced = {}
     for artifact_type in INDEXED_ARTIFACT_TYPES:
         for subject, artifact in artifacts.current_of(snap, subjects, artifact_type).items():
-            try:
-                traced[subject, artifact_type] = (artifact, policy.effective_policy(snap, [f"{Entity.ARTIFACT}:{artifact['id']}"]))
-            except ValueError:
-                traced[subject, artifact_type] = (artifact, None)
+            traced[subject, artifact_type] = (artifact, policy_of(snap, artifact))
     return traced
+
+
+def body_of(core: Core, artifact: Mapping) -> dict:
+    """The Artifact's body as the Hub holds it now; MaterialChanged when a purge took it."""
+    try:
+        return json.loads(core.blobs.path_of(artifact["content_blob"]).read_bytes())
+    except FileNotFoundError:
+        raise MaterialChanged(f"the body of Artifact {artifact['id']} is gone") from None
 
 
 def _blocks(core: Core, chosen: list[tuple[dict, str]]) -> list[Evidence]:
@@ -142,11 +169,7 @@ def _blocks(core: Core, chosen: list[tuple[dict, str]]) -> list[Evidence]:
     evidence = []
     for artifact, block_id in chosen:
         if artifact["id"] not in bodies:
-            try:
-                body = json.loads(core.blobs.path_of(artifact["content_blob"]).read_bytes())
-            except FileNotFoundError:
-                raise MaterialChanged(f"the body of Artifact {artifact['id']} is gone") from None
-            bodies[artifact["id"]] = {block["id"]: block for block in body["blocks"]}
+            bodies[artifact["id"]] = {block["id"]: block for block in body_of(core, artifact)["blocks"]}
         block = bodies[artifact["id"]].get(block_id)
         if block is not None and block.get("text"):
             evidence.append(Evidence(artifact["id"], block))
@@ -177,7 +200,7 @@ def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allow
     return Prompt(INSTRUCTIONS, f"Question: {citations.unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
 
 
-def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
+def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None) -> Answer:
     """The answer with each mark resolved against the blocks held, and each that does not resolve taken out, as is
     each footnote mark the model wrote; a "[^" left over is spaced apart so no Note reads it as one."""
     text, dropped = citations.unfootnoted(text)
@@ -200,7 +223,24 @@ def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
     kept += text[start:]
     if kept or not pieces:
         pieces.append((kept, None))
-    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded)
+    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded, cut)
+
+
+async def answered(
+    gateway: ProviderGateway, inputs: Sequence[str], prompt: Prompt, held: citations.Allowed, excluded: int, key: str, *,
+    route: Route | None = None,
+) -> Answer | Withheld:
+    """What the gateway gives for prompt, made of the blocks held, under a request key of its own; raises MaterialChanged,
+    and ProviderFailed when the provider gave no answer."""
+    try:
+        made = await gateway.generate(inputs, prompt, job_key=key, route=route)
+    except ValueError as error:
+        raise MaterialChanged(str(error)) from None
+    if isinstance(made, Denied):
+        return Withheld(made, excluded)
+    if isinstance(made, AlreadyMade):
+        raise RuntimeError(f"{key} names a job that made Artifacts; a request outside the job runner makes none")
+    return answer_of(made.reply.text, held, excluded, made.reply.cut)
 
 
 async def ask(
@@ -222,21 +262,15 @@ async def ask(
         return NotFound(excluded)
     held = citations.allowed((each.artifact_id, each.block) for each in evidence)
     inputs = list(dict.fromkeys(f"{Entity.ARTIFACT}:{each.artifact_id}" for each in evidence))
-    try:
-        made = await gateway.generate(inputs, prompt_of(question, evidence, held), job_key=key)
-    except ValueError as error:
-        raise MaterialChanged(str(error)) from None
-    if isinstance(made, Denied):
-        return Withheld(made, excluded)
-    if isinstance(made, AlreadyMade):
-        raise RuntimeError(f"{key} names a job that made Artifacts; a question makes none")
-    return answer_of(made.reply.text, held, excluded)
+    return await answered(gateway, inputs, prompt_of(question, evidence, held), held, excluded, key)
 
 
 def note_body(answer: Answer) -> str:
-    """The answer as a Note's body: each cited block marked [^n] where its ref has Locators to point to."""
+    """The answer as a Note's body: each cited block marked [^n] where its ref has Locators to point to, and before it
+    that it was cut, when it was."""
     pointed = {cited.number for cited in answer.cited if cited.locators}
-    return "".join(text + (f"[^{number}]" if number in pointed else "") for text, number in answer.pieces)
+    text = "".join(text + (f"[^{number}]" if number in pointed else "") for text, number in answer.pieces)
+    return text if answer.cut is None else f"{CUT[answer.cut]}\n\n{text}"
 
 
 def note_refs(answer: Answer) -> list[dict]:

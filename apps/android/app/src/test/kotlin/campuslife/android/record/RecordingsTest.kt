@@ -484,7 +484,7 @@ class RecordingsTest {
     }
 
     @Test
-    fun `a dead recording whose journal cannot be read is sealed at the most restrictive policy`() {
+    fun `a dead recording with no journal is sealed at the most restrictive policy`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
         recorder.write("abc")
         assertTrue(File(root, "$id/recording.json").delete())
@@ -492,6 +492,184 @@ class RecordingsTest {
         Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
 
         assertEquals(listOf(CloudPolicy.BLOCKED), captureCommits().single().capture.attachments.map { it.cloudPolicy })
+    }
+
+    @Test
+    fun `a dead recording whose journal is damaged is sealed at the most restrictive policy, with no timeline`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val dead = listOf("", "{", "[]", "{}").map { damaged -> deadRecording(course, "abc").also { journal(it).writeText(damaged) } }
+
+        val next = nextProcess()
+        next.recover()
+
+        val commits = captureCommits().map { it.capture }
+        assertEquals(dead.toSet(), commits.map { it.id }.toSet())
+        assertEquals(List(dead.size) { listOf(ABC_SHA to CloudPolicy.BLOCKED) }, commits.map { sealed -> sealed.attachments.map { it.blobSha256 to it.cloudPolicy } })
+        assertEquals(List(dead.size) { null }, commits.map { it.timeline })
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+        assertEquals(emptyList<String>(), next.unsealed.value)
+    }
+
+    /** #221: one read that fails is not a recording without a journal. */
+    @Test
+    fun `a dead recording whose journal fails to be read is not sealed, and is sealed whole once it reads again`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val id = deadRecording(course, "abc")
+        val timeline = journalTimeline(id)
+        assertTrue(journal(id).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(Seal.OPEN, captures.sealOf(id))
+        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertTrue(File(root, "$id/seg-00000.m4a").isFile)
+        assertEquals(listOf(id), next.unsealed.value)
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+
+        assertTrue(journal(id).setReadable(true))
+        val later = nextProcess()
+        later.recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
+        assertEquals(timeline, capture.timeline)
+        assertEquals(listOf(Recordings.Recovered(id, course, Instant.ofEpochMilli(START_WALL))), later.recovered.value)
+        assertEquals(emptyList<String>(), later.unsealed.value)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
+    fun `a dead recording whose capture is gone and whose journal fails to be read is revived whole once it reads again`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val lost = deadRecording(course, "abc")
+        val timeline = journalTimeline(lost)
+        makeDatabaseAnew()
+        val dayLater = Clock.fixed(Instant.ofEpochMilli(START_WALL).plusSeconds(86_400), ZoneOffset.UTC)
+        fun processDayLater() = Recordings(root, campus, CaptureOutbox(db, files, dayLater), { FakeRecorder() }, clock)
+        assertTrue(journal(lost).setReadable(false))
+
+        val next = processDayLater()
+        next.recover()
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertTrue(File(root, "$lost/seg-00000.m4a").isFile)
+        assertEquals(listOf(lost), next.unsealed.value)
+
+        assertTrue(journal(lost).setReadable(true))
+        val later = processDayLater()
+        later.recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals(listOf(capture.id), views().map { it.id })
+        assertEquals(Instant.ofEpochMilli(START_WALL), capture.createdAt)
+        assertEquals("되살린 녹음, 2026-03-02 09:00 시작", capture.userNote)
+        assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
+        assertEquals(timeline, capture.timeline)
+        assertEquals(listOf(Recordings.Recovered(capture.id, course, Instant.ofEpochMilli(START_WALL))), later.recovered.value)
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `a journal that fails to be read does not keep the recordings after it from being sealed`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val (failing, after) = List(2) { deadRecording(course, "abc") }.sorted()
+        assertTrue(journal(failing).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(listOf(failing), next.unsealed.value)
+        val capture = captureCommits().single().capture
+        assertEquals(after, capture.id)
+        assertEquals(listOf(CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.cloudPolicy })
+        assertEquals(listOf(after), next.recovered.value.map { it.captureId })
+    }
+
+    @Test
+    fun `a recording that stops is sealed from the timeline it has, whether or not its journal reads`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
+        recorder.write("abc")
+        // Nor can it be written, or the stop would put a journal that reads in its place.
+        assertTrue(File(root, "$id/recording.json.partial").mkdir())
+        assertTrue(journal(id).setReadable(false))
+
+        recordings.stop()
+
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), capture.timeline!!.events.map { it.type })
+        assertEquals(emptyList<String>(), recordings.unsealed.value)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
+    fun `a recording that fails as it starts, with sound, is sealed from the timeline it has`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        recorder.failOnceRunning = IOException("the recorder failed as it started")
+
+        assertThrows(IOException::class.java) { recordings.start(course) }
+
+        val capture = captureCommits().single().capture
+        assertEquals(listOf(CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.cloudPolicy })
+        assertEquals(listOf(START, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+    }
+
+    @Test
+    fun `the folder of a sealed recording is deleted though its journal fails to be read`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        val left = folder.newFolder("left")
+        File(root, id).copyRecursively(left, overwrite = true)
+        recordings.stop()
+        left.copyRecursively(File(root, id), overwrite = true)
+        assertTrue(journal(id).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertFalse(File(root, id).exists())
+        assertEquals(emptyList<String>(), next.unsealed.value)
+        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+    }
+
+    @Test
+    fun `a dead recording that held nothing is dropped though its journal fails to be read`() {
+        val course = campus.addCourse("자료구조", CourseFields())
+        val open = deadRecording(course, "")
+        val lost = deadRecording(course, "")
+        db.captures().remove(lost)
+        for (id in listOf(open, lost)) assertTrue(journal(id).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<String>(), next.unsealed.value)
+        assertFalse(File(root, open).exists() || File(root, lost).exists())
+    }
+
+    @Test
+    fun `the folder of a recording revived and sealed is deleted though its journal fails to be read`() {
+        val lost = twoSegmentsWithoutCapture()
+        whileNoCopyFits { nextProcess().recover() }
+        val left = folder.newFolder("left")
+        File(root, lost).copyRecursively(left, overwrite = true)
+        nextProcess().recover()
+        val revived = views().map { it.id }
+        assertEquals(1, revived.size)
+        left.copyRecursively(File(root, lost), overwrite = true)
+        assertTrue(journal(lost).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertFalse(File(root, lost).exists())
+        assertEquals(emptyList<String>(), next.unsealed.value)
+        assertEquals(revived, views().map { it.id })
     }
 
     @Test
@@ -737,7 +915,7 @@ class RecordingsTest {
     }
 
     @Test
-    fun `a dead recording with neither its capture nor a journal that can be read is kept, at the most restrictive policy`() {
+    fun `a dead recording whose capture is gone and whose journal is damaged is kept, at the most restrictive policy`() {
         val lost = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
         recorder.write("abc")
         File(root, "$lost/recording.json").writeText("{")
@@ -999,6 +1177,12 @@ class RecordingsTest {
     /** The app's process after this one: it knows the folders and the store, and no recording goes on in it. */
     private fun nextProcess() = Recordings(root, campus, captures, { FakeRecorder() }, clock)
 
+    /** A recording of [course] whose process died with [sound] in its one segment; returns its Capture. */
+    private fun deadRecording(course: String, sound: String): String {
+        val recorder = FakeRecorder()
+        return Recordings(root, campus, captures, { recorder }, clock).start(course).also { recorder.write(sound) }
+    }
+
     /** The database made anew, empty; the recordings' folders and the copies in the Blob store are still here. */
     private fun makeDatabaseAnew() {
         db.close()
@@ -1025,9 +1209,11 @@ class RecordingsTest {
         }
     }
 
+    private fun journal(captureId: String) = File(root, "$captureId/recording.json")
+
     private fun journalTimeline(captureId: String): Timeline {
-        val journal = wireJson.parseToJsonElement(File(root, "$captureId/recording.json").readText()).jsonObject
-        return wireJson.decodeFromJsonElement(Timeline.serializer(), journal.getValue("timeline"))
+        val kept = wireJson.parseToJsonElement(journal(captureId).readText()).jsonObject
+        return wireJson.decodeFromJsonElement(Timeline.serializer(), kept.getValue("timeline"))
     }
 
     private fun views(): List<CaptureOutbox.CaptureView> = runBlocking { captures.observe().first() }
@@ -1062,6 +1248,9 @@ class RecordingsTest {
         val calls = mutableListOf<String>()
         var startTakesNs = 0L
         var failStart: Exception? = null
+
+        /** Thrown by a start that has written sound already. */
+        var failOnceRunning: Exception? = null
         var beforeOpen: (File) -> Unit = {}
         var stopGate: CountDownLatch? = null
         val stopping = CountDownLatch(1)
@@ -1079,6 +1268,10 @@ class RecordingsTest {
             current = first
             beforeOpen(first)
             listener.onSegmentOpened(first)
+            failOnceRunning?.let {
+                write("abc")
+                throw it
+            }
         }
 
         override fun pause() {

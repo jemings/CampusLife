@@ -9,7 +9,7 @@ import pytest
 from fake_provider import KEY, PROMPT
 from web_server import response
 
-from campuslife_hub.providers import Audio, Capability, Image, Prompt, ProviderFailed, Reply
+from campuslife_hub.providers import Audio, Capability, Cut, Image, Prompt, ProviderFailed, Reply
 from campuslife_hub.providers.openai import OpenAI
 
 JSON = (("Content-Type", "application/json"),)
@@ -53,6 +53,7 @@ def request_of(backend: RecordingBackend) -> tuple[str, dict[str, str], bytes]:
 
 
 TEXT_ANSWER = {
+    "status": "completed",
     "output": [
         {"type": "reasoning", "summary": []},
         {"type": "message", "content": [{"type": "output_text", "text": "노트"}, {"type": "output_text", "text": " 끝"}]},
@@ -68,13 +69,30 @@ async def test_a_prompt_goes_to_the_responses_endpoint_with_the_key_in_the_heade
 
     line, headers, body = request_of(backend)
     sent = json.loads(body)
-    assert reply == Reply("노트 끝", {"input_tokens": 12, "output_tokens": 3})
+    assert reply == Reply("노트 끝", {"input_tokens": 12, "output_tokens": 3}, None)
     assert backend.connections == [("api.openai.com", 443)]
     assert line == "POST /v1/responses HTTP/1.1"
     assert headers["authorization"] == f"Bearer {KEY}"
     assert headers["content-type"] == "application/json"
     assert sent == {"model": "gpt-test", "instructions": "요약", "input": "강의 내용", "max_output_tokens": 100, "store": False}
     assert KEY not in body.decode()
+
+
+@pytest.mark.parametrize(("ending", "cut"), [
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}, Cut.OUTPUT_LIMIT),
+    ({"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}, Cut.CONTENT_FILTER),
+    ({"status": "incomplete", "incomplete_details": {"reason": "something_new"}}, Cut.UNFINISHED),
+    ({"status": "incomplete", "incomplete_details": None}, Cut.UNFINISHED),
+    ({"status": "incomplete", "incomplete_details": {"reason": ["max_output_tokens"]}}, Cut.UNFINISHED),
+    ({"status": "failed"}, Cut.UNFINISHED),
+    ({"status": None}, Cut.UNFINISHED),
+])
+async def test_an_answer_the_provider_did_not_complete_says_why_it_was_cut(ending, cut):
+    backend = RecordingBackend(answer({**TEXT_ANSWER, **ending}))
+
+    reply = await OpenAI(network_backend=backend).call(Capability.GENERATE, "gpt-test", PROMPT, KEY)
+
+    assert (reply.text, reply.cut) == ("노트 끝", cut)
 
 
 async def test_a_prompt_with_a_schema_asks_for_output_in_that_schema():
@@ -124,7 +142,7 @@ async def test_audio_goes_as_a_form_and_its_usage_is_read_in_the_units_priced(us
     )
 
     line, headers, sent = request_of(backend)
-    assert reply == Reply("안녕하세요", expected)
+    assert reply == Reply("안녕하세요", expected, None)
     assert line == "POST /v1/audio/transcriptions HTTP/1.1"
     assert headers["content-type"].startswith("multipart/form-data; boundary=")
     assert b'name="model"\r\n\r\nstt-test\r\n' in sent and b'name="language"\r\n\r\nko\r\n' in sent

@@ -127,7 +127,7 @@
     <string name="record_stop">중지</string>
     <string name="record_recovered">복구된 녹음</string>
     <string name="record_recovered_seen">확인</string>
-    <string name="record_unsealed">녹음 %1$d개를 저장하지 못했습니다. 저장 공간을 확보하면 앱이 다시 시작될 때 다시 저장합니다.</string>
+    <string name="record_unsealed">녹음 %1$d개를 저장하지 못했습니다. 앱이 다시 시작될 때 다시 저장합니다. 저장 공간이 부족하면 확보하세요.</string>
     <string name="record_channel">녹음</string>
     <string name="record_notification">강의를 녹음하고 있습니다</string>
     <string name="notice_paired_not_kept">Hub에 이 휴대폰이 장치 %1$s(으)로 연결됐지만, 연결 정보를 이 휴대폰에 저장하지 못했습니다. Hub에서 그 장치를 폐기하고 새 QR로 다시 연결하세요.</string>
