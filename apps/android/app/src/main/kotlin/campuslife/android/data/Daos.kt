@@ -352,14 +352,7 @@ interface CaptureDao {
     fun unacknowledged(): Long
 
     /** Sealed Captures the Hub has not acknowledged and still may: sealing one queues its one capture.commit. */
-    @Query(
-        """
-        SELECT COUNT(*) FROM local_capture c WHERE c.seal = 'open' OR EXISTS (
-            SELECT 1 FROM mutation_outbox o
-            WHERE o.entity = 'capture' AND o.entity_id = c.id AND o.state IN ('held', 'pending')
-        )
-        """,
-    )
+    @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state IN ('held', 'pending')")
     fun observeToSend(): Flow<Int>
 
     @Query(SUMMARIES)
