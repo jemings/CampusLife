@@ -192,7 +192,7 @@ class AppGraph(
     }
 
     val quickNote: QuickNoteModel by lazy {
-        QuickNoteModel({ text -> captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = text) }, scope)
+        QuickNoteModel({ text -> captures.seal(captures.open(Origin(OriginType.MANUAL), userNote = text)) }, scope)
     }
 
     /** Runs [look] when the device's clock, date or zone is set while the process lives. */

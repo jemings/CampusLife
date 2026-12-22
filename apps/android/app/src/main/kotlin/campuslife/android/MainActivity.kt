@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
                             graph.quickNote,
                             linked = if (pairingRead) pairingState.linked != null else null,
                             toSend = toSend,
-                            attention = attention,
+                            attention = toSend,
                             awaiting = awaiting,
                             onPhoto = ::takePhoto,
                             onImport = {

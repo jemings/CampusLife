@@ -130,7 +130,7 @@ fun CaptureScreen(
         Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
         val live = recording as? Recordings.State.Recording
         CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth()) { id ->
-            if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
+            if (live != null) recordingLine(live, timetable) else stringResource(R.string.capture_open)
         }
         Text(stringResource(R.string.materials_title), style = MaterialTheme.typography.titleSmall)
         MaterialsSection(materials, null, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
