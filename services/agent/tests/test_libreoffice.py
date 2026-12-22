@@ -91,6 +91,9 @@ async def test_a_deck_renders_one_page_a_slide_hidden_ones_too_under_the_childs_
 
     assert pdf.startswith(b"%PDF-")
     assert pages(pdf) == 3
+    line = pdf[: pdf.rindex(b"startxref")].splitlines(keepends=True)[-1]
+    assert line.startswith(b"%CampusLife-rendition-of:") and pdf.count(line) == 1
+    assert pages(pdf.replace(line, b"")) == 3
 
 
 @pytest.mark.parametrize("conversion", [office.PPTX, office.PPT], ids=["pptx", "ppt"])
