@@ -38,7 +38,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import artifacts, jobs, media, store
+from .. import artifacts, jobs, media, renditions, store
 from ..db import Snapshot, Tx
 from ..ingest import REPROCESS, CaptureView, FileStatus, enqueue_held
 from ..jobs import Failed, Finished, Job, JobSpec, OutcomeCode, Pipeline, Succeeded
@@ -351,8 +351,8 @@ class Files:
         return await self._read(job, context, {"op": "extract", "entry": extractor.entry, "params": params}, made, extractor.limits)
 
     async def render(self, job: Job, context: JobContext) -> Finished:
-        """The converter writes a PDF in the work directory; that file, as it is, is the content of the job's rendition
-        Artifact (D12 and the PR1 decision: no body, no Relation)."""
+        """The converter writes a PDF in the work directory; that file, with a last line naming its document (renditions), is
+        the content of the job's rendition Artifact (D12 and the PR1 decision: no body, no Relation)."""
         converter = self.extractors[job.job_type]
         out = context.work_dir(job) / RENDITION
 
@@ -365,6 +365,8 @@ class Files:
             with out.open("rb") as handle:
                 if handle.read(len(PDF_MAGIC)) != PDF_MAGIC:
                     raise bodies.Rejected(f"the converter's {RENDITION} is not a PDF")
+            with out.open("ab") as handle:
+                handle.write(renditions.mark(sha256))
             return out, lambda tx, content: artifacts.record(tx, job, "rendition", content)
 
         request = {"op": "render", "entry": converter.entry, "params": reading(job.params), "out": str(out), "tool": list(converter.tool)}
