@@ -1,5 +1,5 @@
 import Accessibility
-import Foundation
+import SwiftUI
 
 /// What VoiceOver is told of what comes on its own, as a write that ends or a way that waits (#176): each thing once on
 /// this device, however many windows show it.
