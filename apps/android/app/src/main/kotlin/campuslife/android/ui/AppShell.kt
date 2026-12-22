@@ -30,13 +30,18 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.WindowInsetsRulers
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,7 +64,7 @@ private val RAIL_ITEM_GAP = 4.dp
  * all; a bar holds five, and "더보기" above holds the rest beside the name of the one [shown] (decision 16). [status]
  * stays above every destination. A keyboard covers a bar as it comes, and a destination reaches down to it.
  * [content] keeps its one place here whichever way [layout] goes, so what a destination remembers stays as the window
- * changes.
+ * changes, and is given the layout as it holds in that place, between the hinge and what the rail leaves.
  */
 @Composable
 fun AppShell(
@@ -67,8 +72,8 @@ fun AppShell(
     shown: Destination,
     onGo: (Destination) -> Unit,
     awaiting: Int,
-    status: @Composable () -> Unit,
-    content: @Composable () -> Unit,
+    status: List<StatusLine>,
+    content: @Composable (AppLayout) -> Unit,
 ) {
     NavigationSuiteScaffold(
         navigationSuiteType = layout.navigation,
@@ -80,26 +85,42 @@ fun AppShell(
             }
         },
     ) {
+        var sides by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+        val place = Modifier.onGloballyPositioned { at -> sides = at.positionInWindow().x.let { it to it + at.size.width } }
+        val least = with(LocalDensity.current) { LEAST_PANE.toPx() }
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
-        Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current)) {
+        Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current).then(place)) {
             if (!layout.rail) TopRow(shown, onGo)
             StatusArea(status)
-            content()
+            content(sides?.let { (left, right) -> layout.within(left, right, least) } ?: layout)
         }
     }
 }
 
 /**
- * [status] in at most half of what is left, and scrolled in it, so that a destination has room in the lowest window.
- * Nothing in it takes focus, and a keyboard scrolls only around what has it, so the area does while there is more of it.
+ * [lines] in at most half of what is left, and scrolled in it, so that what is below has room in the lowest window. A
+ * keyboard scrolls only around what has focus, and a line may have nothing that takes it, so the area does while there is
+ * more of it.
+ *
+ * The area keeps how far it is scrolled as its lines change, which would leave one that begins at the top above what is in
+ * sight. So it goes up for that one, and for no other change: not for a line that says something else.
  */
 @Composable
-private fun StatusArea(status: @Composable () -> Unit) {
+internal fun StatusArea(lines: List<StatusLine>) {
     val scroll = rememberScrollState()
+    val keys = lines.map { it.key }
+    var had by rememberSaveable { mutableStateOf(keys) }
+    LaunchedEffect(keys) {
+        val begins = keys.isNotEmpty() && keys.first() !in had
+        had = keys
+        if (begins) scroll.scrollTo(0)
+    }
     val focus = remember { MutableInteractionSource() }
     // Before it is measured its end is not known, and maxValue is not 0.
     val more = scroll.viewportSize > 0 && scroll.maxValue > 0
-    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) { status() }
+    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) {
+        Column { for (line in lines) key(line.key) { line.content() } }
+    }
 }
 
 private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->

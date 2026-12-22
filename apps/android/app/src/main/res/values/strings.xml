@@ -359,6 +359,7 @@
     <string name="agenda_undo">되돌리기</string>
     <string name="agenda_pending">보내는 중</string>
     <string name="agenda_conflict">다른 기기의 값이 이김 — Hub 충돌 화면에서 고르세요</string>
+    <string name="agenda_none_open">목록에서 항목을 누르면 여기에 보입니다.</string>
     <string name="item_back">목록으로</string>
     <string name="item_missing">이 기기에 없음</string>
     <string name="item_reminders">리마인더</string>
@@ -385,6 +386,7 @@
     <string name="item_refused_due_open">마감을 저장하거나 취소한 뒤 리마인더를 고치세요.</string>
     <string name="item_failed">저장하지 못했습니다. 다시 누르세요.</string>
     <string name="inbox_open_item">항목 보기</string>
+    <string name="item_lost">‘%1$s’에 고친 것을 저장하지 못했습니다. 다시 고치세요.</string>
     <string name="agenda_create">새 항목</string>
     <string name="create_title">제목</string>
     <string name="create_repeat">매주 반복</string>

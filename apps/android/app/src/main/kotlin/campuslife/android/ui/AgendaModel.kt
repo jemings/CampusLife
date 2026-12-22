@@ -32,7 +32,7 @@ import kotlinx.serialization.json.JsonElement
 
 /**
  * The "할 일" tab (#117): the list of decision 3, the check of decision 4, and the Item [openItem], which the list reports
- * and never opens itself (#15 rewrites the tab as two panes over this model). Writes go through [data] in [scope], whose
+ * and never opens itself (#15). Writes go through [data] in [scope], whose
  * write hook plans the alarms again at once (decision 1).
  */
 class AgendaModel(
@@ -58,10 +58,10 @@ class AgendaModel(
     val conflicted: StateFlow<Set<String>> = data.observeConflicted().map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
-    val editor = ItemEditor(data, scope)
+    val editor = ItemEditor(data, scope, onProgress = ::endUndo)
 
-    /** The tab's create form (#117 decision 7). */
-    val creator = ItemCreator(data::createAll, scope)
+    /** The tab's create form (#117 decision 7). It open means no Item open, and an Item opened ends it (#15 decision 15). */
+    val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem)
 
     /**
      * Today in Seoul: again at each Seoul midnight while the process lives, and each time the tab is looked at again
@@ -74,7 +74,7 @@ class AgendaModel(
         shown?.let { AgendaList.of(it, lost, today) }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    /** The id of the Item the tab shows over the list; null for the list. */
+    /** The id of the Item the tab shows, over the list or beside it; null while none is open. */
     val openItem: StateFlow<String?> = opened.asStateFlow()
 
     /** The check just made, which "되돌리기" takes back; null when there is none. */
@@ -88,12 +88,17 @@ class AgendaModel(
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()
-        // One form at a time: an Item opened, as from a reminder's notification, ends the create form over the list.
-        creator.clear()
+        creator.setAside()
         opened.value = itemId
     }
 
-    fun close() {
+    /**
+     * Closes what is open, the Item or the create form, as the back key does (#15 decision 19). An Item closed leaves the
+     * form it was opened over set aside.
+     */
+    fun close() = if (opened.value != null) closeItem() else creator.clear()
+
+    private fun closeItem() {
         editor.clear()
         opened.value = null
     }
@@ -139,6 +144,11 @@ class AgendaModel(
         write(row.itemId, progress(Progress.PLANNED), row.shownProgress)
     }
 
+    /** The progress of [itemId] was set after its check: what the check wrote is no longer there to take back. */
+    private fun endUndo(itemId: String) {
+        undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+    }
+
     /** Puts back the progress the last check wrote over, as that row showed it. */
     fun undo() {
         val undo = undoing.value ?: return
@@ -154,7 +164,7 @@ class AgendaModel(
         scope.launch {
             val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch
-            undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
+            endUndo(itemId)
             if (outcome == Written.FAILED) checkFailing.value = true
         }
     }

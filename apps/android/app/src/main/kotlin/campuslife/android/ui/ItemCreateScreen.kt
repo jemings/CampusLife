@@ -80,9 +80,14 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
 
 /** A save the store failed after its form closed, on the "할 일" tab and the form open (#205), until [onDismiss]. */
 @Composable
-fun LostSave(lost: ItemCreator.Lost, onDismiss: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.create_lost, lost.title, lost.count), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+fun LostSave(lost: ItemCreator.Lost, onDismiss: () -> Unit, modifier: Modifier = Modifier) =
+    FailedLine(stringResource(R.string.create_lost, lost.title, lost.count), onDismiss, modifier)
+
+/** What the store failed, until [onDismiss]. */
+@Composable
+internal fun FailedLine(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
         TextButton(onClick = onDismiss) { Text(stringResource(R.string.create_lost_dismiss)) }
     }
 }

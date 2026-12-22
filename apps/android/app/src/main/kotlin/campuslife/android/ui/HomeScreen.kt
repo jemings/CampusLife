@@ -112,7 +112,7 @@ fun HomeScreen(
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) onImport(it) }
     if (typing.open) {
         BackHandler(onBack = note::close)
-        QuickNoteScreen(typing, note::type, note::save, note::close, modifier)
+        QuickNoteScreen(typing, note::type, note::save, note::close, modifier.besideHinge(layout.hinge))
         return
     }
     HomeContent(
@@ -143,22 +143,29 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
     val padding = PaddingValues(16.dp)
     val apart = Arrangement.spacedBy(12.dp)
     if (layout.twoPanes) {
-        Row(modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = padding, verticalArrangement = apart) {
-                item(key = "first") { First(shown, actions) }
-                item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
-                todayClasses(shown)
-            }
-            LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
-                quickActions(shown, actions)
-                counts(shown, actions)
-                rows(shown, AgendaList.Bucket.entries, actions)
-            }
-        }
+        Panes(
+            layout,
+            detailOpen = true,
+            modifier,
+            list = {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = apart) {
+                    item(key = "first") { First(shown, actions) }
+                    item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
+                    todayClasses(shown)
+                }
+            },
+            detail = {
+                LazyColumn(Modifier.fillMaxSize().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
+                    quickActions(shown, actions)
+                    counts(shown, actions)
+                    rows(shown, AgendaList.Bucket.entries, actions)
+                }
+            },
+        )
     } else {
         val scrolled = rememberLazyListState()
         val below = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        BelowIfRoom(modifier, below = { RecordButton(shown, actions, below) }) { fits ->
+        BelowIfRoom(modifier.besideHinge(layout.hinge), below = { RecordButton(shown, actions, below) }) { fits ->
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(HOME_LIST), scrolled, padding, verticalArrangement = apart) {
                     item(key = "first") { First(shown, actions) }

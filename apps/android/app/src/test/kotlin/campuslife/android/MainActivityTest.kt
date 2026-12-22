@@ -305,13 +305,19 @@ class MainActivityTest {
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
         agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
-        typeOnAgenda(graph)
+        typeOnItem(graph)
 
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
 
         assertEquals(MainActivity.Destination.AGENDA, compose.activity.shown)
         assertEquals("2026-03-05", graph.agenda.editor.due.value?.date)
+
+        typeOnForm(graph)
+
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+
         assertEquals("과제 제출", graph.agenda.creator.form.value?.draft?.title)
         compose.onNodeWithText("과제 제출").assertExists()
     }
@@ -323,13 +329,20 @@ class MainActivityTest {
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
         agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
-        typeOnAgenda(graph)
+        typeOnItem(graph)
 
         tab(R.string.tab_settings)
         compose.waitForIdle()
 
         assertNull(graph.agenda.editor.due.value)
         assertNull(graph.agenda.editor.reminder.value)
+
+        agendaTab().performClick()
+        typeOnForm(graph)
+
+        tab(R.string.tab_settings)
+        compose.waitForIdle()
+
         assertNull(graph.agenda.creator.form.value)
     }
 
@@ -365,13 +378,21 @@ class MainActivityTest {
         }
     }
 
-    /** Types a due time and a reminder for [ITEM] in its editor, and a title into the create form, which shows. */
-    private fun typeOnAgenda(graph: AppGraph) {
+    /** Opens [ITEM] and types a due time and a reminder for it. */
+    private fun typeOnItem(graph: AppGraph) {
         val view = runBlocking { withTimeout(10_000) { graph.agenda.items.filterNotNull().first { items -> items.any { it.id == ITEM } } } }.first { it.id == ITEM }
         compose.runOnIdle {
+            graph.agenda.open(ITEM)
             graph.agenda.editor.startDue(view)
             graph.agenda.editor.typeDue("2026-03-05", "11:00")
             graph.agenda.editor.typeReminder(ITEM, "2026-03-05", "08:00")
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(ITEM_SCREEN).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Types a title into the create form, which shows. */
+    private fun typeOnForm(graph: AppGraph) {
+        compose.runOnIdle {
             graph.agenda.creator.start()
             graph.agenda.creator.type { it.copy(title = "과제 제출") }
         }

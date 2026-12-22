@@ -651,7 +651,7 @@ class ItemScreenEditTest {
         try {
             val live = AgendaModel(UserData(store.db), clock, scope)
             live.open(TASK)
-            compose.setContent { AgendaScreen(live) }
+            compose.setContent { AgendaScreen(ONE_PANE, live) }
             compose.waitUntil(TIMEOUT) {
                 held.runAll()
                 compose.onAllNodesWithText(text(R.string.item_due_move)).fetchSemanticsNodes().isNotEmpty()
@@ -676,7 +676,7 @@ class ItemScreenEditTest {
     /** #205 decision 4 on the 할 일 tab itself, not on AgendaRows alone: a check the store fails says so above the list. */
     @Test
     fun `the 할 일 tab shows a check the store failed above its list`() {
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         val check = context.getString(R.string.agenda_check_named, "보고서")
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(check).fetchSemanticsNodes().isNotEmpty() }
         store.fillDisk()
@@ -703,7 +703,7 @@ class ItemScreenEditTest {
             live.creator.type { it.copy(title = "새 일") }
             live.creator.save()
             live.creator.cancel()
-            compose.setContent { AgendaScreen(live) }
+            compose.setContent { AgendaScreen(ONE_PANE, live) }
             val line = context.getString(R.string.create_lost, "새 일", 1)
 
             compose.waitUntil(TIMEOUT) {
@@ -802,7 +802,7 @@ class ItemScreenEditTest {
 
     private fun show(id: String) {
         model.open(id)
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.item_back)).fetchSemanticsNodes().isNotEmpty() }
         view(id)
         compose.waitForIdle()

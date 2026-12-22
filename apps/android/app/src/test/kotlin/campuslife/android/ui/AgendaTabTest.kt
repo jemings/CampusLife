@@ -78,7 +78,7 @@ class AgendaTabTest {
 
     @Test
     fun `a check on the screen sends completed over the shown value and offers 되돌리기, which sends it back`() {
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, "보고서")).performClick()
@@ -102,7 +102,7 @@ class AgendaTabTest {
         ) as JsonObject
         sync.beginPull()
         sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = listOf(Change(EntityName.ITEM, DONE, 2, false, done)), nextSince = 2, hasMore = false))
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("발표").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, "발표")).performClick()
@@ -115,7 +115,7 @@ class AgendaTabTest {
 
     @Test
     fun `a row pressed on the screen opens its Item through the model`() {
-        compose.setContent { AgendaScreen(model) }
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("보고서").performClick()

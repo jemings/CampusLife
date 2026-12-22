@@ -1,6 +1,5 @@
 package campuslife.android.ui
 
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -145,7 +144,7 @@ class HomeContentTest {
 
     private fun show(first: HomeShown) {
         shown = first
-        compose.setContent { HomeContent(AppLayout(NavigationSuiteType.ShortNavigationBarCompact), shown, actions) }
+        compose.setContent { HomeContent(ONE_PANE, shown, actions) }
     }
 
     private fun sees(vararg texts: String) {
