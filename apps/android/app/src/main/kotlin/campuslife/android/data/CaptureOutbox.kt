@@ -16,7 +16,6 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /**
@@ -193,8 +192,11 @@ class CaptureOutbox(
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
 
-    /** How many Captures a pass has still to send, as they change; not those that wait on the user. */
-    fun observeToSend(): Flow<Int> = observe().map { views -> views.count { it.transfer in TO_SEND } }.distinctUntilChanged()
+    /**
+     * How many sealed Captures a pass has still to send, as they change: not those that wait on the user, nor an open one,
+     * whose capture.commit goes only after its seal.
+     */
+    fun observeToSend(): Flow<Int> = db.captures().observeToSend()
 
     /** The latest [limit] Captures, newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
@@ -234,7 +236,6 @@ class CaptureOutbox(
         const val RECENT = 50
         private const val OPEN = "open"
         private const val SEALED = "sealed"
-        private val TO_SEND = setOf(CaptureTransfer.PENDING, CaptureTransfer.UPLOADING, CaptureTransfer.RETRY_WAIT)
         private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
         private val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
     }

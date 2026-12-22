@@ -351,6 +351,10 @@ interface CaptureDao {
     )
     fun unacknowledged(): Long
 
+    /** Sealed Captures the Hub has not acknowledged and still may: sealing one queues its one capture.commit. */
+    @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state IN ('held', 'pending')")
+    fun observeToSend(): Flow<Int>
+
     @Query(SUMMARIES)
     fun observeSummaries(): Flow<List<CaptureSummary>>
 
