@@ -45,8 +45,8 @@ sealed interface Jump {
          * rendition opens at its start.
          */
         fun slidePage(slide: Long, slides: Long?, pages: Int): Int? =
-            if (slides == pages.toLong() && slide in 1..slides) (slide - 1).toInt() else null
+            if (slides != null && slide in 1..slides) (slide - 1).toInt() else null
 
-        private fun pageFromZero(page: Long): Int = (page.coerceIn(1, Int.MAX_VALUE + 1L) - 1).toInt()
+        private fun pageFromZero(page: Long): Int = (page - 1).toInt()
     }
 }

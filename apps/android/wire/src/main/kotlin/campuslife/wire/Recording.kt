@@ -22,7 +22,7 @@ data class Recording(val timeline: Timeline?, val segments: Map<Long, String>) {
         fun of(capture: Capture, attachments: List<Attachment>): Recording {
             val segments = attachments
                 .filter { it.captureId == capture.id && it.role == AttachmentRole.AUDIO_SEGMENT }
-                .sortedBy { it.id }
+                .sortedByDescending { it.id }
                 .mapNotNull { segment -> segment.seq?.let { it to segment.blobSha256 } }
             return Recording(capture.timeline, segments.toMap())
         }
@@ -35,7 +35,7 @@ private fun bisectRight(starts: List<Long>, ms: Long): Int {
     var high = starts.size
     while (low < high) {
         val middle = (low + high) / 2
-        if (ms < starts[middle]) high = middle else low = middle + 1
+        if (ms <= starts[middle]) high = middle else low = middle + 1
     }
     return low
 }
