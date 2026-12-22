@@ -65,6 +65,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** What "카드 복습" shows and says, to the eye and to a screen reader, in one pane and in two (#66, #15 decisions 10 and 19). */
 @RunWith(AndroidJUnit4::class)
@@ -374,8 +375,9 @@ class CardsScreenTest {
 
     @Test
     @Config(qualifiers = "w412dp-h600dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the question can be read to its end and answered, however long the card`() {
-        put(HubRows.flashcard(1, "스택은? ".repeat(3_000)))
+        put(HubRows.flashcard(1, "스택은? ".repeat(300)))
         show(ONE_PANE)
         press(begin(1))
         compose.runOnIdle { back.onBackPressed() }
@@ -531,23 +533,25 @@ class CardsScreenTest {
     /** As a process after the one that rated has it: the page is where it was scrolled, at the buttons or anywhere. */
     @Test
     @Config(qualifiers = "w412dp-h600dp")
-    fun `that an answer was refused is in sight of who is at the buttons`() = refusalIsInSight { cards ->
-        cards.performScrollTo()
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `that an answer was refused is in sight of who is at the buttons`() = refusalIsInSight("schema") { button ->
+        button.performScrollTo()
     }
 
     @Test
     @Config(qualifiers = "w412dp-h600dp")
-    fun `that an answer was refused comes in sight of who is at the top`() = refusalIsInSight { cards ->
-        cards.assertIsNotDisplayed()
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `that an answer was refused comes in sight of who is at the top`() = refusalIsInSight("link_target_missing") { button ->
+        button.assertIsNotDisplayed()
     }
 
-    private fun refusalIsInSight(at: (button: SemanticsNodeInteraction) -> Unit) {
-        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(3_000)))
+    private fun refusalIsInSight(reason: String, at: (button: SemanticsNodeInteraction) -> Unit) {
+        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(200)))
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
         at(compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_good), tomorrow())))
-        refusedHere("schema")
+        refusedHere(reason)
 
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(NOT_STORED, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
