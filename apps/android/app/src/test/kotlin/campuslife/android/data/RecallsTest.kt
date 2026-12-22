@@ -161,6 +161,18 @@ class RecallsTest {
         assertEquals(listOf(sent[1].seq, sent[3].seq), db.outbox().inState(TransferState.REJECTED.column).map { it.seq })
     }
 
+    @Test
+    fun `a recall the Hub took and has not sent back yet stays, and takes no other`() {
+        recalls.record(ROUND, CARD, Rating.GOOD, NOW)
+        val own = pending().single()
+        sync.onResults(listOf(MutationResult(own.mutationId, MutationOutcome.APPLIED)))
+
+        assertEquals(Recorded.ALREADY, recalls.record(ROUND, CARD, Rating.AGAIN, NOW))
+
+        assertEquals(TransferState.ACKED.column, db.outbox().byMutationId(own.mutationId)?.state)
+        assertEquals(0, pending().size)
+    }
+
     /** One recall of an id is kept: moved to another Hub, the refused one would be sent again beside the one in its place. */
     @Test
     fun `a card whose recall the Hub refused is rated again in the same review, in the place of the one refused`() {

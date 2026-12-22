@@ -9,14 +9,17 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -206,6 +209,20 @@ class CardsScreenTest {
     }
 
     @Test
+    fun `with some of the cards here none are said to be due only once the whole feed was read`() {
+        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-04T00:30:00.000Z"))
+        rig.feed.value = FeedRead.UNKNOWN
+        show(TWO_PANES)
+        compose.onNodeWithText(format(R.string.cards_none_due, tomorrow())).assertDoesNotExist()
+        sees(text(R.string.cards_none_due_here))
+
+        rig.feed.value = FeedRead.WHOLE
+
+        waitFor(format(R.string.cards_none_due, tomorrow()))
+        compose.onNodeWithText(text(R.string.cards_none_due_here)).assertDoesNotExist()
+    }
+
+    @Test
     fun `a course chosen lists its own, and offers all of them`() {
         put(HubRows.course(10, COURSE), HubRows.course(11, "선형대수"), HubRows.flashcard(1, STACK, course = 10), HubRows.flashcard(2, "기저는?", course = 11))
         show(TWO_PANES)
@@ -295,6 +312,78 @@ class CardsScreenTest {
         assertNotEquals(going?.id, model.state.value.round?.id)
         assertEquals(0 to true, model.state.value.let { it.round?.rated to it.open })
         assertEquals("what was answered stays", listOf(HubRows.id(1)), rig.recorded().map { it.itemId })
+    }
+
+    /** A rating on its way to the store as another review was pressed for moves the one going on. */
+    @Test
+    fun `the question names the card the review is at, and once that has ended the other begins`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(TWO_PANES)
+        press(begin(2))
+        val first = model.state.value.round!!.id
+        press(begin(2))
+        sees(format(R.string.cards_quit_loses, STACK))
+
+        compose.runOnIdle { model.skip(HubRows.id(1)) }
+        waitFor(format(R.string.cards_quit_loses, QUEUE))
+        compose.runOnIdle { model.skip(HubRows.id(2)) }
+
+        compose.waitUntil(TIMEOUT) { model.state.value.round?.id != first }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.cards_quit)).assertDoesNotExist()
+        assertEquals(HubRows.id(1) to true, model.state.value.let { it.round?.card to it.open })
+    }
+
+    @Test
+    fun `asked as the cards come to be read again, it says why none begins, and asks once they are here`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(TWO_PANES)
+        press(begin(2))
+        val going = model.state.value.round
+        press(begin(2))
+        sees(text(R.string.cards_quit))
+
+        rig.feed.value = FeedRead.AGAIN
+        waitForInDialog(text(R.string.cards_again))
+        compose.onNodeWithText(text(R.string.cards_quit_yes)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.cards_quit_yes))
+        assertEquals(going, model.state.value.round)
+        answer(R.string.cards_quit_yes)
+        assertNotEquals(going?.id, model.state.value.round?.id)
+    }
+
+    /** Another device reviewed them. */
+    @Test
+    fun `asked as the last card due goes, it says that there is none to begin with`() {
+        put(HubRows.flashcard(1, STACK))
+        show(TWO_PANES)
+        press(begin(1))
+        val going = model.state.value.round
+        press(begin(1))
+        sees(text(R.string.cards_quit))
+
+        put(HubRows.recall(50, 1, "good", "2026-03-04T00:30:00.000Z"))
+        waitForInDialog(text(R.string.cards_quit_nothing))
+        answer(R.string.cards_end)
+
+        compose.onNodeWithText(text(R.string.cards_quit_nothing)).assertDoesNotExist()
+        assertEquals(going, model.state.value.round)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h600dp")
+    fun `the question can be read to its end and answered, however long the card`() {
+        put(HubRows.flashcard(1, "스택은? ".repeat(3_000)))
+        show(ONE_PANE)
+        press(begin(1))
+        compose.runOnIdle { back.onBackPressed() }
+        press(begin(1))
+
+        waitFor(text(R.string.cards_quit_keeps))
+        compose.onNodeWithText(text(R.string.cards_quit_keeps)).performScrollTo().assertIsDisplayed()
+        for (button in listOf(R.string.cards_quit_yes, R.string.cards_quit_no)) compose.onNodeWithText(text(button)).assertIsDisplayed()
     }
 
     @Test
@@ -403,16 +492,70 @@ class CardsScreenTest {
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
-        val told = format(R.string.cards_answer_refused, text(R.string.cards_refused_ahead))
+        val told = text(R.string.cards_answer_refused_ahead)
         compose.onNodeWithText(told).assertDoesNotExist()
-        refused(1, "schema", Recalls.recallId(model.state.value.round!!.id, HubRows.id(1)))
+        refusedHere("schema")
         waitFor(told)
+        compose.onNode(hasText(told) and hasAnyAncestor(TOLD)).assertExists()
 
         rate(R.string.cards_good, tomorrow())
 
         waitFor(text(R.string.cards_ended))
         assertEquals(1, rig.recorded().size)
     }
+
+    @Test
+    fun `an answer refused for its card, gone at the Hub, is not asked for again`() {
+        put(HubRows.flashcard(1, STACK))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        refusedHere("link_target_missing")
+
+        waitFor(text(R.string.cards_answer_refused_gone))
+        compose.onNodeWithText("다시 답하세요", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an answer refused in another review is not told of on the card in this one`() {
+        put(HubRows.flashcard(1, STACK))
+        refused(1, "schema")
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        waitFor(text(R.string.cards_how))
+
+        compose.onNodeWithText(NOT_STORED, substring = true).assertDoesNotExist()
+    }
+
+    /** As a process after the one that rated has it: the page is where it was scrolled, at the buttons or anywhere. */
+    @Test
+    @Config(qualifiers = "w412dp-h600dp")
+    fun `that an answer was refused is in sight of who is at the buttons`() = refusalIsInSight { cards ->
+        cards.performScrollTo()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h600dp")
+    fun `that an answer was refused comes in sight of who is at the top`() = refusalIsInSight { cards ->
+        cards.assertIsNotDisplayed()
+    }
+
+    private fun refusalIsInSight(at: (button: SemanticsNodeInteraction) -> Unit) {
+        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(3_000)))
+        show(ONE_PANE)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        at(compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_good), tomorrow())))
+        refusedHere("schema")
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(NOT_STORED, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithText(NOT_STORED, substring = true).assertIsDisplayed()
+    }
+
+    /** The answer given to the first card in the review going on was refused for [reason]. */
+    private fun refusedHere(reason: String) = refused(1, reason, Recalls.recallId(model.state.value.round!!.id, HubRows.id(1)))
 
     /** Before the user reviews forty cards for nothing. */
     @Test
@@ -505,6 +648,11 @@ class CardsScreenTest {
         }
     }
 
+    private fun waitForInDialog(text: String) {
+        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(text) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
     private fun waitFor(text: String) {
         compose.waitUntil(TIMEOUT) {
             busy.runAll()
@@ -545,6 +693,9 @@ class CardsScreenTest {
         const val STACK = "스택은 무엇인가?"
         const val QUEUE = "큐는 무엇인가?"
         const val COURSE = "자료구조"
+
+        /** What each reason for a refused answer says. */
+        const val NOT_STORED = "저장되지 않았습니다"
         val PAGE = "cd".repeat(32)
         val RATINGS = listOf(R.string.cards_again_rating, R.string.cards_hard, R.string.cards_good, R.string.cards_easy)
 
