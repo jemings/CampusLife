@@ -15,6 +15,7 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.RejectReason
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -26,6 +27,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -461,6 +463,142 @@ class LocalCleanupTest {
         assertTrue(files.has(ABC_SHA))
         assertFalse(files.has(NIST_448_SHA))
     }
+
+    /** #209: a process that dies there leaves the same, a copy in place with no row written. */
+    @Test
+    fun `a copy whose rows were never written goes with the next cleanup`() {
+        unnamed(ABC)
+        assertTrue("the copy is not in place", files.has(ABC_SHA))
+
+        assertEquals("no original the Hub holds went", 0, cleanup.auto())
+
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `a copy only an attachment names stays`() {
+        val id = sealed(ABC)
+        db.blobs().remove(ABC_SHA)
+
+        cleanup.auto()
+
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(id))
+        assertTrue(files.verify(ABC_SHA))
+    }
+
+    @Test
+    fun `a copy only a blob row names stays`() {
+        files.put(listOf({ ABC.byteInputStream() })) { (kept) ->
+            db.blobs().addIfAbsent(BlobRow(kept.sha256, kept.size, TransferState.WAITING.column))
+        }
+
+        cleanup.auto()
+
+        assertTrue(files.verify(ABC_SHA))
+    }
+
+    @Test
+    fun `cleanup leaves what is named neither as a copy nor as a part`() {
+        val others = listOf("notes.txt", ABC_SHA.uppercase(), "$ABC_SHA.part", ABC_SHA.drop(1), "incoming-1.tmp", "1.part")
+        for (name in others) files.file(name).writeText("x")
+        assertTrue(files.file(OTHER_SHA).mkdir())
+
+        cleanup.auto()
+
+        assertEquals((others + OTHER_SHA).toSet(), stored())
+    }
+
+    @Test
+    fun `a copy whose delete failed goes with the next cleanup`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        files.failing = ABC_SHA
+        assertEquals(1, cleanup.auto())
+        assertNull(db.captures().get(id))
+        assertNull(db.blobs().get(ABC_SHA))
+        assertTrue("the delete did not fail", files.has(ABC_SHA))
+        files.failing = null
+
+        assertEquals(0, cleanup.auto())
+
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `an unnamed copy that cannot be deleted does not keep the others`() {
+        unnamed(ABC)
+        unnamed(NIST_448)
+        files.failing = ABC_SHA
+
+        cleanup.auto()
+
+        assertEquals(setOf(ABC_SHA), stored())
+    }
+
+    /** #209: what a process that died while copying left goes; the part of the copy going on is another. */
+    @Test
+    fun `a part nothing writes goes, and the part being written stays`() {
+        val abandoned = "incoming-123.part"
+        files.file(abandoned).writeText("ab")
+        var during = emptySet<String>()
+        val source = object : FilterInputStream(ABC.byteInputStream()) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = super.read(buffer, offset, length).also { read ->
+                if (read < 0) {
+                    cleanup.auto()
+                    during = stored()
+                }
+            }
+        }
+
+        val id = captures.capture(Origin(OriginType.SHARE), listOf(Incoming({ source }, photo)))
+
+        assertFalse("the abandoned part is still there", abandoned in during)
+        assertEquals("the part being written", 1, during.size)
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(id))
+        assertEquals(setOf(ABC_SHA), stored())
+        assertTrue(files.verify(ABC_SHA))
+    }
+
+    /** #209: between cleanup reading which copies rows name and deleting the others, no capture puts its copy in place. */
+    @Test
+    fun `bytes captured as cleanup deletes an unnamed copy of them keep the new copy`() {
+        unnamed(ABC)
+        var again: String? = null
+        var failure: Throwable? = null
+        var writer: Thread? = null
+        files.beforeDrop = {
+            val capturing = thread {
+                try {
+                    again = sealed(ABC)
+                } catch (thrown: Throwable) {
+                    failure = thrown
+                }
+            }
+            writer = capturing
+            capturing.join(WINDOW_MS)
+            assertEquals("the capture did not wait for cleanup", Thread.State.BLOCKED, capturing.state)
+        }
+
+        cleanup.auto()
+        val capturing = requireNotNull(writer) { "cleanup deleted no unnamed copy" }
+        capturing.join(WRITER_MS)
+
+        assertFalse("the capture did not finish", capturing.isAlive)
+        failure?.let { throw it }
+        assertEquals(listOf(ABC_SHA), db.captures().blobsOf(again!!))
+        assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
+    }
+
+    /** Puts a copy of [content] in place and fails before any row names it. */
+    private fun unnamed(content: String) {
+        assertThrows(IllegalStateException::class.java) {
+            files.put(listOf({ content.byteInputStream() })) { error("the rows were not written") }
+        }
+    }
+
+    /** The names in the Blob store. */
+    private fun stored(): Set<String> = File(folder.root, "blobs").list().orEmpty().toSet()
 
     /** A sealed capture of one photo per content, its commit applied and pulled. */
     private fun committed(content: String): String {

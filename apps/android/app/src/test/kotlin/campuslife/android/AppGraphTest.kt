@@ -245,6 +245,24 @@ class AppGraphTest {
         assertEquals(emptyList<CaptureOutbox.CaptureView>(), offMain { graph.captures.views() })
     }
 
+    /** #209: what a process that died while a capture came in left, a copy and a part. */
+    @Test
+    fun `the end of a pass drops the copies no row names and the abandoned parts, whatever its outcome`() {
+        linked("https://127.0.0.1:9/")
+        val blobs = File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }
+        val named = offMain {
+            val id = graph.captures.open(Origin(OriginType.CAMERA))
+            graph.captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+            graph.db.captures().blobsOf(id).single()
+        }
+        File(blobs, "ab".repeat(32)).writeText("사본")
+        File(blobs, "incoming-123.part").writeText("사")
+
+        assertEquals(SyncOutcome.HubNotReached, offMain { graph.sync.run(false) })
+
+        assertEquals(listOf(named), blobs.list().orEmpty().toList())
+    }
+
     /** A course meeting at noon every day of the coming week in the display zone. */
     private fun everyDay(): CourseDraft {
         val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
