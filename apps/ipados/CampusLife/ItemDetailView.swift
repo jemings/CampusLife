@@ -13,8 +13,7 @@ struct ItemDetailView: View {
     let toConflict: (String) -> Void
 
     var body: some View {
-        // A container, not a Group: the sheet is of the screen, and stays as the Item under it goes.
-        ZStack {
+        Group {
             switch screen.state.shown(itemID) {
             case .reading:
                 Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
@@ -24,12 +23,6 @@ struct ItemDetailView: View {
         }
         .navigationTitle("항목")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: edit) { ItemEditSheet(screen: screen, window: window, edit: $0) }
-    }
-
-    /// The sheet over the Item is open while the window holds a draft; a pull that closes it ends the draft.
-    private var edit: Binding<ItemEdit?> {
-        Binding(get: { ItemEdit(window.state) }, set: { if $0 == nil { window.cancelEdit() } })
     }
 
     private func details(_ drawn: AgendaModel.ItemDrawn) -> some View {

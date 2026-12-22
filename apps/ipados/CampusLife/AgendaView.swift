@@ -25,12 +25,19 @@ struct AgendaView: View {
                 ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
             }
         }
+        // On the stack, not on the Item's screen: it stays as the Item under it goes.
+        .sheet(item: edit) { ItemEditSheet(screen: screen, window: window, edit: $0) }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
         .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
             window.showed(line)
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
+    }
+
+    /// The sheet is open while the window holds a draft; a pull that closes it ends the draft.
+    private var edit: Binding<ItemEdit?> {
+        Binding(get: { ItemEdit(window.state) }, set: { if $0 == nil { window.cancelEdit() } })
     }
 
     /// The stack holds the one Item open; its back button closes it.
