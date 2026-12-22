@@ -60,7 +60,7 @@ class SettingsModelTest {
 
         rig.model.askToFree()
 
-        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = 1, previousHubOnly = 0, copies = setOf(sha)), rig.model.state.value.freeing)
+        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = setOf(sha), previousHubOnly = emptySet(), copies = setOf(sha)), rig.model.state.value.freeing)
         assertTrue(rig.files.has(sha))
 
         rig.model.confirmFree()
@@ -99,6 +99,21 @@ class SettingsModelTest {
         assertFalse(rig.files.has(warned))
         assertTrue(rig.files.has(later))
         assertEquals(1, rig.model.state.value.freed)
+    }
+
+    @Test
+    fun `free up space keeps a copy the dialog did not warn of as only on the previous Hub, and asks about it the next time`() {
+        val rig = rig()
+        val sha = rig.committed("abc")
+        rig.model.askToFree()
+        rig.movedHub()
+
+        rig.model.confirmFree()
+
+        assertTrue(rig.files.has(sha))
+        assertEquals(0, rig.model.state.value.freed)
+        rig.model.askToFree()
+        assertEquals(setOf(sha), rig.model.state.value.freeing?.previousHubOnly)
     }
 
     private fun rig(secure: Boolean = true) = SettingsRig(folder.newFolder(), secure).also { rigs += it }

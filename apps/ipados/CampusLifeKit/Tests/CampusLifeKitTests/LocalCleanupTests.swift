@@ -95,7 +95,7 @@ final class LocalCleanupTests {
 
         #expect(try cleanup().auto().deleted == [])
         let plan = try cleanup().plan()
-        #expect(plan == LocalCleanup.Plan(copies: [], bytes: 0, notBackedUp: 0, previousHubOnly: 0))
+        #expect(plan == LocalCleanup.Plan(copies: [], bytes: 0, notBackedUp: [], previousHubOnly: []))
         #expect(try cleanup().free(plan).deleted == [])
         #expect(try cleanup().free(Self.everything).deleted == [])
 
@@ -113,7 +113,7 @@ final class LocalCleanupTests {
         for row in ["{}", #"{"backed_up_at":null}"#, #"{"backed_up_at":"soon"}"#, #"{"backed_up_at":1}"#, "not JSON"] {
             try feed(id, row)
             #expect(try cleanup().auto().deleted == [], "\(row)")
-            #expect(try cleanup().plan().notBackedUp == 1, "\(row)")
+            #expect(try cleanup().plan().notBackedUp == [F.abcSHA], "\(row)")
         }
         #expect(files.has(F.abcSHA))
         #expect(try captures.recent().map(\.id) == [id])
@@ -202,7 +202,7 @@ final class LocalCleanupTests {
         try add(Self.b, to: open)
 
         let plan = try cleanup().plan()
-        #expect(plan == LocalCleanup.Plan(copies: [F.abcSHA, F.nist448SHA, Self.emptySHA], bytes: 59, notBackedUp: 1, previousHubOnly: 1))
+        #expect(plan == LocalCleanup.Plan(copies: [F.abcSHA, F.nist448SHA, Self.emptySHA], bytes: 59, notBackedUp: [Self.emptySHA], previousHubOnly: [F.abcSHA]))
         #expect([F.abcSHA, F.nist448SHA, Self.emptySHA].allSatisfy(files.has), "nothing goes as the user is asked")
 
         #expect(try cleanup().free(plan) == LocalCleanup.Dropped(deleted: plan.copies, left: []))
@@ -247,6 +247,251 @@ final class LocalCleanupTests {
 
         #expect(try captures.recent().map(\.id) == [id])
         #expect(try commits(of: id).count == 1)
+    }
+
+    // MARK: a question whose answer no longer holds (#218)
+
+    /// What the user was told of a copy no longer holds, so it waits until they are asked again.
+    @Test func freeUpSpaceKeepsACopyThatIsOnlyOnThePreviousHubSinceTheUserWasAsked() throws {
+        try backedUp(try committed(F.abc), backup)
+        let plan = try cleanup().plan()
+        #expect(plan.previousHubOnly == [])
+        try moveToAnotherHub()
+
+        #expect(try cleanup().free(plan).deleted == [])
+
+        #expect(files.has(F.abcSHA))
+        #expect(try cleanup().plan().previousHubOnly == [F.abcSHA])
+    }
+
+    /// The Hub was restored while the question was up, and took the Capture again, in no backup of it.
+    @Test func freeUpSpaceKeepsACopyThatIsInNoBackupSinceTheUserWasAsked() throws {
+        let id = try committed(F.abc)
+        try backedUp(id, backup)
+        let plan = try cleanup().plan()
+        #expect(plan.notBackedUp == [])
+        try store.sync.epochChanged(F.epoch2)
+        try settle(id)
+
+        #expect(try cleanup().free(plan).deleted == [])
+
+        #expect(files.has(F.abcSHA))
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA])
+    }
+
+    @Test func freeUpSpaceKeepsACopyTheUserWasToldIsOnlyOnTheLaptopThatIsNowOnlyOnThePreviousHub() throws {
+        _ = try committed(F.abc)
+        let plan = try cleanup().plan()
+        #expect(plan.notBackedUp == [F.abcSHA])
+        try moveToAnotherHub()
+
+        #expect(try cleanup().free(plan).deleted == [])
+
+        #expect(files.has(F.abcSHA))
+        let again = try cleanup().plan()
+        #expect(try cleanup().free(again).deleted == [F.abcSHA])
+    }
+
+    @Test func freeUpSpaceKeepsACopyTheUserWasToldIsOnlyOnThePreviousHubThatIsNowOnlyOnTheLaptopToo() throws {
+        _ = try committed(F.abc)
+        try moveToAnotherHub()
+        let plan = try cleanup().plan()
+        #expect(plan.previousHubOnly == [F.abcSHA])
+        #expect(plan.notBackedUp == [])
+        // The new Hub takes another Capture of the same bytes, in no backup of it yet.
+        _ = try committed(F.abc)
+
+        #expect(try cleanup().free(plan).deleted == [])
+
+        #expect(files.has(F.abcSHA))
+        let again = try cleanup().plan()
+        #expect(try cleanup().free(again).deleted == [F.abcSHA])
+    }
+
+    @Test func freeUpSpaceDropsACopyTheUserWasToldIsOnlyOnTheLaptopThatIsBackedUpSince() throws {
+        let id = try committed(F.abc)
+        let plan = try cleanup().plan()
+        #expect(plan.notBackedUp == [F.abcSHA])
+        try backedUp(id, backup)
+
+        #expect(try cleanup().free(plan).deleted == [F.abcSHA])
+    }
+
+    // MARK: what the Hub purged (#218)
+
+    /// A purge is for a deletion an instructor or a participant asks for, so the originals here follow it.
+    @Test func anOriginalTheHubPurgedGoesWithTheNextCleanupWhateverTheRetentionAndItsBackup() throws {
+        retentionDays = 365
+        let inNoBackup = try committed(F.abc)
+        let inABackup = try committed(F.nist448)
+        try backedUp(inABackup, backup)
+        #expect(try cleanup().auto().deleted == [])
+        try purge(inNoBackup, F.abcSHA)
+        try purge(inABackup, F.nist448SHA)
+
+        #expect(try cleanup().auto() == LocalCleanup.Dropped(deleted: [F.abcSHA, F.nist448SHA], left: []))
+
+        #expect(try left() == [])
+        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try captures.recent().isEmpty)
+        #expect(try commits(of: inNoBackup).isEmpty)
+        #expect(try commits(of: inABackup).isEmpty)
+    }
+
+    @Test func anOriginalTheHubPurgedIsNotCountedAsOnlyOnTheLaptopAndGoesAsTheUserFreesUpSpace() throws {
+        let purged = try committed(F.abc)
+        _ = try committed(F.nist448)
+        try purge(purged, F.abcSHA)
+
+        let plan = try cleanup().plan()
+        #expect(plan.copies == [F.abcSHA, F.nist448SHA])
+        #expect(plan.notBackedUp == [F.nist448SHA])
+
+        #expect(try cleanup().free(plan).deleted == [F.abcSHA, F.nist448SHA])
+    }
+
+    @Test func freeUpSpaceDropsACopyTheHubPurgedSinceTheUserWasAsked() throws {
+        let id = try committed(F.abc)
+        try backedUp(id, backup)
+        let plan = try cleanup().plan()
+        try purge(id, F.abcSHA)
+
+        #expect(try cleanup().free(plan).deleted == [F.abcSHA])
+    }
+
+    @Test func purgingOneFileOfACaptureLeavesItsOtherFileAndItsCommit() throws {
+        let both = try sealed([F.abc, F.nist448])
+        try store.storeBlob(F.abcSHA)
+        try store.storeBlob(F.nist448SHA)
+        try settle(both)
+        try purge(both, F.abcSHA)
+
+        #expect(try cleanup().auto().deleted == [F.abcSHA])
+
+        #expect(try left() == [F.nist448SHA])
+        #expect(try captures.recent().map(\.id) == [both])
+        #expect(try commits(of: both).count == 1)
+    }
+
+    @Test func aCopyWithAPurgedAttachmentFollowsTheBackupAndTheRetentionOfItsLiveOne() throws {
+        let purged = try committed(F.abc)
+        let live = try committed(F.abc)
+        try purge(purged, F.abcSHA)
+
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA])
+
+        try backedUp(live, backup)
+        #expect(try cleanup().plan().notBackedUp == [])
+        try store.clock.advance(days: 7, milliseconds: -1)
+        #expect(try cleanup().auto().deleted == [])
+        #expect(files.has(F.abcSHA))
+
+        try store.clock.advance(milliseconds: 1)
+        #expect(try cleanup().auto().deleted == [F.abcSHA])
+        #expect(try captures.recent().isEmpty)
+    }
+
+    @Test func aPurgedOriginalStaysWhileTheHubHasNotAcknowledgedAnotherCaptureOfTheSameBytes() throws {
+        let purged = try committed(F.abc)
+        let waiting = try sealed([F.abc])
+        try purge(purged, F.abcSHA)
+
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().free(Self.everything).deleted == [])
+        try store.answer(try store.commitOf(waiting), .rejected)
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().free(Self.everything).deleted == [])
+
+        #expect(try cleanup().plan().copies == [])
+        #expect(files.has(F.abcSHA))
+        #expect(try captures.recent().count == 2)
+    }
+
+    /// The feed's rows of a Capture may come over two pages, so only a pull that ended tells what the Hub does not have.
+    @Test func anOriginalWhoseAttachmentRowIsNotHereIsNotTakenForPurgedBeforeThePullAfterItsCommitEnds() throws {
+        let id = try sealed([F.abc])
+        try store.storeBlob(F.abcSHA)
+        try store.db.putCached(CachedRow(entity: "capture", id: id, rev: 1, data: "{}"))
+
+        try store.answer(try store.commitOf(id), .applied)
+        #expect(try cleanup().auto().deleted == [], "acked")
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA], "acked")
+
+        try store.sync.beginPull()
+        try store.sync.applyPage(
+            ChangesPage(hubID: F.hubID, epoch: F.epoch, changes: [row(.capture, id)], nextSince: 1, hasMore: true)
+        )
+        #expect(try cleanup().auto().deleted == [], "pulling")
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA], "pulling")
+        #expect(files.has(F.abcSHA))
+    }
+
+    @Test func anOriginalWhoseCapturesRowIsNotHereEitherIsNotTakenForPurged() throws {
+        let id = try sealed([F.abc])
+        try store.storeBlob(F.abcSHA)
+        try store.answer(try store.commitOf(id), .applied)
+        try pull([])
+
+        #expect(try cleanup().auto().deleted == [])
+
+        #expect(files.has(F.abcSHA))
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA])
+    }
+
+    @Test func anOriginalIsNotTakenForPurgedAfterAnEpochChangeUntilTheFeedIsReadAgain() throws {
+        let id = try committed(F.abc)
+        try backedUp(id, backup)
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try cleanup().auto().deleted == [], "pending")
+        #expect(try cleanup().plan().copies == [], "pending")
+
+        try store.answer(try store.commitOf(id), .applied)
+        #expect(try cleanup().auto().deleted == [], "acked")
+        try store.sync.beginPull()
+        #expect(try cleanup().auto().deleted == [], "pulling")
+
+        #expect(files.has(F.abcSHA))
+    }
+
+    /// The Hub was restored to before the purge, before a cleanup ran here: what it holds again is kept as any other.
+    @Test func aRestoreThatUndoesThePurgeHasTheOriginalKeptUntilItsBackupIsOldEnough() throws {
+        let id = try committed(F.abc)
+        try purge(id, F.abcSHA)
+        try store.sync.epochChanged(F.epoch2)
+        try settle(id)
+
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().plan().notBackedUp == [F.abcSHA])
+
+        try backedUp(id, backup)
+        try store.clock.advance(days: 7)
+        #expect(try cleanup().auto().deleted == [F.abcSHA])
+    }
+
+    @Test func anOriginalOnlyThePreviousHubAcknowledgedIsNotTakenForPurged() throws {
+        let id = try committed(F.abc)
+        try moveToAnotherHub()
+        #expect(try cleanup().auto().deleted == [])
+        // Paired again with the Hub there was, which purged the file meanwhile.
+        try store.db.putCached(CachedRow(entity: "capture", id: id, rev: 1, data: "{}"))
+
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().plan().previousHubOnly == [F.abcSHA])
+        #expect(files.has(F.abcSHA))
+    }
+
+    @Test func aPurgedOriginalStaysWhileThePreviousHubAcknowledgedAnotherCaptureOfTheSameBytes() throws {
+        _ = try committed(F.abc)
+        try moveToAnotherHub()
+        try purge(try committed(F.abc), F.abcSHA)
+
+        #expect(try cleanup().auto().deleted == [])
+
+        let plan = try cleanup().plan()
+        #expect(plan.previousHubOnly == [F.abcSHA])
+        #expect(plan.notBackedUp == [])
+        #expect(files.has(F.abcSHA))
     }
 
     // MARK: copies no row names
@@ -397,7 +642,7 @@ final class LocalCleanupTests {
     @Test func nothingGoesWhileTheRowsDoNotRead() throws {
         try backedUp(try committed(F.abc), backup)
         try store.clock.advance(days: 7)
-        let plan = LocalCleanup.Plan(copies: [F.abcSHA], bytes: 3, notBackedUp: 0, previousHubOnly: 0)
+        let plan = LocalCleanup.Plan(copies: [F.abcSHA], bytes: 3, notBackedUp: [], previousHubOnly: [])
         for table in ["local_attachment", "blob_transfer"] {
             try store.db.connection.execute(script: "PRAGMA foreign_keys = OFF; ALTER TABLE \(table) RENAME TO lost_\(table)")
         }
@@ -585,12 +830,12 @@ final class LocalCleanupTests {
 
     // MARK: -
 
-    /// A plan naming every copy the tests make, as if the user had been warned of all.
-    private static let everything = LocalCleanup.Plan(
-        copies: [F.abcSHA, F.nist448SHA, abcdSHA, aSHA, bSHA, emptySHA], bytes: 0, notBackedUp: 0, previousHubOnly: 0
-    )
-
     private static let shas = [F.abc: F.abcSHA, F.nist448: F.nist448SHA, abcd: abcdSHA, a: aSHA, b: bSHA, empty: emptySHA]
+
+    /// A plan naming every copy the tests make, as if the user had been warned of all in both ways.
+    private static let everything = LocalCleanup.Plan(
+        copies: Set(shas.values), bytes: 0, notBackedUp: Set(shas.values), previousHubOnly: Set(shas.values)
+    )
 
     /// A sealed Capture of one photo, its commit applied and pulled.
     private func committed(_ content: String) throws -> String {
@@ -617,10 +862,26 @@ final class LocalCleanupTests {
         _ = try files.put(InputStream(data: Data(content.utf8)))
     }
 
+    /// The commit of the Capture id applied, and the pull that brings the rows the Hub made of it, in no backup yet.
     private func settle(_ id: String) throws {
         try store.answer(try store.commitOf(id), .applied)
+        try pull([row(.capture, id)] + store.db.attachments(captureID: id).map { row(.attachment, $0.id) })
+    }
+
+    /// The Hub purged sha256, a file of the Capture id, and a pull brings that: the Capture keeps its row.
+    private func purge(_ id: String, _ sha256: String) throws {
+        try pull(store.db.attachments(captureID: id).filter { $0.sha256 == sha256 }.map {
+            Change(entity: .attachment, id: $0.id, rev: 2, deleted: true)
+        })
+    }
+
+    private func pull(_ changes: [Change]) throws {
         try store.sync.beginPull()
-        try store.sync.applyPage(store.lastPage(cursor: 1))
+        try store.sync.applyPage(store.lastPage(cursor: 1, changes))
+    }
+
+    private func row(_ entity: EntityName, _ id: String) -> Change {
+        Change(entity: entity, id: id, rev: 1, deleted: false, data: [:])
     }
 
     private func moveToAnotherHub() throws {

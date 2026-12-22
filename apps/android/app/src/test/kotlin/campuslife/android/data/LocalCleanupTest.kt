@@ -7,8 +7,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CaptureOutbox.Incoming
 import campuslife.android.data.CaptureOutbox.NewFile
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Change
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
+import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,7 +162,7 @@ class LocalCleanupTest {
         val both = sealed(ABC, NIST_448)
         storeBlob(ABC_SHA)
         storeBlob(NIST_448_SHA)
-        settle(commitOf(both))
+        settle(both)
         backedUp(both, BACKUP)
         val waiting = sealed(NIST_448)
         clock.now = BACKUP.plus(Duration.ofDays(7))
@@ -178,8 +181,7 @@ class LocalCleanupTest {
     fun `a commit the previous Hub answered is never dropped by itself`() {
         val id = committed(ABC)
         backedUp(id, BACKUP)
-        sync.changeHub()
-        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        moveToAnotherHub()
 
         clock.now = BACKUP.plus(Duration.ofDays(3650))
 
@@ -190,8 +192,7 @@ class LocalCleanupTest {
     @Test
     fun `a commit the previous Hub answered is not dropped by itself even once a backup of it shows up again`() {
         val id = committed(ABC)
-        sync.changeHub()
-        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        moveToAnotherHub()
         // Paired again with the Hub there was: its feed from since=0 brings the backup back.
         backedUp(id, BACKUP)
         clock.now = BACKUP.plus(Duration.ofDays(3650))
@@ -206,13 +207,13 @@ class LocalCleanupTest {
         storeBlob(ABC_SHA)
         storeBlob(NIST_448_SHA)
         val bothCommit = commitOf(both)
-        settle(bothCommit)
+        settle(both)
         backedUp(both, BACKUP)
         val waiting = sealed(NIST_448)
         clock.now = BACKUP.plus(Duration.ofDays(7))
         assertEquals(1, cleanup.auto())
 
-        settle(commitOf(waiting))
+        settle(waiting)
         backedUp(waiting, BACKUP)
         assertEquals(1, cleanup.auto())
 
@@ -226,7 +227,7 @@ class LocalCleanupTest {
         val warned = committed(ABC)
         backedUp(warned, BACKUP)
         val plan = cleanup.plan()
-        assertEquals(LocalCleanup.Plan(1, ABC.length.toLong(), 0, 0, setOf(ABC_SHA)), plan)
+        assertEquals(LocalCleanup.Plan(1, ABC.length.toLong(), emptySet(), emptySet(), setOf(ABC_SHA)), plan)
         // A pass acknowledges another capture while the dialog is up: it is in no backup yet, and the user was not told.
         committed(NIST_448)
 
@@ -238,9 +239,7 @@ class LocalCleanupTest {
 
     @Test
     fun `free up space keeps a copy the user was warned of that no longer qualifies`() {
-        val id = sealed(ABC)
-        storeBlob(ABC_SHA)
-        settle(commitOf(id))
+        committed(ABC)
         val plan = cleanup.plan()
         // Another capture of the same bytes comes before the user confirms, and the Hub has not acknowledged it.
         sealed(ABC)
@@ -254,8 +253,7 @@ class LocalCleanupTest {
     fun `free up space names what it would drop and its warnings, then drops every committed copy and nothing else`() {
         val previous = committed(ABC)
         backedUp(previous, BACKUP)
-        sync.changeHub()
-        sync.knowHub(OTHER_HUB_ID, EPOCH)
+        moveToAnotherHub()
         val fresh = committed(NIST_448)
         backedUp(fresh, BACKUP)
         val notBackedUp = committed(EMPTY)
@@ -271,8 +269,8 @@ class LocalCleanupTest {
             LocalCleanup.Plan(
                 files = 3,
                 bytes = (ABC.length + NIST_448.length).toLong(),
-                notBackedUp = 1,
-                previousHubOnly = 1,
+                notBackedUp = setOf(EMPTY_SHA),
+                previousHubOnly = setOf(ABC_SHA),
                 copies = setOf(ABC_SHA, NIST_448_SHA, EMPTY_SHA),
             ),
             cleanup.plan(),
@@ -288,7 +286,285 @@ class LocalCleanupTest {
         }
         for (sha in listOf(OTHER_SHA, REFUSED_SHA, OPEN_SHA)) assertTrue(sha, files.has(sha))
         for (id in listOf(pending, refused, open)) assertNotNull(id, db.captures().get(id))
-        assertEquals(LocalCleanup.Plan(0, 0, 0, 0, emptySet()), cleanup.plan())
+        assertEquals(LocalCleanup.Plan(0, 0, emptySet(), emptySet(), emptySet()), cleanup.plan())
+    }
+
+    /** #218: what the user was told of a copy no longer holds, so it waits until they are asked again. */
+    @Test
+    fun `free up space keeps a copy that is only on the previous Hub since the user was asked`() {
+        backedUp(committed(ABC), BACKUP)
+        val plan = cleanup.plan()
+        assertEquals(emptySet<String>(), plan.previousHubOnly)
+        moveToAnotherHub()
+
+        assertEquals(0, cleanup.free(plan))
+
+        assertTrue(files.has(ABC_SHA))
+        assertEquals(setOf(ABC_SHA), cleanup.plan().previousHubOnly)
+    }
+
+    /** The Hub was restored while the question was up, and took the capture again, in no backup of it. */
+    @Test
+    fun `free up space keeps a copy that is in no backup since the user was asked`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        val plan = cleanup.plan()
+        assertEquals(emptySet<String>(), plan.notBackedUp)
+        sync.epochChanged(RESTORED_EPOCH)
+        settle(id)
+
+        assertEquals(0, cleanup.free(plan))
+
+        assertTrue(files.has(ABC_SHA))
+        assertEquals(setOf(ABC_SHA), cleanup.plan().notBackedUp)
+    }
+
+    @Test
+    fun `free up space keeps a copy the user was told is only on the laptop that is now only on the previous Hub`() {
+        committed(ABC)
+        val plan = cleanup.plan()
+        assertEquals(setOf(ABC_SHA), plan.notBackedUp)
+        moveToAnotherHub()
+
+        assertEquals(0, cleanup.free(plan))
+
+        assertTrue(files.has(ABC_SHA))
+        assertEquals(1, cleanup.free(cleanup.plan()))
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `free up space keeps a copy the user was told is only on the previous Hub that is now only on the laptop too`() {
+        committed(ABC)
+        moveToAnotherHub()
+        val plan = cleanup.plan()
+        assertEquals(setOf(ABC_SHA), plan.previousHubOnly)
+        assertEquals(emptySet<String>(), plan.notBackedUp)
+        // The new Hub takes another capture of the same bytes, in no backup of it yet.
+        committed(ABC)
+
+        assertEquals(0, cleanup.free(plan))
+
+        assertTrue(files.has(ABC_SHA))
+        assertEquals(1, cleanup.free(cleanup.plan()))
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `free up space drops a copy the user was told is only on the laptop that is backed up since`() {
+        val id = committed(ABC)
+        val plan = cleanup.plan()
+        assertEquals(setOf(ABC_SHA), plan.notBackedUp)
+        backedUp(id, BACKUP)
+
+        assertEquals(1, cleanup.free(plan))
+
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    /** #218: a purge is for a deletion an instructor or a participant asks for, so the originals here follow it. */
+    @Test
+    fun `an original the Hub purged goes with the next cleanup, whatever the retention and its backup`() {
+        retentionDays = 365
+        val inNoBackup = committed(ABC)
+        val inABackup = committed(NIST_448)
+        backedUp(inABackup, BACKUP)
+        val commits = listOf(inNoBackup, inABackup).map(::commitOf)
+        assertEquals(0, cleanup.auto())
+        purge(inNoBackup, ABC_SHA)
+        purge(inABackup, NIST_448_SHA)
+
+        assertEquals(2, cleanup.auto())
+
+        for (sha in listOf(ABC_SHA, NIST_448_SHA)) {
+            assertFalse(sha, files.has(sha))
+            assertNull(sha, db.blobs().get(sha))
+        }
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        for (commit in commits) assertNull(db.outbox().byMutationId(commit))
+    }
+
+    @Test
+    fun `an original the Hub purged is not counted as only on the laptop, and goes as the user frees up space`() {
+        val purged = committed(ABC)
+        committed(NIST_448)
+        purge(purged, ABC_SHA)
+
+        val plan = cleanup.plan()
+        assertEquals(setOf(ABC_SHA, NIST_448_SHA), plan.copies)
+        assertEquals(setOf(NIST_448_SHA), plan.notBackedUp)
+
+        assertEquals(2, cleanup.free(plan))
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `free up space drops a copy the Hub purged since the user was asked`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        val plan = cleanup.plan()
+        purge(id, ABC_SHA)
+
+        assertEquals(1, cleanup.free(plan))
+
+        assertFalse(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `purging one file of a capture leaves its other file and its commit`() {
+        val both = sealed(ABC, NIST_448)
+        storeBlob(ABC_SHA)
+        storeBlob(NIST_448_SHA)
+        settle(both)
+        purge(both, ABC_SHA)
+
+        assertEquals(1, cleanup.auto())
+
+        assertFalse(files.has(ABC_SHA))
+        assertTrue(files.has(NIST_448_SHA))
+        assertNotNull(db.captures().get(both))
+        assertNotNull(db.outbox().byMutationId(commitOf(both)))
+    }
+
+    @Test
+    fun `a copy with a purged attachment follows the backup and the retention of its live one`() {
+        val purged = committed(ABC)
+        val live = committed(ABC)
+        purge(purged, ABC_SHA)
+
+        assertEquals(0, cleanup.auto())
+        assertEquals(setOf(ABC_SHA), cleanup.plan().notBackedUp)
+
+        backedUp(live, BACKUP)
+        assertEquals(emptySet<String>(), cleanup.plan().notBackedUp)
+        clock.now = BACKUP.plus(Duration.ofDays(7)).minusMillis(1)
+        assertEquals(0, cleanup.auto())
+        assertTrue(files.has(ABC_SHA))
+
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        assertEquals(1, cleanup.auto())
+        assertFalse(files.has(ABC_SHA))
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+    }
+
+    @Test
+    fun `a purged original stays while the Hub has not acknowledged another capture of the same bytes`() {
+        val purged = committed(ABC)
+        val plan = cleanup.plan()
+        val waiting = sealed(ABC)
+        purge(purged, ABC_SHA)
+
+        assertEquals("pending", 0, cleanup.auto())
+        assertEquals("pending", 0, cleanup.free(plan))
+        answer(commitOf(waiting), MutationOutcome.REJECTED)
+        assertEquals("rejected", 0, cleanup.auto())
+        assertEquals("rejected", 0, cleanup.free(plan))
+
+        assertEquals(emptySet<String>(), cleanup.plan().copies)
+        assertTrue(files.has(ABC_SHA))
+        assertNotNull(db.captures().get(waiting))
+    }
+
+    /** The feed's rows of a capture may come over two pages, so only a pull that ended tells what the Hub does not have. */
+    @Test
+    fun `an original whose attachment row is not here is not taken for purged before the pull after its commit ends`() {
+        val id = sealed(ABC)
+        storeBlob(ABC_SHA)
+        db.cache().put(CachedRow("capture", id, 1, "{}"))
+
+        answer(commitOf(id), MutationOutcome.APPLIED)
+        assertEquals("acked", 0, cleanup.auto())
+        assertEquals("acked", setOf(ABC_SHA), cleanup.plan().notBackedUp)
+
+        sync.beginPull()
+        sync.applyPage(page(listOf(row(EntityName.CAPTURE, id)), hasMore = true))
+        assertEquals("pulling", 0, cleanup.auto())
+        assertEquals("pulling", setOf(ABC_SHA), cleanup.plan().notBackedUp)
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `an original whose capture's row is not here either is not taken for purged`() {
+        val id = sealed(ABC)
+        storeBlob(ABC_SHA)
+        answer(commitOf(id), MutationOutcome.APPLIED)
+        pull(emptyList())
+
+        assertEquals(0, cleanup.auto())
+
+        assertTrue(files.has(ABC_SHA))
+        assertEquals(setOf(ABC_SHA), cleanup.plan().notBackedUp)
+    }
+
+    @Test
+    fun `an original is not taken for purged after an epoch change until the feed is read again`() {
+        val id = committed(ABC)
+        backedUp(id, BACKUP)
+        sync.epochChanged(RESTORED_EPOCH)
+        assertEquals("pending", 0, cleanup.auto())
+        assertEquals("pending", emptySet<String>(), cleanup.plan().copies)
+
+        answer(commitOf(id), MutationOutcome.APPLIED)
+        assertEquals("acked", 0, cleanup.auto())
+        sync.beginPull()
+        assertEquals("pulling", 0, cleanup.auto())
+
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    /** The Hub was restored to before the purge, before a cleanup ran here: what it holds again is kept as any other. */
+    @Test
+    fun `a restore that undoes the purge has the original kept until its backup is old enough`() {
+        val id = committed(ABC)
+        purge(id, ABC_SHA)
+        sync.epochChanged(RESTORED_EPOCH)
+        settle(id)
+
+        assertEquals(0, cleanup.auto())
+        assertEquals(setOf(ABC_SHA), cleanup.plan().notBackedUp)
+
+        backedUp(id, BACKUP)
+        clock.now = BACKUP.plus(Duration.ofDays(7))
+        assertEquals(1, cleanup.auto())
+    }
+
+    @Test
+    fun `an original only the previous Hub acknowledged is not taken for purged`() {
+        val id = committed(ABC)
+        moveToAnotherHub()
+        assertEquals(0, cleanup.auto())
+        // Paired again with the Hub there was, which purged the file meanwhile.
+        db.cache().put(CachedRow("capture", id, 1, "{}"))
+
+        assertEquals(0, cleanup.auto())
+        assertEquals(setOf(ABC_SHA), cleanup.plan().previousHubOnly)
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `a purged original stays while the previous Hub acknowledged another capture of the same bytes`() {
+        committed(ABC)
+        moveToAnotherHub()
+        purge(committed(ABC), ABC_SHA)
+
+        assertEquals(0, cleanup.auto())
+
+        val plan = cleanup.plan()
+        assertEquals(setOf(ABC_SHA), plan.previousHubOnly)
+        assertEquals(emptySet<String>(), plan.notBackedUp)
+        assertTrue(files.has(ABC_SHA))
+    }
+
+    @Test
+    fun `an original whose attachment row does not read is not taken for purged`() {
+        val id = committed(ABC)
+        clock.now = BACKUP.plus(Duration.ofDays(3650))
+        for (row in listOf("{}", """{"backed_up_at":null}""", """{"backed_up_at":"soon"}""", """{"backed_up_at":[]}""", "not JSON")) {
+            db.cache().put(CachedRow("attachment", attachmentsOf(id).single(), 1, row))
+            assertEquals(row, 0, cleanup.auto())
+            assertEquals(row, setOf(ABC_SHA), cleanup.plan().notBackedUp)
+        }
+        assertTrue(files.has(ABC_SHA))
     }
 
     @Test
@@ -296,7 +572,7 @@ class LocalCleanupTest {
         val id = captures.open(Origin(OriginType.SHARE), url = "https://example.invalid/notice")
         captures.seal(id)
         val commit = commitOf(id)
-        settle(commit)
+        settle(id)
 
         assertEquals(0, cleanup.free(cleanup.plan()))
         clock.now = BACKUP.plus(Duration.ofDays(3650))
@@ -724,7 +1000,7 @@ class LocalCleanupTest {
     private fun committed(content: String): String {
         val id = sealed(content)
         storeBlob(sha(content))
-        settle(commitOf(id))
+        settle(id)
         return id
     }
 
@@ -735,10 +1011,29 @@ class LocalCleanupTest {
         return id
     }
 
-    private fun settle(commit: String) {
-        answer(commit, MutationOutcome.APPLIED)
+    /** The commit of [captureId] applied, and the pull that brings the rows the Hub made of it, in no backup yet. */
+    private fun settle(captureId: String) {
+        answer(commitOf(captureId), MutationOutcome.APPLIED)
+        pull(listOf(row(EntityName.CAPTURE, captureId)) + attachmentsOf(captureId).map { row(EntityName.ATTACHMENT, it) })
+    }
+
+    /** The Hub purged [sha256], a file of [captureId], and a pull brings that: the Capture keeps its row. */
+    private fun purge(captureId: String, sha256: String) = pull(
+        db.captures().attachments(captureId).filter { it.sha256 == sha256 }.map { Change(EntityName.ATTACHMENT, it.id, 2, deleted = true) },
+    )
+
+    private fun pull(changes: List<Change>) {
         sync.beginPull()
-        sync.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false))
+        sync.applyPage(page(changes))
+    }
+
+    private fun page(changes: List<Change>, hasMore: Boolean = false) = ChangesPage(HUB_ID, EPOCH, changes, nextSince = 1, hasMore = hasMore)
+
+    private fun row(entity: EntityName, id: String) = Change(entity, id, 1, deleted = false, data = JsonObject(emptyMap()))
+
+    private fun moveToAnotherHub() {
+        sync.changeHub()
+        sync.knowHub(OTHER_HUB_ID, EPOCH)
     }
 
     /** The Hub's feed row of each attachment of [captureId], put in a backup at [at]. */
@@ -792,6 +1087,7 @@ class LocalCleanupTest {
         const val HUB_ID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
         const val OTHER_HUB_ID = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
         const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
+        const val RESTORED_EPOCH = "1e2d3c4b-5a69-4788-9a0b-c1d2e3f4a5b6"
         val BACKUP: Instant = Instant.parse("2026-03-02T01:00:00.123Z")
         const val WINDOW_MS = 2_000L
         const val WRITER_MS = 30_000L

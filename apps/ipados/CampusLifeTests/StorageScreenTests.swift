@@ -76,7 +76,7 @@ final class StorageScreenTests {
         let screen = screen(freed)
         try sent()
         screen.reload()
-        let plan = LocalCleanup.Plan(copies: [sha256], bytes: Int64(content.utf8.count), notBackedUp: 1, previousHubOnly: 0)
+        let plan = LocalCleanup.Plan(copies: [sha256], bytes: Int64(content.utf8.count), notBackedUp: [sha256], previousHubOnly: [])
         #expect(screen.plan == plan)
         #expect(screen.asked == nil)
 
@@ -173,10 +173,10 @@ final class StorageScreenTests {
     }
 
     @Test func theWarningSaysWhatIsOnlyOnThePreviousHubAndThatThereIsNothingToFree() {
-        let previous = LocalCleanup.Plan(copies: ["a", "b"], bytes: 2, notBackedUp: 0, previousHubOnly: 2)
+        let previous = LocalCleanup.Plan(copies: ["a", "b"], bytes: 2, notBackedUp: [], previousHubOnly: ["a", "b"])
         #expect(StorageView.warning(previous).contains("그중 2개는 이전 Hub에만 있습니다."))
         #expect(!StorageView.warning(previous).contains("노트북에만"))
-        #expect(StorageView.warning(LocalCleanup.Plan(copies: [], bytes: 0, notBackedUp: 0, previousHubOnly: 0)) == "지울 원본이 없습니다.")
+        #expect(StorageView.warning(LocalCleanup.Plan(copies: [], bytes: 0, notBackedUp: [], previousHubOnly: [])) == "지울 원본이 없습니다.")
     }
 
     @Test func theRetentionSetOnTheScreenIsKeptAndIsTheOneTheCleanupCounts() throws {

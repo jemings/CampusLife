@@ -12,8 +12,10 @@ import campuslife.android.data.LocalCleanup
 import campuslife.android.data.SyncStore
 import campuslife.android.settings.LocalSettings
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Change
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
+import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
@@ -24,6 +26,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonObject
 
 /** A settings model over an in-memory store whose captures the Hub committed, and in no backup yet. */
 class SettingsRig(dir: File, secure: Boolean = true) : AutoCloseable {
@@ -52,13 +55,16 @@ class SettingsRig(dir: File, secure: Boolean = true) : AutoCloseable {
         val id = captures.open(Origin(OriginType.CAMERA))
         captures.addFile(id, content.byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
         captures.seal(id)
-        val sha256 = db.captures().attachments(id).single().sha256
+        val attachment = db.captures().attachments(id).single()
+        val sha256 = attachment.sha256
         sync.onUpload(sha256, BlobEvent.SESSION_OPENED)
         sync.onUpload(sha256, BlobEvent.HUB_HAS_BLOB)
         val commit = db.outbox().overlayOf("capture", id).single().mutationId
         sync.onResults(listOf(MutationResult(commit, MutationOutcome.APPLIED)))
         sync.beginPull()
-        sync.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false))
+        val rows = listOf(EntityName.CAPTURE to id, EntityName.ATTACHMENT to attachment.id)
+            .map { (entity, rowId) -> Change(entity, rowId, 1, deleted = false, data = JsonObject(emptyMap())) }
+        sync.applyPage(ChangesPage(HUB_ID, EPOCH, rows, nextSince = 1, hasMore = false))
         return sha256
     }
 
