@@ -6,6 +6,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
@@ -85,6 +87,9 @@ class LecturesScreenTest {
     private lateinit var back: OnBackPressedDispatcher
     private var layout by mutableStateOf(ONE_PANE)
 
+    /** What the viewer was given, each time it was drawn. */
+    private val viewings = mutableListOf<Viewing>()
+
     @Before
     fun open() {
         store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
@@ -101,7 +106,13 @@ class LecturesScreenTest {
         layout = panes
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.first(12) + 1}") } })
+            LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier ->
+                viewings += viewing
+                val first = viewing.first(PAGES)
+                // As PdfView tells of the page it begins with.
+                LaunchedEffect(Unit) { viewing.onPage(first) }
+                Column(modifier) { Text("page ${first + 1}") }
+            })
         }
         waitUntil { model.list.value != null }
     }
@@ -228,6 +239,60 @@ class LecturesScreenTest {
         compose.onNodeWithContentDescription(text(R.string.inbox_open_slide_named, 7)).performScrollTo().performClick()
 
         waitFor("page 7")
+        compose.onNodeWithText(UNFOUND).assertDoesNotExist()
+    }
+
+    /** A rendition with a page more than the deck has slides, and a deck with no extraction here to count them in. */
+    @Test
+    fun `a cited slide whose page is not known opens the deck at its start, and says that it was not found`() {
+        lectureWith(block("a", "본문", refs = slide(DECK, 7)))
+        put(
+            HubRows.captured(10, "2026-03-01T00:00:00.000Z", origin = "import"),
+            HubRows.attachment(11, 10, DECK, "file", "슬라이드.pptx", PPTX),
+            HubRows.artifact(12, "rendition", "blob:$DECK", PDF),
+            HubRows.artifact(13, "extraction", "blob:$DECK", EXTRACTION),
+            HubRows.relation("capture:${id(10)}", "about", "item:${id(1)}"),
+        )
+        rig.here(PDF, "%PDF-1.7")
+        rig.here(EXTRACTION, body(block("x", "끝", refs = slide(DECK, PAGES - 1))))
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.files?.isNotEmpty() == true }
+        waitFor("본문")
+        val cited = compose.onNodeWithContentDescription(text(R.string.inbox_open_slide_named, 7))
+
+        cited.performScrollTo().performClick()
+        waitFor("page 1")
+        waitFor(UNFOUND)
+        compose.runOnUiThread { viewings.last().onPage(3) }
+        compose.waitForIdle()
+        compose.onNodeWithText(UNFOUND).assertIsDisplayed()
+
+        compose.runOnUiThread { model.close() }
+        compose.waitForIdle()
+        compose.onNodeWithText(UNFOUND).assertDoesNotExist()
+        store.db.cache().remove("artifact", id(13))
+        compose.waitForIdle()
+        cited.performScrollTo().performClick()
+        waitFor(UNFOUND)
+    }
+
+    /** A viewer still scrolling as another page of its document is cited. */
+    @Test
+    fun `a viewer on its way out does not move the page of the one after it`() {
+        lectureWith(block("a", "본문", refs = page(PDF, 7) + "," + page(PDF, 3)))
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitFor("본문")
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performScrollTo().performClick()
+        waitFor("page 7")
+        val before = viewings.last()
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 3)).performScrollTo().performClick()
+        waitFor("page 3")
+        compose.runOnUiThread { before.onPage(9) }
+
+        assertEquals(Place.Page(2), model.open.value?.material?.place)
     }
 
     @Test
@@ -346,6 +411,63 @@ class LecturesScreenTest {
         compose.onNode(hasText(earlier) and hasClickAction()).assertIsNotEnabled()
     }
 
+    /** The rows come in pages, and the pass may break off between two notes. */
+    @Test
+    fun `the latest note is not called an earlier one while only those before it came again`() {
+        lectureWith(block("a", "옛 노트"))
+        rig.here(NEWER, body(block("a", "새 노트")))
+        val newer = HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z")
+        put(newer)
+        openLecture(ONE_PANE)
+        waitFor("새 노트")
+
+        rig.feed.value = FeedRead.AGAIN
+        store.db.cache().clear()
+        put(HubRows.lecture(1, TITLE), HubRows.note(41, 1, NOTE))
+        waitUntil { model.detail.value?.let { it.read == FeedRead.AGAIN && it.current?.id == id(41) } == true }
+        compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_note_latest)).assertDoesNotExist()
+
+        put(newer)
+        rig.feed.value = FeedRead.WHOLE
+        waitUntil { model.detail.value?.let { it.read == FeedRead.WHOLE && it.current?.id == id(42) } == true }
+        compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
+        onPage("새 노트")
+    }
+
+    /** The pass broke off, and the process with it: how much is here is not known, and what is here says nothing of a newer note. */
+    @Test
+    fun `a note read in the process before is not called an earlier one for an older one alone being here`() {
+        lectureWith(block("a", "옛 노트"))
+        rig.here(NEWER, body(block("a", "새 노트")))
+        rig.feed.value = FeedRead.UNKNOWN
+        model.restore(OpenLecture(id(1), TITLE, NoteVersion(id(42), NEWER, Instant.parse("2026-03-03T05:00:00Z"))))
+        show(ONE_PANE)
+
+        waitFor("새 노트")
+        waitUntil { model.detail.value?.current?.id == id(41) }
+
+        compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_note_latest)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `while the feed is read again nothing is said of a newer note`() {
+        lectureWith(block("a", "옛 노트"))
+        openLecture(ONE_PANE)
+        waitFor("옛 노트")
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        waitFor(text(R.string.lectures_note_earlier))
+
+        rig.feed.value = FeedRead.AGAIN
+        waitFor(text(R.string.lectures_again))
+
+        compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_note_latest)).assertDoesNotExist()
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_note_earlier))
+    }
+
     @Test
     fun `what the Hub says of a note it did not make is told, with where it is mended`() {
         put(HubRows.lecture(1, TITLE, summary = """{"blocked":1,"blocked_reasons":{"budget_blocked":1,"moon_blocked":1}}"""))
@@ -384,8 +506,8 @@ class LecturesScreenTest {
 
         rig.feed.value = FeedRead.WHOLE
         waitFor(text(R.string.lectures_gone, TITLE))
-        onPage(text(R.string.lectures_note_gone))
-        onPage("본문")
+        waitFor(text(R.string.lectures_note_gone))
+        compose.onNodeWithText("본문").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.lectures_files_none)).assertExists()
 
         press(text(R.string.lectures_back))
@@ -403,6 +525,8 @@ class LecturesScreenTest {
         waitFor(text(R.string.lectures_again))
         rig.feed.value = FeedRead.WHOLE
         waitFor(text(R.string.lectures_none))
+        // "할 일" makes tasks and events, and no lecture.
+        assertFalse("할 일" in text(R.string.lectures_none))
     }
 
     @Test
@@ -417,9 +541,9 @@ class LecturesScreenTest {
         onPage("본문")
     }
 
-    /** The page read is the file's that is open: neither the purge nor the prune after it takes that. */
+    /** A copy pruned leaves what is viewed as it is; a purge answers a request to delete, and closes it. */
     @Test
-    fun `a material purged while it is viewed says so and stays, and only once the feed was read`() {
+    fun `a material purged while it is viewed is closed and told of, and only once the feed was read`() {
         lectureWith(block("a", "본문"))
         put(*pdf())
         val copy = rig.here(PDF, "%PDF-1.7")
@@ -432,12 +556,31 @@ class LecturesScreenTest {
         for (row in pdf()) store.db.cache().remove(row.entity, row.id)
         copy.delete()
         waitUntil { model.detail.value?.files?.isEmpty() == true }
-        compose.onNodeWithText(text(R.string.lectures_material_gone)).assertDoesNotExist()
+        compose.onNodeWithText(CLOSED).assertDoesNotExist()
+        compose.onNodeWithText("page 1").assertIsDisplayed()
 
         rig.feed.value = FeedRead.WHOLE
-        waitFor(text(R.string.lectures_material_gone))
-        compose.onNodeWithText("page 1").assertIsDisplayed()
+        waitFor(CLOSED)
+        compose.onNodeWithText("page 1").assertDoesNotExist()
         onPage("본문")
+        compose.onNodeWithText(text(R.string.materials_close)).performClick()
+        waitFor(text(R.string.lectures_files_none))
+    }
+
+    @Test
+    fun `a cited page purged while it is viewed is closed and told of`() {
+        lectureWith(block("a", "본문", refs = page(PDF, 7)))
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitFor("본문")
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performScrollTo().performClick()
+        waitFor("page 7")
+
+        for (row in pdf()) store.db.cache().remove(row.entity, row.id)
+
+        waitFor(CLOSED)
+        compose.onNodeWithText("page 7").assertDoesNotExist()
     }
 
     /** #179 decision 8: what went while the process was gone is said, and the lecture stays. */
@@ -536,6 +679,11 @@ class LecturesScreenTest {
 
     private companion object {
         const val TIMEOUT = 10_000L
+
+        /** The pages of any document the viewer shows. */
+        const val PAGES = 12
+        const val UNFOUND = "슬라이드 7의 쪽을 찾지 못해 처음부터 보입니다."
+        const val CLOSED = "Hub에 더는 없는 자료라 닫았습니다."
         const val TITLE = "3주차 연결 리스트"
         const val COURSE = "자료구조"
         const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"

@@ -296,7 +296,7 @@ class ReadAgainTest {
         waitFor(app.getString(R.string.cards_gone, STACK))
     }
 
-    /** What the Hub sent before is not there for a while, and the reader keeps the note and the file (#179). */
+    /** What the Hub sent before is not there for a while, and the reader keeps the note until all is read (#179). */
     @Test
     fun `a lecture being read is not told as gone, nor its note or its file, until all is read`() {
         inApp {
@@ -318,7 +318,7 @@ class ReadAgainTest {
 
             page(last = true)
             for (each in gone) waitFor(each)
-            compose.onNodeWithText(LectureRows.FIRST).assertExists()
+            compose.onNodeWithText(LectureRows.FIRST).assertDoesNotExist()
             assertEquals(open, app.graph.lectures.open.value)
         }
     }

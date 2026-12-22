@@ -514,6 +514,49 @@ class AppGraphTest {
         assertEquals(setOf(FeedRead.UNKNOWN), reads.toSet())
     }
 
+    /** The other Hub has other lectures: none of the one before stays open, nor is called gone. */
+    @Test
+    fun `moving to another Hub closes the lecture open, with its note`() {
+        offMain { LectureRows.put(app, graph) }
+        val lectures = graph.lectures
+        runBlocking {
+            withTimeout(10_000) {
+                val page = launch(start = CoroutineStart.UNDISPATCHED) { lectures.detail.collect {} }
+                lectures.open(lectures.list.filterNotNull().first { it.courses.isNotEmpty() }.courses.single().lectures.single())
+                lectures.note.first { it?.step is LecturesModel.Text.Shown }
+                page.cancel()
+            }
+        }
+
+        offMain { graph.store.changeHub() }
+
+        waitFor { lectures.open.value == null }
+        waitFor { lectures.note.value == null }
+    }
+
+    /** A purge answers a request to delete: what "Hub의 자료" has open of it closes, once the whole feed says so. */
+    @Test
+    fun `a material open is closed once the whole feed was read and nothing names its Blob`() {
+        val bytes = "%PDF-1.7 과제".toByteArray()
+        val sha = digest(bytes)
+        File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
+        val row = HubRows.attachment(31, 30, sha, "file", "과제.pdf", "application/pdf")
+        offMain {
+            graph.store.knowHub(HUB_ID, EPOCH)
+            graph.db.cache().put(row)
+        }
+        val materials = graph.materialsModel
+        materials.view(runBlocking { withTimeout(10_000) { materials.entries.first { it.isNotEmpty() } } }.single())
+        waitFor { materials.session.value?.step is MaterialsModel.Step.Showing }
+
+        offMain { graph.db.cache().remove(row.entity, row.id) }
+        Thread.sleep(200)
+        assertTrue(materials.session.value?.step is MaterialsModel.Step.Showing)
+        offMain { graph.store.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = 1, hasMore = false)) }
+
+        waitFor { materials.session.value?.step !is MaterialsModel.Step.Showing }
+    }
+
     @Test
     fun `an Inbox excerpt reads the snapshot's extraction body through the app's materials`() {
         val page = "<p>신청은 3월 16일까지입니다.</p>".toByteArray()

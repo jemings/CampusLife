@@ -143,7 +143,7 @@ class LecturesModelTest {
     }
 
     @Test
-    fun `the note read is not fetched again, nor taken from the reader, as the feed is read again or its rows go`() {
+    fun `the note read is not fetched again, nor taken from the reader, as its copy goes or the feed is read again`() {
         openLecture()
         shownText()
         folder.root.resolve(NOTE).delete()
@@ -151,13 +151,89 @@ class LecturesModelTest {
         rig.feed.value = FeedRead.AGAIN
         store.db.cache().clear()
         detail { it.read == FeedRead.AGAIN && it.current == null }
+        assertEquals("연결 리스트", shownText())
+        put(HubRows.lecture(1, "3주차"), HubRows.note(41, 1, NOTE))
         rig.feed.value = FeedRead.WHOLE
-        val detail = detail { it.read == FeedRead.WHOLE }
+        detail { it.read == FeedRead.WHOLE && it.current != null }
 
-        assertNull(detail.lecture)
+        runBlocking { delay(200) }
         assertEquals("연결 리스트", shownText())
         assertEquals(1, rig.asked.count { it == NOTE })
+    }
+
+    /** A purge answers a request to delete, so what was read goes too; not before the whole feed says so (D40). */
+    @Test
+    fun `a note purged at the Hub leaves the screen once the feed was read, and not before`() {
+        openLecture()
+        shownText()
+
+        rig.feed.value = FeedRead.AGAIN
+        gone(HubRows.note(41, 1, NOTE))
+        detail { it.read == FeedRead.AGAIN && it.current == null }
+        runBlocking { delay(200) }
+        assertEquals("연결 리스트", shownText())
+
+        rig.feed.value = FeedRead.WHOLE
+        eventually(model.note) { it?.step !is Text.Shown }
         assertEquals(id(1), model.open.value?.session)
+        assertEquals("what was read is still known, to say that it went", id(41), model.open.value?.note?.id)
+    }
+
+    @Test
+    fun `a PDF purged at the Hub is closed once the feed was read, one cited as one of the lecture's`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        openLecture()
+        val file = detail { it.files.isNotEmpty() }.files.single()
+        for (open in listOf({ model.view(file) }, { model.cite(Locator.PdfPage(1, RENDITION, 7)) })) {
+            open()
+            eventually(model.material) { it?.step is Step.Showing }
+
+            rig.feed.value = FeedRead.AGAIN
+            gone(HubRows.artifact(12, "rendition", "blob:$DECK", RENDITION))
+            runBlocking { delay(200) }
+            assertTrue(model.material.value?.step is Step.Showing)
+
+            rig.feed.value = FeedRead.WHOLE
+            eventually(model.material) { it != null && it.step !is Step.Showing }
+            assertTrue("what was open stays to be told of", model.open.value?.material != null)
+            put(*deck())
+            detail { it.files.singleOrNull()?.material is Material.Opens }
+            model.close()
+        }
+    }
+
+    @Test
+    fun `the latest asked for twice is still the one read when another is made`() {
+        openLecture()
+        shownText()
+        model.read(null)
+        model.read(null)
+        rig.here(NEWER, body(block("a", "새로 만든 노트")))
+
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        detail { it.current?.id == id(42) }
+
+        runBlocking { delay(200) }
+        assertEquals("연결 리스트", shownText())
+        assertEquals(id(41), model.open.value?.note?.id)
+    }
+
+    /** As the feed is read again, the newest note here may be an older one than is read. */
+    @Test
+    fun `the latest asked for while only an older note came again takes nothing from the reader`() {
+        rig.here(NEWER, body(block("a", "새로 만든 노트")))
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        openLecture()
+        assertEquals("새로 만든 노트", shownText())
+
+        rig.feed.value = FeedRead.AGAIN
+        gone(HubRows.note(42, 1, NEWER))
+        detail { it.read == FeedRead.AGAIN && it.current?.id == id(41) }
+        model.read(null)
+
+        runBlocking { delay(200) }
+        assertEquals("새로 만든 노트", shownText())
+        assertEquals(id(42), model.open.value?.note?.id)
     }
 
     @Test

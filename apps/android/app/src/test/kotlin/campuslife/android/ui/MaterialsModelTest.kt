@@ -23,9 +23,12 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -307,6 +310,38 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         model.view(original)
         assertEquals(Subject.Shelved(original), model.session.value?.subject)
+    }
+
+    /**
+     * As a process begins again with a material open and its save answered: both read the shelf, then open. Threads meet
+     * here by chance, so this tells of a gap between them in some of its turns only.
+     */
+    @Test
+    fun `a material opened as the answer to its save comes does not stop the save`() {
+        val written = AtomicInteger()
+        val scope = store.scope(Dispatchers.IO)
+        repeat(300) { turn ->
+            val both = CyclicBarrier(2)
+            val both10 = { both.await(10, TimeUnit.SECONDS) }
+            val again = MaterialsModel(
+                shelf = flow {
+                    both10()
+                    emit(listOf(original))
+                },
+                open = { _, _ -> flowOf(Opened.Ready(file)) },
+                save = { _, _ -> written.incrementAndGet() },
+                discard = {},
+                scope = scope,
+                named = { MaterialShelf.Named(null, null) },
+            )
+            again.chosen(original.attachment.id, TARGET)
+            both10()
+            again.view(original)
+
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (written.get() <= turn && System.nanoTime() < until) Thread.sleep(1)
+            assertEquals("turn $turn", turn + 1, written.get())
+        }
     }
 
     @Test
