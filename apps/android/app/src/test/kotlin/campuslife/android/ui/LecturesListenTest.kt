@@ -132,6 +132,11 @@ class LecturesListenTest {
 
     private fun stopped(why: Stop?) = assertNull(until(Playing.Paused(why)))
 
+    /** The phone's sound is given back, which is right after the silence is told of. */
+    private fun givenBack() {
+        eventually(sounds.taken) { it == null }
+    }
+
     private fun place() = model.open.value?.material?.place
 
     private fun shortly() = runBlocking { delay(200) }
@@ -153,7 +158,7 @@ class LecturesListenTest {
         sounding(C).end()
         stopped(Stop.END)
         assertEquals(Place.Time(60_000), place())
-        assertNull("the phone's sound is given back", sounds.lost)
+        givenBack()
 
         model.play()
         assertEquals(0L, sounding(A).atMs)
@@ -451,8 +456,9 @@ class LecturesListenTest {
         eventually(model.material) { it?.step == Step.Purged }
         eventually(model.heard) { it == null }
         assertTrue(sound.closed)
-        assertNull(sounds.lost)
+        givenBack()
 
+        detail { it.recordings.single().recording.segments.size == 2 }
         put(parts[0])
         detail { it.recordings.single().recording.segments.size == 3 }
         listen()
@@ -461,6 +467,7 @@ class LecturesListenTest {
         eventually(model.open) { it != null && it.material == null }
         assertTrue(again.closed)
 
+        detail { it.lecture == null }
         put(HubRows.lecture(1, "3주차"))
         detail { it.lecture != null }
         listen()
@@ -545,7 +552,7 @@ class LecturesListenTest {
         sound.fail()
         assertNull(until(Playing.Unplayable()))
         assertTrue(sound.closed)
-        assertNull(sounds.lost)
+        givenBack()
     }
 
     @Test
