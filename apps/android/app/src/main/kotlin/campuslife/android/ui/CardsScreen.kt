@@ -93,7 +93,7 @@ fun CardsScreen(
         if (opens) sources.citations.close()
         start()
     }
-    BackHandler(enabled = false, onBack = model::close)
+    BackHandler(enabled = round != null && cited == null, onBack = model::close)
     Panes(
         layout,
         detailOpen = cited != null || round != null,
@@ -319,7 +319,7 @@ private fun Asked(
         Button(onClick = { actions.reveal(card.id) }) { Text(stringResource(R.string.cards_reveal)) }
     }
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Answer(card)
+        if (round.revealed) Answer(card)
     }
     if (round.revealed) {
         RestsOn(card, deck, cited, sources)
@@ -361,7 +361,7 @@ private fun Rate(card: StudyCard, rating: Rating, today: LocalDate, enabled: Boo
     val next = after.nextOn?.let { dayOf(it, today) } ?: stringResource(R.string.cards_next_never)
     // A pass before the card's day is recorded and moves nothing (decision 4).
     val said = if (after == card.schedule) stringResource(R.string.cards_next_kept, next) else next
-    val described = label
+    val described = stringResource(R.string.cards_rate_named, label, said)
     Button(onClick, Modifier.heightIn(min = 48.dp).semantics { contentDescription = described }, enabled) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label)

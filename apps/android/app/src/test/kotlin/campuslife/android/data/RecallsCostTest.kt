@@ -63,7 +63,7 @@ class RecallsCostTest {
             val rated = Duration.ofNanos(System.nanoTime() - then)
 
             println("로컬 합성: 카드 ${CARDS}장, 기록 ${CARDS * EACH}개 — 열기 ${opened.toMillis()} ms, 답 하나가 화면에 보이기까지 ${rated.toMillis()} ms")
-            assertTrue("opened $opened, rated $rated", opened < BOUND)
+            assertTrue("$opened", opened < BOUND)
             assertTrue("$rated", rated < BOUND)
         }
     }
@@ -86,6 +86,6 @@ class RecallsCostTest {
         const val EACH = 20
         const val ROUND = "7a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a61"
         val NOW: Instant = Instant.parse("2026-03-04T01:00:00Z")
-        val BOUND: Duration = Duration.ZERO
+        val BOUND: Duration = Duration.ofSeconds(30)
     }
 }

@@ -37,7 +37,7 @@ internal fun cardsOf(saved: Bundle): State {
                 of.getBoolean(EVERY),
                 of.getString(CARD),
                 of.getString(FRONT).orEmpty(),
-                revealed = false,
+                revealed = of.getBoolean(REVEALED),
                 rated = of.getInt(RATED),
             )
         }

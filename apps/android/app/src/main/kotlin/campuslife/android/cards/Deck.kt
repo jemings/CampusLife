@@ -30,12 +30,12 @@ data class StudyCard(
     val lapses: Long get() = schedule?.lapses ?: 0
 
     /** A card never recalled is due at once; one whose next day no calendar holds never is. */
-    fun due(today: LocalDate): Boolean = schedule == null || schedule.nextOn?.let { it < today } == true
+    fun due(today: LocalDate): Boolean = schedule == null || schedule.nextOn?.let { it <= today } == true
 
     /** Where [rating] the card some time [today] would leave it: at the day's end, after what it was rated earlier in it. */
     fun after(rating: Rating, today: LocalDate): Srs.Schedule {
         val at = today.plusDays(1).atStartOfDay(ZoneId.of(DISPLAY_ZONE)).toInstant().minusMillis(1)
-        return checkNotNull(Srs.schedule(listOf(Recall("", id, rating, at))))
+        return checkNotNull(Srs.schedule(recalls + Recall("", id, rating, at)))
     }
 
     fun counts(recallId: String): Boolean = recalls.any { it.id == recallId }
@@ -95,7 +95,7 @@ class Deck(private val held: Cards, val today: LocalDate, chosen: String? = null
     val refused: List<RefusedRecalls> get() = held.refused
 
     /** The cards are read again from the feed's start, as after an epoch change (D24): one missing may still come. */
-    val again: Boolean get() = held.feed == FeedRead.AGAIN && held.cards.isNotEmpty()
+    val again: Boolean get() = held.feed == FeedRead.AGAIN
 
     /** The feed was read to its end: a card missing is gone. */
     val whole: Boolean get() = held.feed == FeedRead.WHOLE

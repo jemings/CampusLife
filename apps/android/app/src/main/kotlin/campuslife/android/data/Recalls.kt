@@ -91,7 +91,7 @@ class Recalls(
         val recorded = db.inTransaction {
             when {
                 db.outbox().lastOf(RECALL, id) != null || db.cache().get(RECALL, id) != null -> Recorded.ALREADY
-                cardId.isEmpty() -> Recorded.GONE
+                !items.shows(EntityRef(MutableEntity.ITEM, cardId)) -> Recorded.GONE
                 else -> {
                     val data = RecallData(cardId, rating, at.truncatedTo(ChronoUnit.MILLIS))
                     db.enqueue(CreateRecall(UUID.randomUUID().toString(), id, data), TransferState.PENDING)
@@ -99,14 +99,14 @@ class Recalls(
                 }
             }
         }
-        if (recorded == Recorded.GONE) afterCommit(wrote)
+        if (recorded == Recorded.STORED) afterCommit(wrote)
         return recorded
     }
 
     /** Forgets [refused], which the user read: a recall the Hub refused is never sent again, and has no other use. */
     fun dismiss(refused: RefusedRecalls) = db.inTransaction {
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
-            if (row.entity == RECALL) db.outbox().remove(row.seq)
+            if (row.entity == RECALL && row.seq in refused.seqs) db.outbox().remove(row.seq)
         }
     }
 

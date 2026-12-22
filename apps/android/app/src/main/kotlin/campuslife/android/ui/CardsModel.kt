@@ -96,7 +96,7 @@ class CardsModel(
     /** The cards for today; null until they are first read. Followed only while a screen shows it. */
     val deck: StateFlow<Deck?> = combine(data.observe(), today.days, now.map { it.course }.distinctUntilChanged()) { held, day, course ->
         Deck(held, day, course)
-    }.stateIn<Deck?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
+    }.onEach { passRated(it) }.stateIn<Deck?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
     /** Whether this phone's clock is so far past the Hub's that a rating made now would be refused, as far as is known. */
     val phoneAhead: StateFlow<Boolean> = combine(hub.heard, today.looks) { _, _ -> hub.phoneAhead() }
@@ -121,7 +121,7 @@ class CardsModel(
 
     override fun skip(cardId: String) {
         val deck = deck.value ?: return
-        on(cardId) { it.onto(deck) }
+        on(cardId) { if (it.storing) it else it.onto(deck) }
     }
 
     override fun rate(cardId: String, rating: Rating) {
