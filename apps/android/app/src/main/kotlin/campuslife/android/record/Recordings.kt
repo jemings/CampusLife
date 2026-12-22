@@ -244,7 +244,8 @@ class Recordings(
         val dead = (folders + captures.openIds(OriginType.RECORD)).toSortedSet() - setOfNotNull(live?.captureId)
         for (captureId in dead) {
             val dir = File(root, captureId)
-            val sealed = finish(captureId, dir) { readJournal(dir) } ?: continue
+            val read = readJournal(dir)
+            val sealed = finish(captureId, dir) { read } ?: continue
             val journal = sealed.journal ?: continue
             remember { it + Recovered(sealed.captureId, journal.courseId, journal.startedAt) }
         }
