@@ -109,7 +109,7 @@ async def test_the_pages_beside_bad_ones_are_read_once_each_and_the_bad_ones_sta
         assert len(provider.failed) - mark <= MOST_FAILED and set(provider.since(100 - len(bad) + mark)) == set(bad)
 
 
-@pytest.mark.parametrize("bad, count", [(range(1, 10), 12), (range(2, 12), 14), (range(1, 21), 21)])
+@pytest.mark.parametrize("bad, count", [(range(1, 10), 12), (range(2, 12), 14), (range(1, 21), 21), (range(2, 16), 17)])
 async def test_a_page_behind_many_bad_ones_is_read_after_enough_askings(tmp_path, monkeypatch, bad, count):
     """More bad pages side by side than one job's tries get past: each asking goes on after the ones that failed."""
     provider = Pages(monkeypatch, bad)
