@@ -50,9 +50,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -70,6 +73,7 @@ class RecordingsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val clock = FakeClock()
     private lateinit var root: File
+    private lateinit var files: BlobFiles
     private lateinit var db: CampusLifeDatabase
     private lateinit var items: UserData
     private lateinit var campus: Campus
@@ -82,16 +86,20 @@ class RecordingsTest {
     @Before
     fun open() {
         root = folder.newFolder("recordings")
+        files = BlobFiles(folder.newFolder("blobs"))
+        openDatabase()
+        recorder = FakeRecorder()
+        recordings = Recordings(root, campus, captures, { recorder }, clock)
+        photos = Photos(captures, recordings, clock)
+    }
+
+    private fun openDatabase() {
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        val files = BlobFiles(folder.newFolder("blobs"))
         val wall = Clock.fixed(Instant.ofEpochMilli(START_WALL), ZoneOffset.UTC)
         items = UserData(db)
         campus = Campus(items)
         captures = CaptureOutbox(db, files, wall)
         sync = SyncStore(db, files, wall, HubCopies(folder.newFolder(), wall))
-        recorder = FakeRecorder()
-        recordings = Recordings(root, campus, captures, { recorder }, clock)
-        photos = Photos(captures, recordings, clock)
     }
 
     @After
@@ -695,6 +703,118 @@ class RecordingsTest {
         assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), captureCommits().single().capture.attachments.map { it.blobSha256 to it.seq })
     }
 
+    /** #215: the platform deletes a corrupt database and makes it anew, and the recording's Capture goes with it. */
+    @Test
+    fun `a dead recording whose database was made anew is sealed in a new capture, its segments, policy and timeline as they were`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        val lost = recordings.start(course)
+        recorder.write("abc")
+        clock.advance(60_000)
+        recorder.rotate()
+        recorder.write("de")
+        recordings.pause()
+        val timeline = journalTimeline(lost)
+        makeDatabaseAnew()
+
+        val next = nextProcess()
+        next.recover()
+
+        val capture = captureCommits().single().capture
+        assertNotEquals(lost, capture.id)
+        assertEquals(Origin(OriginType.RECORD), capture.origin)
+        assertEquals(emptyList<CaptureLink>(), capture.links)
+        assertEquals("되살린 녹음, 2026-03-02 09:00 시작", capture.userNote)
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(setOf(AttachmentRole.AUDIO_SEGMENT), capture.attachments.map { it.role }.toSet())
+        assertEquals(setOf(CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.cloudPolicy }.toSet())
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, SEGMENT_OPEN, PAUSE), timeline.events.map { it.type })
+        assertEquals(timeline, capture.timeline)
+        assertEquals(listOf(Recordings.Recovered(capture.id, course, Instant.ofEpochMilli(START_WALL))), next.recovered.value)
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `a dead recording with neither its capture nor a journal that can be read is kept, at the most restrictive policy`() {
+        val lost = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
+        recorder.write("abc")
+        File(root, "$lost/recording.json").writeText("{")
+        makeDatabaseAnew()
+
+        nextProcess().recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals("되살린 녹음, 시작 시각을 알 수 없음", capture.userNote)
+        assertEquals(listOf(ABC_SHA to CloudPolicy.BLOCKED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
+        assertNull(capture.timeline)
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `a revival that fails, as on a full disk, leaves no capture, keeps the folder, says so, and is done the next time`() {
+        val lost = twoSegmentsWithoutCapture()
+
+        val next = nextProcess()
+        whileNoCopyFits { next.recover() }
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(listOf(lost), next.unsealed.value)
+        assertTrue(File(root, lost).isDirectory)
+
+        next.recover()
+
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), captureCommits().single().capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(emptyList<String>(), next.unsealed.value)
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `a revival whose process died before its folder was deleted is not made a second capture`() {
+        val lost = twoSegmentsWithoutCapture()
+        whileNoCopyFits { nextProcess().recover() }
+        val left = folder.newFolder("left")
+        File(root, lost).copyRecursively(left, overwrite = true)
+        nextProcess().recover()
+        val revived = views().map { it.id }
+        assertEquals(1, revived.size)
+        // the process died after the seal and before the folder was deleted
+        left.copyRecursively(File(root, lost), overwrite = true)
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals("the recording is in two captures", revived, views().map { it.id })
+        assertEquals(revived, next.recovered.value.map { it.captureId })
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `the folder of a recording that held nothing goes with no capture for it`() {
+        val lost = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        makeDatabaseAnew()
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
+        assertFalse(File(root, lost).exists())
+    }
+
+    @Test
+    fun `a recording whose capture is gone as it stops is kept in a new one`() {
+        val lost = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        db.captures().remove(lost)
+
+        recordings.stop()
+
+        val capture = captureCommits().single().capture
+        assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), capture.timeline!!.events.map { it.type })
+        assertEquals(Recordings.State.Idle, recordings.state.value)
+        assertFalse(File(root, lost).exists())
+    }
+
     @Test
     fun `the recording going on in this process is not taken for a dead one`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
@@ -766,6 +886,40 @@ class RecordingsTest {
     private fun captureCommits(): List<CommitCapture> {
         for (upload in sync.uploads()) sync.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
         return sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
+    }
+
+    /** The app's process after this one: it knows the folders and the store, and no recording goes on in it. */
+    private fun nextProcess() = Recordings(root, campus, captures, { FakeRecorder() }, clock)
+
+    /** The database made anew, empty; the recordings' folders and the copies in the Blob store are still here. */
+    private fun makeDatabaseAnew() {
+        db.close()
+        openDatabase()
+    }
+
+    /** A dead recording of [ABC_SHA] and [DE_SHA] whose Capture went with its database; returns its folder's name. */
+    private fun twoSegmentsWithoutCapture(): String {
+        val lost = recordings.start(campus.addCourse("자료구조", CourseFields()))
+        recorder.write("abc")
+        recorder.rotate()
+        recorder.write("de")
+        makeDatabaseAnew()
+        return lost
+    }
+
+    private fun whileNoCopyFits(block: () -> Unit) {
+        val blobs = File(folder.root, "blobs")
+        assertTrue(blobs.setWritable(false))
+        try {
+            block()
+        } finally {
+            blobs.setWritable(true)
+        }
+    }
+
+    private fun journalTimeline(captureId: String): Timeline {
+        val journal = wireJson.parseToJsonElement(File(root, "$captureId/recording.json").readText()).jsonObject
+        return wireJson.decodeFromJsonElement(Timeline.serializer(), journal.getValue("timeline"))
     }
 
     private fun views(): List<CaptureOutbox.CaptureView> = runBlocking { captures.observe().first() }
