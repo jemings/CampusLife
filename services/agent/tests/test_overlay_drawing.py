@@ -108,6 +108,39 @@ def test_an_opacity_all_points_share_multiplies_the_alpha_too(tmp_path):
     assert Shown(drawn(tmp_path, strokes(stroke(*unseen)))).at(100, 50) == WHITE
 
 
+@pytest.mark.parametrize("more", [{}, {"width": 20.01}, {"opacity": 0.99}], ids=["line", "pieces", "masked"])
+def test_a_stroke_turns_round_a_corner(tmp_path, more):
+    """In from the left, turning at (100, 30) straight down: the outside of the corner is a quarter of a circle of 10."""
+    shown = Shown(drawn(tmp_path, strokes(stroke({"x": 0.2, "y": 0.3, **more}, {"x": 0.5, "y": 0.3}, {"x": 0.5, "y": 0.9}, width=20))))
+    assert near(shown.at(105, 25), RED) and near(shown.at(100, 22), RED) and near(shown.at(107, 30), RED)
+    assert shown.at(108, 21) == WHITE
+
+
+def test_the_sides_between_two_widths_touch_both_dots(tmp_path):
+    """40 wide at (60, 50) and 0.2 at (100, 50): the sides leave the wide dot at 60 degrees, at (70, 32.7), not from its top."""
+    shown = Shown(drawn(tmp_path, strokes(stroke({"x": 0.3, "y": 0.5, "width": 40}, {"x": 0.5, "y": 0.5, "width": 0.2}))))
+    assert near(shown.at(80, 39), RED) and shown.at(80, 36) == WHITE and near(shown.at(75, 36), RED)
+
+
+def test_a_stroke_from_a_thin_point_off_the_page_shows_all_of_the_wide_end(tmp_path):
+    """The thin start is off the page by more than its own width and the wide end by less: only the wide reaches back."""
+    shown = Shown(drawn(tmp_path, strokes(stroke({"x": -0.5, "y": -0.3, "width": 1}, {"x": 0.5, "y": -0.3, "width": 100}))))
+    assert near(shown.at(100, 10), RED) and near(shown.at(60, 1), RED)
+
+
+def test_the_file_says_where_its_objects_are_and_how_long_its_streams_are(tmp_path):
+    """PDFium mends a file that does not; another viewer may not."""
+    pdf = drawn(tmp_path, strokes(stroke(LEFT, RIGHT), stroke({**LEFT, "opacity": 0.5}, RIGHT)))
+    at = int(re.search(rb"startxref\n(\d+)\n%%EOF\n$", pdf)[1])
+    table = re.match(rb"xref\n0 (\d+)\n0000000000 65535 f \n((?:\d{10} 00000 n \n)*)trailer\n<</Size (\d+)/", pdf[at:])
+    offsets = [int(entry[:10]) for entry in table[2].splitlines()]
+    assert int(table[1]) == int(table[3]) == len(offsets) + 1
+    assert all(pdf[offset:].startswith(b"%d 0 obj\n" % number) for number, offset in enumerate(offsets, 1))
+    lengths = {int(number): int(size) for number, size in re.findall(rb"\n(\d+) 0 obj\n(\d+)\nendobj", pdf)}
+    streams = list(re.finditer(rb"/Length (\d+) 0 R>>\nstream\n", pdf))
+    assert len(streams) == 2 and all(pdf[each.end() + lengths[int(each[1])]:].startswith(b"\nendstream") for each in streams)
+
+
 def test_no_line_of_no_length_is_asked_of_a_viewer(tmp_path):
     pdf = drawn(tmp_path, strokes(stroke(LEFT), stroke(LEFT, LEFT), stroke({**LEFT, "width": 3}, RIGHT)))
     content = b"".join(zlib.decompress(stream) for stream in re.findall(rb">>\nstream\n(.*?)\nendstream", pdf, re.DOTALL)).decode()

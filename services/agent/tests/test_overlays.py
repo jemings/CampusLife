@@ -1,10 +1,12 @@
 """The overlay job (#17 decision 3): which strokes get one, once, and what a restore, a purge and the policy do with it."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pypdfium2
 import pytest
+from blob_files import lose_file
 from campuslife_contracts import validate
 from extract_harness import hub_with
 from fake_provider import imported
@@ -14,7 +16,8 @@ from test_host import serving, until
 from test_layer_history import long_after
 from test_policy import effective
 
-from campuslife_hub import backup, changes, fsck, overlays, purge
+from campuslife_hub import backup, blobs, changes, fsck, overlays, purge
+from campuslife_hub.blobs import StoredBlob
 from campuslife_hub.core import open_core
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
@@ -118,7 +121,7 @@ async def test_a_purge_takes_the_overlay_and_the_same_ink_on_the_pdf_added_again
         [row] = (await one.drawn()).values()
         done = await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
         assert done.finished and row["id"] in done.target.artifacts and not one.core.blobs.path_of(row["content_blob"]).exists()
-        assert await one.draw() == 0
+        assert await one.draw() == 0 and not await one.core.db.write(lambda tx: overlays.draw_again(tx, strokes))
 
         await imported(one.core, tmp_path, PDF, "local_only")
         await one.write(new_id(), 1)
@@ -183,11 +186,87 @@ async def test_strokes_that_take_too_much_to_draw_fail_their_job_and_the_others_
         assert await one.draw() == 0
 
 
+async def test_an_overlay_whose_file_is_lost_is_drawn_again_at_the_next_maintenance_and_start(tmp_path):
+    async with writing(tmp_path) as one:
+        strokes, kept = await one.write(new_id(), 1), await one.write(new_id(), 2, page=2)
+        await one.draw()
+        before = {name: row["content_blob"] for name, row in (await one.drawn()).items()}
+        lost = one.core.blobs.path_of(before[strokes])
+        data = lost.read_bytes()
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+        lose_file(one.core.blobs, before[strokes])
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 1
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+        await one.hub.settle()
+        assert lost.read_bytes() == data and await fsck.check(one.core) == []
+        assert {name: row["content_blob"] for name, row in (await one.drawn()).items()} == before == {strokes: before[strokes], kept: before[kept]}
+
+        lose_file(one.core.blobs, before[strokes])
+        assert await one.hub.runner.catch_up() == 1
+
+
+async def test_a_lost_overlay_of_lost_strokes_is_tried_once(tmp_path):
+    async with writing(tmp_path) as one:
+        strokes = await one.write(new_id(), 1)
+        await one.draw()
+        lose_file(one.core.blobs, (await one.drawn())[strokes]["content_blob"])
+        lose_file(one.core.blobs, strokes)
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 1
+        await one.hub.settle()
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+        await one.hub.settle(retries=10)
+        assert [job.state for job in await one.hub.jobs("overlay")] == [JobState.SUCCEEDED, JobState.FAILED]
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+
+
+@pytest.mark.parametrize("cancelling", [False, True], ids=["", "its handler cancelled"])
+async def test_a_purge_between_storing_an_overlay_and_recording_it_leaves_no_file(tmp_path, monkeypatch, cancelling):
+    """The local UI stops the handler of a job a purge cancelled, wherever it then is."""
+    async with writing(tmp_path) as one:
+        strokes = await one.write(new_id(), 1)
+        await overlays.plan(one.core.db)
+        [job] = await one.hub.jobs("overlay")
+        put, write, made, stops = one.core.blobs.put_file, one.core.db.write, [], []
+
+        async def purged_after(path):
+            made.append((await put(path)).sha256)
+            await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
+            if cancelling:
+                monkeypatch.setattr(one.core.db, "write", stopped_during)
+            return StoredBlob(made[0], 0)
+
+        async def stopped_during(fn):
+            monkeypatch.setattr(one.core.db, "write", write)
+            stops.append(asyncio.create_task(one.hub.runner.cancel(job.id)))
+            return await write(fn)
+
+        monkeypatch.setattr(one.core.blobs, "put_file", purged_after)
+        await one.hub.runner.run_due()
+        await asyncio.gather(*stops)
+        assert len(stops) == cancelling and made and not one.core.blobs.path_of(made[0]).exists() and not one.core.blobs.path_of(strokes).exists()
+        assert await one.drawn() == {} and await fsck.check(one.core) == []
+
+
+async def test_what_a_refused_record_leaves_stays_while_something_names_it(tmp_path, monkeypatch):
+    """The same drawing, recorded before for strokes that stay."""
+    async with writing(tmp_path) as one:
+        strokes = await one.write(new_id(), 1)
+        await one.draw()
+        content = (await one.drawn())[strokes]["content_blob"]
+        await one.core.db.write(lambda tx: blobs.let_go(tx, content))
+        await one.core.blobs.collect_let_go(content)
+        [(stored_at,)] = await one.core.db.read(lambda snap: snap.execute("SELECT stored_at FROM blobs WHERE sha256 = ?", (content,)).fetchall())
+        assert one.core.blobs.path_of(content).exists() and stored_at > blobs.LONG_COLLECTABLE
+
+
 async def test_an_app_that_saves_adopts_or_settles_handwriting_gets_the_overlay_planned_and_the_runner_woken(tmp_path):
     async with syncing(tmp_path) as (core, client, phone, runner):
-        bench, layer = Bench(core.db, core.blobs), new_id()
+        bench, layer, sibling, copy = Bench(core.db, core.blobs), new_id(), new_id(), new_id()
         strokes, drawing = await bench.ink(1)
-        sent = [save(layer, await bench.pdf(), strokes, drawing), adopt(layer, new_id())]
+        pdf = await bench.pdf()
+        written = {"strokes_blob": strokes}
+        sent = [save(layer, pdf, strokes, drawing), adopt(layer, copy), save(copy, pdf, strokes, drawing, mutation_id=sibling),
+                resolve({"id": sibling, **written}, {"id": copy, **written}, "sibling")]
         for mutation in sent:
             await core.db.write(lambda tx: tx.execute("DELETE FROM processing_jobs"))
             woken = runner.wakes
@@ -207,3 +286,11 @@ async def test_a_serving_hub_draws_what_no_batch_planned_at_its_next_maintenance
 
         await until(drawn)
         assert await drawn() == 1
+        [content] = await core.db.read(lambda snap: snap.execute("SELECT content_blob FROM artifacts WHERE artifact_type = 'overlay'").fetchone())
+        lose_file(core.blobs, content)
+
+        async def back():
+            return core.blobs.path_of(content).exists()
+
+        await until(back)
+        assert await back()
