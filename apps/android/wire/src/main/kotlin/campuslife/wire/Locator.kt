@@ -83,7 +83,7 @@ sealed interface Locator {
 
     /** A kind this build does not know: shown as evidence of its Blob when it has one (HARNESS "Locator·Suggestion"). */
     data class Unknown(val kind: String, val json: JsonObject) : Locator {
-        override val blob: String? get() = (json["blob"] as? JsonPrimitive)?.contentOrNull
+        override val blob: String? get() = json.text("blob")
     }
 
     fun toJson(): JsonObject = when (this) {
