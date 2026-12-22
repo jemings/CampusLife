@@ -15,13 +15,14 @@ from campuslife_hub.extract.limits import Limits
 PACKAGE = Path(campuslife_hub.__file__).parent
 CHILD_ROOTS = (
     "campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}),
-    extractors.LIBREOFFICE_ENTRY.partition(":")[0], fakes.ENTRY,
+    extractors.LIBREOFFICE_ENTRY.partition(":")[0], fakes.ENTRY, "campuslife_hub.extract.overlay", "campuslife_hub.extract.page_view",
 )
-"""The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59)."""
+"""The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59), and those that
+draw handwriting are no reader's (#17)."""
 CHILD_ALLOWED = frozenset({
     "__future__", "codecs", "collections", "contextlib", "csv", "dataclasses", "datetime", "enum", "errno", "hashlib", "html", "importlib", "io", "json",
     "os", "re", "shutil", "stat", "struct", "sys", "tempfile", "time", "types", "unicodedata", "pathlib", "typing", "xml", "zipfile", "zlib",
-    "ast", "wave", "olefile", "pypdfium2", "tinytag",
+    "ast", "itertools", "math", "wave", "olefile", "pypdfium2", "tinytag",
 })
 """What the child may import besides its own modules: no sqlite3, socket, asyncio or HTTP client. olefile, pypdfium2
 and tinytag are the libraries outside the standard one."""

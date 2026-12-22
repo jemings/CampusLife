@@ -207,9 +207,9 @@ ARTIFACT_BODY_SCHEMAS = {
     "lecture_note": "artifact/lecture_note",
 }
 """The artifact types whose content Blob is JSON in the artifact/body envelope. A rendition's content Blob is the
-rendered PDF itself (D12: annotations and pins hold that Blob), and a web_snapshot's the bytes the Hub fetched (D13: the
-snapshot Blob anchors a web_snapshot Locator), so neither has a body schema."""
-BYTES_AS_BODY = {"rendition", "web_snapshot"}
+rendered PDF itself (D12: annotations and pins hold that Blob), an overlay's the PDF of a layer's strokes (#17), and a
+web_snapshot's the bytes the Hub fetched (D13: the snapshot Blob anchors a web_snapshot Locator), so none has a body schema."""
+BYTES_AS_BODY = {"rendition", "overlay", "web_snapshot"}
 
 
 def test_body_schemas_are_the_text_artifact_types():
