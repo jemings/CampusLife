@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/annotation_layer/annotation_layer.json",
   "title": "Annotation layer",
-  "description": "What one Device wrote by hand on one page of a PDF Blob (D12, #17), as the Hub sends it in the changes feed. It has one author, and a screen draws every layer of a page but one with adopted_by over it. Its current revision is the pair drawing_blob and strokes_blob, named by the strokes' sha256. Only layer.save, layer.adopt and layer.resolve change layers. A layer another replaced in layer.resolve arrives as a tombstone. Open: clients ignore members they do not know.",
+  "description": "What one Device wrote by hand on one page of a PDF Blob (D12, #17), as the Hub sends it in the changes feed. It has one author, and a screen draws every layer of a page but one with adopted_by over it. Only id tells layers apart: one Device can have more than one on a page, after an adopt or a layer.resolve that kept both. Its current revision is the pair drawing_blob and strokes_blob, named by the strokes' sha256. Only layer.save, layer.adopt and layer.resolve change layers. A layer another replaced in layer.resolve arrives as a tombstone. Open: clients ignore members they do not know.",
   "type": "object",
   "required": ["id", "target_blob_sha256", "page_number", "author_device_id", "rev", "drawing_blob", "strokes_blob", "has_ink"],
   "properties": {
@@ -13,8 +13,8 @@
     "rev": { "description": "change_seq of the row's last write (D3). layer.save compares strokes_blob, not this.", "$ref": "../common/int64.json#/$defs/non_negative", "x-owner": "hub" },
     "drawing_blob": { "description": "The author's own drawing, opaque to everyone else. Fetched only to adopt the layer.", "$ref": "../common/sha256.json", "x-owner": "client" },
     "strokes_blob": { "description": "The same drawing in annotation_layer/strokes, which every other reader uses.", "$ref": "../common/sha256.json", "x-owner": "client" },
-    "has_ink": { "description": "Whether the strokes hold a stroke, as the Hub counts them when it stores the revision; true for strokes of a v it does not know. No op deletes a layer, so a layer whose strokes were all erased stays with has_ink false, and then does not hold its rendition open (HARNESS material vector).", "type": "boolean", "x-owner": "hub" },
-    "conflict_of": { "description": "The layer this one is a sibling of: a save the Hub could not apply to that layer, kept beside it until layer.resolve. Not a ConflictRecord (D24).", "$ref": "../common/uuid.json", "x-owner": "hub" },
-    "adopted_by": { "description": "The layer that copied this one in layer.adopt and goes on in its place. This one is kept, is not drawn and is not saved to again.", "$ref": "../common/uuid.json", "x-owner": "hub" }
+    "has_ink": { "description": "Whether the strokes hold a stroke, as the Hub counts them when it stores the revision; true for strokes of a v it does not know. No op deletes a layer, so a layer whose strokes were all erased stays with has_ink false, and then does not hold its rendition open (HARNESS material vector). Nor does one with adopted_by: the copy counts in its place.", "type": "boolean", "x-owner": "hub" },
+    "conflict_of": { "description": "The layer this one is a sibling of: a save the Hub could not apply to that layer, kept beside it until layer.resolve. It always names a layer that is drawn and has no conflict_of itself; the Hub moves it when that layer is adopted or loses a layer.resolve (HARNESS.md \"레이어 op의 적용 규칙\"). Not a ConflictRecord (D24).", "$ref": "../common/uuid.json", "x-owner": "hub" },
+    "adopted_by": { "description": "The layer that copied this one in layer.adopt and goes on in its place. This one is kept, is not drawn, has no conflict_of and is not saved to again.", "$ref": "../common/uuid.json", "x-owner": "hub" }
   }
 }

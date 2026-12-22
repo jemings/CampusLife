@@ -46,20 +46,21 @@ WAITING = {"no_rendition", "unsupported", "identifying"}
 
 
 def _to_open(artifacts: Iterable[dict], layers: Iterable[dict], subject_ref: str) -> dict | None:
-    """The rendition of subject_ref to open: the current one of those with handwriting, or of all when none has any."""
+    """The rendition of subject_ref to open: the current one of those written on, or of all when none is."""
     renditions = list(artifacts)
-    written_on = {layer["target_blob_sha256"] for layer in layers if layer["has_ink"]}
+    written_on = {layer["target_blob_sha256"] for layer in layers if layer["has_ink"] and "adopted_by" not in layer}
     with_ink = [artifact for artifact in renditions if artifact["content_blob"] in written_on]
     return current_artifact(with_ink, subject_ref, RENDITION) or current_artifact(renditions, subject_ref, RENDITION)
 
 
-def material(attachment: dict, artifacts: Iterable[dict], layers: Iterable[dict] = ()) -> dict:
+def material(attachment: dict, artifacts: Iterable[dict], layers: Iterable[dict]) -> dict:
     """What opens for attachment, given the Artifacts and the annotation layers a client holds.
 
     A PDF the Hub detected is its own original. Otherwise a rendition of the Attachment's Blob opens, whatever the type:
     a newer Hub may render more. It is the current one, as current_artifact picks it (#8 decision 4), of those a layer
     with ink is written on, so a newer rendition does not hide the handwriting (#17 decision 4); and of all of them when
-    no layer has ink there. Siblings and adopted layers count like any other (#17 decision 13). Without a rendition, an
+    no layer has ink there. A sibling counts like any other, and an adopted layer does not: its copy is on the same PDF,
+    and counts until its strokes are erased (#17 decision 14). A caller without layers says so. Without a rendition, an
     Attachment the Hub has not identified yet is identifying (a declared type is the sender's word, not the bytes), one
     of a type the Hub renders has no rendition yet, and any other is unsupported.
     """

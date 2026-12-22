@@ -368,7 +368,7 @@
       "additionalProperties": false
     },
     "layer_save": {
-      "description": "One revision of an annotation layer the caller writes (#17 decision 1). The Hub changes layer.id only when the caller is its author, it is not adopted, and base_strokes is its strokes_blob now; when there is no such layer yet and base_strokes is null, it makes one. Otherwise nothing is overwritten: the revision becomes a sibling layer whose id is this mutation_id, whose author is the caller and whose conflict_of names the layer, or the one that stayed when a layer.resolve removed it (decision 13). Both answer applied, and the feed shows which. When what it names is not there the answer is rejected{link_target_missing}, and retry when drawing_blob or strokes_blob is not stored yet.",
+      "description": "One revision of an annotation layer the caller writes. The Hub changes a layer of the caller's whose strokes are still base_strokes, makes the layer when it never held the id, and otherwise keeps the revision as a sibling, so nothing is overwritten; all three answer applied, and the feed shows which. HARNESS.md \"레이어 op의 적용 규칙\" has the whole rule and every refusal (#17 decision 14).",
       "type": "object",
       "required": ["mutation_id", "op", "layer", "base_strokes"],
       "properties": {
@@ -380,7 +380,7 @@
       "additionalProperties": false
     },
     "layer_revision": {
-      "description": "The annotation_layer columns a client writes; the author, rev, has_ink, conflict_of and adopted_by are the Hub's. The page's box is in the strokes alone (#17 decision 13).",
+      "description": "The annotation_layer columns a client writes; the author, rev, has_ink, conflict_of and adopted_by are the Hub's. The first save fixes target_blob_sha256 and page_number for good. The page's box is in the strokes alone (#17 decision 13).",
       "type": "object",
       "required": ["id", "target_blob_sha256", "page_number", "drawing_blob", "strokes_blob"],
       "properties": {
@@ -393,7 +393,7 @@
       "additionalProperties": false
     },
     "layer_adopt": {
-      "description": "Copies the layer source_id, another Device's, to a new layer id of the caller's, to go on writing it after the Device changed (D12). The source stays, with adopted_by naming the copy. Adopting a source already adopted copies it too, as a sibling of the first copy (#17 decision 13). Without the source the answer is rejected{link_target_missing}.",
+      "description": "Copies the layer source_id, another Device's, to a new layer id of the caller's, to go on writing it after the Device changed (D12). The source stays, with adopted_by naming the copy. HARNESS.md \"레이어 op의 적용 규칙\" says what becomes of a sibling, of a source that is no longer drawn and of one the Hub does not hold (#17 decision 14).",
       "type": "object",
       "required": ["mutation_id", "op", "source_id", "id"],
       "properties": {
@@ -405,14 +405,17 @@
       "additionalProperties": false
     },
     "layer_resolve": {
-      "description": "What the user keeps of a sibling layer and the layer its conflict_of names. both keeps the two, and the sibling loses its conflict_of. sibling or original keeps that one, without a conflict_of, and the other becomes a tombstone; siblings of the one that went become siblings of the one that stays (#17 decision 13).",
+      "description": "What the user keeps of a sibling layer and the layer its conflict_of names, as the screen showed the two. When either has other strokes now, or the two are no longer a sibling and its original, the Hub changes nothing and still answers applied: conflict_of stays, and the app asks again. HARNESS.md \"레이어 op의 적용 규칙\" has the whole rule (#17 decision 14).",
       "type": "object",
-      "required": ["mutation_id", "op", "sibling_id", "keep"],
+      "required": ["mutation_id", "op", "sibling_id", "sibling_strokes", "original_id", "original_strokes", "keep"],
       "properties": {
         "mutation_id": { "$ref": "../common/uuid.json" },
         "op": { "const": "layer.resolve" },
         "sibling_id": { "$ref": "../common/uuid.json" },
-        "keep": { "enum": ["both", "sibling", "original"] }
+        "sibling_strokes": { "description": "The strokes_blob of the sibling the user chose by.", "$ref": "../common/sha256.json" },
+        "original_id": { "description": "The layer the sibling's conflict_of named.", "$ref": "../common/uuid.json" },
+        "original_strokes": { "description": "The strokes_blob of the original the user chose by.", "$ref": "../common/sha256.json" },
+        "keep": { "description": "both keeps the two, and the sibling loses its conflict_of. sibling or original keeps that one, and the other becomes a tombstone.", "enum": ["both", "sibling", "original"] }
       },
       "additionalProperties": false
     },

@@ -198,7 +198,7 @@
       }
     },
     "annotation": {
-      "description": "Handwriting on a page of a PDF, optionally one region of it: the layer and the revision that was read (#17 decision 11). blob is the PDF written on, so a client that does not know this kind still opens the document. The Hub keeps every revision a layer had, so strokes stays readable after the layer changes.",
+      "description": "Handwriting on a page of a PDF, optionally one region of it: the layer and the revision that was read (#17 decision 11). blob is the PDF written on, so a client that does not know this kind still shows it as evidence at document level. The Hub keeps every revision a layer had, so strokes stays readable after the layer changes.",
       "type": "object",
       "required": ["v", "kind", "blob", "page", "layer", "strokes"],
       "properties": {
