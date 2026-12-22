@@ -55,6 +55,7 @@ def converting(db, blob_store, device, tmp_path, behavior, limits=TEST_LIMITS):
 
 
 async def test_a_deck_becomes_a_rendition_of_the_pdf_soffice_wrote(db, device, blob_store, tmp_path):
+    """The fake writes no startxref, so there is no place for the line of #17 decision 15 and the PDF is kept as it is."""
     data = deck(tmp_path)
     hub = converting(db, blob_store, device, tmp_path, "pdf")
     await hub.capture(("deck.pptx", data))

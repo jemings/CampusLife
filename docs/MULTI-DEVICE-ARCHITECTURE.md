@@ -60,7 +60,7 @@ Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub
    - 열린 세션에 다른 size를 보내면 400 `invalid_request`입니다. Hub의 남은 공간이 size의 두 배보다 작으면 400 `hub_storage_full`이고, 클라이언트는 나중에 다시 엽니다.
    - 이미 저장된 Blob과 다른 size를 보내도 400 `invalid_request`입니다.
 3. chunk는 순서와 무관하게 `PUT /v1/blobs/uploads/{sha}/chunks/{i}`하며, 같은 바이트를 다시 보내도 no-op입니다. 그래서 iOS 백그라운드 task가 뒤섞인 순서로 끝나도 안전합니다. 이미 받은 번호에 다른 바이트가 오면 409 `chunk_mismatch`입니다.
-4. `POST /v1/blobs/uploads/{sha}/finalize`에서 Hub는 전체 sha256·size를 검증하고 같은 볼륨에서 원자 이동한 뒤 Blob을 등록합니다(200 `{sha256, size}`). 빠진 chunk가 있으면 409 `incomplete`(`missing_chunks`), 해시가 맞지 않으면 chunk를 폐기하고 409 `hash_mismatch`입니다. 이미 저장된 Blob의 finalize는 세션이 없어도 200이라 다시 보내도 됩니다.
+4. `POST /v1/blobs/uploads/{sha}/finalize`에서 Hub는 전체 sha256·size를 검증하고 같은 볼륨에서 원자 이동한 뒤 Blob을 등록합니다(200 `{sha256, size}`). 빠진 chunk가 있으면 409 `incomplete`(`missing_chunks`), 해시가 맞지 않으면 chunk를 폐기하고 409 `hash_mismatch`입니다. 이미 저장된 Blob의 finalize는 세션이 없어도 200이라 다시 보내도 됩니다. 올리는 동안 사용자가 그 Blob을 purge하면 세션이 끝나 chunk와 finalize가 404 `not_found`이고, 다시 올리려면 세션을 새로 엽니다.
 5. 모든 Blob이 올라가면 `capture.commit` Mutation을 보냅니다. 참조한 Blob 중 하나라도 없으면 `retry{missing_blobs}`가 오고, 모두 있으면 한 트랜잭션으로 Capture·Attachment·초기 ProcessingJob을 등록하고 `applied`(= ACK)를 돌려줍니다.
 6. 같은 `mutation_id`의 재전송은 `duplicate`(+`original`)입니다. 다른 `mutation_id`로 같은 capture_id + 같은 내용이 오면 `applied`(no-op), 다른 내용이면 HTTP 200 배치 응답 안의 `rejected{reason: id_reuse}`입니다(E7, E12).
 7. 로컬 원본은 ACK + Hub `backed_up_at` + 보존 기간이 지나야 정리합니다(D14).

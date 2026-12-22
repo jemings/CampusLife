@@ -1818,7 +1818,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - block_type `question`(text만, payload 없음)과 `quiz`(text, payload `{choices 2개 이상, answer, explanation?}`)를 둡니다. `0 ≤ answer < len(choices)`는 스키마로 표현할 수 없어 Python 참조 검사와 Hub가 거부합니다. transcript의 `block_type`은 닫지 않습니다(열린 값이라 클라이언트가 모르는 type을 견딤). Hub가 `paragraph`만 쓰는 것은 Hub 시험이 확인합니다.
   - Note `fields.refs`는 `[{key, locators}]`이고 본문의 `[^key]`가 key를 가리킵니다(결정 5). 클라이언트가 보내는 refs는 create와 patch의 `to`가 같은 닫힌 모양으로 검사됩니다. patch의 `from`은 Hub가 보낸 값이라 열려 있습니다.
   - `processing_summary`는 Capture·Attachment·Item 행의 Hub 소유 멤버입니다(결정 13). 0이 아닌 state별 개수와 열린 `blocked_reasons{outcome_code: 수}`이고, `changes.page()`가 행을 보낼 때 계산하며 저장하지 않습니다. subject가 `blob:<sha>`인 job이 바뀌면 그 Blob의 Attachment와 Capture를 touch해 피드로 다시 내보냅니다. 버린 안: touch할 때 행 data에 저장(낡을 수 있고 Mutation이 읽는 행에 섞임).
-  - **current 규칙(결정 4):** 같은 (subject_ref, artifact_type)의 살아 있는 Artifact 가운데 `(created_at, id)`가 가장 큰 것입니다. id는 문자열로 비교합니다. Hub는 Artifact를 같은 (subject_ref, artifact_type)의 직전 `created_at`보다 1 ms 이상 늦게 기록하므로, 시계가 뒤로 가도 기록 순서와 규칙이 같습니다.
+  - **current 규칙(결정 4):** 같은 (subject_ref, artifact_type)의 살아 있는 Artifact 가운데 `(created_at, id)`가 가장 큰 것입니다. id는 문자열로 비교합니다. Hub는 Artifact를 같은 (subject_ref, artifact_type)의 직전 `created_at`보다 1 ms 이상 늦게 기록하므로, 시계가 뒤로 가도 기록 순서와 규칙이 같습니다. 예외는 하나입니다. 복원 뒤 다시 이은 렌디션은 가장 이른 `created_at`보다 1 ms 앞선 시각으로 적어, 있던 current를 밀어내지 않습니다(#17 결정 15, D42).
   - **timeline 함수:** `segment_starts`·`position`·`capture_ms` 셋 모두 events를 `mono_ns` 안정 정렬한 순서로 읽습니다. `capture_ms`가 int64를 넘으면 세 언어 모두 null입니다.
   - **vector를 더하는 PR은 세 언어를 함께 넣습니다.** Android·iPad 하네스가 `fixtures/` 아래 vector 수와 돌린 수가 같아야 통과하기 때문입니다. 버린 안: vector를 `fixtures/` 밖에 두거나 개수 검사를 느슨하게 하기.
 - **provider 계층(PR2, #141)**
@@ -2271,22 +2271,34 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **`layer.resolve`는 본 것을 적음 (결정 14):** 두 레이어의 id와 strokes를 함께 보내고, 하나라도 다르면 Hub가 아무것도 바꾸지 않습니다. 오프라인에서 고른 답이 늦게 와서 사용자가 보지 못한 필기를 지우는 일을 막습니다.
 - **`page_box`는 `strokes.v1`에만 (결정 13):** 굵기의 단위가 `page_box`라서, overlay가 strokes만으로 정해지려면(결정 3) 그 안에 있어야 합니다. 레이어 행에도 두는 안은 같은 값의 주인이 둘이 되어 버렸습니다. 쪽 상자는 두 모서리의 순서를 바로잡은 CropBox와 MediaBox의 교집합입니다. 비면 그 쪽에는 필기하지 않습니다(결정 14).
 - **`strokes.v1`은 잉크만 (결정 7·14):** 점은 `{x, y, width?, opacity?}` 객체이고 곡선 위에 있습니다. `[x, y]` 배열은 멤버를 더할 수 없고, 획마다 굵기와 농담이 하나면 필압이 사라져 뒤에 채울 수 없습니다. PencilKit의 control point를 그대로 적는 안은 읽는 쪽마다 곡선이 달라져 버렸습니다. `ink`는 열린 이름이고 모르는 잉크는 `pen`처럼 그립니다. 획이 아닌 내용을 담으면 `v`를 올립니다.
-- **상한 (결정 14):** 좌표 ±100, 굵기와 쪽 크기 1,000,000 pt, strokes 파일 32 MiB. 넓힐 수 있어도 좁힐 수 없습니다. 실제 필기의 크기는 재지 않았습니다.
+- **상한 (결정 14):** 좌표 ±100, 굵기와 쪽 크기 1,000,000 pt, strokes 파일 32 MiB, 겹친 깊이 64. 넓힐 수 있어도 좁힐 수 없습니다. 실제 필기의 크기는 재지 않았습니다.
 - **렌디션 고르기 (결정 4·14):** 필기가 있는 렌디션 가운데 가장 새것을 열고, 없으면 current를 엽니다. D12의 pin은 저장하는 표시가 아니라 이 규칙과 "지우지 않음"입니다. 필기가 있다는 것은 그리는 레이어 가운데 `has_ink`가 참인 것이 있다는 뜻입니다. 형제는 세고, adopt된 원본은 세지 않습니다. 세면 새 iPad에서 다 지워도 옛 렌디션이 계속 열립니다.
 - **`has_ink` (결정 13):** 레이어를 지우는 op가 없어, 한 획 긋고 지운 문서에서 새 렌디션이 영영 가려집니다. 그래서 Hub가 저장할 때 strokes에서 세어 행에 적습니다. 모르는 `v`의 strokes는 필기를 숨기지 않도록 참으로 봅니다.
 - **진 레이어 (결정 13):** `layer.resolve`에서 진 레이어는 tombstone이 됩니다. 뒤늦게 그것을 이어 쓴 save와 adopt는 남은 레이어의 형제가 됩니다. 사용자가 보고 고르지 않은 필기를 버리는 길은 두지 않습니다.
 - **근거 Locator (결정 11):** `annotation`은 대상 PDF, 쪽, 레이어, 그때의 strokes를 가리킵니다. `blob`이 대상 PDF라서 이 kind를 모르는 클라이언트도 문서 수준 근거로 표시합니다. 대상이 렌디션이면 그 Blob을 가진 Attachment가 없으므로, 원본을 찾아 여는 일은 PR3이나 PR7이 정합니다.
 
+- **Hub의 저장 (결정 6·14, #17 PR2):** 레이어의 id는 언제나 네 자리 가운데 하나에 있습니다. 피드로 나가는 행, `layer.resolve`에서 진 레이어, purge한 id, 아니면 가진 적 없는 id입니다. 진 레이어마다 남은 레이어의 id를 적어 두고, 뒤늦은 save와 adopt는 그것을 따라 뿌리를 찾습니다. Mutation 기록에서 찾는 안은 그 기록이 90일 뒤 지워져서, tombstone에 멤버를 더하는 안은 앱이 쓰지 않는 값이 계약에 들어가서 버렸습니다. 대신 진 레이어마다 행 하나가 purge할 때까지 남습니다. revision은 모두 보관하고 두 Blob을 GC와 백업의 참조로 셉니다.
+- **복원 뒤 렌디션 다시 잇기 (결정 14, #17 PR2):** Hub는 만든 렌디션에 원본의 sha256을 적은 PDF 주석 한 줄을 넣습니다. Attachment도 Artifact도 없는 PDF에 필기가 있고 그 줄이 적은 원본이 Hub에 있으면, Hub가 그 PDF를 원본의 rendition Artifact로 다시 기록합니다. 그러면 필기가 있는 렌디션을 먼저 고르는 규칙이 그 PDF를 엽니다. `layer.save`에 원본을 적는 안과 앱이 Artifact 행을 보관해 돌려주는 안은 계약을 바꿔야 하고, 글자나 쪽 수를 견주는 안은 틀리게 이을 수 있어 버렸습니다.
+- **표시 줄은 이 Hub가 바로 그 바이트에 쓴 것만 믿음 (결정 15):** 다시 이은 PDF와 그 필기는 원본의 정책을 받으므로, 줄을 누구나 써넣을 수 있으면 밖에서 온 PDF의 `blocked`가 풀립니다(PR #242의 리뷰가 재현). 그래서 줄에 원본의 sha256과 그 줄을 뺀 PDF의 sha256을 함께 묶은 HMAC-SHA256을 적습니다. 열쇠는 `hub_id`에서 이 용도로만 유도합니다. `hub_id`는 복원과 이전 뒤에도 같아서, 줄이 생기기 전의 백업으로 복원한 Hub도 자기 줄을 압니다.
+  - 버린 안: 원본만 묶은 MAC(공유한 진짜 렌디션에서 줄을 베낄 수 있음), 새 비밀을 만들어 저장(그 전 백업으로 복원하면 사라짐), 잇기를 그만두기.
+  - 줄은 마지막 `startxref` 앞에 둡니다. 객체와 xref의 자리가 움직이지 않고 파일은 `%%EOF`로 끝납니다. 합성 PDF 여덟 종류(xref 표, xref stream, linearized 둘, 증분 저장, 암호화 등)를 qpdf가 경고 없이 읽고 PDFium이 같은 그림으로 열었습니다(로컬). PDFKit은 확인하지 않았습니다.
+- **다시 이은 렌디션은 필기가 있을 때만 열림 (결정 4·15):** `created_at`을 그 원본의 렌디션 가운데 가장 이른 것보다 1 ms 앞선 시각으로 적습니다. 다른 렌디션이 없으면 지금 시각입니다. 그래서 획을 다 지우면 있던 current가 다시 열립니다. 버린 안: 줄에 만든 시각도 적기(시계가 틀렸던 때의 값이 current를 밀어낼 수 있음), Artifact에 멤버를 더하기(wire와 세 언어의 current 규칙이 바뀜).
+- **PDF만 남은 필기의 정책 (결정 14):** Attachment가 없고 레이어만 가진 PDF와 그 필기는 `blocked`입니다. 원래 Capture의 정책을 알 수 없기 때문입니다. Hub 화면의 `/handwriting`이 그런 PDF를 보이고, 거기서 내려받거나 purge합니다. 같은 PDF를 다시 가져오면 그 Attachment의 정책을 따릅니다.
+
 **결과:**
 - 필기한 문서에서는 새 렌디션이 가려집니다.
 - 레이어를 읽지 않는 앱은 전처럼 current 렌디션을 엽니다. 옛 렌디션에 쓴 필기는 그 앱이 레이어를 읽을 때부터 우선합니다.
 - **나가는 순서:**
-  1. op를 적용하는 Hub(PR2). `GET /v1/hub`가 적용하는 op를 알립니다. 옛 Hub는 세 op를 거절하고 그 거절을 기억합니다.
+  1. op를 적용하는 Hub(PR2). `GET /v1/hub`의 `applied_ops`가 적용하는 op를 알립니다. 옛 Hub는 세 op를 거절하고 그 거절을 기억합니다.
   2. 레이어를 읽고 쓰는 앱. Hub가 그 op를 알릴 때부터 보냅니다. 배치가 400을 받아도 앱은 그 Mutation을 거절함으로 옮기고 스스로 다시 보내지 않으므로, 먼저 보내면 안 됩니다.
   3. 필기를 근거로 Suggestion을 내는 Hub(PR7). `annotation`을 모르는 옛 앱은 그런 근거가 있는 Suggestion을 수락하지 못하므로, 새 앱이 나간 뒤에 켭니다.
 - **남는 한계:**
-  - 필기한 렌디션이 없는 백업으로 복원하면, PDF Blob과 필기는 앱이 다시 올리지만 rendition Artifact 행은 돌아오지 않습니다. Hub가 다시 만든 렌디션의 바이트가 다르면 필기는 Hub에 있어도 그 문서에서 열리지 않습니다. 다시 이어 줄 방법은 PR2가 정합니다.
-  - purge보다 앞선 백업으로 복원하면 그 purge와 그 기억이 함께 사라져, 앱이 다시 보낸 지운 필기가 돌아옵니다. 백업에 PDF도 없으면 Hub가 지운 PDF까지 다시 달라고 합니다. D24가 이미 받아들인 동작이고, 사용자는 복원 안내대로 다시 purge합니다. Attachment 없이 레이어만 가진 PDF도 purge할 길은 PR2가 둡니다.
+  - 필기한 렌디션이 없는 백업으로 복원하면, PDF Blob과 필기는 앱이 다시 올리지만 rendition Artifact 행은 돌아오지 않습니다. Hub는 PDF에 적힌 원본을 보고 다시 잇습니다(위). 이 줄이 생기기 전에 만든 렌디션은 적힌 것이 없어, Hub가 다시 만든 것과 바이트가 다르면 필기는 Hub에 있어도 그 문서에서 열리지 않습니다. 그런 문서는 첫 필기 전에 재처리하면 줄이 있는 렌디션이 새로 생깁니다. 필기한 뒤에는 옛 렌디션이 먼저 열리므로 늦습니다.
+  - 복원 뒤 새로 만든 렌디션과 옛 렌디션에 모두 필기가 있으면 결정 4대로 `created_at`이 늦은 쪽이 열립니다. 다른 쪽은 그 문서에서 열리지 않고, Hub 화면의 `/handwriting`이 보여 주어 내려받을 수 있습니다. 열리는 쪽의 필기를 모두 지우면 다른 쪽이 열립니다.
+  - 둘 이상을 다시 이으면 그 사이의 순서는 이은 순서의 거꾸로이고, 만든 순서가 아닙니다.
+  - 사용자가 문서의 진짜 렌디션을 더 엄격한 Capture로 다시 넣고 거기에 필기한 뒤 그 Capture가 없는 백업으로 복원하면, 다시 이은 필기는 그 Capture가 돌아올 때까지 문서의 더 느슨한 정책을 따릅니다.
+  - 표시 줄은 비밀이 아니라 `hub_id`에 기댑니다. sync 리스너가 모든 응답에 이 값을 실으므로, tailnet에 닿는 장치는 이 값을 알 수 있어 그런 장치는 줄을 만들 수 있습니다. tailnet에는 본인 장치만 있으므로 받아들입니다. 내보낸 파일과 렌디션, 외부로 보내는 요청에는 이 값이 없습니다.
+  - purge보다 앞선 백업으로 복원하면 그 purge와 그 기억이 함께 사라져, 앱이 다시 보낸 지운 필기가 돌아옵니다. 백업에 PDF도 없으면 Hub가 지운 PDF까지 다시 달라고 합니다. D24가 이미 받아들인 동작이고, 사용자는 복원 안내대로 다시 purge합니다. Attachment 없이 레이어만 가진 PDF는 Hub 화면의 `/handwriting`에서 purge합니다.
   - 복원으로 잃은 레이어는 다시 오기 전에 PDF를 purge하면 그 id가 기억되지 않습니다. 앱이 그 레이어나 그 복사본을 나중에 보내면 Hub는 지운 내용인지 알 수 없어 받습니다. 이때도 사용자가 다시 purge합니다.
   - purge한 레이어를 이어받은 복사본에 새로 쓴 획도 거절됩니다. 앱은 거절된 save의 Blob을 지우지 않습니다.
   - Hub가 원본을 모르면 adopt는 거절되고, 앱이 복사본을 `layer.save`로 보내야 저장됩니다. 원본이 나중에 돌아오면 같은 획이 두 번 그려집니다.

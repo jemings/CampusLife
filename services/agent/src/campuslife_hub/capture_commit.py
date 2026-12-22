@@ -7,6 +7,8 @@ its transaction or nothing.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from . import jobs, refs, store
 from .blobs import has_blob
 from .created import earlier_create, remember_create
@@ -29,7 +31,8 @@ def _relations(capture: dict) -> dict[str, dict]:
     return relations
 
 
-def commit_capture(tx: Tx, capture: dict, device: DeviceId) -> Outcome:
+def commit_capture(tx: Tx, capture: dict, device: DeviceId, no_file: Collection[str] = ()) -> Outcome:
+    """capture.commit. no_file is the Blobs that had no file before this transaction, asked for whatever their rows say."""
     capture_ref = EntityRef(Entity.CAPTURE, capture["id"])
     earlier = earlier_create(tx, capture_ref, capture)
     if earlier is not None:
@@ -39,7 +42,7 @@ def commit_capture(tx: Tx, capture: dict, device: DeviceId) -> Outcome:
         return Rejected(Reason.SCHEMA)
     if any(store.get(tx, EntityRef(Entity.ATTACHMENT, attachment_id)) is not None for attachment_id in attachment_ids):
         return Rejected(Reason.ID_REUSE)
-    missing = sorted({sha for sha in (attachment["blob_sha256"] for attachment in capture["attachments"]) if not has_blob(tx, sha)})
+    missing = sorted({sha for sha in (attachment["blob_sha256"] for attachment in capture["attachments"]) if sha in no_file or not has_blob(tx, sha)})
     if missing:
         return Retry(tuple(missing))
     if not all(refs.exists(tx, link["to"]) for link in capture["links"]):

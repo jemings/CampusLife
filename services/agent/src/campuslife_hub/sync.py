@@ -5,7 +5,7 @@ routers add (#19's pairing and device routes), all behind one SyncEnvelope. The 
 document, /docs and /redoc turned off and no redirect for a trailing slash (sync.yaml lists no 3xx); bodies are read as they come and judged against the contract schemas, with no
 request model beside them (D17).
 
-- GET /v1/hub: the Hub's identity and the contract versions it speaks and accepts (E18).
+- GET /v1/hub: the Hub's identity, the contract versions it speaks and accepts (E18) and the ops it applies (#17).
 - GET /v1/changes: one page of the changes feed above a cursor (D3).
 - POST /v1/blobs/uploads, PUT …/chunks/{i}, POST …/finalize: resumable Blob uploads (sync_blobs).
 - GET /v1/blobs/{sha}: a Blob, whole or one byte range, tagged by its sha256 (sync_blobs).
@@ -27,7 +27,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp
 
-from . import changes, mutations, sync_blobs
+from . import changes, mutations, renditions, sync_blobs
 from .admin import NO_TELEMETRY
 from .devices import DeviceId, Refusal, RefusalCode
 from .host import Hosted
@@ -72,6 +72,7 @@ async def get_hub(request: Request) -> JSONResponse:
     return JSONResponse({
         "hub_id": identity.hub_id, "epoch": identity.epoch,
         "contract_version": state.versions.current, "min_contract_version": state.versions.minimum,
+        "applied_ops": mutations.applied_ops(),
     })
 
 
@@ -96,11 +97,14 @@ async def post_mutations(request: Request) -> JSONResponse:
     batch, device = _batch(await read_json(request)), device_of(request)
     async with state.device_locks[device]:
         try:
-            results = await mutations.apply(state.hosted.core.db, batch, device)
+            results = await mutations.apply(state.hosted.core.db, batch, device, blobs=state.hosted.core.blobs)
         except (NoMutationId, UnsupportedOp) as error:
             raise SyncError(400, ErrorCode.INVALID_REQUEST, str(error)) from None
-    if any(mutation.get("op") == "capture.commit" and result["result"] == "applied" for mutation, result in zip(batch, results, strict=True)):
-        state.hosted.runner.wake()
+    applied = {mutation["op"] for mutation, result in zip(batch, results, strict=True) if result["result"] == "applied"}
+    if applied & {"capture.commit", mutations.LAYER_SAVE}:
+        rejoins = await renditions.plan_rejoins(state.hosted.core.db, state.hosted.core.blobs)
+        if "capture.commit" in applied or rejoins:
+            state.hosted.runner.wake()
     return JSONResponse({"results": results})
 
 

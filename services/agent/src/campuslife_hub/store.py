@@ -28,6 +28,7 @@ class Entity(enum.StrEnum):
     SUGGESTION = "suggestion"
     CONFLICT_RECORD = "conflict_record"
     RECALL = "recall"
+    ANNOTATION_LAYER = "annotation_layer"
 
 
 TABLES: dict[Entity, str] = {
@@ -40,11 +41,12 @@ TABLES: dict[Entity, str] = {
     Entity.SUGGESTION: "suggestions",
     Entity.CONFLICT_RECORD: "conflict_records",
     Entity.RECALL: "recalls",
+    Entity.ANNOTATION_LAYER: "annotation_layers",
 }
 
 
-ROW_CARRIES_REV = frozenset({Entity.ITEM})
-"""Entities whose contract row holds the rev of its last write (item/item `rev`)."""
+ROW_CARRIES_REV = frozenset({Entity.ITEM, Entity.ANNOTATION_LAYER})
+"""Entities whose contract row holds the rev of its last write (`rev` of item/item and annotation_layer/annotation_layer)."""
 
 
 @dataclass(frozen=True)

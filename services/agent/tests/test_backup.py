@@ -258,7 +258,7 @@ async def test_a_restored_hub_knows_when_it_was_restored_and_a_hub_never_restore
 def as_before_restored_at(target, name):
     """Turn the generation's snapshot back into one taken by a Hub at the schema before 0013, as an older Hub took it:
     without the restored_at 0013 added, the provider tables and audit_log indexes 0014 added, the record of the
-    Blobs each send reached and its audit_log index 0017 added, the record of course default saves 0018 added and the recalls 0019 added.
+    Blobs each send reached and its audit_log index 0017 added, the record of course default saves 0018 added, the recalls 0019 added and the handwriting tables 0020 added.
     processing_jobs keeps the CHECK 0014 widened, which 0014 makes again as it is."""
     manifest = manifest_of(target, name)
     snapshot = target / "generations" / name / manifest["database"]["file"]
@@ -266,7 +266,8 @@ def as_before_restored_at(target, name):
     with closing(sqlite3.connect(snapshot, isolation_level=None)) as conn:
         conn.execute("ALTER TABLE hub_state DROP COLUMN restored_at")
         for table in ("provider_settings", "provider_allowed", "provider_routes", "provider_prices", "provider_approvals", "provider_send_blobs",
-                      "course_default_policy_saves", "recalls"):
+                      "course_default_policy_saves", "recalls", "annotation_layers", "annotation_layer_revisions", "lost_annotation_layers",
+                      "purged_annotation_layers"):
             conn.execute(f"DROP TABLE {table}")
         for index in ("audit_log_provider_sends_by_time", "audit_log_provider_sends_by_job", "audit_log_provider_results", "audit_log_provider_sends_by_call"):
             conn.execute(f"DROP INDEX {index}")

@@ -235,6 +235,10 @@ if sys.platform == "win32":
 else:
     _Confinement = _ProcessGroup
 
+TELLS_MEM_EXCEEDED = _Confinement is not _ProcessGroup
+"""Whether mem_exceeded is ever true on this system. Where it is not, RLIMIT_AS is what a program's failed allocation
+means: Linux overcommits, and a machine short of memory kills the program instead."""
+
 
 async def _feed(pipe: asyncio.StreamWriter | None, data: bytes | None) -> None:
     if pipe is None or data is None:

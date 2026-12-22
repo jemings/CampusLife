@@ -5,6 +5,9 @@ course or a lecture_session whose name the call sends (#228 decision 3). Each is
 at the call, so a policy made stricter stops the next call:
 - an Attachment holds its own, made no looser by a stricter one an open ConflictRecord submitted (#18 decision 11);
 - a Blob takes those of the Attachments that hold it, and when it is an Artifact's content, that Artifact's;
+- the strokes and the drawing of a layer, of any revision and of one a layer.resolve removed too, take those of the PDF it
+  is on. A PDF only handwriting names is blocked (#17 decision 14): an app brought it back after a restore, and how
+  private its Capture was is not known;
 - an Artifact takes those of its inputs (D8's derived rule); a web_snapshot reads no Blob and takes its Capture's;
 - a Capture takes its Attachments' and its own value, the user's (#187 decision 2); a link Capture without an Attachment
   takes D8's resolution: its own value, else the default of the courses it is about, else GLOBAL_DEFAULT_CLOUD_POLICY
@@ -28,7 +31,7 @@ from dataclasses import dataclass
 from campuslife_contracts import effective_cloud_policy
 from campuslife_contracts.policy import CLOUD_POLICIES
 
-from . import store
+from . import handwriting, store
 from .artifacts import WEB_SNAPSHOT
 from .conflict_records import submitted
 from .db import Snapshot, Tx
@@ -134,13 +137,15 @@ def course_default_policy(snap: Tx | Snapshot, links: Iterable[str]) -> str | No
 
 class _Reached:
     """What a call's inputs trace back to: the Attachments, the Captures reached themselves (through a capture: input or
-    a snapshot), which of those hold no Attachment, and the courses named, or whose lecture_session is."""
+    a snapshot), which of those hold no Attachment, the courses named, or whose lecture_session is, and whether a PDF
+    only handwriting names was reached."""
 
     def __init__(self) -> None:
         self.courses: set[str] = set()
         self.attachments: dict[str, dict] = {}
         self.captures: dict[str, dict] = {}
         self.bare_captures: set[str] = set()
+        self.unkept_pdf = False
         self.traced: dict[str, bool] = {}
 
 
@@ -176,7 +181,11 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
         made = _rows(runner, "SELECT data FROM artifacts WHERE content_blob = ?", identifier)
         for attachment in holders:
             reached.attachments[attachment["id"]] = attachment
-        return bool(holders or made) and all([_trace(runner, f"{Entity.ARTIFACT}:{artifact['id']}", reached) for artifact in made])
+        only_handwriting = not (holders or made) and bool(handwriting.pages_on(runner, [identifier]))
+        reached.unkept_pdf |= only_handwriting
+        onward = [f"{Entity.ARTIFACT}:{artifact['id']}" for artifact in made]
+        onward += [f"blob:{sha}" for sha in sorted(handwriting.pdfs_under(runner, identifier))]
+        return bool(holders or onward or only_handwriting) and all([_trace(runner, each, reached) for each in onward])
     entity = Entity(kind)
     data = store.get(runner, EntityRef(entity, identifier))
     if data is None:
@@ -285,8 +294,10 @@ def asked_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
 
 def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
     """min over every Attachment reached and every Capture reached or holding one of them (#187 decision 2): a Capture
-    with files adds its own value, a link without one its default; and over every course named, its default."""
-    policies = [course_default(runner, [f"{Entity.ITEM}:{course_id}"]).policy for course_id in reached.courses]
+    with files adds its own value, a link without one its default; over every course named, its default;
+    and blocked for a PDF only handwriting names."""
+    policies = ["blocked"] if reached.unkept_pdf else []
+    policies += [course_default(runner, [f"{Entity.ITEM}:{course_id}"]).policy for course_id in reached.courses]
     captures = dict(reached.captures)
     for attachment_id, attachment in reached.attachments.items():
         policies.append(attachment["cloud_policy"])

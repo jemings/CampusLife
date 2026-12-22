@@ -121,7 +121,7 @@ def zip_walk(path: Path, params: Mapping, limits: Limits) -> Extracted:
 def pdf(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter (kind render) writing a small PDF made of the params it was handed and the input's bytes, as
     LibreOffice (O4) would one of a deck."""
-    out.write_bytes(b"%PDF-1.7\n%" + json.dumps(dict(params), sort_keys=True).encode() + b"\n" + path.read_bytes() + b"\n%%EOF\n")
+    out.write_bytes(b"%PDF-1.7\n%" + json.dumps(dict(params), sort_keys=True).encode() + b"\n" + path.read_bytes() + b"\nstartxref\n0\n%%EOF\n")
 
 
 def pdf_of_limits(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:

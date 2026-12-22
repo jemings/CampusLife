@@ -63,6 +63,10 @@ def current_of(runner: Tx | Snapshot, subject_refs: Iterable[str], artifact_type
     return {subject: current_artifact(made, subject, artifact_type) for subject, made in by_subject.items()}
 
 
+def _parsed(created_at: str) -> datetime:
+    return datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+
+
 def _created_at(runner: Tx | Snapshot, subject_ref: str, artifact_type: str, now: datetime) -> str:
     """now, or 1 ms after the latest created_at of the same subject and type when the clock reads earlier (#8 decision
     4): recording order and the current rule then agree whatever the clock did."""
@@ -72,17 +76,27 @@ def _created_at(runner: Tx | Snapshot, subject_ref: str, artifact_type: str, now
     ).fetchone()
     if latest is None:
         return instant(now)
-    after = datetime.strptime(latest, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC) + timedelta(milliseconds=1)
-    return instant(max(now, after))
+    return instant(max(now, _parsed(latest) + timedelta(milliseconds=1)))
+
+
+def _created_at_behind(runner: Tx | Snapshot, subject_ref: str, artifact_type: str, now: datetime) -> str:
+    """1 ms before the earliest created_at of the same subject and type, or now when there is none: the Artifact is then
+    never the current one while there is another (#17 decision 15, D36)."""
+    (earliest,) = runner.execute(
+        "SELECT min(json_extract(data, '$.created_at')) FROM artifacts WHERE artifact_type = ? AND json_extract(data, '$.subject_ref') = ?",
+        (artifact_type, subject_ref),
+    ).fetchone()
+    return instant(now if earliest is None else _parsed(earliest) - timedelta(milliseconds=1))
 
 
 def record(
     tx: Tx, job: Job, artifact_type: str, content_blob: str, *, fetched: dict | None = None, route: Route | None = None,
-    now: datetime | None = None,
+    now: datetime | None = None, behind: bool = False,
 ) -> dict:
     """The job's Artifact of artifact_type: the one recorded before, or a new one holding content_blob, with fetched
     for a web_snapshot (its final_url and media_type). route, when given, is the provider and model that made it, in
-    place of the pipeline's: a job whose model is the one set when it runs records the one the gateway sent to.
+    place of the pipeline's: a job whose model is the one set when it runs records the one the gateway sent to. behind
+    is for an Artifact recorded again, older than those there are.
 
     A cancelled job records nothing: a purge cancels the jobs on what it removes, and one still running then must
     not bring back what the purge took."""
@@ -106,7 +120,7 @@ def record(
         "pipeline_version": pipeline.version,
         "input_hashes": list(dict.fromkeys(job.inputs)),
         "content_blob": content_blob,
-        "created_at": _created_at(tx, job.subject_ref, artifact_type, datetime.now(UTC) if now is None else now),
+        "created_at": (_created_at_behind if behind else _created_at)(tx, job.subject_ref, artifact_type, datetime.now(UTC) if now is None else now),
         **({"fetched": fetched} if fetched is not None else {}),
     }
     violations = validate("artifact/artifact", artifact)

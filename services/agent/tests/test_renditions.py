@@ -2,18 +2,22 @@
 as the content of a rendition Artifact on the original Blob, with no body and no Relation."""
 
 import hashlib
+import hmac
 import json
 import sys
 from dataclasses import replace
 from datetime import timedelta
 
+import pypdfium2
 import pytest
 from extract_harness import TEST_LIMITS, hub_with
+from pdf_files import pdf_bytes
 from test_capture_commit import blob_store, device
 
-from campuslife_hub import ingest, purge
+from campuslife_hub import ingest, purge, renditions
 from campuslife_hub.extract.extractors import Extractor
 from campuslife_hub.extract.fakes import fake
+from campuslife_hub.identity import read_identity
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
 from campuslife_hub.purge import PurgeHooks
 
@@ -31,8 +35,50 @@ def converter(name="pdf", *, version="1", accepts=PLAIN):
     return fake(name, accepts, version=version, extractor_id="fake_convert", kind="render")
 
 
-def written(data, params=None):
-    return b"%PDF-1.7\n%" + json.dumps(params or {}, sort_keys=True).encode() + b"\n" + data + b"\n%%EOF\n"
+def line_of(pdf, original, hub_id):
+    """The line with which the Hub of hub_id says that pdf, which has none yet, renders the document original (#17
+    decision 15)."""
+    key = hmac.digest(hub_id.encode(), b"campuslife rendition-of line 1", "sha256")
+    mac = hmac.digest(key, bytes.fromhex(original) + hashlib.sha256(pdf).digest(), "sha256").hex()
+    return f"%CampusLife-rendition-of:{original} {sha(pdf)} {mac}\n".encode()
+
+
+def with_line(pdf, line):
+    """pdf with the line before its last startxref."""
+    before, found, after = pdf.rpartition(b"startxref")
+    return before + line + found + after
+
+
+async def written(db, data, params=None):
+    """The rendition the Hub keeps: what the fake converter wrote and the line that says which document it renders."""
+    pdf = converted(data, params)
+    return with_line(pdf, line_of(pdf, sha(data), (await db.read(read_identity)).hub_id))
+
+
+def converted(data, params=None):
+    return b"%PDF-1.7\n%" + json.dumps(params or {}, sort_keys=True).encode() + b"\n" + data + b"\nstartxref\n0\n%%EOF\n"
+
+
+def seen(data):
+    """What PDFium draws of each page."""
+    document = pypdfium2.PdfDocument(data)
+    try:
+        return [hashlib.sha256(bytes(document[index].render().buffer)).hexdigest() for index in range(len(document))]
+    finally:
+        document.close()
+
+
+@pytest.mark.parametrize("saved_twice", [False, True])
+def test_the_line_moves_nothing_in_the_pdf_and_every_page_looks_the_same(tmp_path, saved_twice):
+    path = tmp_path / "rendition.pdf"
+    plain = pdf_bytes(["첫 쪽", "second page"])
+    if saved_twice:
+        plain += plain[plain.rindex(b"startxref") :]
+    path.write_bytes(plain)
+    renditions.add_line(path, sha(SLIDES), "a hub")
+    lined = path.read_bytes()
+    assert lined == with_line(plain, line_of(plain, sha(SLIDES), "a hub")) != plain
+    assert seen(lined) == seen(plain) and len(set(seen(lined))) == 2
 
 
 async def relations(db):
@@ -49,8 +95,8 @@ async def test_a_converter_makes_a_rendition_artifact_whose_content_is_the_pdf(d
     assert (job.state, job.subject_ref, job.pipeline) == (JobState.SUCCEEDED, f"blob:{sha(SLIDES)}", Pipeline(f"fake_convert-1+L{TEST_LIMITS.hash8()}"))
     [rendition] = await hub.artifacts("rendition")
     assert (rendition["subject_ref"], rendition["input_hashes"], rendition["pipeline_version"]) == (f"blob:{sha(SLIDES)}", [sha(SLIDES)], job.pipeline.version)
-    assert rendition["content_blob"] == sha(written(SLIDES))
-    assert blob_store.path_of(rendition["content_blob"]).read_bytes() == written(SLIDES)
+    assert rendition["content_blob"] == sha(await written(db, SLIDES))
+    assert blob_store.path_of(rendition["content_blob"]).read_bytes() == await written(db, SLIDES)
     assert await relations(db) == 0
     assert not (tmp_path / "work" / job.id).exists()
 
@@ -67,7 +113,7 @@ async def test_a_new_converter_version_leaves_the_old_rendition_and_only_the_pur
 
     old, new = await hub.artifacts("rendition")
     assert [old["pipeline_version"], new["pipeline_version"]] == [f"fake_convert-{version}+L{TEST_LIMITS.hash8()}" for version in ("1", "2")]
-    assert [old["content_blob"], new["content_blob"]] == [sha(written(SLIDES, {"mark": "v1"})), sha(written(SLIDES, {"mark": "v2"}))]
+    assert [old["content_blob"], new["content_blob"]] == [sha(await written(db, SLIDES, {"mark": "v1"})), sha(await written(db, SLIDES, {"mark": "v2"}))]
     assert all(blob_store.path_of(artifact["content_blob"]).is_file() for artifact in (old, new))
 
     purged = await purge.purge_blob(db, blob_store, sha(SLIDES), hooks=PurgeHooks())
@@ -114,7 +160,7 @@ async def test_a_converter_that_leaves_a_link_for_the_pdf_fails_its_job(db, devi
 
 
 async def test_a_rendition_larger_than_the_limit_fails_its_job_as_unsafe(db, device, blob_store, tmp_path):
-    limits = replace(TEST_LIMITS, rendition_max_bytes=len(written(SLIDES)) - 1)
+    limits = replace(TEST_LIMITS, rendition_max_bytes=len(converted(SLIDES)) - 1)
     hub = hub_with(db, blob_store, device, tmp_path, converter(), base=(), limits=limits)
     await hub.capture(("slides.txt", SLIDES))
 
@@ -126,7 +172,7 @@ async def test_a_rendition_larger_than_the_limit_fails_its_job_as_unsafe(db, dev
 
 
 async def test_a_rendition_as_large_as_the_limit_is_kept(db, device, blob_store, tmp_path):
-    limits = replace(TEST_LIMITS, rendition_max_bytes=len(written(SLIDES)))
+    limits = replace(TEST_LIMITS, rendition_max_bytes=len(converted(SLIDES)))
     hub = hub_with(db, blob_store, device, tmp_path, converter(), base=(), limits=limits)
     await hub.capture(("slides.txt", SLIDES))
 
@@ -156,7 +202,7 @@ async def test_a_reprocess_renders_the_same_pdf_from_the_params_without_its_nonc
 
     first, again = await hub.artifacts("rendition")
     assert first["id"] != again["id"]
-    assert first["content_blob"] == again["content_blob"] == sha(written(SLIDES, {"mark": "v1"}))
+    assert first["content_blob"] == again["content_blob"] == sha(await written(db, SLIDES, {"mark": "v1"}))
 
 
 def test_a_descriptor_of_another_kind_is_refused():

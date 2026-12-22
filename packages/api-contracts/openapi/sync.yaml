@@ -377,7 +377,7 @@ paths:
   /v1/hub:
     get:
       operationId: getHub
-      summary: The Hub's identity and the contract versions it accepts.
+      summary: The Hub's identity, the contract versions it accepts and the ops it applies.
       parameters:
         - $ref: "#/components/parameters/Contract"
       responses:
