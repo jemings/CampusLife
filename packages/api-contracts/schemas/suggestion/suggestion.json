@@ -135,7 +135,8 @@
           "fields": [
             "../item/fields/term.json", "../item/fields/course.json", "../item/fields/lecture_session.json",
             "../item/fields/note.json", "../item/fields/task.json", "../item/fields/assignment.json", "../item/fields/exam.json",
-            "../item/fields/event.json", "../item/fields/announcement.json", "../item/fields/opportunity.json", "../item/fields/organization.json"
+            "../item/fields/event.json", "../item/fields/announcement.json", "../item/fields/opportunity.json", "../item/fields/organization.json",
+            "../item/fields/flashcard.json"
           ]
         }
       },

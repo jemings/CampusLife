@@ -1,0 +1,12 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "patch",
+  "entity": "recall",
+  "id": "9b2d7c1e-5a34-4f0b-8c6d-3e1f2a4b5c6d",
+  "set": {
+    "rating": {
+      "from": "good",
+      "to": "easy"
+    }
+  }
+}

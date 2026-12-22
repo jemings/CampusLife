@@ -88,6 +88,7 @@ OWNERS = {
     },
     "relation/relation": {"id": "client", "from": "client", "type": "client", "to": "client", "locators": "hub"},
     "tag/tag": {"id": "client", "name": "user", "color": "user"},
+    "recall/recall": dict.fromkeys(["id", "item_id", "rating", "at"], "client"),
 }
 
 

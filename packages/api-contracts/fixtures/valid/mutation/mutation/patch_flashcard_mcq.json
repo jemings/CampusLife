@@ -1,0 +1,25 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "patch",
+  "entity": "item",
+  "id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "set": {
+    "fields.mcq": {
+      "from": {
+        "choices": [
+          "O(1)",
+          "O(log n)",
+          "O(n)"
+        ],
+        "answer": 0
+      },
+      "to": {
+        "choices": [
+          "O(1)",
+          "O(n)"
+        ],
+        "answer": 0
+      }
+    }
+  }
+}

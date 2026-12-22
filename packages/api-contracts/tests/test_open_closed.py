@@ -33,7 +33,7 @@ OPEN = {
     "blob/range_not_satisfiable_headers",
     "locator/locator", "artifact/artifact", "artifact/body", "artifact/extraction", "artifact/identify", "artifact/transcript",
     "artifact/lecture_note", "suggestion/suggestion",
-    "conflict_record/conflict_record",
+    "conflict_record/conflict_record", "recall/recall",
     *(schema_id for schema_id in CONTRACT.schema_ids if schema_id.startswith("item/fields/")),
 }
 
@@ -155,8 +155,8 @@ def test_create_closes_exactly_the_members_of_each_kind(kind):
 
 
 MVP_KINDS = {"term", "course", "lecture_session", "note", "task", "assignment", "exam"}
-LATER_KINDS = {"event", "announcement", "opportunity", "organization"}
-"""#9 decision 8; person and place wait for a consumer."""
+LATER_KINDS = {"event", "announcement", "opportunity", "organization", "flashcard"}
+"""#9 decision 8 and #66; person and place wait for a consumer."""
 
 
 def test_the_item_knows_the_mvp_and_the_later_kinds():
@@ -212,7 +212,8 @@ loosen the patch of every kind."""
 
 
 def test_the_shared_fields_include_the_ones_the_later_kinds_were_built_on():
-    assert {"category", "organization_id", "url", "course_id", "due_text", "reminders", "priority", "progress"} <= set(SHARED_FIELDS)
+    assert {"category", "organization_id", "url", "course_id", "due_text", "reminders", "priority", "progress",
+            "refs", "forked_from_artifact"} <= set(SHARED_FIELDS)
 
 
 @pytest.mark.parametrize("name", sorted(SHARED_FIELDS))
@@ -223,10 +224,17 @@ def test_a_field_several_kinds_share_is_one_definition_they_refer_to(name):
         assert "$ref" in member and set(member) <= {"$ref", "description", "examples"}, kind
 
 
-def test_create_writes_the_relation_and_tag_columns_minus_the_id():
+def test_create_writes_the_relation_tag_and_recall_columns_minus_the_id():
     """A Relation's locators are the Hub's: it copies them from a Suggestion's evidence on accept."""
     assert names(MUTATION["relation_data"]) == names(schema("relation/relation")) - {"id", "locators"}
     assert names(MUTATION["tag_data"]) == names(schema("tag/tag")) - {"id"}
+    assert names(MUTATION["recall_data"]) == names(schema("recall/recall")) - {"id"}
+
+
+def test_a_recall_is_only_created():
+    """#66 decision 2: with no op that changes a recall, two devices that review one card never conflict."""
+    assert "recall" in MUTATION["create"]["properties"]["entity"]["enum"]
+    assert "recall" not in MUTATION["entity"]["enum"]
 
 
 def free_form(at):
@@ -527,11 +535,27 @@ def test_the_closed_locator_dispatches_every_known_kind_to_its_own_view():
     assert set(MUTATION["locator_kind_is"]) == set(MUTATION["closed_locators"]) == set(LOCATOR_KINDS)
 
 
-def test_a_note_ref_names_the_input_view_of_a_locator():
-    ref = schema("item/fields/note")["$defs"]["ref"]
-    assert ref["properties"]["locators"]["items"] == {"$ref": "../../locator/locator.json#/$defs/input"}
-    assert MUTATION["closed_fields"]["note"]["properties"]["refs"] == {"items": {"$ref": "#/$defs/closed_note_ref"}}
-    assert names(MUTATION["closed_note_ref"]) == names(ref)
+def test_an_evidence_ref_names_the_input_view_of_a_locator():
+    ref = schema("common/evidence_refs")["$defs"]["ref"]
+    assert ref["properties"]["locators"]["items"] == {"$ref": "../locator/locator.json#/$defs/input"}
+    assert names(MUTATION["closed_ref"]) == names(ref)
+
+
+@pytest.mark.parametrize("kind", sorted(SHARED_FIELDS["refs"]))
+def test_every_kind_with_refs_closes_them_in_what_a_client_sends(kind):
+    assert MUTATION["closed_fields"][kind]["properties"]["refs"] == {"items": {"$ref": "#/$defs/closed_ref"}}
+
+
+def test_a_flashcard_closes_exactly_the_members_of_its_mcq():
+    closed = MUTATION["closed_fields"]["flashcard"]["properties"]["mcq"]
+    assert names(closed) == names(schema("item/fields/flashcard")["$defs"]["mcq"]) and closed["additionalProperties"] is False
+
+
+def test_a_quiz_of_a_note_makes_the_mcq_of_a_card():
+    """#66 decision 5: Make cards copies a quiz's choices and answer, so whatever a note may hold a card may too."""
+    quiz = schema("artifact/body")["$defs"]["quiz_payload"]
+    mcq = schema("item/fields/flashcard")["$defs"]["mcq"]
+    assert {last_segment(member["$ref"]) for member in mcq["properties"].values()} == names(mcq) == set(quiz["required"])
 
 
 KNOWN_RELATION_TYPES = ["about", "supersedes", "rendition_of", "evidence", "tagged", "conflicts_with"]

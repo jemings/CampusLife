@@ -1,0 +1,15 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "patch",
+  "entity": "item",
+  "id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "set": {
+    "fields.date": {
+      "from": {
+        "date": "2026-03-02",
+        "tz": "Asia/Seoul"
+      },
+      "to": null
+    }
+  }
+}
