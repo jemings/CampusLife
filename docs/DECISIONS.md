@@ -2045,6 +2045,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 장치 토큰은 Keychain에 `AfterFirstUnlockThisDeviceOnly`로 두고 이 앱만 씁니다(access group 없음).
   - 근거: 잠긴 iPad에서도 백그라운드 전송과 깨어난 pass가 돌도록 한 설계입니다. 시뮬레이터는 보호 등급을 알려 주지 않아, 실제로 그런지는 [사내] #115가 실기기에서 확인합니다.
 - **화면 배치 (#16 결정 15):** `NavigationSplitView` 사이드바와 `SceneStorage`까지가 #16입니다. 3-pane, 키보드, 포인터, 접근성은 #15입니다. 여러 창은 창마다 자기 선택과 강의 상세를 가집니다.
+- **저장하지 않은 글이 있는 창 (#176 결정 3, 2026-12-22):** 떠나면 잃을 글이 있는 편집기는 `keepsText(_:)`로 그 창의 `WindowText`에 알립니다. 그런 창은 앱이 스스로 옮기지 않습니다. 리마인더의 항목은 기다린다고 보이고, "다음으로 열기"의 파일은 담았다고만 보입니다. 열어만 둔 편집기는 막지 않습니다.
 
 **결과:**
 - 앱은 `apps/ipados`입니다. 빌드 방법, 이 iPad에 남는 데이터, 설정, 보존 동작은 `apps/ipados/README.md`에 적었습니다. 클라이언트 동작은 MULTI-DEVICE §5, 구성은 §7에 있습니다. rejected 목록과 거부된 commit의 버리기는 §3.3에 있습니다.
