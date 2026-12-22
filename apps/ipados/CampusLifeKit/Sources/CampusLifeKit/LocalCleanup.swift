@@ -92,7 +92,7 @@ public final class LocalCleanup: @unchecked Sendable {
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
         try gate.betweenPasses {
-            let named = try files.keptUnnamed()
+            let named = try db.namedBlobs().union(files.keptUnnamed())
             return delete(try files.stored().subtracting(named))
         }
     }
