@@ -147,6 +147,54 @@ def identified_sources(runner: Tx | Snapshot, identify_version: str) -> list[Sou
     )
 
 
+async def run_on_blob(
+    job: Job, context: JobContext, request: dict, made: Callable[[str, dict], tuple[bytes | Path, Callable[[Tx, str], object]]],
+    limits: Limits, *, whole: bool = True,
+) -> Finished:
+    """Run the child on the job's Blob under limits and record what made builds from its answer. A child that
+    reads the whole Blob (whole) is not handed one larger than input_max_bytes; identify never holds a whole Blob
+    (sniff)."""
+    sha256 = job.inputs[0]
+    size = await context.db.read(lambda snap: snap.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha256,)).fetchone())
+    if size is None:
+        raise FileNotFoundError(f"the Hub holds no Blob {sha256}")
+    if whole and size[0] > limits.input_max_bytes:
+        return unsafe(f"the Blob holds {size[0]} bytes, more than {limits.input_max_bytes}")
+    path = context.blobs.path_of(sha256)
+    if not path.is_file():
+        raise FileNotFoundError(f"the file of Blob {sha256} is missing")
+    work = context.work_dir(job)
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        judged = await run_child(job, {**request, "path": str(path)}, limits, work)
+        if not isinstance(judged, Answer):
+            return judged
+        try:
+            stored, record = await asyncio.to_thread(made, sha256, judged.result)
+        except bodies.TooLarge as error:
+            return unsafe(str(error))
+        except bodies.Rejected as error:
+            return Failed(f"the child's result breaks the contract: {error}")
+        content = await (context.blobs.put_file(stored) if isinstance(stored, Path) else context.blobs.put_bytes(stored))
+        await context.db.write(lambda tx: record(tx, content.sha256))
+        return Succeeded(OutcomeCode.PARTIAL if judged.partial else None)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def written_pdf(out: Path, limits: Limits) -> Path:
+    """out, the file a child was to write a PDF to, once it is one: a child's word is not taken for it."""
+    if out.is_symlink() or not out.is_file():
+        raise bodies.Rejected(f"the converter wrote no {out.name}")
+    size = out.stat().st_size
+    if size > limits.rendition_max_bytes:
+        raise bodies.TooLarge(f"the rendition holds {size} bytes, more than {limits.rendition_max_bytes}")
+    with out.open("rb") as handle:
+        if handle.read(len(PDF_MAGIC)) != PDF_MAGIC:
+            raise bodies.Rejected(f"the converter's {out.name} is not a PDF")
+    return out
+
+
 class Files:
     """The identify and extract handlers and the planner, for one set of extractors, each under its own limits, and
     identify under identify_limits."""
@@ -291,40 +339,6 @@ class Files:
         wanted = [latest.get(key) for key in keys]
         return FileStatus(refined.detected_mime, tuple(facts), tuple(job for job in (identified, *wanted) if job is not None))
 
-    async def _read(
-        self, job: Job, context: JobContext, request: dict, made: Callable[[str, dict], tuple[bytes | Path, Callable[[Tx, str], object]]],
-        limits: Limits, *, whole: bool = True,
-    ) -> Finished:
-        """Run the child on the job's Blob under limits and record what made builds from its answer. A child that
-        reads the whole Blob (whole) is not handed one larger than input_max_bytes; identify never holds a whole Blob
-        (sniff)."""
-        sha256 = job.inputs[0]
-        size = await context.db.read(lambda snap: snap.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha256,)).fetchone())
-        if size is None:
-            raise FileNotFoundError(f"the Hub holds no Blob {sha256}")
-        if whole and size[0] > limits.input_max_bytes:
-            return unsafe(f"the Blob holds {size[0]} bytes, more than {limits.input_max_bytes}")
-        path = context.blobs.path_of(sha256)
-        if not path.is_file():
-            raise FileNotFoundError(f"the file of Blob {sha256} is missing")
-        work = context.work_dir(job)
-        shutil.rmtree(work, ignore_errors=True)
-        try:
-            judged = await run_child(job, {**request, "path": str(path)}, limits, work)
-            if not isinstance(judged, Answer):
-                return judged
-            try:
-                stored, record = await asyncio.to_thread(made, sha256, judged.result)
-            except bodies.TooLarge as error:
-                return unsafe(str(error))
-            except bodies.Rejected as error:
-                return Failed(f"the child's result breaks the contract: {error}")
-            content = await (context.blobs.put_file(stored) if isinstance(stored, Path) else context.blobs.put_bytes(stored))
-            await context.db.write(lambda tx: record(tx, content.sha256))
-            return Succeeded(OutcomeCode.PARTIAL if judged.partial else None)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-
     async def identify(self, job: Job, context: JobContext) -> Finished:
         identifier = {"id": IDENTIFIER_ID, "version": sniff.VERSION}
 
@@ -338,7 +352,7 @@ class Files:
 
             return stored, record
 
-        return await self._read(job, context, {"op": "identify"}, made, self.identify_limits, whole=False)
+        return await run_on_blob(job, context, {"op": "identify"}, made, self.identify_limits, whole=False)
 
     async def extract(self, job: Job, context: JobContext) -> Finished:
         extractor = self.extractors[job.job_type]
@@ -349,7 +363,7 @@ class Files:
             stored = bodies.extraction(sha256, named, result, extractor.limits)
             return stored, lambda tx, content: artifacts.record(tx, job, "extraction", content)
 
-        return await self._read(job, context, {"op": "extract", "entry": extractor.entry, "params": params}, made, extractor.limits)
+        return await run_on_blob(job, context, {"op": "extract", "entry": extractor.entry, "params": params}, made, extractor.limits)
 
     async def render(self, job: Job, context: JobContext) -> Finished:
         """The converter writes a PDF in the work directory; that file, with a line naming its document (renditions), is
@@ -359,17 +373,10 @@ class Files:
         out = context.work_dir(job) / RENDITION
 
         def made(sha256: str, result: dict):
-            if out.is_symlink() or not out.is_file():
-                raise bodies.Rejected(f"the converter wrote no {RENDITION}")
-            size = out.stat().st_size
-            if size > converter.limits.rendition_max_bytes:
-                raise bodies.TooLarge(f"the rendition holds {size} bytes, more than {converter.limits.rendition_max_bytes}")
-            with out.open("rb") as handle:
-                if handle.read(len(PDF_MAGIC)) != PDF_MAGIC:
-                    raise bodies.Rejected(f"the converter's {RENDITION} is not a PDF")
+            written_pdf(out, converter.limits)
             renditions.add_line(out, sha256, hub_id)
             return out, lambda tx, content: artifacts.record(tx, job, "rendition", content)
 
         request = {"op": "render", "entry": converter.entry, "params": reading(job.params), "out": str(out), "tool": list(converter.tool)}
-        return await self._read(job, context, request, made, converter.limits)
+        return await run_on_blob(job, context, request, made, converter.limits)
 
