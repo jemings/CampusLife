@@ -164,6 +164,8 @@ class ReadAgainTest {
 
         page(OTHER_CARD, last = true)
         waitFor(SECOND)
+        // The cards come before the end of the feed is known, and until then no line would say that one is gone.
+        waitUntil { app.graph.inbox.shown.value?.awaits(HubRows.id(1)) == false }
 
         compose.onNodeWithText(app.getString(R.string.inbox_edit_gone, FIRST)).assertDoesNotExist()
     }
