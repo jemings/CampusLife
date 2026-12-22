@@ -7,6 +7,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
@@ -17,6 +18,12 @@ open class BlobFiles(private val dir: File) {
 
     /** The copies [forget] deleted or tried to, and those whose delete failed, with why. */
     data class Forgotten(val copies: Set<String>, val left: Map<String, IOException>)
+
+    /**
+     * The names whose delete failed in a [sweep], with why, and why the list of [keepUnnamed] could not be read, if it
+     * could not: no copy went then.
+     */
+    data class Swept(val left: Map<String, IOException>, val listUnread: IOException?)
 
     private class Part(val file: File, val kept: Kept)
 
@@ -60,14 +67,53 @@ open class BlobFiles(private val dir: File) {
     }
 
     /**
-     * Deletes the copies not in [named], which reads the sha256 of every copy a row names, and the parts no [put] is
-     * writing, while no [put] puts a copy in place (#209). A file with any other name stays. Returns the names whose
-     * delete failed, with why; the next sweep finds them again.
+     * Deletes the copies neither in [named], which reads the sha256 of every copy a row names, nor kept by
+     * [keepUnnamed], and the parts no [put] is writing, while no [put] puts a copy in place (#209). A file with any
+     * other name stays. What could not be deleted, the next sweep finds again. The list is read after [named], which may
+     * open the database and so write it.
      */
-    fun sweep(named: () -> Set<String>): Map<String, IOException> = synchronized(lock) {
+    fun sweep(named: () -> Set<String>): Swept = synchronized(lock) {
         val owned = named()
         val stored = dir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
-        dropEach(stored.filter { if (isSha256(it)) it !in owned else isPart(it) && it !in writing })
+        val abandoned = stored.filter { isPart(it) && it !in writing }
+        try {
+            val kept = keptUnnamed()
+            Swept(dropEach(abandoned + stored.filter { isSha256(it) && it !in owned && it !in kept }), listUnread = null)
+        } catch (unread: IOException) {
+            Swept(dropEach(abandoned), unread)
+        }
+    }
+
+    /**
+     * Has [sweep] keep every copy here now for good, whatever the rows name: called as the database is made, when the
+     * rows that named them may have been lost with a corrupt one (#209). Returns how many; a list that cannot be
+     * written throws. It takes no lock, as a [put] may hold it while it waits for the database to open. The list holds
+     * every copy here, so it replaces an earlier one.
+     */
+    fun keepUnnamed(): Int {
+        if (!dir.exists()) return 0
+        val copies = Files.newDirectoryStream(dir.toPath()).use { files -> files.map { it.fileName.toString() }.filter(::isSha256) }
+        if (copies.isEmpty()) return 0
+        val next = File(dir, "$KEPT_UNNAMED.next")
+        FileOutputStream(next).use { out ->
+            out.write(copies.joinToString("\n").toByteArray())
+            out.fd.sync()
+        }
+        Files.move(next.toPath(), File(dir, KEPT_UNNAMED).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        syncDirectory()
+        return copies.size
+    }
+
+    /** The copies [keepUnnamed] listed; a list that is there and cannot be read whole throws. */
+    private fun keptUnnamed(): Set<String> {
+        val list = File(dir, KEPT_UNNAMED).toPath()
+        val names = try {
+            Files.readAllLines(list)
+        } catch (_: NoSuchFileException) {
+            return emptySet()
+        }
+        if (names.isEmpty() || !names.all(::isSha256)) throw IOException("$list is no list of copies")
+        return names.toSet()
     }
 
     /** Holding [lock]: deletes each of [names]; returns those whose delete failed, with why. */
@@ -146,5 +192,6 @@ open class BlobFiles(private val dir: File) {
         const val BUFFER_BYTES = 64 * 1024
         const val PART_PREFIX = "incoming-"
         const val PART_SUFFIX = ".part"
+        const val KEPT_UNNAMED = "kept-unnamed"
     }
 }

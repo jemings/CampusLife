@@ -17,7 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * A Capture whose every copy is gone goes too, with its capture.commit, which is kept only as long as its originals are
  * (MULTI-DEVICE §3.3); one that holds no file, such as a URL, keeps its commit.
  *
- * The rows own the files: what none of them names goes too (#209).
+ * The rows own the files: what none of them names goes too, except the copies a database made anew found (#209).
  */
 class LocalCleanup(
     private val db: CampusLifeDatabase,
@@ -96,7 +96,11 @@ class LocalCleanup(
     }
 
     /** Deletes the copies no row names and the parts nothing writes: what a failed or cut capture or delete left (#209). */
-    private fun sweep() = warn(files.sweep { db.blobs().named().toSet() })
+    private fun sweep() {
+        val swept = files.sweep { db.blobs().named().toSet() }
+        warn(swept.left)
+        swept.listUnread?.let { Log.w(TAG, "no copy was swept: the list of those kept was not read", it) }
+    }
 
     private fun warn(left: Map<String, IOException>) {
         for ((name, failure) in left) Log.w(TAG, "the local file $name was not deleted", failure)

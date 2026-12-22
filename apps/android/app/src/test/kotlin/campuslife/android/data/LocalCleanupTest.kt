@@ -592,6 +592,20 @@ class LocalCleanupTest {
         assertTrue("the new capture's only copy is gone", files.verify(ABC_SHA))
     }
 
+    /** #209: reading the rows may be what opens the database, and so what finds it corrupt and makes it anew. */
+    @Test
+    fun `the copies kept as cleanup reads the rows stay`() {
+        unnamed(ABC)
+
+        val swept = files.sweep {
+            assertEquals(1, files.keepUnnamed())
+            emptySet()
+        }
+
+        assertEquals(BlobFiles.Swept(left = emptyMap(), listUnread = null), swept)
+        assertTrue(files.verify(ABC_SHA))
+    }
+
     @Test
     fun `the part of a copy whose source fails to close goes`() {
         val source = object : FilterInputStream(ABC.byteInputStream()) {

@@ -32,6 +32,7 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.HubCopies
 import campuslife.android.data.LocalCleanup
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.OriginalsGuard
 import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
@@ -117,7 +118,9 @@ class AppGraph(
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
     /** Internal for the tests of the app's own wiring, which set up what a pass finds in the store. */
-    internal val db by lazy { Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).build() }
+    internal val db by lazy {
+        Room.databaseBuilder(context, CampusLifeDatabase::class.java, DATABASE).addCallback(OriginalsGuard(files)).build()
+    }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
     private val client by lazy { http() }
 
