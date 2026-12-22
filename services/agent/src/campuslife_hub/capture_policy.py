@@ -49,14 +49,14 @@ from __future__ import annotations
 
 import enum
 import json
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from campuslife_contracts.policy import CLOUD_POLICIES
 
-from . import artifacts, jobs, lectures, mutations, policy, purge, store
+from . import artifacts, conflict_records, jobs, lectures, mutations, policy, purge, store
 from .artifacts import WEB_SNAPSHOT
 from .db import Snapshot, Tx
 from .item_form import derived
@@ -157,6 +157,9 @@ class Holder:
     was given, its current one first, none before its page was fetched; none for a Capture with files, whose page
     page_outcome counts."""
     name: str
+    asked: str | None = None
+    """The strictest policy its own open ConflictRecords ask for, which holds it back while they are open
+    (policy.asked_cloud_policy); None without one."""
 
     def __post_init__(self) -> None:
         if self.stored is None and self.default is None:
@@ -200,6 +203,11 @@ class Holder:
     def shown(self) -> str:
         """The policy it holds in effect."""
         return self.in_effect(self.stored)
+
+    @property
+    def held_at(self) -> str:
+        """The policy its content goes by now: the one shown, or a stricter one its own open conflict asks for."""
+        return self.asked if self.asked is not None and _stricter(self.asked, self.shown) else self.shown
 
     def in_effect(self, stored: str | None) -> str:
         """The policy it would hold with stored as its column."""
@@ -252,7 +260,19 @@ def holders_by_capture(runner: Tx | Snapshot, capture_ids: Collection[str]) -> d
             files[capture["id"]] = [Holder.link(capture, defaults[capture["id"]], snapshots.get(capture["id"], ()))]
         elif (own := capture.get("cloud_policy")) is not None:
             files[capture["id"]].append(Holder.own_value(capture["id"], own))
-    return files
+    asked = conflict_records.submitted(runner, [_ref(holder) for held in files.values() for holder in held], "cloud_policy")
+    return {capture_id: [replace(holder, asked=_asked(holder, asked.get(_ref(holder), ()))) for holder in held] for capture_id, held in files.items()}
+
+
+def _ref(holder: Holder) -> str:
+    return f"{holder.ref.entity.value}:{holder.ref.id}"
+
+
+def _asked(holder: Holder, submitted: Iterable[str | None]) -> str | None:
+    """The strictest of what the holder's open records submitted, as policy.asked_cloud_policy reads them: one that
+    removed a link's value asks for the default it then takes."""
+    asked = [value if value is not None else holder.default.policy for value in submitted if value is not None or holder.default is not None]
+    return min(asked, key=CLOUD_POLICIES.index, default=None)
 
 
 def snapshot_blobs(runner: Tx | Snapshot, capture_ids: Collection[str]) -> dict[str, tuple[str, ...]]:

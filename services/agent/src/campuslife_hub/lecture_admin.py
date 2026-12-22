@@ -48,7 +48,7 @@ from campuslife_contracts import validate
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from . import artifacts, cards, citations, created, evidence, jobs, lectures, mutations, policy, purge, qa, store
+from . import artifacts, cards, citations, created, evidence, jobs, lectures, mutations, pages_admin, policy, purge, qa, store
 from .admin_page import page
 from .db import Snapshot
 from .item_admin import refused_lines, violation_line
@@ -466,6 +466,10 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     parts.append(_job_line(admin, session.id, seen.job, why_none=_why_unplanned(admin, snap, session.id) if seen.job is None else None))
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
+    files = list(dict.fromkeys(each.sha256 for each in lectures.session_inputs(snap, session.id) if each.is_file))
+    if unread := lectures.unread_of(snap, admin.core.blobs, files):
+        parts.append("<h2>Pages not read</h2>" + "".join(
+            f"<p>{files_of(snap, sha256)}</p>{pages_admin.unread_html(admin, each)}" for sha256, each in unread.items()))
     older = [note for note in seen.notes if seen.current is None or note["id"] != seen.current["id"]]
     if older:
         parts.append("<h2>Older notes</h2><ul>" + "".join(

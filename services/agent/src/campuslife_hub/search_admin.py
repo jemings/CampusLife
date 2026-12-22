@@ -28,7 +28,7 @@ from . import answers, artifacts, store
 from .admin_page import page
 from .db import Snapshot
 from .evidence import locator_text
-from .lectures import OCR_TEXT
+from .lectures import LECTURE_NOTE, OCR_TEXT
 from .review_admin import UUID
 from .search.analyzer import QueryTooLong
 from .search.index import ANALYZER, Hit, Page, Query
@@ -158,31 +158,34 @@ def _holder(snap: Snapshot, hit: Hit) -> str:
     return files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
 
 
-async def _cut(core: Core, hits: Sequence[Hit]) -> list[bool]:
-    """For each hit, whether it is a block a model read and did not finish (answers.cut_blocks), as the current reading
-    of its file says; the index holds no such mark."""
-    read = sorted({hit.source for hit in hits if hit.artifact_type == OCR_TEXT})
-    if not read:
-        return [False] * len(hits)
-    current = await core.db.read(lambda snap: artifacts.current_of(snap, read, OCR_TEXT))
+async def _cut(core: Core, hits: Sequence[Hit]) -> list[str | None]:
+    """For each hit, what to say when a model did not finish what the hit's block holds or was written from
+    (answers.said_of), as the current Artifact of its source says; the index holds no such mark."""
+    marked = {(hit.source, hit.artifact_type) for hit in hits if hit.artifact_type in (OCR_TEXT, LECTURE_NOTE) and hit.block_id is not None}
+    if not marked:
+        return [None] * len(hits)
+    current = await core.db.read(lambda snap: {
+        (source, artifact_type): artifact for artifact_type in (OCR_TEXT, LECTURE_NOTE)
+        for source, artifact in artifacts.current_of(snap, sorted(source for source, each in marked if each == artifact_type), artifact_type).items()
+    })
 
-    def marked() -> set[tuple[str, str]]:
-        cut = set()
-        for source, artifact in current.items():
+    def read() -> dict[tuple[str, str], dict]:
+        bodies = {}
+        for key, artifact in current.items():
             with contextlib.suppress(OSError):
-                cut |= {(source, each) for each in answers.cut_blocks(json.loads(core.blobs.path_of(artifact["content_blob"]).read_bytes()))}
-        return cut
+                bodies[key] = json.loads(core.blobs.path_of(artifact["content_blob"]).read_bytes())
+        return bodies
 
-    cut = await asyncio.to_thread(marked)
-    return [hit.artifact_type == OCR_TEXT and (hit.source, hit.block_id) in cut for hit in hits]
+    bodies = await asyncio.to_thread(read)
+    return [None if (body := bodies.get((hit.source, hit.artifact_type))) is None or hit.block_id is None else answers.said_of(body, hit.block_id) for hit in hits]
 
 
-def _results(found: Page, holders: list[str], snippets: list[str], cut: list[bool]) -> str:
+def _results(found: Page, holders: list[str], snippets: list[str], cut: list[str | None]) -> str:
     if not found.hits:
         return "<p>Nothing found.</p>"
     rows = [
         f'<li><p>{holder} <small>{escape(PARTS.get(hit.part, hit.part))}</small></p><p class="snippet">{shown}</p>'
-        + (f'<p><small class="fact">{answers.CUT_SOURCE}</small></p>' if ends_early else "") + "</li>"
+        + (f'<p><small class="fact">{ends_early}</small></p>' if ends_early else "") + "</li>"
         for hit, holder, shown, ends_early in zip(found.hits, holders, snippets, cut, strict=True)
     ]
     more = f"<p><small>Only the first {len(found.hits)} are shown; add a word or a filter to narrow it.</small></p>" if found.more else ""

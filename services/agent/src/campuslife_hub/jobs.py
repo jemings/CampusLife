@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 
 from campuslife_contracts import canonical_json
 
-from . import store
+from . import answers, store
 from .clock import instant
 from .db import Snapshot, Tx
 from .store import Entity, EntityRef
@@ -375,7 +375,7 @@ def _recorded(result: object) -> tuple[JobState, OutcomeCode | None, str | None,
             estimate = None if shown is None else json.dumps(dict(shown), ensure_ascii=False, sort_keys=True)
         case _:
             raise ValueError(f"{result!r} is not how a job finishes")
-    return state, None if code is None else OutcomeCode(code), error, estimate
+    return state, None if code is None else OutcomeCode(code), None if error is None else answers.storable(error), estimate
 
 
 def finish(tx: Tx, job_id: str, result: Finished, *, now: datetime | None = None) -> Job:
@@ -388,7 +388,7 @@ def finish(tx: Tx, job_id: str, result: Finished, *, now: datetime | None = None
 
 def defer(tx: Tx, job_id: str, error: str, *, at: datetime, now: datetime | None = None) -> Job:
     """A running job waits until `at`, keeping its attempts; a job no longer running stays as it is."""
-    _change(tx, job_id, JobState.RETRY_WAIT, now, error=error, next_attempt_at=instant(at))
+    _change(tx, job_id, JobState.RETRY_WAIT, now, error=answers.storable(error), next_attempt_at=instant(at))
     return get(tx, job_id)
 
 

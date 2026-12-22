@@ -36,7 +36,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from . import answers, artifacts, citations, policy
@@ -109,6 +109,8 @@ class Evidence:
     block: Mapping
     cut: bool = False
     """Its text ends early: the model that read it did not finish."""
+    warning: str | None = None
+    """What a citation of it says when it, or what the note it is in was written from, was cut (answers.said_of)."""
 
 
 @dataclass(frozen=True)
@@ -117,8 +119,8 @@ class Cited:
     """The order it was first cited in, from 1: its mark in the answer and its key in a Note."""
     alias: str
     locators: tuple[Mapping, ...]
-    cut: bool = False
-    """The block's own text was cut (Evidence.cut)."""
+    warning: str | None = None
+    """Evidence.warning of the block."""
 
 
 @dataclass(frozen=True)
@@ -189,16 +191,16 @@ def body_of(core: Core, artifact: Mapping) -> dict:
 
 def _blocks(core: Core, chosen: list[tuple[dict, str]]) -> list[Evidence]:
     """Each chosen block as the Artifact's body holds it now; one the body no longer holds is left out."""
-    bodies: dict[str, tuple[dict[str, Mapping], Collection[str]]] = {}
+    bodies: dict[str, tuple[dict[str, Mapping], dict]] = {}
     evidence = []
     for artifact, block_id in chosen:
         if artifact["id"] not in bodies:
             body = body_of(core, artifact)
-            bodies[artifact["id"]] = {block["id"]: block for block in body["blocks"]}, answers.cut_blocks(body)
-        blocks, cut = bodies[artifact["id"]]
+            bodies[artifact["id"]] = {block["id"]: block for block in body["blocks"]}, body
+        blocks, body = bodies[artifact["id"]]
         block = blocks.get(block_id)
         if block is not None and block.get("text"):
-            evidence.append(Evidence(artifact["id"], block, block_id in cut))
+            evidence.append(Evidence(artifact["id"], block, block_id in answers.cut_blocks(body), answers.said_of(body, block_id)))
     return evidence
 
 
@@ -293,8 +295,8 @@ async def ask(
     made = await answered(gateway, inputs, prompt_of(question, evidence, held), held, excluded, key)
     if not isinstance(made, Answer):
         return made
-    cut = {held.alias(each.artifact_id, each.block["id"]) for each in evidence if each.cut}
-    return replace(made, cited=tuple(replace(cited, cut=cited.alias in cut) for cited in made.cited))
+    warnings = {held.alias(each.artifact_id, each.block["id"]): each.warning for each in evidence}
+    return replace(made, cited=tuple(replace(cited, warning=warnings.get(cited.alias)) for cited in made.cited))
 
 
 def note_body(answer: Answer) -> str:

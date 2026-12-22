@@ -154,7 +154,7 @@ def citations_html(snap: Snapshot, answer: qa.Answer) -> str:
     for cited in answer.cited:
         places = [(f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(dict(locator)))}</small>" if "blob" in locator
                    else escape(locator_text(dict(locator)))) + evidence.player(evidence.place(snap, locator)) for locator in cited.locators]
-        cut = f' <small class="fact">{answers.CUT_SOURCE}</small>' if cited.cut else ""
+        cut = f' <small class="fact">{cited.warning}</small>' if cited.warning else ""
         rows.append(f'<li id="cite-{cited.number}">{"; ".join(places) or "a block with no place"}{cut}</li>')
     return f'<ol class="citations">{"".join(rows)}</ol>' if rows else ""
 

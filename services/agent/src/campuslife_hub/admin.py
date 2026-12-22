@@ -32,10 +32,11 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, media, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
+from .blobs import BlobStore
 from .capture_policy import LOOSENED_TO, NotLoosenable, NotRestrictable, RESTRICTED_TO
 from .core import Core
 from .db import Snapshot
@@ -162,9 +163,13 @@ class _Shown:
     """N of every snapshot each Capture was given, by Capture."""
     lecture_inputs: set[str]
     """The Captures holding an input of a lecture session, which their session's page lets go."""
+    snapshots: dict[str, str]
+    """The content of each Capture's current snapshot."""
+    unread: dict[str, lectures.Unread]
+    """The pages not read of the files and snapshots, by Blob."""
 
 
-def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> _Shown:
+def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobStore) -> _Shown:
     """What the Captures page shows, read in a fixed number of queries of the Relations however many Captures."""
     captures = latest_captures(snap, PAGE_ROWS)
     statuses = {
@@ -178,9 +183,12 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry) -> _Shown:
     }
     holders = capture_policy.holders_by_capture(snap, [capture.id for capture in captures])
     sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
-    pages = of_groups(snap, capture_policy.snapshot_blobs(snap, [capture.id for capture in captures]))
+    given = capture_policy.snapshot_blobs(snap, [capture.id for capture in captures])
+    pages = of_groups(snap, given)
+    snapshots = {capture_id: contents[0] for capture_id, contents in given.items()}
+    unread = lectures.unread_of(snap, blobs, [*(attachment.blob_sha256 for capture in captures for attachment in capture.attachments), *snapshots.values()])
     lecture_inputs = capture_policy.holding_lecture_inputs(snap, [capture.id for capture in captures])
-    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs)
+    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -224,6 +232,11 @@ def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lect
     )
 
 
+def _held_by_conflict(holder: capture_policy.Holder | None) -> str:
+    """The stricter policy an open conflict over the holder's own value holds it to, or nothing. Escaped."""
+    return "" if holder is None or holder.held_at == holder.shown else f" · 열린 충돌이 {escape(holder.held_at)}로 막는 중"
+
+
 def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None) -> str:
     """A Capture that holds its policy itself (a link without a file): the policy in effect, whether it is the user's
     value (명시값) or the default it takes (기본값), and N of its snapshots. A default an open conflict over a course's
@@ -234,14 +247,14 @@ def _own_policy(holders: Sequence[capture_policy.Holder], page_sent: Sent | None
         return "기본값, 과목 기본값의 열린 충돌" if holder.borrowed else "기본값"
 
     return "".join(
-        f"<small>{escape(holder.shown)} ({whose(holder)}){sent_times(page_sent)}</small><br>"
+        f"<small>{escape(holder.shown)} ({whose(holder)}){_held_by_conflict(holder)}{sent_times(page_sent)}</small><br>"
         for holder in holders if holder.ref.entity is Entity.CAPTURE
     )
 
 
 def _own_value_beside_files(holders: Sequence[capture_policy.Holder]) -> str:
     """A Capture with files that has a value of its own (#195 decision 1): that value, under the files."""
-    return "".join(f"<br><small>Capture: {escape(holder.shown)} (명시값)</small>" for holder in holders if holder.ref.entity is Entity.CAPTURE)
+    return "".join(f"<br><small>Capture: {escape(holder.shown)} (명시값){_held_by_conflict(holder)}</small>" for holder in holders if holder.ref.entity is Entity.CAPTURE)
 
 
 def _job_status(job: Job, redactor: Redactor) -> str:
@@ -271,20 +284,22 @@ def _file_status(statuses: Sequence[FileStatus], redactor: Redactor, unknown: Ca
 async def captures_page(request: Request) -> Response:
     admin = _admin(request)
     registry = admin.runner.context.registry
-    shown = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry))
+    shown = await admin.core.db.read(lambda snap: _captures_and_statuses(snap, registry, admin.core.blobs))
     captures, statuses, sent = shown.captures, shown.statuses, shown.sent
     imported, reprocessed = request.query_params.get("imported"), request.query_params.get("reprocessed")
     rows = []
     for capture in captures:
+        holders = shown.holders.get(capture.id, [])
+        by_id = {holder.ref.id: holder for holder in holders}
         files = "<br>".join(
             f'<a href="/attachments/{escape(attachment.id)}/original">{escape(attachment.original_filename or attachment.blob_sha256[:12])}</a>'
-            f' <small>{escape(attachment.cloud_policy)}{sent_times(sent.get(attachment.blob_sha256))}</small>'
+            f' <small>{escape(attachment.cloud_policy)}{_held_by_conflict(by_id.get(attachment.id))}{sent_times(sent.get(attachment.blob_sha256))}</small>'
             f' <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
-            + _file_status(statuses[attachment.id], admin.redactor)
+            + _file_status(statuses[attachment.id], admin.redactor) + pages_admin.unread_html(admin, shown.unread.get(attachment.blob_sha256))
             for attachment in capture.attachments
         )
         link = _file_status(statuses[capture.id], admin.redactor, unknown=lambda _: "page")
-        holders = shown.holders.get(capture.id, [])
+        link += pages_admin.unread_html(admin, shown.unread.get(shown.snapshots.get(capture.id, "")))
         page_sent = shown.pages.get(capture.id)
         if files:
             files += _own_value_beside_files(holders)
@@ -425,6 +440,8 @@ def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.
         records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
         if each.kept is not None:
             records += f" asks for {escape(capture_policy.stored_as(to, each.kept))} ({_kept_why(each.kept, to)})"
+        if holder.held_at != holder.shown:
+            return f"<li>{name}: changed since the page was drawn;{records}; while that conflict is open it is held back at {escape(holder.held_at)}{waits}</li>"
         return f"<li>{name}: changed since the page was drawn, so it stays {now};{records}{waits}</li>"
     if each.change is capture_policy.Change.LOST:
         return f"<li>{name}: changed since the page was drawn; its conflict was settled since, and it is {now}{waits}</li>"
@@ -575,8 +592,9 @@ async def import_form(request: Request) -> Response:
     return RedirectResponse(f"/?imported={imported.capture_id}", status_code=303)
 
 
-def _job_row(job: Job, redactor: Redactor) -> str:
-    actions = []
+def _job_row(job: Job, redactor: Redactor, unread: str) -> str:
+    """unread names the pages the job's reading left unread, escaped, or is empty."""
+    actions = [unread]
     if job.state in RETRYABLE and not jobs.is_released(job):
         actions.append(f'<form method="post" action="/jobs/{escape(job.id)}/retry"><button>Retry</button></form>')
     if job.state in CANCELLABLE:
@@ -591,11 +609,17 @@ def _job_row(job: Job, redactor: Redactor) -> str:
 @router.get("/jobs")
 async def jobs_page(request: Request) -> Response:
     admin = _admin(request)
-    latest = await admin.core.db.read(lambda snap: jobs.latest(snap, PAGE_ROWS))
+
+    def listed(snap: Snapshot) -> tuple[list[Job], dict[str, lectures.Unread]]:
+        found = jobs.latest(snap, PAGE_ROWS)
+        read = [job.subject_ref.removeprefix("blob:") for job in found if job.job_type == lectures.OCR]
+        return found, {each.artifact["job_key"]: each for each in lectures.unread_of(snap, admin.core.blobs, read).values()}
+
+    latest, unread = await admin.core.db.read(listed)
     if not latest:
         return page("Jobs", "<p>No jobs yet.</p>")
     head = "<tr><th>Type</th><th>State</th><th>Attempts</th><th>Subject</th><th>Outcome</th><th>Error</th><th>Changed</th><th></th></tr>"
-    return page("Jobs", "<table>" + head + "".join(_job_row(job, admin.redactor) for job in latest) + "</table>")
+    return page("Jobs", "<table>" + head + "".join(_job_row(job, admin.redactor, pages_admin.unread_html(admin, unread.get(job.job_key))) for job in latest) + "</table>")
 
 
 async def _retry(admin: Admin, job_id: str) -> Job:
@@ -895,7 +919,7 @@ def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) ->
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
     for added in (
         router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
-        lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, *routers,
+        lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, pages_admin.router, *routers,
     ):
         app.include_router(added)
     app.state.admin = admin

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import httpcore
 
+from .. import answers
 from . import Audio, Capability, Cut, Image, Payload, Prompt, ProviderFailed, Reply
 
 API = "https://api.openai.com/v1"
@@ -50,7 +51,7 @@ def _code(answer: bytes) -> str:
     """The provider's error type and code, which name what went wrong without echoing what was sent."""
     try:
         error = json.loads(answer)["error"]
-        named = [str(error[member]) for member in ("type", "code") if isinstance(error.get(member), str)]
+        named = [answers.storable(error[member]) for member in ("type", "code") if isinstance(error.get(member), str)]
     except (ValueError, KeyError, TypeError, AttributeError):
         return ""
     return f" ({', '.join(named)})" if named else ""
