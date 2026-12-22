@@ -41,13 +41,16 @@ SESSION_LIFETIME = timedelta(days=7)
 UNCOMMITTED_LIFETIME = timedelta(days=7)
 # A collection takes a Blob only while its row is old, and a store that lost its file to one writes a new row.
 STORE_ATTEMPTS = 2
-# Every (table, column) that refers to a Blob by sha256 (D2: Attachment, Artifact and a Relation's ends now,
-# AnnotationLayer later).
+# Every (table, column) that refers to a Blob by sha256 (D2: Attachment, Artifact, a Relation's ends, and handwriting: the
+# PDF a layer is on and every revision's strokes and drawing, #17 decision 6).
 BLOB_REFERENCES = (
     ("attachments", "blob_sha256"),
     ("artifacts", "content_blob"),
     ("relations", "from_blob"),
     ("relations", "to_blob"),
+    ("annotation_layers", "target_blob_sha256"),
+    ("annotation_layer_revisions", "strokes_blob"),
+    ("annotation_layer_revisions", "drawing_blob"),
 )
 COLLECTABLE = "SELECT sha256 FROM blobs WHERE stored_at < ?" + "".join(
     f" AND NOT EXISTS (SELECT 1 FROM {table} WHERE {table}.{column} = blobs.sha256)" for table, column in BLOB_REFERENCES
@@ -240,6 +243,13 @@ def with_lock_retry[T](
 
 def has_blob(runner: Tx | Snapshot, sha256: str) -> bool:
     return runner.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (sha256,)).fetchone() is not None
+
+
+def was_purged(runner: Tx | Snapshot, sha256: str) -> bool:
+    """Whether a purge ever removed the Blob, stored again since or not."""
+    return runner.execute(
+        "SELECT 1 FROM purge_journal, json_each(purge_journal.target, '$.blobs') WHERE json_each.value = ?", (sha256,)
+    ).fetchone() is not None
 
 
 def fsync_directory(path: Path) -> None:
