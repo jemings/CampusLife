@@ -261,6 +261,16 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - 다음 복습일은 저장하지 않고 기록에서 계산합니다. 카드 2,000장과 기록 40,000개에서 **Cards** 화면은 약 0.1초, 카드 한 장은 0.1초 안에 열립니다(로컬 합성 측정).
 - 이 화면들은 로컬 UI에만 있고 `tailscale serve` 쪽에는 없습니다.
 
+### 기간 요약
+
+- 로컬 UI의 **Summary**에서 과목과 첫날·끝날을 고르면(Asia/Seoul의 날짜, 양 끝 포함) 그 기간 강의의 AI 노트를 모아 요약을 씁니다. 처음에는 오늘까지 7일이 채워져 있습니다.
+- **Look**은 아무것도 보내지 않고 확인 화면을 보입니다. 보낼 노트, 정책 때문에 뺀 노트 수("n개 제외"), AI 노트가 없는 강의 수, provider와 모델, 추정 금액이 나옵니다. **Send**를 눌러야 보냅니다. 전송 전 확인을 꺼 두었어도 같습니다.
+- 정책은 질문(**Ask**)과 같습니다. 노트는 바탕이 된 녹음·사진·파일의 `cloud_policy` 가운데 가장 엄격한 것을 따릅니다. 뺀 노트의 제목과 글은 어디에도 나오지 않습니다. 확인 화면을 본 뒤 정책, 노트, provider, 금액이 바뀌면 보내지 않고 새 확인 화면을 보입니다.
+- 한 번에 보내는 양은 120,000자까지입니다(측정하지 않은 값, 실제 비용은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)). 넘으면 늦은 강의의 블록부터 빠지고, 어느 노트가 몇 블록 빠지는지 보내기 전에 적습니다.
+- 확인 한 번에 한 번만 보냅니다. 두 번 누르면 둘 다 같은 답을 보입니다. 예전 화면에서 다시 보내면 이미 보냈다고 말합니다. provider가 답하지 않았거나 Hub가 멈춰 답을 받았는지 모르는 전송도 저절로 다시 보내지 않습니다. **Try again**이나 **Look again**으로 새 확인 화면을 거치며, 비용이 다시 듭니다.
+- 답은 저장하지 않습니다. **Note로 저장**하면 인용한 블록의 위치가 모두 Note의 refs에 들어갑니다. 확인된 인용이 없는 답은 저장할 수 없습니다.
+- **한계:** 저장한 요약은 바탕이 된 녹음이나 파일을 나중에 purge해도 남고, purge 화면의 "같이 지울까요?" 목록에 나오지 않으며, 근거를 잃었다는 표시도 없습니다. 필요하면 직접 지웁니다. Ask에서 저장한 Note도 같습니다([#226](https://github.com/jemings/CampusLife/issues/226)).
+
 ### sync 리스너와 tailscale serve (D5, D22)
 
 `serve`는 sync 리스너를 `127.0.0.1:8730`(`--sync-port`)에만 엽니다. 휴대폰·태블릿은 `tailscale serve`를 거쳐 닿습니다. serve가 이 노트북의 MagicDNS 이름(`<이름>.<tailnet>.ts.net`)의 공인 인증서로 HTTPS를 종단하고, 443을 sync 리스너로 넘깁니다. admin 포트(8731)는 넘기지 않습니다.
@@ -368,6 +378,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 끝난 처리 job(`processing_jobs`) | 무기한. 입력 Blob이 purge·정리로 없어지면, 그때 끝나 있던 job은 행이 이력으로 남고 `job_key`만 `released:<id>`로 풀림(다시 시도할 수 없음). 그래서 같은 바이트가 다시 들어오면 판별·추출을 다시 함. 그때 아직 대기·실행 중이던 job은 key를 지킴 |
 | `work\<job id>\`(job의 작업 디렉터리) | job이 끝날 때(성공·실패·취소) 지움. 막힌 job과 재시도를 기다리는 job은 남김. Hub가 멈춰 남은 것은 다음 기동 때 지움. 멈추라고 한 뒤 5초(stop grace) 안에 끝나지 않은 handler가 있으면 그 handler가 끝날 때까지 남음 |
 | 질문(**Ask**)의 답 | 저장하지 않음. 화면을 닫으면 사라지고, **Note로 저장**한 것만 Note로 남음. 보낸 것과 받은 것의 기록(`provider_send`·`provider_result`, 요청 키·provider·모델·입력 ref·크기·금액, 본문 없음)은 `audit_log`에 무기한(강의 노트의 전송도 같음), 질문마다의 승인(`provider_approvals`)도 무기한 |
+| 기간 요약(**Summary**)의 답 | 질문의 답과 같음: 저장하지 않고, **Note로 저장**한 것만 남음. 전송 기록과 승인의 키는 `summary:<uuid>` |
 | 전사·사진 설명·AI 노트(transcript·image_description·lecture_note Artifact) | 무기한. 그 녹음 세그먼트나 사진을 purge하면 함께 지움(AI 노트는 입력 하나만 purge돼도 지움, fork한 내 노트는 남음). 다시 만들기·재처리로 새 판이 생겨도 옛 판은 남음 |
 | 세그먼트 job의 조각 텍스트 `work\<job id>\heard\` | 막혀 있거나 재시도를 기다리는 동안만. job이 끝날 때(성공·실패·취소), 그 녹음을 purge할 때, Hub가 시작할 때 지움 |
 | 막힌 job의 Estimate(`processing_jobs.estimate`) | 그 job이 끝나거나 다시 시도될 때 지움 |
