@@ -290,7 +290,7 @@ class AppGraph(
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
-            { kotlinx.coroutines.flow.flowOf(true) },
+            shelf::observeNamed,
             store.feed,
         )
     }

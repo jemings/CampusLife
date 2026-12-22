@@ -91,7 +91,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             .filter { listOf("$ATTACHMENT${it.id}", "$CAPTURE${it.captureId}", "$BLOB${it.blobSha256}").any(tied::contains) }
         val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, attachments.map { it.captureId }.distinct())
         val captures = captureRows.mapNotNull { read(it, Capture.serializer()) }.associateBy { it.id }
-        val artifactRows = db.cache().rowsOf(EntityName.ARTIFACT.value)
+        val artifactRows = db.cache().artifactsOf(ref, attachments.filter { it.role == AttachmentRole.FILE }.map { "$BLOB${it.blobSha256}" })
         val artifacts = artifacts(artifactRows)
 
         val inputs = attachments.filter { "$ATTACHMENT${it.id}" in about || "$CAPTURE${it.captureId}" in about }

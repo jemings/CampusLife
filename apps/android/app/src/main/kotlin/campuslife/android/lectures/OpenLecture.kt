@@ -94,7 +94,7 @@ fun OpenLecture?.after(event: LectureEvent): OpenLecture? = when (event) {
     is LectureEvent.SlidePlaced -> this?.let { open ->
         val material = open.material?.takeIf { it.place == event.slide } ?: return@let open
         val page = event.slide.page(event.pages)
-        open.copy(material = material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { false }))
+        open.copy(material = material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null }))
     }
     is LectureEvent.Turned -> if (this?.material?.key == event.key) placed { Place.Page(event.page) } else this
 }
