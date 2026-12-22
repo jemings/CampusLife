@@ -18,10 +18,7 @@ struct ItemDetailView: View {
             case .reading:
                 Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
             case .missing: ContentUnavailableView("이 iPad에 없음", systemImage: "questionmark.square.dashed")
-            case .here(let drawn):
-                details(drawn).sheet(item: Binding(get: { ItemEdit(window.state) }, set: { if $0 == nil { window.closeSheet() } })) {
-                    ItemEditSheet(screen: screen, window: window, edit: $0)
-                }
+            case .here(let drawn): details(drawn)
             }
         }
         .navigationTitle("항목")
@@ -197,7 +194,7 @@ struct ItemEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장", action: save)
-                        .disabled(item == nil)
+                        .disabled(edit.saving == .storing || item == nil)
                         .accessibilityIdentifier("edit.save")
                 }
             }

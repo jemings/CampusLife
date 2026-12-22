@@ -86,7 +86,7 @@ struct PairingView: View {
                 }
             }
         }
-        .keepsText(while: !draft.isEmpty)
+        .keepsText(while: !draft.isEmpty || typing && typed)
         .onChange(of: draft) { _, draft in typed = !draft.isEmpty || typed && typing }
         .onChange(of: screen.state, initial: true) { _, state in
             if state.notice == .paired, !state.busy, draft.sent {
