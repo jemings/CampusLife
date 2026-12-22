@@ -6,8 +6,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -49,7 +47,9 @@ class MainActivityTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `the main screen shows the app name`() {
+    fun `the app opens on home, under its name`() {
+        assertEquals(MainActivity.Destination.HOME, compose.activity.shown)
+        compose.place(MainActivity.Destination.HOME).assertIsSelected()
         compose.onNodeWithText("CampusLife").assertIsDisplayed()
     }
 
@@ -68,7 +68,7 @@ class MainActivityTest {
         compose.waitForIdle()
 
         assertTrue(graph.capture.camera.value)
-        compose.onNodeWithText(compose.activity.getString(R.string.tab_capture)).assertIsSelected()
+        compose.place(MainActivity.Destination.CAPTURE).assertIsSelected()
         compose.runOnUiThread { graph.capture.closeCamera() }
     }
 
@@ -87,17 +87,19 @@ class MainActivityTest {
         assertFalse(graph.capture.camera.value)
     }
 
-    /** Presses the tab named [name], scrolled into view first: the tab row scrolls, and a narrow screen hides some. */
+    /** Goes to the destination named [name], in the bar or under "더보기". */
     private fun tab(name: Int) {
-        compose.onNodeWithText(compose.activity.getString(name)).performScrollTo().performClick()
-        compose.onNodeWithText(compose.activity.getString(name)).assertIsSelected()
+        val destination = MainActivity.Destination.entries.first { it.label == name }
+        compose.goTo(destination)
+        compose.waitForIdle()
+        assertEquals(destination, compose.activity.shown)
     }
 
     @Test
     fun `a pre-class notification opens the recording tab`() {
         assertEquals(MainActivity.Destination.RECORD, MainActivity.tabFor(Intent(AlarmScheduler.ACTION_RECORD)))
-        assertEquals(MainActivity.Destination.LINK, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
-        assertEquals(MainActivity.Destination.LINK, MainActivity.tabFor(null))
+        assertEquals(MainActivity.Destination.HOME, MainActivity.tabFor(Intent(Intent.ACTION_MAIN)))
+        assertEquals(MainActivity.Destination.HOME, MainActivity.tabFor(null))
     }
 
     @Test
@@ -263,7 +265,7 @@ class MainActivityTest {
     fun `되돌리기 stays when the screen is made again on the 할 일 tab`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-        agendaTab().performScrollTo().performClick()
+        agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.agenda_check_named, "보고서")).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.agenda_undo)).fetchSemanticsNodes().isNotEmpty() }
@@ -281,7 +283,7 @@ class MainActivityTest {
     fun `choosing another tab ends 되돌리기`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-        agendaTab().performScrollTo().performClick()
+        agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.agenda_check_named, "보고서")).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.agenda_undo)).fetchSemanticsNodes().isNotEmpty() }
@@ -301,7 +303,7 @@ class MainActivityTest {
     fun `what is typed on the 할 일 tab stays when the screen is made again`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-        agendaTab().performScrollTo().performClick()
+        agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
         typeOnAgenda(graph)
 
@@ -319,7 +321,7 @@ class MainActivityTest {
     fun `choosing another tab ends what was typed on the 할 일 tab`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
-        agendaTab().performScrollTo().performClick()
+        agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
         typeOnAgenda(graph)
 
@@ -342,7 +344,7 @@ class MainActivityTest {
         val graph = (activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
         try {
-            agendaTab().performScrollTo().performClick()
+            agendaTab().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
             compose.runOnIdle {
                 graph.agenda.creator.start()
@@ -376,8 +378,7 @@ class MainActivityTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("과제 제출").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    /** The "할 일" tab: a task's kind on the Item screen has the same name. */
-    private fun agendaTab() = compose.onNode(hasText(compose.activity.getString(R.string.tab_agenda)) and isSelectable())
+    private fun agendaTab() = compose.place(MainActivity.Destination.AGENDA)
 
     private fun showItem(id: String): Intent = Intent(AlarmScheduler.ACTION_SHOW_ITEM).putExtra(AlarmScheduler.EXTRA_ITEM_ID, id)
 

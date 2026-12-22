@@ -16,6 +16,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -191,6 +192,8 @@ class CaptureOutbox(
         .map { it.id }
 
     fun observe(): Flow<List<CaptureView>> = db.captures().observeSummaries().map { rows -> rows.map(::view) }
+
+    fun observeToSend(): Flow<Int> = flowOf(0)
 
     /** The latest [limit] Captures, newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }

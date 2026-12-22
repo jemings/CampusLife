@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenItem = ::openItem,
                             )
                             Destination.AGENDA -> AgendaScreen(graph.agenda)
+                            Destination.HOME -> Unit
                         }
                     }
                 }
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity() {
         SETTINGS(R.string.tab_settings),
         INBOX(R.string.tab_inbox),
         AGENDA(R.string.tab_agenda),
+        HOME(R.string.tab_home),
     }
 
     companion object {

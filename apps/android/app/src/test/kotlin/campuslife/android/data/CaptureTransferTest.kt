@@ -611,6 +611,29 @@ class CaptureTransferTest {
         assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
     }
 
+    @Test
+    fun `the captures to send are the pending, uploading and waiting ones, not one committed or refused`() {
+        fun toSend() = runBlocking { captures.observeToSend().first() }
+        assertEquals(0, toSend())
+        sealedCapture(ABC)
+        assertEquals(1, toSend())
+        sync.onUpload(ABC_SHA, BlobEvent.SESSION_OPENED)
+        assertEquals(1, toSend())
+        sync.onUpload(ABC_SHA, BlobEvent.DEFERRED)
+        assertEquals(1, toSend())
+        sealedCapture(NIST_448)
+        assertEquals(2, toSend())
+
+        storeEveryBlob()
+        val (first, second) = commits().map { it.mutationId }
+        assertEquals(2, toSend())
+        sync.onResults(listOf(applied(first)))
+        assertEquals(1, toSend())
+        sync.onResults(listOf(MutationResult(second, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
+
+        assertEquals(0, toSend())
+    }
+
     private fun sealedCapture(vararg contents: String): String {
         val id = captures.open(Origin(OriginType.CAMERA))
         for (content in contents) captures.addFile(id, content.byteInputStream(), photo)

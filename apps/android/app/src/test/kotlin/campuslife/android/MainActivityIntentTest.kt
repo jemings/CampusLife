@@ -2,12 +2,9 @@ package campuslife.android
 
 import android.content.Intent
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,7 +38,7 @@ class MainActivityIntentTest {
             .putExtra(AlarmScheduler.EXTRA_COURSE_ID, COURSE)
 
         ActivityScenario.launch<MainActivity>(intent).use {
-            compose.onNodeWithText(app.getString(R.string.tab_record)).assertIsSelected()
+            compose.place(MainActivity.Destination.RECORD).assertIsSelected()
             assertEquals(COURSE, app.graph.record.course.value)
         }
         // Opening on recording chooses the course; only the user's tap starts the recording (D19).
@@ -57,8 +54,7 @@ class MainActivityIntentTest {
             .putExtra(AlarmScheduler.EXTRA_ITEM_ID, ITEM)
 
         ActivityScenario.launch<MainActivity>(intent).use {
-            // A task's kind on the Item screen has the tab's name.
-            compose.onNode(hasText(app.getString(R.string.tab_agenda)) and isSelectable()).assertIsSelected()
+            compose.place(MainActivity.Destination.AGENDA).assertIsSelected()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(ITEM_SCREEN).assertExists()
             assertEquals(ITEM, app.graph.agenda.openItem.value)
