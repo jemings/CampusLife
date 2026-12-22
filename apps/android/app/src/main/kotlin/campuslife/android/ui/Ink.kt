@@ -44,8 +44,13 @@ data class Ink(
          * are the files the viewer could not draw.
          */
         fun said(unread: Set<File> = emptySet()): Said? {
-            val out = layers.filter { it.missing != null || it.drawn?.file in unread }
-            return if (out.isEmpty()) null else Said(Extent.NONE, whyOf(out))
+            val out = layers.filter { it.drawn == null || it.drawn.file in unread }
+            val old = layers.filter { it.missing != null }
+            return when {
+                out.isNotEmpty() -> Said(if (out.size == layers.size) Extent.NONE else Extent.PART, whyOf(out))
+                old.isNotEmpty() -> Said(Extent.BEFORE, whyOf(old))
+                else -> null
+            }
         }
 
         private fun whyOf(layers: List<Layer>): Missing = layers.map { it.missing ?: Missing.Unreadable }.minBy { rank(it) }
@@ -99,7 +104,7 @@ data class Ink(
      * change of the handwriting.
      */
     fun rewritten(written: List<WrittenPage>, here: Map<String, File>, again: Boolean): Ink {
-        if (again && !isIn(written)) return this
+        if (again && !isIn(written)) return copy(again = true)
         val before = layers().associateBy { it.id }
         return copy(
             pages = written.associate { page ->
@@ -109,12 +114,14 @@ data class Ink(
                     asked = pages[page.page]?.let { it.asked && it.layers.any(::waits) } == true,
                 )
             },
+            again = again,
         )
     }
 
     private fun rewritten(layer: WrittenLayer, was: Layer?, here: Map<String, File>, again: Boolean): Layer {
         val overlay = layer.overlay
         if (overlay == null) {
+            if (again) return was ?: Layer(layer.id, null, null, Missing.Coming)
             return Layer(layer.id, null, was?.drawn, Missing.NotDrawn)
         }
         val file = here[overlay]
@@ -133,9 +140,9 @@ data class Ink(
     fun wanted(at: Int, metered: Boolean, clears: Long): Want? {
         val waiting = pages.filterValues { page -> page.layers.any(::waits) }.keys
         val page = waiting.filter { onScreen(it, at) }.minOrNull()
-            ?: waiting.takeIf { !metered }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
+            ?: waiting.takeIf { rest && !metered && clears == this.clears }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
             ?: return null
-        return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = false)
+        return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = !onScreen(page, at))
     }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
@@ -155,7 +162,7 @@ data class Ink(
         if (want.ahead && (reason == Reason.NO_ROOM || reason == Reason.CLEARED)) return copy(rest = false)
         return copy(
             pages = pages.mapValues { (index, page) ->
-                val all = reason in ANY_BLOB
+                val all = reason in ANY_BLOB || (reason == Reason.CLEARED && onScreen(index, at))
                 page.copy(
                     layers = page.layers.map {
                         if (waits(it) && (all || it.overlay == want.overlay)) it.copy(missing = Missing.Unavailable(reason)) else it
@@ -178,11 +185,11 @@ data class Ink(
     /** The user asks for what page [page] lacks; what else did not come is tried again with it. */
     fun asked(page: Int): Ink {
         val again = each { if (it.missing is Missing.Unavailable) it.copy(missing = Missing.Coming, losses = 0) else it }
-        return again
+        return again.copy(pages = again.pages.mapValues { (index, of) -> if (index == page) of.copy(asked = true) else of })
     }
 
     /** The network is no longer metered: what found no way to the Hub over the one before is tried again. */
-    fun unmetered(): Ink = each { if (false) it else it }
+    fun unmetered(): Ink = each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())

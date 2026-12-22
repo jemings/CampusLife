@@ -627,7 +627,7 @@ class LecturesModel(
             on(LectureEvent.MaterialOpened(material))
             val place = material.place
             if (place is Place.Time) player.begin(place.ms, playing) else player.drop()
-            opener.view(subject)
+            opener.view(subject, (place as? Place.InPages)?.likely ?: 0)
             if (place is Place.Slide && place.counted == null) count(place.deck)
         }
     }

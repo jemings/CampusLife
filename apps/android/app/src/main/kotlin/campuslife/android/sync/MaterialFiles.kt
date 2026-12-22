@@ -149,14 +149,14 @@ class MaterialFiles(
     suspend fun overlay(sha256: String, pdf: String, ahead: Boolean): Overlay = withContext(io) {
         if (!isSha256(sha256)) return@withContext Overlay.Unavailable(Reason.DAMAGED)
         val job = coroutineContext.job
-        val terms = Terms(large = true, ahead = ahead, beside = pdf)
+        val terms = Terms(large = true, most = MOST_OVERLAY_BYTES, ahead = ahead, beside = pdf)
         val opened = try {
             here(sha256) ?: locked(sha256) { opened(sha256, terms, job) {} }
         } catch (more: TooMuch) {
             return@withContext Overlay.TooMuch
         }
         when (opened) {
-            is Opened.Ready -> Overlay.Here(opened.file)
+            is Opened.Ready -> if (opened.file.length() > MOST_OVERLAY_BYTES) Overlay.TooMuch else Overlay.Here(opened.file)
             is Opened.Unavailable -> Overlay.Unavailable(opened.reason)
             is Opened.Large, is Opened.Progress -> error("an overlay ended as $opened")
         }
@@ -167,7 +167,7 @@ class MaterialFiles(
      * before it is read, as [Opened.Ready] tells.
      */
     fun overlayHeld(sha256: String): File? =
-        if (isSha256(sha256)) here(sha256)?.file else null
+        if (isSha256(sha256)) here(sha256)?.file?.takeIf { it.length() <= MOST_OVERLAY_BYTES } else null
 
     /** How many times the copies were cleared. */
     fun clears(): Long = copies.clears
