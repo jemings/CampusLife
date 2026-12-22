@@ -82,6 +82,8 @@ dependencies {
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
+    implementation(libs.compose.material3.adaptive)
+    implementation(libs.compose.material3.adaptive.navigation.suite)
     implementation(libs.activity.compose)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
