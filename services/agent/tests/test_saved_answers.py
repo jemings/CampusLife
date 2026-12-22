@@ -199,7 +199,8 @@ async def test_an_answer_saved_from_ask_is_listed_by_a_purge_of_a_pdf_it_was_sen
 
 # Notes saved before their inputs were kept.
 
-@pytest.mark.parametrize(("lecture", "file", "found"), [(0, 0, True), (0, 1, True), (1, 0, False)], ids=["cited, segment 0", "cited, segment 1", "not cited"])
+@pytest.mark.parametrize(("lecture", "file", "found"), [(0, 0, True), (0, 1, True), (0, 2, False), (1, 0, False)],
+                         ids=["cited, segment 0", "cited, segment 1", "a photo of the cited recording", "not cited"])
 async def test_an_answer_saved_without_its_inputs_is_found_by_what_it_cites_and_the_page_says_that_is_all(summarized, lecture, file, found):
     async with summarized() as made:
         old = await a_note(made.lecture.core, {"refs": await made.cited()})
