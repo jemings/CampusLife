@@ -331,7 +331,7 @@ class Recordings(
         val sealed = when (captures.sealOf(captureId)) {
             Seal.OPEN -> sealOpen(captureId, dir, timeline)
             Seal.SEALED -> null
-            null -> revive(dir, timeline)
+            null -> null
         }
         delete(dir)
         return sealed
