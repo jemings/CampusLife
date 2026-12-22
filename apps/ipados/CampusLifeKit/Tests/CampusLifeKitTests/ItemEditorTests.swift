@@ -774,7 +774,7 @@ extension AgendaModelTests {
         window.close()
         window.check(try row(Self.task))
         work.idle()
-        try refuseTheFirst()
+        try refuse(at: 0)
         if isReadAgain {
             model.reload()
             work.idle()
@@ -802,6 +802,25 @@ extension AgendaModelTests {
         work.idle()
 
         #expect(try sent().isEmpty)
+        #expect(try row(Self.task).progress == .planned)
+    }
+
+    /// The same where the check stands and only the choice before it was refused: what that went over comes back.
+    @Test func anUndoThatWaitsAsTheHubRefusesTheChoiceBeforeTheCheckPutsBackWhatThatWentOver() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let before = try row(Self.task)
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        window.close()
+        window.check(before)
+        work.idle()
+        gate.hold()
+        window.undoCheck()
+        try refuse(at: 0)
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("blocked", "completed"), set("completed", "planned")])
         #expect(try row(Self.task).progress == .planned)
     }
 
@@ -860,8 +879,8 @@ extension AgendaModelTests {
         #expect(try sent() == [set("planned", "completed"), set("completed", "planned")])
     }
 
-    /// And goes with the first, once the Hub refused that.
-    @Test func aCheckThatChangedNothingIsNotOfferedOnceTheHubRefusedTheOneItRepeats() throws {
+    /// And goes with the first, once the Hub did not take that.
+    @Test(arguments: [false, true]) func aCheckThatChangedNothingIsNotOfferedOnceTheHubDidNotTakeTheOneItRepeats(isConflict: Bool) throws {
         try open(task(Self.task, "보고서", "planned"))
         window.close()
         let before = try row(Self.task)
@@ -870,11 +889,75 @@ extension AgendaModelTests {
         window.check(before)
         work.idle()
 
-        try refuseAll()
+        if isConflict { try conflictAll() } else { try refuseAll() }
         model.reload()
         work.idle()
 
         #expect(says(window) == nil)
+    }
+
+    /// The uncheck between two checks was refused, so the first still stands and the second has nothing under it to put back.
+    @Test func aCheckOverAnUncheckTheHubRefusedIsNotOfferedToTakeBack() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.completed, of: try drawn())
+        work.idle()
+        window.close()
+        window.uncheck(try row(Self.task))
+        work.idle()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(says(window) == .stored("보고서"))
+
+        try refuse(at: 1)
+        model.reload()
+        work.idle()
+
+        #expect(says(window) == nil)
+    }
+
+    /// The choice was made on a screen drawn before another device's value, so the check after it still goes over the check
+    /// before it and changes nothing: that is no reason to take back the choice.
+    @Test func aCheckThatChangedNothingAfterAChoiceOfAnOlderDrawingIsNotOfferedToTakeBack() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let old = try drawn()
+        window.close()
+        try pull(task(Self.task, "보고서", "inbox"))
+        let second = model.window()
+        let row = try row(Self.task)
+        gate.hold()
+        window.check(row)
+        second.setProgress(.blocked, of: old)
+        window.check(row)
+        gate.release()
+        work.idle()
+        #expect(says(window) == nil)
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("inbox", "completed"), set("planned", "blocked")])
+    }
+
+    /// A choice the Hub refused is as if it was never made: the check before it is the last act again.
+    @Test func aCheckIsOfferedAgainOnceTheHubRefusedTheProgressChosenSince() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        let second = model.window()
+        window.check(try row(Self.task))
+        work.idle()
+        second.setProgress(.blocked, of: try drawn())
+        work.idle()
+        #expect(says(window) == nil)
+
+        try refuse(at: 1)
+        model.reload()
+        work.idle()
+        #expect(says(window) == .stored("보고서"))
+
+        window.undoCheck()
+        work.idle()
+
+        #expect(try row(Self.task).progress == .planned)
     }
 
     /// The Hub kept another device's value: the item is not completed, and nothing is there to take back.
@@ -1350,9 +1433,9 @@ extension AgendaModelTests {
         try answer { MutationResult(mutationID: $0, result: .conflict, appliedFields: [], conflictRecordIDs: [Self.record]) }
     }
 
-    /// The Hub refuses the first of what waits and has not answered the rest yet.
-    func refuseTheFirst() throws {
-        try store.sync.onResults(try store.batch().prefix(1).map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+    /// The Hub refuses the one at index of what waits and has not answered the rest yet.
+    func refuse(at index: Int) throws {
+        try store.sync.onResults([MutationResult(mutationID: try store.batch()[index], result: .rejected, reason: .schema)])
     }
 
     func refuseTheFirstAndApplyTheRest() throws {
