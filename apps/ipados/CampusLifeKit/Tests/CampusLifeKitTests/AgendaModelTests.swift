@@ -651,11 +651,30 @@ final class AgendaModelTests {
         #expect(model.state.storing.isEmpty)
 
         try store.db.connection.execute(script: "DROP TRIGGER full;")
+        gate.hold()
         window.check(drawn)
-        #expect(!fails(in: window))
+        #expect(model.state.failures.isEmpty)
+        gate.release()
         work.idle()
-        #expect(!fails(in: window))
+        #expect(model.state.failures.isEmpty)
         #expect(try sent() == [set("planned", "completed")])
+    }
+
+    @Test func theNextPressOfAnItemEndsItsFailureInEveryWindowAtOnce() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        let second = model.window()
+        second.enter()
+        try fillTheDisk()
+        window.check(try row(Self.task))
+        work.idle()
+        #expect(fails(in: second))
+
+        gate.hold()
+        window.check(try row(Self.task))
+        #expect(!fails(in: second))
+        gate.release()
+        work.idle()
+        #expect(model.state.failures.count == 1)
     }
 
     /// Gone from this device since it was drawn: the row goes, which says enough.
