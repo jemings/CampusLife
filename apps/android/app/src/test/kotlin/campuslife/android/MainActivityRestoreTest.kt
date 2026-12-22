@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
+import campuslife.android.data.Review
+import campuslife.android.data.TransferState
 import campuslife.android.ui.InboxModel
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
@@ -17,6 +19,7 @@ import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -154,6 +157,63 @@ class MainActivityRestoreTest {
 
         runBlocking { withTimeout(TIMEOUT) { app.graph.inbox.shown.first { it != null } } }
         assertEquals(typed, app.graph.inbox.begun.value)
+        again.pause().stop().destroy()
+    }
+
+    /** The dismissal came from another device: what was typed never went out. */
+    @Test
+    fun `an accept that was not stored as the process ended is told, with what was typed, once another device decided its card`() {
+        cached(HubRows.suggestion(1, "세미나 정리"))
+
+        assertTold(pressedAndLost())
+    }
+
+    /** The Outbox holds a Mutation of this device on the card, and it is not the one that was being stored. */
+    @Test
+    fun `an accept that was not stored is told, too, when this device's accept before it was refused`() {
+        cached(HubRows.suggestion(1, "세미나 정리"))
+        val inbox = app.graph.inbox
+        inbox.accept(HubRows.id(1))
+        runBlocking {
+            withTimeout(TIMEOUT) {
+                inbox.begun.first { it == InboxModel.Begun() }
+                withContext(Dispatchers.IO) { app.graph.db.outbox().run { move(lastOf("suggestion", HubRows.id(1))!!.seq, TransferState.REJECTED.column) } }
+                inbox.shown.first { it?.card(HubRows.id(1))?.decision is Review.Decision.Refused }
+            }
+        }
+
+        assertTold(pressedAndLost())
+    }
+
+    /** What was typed on the card as its accept was pressed and the activity left, the accept not stored. */
+    private fun pressedAndLost(): Pair<InboxModel.Begun, Bundle> {
+        val id = HubRows.id(1)
+        val inbox = app.graph.inbox
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        runBlocking { withTimeout(TIMEOUT) { inbox.shown.first { it?.card(id) != null } } }
+        inbox.edit(id, "세미나 정리")
+        inbox.change { it.copy(changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))) }
+        val typed = inbox.begun.value
+        lateinit var saved: Bundle
+        app.graph.db.whileBusy {
+            inbox.accept(id)
+            saved = first.stopped()
+        }
+        runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
+        // As if the process had gone before the store took it.
+        runBlocking(Dispatchers.IO) { app.graph.db.outbox().run { remove(lastOf("suggestion", id)!!.seq) } }
+        return typed to saved
+    }
+
+    private fun assertTold(lost: Pair<InboxModel.Begun, Bundle>) {
+        val (typed, saved) = lost
+        cached(HubRows.suggestion(1, "세미나 정리", state = "dismissed", rev = 2))
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        runBlocking { withTimeout(TIMEOUT) { app.graph.inbox.shown.first { it != null } } }
+        assertEquals(typed.edits, app.graph.inbox.begun.value.edits)
         again.pause().stop().destroy()
     }
 

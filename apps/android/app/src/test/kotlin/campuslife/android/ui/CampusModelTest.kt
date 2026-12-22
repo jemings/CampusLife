@@ -235,6 +235,18 @@ class CampusModelTest {
         assertEquals(Campus.Timetable(emptyList(), emptyList()), shown())
     }
 
+    /** Room takes no query on the main thread, where this scope runs the write: a fault of the app, not of the storage. */
+    @Test
+    fun `a save that ends in a fault of the app does not send the user to the storage`() {
+        ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).use { strict ->
+            val live = CampusModel(Campus(UserData(strict.db)), settings, {}, strict.scope())
+
+            live.saveCourse(null, COURSE)
+
+            assertEquals(CampusModel.Notice.BROKEN, live.forms.value.shown?.notice)
+        }
+    }
+
     @Test
     fun `the draft being edited is kept by the model, not by the screen`() {
         val editing = CampusModel.Editing.Course(null, COURSE)

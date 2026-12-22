@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CaptureOutbox.CaptureTransfer
 import campuslife.android.data.CaptureOutbox.NewFile
+import campuslife.android.whileBusy
 import campuslife.wire.AttachmentRole
 import campuslife.wire.ChangesPage
 import campuslife.wire.CloudPolicy
@@ -23,6 +24,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -451,6 +453,30 @@ class SyncStoreTest {
 
         sync.changeHub()
         assertEquals(FeedRead.AGAIN, sync.feed.value)
+    }
+
+    /** Set after, the emptied cache would be read as the whole of what the Hub has. */
+    @Test
+    fun `the feed is said to be read again before the cache is emptied, and whole only once the last page is in it`() {
+        sync.applyPage(lastPage(cursor = 7))
+        for (restart in listOf({ sync.epochChanged(EPOCH_2) }, { sync.changeHub() })) {
+            whileStoreIsBusy(restart) { assertEquals(FeedRead.AGAIN, sync.feed.value) }
+            sync.knowHub(HUB_ID, EPOCH)
+            whileStoreIsBusy({ sync.applyPage(lastPage(cursor = 7)) }) { assertEquals(FeedRead.AGAIN, sync.feed.value) }
+            assertEquals(FeedRead.WHOLE, sync.feed.value)
+        }
+    }
+
+    /** Runs [write] on a thread of its own, and [check] once it waits for the store. */
+    private fun whileStoreIsBusy(write: () -> Unit, check: () -> Unit) {
+        lateinit var writer: Thread
+        db.whileBusy {
+            writer = thread(block = write)
+            val end = System.nanoTime() + 10_000_000_000
+            while (writer.state !in listOf(Thread.State.WAITING, Thread.State.TIMED_WAITING) && System.nanoTime() < end) Thread.sleep(5)
+            check()
+        }
+        writer.join()
     }
 
     private fun create(title: String): String {
