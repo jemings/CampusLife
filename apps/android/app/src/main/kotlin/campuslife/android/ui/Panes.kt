@@ -37,7 +37,7 @@ fun Panes(
     val detailShown = layout.twoPanes || detailOpen
     Layout(
         content = {
-            Pane(LIST_PANE, listTitle) { if (listShown) list() }
+            Pane(LIST_PANE) { if (listShown) list() }
             Pane(DETAIL_PANE, detailTitle) { if (detailShown) detail() }
         },
         modifier = modifier.fillMaxSize(),

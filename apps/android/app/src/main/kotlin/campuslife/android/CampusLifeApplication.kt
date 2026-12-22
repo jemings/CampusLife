@@ -271,7 +271,7 @@ class AppGraph(
     /** "강의" (#179); it opens a session's materials in a model of its own. */
     val lectures: LecturesModel by lazy {
         LecturesModel(
-            Lectures(db, items, store.feed),
+            Lectures(db, items, kotlinx.coroutines.flow.MutableStateFlow(campuslife.android.data.FeedRead.WHOLE)),
             materials::open,
             MaterialShelf(db)::named,
             ::materialsModel,

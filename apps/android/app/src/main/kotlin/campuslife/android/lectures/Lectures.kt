@@ -81,7 +81,6 @@ sealed interface NoteStatus {
             fun count(state: String): Long = (summary?.get(state) as? JsonPrimitive)?.content?.toLongOrNull() ?: 0
             return when {
                 listOf("pending", "running", "retry_wait").any { count(it) > 0 } -> Making
-                hasNote -> None
                 count("blocked") > 0 -> Blocked((summary?.get("blocked_reasons") as? JsonObject)?.keys.orEmpty().sorted())
                 count("failed") > 0 -> Failed
                 else -> None

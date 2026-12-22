@@ -17,7 +17,7 @@ sealed interface Place {
 
     /** Slide [slide] of [deck], a presentation's Blob; [counted] once its slides were, or could not be, counted. */
     data class Slide(val deck: String, val slide: Long, val counted: Slides? = null) : Place {
-        override fun first(pages: Int): Int = Jump.slidePage(slide, counted?.count, pages) ?: 0
+        override fun first(pages: Int): Int = (slide - 1).toInt()
     }
 }
 
@@ -72,12 +72,12 @@ fun OpenLecture?.after(event: LectureEvent): OpenLecture? = when (event) {
     is LectureEvent.Opened -> OpenLecture(event.session, event.title)
     LectureEvent.Left -> null
     LectureEvent.Back -> this?.takeIf { it.material != null }?.copy(material = null)
-    is LectureEvent.NoteShown -> this?.let { if (it.session == event.session && it.note == null) it.copy(note = event.version) else it }
+    is LectureEvent.NoteShown -> this?.let { if (it.session == event.session) it.copy(note = event.version) else it }
     is LectureEvent.NoteChosen -> this?.copy(note = event.version)
     is LectureEvent.MaterialOpened -> this?.copy(material = event.material)
     LectureEvent.MaterialClosed -> this?.copy(material = null)
     is LectureEvent.Counted -> placed { place -> if (place is Place.Slide && place.deck == event.deck) place.copy(counted = event.slides) else place }
-    is LectureEvent.Turned -> if (this?.material?.key == event.key) placed { Place.Page(event.page) } else this
+    is LectureEvent.Turned -> placed { Place.Page(event.page) }
 }
 
 private fun OpenLecture?.placed(change: (Place) -> Place): OpenLecture? =

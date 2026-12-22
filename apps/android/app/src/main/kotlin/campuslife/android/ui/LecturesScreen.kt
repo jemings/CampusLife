@@ -99,7 +99,7 @@ fun LecturesScreen(
     val beside = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
     Panes(
         layout,
-        detailOpen = lecture != null && shown == null,
+        detailOpen = lecture != null,
         modifier,
         detailTitle = lecture?.title,
         listTitle = when {
@@ -136,7 +136,7 @@ private fun Listed(lectures: LectureList?, actions: LectureActions, state: LazyL
             when {
                 lectures.read == FeedRead.AGAIN -> Text(stringResource(R.string.lectures_again))
                 lectures.courses.isEmpty() ->
-                    Text(stringResource(if (lectures.read == FeedRead.WHOLE) R.string.lectures_none else R.string.lectures_none_here))
+                    Text(stringResource(R.string.lectures_none))
             }
         }
         for (course in lectures.courses) {
@@ -260,7 +260,7 @@ private fun Placed(place: Place, viewing: Viewing, modifier: Modifier, viewer: M
         return
     }
     val page = (place as? Place.Page)?.page ?: 0
-    viewer(Viewing(viewing.file, page, viewing.onPage, viewing.onLost, place::first, viewing.onSave), modifier)
+    viewer(Viewing(viewing.file, page, viewing.onPage, viewing.onLost, { page }, viewing.onSave), modifier)
 }
 
 /** The page of [open]: what is to be known of it, its note, the notes before, and [alone] in the window all it has. */
@@ -291,7 +291,7 @@ private fun Page(
         val words = locatorWords()
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag(LECTURE_PAGE),
-            if (coming) rememberLazyListState() else state,
+            state,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -452,7 +452,7 @@ private val BLOCKED = mapOf(
 private val WARNED = mapOf(
     "inputs_excluded" to R.string.lectures_warn_excluded,
     "inputs_unprocessed" to R.string.lectures_warn_unprocessed,
-    "inputs_truncated" to R.string.lectures_warn_truncated,
+    "inputs_truncated" to R.string.lectures_warn_cut,
     "inputs_cut" to R.string.lectures_warn_cut,
     "citations_refused" to R.string.lectures_warn_citations,
     "blocks_refused" to R.string.lectures_warn_blocks,
