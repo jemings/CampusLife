@@ -5,6 +5,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -214,6 +215,73 @@ class CampusPanesTest {
         title("고친 이름").performScrollTo().assertIsDisplayed()
         assertEquals(emptyList<Throwable>(), uncaught.toList())
     }
+
+    /** Another opened over it, or its failure dismissed, leaves nothing else that tells of it. */
+    @Test
+    fun `a course and a new one with something typed say so in the lists`() {
+        show(TWO_PANES)
+        press(FIRST)
+        title(FIRST).performTextReplacement("고친 이름")
+        press(SECOND)
+        val kept = hasText(text(R.string.campus_edit_kept))
+        compose.onNode(kept and hasClickAction() and hasText(FIRST)).performScrollTo().assertIsDisplayed()
+
+        press(text(R.string.campus_add_course))
+        title("").performTextReplacement("알고리즘")
+        press(SECOND)
+        compose.onAllNodes(kept).assertCountEquals(2)
+
+        press(FIRST)
+        press(text(R.string.campus_cancel))
+        compose.onNode(kept and hasText(FIRST)).assertDoesNotExist()
+        compose.onAllNodes(kept).assertCountEquals(1)
+    }
+
+    /** The list beside the editor lets the term go while the course is typed. */
+    @Test
+    fun `a course whose term is deleted here says so, and is stored once another or none is chosen`() {
+        show(TWO_PANES)
+        press(FIRST)
+        chooseTerm(TERM)
+        inLists(TERM).performScrollTo().performClick()
+        press(text(R.string.campus_delete))
+        compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
+
+        press(FIRST)
+        assertTermGone()
+    }
+
+    @Test
+    fun `a course whose term another device deleted says so, and is stored once another or none is chosen`() {
+        show(ONE_PANE)
+        press(FIRST)
+        chooseTerm(TERM)
+
+        store.db.cache().put(HubRows.term(1, TERM, deleted = true))
+        compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
+
+        assertTermGone()
+    }
+
+    private fun assertTermGone() {
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.campus_term_gone)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsNotEnabled()
+
+        chooseTerm(text(R.string.campus_no_term))
+
+        compose.onNodeWithText(text(R.string.campus_term_gone)).assertDoesNotExist()
+        press(text(R.string.campus_save))
+        compose.waitUntil(TIMEOUT) { model.forms.value.done == CampusModel.Notice.SAVED }
+        assertEquals(null, courses().single { it.title == FIRST }.fields.termId)
+    }
+
+    private fun chooseTerm(title: String) {
+        compose.onNode(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag(DETAIL_PANE))).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun inLists(title: String) = compose.onNode(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag(LIST_PANE)))
 
     /** A save then was told as an end before its start. */
     @Test

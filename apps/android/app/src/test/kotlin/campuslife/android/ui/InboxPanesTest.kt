@@ -6,6 +6,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +36,9 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Review
 import campuslife.android.data.TransferState
+import campuslife.wire.Cell
+import campuslife.wire.CellValue
+import campuslife.wire.Progress
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -261,9 +265,9 @@ class InboxPanesTest {
         store.fillDisk()
 
         compose.onNode(hasText(text(R.string.inbox_dismiss)) and beside(FIRST)).performScrollTo().performClick()
-        val decision = context.getString(R.string.inbox_decision_lost, FIRST)
-        waitFor(decision)
-        compose.onNodeWithText(decision).assertIsDisplayed()
+        val dismissal = context.getString(R.string.inbox_dismiss_lost, FIRST)
+        waitFor(dismissal)
+        compose.onNodeWithText(dismissal).assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차 판서")
         compose.onNode(hasText(text(R.string.kind_note)) and hasClickAction()).performScrollTo().performClick()
@@ -274,6 +278,76 @@ class InboxPanesTest {
         compose.onNode(hasSetTextAction() and hasText("3주차 판서")).assertExists()
         assertEquals(emptyList<Throwable>(), uncaught.toList())
     }
+
+    /** Both come before the screen is drawn again, as when it is slow. */
+    @Test
+    fun `an accept pressed right after a letter is typed takes the letter`() {
+        show(ONE_PANE)
+        edit(FIRST)
+        val accept = pressOf(R.string.inbox_accept)
+
+        compose.runOnUiThread {
+            model.change { it.copy(changes = it.changes + (Cell.TITLE to CellValue.Text("고친 제목"))) }
+            accept()
+        }
+
+        compose.waitUntil(TIMEOUT) { sent().size == 1 }
+        assertTrue(sent().single().body, "고친 제목" in sent().single().body)
+    }
+
+    @Test
+    fun `an Item made right after a letter of its title is typed takes the letter`() {
+        show(ONE_PANE)
+        compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차")
+        compose.onNode(hasText(text(R.string.kind_note)) and hasClickAction()).performScrollTo().performClick()
+        val make = pressOf(R.string.inbox_make)
+
+        compose.runOnUiThread {
+            model.type(HubRows.id(3), model.begun.value.makes.getValue(HubRows.id(3)).copy(title = "3주차 판서"))
+            make()
+        }
+
+        compose.waitUntil(TIMEOUT) { sent().isNotEmpty() }
+        assertTrue(sent().first().body, "3주차 판서" in sent().first().body)
+    }
+
+    /** What was typed is not what failed: it is kept, and only the dismissal is told. */
+    @Test
+    fun `a dismissal that fails on a card with edits kept is told as one, and keeps them`() {
+        show(TWO_PANES)
+        edit(FIRST)
+        title(FIRST).performTextReplacement("고친 제목")
+        edit(SECOND)
+        store.fillDisk()
+
+        compose.onNode(hasText(text(R.string.inbox_dismiss)) and beside(FIRST)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { model.begun.value.failed.isNotEmpty() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(context.getString(R.string.inbox_edit_lost, FIRST)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.inbox_dismiss_lost, FIRST)).assertIsDisplayed()
+        edit(FIRST)
+        title("고친 제목").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertDoesNotExist()
+    }
+
+    /** As one of another build: the note this card proposes has no progress. */
+    @Test
+    fun `an edit brought back with a cell its card lacks opens without it`() {
+        val typed = mapOf(Cell.TITLE to CellValue.Text("고친 제목"), Cell.PROGRESS to CellValue.OfProgress(Progress.IN_PROGRESS))
+        val id = HubRows.id(1)
+        model.restore(InboxModel.Begun(open = id, edits = mapOf(id to InboxModel.Edit(FIRST, typed))))
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+
+        waitFor("고친 제목")
+        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { sent().size == 1 }
+        assertTrue(sent().single().body, "고친 제목" in sent().single().body)
+    }
+
+    private fun pressOf(button: Int): () -> Boolean =
+        compose.onNodeWithText(text(button)).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
 
     private val inList = hasAnyAncestor(hasTestTag(LIST_PANE))
 

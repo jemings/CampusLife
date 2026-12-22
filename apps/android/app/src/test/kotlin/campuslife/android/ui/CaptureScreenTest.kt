@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -42,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.room.Room
@@ -322,6 +325,24 @@ class CaptureScreenTest {
             compose.onNodeWithText(context.getString(R.string.materials_close)).performClick()
 
             compose.onNodeWithText(name(SHELF.lastIndex)).assertIsDisplayed()
+        }
+    }
+
+    /** Too low for both lists, the pane itself is scrolled to them. */
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land")
+    fun `a low pane is where it was left as a material over it closes`() {
+        withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), shelf = flowOf(SHELF)) { _, _ ->
+            val pane = hasScrollAction() and hasAnyDescendant(hasText(context.getString(R.string.capture_photo)))
+            compose.onNode(pane).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 10_000f) }
+            val row = compose.onNodeWithContentDescription(context.getString(R.string.materials_open_named, name(0)))
+            row.assertIsDisplayed()
+            open(name(0))
+            compose.onNodeWithText("viewer at 0").assertIsDisplayed()
+
+            compose.onNodeWithText(context.getString(R.string.materials_close)).performClick()
+
+            row.assertIsDisplayed()
         }
     }
 

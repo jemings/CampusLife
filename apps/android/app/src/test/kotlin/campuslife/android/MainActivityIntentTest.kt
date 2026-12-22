@@ -1,6 +1,8 @@
 package campuslife.android
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -43,6 +45,14 @@ class MainActivityIntentTest {
         }
         // Opening on recording chooses the course; only the user's tap starts the recording (D19).
         assertNull(shadowOf(app).nextStartedService)
+    }
+
+    /** As a new one in its place has no saved state, and one more over it an older one, once the process is gone. */
+    @Test
+    fun `whatever opens the app comes to the activity there is`() {
+        val info = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
+
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, info.launchMode)
     }
 
     /** #117 decision 8: the tab and the Item open both come from the intent onCreate reads. */

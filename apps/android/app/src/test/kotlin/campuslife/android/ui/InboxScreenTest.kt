@@ -724,6 +724,57 @@ class InboxScreenTest {
     }
 
     @Test
+    fun `an edited accept the form refuses as its Item changed is told on the editor`() {
+        val gate = Gate()
+        val held = store.scope(gate)
+        cachedItem("동아리 박람회")
+        cached(
+            suggestion(
+                """{"entity":"item","id":"$ITEM","set":{"starts_at":{"from":"2026-03-09T01:00:00.000Z","to":"2026-03-09T02:00:00.000Z"}}}""",
+                action = "patch_item",
+            ),
+        )
+        val model = InboxModel(Review(db, SEOUL), held)
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+        waitFor(text(R.string.inbox_edit))
+        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
+
+        gate.holding {
+            cached(
+                """{"id":"$ITEM","kind":"event","schema_version":1,"title":"동아리 박람회",
+                    "starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T01:30:00.000Z","fields":{},"rev":2}""",
+                entity = "item",
+            )
+            compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
+        }
+
+        waitFor(text(R.string.inbox_edit_not_sent))
+        assertTrue(sent().isEmpty())
+    }
+
+    /** "다시 결정" starts from the proposal: what was typed for the refused accept is not in it. */
+    @Test
+    fun `an accept the Hub refused says so of what was changed, and one as proposed does not`() {
+        val edited = cached(suggestion(create("과제 2")))
+        cached(suggestion(create("과제 3")))
+        val review = Review(db, SEOUL)
+        assertTrue(review.accept(edited, mapOf(Cell.TITLE to CellValue.Text("고친 제목"))))
+        db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
+        val model = model()
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+        waitFor(text(R.string.inbox_decide_again))
+        compose.onNodeWithText(text(R.string.inbox_refused_edits)).assertExists()
+
+        model.dismiss(edited)
+        compose.waitUntil(5_000) { sent().size == 1 }
+        db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(text(R.string.inbox_refused_edits)).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithText(text(R.string.inbox_decide_again)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
     fun `the cards that wait on the user show first, above what this device decided before`() {
         val review = Review(db, SEOUL)
         val before = (1..8).map { suggestion(create("지난 과제 $it")) }
