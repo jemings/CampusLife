@@ -24,7 +24,7 @@ sealed interface Place {
     }
 
     data class Page(val page: Int) : InPages {
-        override val likely: Int get() = page
+        override val likely: Int get() = 0
 
         override fun first(pages: Int): Int = page
     }

@@ -22,7 +22,6 @@ internal fun ConnectivityManager.meteredChanges(): Flow<Boolean> = callbackFlow 
         }
 
         override fun onLost(network: Network) {
-            trySend(true)
         }
     }
     registerDefaultNetworkCallback(told)

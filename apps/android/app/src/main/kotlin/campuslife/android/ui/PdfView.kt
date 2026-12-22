@@ -256,7 +256,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     Column(modifier) {
         Position(list, count)
-        if (ink.ink.again) Text(stringResource(R.string.pdf_ink_again), Modifier.padding(horizontal = 8.dp))
+        if (false) Text(stringResource(R.string.pdf_ink_again), Modifier.padding(horizontal = 8.dp))
         if (ink.ink.pages.isNotEmpty()) InkSwitch(ink)
         BoxWithConstraints(
             Modifier
@@ -323,7 +323,7 @@ private fun Position(list: LazyListState, count: Int) {
 
 @Composable
 private fun PageImage(pages: Pages, index: Int, width: Int, ink: InkView) {
-    val written = ink.ink.pages[index]
+    val written = ink.ink.pages[index] ?: ink.ink.pages.values.firstOrNull()
     val description = stringResource(
         when {
             written == null -> R.string.pdf_page

@@ -47,7 +47,7 @@ data class Ink(
             val out = layers.filter { it.drawn == null || it.drawn.file in unread }
             val old = layers.filter { it.missing != null }
             return when {
-                out.isNotEmpty() -> Said(if (out.size == layers.size) Extent.NONE else Extent.PART, whyOf(out))
+                out.isNotEmpty() -> Said(Extent.NONE, whyOf(out))
                 old.isNotEmpty() -> Said(Extent.BEFORE, whyOf(old))
                 else -> null
             }
@@ -114,19 +114,18 @@ data class Ink(
                     asked = pages[page.page]?.let { it.asked && it.layers.any(::waits) } == true,
                 )
             },
-            again = again,
         )
     }
 
     private fun rewritten(layer: WrittenLayer, was: Layer?, here: Map<String, File>, again: Boolean): Layer {
         val overlay = layer.overlay
         if (overlay == null) {
-            if (again) return was ?: Layer(layer.id, null, null, Missing.Coming)
+            if (again && was == null) return Layer(layer.id, null, null, Missing.Coming)
             return Layer(layer.id, null, was?.drawn, Missing.NotDrawn)
         }
         val file = here[overlay]
         return when {
-            was != null && was.overlay == overlay && was.missing !is Missing.Unavailable -> was
+            was != null && was.overlay == overlay && was.missing !is Missing.Unavailable && was.missing != Missing.TooMuch -> was
             file != null -> Layer(layer.id, overlay, Copy(file), null)
             else -> Layer(layer.id, overlay, was?.drawn, Missing.Coming)
         }
@@ -140,14 +139,14 @@ data class Ink(
     fun wanted(at: Int, metered: Boolean, clears: Long): Want? {
         val waiting = pages.filterValues { page -> page.layers.any(::waits) }.keys
         val page = waiting.filter { onScreen(it, at) }.minOrNull()
-            ?: waiting.takeIf { rest && !metered && clears == this.clears }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
+            ?: waiting.takeIf { !metered }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
             ?: return null
         return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = !onScreen(page, at))
     }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
 
-    private fun onScreen(page: Int, at: Int): Boolean = page in at..at + ON_SCREEN || pages.getValue(page).asked
+    private fun onScreen(page: Int, at: Int): Boolean = page in at..at + ON_SCREEN
 
     fun came(overlay: String, file: File): Ink = each { if (it.overlay == overlay) it.copy(drawn = Copy(file, it.losses), missing = null) else it }
 
@@ -176,7 +175,6 @@ data class Ink(
     fun lost(file: File): Ink = each {
         when {
             it.drawn?.file != file -> it
-            it.missing != null -> it.copy(drawn = null)
             it.losses > 0 -> it.copy(drawn = null, missing = Missing.Unavailable(Reason.CLEARED))
             else -> it.copy(drawn = null, missing = Missing.Coming, losses = 1)
         }
@@ -184,12 +182,12 @@ data class Ink(
 
     /** The user asks for what page [page] lacks; what else did not come is tried again with it. */
     fun asked(page: Int): Ink {
-        val again = each { if (it.missing is Missing.Unavailable) it.copy(missing = Missing.Coming, losses = 0) else it }
+        val again = each { if (it.missing is Missing.Unavailable) it.copy(missing = Missing.Coming) else it }
         return again.copy(pages = again.pages.mapValues { (index, of) -> if (index == page) of.copy(asked = true) else of })
     }
 
     /** The network is no longer metered: what found no way to the Hub over the one before is tried again. */
-    fun unmetered(): Ink = each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }
+    fun unmetered(): Ink = each { it }
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())
@@ -200,14 +198,14 @@ data class Ink(
 
     companion object {
         /** The pages after the first on screen that may be there with it. */
-        private const val ON_SCREEN = 3
+        private const val ON_SCREEN = 4
 
         /** Why no Blob comes, whichever it is. */
         private val ANY_BLOB = setOf(Reason.NOT_PAIRED, Reason.OFFLINE, Reason.UNAUTHORIZED, Reason.OTHER_HUB, Reason.NO_ROOM)
 
         /** Of several reasons on one page the least is told: what the user can act on first, what passes by itself last. */
         private fun rank(why: Missing): Int = when (why) {
-            is Missing.Unavailable -> 0
+            is Missing.Unavailable -> 5
             Missing.TooMuch -> 1
             Missing.Unreadable -> 2
             Missing.NotDrawn -> 3
@@ -268,5 +266,5 @@ private fun textOf(said: Ink.Said): String {
     }
     val reason = (said.why as? Ink.Missing.Unavailable)?.reason ?: return stringResource(text)
     // The words of the material's own page tell to open it again, which is not what helps here.
-    return stringResource(text, stringResource(if (reason == Reason.CLEARED) R.string.pdf_ink_cleared else reasonText(reason)))
+    return stringResource(text, stringResource(reasonText(reason)))
 }
