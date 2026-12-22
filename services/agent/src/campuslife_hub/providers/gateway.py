@@ -9,9 +9,9 @@ decision 30). The answer appends provider_result with what was used and what it 
 1. A job_key that already made an Artifact calls nothing (AlreadyMade): what a job made is not bought twice (D4).
 2. The effective policy of the inputs (policy.traced; no input is a ValueError). A payload that holds the name of a
    course or of its lectures names the course as an input too (item:<id>), so the course's default is judged with the
-   files, in the transaction that records the send (#228 decision 3); names_go says beforehand whether it would pass. blocked goes nowhere, so
-   it is policy_blocked before anything else is looked at; a provider inside the Hub takes local_only; an external one
-   takes only cloud_allowed and only when allowed.
+   files, in the transaction that records the send (#228 decision 3); names_go says beforehand whether it would pass.
+   blocked goes nowhere, so it is policy_blocked before anything else is looked at; a provider inside the Hub takes
+   local_only; an external one takes only cloud_allowed and only when allowed.
 3. Something to send to: a route, an adapter and, for an external provider, a key it can use (not_set_up otherwise).
    The key is read only once the inputs may go, and a key file that cannot be used, a copy from another user or
    machine, is not set up too: the job waits for the key to be stored again rather than failing its attempts away.
