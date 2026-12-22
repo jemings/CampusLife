@@ -20,6 +20,7 @@
   into the prompt, so the only marks the model sees are the ones the Hub wrote. A footnote mark [^...] the model writes
   is taken out of the answer and counted with the refused marks: a Note's [^n] says ref n holds its evidence, and only
   the citations the Hub checked write one.
+- An answer the provider did not finish (Reply.cut) says so (CUT), on the page and in the Note.
 - With no route or no adapter for generate nothing is searched (NotSetUp): the policy count would otherwise hide why.
   An Artifact or its body gone between the search and the call (a purge) is MaterialChanged.
 - The answer is not stored. Saving it as a Note makes a create of a note whose body marks each cited block [^n] and
@@ -40,7 +41,7 @@ from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
 from .item_form import derived, normalized
-from .providers import Capability, Prompt, Route
+from .providers import Capability, Cut, Prompt, Route
 from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .search.index import INDEXED_ARTIFACT_TYPES, Hit, Query
 from .search.scope import Filter
@@ -54,6 +55,12 @@ EVIDENCE = 8
 BLOCK_CHARS = 4000
 """The most of one block's text a prompt holds; a longer one is cut there."""
 MAX_OUTPUT_TOKENS = 1024
+CUT = {
+    Cut.OUTPUT_LIMIT: "잘린 답입니다: 출력 상한에 닿아 끝까지 쓰이지 않았습니다.",
+    Cut.CONTENT_FILTER: "잘린 답입니다: provider의 내용 필터가 중간에 멈췄습니다.",
+    Cut.UNFINISHED: "잘린 답입니다: provider가 끝까지 쓰지 않았습니다.",
+}
+"""What the page and a Note say of an answer that is not whole."""
 NOT_FOUND = "자료에서 찾지 못함"
 CITING = (
     "After each statement, write the mark of each block it rests on exactly as the block is given, one mark to a "
@@ -106,6 +113,8 @@ class Answer:
     dropped: int
     """Marks taken out: not the alias of a block this prompt held."""
     excluded: int
+    cut: Cut | None
+    """Why the text ends before the model was done with it; None: it is whole."""
 
 
 @dataclass(frozen=True)
@@ -191,7 +200,7 @@ def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allow
     return Prompt(INSTRUCTIONS, f"Question: {citations.unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
 
 
-def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
+def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None) -> Answer:
     """The answer with each mark resolved against the blocks held, and each that does not resolve taken out, as is
     each footnote mark the model wrote; a "[^" left over is spaced apart so no Note reads it as one."""
     text, dropped = citations.unfootnoted(text)
@@ -214,7 +223,7 @@ def answer_of(text: str, held: citations.Allowed, excluded: int) -> Answer:
     kept += text[start:]
     if kept or not pieces:
         pieces.append((kept, None))
-    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded)
+    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded, cut)
 
 
 async def answered(
@@ -231,7 +240,7 @@ async def answered(
         return Withheld(made, excluded)
     if isinstance(made, AlreadyMade):
         raise RuntimeError(f"{key} names a job that made Artifacts; a request outside the job runner makes none")
-    return answer_of(made.reply.text, held, excluded)
+    return answer_of(made.reply.text, held, excluded, made.reply.cut)
 
 
 async def ask(
@@ -257,9 +266,11 @@ async def ask(
 
 
 def note_body(answer: Answer) -> str:
-    """The answer as a Note's body: each cited block marked [^n] where its ref has Locators to point to."""
+    """The answer as a Note's body: each cited block marked [^n] where its ref has Locators to point to, and before it
+    that it was cut, when it was."""
     pointed = {cited.number for cited in answer.cited if cited.locators}
-    return "".join(text + (f"[^{number}]" if number in pointed else "") for text, number in answer.pieces)
+    text = "".join(text + (f"[^{number}]" if number in pointed else "") for text, number in answer.pieces)
+    return text if answer.cut is None else f"{CUT[answer.cut]}\n\n{text}"
 
 
 def note_refs(answer: Answer) -> list[dict]:

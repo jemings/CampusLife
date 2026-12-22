@@ -72,7 +72,7 @@ from .image_time import LOW, image_time
 from .ingest import REPROCESS, CaptureView
 from .item_form import derived
 from .jobs import Blocked, Failed, Finished, Job, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
-from .providers import Audio, Capability, Image, Prompt, Route
+from .providers import Audio, Capability, Image, Prompt, Route, text_even_if_cut
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied, ProviderGateway
 from .store import Entity, EntityRef
@@ -1484,7 +1484,7 @@ class Lectures:
                 return answered.blocked()
             if isinstance(answered, AlreadyMade):
                 return Succeeded()
-            heard[index] = _Heard(_text(answered.reply.text), answered.route)
+            heard[index] = _Heard(_text(text_even_if_cut(answered.reply)), answered.route)
             await asyncio.to_thread(_keep_heard, kept, index, piece, heard[index])
         spans = [(offset + piece.start_ms, offset + piece.end_ms, heard[index].text) for index, piece in enumerate(cut)]
         if window is not None:
@@ -1513,7 +1513,7 @@ class Lectures:
             return answered.blocked()
         if isinstance(answered, AlreadyMade):
             return Succeeded()
-        text = _text(answered.reply.text)
+        text = _text(text_even_if_cut(answered.reply))
         blocks = [{"id": block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [_whole(sha256)]}] if text else []
         return await _recorded(context, job, IMAGE_DESCRIPTION, {"v": 1, "blocks": blocks}, "artifact/body", route=answered.route)
 
@@ -1567,7 +1567,7 @@ class Lectures:
                         return answered.blocked()
                     if isinstance(answered, AlreadyMade):
                         return Succeeded()
-                    read[page] = _text(answered.reply.text)
+                    read[page] = _text(text_even_if_cut(answered.reply))
                     await asyncio.to_thread(_keep_read, work / READ_PAGES, page, read[page], route)
         finally:
             shutil.rmtree(drawing, ignore_errors=True)
@@ -1620,7 +1620,7 @@ class Lectures:
         if isinstance(answered, AlreadyMade):
             return Succeeded()
         try:
-            written = json.loads(answered.reply.text)
+            written = json.loads(text_even_if_cut(answered.reply))
         except ValueError:
             return Failed("the model's note is not JSON")
         if not isinstance(written, Mapping) or not isinstance(written.get("blocks"), list) or not isinstance(written.get("suggestions"), list):

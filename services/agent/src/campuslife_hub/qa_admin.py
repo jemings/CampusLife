@@ -166,11 +166,12 @@ def answer_html(admin: Admin, title: str, answer: qa.Answer, cited: str, *, of: 
         f'<p class="warning">Took out {answer.dropped} citation mark{"s" if answer.dropped != 1 else ""} the Hub could not check '
         f"against the blocks this {of} sent.</p>" if answer.dropped else ""
     )
+    cut = f'<p class="warning">{qa.CUT[answer.cut]}</p>' if answer.cut is not None else ""
     if answer.cited:
-        save = saving + _note_form(admin, title, answer, seed or new_id())
+        save = cut + saving + _note_form(admin, title, answer, seed or new_id())
     else:
         save = '<p class="warning">Hub가 확인한 근거가 없습니다: the answer cites none of the blocks sent, so it is not saved as a Note.</p>'
-    return f'<p class="answer">{written}</p>{dropped}{cited}{excluded_html(answer.excluded)}{save}'
+    return f'{cut}<p class="answer">{written}</p>{dropped}{cited}{excluded_html(answer.excluded)}{save}'
 
 
 def _confirmation(asking: _Asking, withheld: qa.Withheld) -> Response:
@@ -219,7 +220,8 @@ async def _shown(admin: Admin, asking: _Asking, made: qa.Answer | qa.NotFound | 
         case qa.Withheld(denied=denied, excluded=excluded):
             return page("Not asked", f"{_asked(question)}<p>Nothing was sent: {escape(denied.detail)}.</p>{excluded_html(excluded)}")
     cited = await admin.core.db.read(lambda snap: citations_html(snap, made))
-    return page("Answer", _asked(question) + answer_html(admin, question, made, cited))
+    again = _again(asking) if made.cut is not None else ""
+    return page("Answer", _asked(question) + answer_html(admin, question, made, cited) + again)
 
 
 def no_gateway() -> Response:
