@@ -65,9 +65,9 @@ public final class AgendaModel: @unchecked Sendable {
         }
     }
 
-    /// A press on some keys of an Item, as it is kept once its write was not stored. It ends with the next press of that Item, and
-    /// once the Item shows what was asked or is gone: then nothing the user wants is lost. So a check does once the Item is
-    /// cancelled, as its row takes no press.
+    /// A press on some keys of an Item, as it is kept once its write was not stored. It ends with the next press of that
+    /// Item, and once the Item shows what was asked or is gone: then nothing the user wants is lost. So a check does once the
+    /// Item is cancelled, as its row takes no press.
     struct Failure: Sendable {
         let itemID: String
         let press: Press
