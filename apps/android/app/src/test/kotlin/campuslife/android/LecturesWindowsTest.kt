@@ -119,7 +119,9 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
 
     private fun listen() {
         openLecture()
-        val list = if (twoPanes) LECTURE_MATERIALS else LECTURE_PAGE
+        // A window made tall may have two panes where the one it was made of has one.
+        val beside = compose.onAllNodes(hasTestTag(LECTURE_MATERIALS)).fetchSemanticsNodes().isNotEmpty()
+        val list = if (beside) LECTURE_MATERIALS else LECTURE_PAGE
         val row = hasContentDescription(app.getString(R.string.lectures_listen_named, app.getString(R.string.lectures_recording, "2026-03-02 10:00")))
         compose.waitUntil(TIMEOUT) { app.graph.lectures.detail.value?.recordings?.isNotEmpty() == true }
         compose.onNodeWithTag(list).performScrollToNode(row)

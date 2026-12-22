@@ -515,7 +515,7 @@ class LecturesListenTest {
 
     private companion object {
         const val TIMEOUT = 10_000L
-        const val TAKEN = "2026-03-02T01:00:00Z"
+        const val TAKEN = "2026-03-02T01:00:00.000Z"
         val A = "a1".repeat(32)
         val B = "b1".repeat(32)
         val C = "c1".repeat(32)

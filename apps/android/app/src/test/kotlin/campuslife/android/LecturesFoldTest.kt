@@ -1,5 +1,6 @@
 package campuslife.android
 
+import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -33,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -80,6 +82,7 @@ class LecturesFoldTest {
     /** #179 decision 4: what plays stops as it is left, and a fold does not leave it. */
     @Test
     fun `a recording plays on through a fold, and stops as another destination or another app shows, or the phone records`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         val sounds = Sounds()
         ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, openSound = sounds::open)))
         runBlocking(Dispatchers.IO) { LectureRows.put(app) }
