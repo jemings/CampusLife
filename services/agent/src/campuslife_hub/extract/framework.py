@@ -32,18 +32,19 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import artifacts, jobs, media, renditions, store
+from ..blobs import let_go
 from ..db import Snapshot, Tx
 from ..identity import read_identity
 from ..ingest import REPROCESS, CaptureView, FileStatus, enqueue_held
 from ..jobs import Failed, Finished, Job, JobSpec, OutcomeCode, Pipeline, Succeeded
-from ..artifacts import WEB_SNAPSHOT
+from ..artifacts import WEB_SNAPSHOT, InvalidArtifact
 from ..store import Entity, EntityRef
 from . import bodies, sniff
 from .extractors import Extractor
@@ -147,6 +148,31 @@ def identified_sources(runner: Tx | Snapshot, identify_version: str) -> list[Sou
     )
 
 
+async def _keep(context: JobContext, stored: bytes | Path, record: Callable[[Tx, str], object]) -> None:
+    """Store what a job made and record it. A purge since the job read its Blob refuses the record, before it writes
+    anything; then what was made of what the purge took is removed too."""
+    content = await (context.blobs.put_file(stored) if isinstance(stored, Path) else context.blobs.put_bytes(stored))
+    try:
+        await context.db.write(lambda tx: record(tx, content.sha256))
+    except InvalidArtifact:
+        await context.db.write(lambda tx: let_go(tx, content.sha256))
+        await context.blobs.collect_let_go(content.sha256)
+        raise
+
+
+async def _to_its_end(work: Coroutine[object, object, None]) -> None:
+    """Await work; a handler cancelled meanwhile, as a purge cancels one, ends only after it, so that no file is left that
+    nothing names."""
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()
+        raise
+
+
 async def run_on_blob(
     job: Job, context: JobContext, request: dict, made: Callable[[str, dict], tuple[bytes | Path, Callable[[Tx, str], object]]],
     limits: Limits, *, whole: bool = True,
@@ -175,8 +201,7 @@ async def run_on_blob(
             return unsafe(str(error))
         except bodies.Rejected as error:
             return Failed(f"the child's result breaks the contract: {error}")
-        content = await (context.blobs.put_file(stored) if isinstance(stored, Path) else context.blobs.put_bytes(stored))
-        await context.db.write(lambda tx: record(tx, content.sha256))
+        await _to_its_end(_keep(context, stored, record))
         return Succeeded(OutcomeCode.PARTIAL if judged.partial else None)
     finally:
         shutil.rmtree(work, ignore_errors=True)

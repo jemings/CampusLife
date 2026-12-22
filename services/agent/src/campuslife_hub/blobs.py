@@ -60,6 +60,8 @@ COLLECTABLE = "SELECT sha256 FROM blobs WHERE stored_at < ?" + "".join(
 )
 LONG_COLLECTABLE = "1970-01-01T00:00:00.000Z"
 """The stored_at of a Blob the next collection takes, unless a row names it by then."""
+_ANY_TIME = "~"
+"""Later than every instant, as SQLite orders them."""
 STAGING_SUFFIX = ".part"
 CHUNK_NAME = re.compile(r"0|[1-9][0-9]*")
 READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
@@ -195,6 +197,12 @@ def _stored_blob(runner: Tx | Snapshot, sha256: str) -> StoredBlob | None:
 
 def _restart_collection_clock(tx: Tx, sha256: str) -> None:
     tx.execute("UPDATE blobs SET stored_at = ? WHERE sha256 = ?", (now_instant(), sha256))
+
+
+def let_go(tx: Tx, sha256: str) -> None:
+    """Leave a Blob the Hub just made to the next collection, or to collect_let_go, unless a row names it. An app that had
+    sent the same bytes and not yet named them is asked for them again (Retry)."""
+    tx.execute(f"UPDATE blobs SET stored_at = ? WHERE sha256 = ? AND sha256 IN ({COLLECTABLE})", (LONG_COLLECTABLE, sha256, _ANY_TIME))
 
 
 def _end_sessions(tx: Tx, where: str, params: Sequence[object]) -> list[str]:
@@ -622,8 +630,7 @@ class BlobStore:
             return stored
         except NoUploadSession:
             await self.discard_uploads([session.id])
-            async with self.removals:
-                await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME))
+            await self.collect_let_go(sha256)
             raise
         await self.discard_uploads([session.id])
         return stored
@@ -705,6 +712,11 @@ class BlobStore:
 
     async def _collect(self, sha256: str, cutoff: str) -> list[KeptLeftover]:
         return await self._take_out(sha256, lambda tx: tx.execute(f"{COLLECTABLE} AND sha256 = ?", (cutoff, sha256)).fetchone() is not None)
+
+    async def collect_let_go(self, sha256: str) -> list[KeptLeftover]:
+        """Collect one Blob now if it is due, as let_go makes one."""
+        async with self.removals:
+            return await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME))
 
     async def discard(self, sha256: str) -> list[KeptLeftover]:
         """Remove the file of a Blob whose row a purge deleted (U2); a Blob stored again since keeps its file.
