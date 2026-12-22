@@ -619,6 +619,79 @@ class RecordingsTest {
     }
 
     @Test
+    fun `a recording that fails as it starts, with sound, is sealed though its journal fails to be read`() {
+        val course = campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED))
+        recorder.onceOpen = { assertTrue(File(it.parentFile, "recording.json").setReadable(false)) }
+        recorder.failOnceRunning = IOException("the recorder failed as it started")
+
+        assertThrows(IOException::class.java) { recordings.start(course) }
+
+        assertEquals(emptyList<String>(), recordings.unsealed.value)
+        val capture = captureCommits().single().capture
+        assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
+        assertEquals(listOf(START, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
+        assertFalse(File(root, capture.id).exists())
+    }
+
+    @Test
+    fun `a dead recording that holds photos alone and whose journal fails to be read keeps them, and is sealed whole once it reads again`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
+        photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+        val timeline = journalTimeline(id)
+        assertTrue(journal(id).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(Seal.OPEN, captures.sealOf(id))
+        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(listOf(id), next.unsealed.value)
+        assertTrue(File(root, id).isDirectory)
+
+        assertTrue(journal(id).setReadable(true))
+        val later = nextProcess()
+        later.recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals(id, capture.id)
+        assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.role to it.cloudPolicy })
+        assertEquals(timeline, capture.timeline)
+        assertEquals(emptyList<String>(), later.unsealed.value)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
+    fun `a dead recording sealed partway whose journal fails to be read is not sealed, and goes on whole once it reads again`() {
+        val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
+        recorder.write("abc")
+        recorder.rotate()
+        recorder.write("de")
+        val timeline = journalTimeline(id)
+        // The process died after the first segment was added and before the seal.
+        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.CLOUD_ALLOWED, seq = 0))
+        assertTrue(journal(id).setReadable(false))
+
+        val next = nextProcess()
+        next.recover()
+
+        assertEquals(Seal.OPEN, captures.sealOf(id))
+        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(listOf(id), next.unsealed.value)
+        assertEquals(1, captures.fileCount(id))
+
+        assertTrue(journal(id).setReadable(true))
+        nextProcess().recover()
+
+        val capture = captureCommits().single().capture
+        assertEquals(
+            listOf(Segment(ABC_SHA, 0, CloudPolicy.CLOUD_ALLOWED), Segment(DE_SHA, 1, CloudPolicy.CLOUD_ALLOWED)),
+            capture.attachments.map { Segment(it.blobSha256, it.seq, it.cloudPolicy) },
+        )
+        assertEquals(timeline, capture.timeline)
+        assertFalse(File(root, id).exists())
+    }
+
+    @Test
     fun `the folder of a sealed recording is deleted though its journal fails to be read`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
         recorder.write("abc")
@@ -1252,6 +1325,9 @@ class RecordingsTest {
         /** Thrown by a start that has written sound already. */
         var failOnceRunning: Exception? = null
         var beforeOpen: (File) -> Unit = {}
+
+        /** Told each file after the journal has it. */
+        var onceOpen: (File) -> Unit = {}
         var stopGate: CountDownLatch? = null
         val stopping = CountDownLatch(1)
         private lateinit var listener: SegmentRecorder.Listener
@@ -1268,6 +1344,7 @@ class RecordingsTest {
             current = first
             beforeOpen(first)
             listener.onSegmentOpened(first)
+            onceOpen(first)
             failOnceRunning?.let {
                 write("abc")
                 throw it
