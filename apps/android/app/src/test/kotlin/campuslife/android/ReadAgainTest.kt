@@ -154,6 +154,21 @@ class ReadAgainTest {
     }
 
     @Test
+    fun `an editor left with nothing changed is told of nowhere, though its card is gone`() = inApp(CARD, OTHER_CARD) { scenario ->
+        compose.goTo(Destination.INBOX)
+        waitFor(FIRST)
+        edit(FIRST)
+        readAgain()
+        waitForNo(SECOND)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+        page(OTHER_CARD, last = true)
+        waitFor(SECOND)
+
+        compose.onNodeWithText(app.getString(R.string.inbox_edit_gone, FIRST)).assertDoesNotExist()
+    }
+
+    @Test
     fun `an Item being made is told above the cards while its capture is not here, to be dropped`() = inApp(HubRows.capture(3, "칠판 사진"), OTHER_CARD) {
         compose.goTo(Destination.INBOX)
         waitFor("칠판 사진")
@@ -184,6 +199,20 @@ class ReadAgainTest {
         field("고친 이름").assertExists()
     }
 
+    @Test
+    fun `a course being typed is dropped from its line while its row is not here yet`() = inApp(COURSE, OTHER_COURSE) { scenario ->
+        openCourse()
+        readAgain()
+        waitForNo("선형대수")
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        val line = app.getString(R.string.campus_edit_awaited, "고친 이름")
+        waitFor(line)
+
+        press(R.string.told_discard_named, "고친 이름")
+
+        compose.onNodeWithText(line).assertDoesNotExist()
+    }
+
     /** The button says so, and it is the way out when nothing more is read. */
     @Test
     fun `a course being typed is dropped by 취소 while its row is not here yet`() = inApp(COURSE, OTHER_COURSE) {
@@ -203,13 +232,11 @@ class ReadAgainTest {
     /** The process before was killed between two pages: the course is here and its term is not. */
     @Test
     fun `a course whose term may only not be here yet does not say it is deleted, and is stored`() = inApp(TERM_COURSE) {
-        compose.goTo(Destination.CAMPUS)
-        waitFor("자료구조")
-        compose.onNode(hasText("자료구조") and hasClickAction()).performScrollTo().performClick()
-        compose.waitForIdle()
+        openCourse()
 
         compose.onNodeWithText(text(R.string.campus_term_gone)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsEnabled()
+        compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsEnabled().performClick()
+        waitUntil { "고친 이름" in sentOfCourse() }
     }
 
     /** As offline since the app started: no pull has ended, and the deletion is this device's. */
@@ -248,6 +275,10 @@ class ReadAgainTest {
         field("자료구조").performTextReplacement("고친 이름")
         compose.waitForIdle()
     }
+
+    /** The last Mutation of the course the Outbox holds. */
+    private fun sentOfCourse(): String =
+        runBlocking(Dispatchers.IO) { app.graph.db.outbox().lastOf("item", HubRows.id(6))?.body.orEmpty() }
 
     /** The Hub answered that its epoch changed: the cache is empty, and stays so until the uploads and the pushes are through. */
     private fun readAgain() = onStore { app.graph.store.epochChanged(EPOCH_2) }

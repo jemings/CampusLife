@@ -107,7 +107,7 @@
     <string name="campus_gone">다른 곳에서 지워져 고친 것을 저장할 수 없습니다.</string>
     <string name="campus_edit_gone">‘%1$s’ 항목은 다른 곳에서 지워져 고치던 것을 저장할 수 없습니다.</string>
     <string name="campus_edit_lost">‘%1$s’에 한 것을 저장하지 못했습니다. 열면 적은 것이 그대로 있습니다.</string>
-    <string name="campus_edit_awaited">‘%1$s’에 적던 것이 있습니다. Hub에서 다시 받으면 이어서 고칠 수 있습니다.</string>
+    <string name="campus_edit_awaited">‘%1$s’에 적던 것이 있습니다. Hub에서 다시 받으면 저장할 수 있습니다.</string>
     <string name="campus_awaited">Hub에서 다시 받는 중이라 아직 저장할 수 없습니다. 적은 것은 그대로 있습니다.</string>
     <string name="campus_term_gone">고른 학기가 지워졌습니다. 다른 학기나 ‘없음’을 고르면 저장할 수 있습니다.</string>
     <string name="campus_edit_kept">적던 것이 있습니다. 누르면 그대로 돌아옵니다.</string>
