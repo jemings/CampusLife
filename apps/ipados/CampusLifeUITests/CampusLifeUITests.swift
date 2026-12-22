@@ -44,6 +44,11 @@ final class CampusLifeUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// The button itself: one in a bar sits in an element of the same identifier, which counts as enabled whatever it is.
+    func button(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        app.buttons.matching(identifier: identifier).firstMatch
+    }
+
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
     func showing(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -307,7 +312,7 @@ final class CampusLifeUITests: XCTestCase {
         check.tap()
         XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch.tap()
-        expect(app, progress(app), "the Item does not open")
+        expect(app, button(app, "item.progress"), "the Item does not open")
         expectProgress(app, "끝냄")
 
         open(app, section: "inbox")
@@ -320,11 +325,6 @@ final class CampusLifeUITests: XCTestCase {
         let title = element(app, "item.title")
         XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the made Item does not open")
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
-    }
-
-    /// The button that opens the choices of the progress on an Item's screen; the picker's title may have its identifier too.
-    func progress(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(identifier: "item.progress").firstMatch
     }
 
     /// The picker of the progress shows name, on the button itself or on a text in it.
@@ -447,8 +447,9 @@ final class CampusLifeUITests: XCTestCase {
     func testATasksProgressAndRemindersAreEditedOnItsScreen() {
         let app = launch()
         openTask(app)
-        expect(app, progress(app), "no progress to choose")
-        progress(app).tap()
+        let progress = button(app, "item.progress")
+        expect(app, progress, "no progress to choose")
+        progress.tap()
         let blocked = app.buttons["막힘"]
         expect(app, blocked, "the choices do not open")
         blocked.tap()
@@ -653,7 +654,7 @@ final class CampusLifeUITests: XCTestCase {
 
         expect(app, element(app, "accept.decided"), "the editor does not say that the card was decided")
         XCTAssertTrue((title.value as? String ?? "").contains(" 2"), "the edits are gone")
-        XCTAssertFalse(element(app, "accept.send").isEnabled)
+        XCTAssertFalse(button(app, "accept.send").isEnabled)
         element(app, "accept.close").tap()
         let discard = showing(app, "버리기")
         expect(app, discard, "the editor does not ask")
@@ -899,7 +900,7 @@ final class CampusLifeUITests: XCTestCase {
         pick.tap()
 
         XCTAssertTrue(element(app, "accept.due_at").waitForExistence(timeout: Self.wait), "no date after 날짜 고르기")
-        let send = element(app, "accept.send")
+        let send = button(app, "accept.send")
         XCTAssertTrue(send.isEnabled)
         send.tap()
         XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
