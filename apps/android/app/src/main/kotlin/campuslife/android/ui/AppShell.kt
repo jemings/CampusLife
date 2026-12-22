@@ -70,7 +70,7 @@ fun AppShell(
     content: @Composable () -> Unit,
 ) {
     NavigationSuiteScaffold(
-        navigationSuiteType = if (WindowInsets.isImeVisible && !layout.rail) NavigationSuiteType.None else layout.navigation,
+        navigationSuiteType = layout.navigation,
         navigationItems = {
             if (layout.rail) {
                 RailItems(layout, shown, onGo, awaiting)
@@ -95,7 +95,6 @@ fun AppShell(
 private fun RailItems(layout: AppLayout, shown: Destination, onGo: (Destination) -> Unit, awaiting: Int) {
     val scroll = rememberScrollState()
     val selected = remember { BringIntoViewRequester() }
-    LaunchedEffect(shown, scroll.viewportSize) { selected.bringIntoView() }
     // A screen reader counts the places that are a group's own children, so the group is this column, not the rail around it.
     Column(Modifier.selectableGroup().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
         for (each in Destination.entries) {
@@ -139,7 +138,7 @@ private fun TopRow(shown: Destination, onGo: (Destination) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            stringResource(shown.label),
+            stringResource(Destination.HOME.label),
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
         )
