@@ -266,7 +266,7 @@ class InboxPanesTest {
         compose.onNodeWithText(decision).assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차 판서")
-        compose.onNodeWithText(text(R.string.kind_note)).performScrollTo().performClick()
+        compose.onNode(hasText(text(R.string.kind_note)) and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
         val made = context.getString(R.string.inbox_make_lost, "3주차 판서")
         waitFor(made)

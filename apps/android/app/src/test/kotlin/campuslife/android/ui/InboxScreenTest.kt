@@ -467,7 +467,9 @@ class InboxScreenTest {
             compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
         }
 
-        waitFor(text(R.string.inbox_edit_not_sent))
+        // No accept can be sent any more, and what was typed is there to read.
+        waitFor(text(R.string.inbox_gone))
+        compose.onNodeWithText("과제 2 (수정)", substring = true).assertExists()
         assertEquals(listOf("suggestion.dismiss" to id), sent().map { it.op to it.entityId })
     }
 
@@ -704,19 +706,15 @@ class InboxScreenTest {
 
     @Test
     fun `the notice of an edited accept not sent shows within the screen`() {
-        val gate = Gate()
-        val held = store.scope(gate)
-        val id = cached(suggestion(create("과제 2")))
-        val model = InboxModel(Review(db, SEOUL), held)
+        cached(suggestion(create("과제 2")))
+        val model = model()
         compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
+        store.fillDisk()
 
-        gate.holding {
-            assertEquals(true, runBlocking(Dispatchers.IO) { Review(db, SEOUL).dismiss(id) })
-            compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-        }
+        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
 
         waitFor(text(R.string.inbox_edit_not_sent))
         val top = compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).fetchSemanticsNode().positionInRoot.y

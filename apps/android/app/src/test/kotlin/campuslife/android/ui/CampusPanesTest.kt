@@ -7,8 +7,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -208,8 +210,8 @@ class CampusPanesTest {
 
         compose.onNodeWithContentDescription(context.getString(R.string.told_open_named, "고친 이름")).performClick()
         compose.waitForIdle()
-        title("고친 이름").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.campus_notice_failed)).assertExists()
+        compose.onNodeWithText(text(R.string.campus_notice_failed)).assertIsDisplayed()
+        title("고친 이름").performScrollTo().assertIsDisplayed()
         assertEquals(emptyList<Throwable>(), uncaught.toList())
     }
 
@@ -268,7 +270,8 @@ class CampusPanesTest {
         show(TWO_PANES)
         press(FIRST)
 
-        assertTrue(row(TERM).fetchSemanticsNode().size.height >= 48)
+        val term = compose.onNode(hasText(TERM) and hasClickAction() and hasAnyAncestor(hasTestTag(LIST_PANE)))
+        assertTrue(term.fetchSemanticsNode().size.height >= 48)
         compose.assertTouchAreasApart()
     }
 

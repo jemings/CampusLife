@@ -61,7 +61,7 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
         RuntimeEnvironment.setFontScale(2f)
         inApp(window) {
             compose.goTo(Destination.INBOX)
-            waitFor(NOTE)
+            waitForInbox()
             compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText(text(R.string.inbox_make)))
             compose.onNodeWithText(text(R.string.inbox_make)).assertIsDisplayed()
             open(Destination.INBOX)
@@ -104,7 +104,7 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
     }
 
     private fun open(destination: Destination) {
-        waitFor(titleIn(destination))
+        if (destination == Destination.INBOX) waitForInbox() else waitFor(titleIn(destination))
         when (destination) {
             Destination.INBOX -> {
                 compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText(text(R.string.inbox_edit)))
@@ -126,6 +126,12 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
     }
 
     private fun detail(text: String): SemanticsNodeInteraction = compose.onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
+
+    /** A list too low to hold its cards has them once it is scrolled to them. */
+    private fun waitForInbox() {
+        compose.waitUntil(TIMEOUT) { app.graph.inbox.shown.value?.cards?.isNotEmpty() == true }
+        compose.waitForIdle()
+    }
 
     private fun waitFor(text: String) {
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

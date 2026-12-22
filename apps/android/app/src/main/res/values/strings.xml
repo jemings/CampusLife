@@ -254,11 +254,11 @@
     <string name="inbox_editing">고치는 중입니다.</string>
     <string name="inbox_edit_kept">고치던 것이 있습니다. ‘고쳐서 수락’을 누르면 그대로 돌아옵니다.</string>
     <string name="inbox_edit_lost">‘%1$s’에 고친 수락을 보내지 못했습니다. 열면 고친 것이 그대로 있습니다.</string>
-    <string name="inbox_edit_gone">‘%1$s’ 제안은 다른 곳에서 결정되었거나 사라져 고치던 것을 보낼 수 없습니다.</string>
-    <string name="inbox_gone">이 제안은 다른 곳에서 결정되었거나 사라져 고친 것을 보낼 수 없습니다.</string>
+    <string name="inbox_edit_gone">‘%1$s’ 제안은 이미 결정되었거나 사라져 고치던 것을 보낼 수 없습니다.</string>
+    <string name="inbox_gone">이 제안은 이미 결정되었거나 사라져 고친 것을 보낼 수 없습니다.</string>
     <string name="inbox_decision_lost">‘%1$s’의 결정을 저장하지 못했습니다. 다시 누르세요.</string>
     <string name="inbox_make_lost">‘%1$s’ 항목을 저장하지 못했습니다. 다시 누르세요.</string>
-    <string name="inbox_capture_gone">제목을 적던 수집이 다른 곳에서 정리되었거나 사라져 ‘%1$s’ 항목을 만들지 않았습니다.</string>
+    <string name="inbox_capture_gone">제목을 적던 수집이 이미 정리되었거나 사라져 ‘%1$s’ 항목을 만들지 않았습니다.</string>
     <string name="inbox_on">켬</string>
     <string name="inbox_off">끔</string>
     <string name="inbox_relation">관계 추가: %1$s → %2$s (%3$s)</string>

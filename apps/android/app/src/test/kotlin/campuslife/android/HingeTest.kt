@@ -226,7 +226,9 @@ class HingeTest {
             .map { node -> mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single() }
         assertTrue(texts.isNotEmpty())
         assertEquals(emptyList<String>(), texts.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }.map { it.layoutInput.text.text })
-        val narrow = compose.onAllNodes(hasClickAction() and inPane).fetchSemanticsNodes().filter { it.touchBoundsInRoot.width < 48f }
+        // What is scrolled out of sight takes no touch, and has its size.
+        val narrow = compose.onAllNodes(hasClickAction() and inPane).fetchSemanticsNodes()
+            .filter { (if (it.touchBoundsInRoot.isEmpty) it.size.width.toFloat() else it.touchBoundsInRoot.width) < 48f }
         assertEquals(emptyList<String>(), narrow.map { "${it.touchBoundsInRoot} ${it.config}" })
     }
 
