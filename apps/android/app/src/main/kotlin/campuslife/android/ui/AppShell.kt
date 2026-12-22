@@ -31,26 +31,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.WindowInsetsRulers
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /** The tag of the count of what waits on the user in the Inbox. */
 const val INBOX_BADGE = "inbox_badge"
@@ -102,25 +111,34 @@ fun AppShell(
  * keyboard scrolls only around what has focus, and a line may have nothing that takes it, so the area does while there is
  * more of it.
  *
- * The area keeps how far it is scrolled as its lines change, which would leave one that begins at the top above what is in
- * sight. So it goes up for that one, and for no other change: not for a line that says something else.
+ * The area keeps how far it is scrolled as its lines change, which would leave one that begins out of sight. So it goes to
+ * the top for one that begins there, and with [each] to whichever begins, which a screen reader then tells of too. It moves
+ * for no other change: not for a line that says something else.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER")
 internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val scroll = rememberScrollState()
     val keys = lines.map { it.key }
     var had by rememberSaveable { mutableStateOf(keys) }
+    val tops = remember { mutableStateMapOf<String, Int>() }
     LaunchedEffect(keys) {
-        val begins = keys.isNotEmpty() && keys.first() !in had
+        val begins = (if (each) keys else keys.take(1)).firstOrNull { it !in had }
         had = keys
-        if (begins) scroll.scrollTo(0)
+        tops.keys.retainAll(keys.toSet())
+        if (begins != null) scroll.scrollTo(snapshotFlow { tops[begins] }.filterNotNull().first())
     }
     val focus = remember { MutableInteractionSource() }
     // Before it is measured its end is not known, and maxValue is not 0.
     val more = scroll.viewportSize > 0 && scroll.maxValue > 0
-    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) {
-        Column { for (line in lines) key(line.key) { line.content() } }
+    val told = if (each) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+    Box(Modifier.atMostHalf().then(told).indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) {
+        Column {
+            for (line in lines) {
+                key(line.key) {
+                    Box(Modifier.onPlaced { tops[line.key] = it.positionInParent().y.roundToInt() }) { line.content() }
+                }
+            }
+        }
     }
 }
 

@@ -80,11 +80,6 @@ class AgendaModel(
     /** The check just made, which "되돌리기" takes back; null when there is none. */
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
-    private val checkFailing = MutableStateFlow(false)
-
-    /** The last check, uncheck or 되돌리기 the store failed, as on a full disk; the row is as it was (#205). */
-    val checkFailed: StateFlow<Boolean> = checkFailing.asStateFlow()
-
     /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
     fun open(itemId: String) {
         if (opened.value != itemId) editor.clear()
@@ -94,9 +89,9 @@ class AgendaModel(
 
     /**
      * Closes what is open, the Item or the create form, as the back key does (#15 decision 19). An Item closed leaves the
-     * form it was opened over set aside.
+     * form it was opened over set aside, as does a second press that comes before the screen shows the first.
      */
-    fun close() = if (opened.value != null) closeItem() else creator.clear()
+    fun close() = if (opened.value != null) closeItem() else creator.cancel()
 
     private fun closeItem() {
         editor.clear()
@@ -106,7 +101,6 @@ class AgendaModel(
     /** The tab is left: "되돌리기" and what was being typed, on the Item screen or the create form, end with it. */
     fun leave() {
         forgetUndo()
-        checkFailing.value = false
         editor.clear()
         creator.clear()
     }
@@ -158,14 +152,14 @@ class AgendaModel(
         write(undo.itemId, undo.before, progress(Progress.COMPLETED))
     }
 
-    /** A write not stored leaves nothing to take back. */
+    /** A write not stored leaves nothing to take back, and is told as the editor's writes of the Item are (#205). */
     private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
-        checkFailing.value = false
+        editor.dismissFailed(itemId)
         scope.launch {
             val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
             if (outcome == Written.STORED) return@launch
             endUndo(itemId)
-            if (outcome == Written.FAILED) checkFailing.value = true
+            if (outcome == Written.FAILED) editor.tellFailed(itemId)
         }
     }
 

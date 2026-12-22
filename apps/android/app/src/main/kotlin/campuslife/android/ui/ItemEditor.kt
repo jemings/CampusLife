@@ -92,8 +92,9 @@ class ItemEditor(
     private val failing = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * The Items whose last write the store failed, as on a full disk, each until its next write or [dismissFailed]: neither
-     * another Item opened nor the tab left ends it, as either may come before the store has failed.
+     * The Items whose last write the store failed, as on a full disk, a check of the list's among them, each until its next
+     * write or [dismissFailed]: neither another Item opened nor the tab left ends it, as either may come before the store
+     * has failed.
      */
     val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
@@ -229,6 +230,9 @@ class ItemEditor(
 
     fun dismissFailed(itemId: String) = failing.update { it - itemId }
 
+    /** Tells of a write of [itemId] the store failed, this editor's or a check of the list's. */
+    fun tellFailed(itemId: String) = failing.update { it + itemId }
+
     private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
 
     /** What an edit of [key] pressed on [view] goes over ([own]). */
@@ -252,13 +256,13 @@ class ItemEditor(
     private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, ended: (Written) -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
-        failing.update { it - view.id }
+        dismissFailed(view.id)
         scope.launch {
             try {
                 val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }
                 if (outcome == Written.FAILED) {
                     mine.forEach { (at, kept) -> own.remove(at, kept) }
-                    failing.update { it + view.id }
+                    tellFailed(view.id)
                 }
                 ended(outcome)
             } finally {
