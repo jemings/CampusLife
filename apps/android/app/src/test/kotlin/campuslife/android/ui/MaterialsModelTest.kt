@@ -634,7 +634,8 @@ class MaterialsModelTest {
             { _, _ -> },
             {},
             store.scope(),
-        ) { named.getValue(it) }
+            { named.getValue(it) },
+        )
 
         before.cite(CitedPage(RENDITION, 0))
 
@@ -649,11 +650,11 @@ class MaterialsModelTest {
         val slow = MaterialsModel(shelf, { sha256, large ->
             asked += sha256 to large
             flowOf(Opened.Ready(file))
-        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher())) {
+        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher()), {
             reading.countDown()
             go.await()
             named.getValue(it)
-        }
+        })
         try {
             slow.cite(CitedPage(RENDITION, 0))
             reading.await()
