@@ -296,7 +296,7 @@ public struct SaveLayer: Sendable, Hashable, Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(mutationID, forKey: .mutationID)
         try container.encode(layer, forKey: .layer)
-        try container.encode(baseStrokes, forKey: .baseStrokes)
+        try container.encodeIfPresent(baseStrokes, forKey: .baseStrokes)
     }
 }
 
