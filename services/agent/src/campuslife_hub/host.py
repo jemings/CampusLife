@@ -37,7 +37,7 @@ import uvicorn
 from fastapi import APIRouter
 from starlette.types import ASGIApp
 
-from . import admin_token, devices, purge, renditions, trash
+from . import admin_token, devices, overlays, purge, renditions, trash
 from .admin import Admin, create_app
 from .admin_auth import AdminAuth
 from .backup import BackupSettings
@@ -194,6 +194,7 @@ async def _maintain(core: Core, stopping: asyncio.Event, config: HostConfig, clo
             kept = await core.blobs.expire_sessions(now) + await core.blobs.collect_garbage(now)
             await forget_old_results(core.db, now)
             await renditions.plan_rejoins(core.db, core.blobs)
+            await overlays.plan(core.db)
             for finish in await purge.finish_unfinished(core.db, core.blobs, core.purge_hooks):
                 kept += finish.kept
                 if finish.wal_kept:
