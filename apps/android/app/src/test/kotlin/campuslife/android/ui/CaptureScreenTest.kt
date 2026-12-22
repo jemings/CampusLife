@@ -14,17 +14,25 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -334,6 +342,35 @@ class CaptureScreenTest {
             test(capture, materials)
         }
     }
+
+    @Test
+    fun `a capture refused while the list is at its top is in sight at the top`() {
+        var entries by mutableStateOf(uploading(30))
+        compose.setContent { CaptureList(entries, modifier = Modifier.height(100.dp)) }
+
+        compose.runOnIdle { entries = refused(entries, "3") }
+
+        compose.onNodeWithText(context.getString(R.string.capture_transfer_needs_attention)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a list scrolled away from its top stays where it is as a capture is refused`() {
+        var entries by mutableStateOf(uploading(30))
+        compose.setContent { CaptureList(entries, modifier = Modifier.height(100.dp)) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+
+        compose.runOnIdle { entries = refused(entries, "3") }
+
+        compose.onNodeWithText(context.getString(R.string.capture_transfer_needs_attention)).assertDoesNotExist()
+    }
+
+    private fun uploading(count: Int): List<CaptureOutbox.Listed> = List(count) {
+        CaptureOutbox.Listed("$it", Origin(OriginType.MANUAL), Instant.parse("2026-03-02T01:00:00Z"), CaptureTransfer.UPLOADING)
+    }
+
+    /** As the store lists them: the ones that need the user first. */
+    private fun refused(entries: List<CaptureOutbox.Listed>, id: String): List<CaptureOutbox.Listed> =
+        entries.filter { it.id == id }.map { it.copy(transfer = CaptureTransfer.NEEDS_ATTENTION) } + entries.filterNot { it.id == id }
 
     @Test
     fun `no capture yet says so`() {

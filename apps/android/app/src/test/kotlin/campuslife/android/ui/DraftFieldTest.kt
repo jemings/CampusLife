@@ -139,6 +139,19 @@ class DraftFieldTest {
         assertEquals("1", text)
     }
 
+    /** The second refusal leaves the field as the first did, which is no change to draw it again for. */
+    @Test
+    fun `a text its owner filtered twice to what it was is not told back`() {
+        kept = { typed -> typed.filter(Char::isDigit) }
+        begin("1")
+
+        repeat(2) { ime { setComposingText("a", 1) } }
+        leave()
+
+        assertEquals(2, told.size)
+        assertEquals("1", text)
+    }
+
     @Test
     fun `a cursor moved is no typing`() {
         begin("중간 보고서")

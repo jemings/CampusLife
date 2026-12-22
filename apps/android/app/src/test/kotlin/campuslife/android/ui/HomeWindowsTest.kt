@@ -5,6 +5,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -182,6 +185,20 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         lines.requestFocus()
         repeat(5) { lines.performKeyInput { pressKey(Key.PageDown) } }
         last.assertIsDisplayed()
+    }
+
+    @Test
+    fun `a recording that begins is in sight though the status lines were scrolled`() {
+        RuntimeEnvironment.setFontScale(2f)
+        var recording by mutableStateOf<Recordings.State>(Recordings.State.Idle)
+        show(full) {
+            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+        }
+        compose.onNodeWithText(app.getString(R.string.status_to_send, 12)).performScrollTo()
+
+        compose.runOnIdle { recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY) }
+
+        compose.onNodeWithText(app.getString(R.string.record_recording, "자료구조")).assertIsDisplayed()
     }
 
     @Test
