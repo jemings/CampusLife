@@ -85,12 +85,12 @@ private data class Side(val from: Int, val to: Int) {
 /** Where what is laid out begins in the window, whose measure the hinge's place is given in. */
 private fun Placeable.PlacementScope.left(): Float = coordinates?.positionInWindow()?.x ?: 0f
 
-/** The two sides of [hinge], when it lies within [width] from [left]. */
+/** The two sides of [hinge], when any of it lies within [width] from [left]. */
 private fun parted(left: Float, width: Int, hinge: Rect?): Pair<Side, Side>? {
-    if (hinge == null) return null
-    val start = Side(0, floor(hinge.left - left).toInt())
-    val end = Side(ceil(hinge.right - left).toInt(), width)
-    return if (start.width > 0 && end.width > 0) start to end else null
+    if (hinge == null || hinge.right <= left || hinge.left >= left + width) return null
+    val start = floor(hinge.left - left).toInt().coerceAtLeast(0)
+    val end = ceil(hinge.right - left).toInt().coerceAtMost(width)
+    return Side(0, start) to Side(end, width)
 }
 
 private fun halves(width: Int): Pair<Side, Side> = Side(0, width / 2) to Side(width / 2, width)

@@ -39,6 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.WindowInsetsRulers
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,7 +64,7 @@ private val RAIL_ITEM_GAP = 4.dp
  * all; a bar holds five, and "더보기" above holds the rest beside the name of the one [shown] (decision 16). [status]
  * stays above every destination. A keyboard covers a bar as it comes, and a destination reaches down to it.
  * [content] keeps its one place here whichever way [layout] goes, so what a destination remembers stays as the window
- * changes.
+ * changes, and is given the layout as it holds in that place, between the hinge and what the rail leaves.
  */
 @Composable
 fun AppShell(
@@ -82,11 +85,14 @@ fun AppShell(
             }
         },
     ) {
+        var sides by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+        val place = Modifier.onGloballyPositioned { at -> sides = at.positionInWindow().x.let { it to it + at.size.width } }
+        val least = with(LocalDensity.current) { LEAST_PANE.toPx() }
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
-        Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current)) {
+        Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current).then(place)) {
             if (!layout.rail) TopRow(shown, onGo)
             StatusArea(status)
-            content(layout)
+            content(sides?.let { (left, right) -> layout.within(left, right, least) } ?: layout)
         }
     }
 }

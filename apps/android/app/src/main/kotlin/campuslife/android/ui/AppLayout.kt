@@ -20,8 +20,14 @@ data class AppLayout(
     /** Whether a rail at the side leads to the destinations, rather than a bar below them. */
     val rail: Boolean get() = navigation == NavigationSuiteType.WideNavigationRailCollapsed
 
-    /** Stub. */
-    fun within(left: Float, right: Float, least: Float): AppLayout = this
+    /**
+     * This layout in the place from [left] to [right] of the window: one pane there when the hinge would leave either of
+     * two less than [least], all in the window's pixels.
+     */
+    fun within(left: Float, right: Float, least: Float): AppLayout {
+        if (!twoPanes || hinge == null || hinge.right <= left || hinge.left >= right) return this
+        return if (minOf(hinge.left - left, right - hinge.right) < least) copy(twoPanes = false) else this
+    }
 
     companion object {
         /** Material's own rule: a rail from Medium width up, unless the window is low or half folded as on a table. */
@@ -32,5 +38,8 @@ data class AppLayout(
     }
 }
 
-/** Stub. */
+/**
+ * The least a hinge may leave a pane. A window of 600dp, the narrowest with two, half folded in its middle leaves the first
+ * 204 beside the rail, and that holds a destination at a font scale of 2.
+ */
 val LEAST_PANE = 200.dp
