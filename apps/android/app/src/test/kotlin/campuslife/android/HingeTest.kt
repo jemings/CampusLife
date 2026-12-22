@@ -98,6 +98,7 @@ class HingeTest {
     @Test
     fun `half folded as on a table there is a bar and one pane, and what is typed goes on through every posture`() = inApp {
         compose.goTo(Destination.AGENDA)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(AGENDA_CREATE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(AGENDA_CREATE).performClick()
         compose.onNodeWithTag(CREATE_TITLE).performTextInput("중간 ")
 

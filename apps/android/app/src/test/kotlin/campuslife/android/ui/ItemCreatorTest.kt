@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.wire.ItemData
 import java.io.IOException
 import java.time.Instant
@@ -14,12 +15,14 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
 
 /**
  * The create form's save against its store (#117 PR4 Fix 1 row 5, #205): the form stays until the Items are stored, a
  * store that fails says so on the form it was pressed on or, that form closed, on the tab, and while a save is stored
  * its form takes no typing and a second press makes nothing.
  */
+@RunWith(AndroidJUnit4::class)
 class ItemCreatorTest {
     private val scopes = mutableListOf<CoroutineScope>()
     private val stored = mutableListOf<List<ItemData>>()

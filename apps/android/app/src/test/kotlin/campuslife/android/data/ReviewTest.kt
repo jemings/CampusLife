@@ -151,7 +151,7 @@ class ReviewTest {
         assertEquals(SyncOutcome.Synced(), engine().run(false))
         val refused = sent(TransferState.REJECTED).single()
         assertEquals(listOf(id), shown().cards.map { it.suggestion.id })
-        assertEquals(Review.Decision.Refused(RejectReason.SCHEMA), shown().card(id)!!.decision)
+        assertEquals(Review.Decision.Refused(RejectReason.SCHEMA, edited = true), shown().card(id)!!.decision)
 
         assertTrue(review.accept(id))
         val again = sent().single()

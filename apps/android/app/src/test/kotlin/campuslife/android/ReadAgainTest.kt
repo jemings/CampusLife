@@ -112,8 +112,8 @@ class ReadAgainTest {
         compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsNotEnabled()
 
         page(COURSE, last = true)
-        waitFor("자료구조")
-        compose.onNodeWithText(text(R.string.campus_awaited)).assertDoesNotExist()
+        waitUntil { compose.onAllNodesWithText(text(R.string.campus_awaited)).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(text(R.string.campus_gone)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.campus_save)).performScrollTo().assertIsEnabled()
     }
 
