@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -23,6 +24,7 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.campus.Campus
 import campuslife.android.record.Recordings
+import campuslife.android.ui.CREATE_TITLE
 import campuslife.wire.CourseFields
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
@@ -123,20 +125,43 @@ class AppShellTest {
         }
     }
 
+    /** A screen's own text and a model's: both outlive the field they are typed in. */
     @Test
-    fun `what is typed and where stay as the keyboard takes the bar's place and gives it back`() {
+    fun `typing goes on where it was left as the window unfolds`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.LINK)
+            compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
+            compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo().performTextInput("https://laptop")
+            scenario.unfold()
+            compose.onNode(hasSetTextAction() and hasText("https://laptop")).performScrollTo().performTextInput(".example.invalid")
+            compose.waitForIdle()
+            compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertExists()
+
+            scenario.onActivity { app.graph.agenda.creator.start() }
+            compose.goTo(Destination.AGENDA)
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("중간 ")
+            RuntimeEnvironment.setQualifiers(FOLDED)
+            scenario.recreate()
+            compose.waitForIdle()
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("보고서")
+            compose.waitForIdle()
+            assertEquals("중간 보고서", app.graph.agenda.creator.form.value?.draft?.title)
+        }
+    }
+
+    @Test
+    fun `what is typed and where stay as the keyboard comes over the bar and goes`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(Destination.LINK)
             compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
             compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo()
                 .performTextInput("https://laptop.example.invalid")
 
-            for ((height, places) in listOf(300 to 0, 0 to 5)) {
+            for (height in listOf(300, 0)) {
                 scenario.keyboard(height)
                 compose.waitForIdle()
 
                 compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertIsFocused()
-                compose.onAllNodes(isPlace).assertCountEquals(places)
             }
         }
     }

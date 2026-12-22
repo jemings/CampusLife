@@ -115,6 +115,16 @@ class ReviewTest {
     }
 
     @Test
+    fun `a decision stored is reported stored when the pass for it cannot be asked for`() {
+        val id = hubHas(suggestion(create("과제 2", "assignment")))
+        assertEquals(SyncOutcome.Synced(), engine().run(false))
+
+        assertTrue(Review(db, SEOUL) { throw IllegalStateException("no WorkManager") }.accept(id))
+
+        assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
+    }
+
+    @Test
     fun `a decision another device beat shows the Hub's decision once the same pass pulls it`() {
         val id = hubHas(suggestion(create("과제 2", "assignment")))
         assertEquals(SyncOutcome.Synced(), engine().run(false))

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -26,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,7 +58,6 @@ fun PairingScreen(model: PairingModel, scanner: @Composable (onText: (String) ->
     Column(
         Modifier
             .fillMaxSize()
-            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -142,7 +139,7 @@ private fun Scanning(model: PairingModel, scanner: @Composable (onText: (String)
 private fun Typing(model: PairingModel, busy: Boolean) {
     var hubUrl by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
-    OutlinedTextField(
+    DraftField(
         value = hubUrl,
         onValueChange = { hubUrl = it },
         modifier = Modifier.fillMaxWidth(),
@@ -150,7 +147,7 @@ private fun Typing(model: PairingModel, busy: Boolean) {
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
     )
-    OutlinedTextField(
+    DraftField(
         value = code,
         onValueChange = { code = it },
         modifier = Modifier.fillMaxWidth(),

@@ -27,7 +27,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -213,7 +212,7 @@ private fun CourseEditor(
 
 @Composable
 private fun Field(value: String, @StringRes label: Int, keyboard: KeyboardType = KeyboardType.Text, onValue: (String) -> Unit) {
-    OutlinedTextField(
+    DraftField(
         value = value,
         onValueChange = onValue,
         modifier = Modifier.fillMaxWidth(),
@@ -257,7 +256,7 @@ private fun AlarmSettings(model: CampusModel) {
         Switch(checked = setting.enabled, onCheckedChange = { keep(setting.copy(enabled = it)) })
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        DraftField(
             value = lead,
             onValueChange = { lead = it },
             modifier = Modifier.weight(1f),

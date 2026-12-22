@@ -1,7 +1,11 @@
 package campuslife.android.ui
 
 import android.content.Context
+import android.view.View
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -79,5 +84,106 @@ class CampusScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("월 09:00–10:15").fetchSemanticsNodes().isNotEmpty() }
         val saved = runBlocking { campus.observe().first() }.courses.single()
         assertEquals("자료구조" to listOf(1), saved.title to saved.fields.scheduleSlots!!.single().weekdays)
+    }
+
+    @Test
+    fun `a new course saved after its first slot was removed closes the editor, and is saved once`() {
+        removeFirstSlot(CampusModel.Editing.Course(null, TWO_SLOTS))
+
+        press(R.string.campus_save, CampusModel.Notice.SAVED)
+
+        assertNull(model.editing.value)
+        assertEquals(listOf(listOf(3)), saved().map { course -> course.fields.scheduleSlots!!.flatMap { it.weekdays } })
+    }
+
+    /** The same with a keyboard that marks nothing. */
+    @Test
+    fun `a new course saved after its first slot was tapped and removed closes the editor`() {
+        removeFirstSlot(CampusModel.Editing.Course(null, TWO_SLOTS), marked = false)
+
+        press(R.string.campus_save, CampusModel.Notice.SAVED)
+
+        assertNull(model.editing.value)
+        assertEquals(1, saved().size)
+    }
+
+    @Test
+    fun `a course saved after its first slot was removed closes the editor`() {
+        removeFirstSlot(stored())
+
+        press(R.string.campus_save, CampusModel.Notice.SAVED)
+
+        assertNull(model.editing.value)
+        assertEquals(listOf(listOf(3)), saved().map { course -> course.fields.scheduleSlots!!.flatMap { it.weekdays } })
+    }
+
+    @Test
+    fun `취소 closes the editor of a new course whose first slot was removed`() {
+        removeFirstSlot(CampusModel.Editing.Course(null, TWO_SLOTS))
+
+        press(R.string.campus_cancel)
+
+        assertNull(model.editing.value)
+        assertEquals(0, saved().size)
+    }
+
+    @Test
+    fun `취소 closes the editor of a course whose first slot was removed, and it keeps both`() {
+        removeFirstSlot(stored())
+
+        press(R.string.campus_cancel, CampusModel.Notice.SAVED)
+
+        assertNull(model.editing.value)
+        assertEquals(2, saved().single().fields.scheduleSlots!!.size)
+    }
+
+    @Test
+    fun `삭제 closes the editor of a course whose first slot was removed`() {
+        removeFirstSlot(stored())
+
+        press(R.string.campus_delete, CampusModel.Notice.REMOVED)
+
+        assertNull(model.editing.value)
+        assertEquals(0, saved().size)
+    }
+
+    /** Taps the first slot's start, whose word the keyboard marks when [marked], and removes the slot: the second moves up. */
+    private fun removeFirstSlot(course: CampusModel.Editing.Course, marked: Boolean = true) {
+        lateinit var view: View
+        model.edit(course)
+        compose.setContent {
+            view = LocalView.current
+            CampusScreen(model)
+        }
+        compose.onNode(hasSetTextAction() and hasText("09:00")).performScrollTo().performClick()
+        if (marked) compose.ime(view) { setComposingRegion(0, 5) }
+        compose.onAllNodesWithText(context.getString(R.string.campus_remove_slot))[0].performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction() and hasText("09:00")).assertDoesNotExist()
+    }
+
+    /** Presses [button] and waits for what it did, then for what the screen does as the editor goes. */
+    private fun press(button: Int, notice: CampusModel.Notice? = null) {
+        compose.onNodeWithText(context.getString(button)).performScrollTo().performClick()
+        compose.waitUntil(5_000) { model.notice.value == notice }
+        compose.waitForIdle()
+    }
+
+    private fun stored(): CampusModel.Editing.Course {
+        model.saveCourse(null, TWO_SLOTS)
+        val course = saved().single()
+        return CampusModel.Editing.Course(course.id, CourseDraft.of(course))
+    }
+
+    private fun saved(): List<Campus.Course> = runBlocking { campus.observe().first() }.courses
+
+    private companion object {
+        val TWO_SLOTS = CourseDraft(
+            title = "자료구조",
+            slots = listOf(
+                SlotDraft(setOf(1), "09:00", "10:15", "2026-03-02", "2026-06-19"),
+                SlotDraft(setOf(3), "13:00", "14:15", "2026-03-02", "2026-06-19"),
+            ),
+        )
     }
 }

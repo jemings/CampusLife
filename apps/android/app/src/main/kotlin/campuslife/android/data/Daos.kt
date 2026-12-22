@@ -280,7 +280,11 @@ private const val SUMMARY = """
 
 private const val SUMMARIES = "$SUMMARY ORDER BY c.rowid"
 
-private const val RECENT = "$SUMMARY ORDER BY c.rowid DESC LIMIT :limit"
+/** A Capture is rejected as [CaptureDao.observeNeedingAttention] counts it. */
+private const val RECENT = """$SUMMARY
+        WHERE commitState IS 'rejected' OR c.rowid IN (SELECT rowid FROM local_capture ORDER BY rowid DESC LIMIT :limit)
+        ORDER BY commitState IS 'rejected' DESC, c.rowid DESC
+        """
 
 /** A local Capture with what its transfer state is read from. */
 data class CaptureSummary(
@@ -358,6 +362,10 @@ interface CaptureDao {
     /** Sealed Captures the Hub has not acknowledged and still may: sealing one queues its one capture.commit. */
     @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state IN ('held', 'pending')")
     fun observeToSend(): Flow<Int>
+
+    /** Sealed Captures whose capture.commit goes no further by itself. */
+    @Query("SELECT COUNT(*) FROM mutation_outbox WHERE entity = 'capture' AND state = 'rejected'")
+    fun observeNeedingAttention(): Flow<Int>
 
     @Query(SUMMARIES)
     fun observeSummaries(): Flow<List<CaptureSummary>>

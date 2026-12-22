@@ -24,6 +24,9 @@ import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -79,6 +82,17 @@ class PairingModelTest {
         model.load()
 
         assertEquals(State(), model.state.value)
+    }
+
+    /** Home says "not connected" only of a link that was looked for (#15 decision 4). */
+    @Test
+    fun `whether the kept link was read is told apart from there being none`() {
+        assertFalse(model.read.value)
+
+        model.load()
+
+        assertTrue(model.read.value)
+        assertNull(model.state.value.linked)
     }
 
     @Test

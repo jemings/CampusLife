@@ -1,9 +1,5 @@
 package campuslife.android.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
@@ -39,16 +34,12 @@ import java.time.format.DateTimeFormatter
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier, onPhoto: () -> Unit = {}) {
-    val context = LocalContext.current
     val timetable by model.timetable.collectAsState()
     val state by model.state.collectAsState()
     val course by model.course.collectAsState()
     val recovered by model.recovered.collectAsState()
     val unsealed by model.unsealed.collectAsState()
-    // The microphone and the recording's notification are asked for as the user taps start, then it starts.
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == true) model.start()
-    }
+    val start = rememberRecordStart(model::start)
     Column(
         modifier
             .fillMaxSize()
@@ -65,16 +56,8 @@ fun RecordScreen(model: RecordModel, modifier: Modifier = Modifier, onPhoto: () 
                         FilterChip(selected = course == each.id, onClick = { model.choose(each.id) }, label = { Text(each.title) })
                     }
                 }
-                Button(
-                    onClick = {
-                        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            model.start()
-                        } else {
-                            ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
-                        }
-                    },
-                    enabled = timetable.courses.any { it.id == course },
-                ) { Text(stringResource(R.string.record_start)) }
+                Button(onClick = start.tap, enabled = timetable.courses.any { it.id == course }) { Text(stringResource(R.string.record_start)) }
+                if (start.refused) Text(stringResource(R.string.record_microphone_needed))
             }
             is Recordings.State.Recording -> {
                 Text(recordingLine(now, timetable), style = MaterialTheme.typography.titleMedium)

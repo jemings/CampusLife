@@ -72,6 +72,11 @@ class PairingModel(
 
     val state: StateFlow<State> = current.asStateFlow()
 
+    private val opened = MutableStateFlow(false)
+
+    /** Whether the link kept on this device was read: before that, [State.linked] being null says nothing. */
+    val read: StateFlow<Boolean> = opened.asStateFlow()
+
     /** Reads the link kept on this device, as the app opens. */
     fun load() {
         scope.launch {
@@ -81,6 +86,7 @@ class PairingModel(
                 null
             }
             current.update { it.copy(linked = linked) }
+            opened.value = true
         }
     }
 

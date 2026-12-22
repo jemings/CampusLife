@@ -164,7 +164,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             db.enqueue(CreateRelation(UUID.randomUUID().toString(), id, relation), TransferState.PENDING)
             item
         }
-        if (made != null) wrote()
+        if (made != null) afterCommit(wrote)
         return made
     }
 
@@ -178,7 +178,7 @@ class Review(private val db: CampusLifeDatabase, private val zone: ZoneId, priva
             db.enqueue(mutation(suggestion), TransferState.PENDING)
             true
         }
-        if (queued) wrote()
+        if (queued) afterCommit(wrote)
         return queued
     }
 

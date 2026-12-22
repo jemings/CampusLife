@@ -1,0 +1,170 @@
+package campuslife.android.ui
+
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.CampusLifeApplication
+import campuslife.android.MainActivity.Destination
+import campuslife.android.R
+import campuslife.android.agenda.AgendaList
+import campuslife.android.ui.HomeFixtures.board
+import campuslife.android.ui.HomeFixtures.course
+import campuslife.android.ui.HomeFixtures.row
+import campuslife.android.ui.HomeFixtures.slot
+import campuslife.wire.ItemKind
+import campuslife.wire.Progress
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** What home says and what pressing on it asks for (#15 decisions 5, 17 and 18), in one column. */
+@RunWith(AndroidJUnit4::class)
+class HomeContentTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
+    private val pressed = mutableListOf<String>()
+    private var shown by mutableStateOf(HomeShown(null))
+    private val wednesday = course("자료구조", slot(listOf(3), "09:00", "10:15"))
+
+    @Test
+    fun `the class to come says its time, one on another day its day too, and one going on that it is on`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday)))
+        sees(text(R.string.home_class_next), "09:00 ~ 10:15 · 301호")
+
+        shown = HomeShown(board("2026-03-04T09:00", wednesday))
+        sees(text(R.string.home_class_now), "09:00 ~ 10:15 · 301호")
+
+        shown = HomeShown(board("2026-03-04T10:15", wednesday))
+        sees(text(R.string.home_class_next), "3/11(수) 09:00 ~ 10:15 · 301호")
+
+        shown = HomeShown(board("2026-06-30T09:00", wednesday))
+        sees(text(R.string.home_no_class))
+        compose.onNodeWithTag(HOME_RECORD).assertDoesNotExist()
+    }
+
+    @Test
+    fun `start recording asks for the course of the class shown, and while one records leads to it instead`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday)))
+        compose.onNodeWithTag(HOME_RECORD).performClick()
+        assertEquals(listOf("record id of 자료구조"), pressed)
+
+        shown = shown.copy(recording = true)
+        compose.onNodeWithTag(HOME_RECORD).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.home_recording)).performClick()
+
+        assertEquals("go RECORD", pressed.last())
+        assertEquals(2, pressed.size)
+    }
+
+    @Test
+    fun `a refused microphone is said beside the button`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), microphoneRefused = true))
+
+        sees(text(R.string.record_microphone_needed))
+    }
+
+    @Test
+    fun `connecting is offered only once it is known that this phone is not connected`() {
+        show(HomeShown(board("2026-03-04T08:59"), linked = null))
+        compose.onNodeWithText(text(R.string.home_connect)).assertDoesNotExist()
+        shown = shown.copy(linked = true)
+        compose.onNodeWithText(text(R.string.home_connect)).assertDoesNotExist()
+
+        shown = shown.copy(linked = false)
+        compose.onNodeWithText(text(R.string.home_connect)).performClick()
+
+        assertEquals(listOf("go LINK"), pressed)
+    }
+
+    @Test
+    fun `each quick action and each number asks for its own`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday)))
+
+        for (each in listOf(R.string.home_note, R.string.capture_photo, R.string.capture_import)) press(text(each))
+        for (each in listOf(R.string.home_this_week, R.string.home_remaining, R.string.home_to_send, R.string.home_awaiting)) press(text(each))
+
+        assertEquals(listOf("note", "photo", "import", "go CAMPUS", "go AGENDA", "go CAPTURE", "go INBOX"), pressed)
+    }
+
+    @Test
+    fun `captures that need the user are said apart from those to send, and only when there are any`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), toSend = 2, attention = 1))
+        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2") and hasText("확인 필요 1개")).assertExists()
+
+        shown = shown.copy(attention = 0)
+
+        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2")).assertExists()
+        compose.onNode(hasText("확인 필요", substring = true)).assertDoesNotExist()
+    }
+
+    /** Decision 17: a check here would leave two places its 되돌리기 ends. */
+    @Test
+    fun `a row of today is read here and opened where it is changed`() {
+        val agenda = AgendaList(mapOf(AgendaList.Bucket.TODAY to listOf(row("a", ItemKind.TASK, Progress.COMPLETED, title = "보고서"))))
+        show(HomeShown(board("2026-03-04T08:59", wednesday, agenda = agenda)))
+
+        press("보고서")
+
+        compose.onNode(hasText("보고서") and hasText(text(R.string.progress_completed), substring = true)).assertExists()
+        compose.onAllNodes(isToggleable()).assertCountEquals(0)
+        assertEquals(listOf("open a"), pressed)
+    }
+
+    @Test
+    fun `how the last quick note ended is said, a failure too`() {
+        show(HomeShown(board("2026-03-04T08:59"), noteKept = true))
+        sees(text(R.string.capture_kept))
+
+        shown = shown.copy(noteKept = false)
+        sees(text(R.string.capture_failed))
+    }
+
+    @Test
+    fun `before anything is read home loads, and quick actions work already`() {
+        show(HomeShown(null))
+
+        sees(text(R.string.agenda_loading))
+        press(text(R.string.home_note))
+        assertEquals(listOf("note"), pressed)
+    }
+
+    private fun show(first: HomeShown) {
+        shown = first
+        compose.setContent { HomeContent(AppLayout(NavigationSuiteType.ShortNavigationBarCompact), shown, actions) }
+    }
+
+    private fun sees(vararg texts: String) {
+        for (each in texts) compose.onNodeWithText(each).assertExists()
+    }
+
+    private fun press(text: String) {
+        compose.onNodeWithTag(HOME_LIST).performScrollToNode(hasText(text))
+        compose.onNodeWithText(text).performScrollTo().performClick()
+    }
+
+    private fun text(id: Int): String = app.getString(id)
+
+    private val actions = HomeActions(
+        onRecord = { pressed += "record $it" },
+        onPhoto = { pressed += "photo" },
+        onImport = { pressed += "import" },
+        onNote = { pressed += "note" },
+        onOpenItem = { pressed += "open $it" },
+        onGo = { pressed += "go $it" },
+    )
+}

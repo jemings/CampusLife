@@ -62,10 +62,14 @@ class MainActivity : ComponentActivity() {
             val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
+            val pairingState by pairing.state.collectAsStateWithLifecycle()
+            val pairingRead by pairing.read.collectAsStateWithLifecycle()
             val toSend by remember { graph.captures.observeToSend() }.collectAsStateWithLifecycle(0)
+            val attention by remember { graph.captures.observeNeedingAttention() }.collectAsStateWithLifecycle(0)
             MaterialTheme {
+                val layout = AppLayout.of(currentWindowAdaptiveInfo())
                 AppShell(
-                    AppLayout.of(currentWindowAdaptiveInfo()),
+                    layout,
                     shown = tab,
                     onGo = { tab = it },
                     awaiting = awaiting,
@@ -79,13 +83,30 @@ class MainActivity : ComponentActivity() {
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
                     when (tab) {
-                        Destination.HOME -> HomeScreen()
+                        Destination.HOME -> HomeScreen(
+                            layout,
+                            graph.home,
+                            graph.record,
+                            graph.quickNote,
+                            linked = if (pairingRead) pairingState.linked != null else null,
+                            toSend = toSend,
+                            attention = attention,
+                            awaiting = awaiting,
+                            onPhoto = ::takePhoto,
+                            onImport = {
+                                graph.capture.import(it)
+                                tab = Destination.CAPTURE
+                            },
+                            onOpenItem = ::openItem,
+                            onGo = { tab = it },
+                        )
                         Destination.LINK -> PairingScreen(pairing) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                         Destination.CAMPUS -> CampusScreen(graph.campus)
-                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::photoFromRecording)
+                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto)
                         Destination.CAPTURE -> CaptureScreen(
                             graph.capture,
                             graph.materialsModel,
+                            timetable,
                             onPair = { tab = Destination.LINK },
                             onSettings = { tab = Destination.SETTINGS },
                         )
@@ -130,7 +151,7 @@ class MainActivity : ComponentActivity() {
         itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
-    /** An accepted Inbox card's Item, on the "할 일" tab (#117, #64). */
+    /** An accepted Inbox card's Item, or one pressed on home, on the "할 일" tab (#117, #64, #15 decision 17). */
     internal fun openItem(itemId: String) {
         (application as CampusLifeApplication).graph.agenda.open(itemId)
         tab = Destination.AGENDA
@@ -144,10 +165,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The recording tab's "사진 찍기": the camera, on the capture tab, over whatever that tab shows. Leaving the tab
-     * closes it, so coming back never turns it on unasked.
+     * "사진 찍기" of home and the recording tab: the camera, on the capture tab, over whatever that tab shows. Leaving the
+     * tab closes it, so coming back never turns it on unasked.
      */
-    internal fun photoFromRecording() {
+    internal fun takePhoto() {
         (application as CampusLifeApplication).graph.capture.openCamera()
         tab = Destination.CAPTURE
     }

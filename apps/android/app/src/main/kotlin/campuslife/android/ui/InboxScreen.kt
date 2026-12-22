@@ -20,7 +20,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -395,7 +394,7 @@ private fun CaptureCard(capture: Capture, actions: InboxActions, pressed: Boolea
             )
             capture.url?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             capture.userNote?.let { Text(it) }
-            OutlinedTextField(
+            DraftField(
                 value = title,
                 onValueChange = { title = it },
                 modifier = Modifier.fillMaxWidth(),
