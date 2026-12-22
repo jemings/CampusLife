@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -23,7 +24,7 @@ import stat
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -194,6 +195,11 @@ def _restart_collection_clock(tx: Tx, sha256: str) -> None:
 
 def _end_sessions(tx: Tx, where: str, params: Sequence[object]) -> list[str]:
     return [session_id for (session_id,) in tx.execute(f"DELETE FROM upload_sessions WHERE {where} RETURNING id", params)]
+
+
+def end_uploads_of(tx: Tx, blobs: Collection[str]) -> None:
+    """End every device's open upload of these Blobs; discard_ended_uploads then removes the chunks."""
+    _end_sessions(tx, "sha256 IN (SELECT value FROM json_each(?))", (json.dumps(list(blobs)),))
 
 
 def _unlink_if_present(path: Path) -> None:
@@ -376,12 +382,12 @@ class BlobStore:
     def _register(self, tx: Tx, stored: StoredBlob, ending: str | None) -> None:
         if not self.path_of(stored.sha256).exists():
             raise BlobVanished(self.path_of(stored.sha256))
+        if ending is not None and not _end_sessions(tx, "id = ?", (ending,)) and not has_blob(tx, stored.sha256):
+            raise NoUploadSession(f"the upload of {stored.sha256} ended while it was finalized")
         tx.execute(
             "INSERT INTO blobs (sha256, size, stored_at) VALUES (?, ?, ?) ON CONFLICT (sha256) DO UPDATE SET stored_at = excluded.stored_at",
             (stored.sha256, stored.size, now_instant()),
         )
-        if ending is not None:
-            _end_sessions(tx, "id = ?", (ending,))
 
     async def _store_and_register(self, sources: Sequence[Path], expect: StoredBlob | None = None, *, ending: str | None = None) -> StoredBlob:
         for attempt in range(STORE_ATTEMPTS):
@@ -594,6 +600,10 @@ class BlobStore:
             if stored is None:
                 raise NoUploadSession(f"the upload of {sha256} ended while it was finalized") from None
             return stored
+        except NoUploadSession:
+            async with self.removals:
+                await self.discard(sha256)
+            raise
         await self._discard_sessions([session.id])
         return stored
 
@@ -602,7 +612,8 @@ class BlobStore:
         ended = await self._db.write(lambda tx: _end_sessions(tx, "device_id = ?", (device,)))
         return await self._discard_sessions(ended)
 
-    async def _sweep_orphan_sessions(self) -> list[KeptLeftover]:
+    async def discard_ended_uploads(self) -> list[KeptLeftover]:
+        """Remove the chunks of the uploads that no longer have a session."""
         # List before reading the rows: a directory made after the listing belongs to a row made before it.
         directories = await asyncio.to_thread(lambda: sorted(self._uploads_dir.iterdir()) if self._uploads_dir.is_dir() else [])
         owned = await self._db.read(lambda snap: {session_id for (session_id,) in snap.execute("SELECT id FROM upload_sessions")})
@@ -619,7 +630,7 @@ class BlobStore:
         """
         cutoff = instant(now - SESSION_LIFETIME)
         await self._db.write(lambda tx: _end_sessions(tx, "touched_at < ?", (cutoff,)))
-        return await self._sweep_orphan_sessions()
+        return await self.discard_ended_uploads()
 
     def _put_back(self, trash: Path, final: Path) -> None:
         """Undo a collection whose transaction failed after the move, since its row is back."""

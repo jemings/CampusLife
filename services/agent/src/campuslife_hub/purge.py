@@ -8,6 +8,7 @@ One transaction removes:
   kept row still names stays, since those bytes stay;
 - the handwriting on every PDF among those Blobs, a purged document's renditions included: the layers, every revision of
   them and those a layer.resolve removed (#17 decision 5). Their ids are remembered, so no late save brings them back;
+- every device's open upload of those Blobs, which would bring one back by itself;
 - every Relation with an end at what it removes;
 - the Notes and flashcards written from what goes that the user chose to remove with them, a flashcard with its recalls.
 What an Item was written from is read off its fields by sources_of: the Artifact it is a fork of (D9), the Artifacts a
@@ -22,8 +23,8 @@ asked about anew. Each removed row leaves its tombstone (E5).
 
 The purge's journal row commits with those deletions. What lives outside the database goes after the
 commit: each registered hook drops what it keeps (an index, #9; the work directories of the jobs on what
-went), and the Blob files are removed. A purge a crash, a failing hook or a file in use left unfinished is
-finished again when the Hub opens and at each maintenance.
+went), and the Blob files and the chunks of the ended uploads are removed. A purge a crash, a failing hook or a file
+in use left unfinished is finished again when the Hub opens and at each maintenance.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from campuslife_contracts.timeline import segment_starts
 
 from . import conflict_records, handwriting, jobs, recalls, store
 from .artifacts import WEB_SNAPSHOT
-from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, has_blob
+from .blobs import BLOB_REFERENCES, BlobStore, KeptLeftover, end_uploads_of, has_blob
 from .clock import now_instant
 from .db import Database, Snapshot, Tx
 from .ingest import INGEST
@@ -537,6 +538,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         if item["id"] in marked:
             store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
+    end_uploads_of(tx, target.blobs)
     for job_id in held:
         if jobs.is_released(jobs.get(tx, job_id)):
             jobs.owe_end_hooks(tx, job_id)
@@ -565,6 +567,7 @@ async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id:
     async with blobs.removals:
         for sha256 in target.blobs:
             kept += await blobs.discard(sha256)
+    kept += await blobs.discard_ended_uploads()
     emptied = await db.truncate_wal()
     if not failed and not kept and emptied:
         await db.write(lambda tx: tx.execute("UPDATE purge_journal SET finished_at = ? WHERE id = ?", (now_instant(), journal_id)))

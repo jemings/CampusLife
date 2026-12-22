@@ -11,8 +11,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from blob_files import lose_file
 from campuslife_contracts import validate
 
+from campuslife_hub import purge
 from campuslife_hub.blobs import (
     BlobStore,
     ChunkMismatch,
@@ -28,6 +30,7 @@ from campuslife_hub.blobs import (
 )
 from campuslife_hub.clock import now_instant
 from campuslife_hub.devices import DeviceId
+from campuslife_hub.purge import PurgeHooks
 from test_blobs import WindowsError_, must_not_wait, refused_at_first, windows_only
 
 CHUNK = 4
@@ -179,7 +182,7 @@ async def test_opening_a_blob_another_device_stored_meanwhile_ends_this_devices_
 async def test_a_blob_whose_file_is_gone_is_uploaded_again_like_a_new_one(tmp_path, store, phone, tablet):
     """The row alone is no Blob: an app told that it is stored would send its Mutation for ever."""
     await upload(store, phone, DATA)
-    store.path_of(sha(DATA)).unlink()
+    lose_file(store, sha(DATA))
 
     opened = await store.open_upload(phone, sha(DATA), len(DATA))
     assert body("blob/upload_session", opened)["received"] == []
@@ -469,6 +472,65 @@ async def test_a_finalize_whose_session_a_revoke_dropped_is_not_found(tmp_path, 
     assert body("common/error", refused.value)["code"] == "not_found"
     assert not await db.read(lambda snap: has_blob(snap, sha(DATA)))
     assert staging_files(tmp_path) == []
+
+
+async def test_a_finalize_that_ended_too_late_does_not_answer_for_a_blob_whose_file_is_gone(store, phone, monkeypatch):
+    """An app told that it is stored would drop its copy, and the Hub has only the row."""
+    await upload(store, phone, DATA)
+    lose_file(store, sha(DATA))
+    await store.open_upload(phone, sha(DATA), len(DATA))
+    await put_all(store, phone, DATA)
+    finalize_first(monkeypatch, lambda: store.drop_sessions(phone))
+
+    with pytest.raises(NoUploadSession):
+        await store.finalize(phone, sha(DATA))
+
+
+async def test_a_purge_ends_the_open_uploads_of_what_it_takes(tmp_path, db, store, phone, tablet):
+    """The Hub had lost the file and asked for it again. What the user deletes meanwhile does not come back by itself."""
+    other = b"another blob"
+    await upload(store, phone, DATA)
+    lose_file(store, sha(DATA))
+    for device, data in ((phone, DATA), (tablet, DATA), (tablet, other)):
+        await store.open_upload(device, sha(data), len(data))
+        await put_all(store, device, data)
+
+    purged = await purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks())
+
+    assert purged.finished
+    assert len(session_dirs(tmp_path)) == 1
+    for device in (phone, tablet):
+        with pytest.raises(NoUploadSession):
+            await store.finalize(device, sha(DATA))
+        with pytest.raises(NoUploadSession):
+            await store.put_chunk(device, sha(DATA), 0, chunks(DATA)[0])
+    assert not await db.read(lambda snap: has_blob(snap, sha(DATA)))
+    assert await store.finalize(tablet, sha(other)) == StoredBlob(sha(other), len(other))
+    assert isinstance(await store.open_upload(phone, sha(DATA), len(DATA)), UploadSession)
+
+
+async def test_a_purge_while_the_chunks_are_combined_leaves_neither_row_nor_file(tmp_path, db, store, phone, monkeypatch):
+    import campuslife_hub.blobs as blobs_module
+
+    await upload(store, phone, DATA)
+    lose_file(store, sha(DATA))
+    await store.open_upload(phone, sha(DATA), len(DATA))
+    await put_all(store, phone, DATA)
+    loop, real = asyncio.get_running_loop(), blobs_module.copy_hashing
+
+    def combine_then_purge(sources, staging):
+        combined = real(sources, staging)
+        purged = asyncio.run_coroutine_threadsafe(purge.purge_blob(db, store, sha(DATA), hooks=PurgeHooks()), loop).result(timeout=5)
+        assert purged.finished
+        return combined
+
+    monkeypatch.setattr(blobs_module, "copy_hashing", combine_then_purge)
+    with pytest.raises(NoUploadSession):
+        await store.finalize(phone, sha(DATA))
+
+    assert not await db.read(lambda snap: has_blob(snap, sha(DATA)))
+    assert not store.path_of(sha(DATA)).exists()
+    assert staging_files(tmp_path) == [] and session_dirs(tmp_path) == []
 
 
 async def test_chunks_that_combine_to_another_sha256_are_discarded_and_nothing_is_stored(tmp_path, db, store, phone):
