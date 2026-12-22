@@ -301,6 +301,27 @@ final class AgendaAppTests {
         #expect(bucket() == .today)
     }
 
+    /// The sheet is over the Item's screen, which changes under it as the Item goes to the trash on another device.
+    @Test func aPullThatTakesTheItemAwayLeavesTheEditOpenOverIt() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, host) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.startDue(of: try drawn())
+        window.pickDue(try Self.minute("2026-03-07", "10:00"))
+        #expect(try await eventually { host.presentedViewController != nil })
+
+        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: true))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.shown(Self.task) == .missing })
+
+        #expect(try await !eventually(times: 20) { window.state.due == nil })
+        #expect(host.presentedViewController != nil)
+    }
+
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
 
     static func line(_ answer: AgendaWindow.Line.Answer, others: Int = 0) -> AgendaWindow.Line { AgendaWindow.Line(answer, others: others) }

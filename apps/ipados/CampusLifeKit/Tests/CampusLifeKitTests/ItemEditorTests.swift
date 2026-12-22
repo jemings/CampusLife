@@ -595,6 +595,23 @@ extension AgendaModelTests {
             .merging(reminders(["2026-03-06T00:00:00.000Z"], ["2026-03-07T00:00:00.000Z"])) { $1 })
     }
 
+    /// What the input shows is no pick: saved as it was, it does not put back what another window moved since.
+    @Test func aDueTimeLeftAsDrawnWritesNothingThoughAnotherWindowMovedItSince() throws {
+        try open(report())
+        let second = model.window()
+        window.startDue(of: try drawn())
+        second.startDue(of: try drawn())
+        second.pickDue(try minute("2026-03-06", "10:00"))
+        second.saveDue()
+        work.idle()
+
+        window.saveDue()
+        work.idle()
+
+        #expect(window.state.due == nil)
+        #expect(try sent().count == 1)
+    }
+
     // MARK: -
 
     /// changes pulled, and the Item task open in window.
