@@ -11,6 +11,7 @@ import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -362,12 +363,14 @@ class MaterialsModel(
      * Writes what [session] saves to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
      * the copy. A copy gone before it was read is fetched again once, then told as cleared; a large Blob over a
      * metered network asks again. A document written whole is kept whatever comes after. Whatever ends the write
-     * short of that, a failure, a question, a cancel or a close, deletes the document, so no empty or partial file
+     * short of that, a failure, a question, a cancel or a close, even before it began, deletes the document, so no empty or partial file
      * stays, and the open, if it still shows, says it was not saved.
      */
     private fun write(session: Session, to: Uri) {
         val blob = blobOf(session)
-        start(session) { job ->
+        val begun = AtomicBoolean()
+        val writing = start(session) { job ->
+            begun.set(true)
             var saved = false
             try {
                 var again = true
@@ -401,6 +404,8 @@ class MaterialsModel(
                 }
             }
         }
+        // One cancelled before a thread took it up runs none of the above. The caller's thread may be the main one.
+        writing.invokeOnCompletion { if (!begun.get()) scope.launch { discard(to) } }
     }
 
     /** Saved, or why not; null when the copy went before it was read and may be fetched again. */
@@ -424,13 +429,14 @@ class MaterialsModel(
      * Runs [body] as the session's one job, in place of the one before. The job starts only once it is [running], so a
      * close from inside it, as a write that calls back, stops it and not the one before.
      */
-    private fun start(session: Session, body: suspend (Job) -> Unit) {
+    private fun start(session: Session, body: suspend (Job) -> Unit): Job {
         val job = synchronized(lock) {
             running?.cancel()
             current.value = session.copy(step = Step.Fetching(null))
             scope.launch(start = CoroutineStart.LAZY) { body(coroutineContext.job) }.also { running = it }
         }
         job.start()
+        return job
     }
 
     /** Says the write of [job] was not saved when it was stopped while its open still shows: not by a close or a new open. */
