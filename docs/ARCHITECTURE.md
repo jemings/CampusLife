@@ -154,7 +154,7 @@ Windows 파일시스템이 바이트의 원천이고, SQLite에는 메타데이�
 
 - 같은 바이트는 한 번만 저장하고 덮어쓰지 않습니다.
 - 삭제는 tombstone → 휴지통(30일) → 참조 없는 Blob 정리 순서입니다. 교수자·참여자 요청은 즉시 purge합니다.
-- purge는 Blob 단위입니다. 그 Blob의 Attachment, 파생 Artifact·Suggestion(전이 폐쇄), 그 끝을 가진 Relation, 인덱스·렌디션을 지우고, fork된 Note는 남겨 근거가 지워졌다고 표시합니다(U2). DB 삭제와 `purge_journal` 행을 한 트랜잭션에 commit한 뒤 훅과 파일 삭제를 실행하고, 끊기면 기동 때 마저 합니다(E16).
+- purge는 Blob 단위입니다. 그 Blob의 Attachment, 파생 Artifact·Suggestion(전이 폐쇄), 그 끝을 가진 Relation, 인덱스·렌디션을 지우고, fork된 Note와 카드, 그것을 입력으로 쓴 저장한 답은 남겨 근거가 지워졌다고 표시합니다(U2, D41). DB 삭제와 `purge_journal` 행을 한 트랜잭션에 commit한 뒤 훅과 파일 삭제를 실행하고, 끊기면 기동 때 마저 합니다(E16).
 - Artifact는 재실행 결과가 다를 수 있으므로 백업 대상입니다. 캐시는 FTS·썸네일·overlay뿐입니다.
 - 백업은 수동이고 암호화하지 않습니다(U1, U3). DB 스냅샷 → 참조 Blob 증분 복사 → 세대 manifest → `backed_up_at`(그 Blob을 처음 담은 세대에 한 번) 순서입니다. 백업은 marker가 없거나 다른 Hub의 폴더를 거부하고, 자기가 쓴 파일만 지웁니다.
 - 복원은 빈 data root에 하고 새 `epoch`를 발급하며, active인 client 장치를 모두 dormant로 바꿉니다. revoked 장치와 Hub 자신(`windows_hub`)은 그대로입니다(D3, D21 U6).

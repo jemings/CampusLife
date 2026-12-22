@@ -199,7 +199,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - **정책:** 블록마다 그 원본 파일의 `cloud_policy`(여러 파일이면 가장 엄격한 것)를 봅니다. 가져온 페이지의 블록은 그 링크 Capture의 정책을 보므로, Captures에서 링크를 허용하면 그 페이지 글도 보낼 수 있습니다(D38). Hub 밖 provider에는 `cloud_allowed`만, Hub 안 provider에는 `local_only`도 보내고, `blocked`는 어디에도 보내지 않습니다. 뺀 블록 수는 "n개 제외"로 보입니다. 보낼 블록이 하나도 없으면 provider를 부르지 않고 "자료에서 찾지 못함"으로 답합니다. 보내기 직전에 gateway가 정책을 다시 판정하고, audit log에 보낸 것(`provider_send`)과 받은 것(`provider_result`)을 질문의 요청 키 `qa:<uuid>`로 남깁니다.
 - **확인과 예산:** 보내기 전에 확인하도록 했거나 이번 달 예산·한 질문의 상한을 넘으면, 확인 화면이 provider·모델·보낼 크기·추정 금액과 승인할 금액(그 질문의 지금까지 지출 + 이번 추정)을 보입니다. 승인하면 같은 질문을 다시 보냅니다. **승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다.** 질문이나 찾을 낱말·필터를 바꾸면 다시 확인을 받고, 그사이 금액이 바뀌었으면 새 금액으로 다시 묻습니다. **Cancel**은 아무것도 보내거나 승인하지 않고 묻기 화면으로 돌아갑니다. provider를 정하지 않았으면 찾기 전에 그 이유를 보이고, 키가 없거나 정책·허용 목록이 막으면 이유만 보이고 끝납니다. 묻는 사이 자료가 purge되면 다시 물어 달라고 합니다. provider가 답하지 않으면 **Ask again**으로 같은 질문을 다시 보냅니다.
 - **인용:** 답의 위첨자 번호는 보낸 블록이고, 아래에 그 파일과 위치(p.2, slide 3 등)를 적습니다. 보내지 않은 블록을 가리키는 표식과 모델이 쓴 각주 표식(`[^…]`)은 답에서 빼고 몇 개 뺐는지 적습니다.
-- **답은 저장하지 않습니다.** **Note로 저장**을 누르면 질문을 제목, 답을 본문으로 하는 Note가 생기고, 본문의 `[^n]`마다 그 블록의 위치가 Note의 refs에 들어갑니다. 같은 화면에서 두 번 눌러도 Note는 하나입니다. 답은 화면을 닫으면 사라집니다. **근거가 없는 답(확인된 인용이 0개)은 저장하지 않습니다**: "Hub가 확인한 근거가 없습니다"가 보이고 저장 버튼이 없습니다. Hub를 다시 시작하면 이전 답 화면의 저장 버튼은 듣지 않으므로 다시 묻습니다.
+- **답은 저장하지 않습니다.** **Note로 저장**을 누르면 질문을 제목, 답을 본문으로 하는 Note가 생기고, 본문의 `[^n]`마다 그 블록의 위치가 Note의 refs에 들어갑니다. 답을 쓸 때 보낸 자료의 목록(인용하지 않은 것도)이 Note에 함께 남아, 그 자료를 purge할 때 이 Note를 찾습니다. 같은 화면에서 두 번 눌러도 Note는 하나입니다. 답은 화면을 닫으면 사라집니다. **근거가 없는 답(확인된 인용이 0개)은 저장하지 않습니다**: "Hub가 확인한 근거가 없습니다"가 보이고 저장 버튼이 없습니다. Hub를 다시 시작하면 이전 답 화면의 저장 버튼은 듣지 않으므로 다시 묻습니다.
 - **잘린 답:** 답이 출력 상한이나 provider의 내용 필터 때문에 중간에 끊기면 답 앞과 저장 버튼 앞에 "잘린 답입니다"와 이유가 나오고, 저장한 Note의 본문도 그 줄로 시작합니다. provider가 답하기를 거절했거나 글 없이 끝나도 그 이유를 말합니다. 저절로 다시 보내지 않습니다. 기간 요약도 같습니다. **Ask again**은 질문을 채운 새 질문 화면을 열고, 거기서 물으면 새로 보내므로 확인과 예산도 처음처럼 걸리고 비용도 다시 듭니다. 근거로 쓴 쪽이 잘린 글이면 인용 옆에 "잘린 글입니다"가 보입니다.
 
 ### 강의 노트와 AI provider (D36, D8)
@@ -279,7 +279,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - 확인 한 번에 한 번만 보냅니다. 두 번 누르면 둘 다 같은 답을 보입니다. 예전 화면에서 다시 보내면 이미 보냈다고 말합니다. provider가 답하지 않았거나 Hub가 멈춰 답을 받았는지 모르는 전송도 저절로 다시 보내지 않습니다. **Try again**이나 **Look again**으로 새 확인 화면을 거치며, 비용이 다시 듭니다.
 - 답은 저장하지 않습니다. **Note로 저장**하면 인용한 블록의 위치가 모두 Note의 refs에 들어갑니다. 확인된 인용이 없는 답은 저장할 수 없습니다.
 - **한계:** 보냈는지는 `audit_log`로 압니다. 전송보다 앞선 백업으로 복원하면 그 기록이 없어, 예전 화면에서 다시 보낼 수 있고 비용이 다시 듭니다.
-- **한계:** 저장한 요약은 바탕이 된 녹음이나 파일을 나중에 purge해도 남고, purge 화면의 "같이 지울까요?" 목록에 나오지 않으며, 근거를 잃었다는 표시도 없습니다. 필요하면 직접 지웁니다. Ask에서 저장한 Note도 같습니다([#226](https://github.com/jemings/CampusLife/issues/226)).
+- 저장한 요약은 바탕이 된 녹음이나 파일을 나중에 purge할 때 "같이 지울까요?" 목록에 나옵니다. 인용하지 않은 강의의 것이어도 나옵니다. 남기면 근거를 잃었다고 표시됩니다. 자세한 것은 아래 purge 줄에 있습니다.
 
 ### sync 리스너와 tailscale serve (D5, D22)
 
@@ -371,7 +371,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 휴지통의 Item | 지운 지 30일(`serve --trash-days`, 1–3650일, `trash.DEFAULT_TRASH_AFTER`). 복원한 Hub에서 복원 전에 지운 Item은 복원 뒤 60일(`backup.RESEND_WINDOW`)도 지나야 함. 그동안은 restore로 되돌림. 지나면 1시간마다 하는 정리가 Item, 그 Item을 양끝 어느 쪽에 둔 Relation, 해소된 ConflictRecord를 함께 tombstone으로 만들고 audit `trash_expired`(참조만)를 남김. 그 Item과의 Relation으로만 분류됐던 Capture는 Inbox로 돌아옴. 열린 ConflictRecord가 있는 Item은 해소할 때까지 남음 |
 | 복습 기록(recall) | 카드가 있는 동안 무기한. 하나씩 지우는 길은 없음. 카드가 휴지통에 있는 동안은 남고, 휴지통에서 만료되거나 purge로 지워질 때 함께 tombstone으로 만듦 |
 | ConflictRecord | 열린 것은 해소할 때까지. 해소된 것은 대상 Item이 휴지통에서 만료되거나 대상이 purge될 때까지(그 전에는 같은 Mutation의 재전송이 기록을 다시 만들지 않도록 남김). purge는 열린 기록도 함께 지움 |
-| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note·카드의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note와 카드는 남기고 근거가 지워졌다고 표시(U2). 확인 화면에서 고르면 함께 지우고, 카드는 복습 기록(recall)도 함께 지움. 백업 세대에는 남음 |
+| purge | 즉시: Blob, 그것을 가리키는 Attachment, 파생 Artifact·Suggestion과 그 Relation, purge한 Attachment·fork Note·카드의 ConflictRecord(SQLite 파일과 WAL의 바이트까지. `secure_delete` 켬, purge 끝에 WAL 비움. 다른 연결이 읽는 중이면 다음 maintenance에서 끝나고, 이 수정 이전에 지운 페이지의 바이트는 지우지 않음). fork된 Note·카드와 저장한 답(Ask·기간 요약)은 남기고 근거가 지워졌다고 표시(U2, D41). 확인 화면은 각각의 입력 몇 개 가운데 몇 개가 지워지는지 적고, Item 화면은 지금까지 몇 개가 지워졌는지 적음. 확인 화면에서 고르면 함께 지우고(Note는 전체), 카드는 복습 기록(recall)도 함께 지움. 입력 목록 없이 예전에 저장한 답은 인용한 근거로만 찾고, 그런 Note가 있으면 확인 화면이 수를 말함. 제안을 수락해 만든 Item은 표시 없이 남고, 확인 화면이 수를 말함. 백업 세대에는 남음 |
 | 끝나지 않은 업로드 세션 | 마지막으로 열거나 chunk를 받은 지 7일. 그사이 다른 장치가 같은 Blob을 올렸으면 다시 열 때 바로 끝남 |
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용) |
 | 장치가 보낸 Mutation(클라이언트 Outbox) | Hub가 정한 답(`applied`·`conflict`·`rejected`)을 받은 지 60일(계약 상수 `SENT_RETENTION_DAYS`). 복원 뒤 다시 보내 새로 정한 답을 받으면 그때부터 다시 세고, `duplicate`는 시작점을 옮기지 않음. 답은 적용 뒤에 오고 보통 30일 안에 오므로, 장치가 보관 중이면 Hub(적용한 때부터 90일 결과를 기억)도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
@@ -389,7 +389,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | `work\<job id>\`(job의 작업 디렉터리) | job이 끝날 때(성공·실패·취소) 지움. 막힌 job과 재시도를 기다리는 job은 남김. Hub가 멈춰 남은 것은 다음 기동 때 지움. 멈추라고 한 뒤 5초(stop grace) 안에 끝나지 않은 handler가 있으면 그 handler가 끝날 때까지 남음 |
 | 질문(**Ask**)의 답 | 저장하지 않음. 화면을 닫으면 사라지고, **Note로 저장**한 것만 Note로 남음. 보낸 것과 받은 것의 기록(`provider_send`·`provider_result`, 요청 키·provider·모델·입력 ref·크기·금액, 본문 없음)은 `audit_log`에 무기한(강의 노트의 전송도 같음), 질문마다의 승인(`provider_approvals`)도 무기한 |
 | 기간 요약(**Summary**)의 답 | 질문의 답과 같음: 저장하지 않고, **Note로 저장**한 것만 남음. 전송 기록과 승인의 키는 `summary:<uuid>` |
-| 전사·사진 설명·AI 노트(transcript·image_description·lecture_note Artifact) | 무기한. 그 녹음 세그먼트나 사진을 purge하면 함께 지움(AI 노트는 입력 하나만 purge돼도 지움, fork한 내 노트는 남음). 다시 만들기·재처리로 새 판이 생겨도 옛 판은 남음 |
+| 전사·사진 설명·AI 노트(transcript·image_description·lecture_note Artifact) | 무기한. 그 녹음 세그먼트나 사진을 purge하면 함께 지움(AI 노트는 입력 하나만 purge돼도 지움, fork한 내 노트와 저장한 답은 표시하고 남김). 다시 만들기·재처리로 새 판이 생겨도 옛 판은 남음 |
 | 세그먼트 job의 조각 텍스트 `work\<job id>\heard\` | 막혀 있거나 재시도를 기다리는 동안만. job이 끝날 때(성공·실패·취소), 그 녹음을 purge할 때, Hub가 시작할 때 지움 |
 | 막힌 job의 Estimate(`processing_jobs.estimate`) | 그 job이 끝나거나 다시 시도될 때 지움 |
 | 전송 승인(`provider_approvals`) | 무기한. 그 job의 입력을 purge하면 함께 지움 |

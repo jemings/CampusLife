@@ -98,6 +98,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
+- **저장한 답:** Ask의 답이나 기간 요약을 "Note로 저장"한 `note` Item. 사용자의 것입니다. **입력 Artifact**(`fields.input_artifacts`)는 그 답을 쓸 때 모델에 보낸 것 전부이고, **근거**(`fields.refs`)는 그 가운데 글이 인용한 자리입니다. purge는 둘 다로 이 Note를 찾습니다(D41).
 - **카드:** `flashcard` Item. 앞면은 `title`, 해설은 `body`이고 사용자의 것입니다. AI 노트의 문제로 만든 카드는 내 노트처럼 `fields.forked_from_artifact`를 가집니다(#66, D41).
 - **객관식 카드:** `fields.mcq`(선택지와 정답 번호)가 있는 카드. 따로 kind를 두지 않습니다(#66 결정 5).
 - **복습 기록(recall):** 카드를 한 번 복습하고 고른 평가(다시·어려움·보통·쉬움)와 그 시각. 시험의 재현율(recall)과는 관계가 없습니다.
@@ -118,7 +119,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | assignment | course_id, due_text, submission, progress?, priority?, reminders[]? | MVP |
 | exam | course_id, scope_text, priority?, reminders[]? | MVP. 시작은 `starts_at`, 끝은 `ends_at` |
 | task | progress(inbox/planned/in_progress/blocked/completed/cancelled), priority?, reminders[]? | MVP |
-| note | forked_from_artifact?, refs[]?{key, locators[]} (본문의 `[^key]` 표식이 가리키는 근거, #8 결정 5) | MVP |
+| note | forked_from_artifact?, input_artifacts[]? (저장한 답의 입력 Artifact, D41), refs[]?{key, locators[]} (본문의 `[^key]` 표식이 가리키는 근거, #8 결정 5) | MVP |
 | event | category?, place_text?, organization_id?, url?, reminders[]? | 시작은 `starts_at`, 끝은 `ends_at` |
 | announcement | category?, organization_id?, url?, reminders[]? | 본문은 `body`, 공지가 정한 기한은 `due_at` |
 | opportunity | category?, eligibility_text?, due_text?, documents_text?, organization_id?, url?, progress?, priority?, reminders[]? | 접수 시작 `starts_at`, 마감 `due_at`. `progress`는 사용자의 지원 진행 상태, `documents_text`는 제출 서류의 원문 |
