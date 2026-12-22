@@ -116,10 +116,14 @@ public final class UserData: @unchecked Sendable {
         return queued
     }
 
-    /// Those of mutations that the Hub refused, until the user discards them.
-    func refused(_ mutations: Set<String>) throws -> Set<String> {
-        if mutations.isEmpty { return [] }
-        return mutations.intersection(try db.outboxRows(in: [.rejected]).map(\.mutationID))
+    /// What the Hub answered to those of mutations it decided, by id.
+    func answers(to mutations: Set<String>) throws -> [String: FirstResult] {
+        var answers: [String: FirstResult] = [:]
+        for id in mutations {
+            guard let result = try db.outbox(mutationID: id)?.result else { continue }
+            answers[id] = try jsonValue(MutationResult.self, from: result).decided()
+        }
+        return answers
     }
 
     public func delete(_ ref: EntityRef) throws {

@@ -37,10 +37,9 @@ public final class AgendaWindow: @unchecked Sendable {
             refusal = nil
         }
 
-        /// The check "되돌리기" takes back: the last one here, unless it does not stand or a progress was chosen on the Item's
-        /// screen since, in any window (#238 review F1).
+        /// The check "되돌리기" takes back: the last one here, for as long as list says that it may.
         func check(over list: AgendaModel.State) -> Check? {
-            lastCheck.flatMap { list.checks[$0.row.itemID]?.contains($0.number) == true ? $0 : nil }
+            lastCheck.flatMap { list.checks.contains($0.number) ? $0 : nil }
         }
 
         /// The failure the screen of the Item open says: the last of that Item not seen yet, a check of its row too.
@@ -240,7 +239,7 @@ public final class AgendaWindow: @unchecked Sendable {
         _ = model.set(.planned, of: row)
     }
 
-    /// Puts back the progress the last check here wrote over; a timer that ran late lets no late one through.
+    /// Puts back the progress the last check here went over; a timer that ran late lets no late one through.
     public func undoCheck() {
         var last: Check?
         update { state in
@@ -249,7 +248,7 @@ public final class AgendaWindow: @unchecked Sendable {
         }
         guard let last else { return }
         if case .stored(let until?) = last.phase, now().millisecondsSinceEpoch >= until { return }
-        model.putBack(last.row)
+        model.putBack(last.row, check: last.number)
     }
 
     // MARK: the Item open
