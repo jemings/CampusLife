@@ -536,8 +536,13 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, title, "the form does not open again")
         XCTAssertEqual(title.value as? String, "report")
         XCTAssertTrue(gone(lost), "it is still said to be lost")
+        let trouble = element(app, "new.trouble")
+        expect(app, trouble, "the form opened again does not say that it is not stored")
+        comes()
         button(app, "new.save").tap()
-        expect(app, element(app, "new.trouble"), "the form does not say that it failed again")
+        XCTAssertTrue(gone(trouble), "the failure before is still said while it is being stored")
+        comes()
+        expect(app, trouble, "the form does not say that it failed again")
         XCTAssertEqual(title.value as? String, "report")
     }
 
@@ -563,7 +568,11 @@ final class CampusLifeUITests: XCTestCase {
             XCTAssertTrue(gone(title), "the form does not close")
             open(app, section: "link")
         }
-        XCTAssertTrue(closed, "the form thrown away is still kept")
+        XCTAssertTrue(closed, "the window does not come back")
+        open(app, section: "agenda")
+        expect(app, element(app, "agenda.new"), "the list does not come back")
+        XCTAssertFalse(eventually(within: 5) { title.exists }, "the form thrown away is still kept")
+        open(app, section: "link")
     }
 
     /// #205: a due time being stored takes no second save, and the edit closes once it is.

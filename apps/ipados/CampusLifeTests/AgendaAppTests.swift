@@ -406,7 +406,7 @@ final class AgendaAppTests {
         let lost = try #require(services.agenda.state.lost.first)
         #expect(try await eventually { !told.texts.isEmpty })
         #expect(try await !eventually(times: 20) { told.texts.count > 1 })
-        #expect(told.texts == ["새 항목 '보고서' 저장하지 못했습니다. 다시 열어 만드세요."])
+        #expect(told.texts == ["새 항목 '보고서' 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."])
 
         second.reopen(lost)
         #expect(second.state.new?.draft.title == "보고서")
@@ -420,14 +420,27 @@ final class AgendaAppTests {
         window.fill { $0.title = "보고서" }
         let kept = window.state.new?.text
         let again = services.agenda.window()
-        for text in [nil, "", "{}"] {
-            again.restore(new: text)
-            #expect(again.state.new == nil)
-        }
+        again.restore(new: nil)
+        #expect(again.state.new == nil)
+        #expect(again.state.unreadable == nil)
 
         again.restore(new: kept)
-        #expect(try await eventually { again.state.new?.saving == .notYet })
         #expect(again.state.new == window.state.new)
+    }
+
+    /// As one another build kept: the list says so until it is left, and VoiceOver once.
+    @Test func aKeptFormThatCannotBeReadIsSaidOverTheListAndToldOnce() async throws {
+        let window = services.agenda.window()
+        window.restore(new: "{}")
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.enter()
+        #expect(try await eventually { told.texts == ["적던 새 항목을 읽지 못했습니다."] })
+        #expect(try await !eventually(times: 20) { told.texts.count > 1 })
+
+        window.leave()
+        #expect(window.state.unreadable == nil)
+        #expect(window.state.kept == nil)
     }
 
     @Test func theFormSaysWhyItMakesNothingAndTheListHowManyWereNotStored() throws {
@@ -444,7 +457,7 @@ final class AgendaAppTests {
         }
         let club = try #require(window.state.new)
         #expect(NewItemSheet.trouble(club) == nil)
-        #expect(AgendaRows.text(club) == "새 항목 '동아리' 1개를 저장하지 못했습니다. 다시 열어 만드세요.")
+        #expect(AgendaRows.text(club) == "새 항목 '동아리' 1개를 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요.")
     }
 
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
