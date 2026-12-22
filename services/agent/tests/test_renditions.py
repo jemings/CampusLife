@@ -68,9 +68,12 @@ def seen(data):
         document.close()
 
 
-def test_the_line_moves_nothing_in_the_pdf_and_every_page_looks_the_same(tmp_path):
+@pytest.mark.parametrize("saved_twice", [False, True])
+def test_the_line_moves_nothing_in_the_pdf_and_every_page_looks_the_same(tmp_path, saved_twice):
     path = tmp_path / "rendition.pdf"
     plain = pdf_bytes(["첫 쪽", "second page"])
+    if saved_twice:
+        plain += plain[plain.rindex(b"startxref") :]
     path.write_bytes(plain)
     renditions.add_line(path, sha(SLIDES), "a hub")
     lined = path.read_bytes()
