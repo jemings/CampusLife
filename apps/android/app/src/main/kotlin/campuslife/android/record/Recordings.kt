@@ -16,6 +16,7 @@ import campuslife.wire.Timeline
 import campuslife.wire.TimelineAnchor
 import campuslife.wire.TimelineEvent
 import campuslife.wire.TimelineEventType
+import campuslife.wire.isUuid
 import campuslife.wire.wireJson
 import android.util.Log
 import java.io.File
@@ -393,7 +394,7 @@ class Recordings(
         } catch (_: NoSuchFileException) {
             null
         }
-        return paired?.takeIf { CaptureOutbox.isId(it) } ?: CaptureOutbox.newId().also { replace(pair, it) }
+        return paired?.takeIf(::isUuid) ?: CaptureOutbox.newId().also { replace(pair, it) }
     }
 
     /**
