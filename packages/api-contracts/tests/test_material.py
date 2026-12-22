@@ -60,6 +60,22 @@ def test_another_type_opens_the_current_rendition_of_its_blob():
     assert material(attachment(PPTX), renditions) == {"material": "rendition", "blob": "44" * 32}
 
 
+def layer(target, has_ink=True):
+    return {
+        "id": SECOND, "target_blob_sha256": target, "page_number": 1, "author_device_id": FIRST, "rev": 7,
+        "drawing_blob": "55" * 32, "strokes_blob": "56" * 32, "has_ink": has_ink,
+    }
+
+
+def test_a_rendition_with_handwriting_opens_over_a_newer_one_until_it_is_erased():
+    """#17 decisions 4 and 13: a converter that changed must not hide what was written on the pages it made before."""
+    older = rendition(FIRST, "44" * 32, "2026-03-02T01:00:00.000Z")
+    newer = rendition(SECOND, "45" * 32, "2026-03-03T01:00:00.000Z")
+    opened = [material(attachment(PPTX), [older, newer], layers)["blob"]
+              for layers in ([], [layer("44" * 32)], [layer("44" * 32, has_ink=False)])]
+    assert opened == ["45" * 32, "44" * 32, "45" * 32]
+
+
 def test_an_attachment_the_hub_has_not_identified_is_identifying_whatever_was_declared():
     assert material(attachment(declared=PDF), []) == {"material": "identifying"}
 
@@ -93,6 +109,10 @@ def test_the_vectors_cover_each_material_and_every_type_the_hub_renders():
         "a_pdf_opens_itself_beside_a_rendition", "a_declared_pdf_is_identifying",
         "a_rendition_of_a_type_this_build_does_not_render", "a_rendition_opens_before_the_type_is_known",
         "unknown_bytes_are_unsupported",
+        "a_rendition_written_on_opens_over_a_newer_one", "the_newest_rendition_written_on_opens",
+        "an_erased_layer_does_not_hold_a_rendition", "a_layer_written_again_holds_its_rendition",
+        "a_sibling_layer_holds_its_rendition", "an_adopted_layer_holds_its_rendition",
+        "a_pdf_opens_itself_beside_a_rendition_written_on",
     }
 
 
@@ -104,7 +124,7 @@ def vector_at(tmp_path, value):
     return vector
 
 
-GOOD = {"attachment": attachment(PDF), "artifacts": [], "expected": {"material": "original", "blob": SHA}}
+GOOD = {"attachment": attachment(PDF), "artifacts": [], "layers": [], "expected": {"material": "original", "blob": SHA}}
 
 
 @pytest.mark.parametrize(
@@ -114,17 +134,21 @@ GOOD = {"attachment": attachment(PDF), "artifacts": [], "expected": {"material":
         ({**GOOD, "expected": {"material": "unsupported"}},
          f'gives {{"blob":"{SHA}","material":"original"}}, the vector expects {{"material":"unsupported"}}'),
         ({key: value for key, value in GOOD.items() if key != "artifacts"},
-         "members must be exactly artifacts, attachment, expected"),
+         "members must be exactly artifacts, attachment, expected, layers"),
         ({**GOOD, "attachment": {**GOOD["attachment"], "role": "File"}}, "attachment is not an Attachment: /role pattern"),
         ({**GOOD, "artifacts": [rendition(FIRST, "44" * 32, "2026-03-02T01:00:00Z")]},
          "artifacts 0 is not an Artifact: /created_at pattern"),
         ({**GOOD, "artifacts": [rendition(FIRST, "44" * 32, "2026-03-02T01:00:00.000Z")] * 2}, "artifacts 1 repeats an id"),
+        ({**GOOD, "layers": [{**layer(SHA), "page_number": 0}]}, "layers 0 is not a layer: /page_number minimum"),
+        ({**GOOD, "layers": [layer(SHA)] * 2}, "layers 1 repeats an id"),
+        ({**GOOD, "layers": {}}, "layers must be a list"),
         ({**GOOD, "expected": {"material": "viewer"}}, "expected is not a material"),
         ({**GOOD, "expected": {"material": "original"}}, "expected is not a material"),
         ({**GOOD, "expected": {"material": "unsupported", "blob": SHA}}, "expected is not a material"),
         ({**GOOD, "expected": {"material": "original", "blob": "AB"}}, "expected is not a material"),
     ],
     ids=["passes", "disagrees", "missing-member", "not-an-attachment", "not-an-artifact", "repeated-id",
+         "not-a-layer", "repeated-layer", "layers-not-a-list",
          "unknown-material", "blob-missing", "blob-extra", "blob-not-a-sha"],
 )
 def test_a_vector_that_disagrees_or_is_malformed_has_a_problem(tmp_path, value, problem):

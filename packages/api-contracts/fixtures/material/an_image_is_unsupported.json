@@ -10,6 +10,7 @@
     "detected_mime": "image/jpeg"
   },
   "artifacts": [],
+  "layers": [],
   "expected": {
     "material": "unsupported"
   }

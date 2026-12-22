@@ -2,7 +2,7 @@
 
 fixtures/material/<case>.json:
     {"attachment": <capture/attachment>, "artifacts": [<artifact/artifact>, ...],
-     "expected": {"material": <material>, "blob": <sha256>}}
+     "layers": [<annotation_layer/annotation_layer>, ...], "expected": {"material": <material>, "blob": <sha256>}}
 blob is there exactly for the materials that open a Blob: original and rendition.
 
 fixtures/rendered_media_types/converters.json:
@@ -23,7 +23,7 @@ from .violations import describe
 
 MATERIAL_DIR = "material"
 RENDERED_DIR = "rendered_media_types"
-MEMBERS = {"attachment", "artifacts", "expected"}
+MEMBERS = {"attachment", "artifacts", "layers", "expected"}
 
 PDF = "application/pdf"
 RENDITION = "rendition"
@@ -45,11 +45,21 @@ OPENING = {"original", "rendition"}
 WAITING = {"no_rendition", "unsupported", "identifying"}
 
 
-def material(attachment: dict, artifacts: Iterable[dict]) -> dict:
-    """What opens for attachment, given the Artifacts a client holds.
+def _to_open(artifacts: Iterable[dict], layers: Iterable[dict], subject_ref: str) -> dict | None:
+    """The rendition of subject_ref to open: the current one of those with handwriting, or of all when none has any."""
+    renditions = list(artifacts)
+    written_on = {layer["target_blob_sha256"] for layer in layers if layer["has_ink"]}
+    with_ink = [artifact for artifact in renditions if artifact["content_blob"] in written_on]
+    return current_artifact(with_ink, subject_ref, RENDITION) or current_artifact(renditions, subject_ref, RENDITION)
 
-    A PDF the Hub detected is its own original. Otherwise the current rendition of the Attachment's Blob opens, as
-    current_artifact picks it (#8 decision 4), whatever the type: a newer Hub may render more. Without one, an
+
+def material(attachment: dict, artifacts: Iterable[dict], layers: Iterable[dict] = ()) -> dict:
+    """What opens for attachment, given the Artifacts and the annotation layers a client holds.
+
+    A PDF the Hub detected is its own original. Otherwise a rendition of the Attachment's Blob opens, whatever the type:
+    a newer Hub may render more. It is the current one, as current_artifact picks it (#8 decision 4), of those a layer
+    with ink is written on, so a newer rendition does not hide the handwriting (#17 decision 4); and of all of them when
+    no layer has ink there. Siblings and adopted layers count like any other (#17 decision 13). Without a rendition, an
     Attachment the Hub has not identified yet is identifying (a declared type is the sender's word, not the bytes), one
     of a type the Hub renders has no rendition yet, and any other is unsupported.
     """
@@ -57,7 +67,7 @@ def material(attachment: dict, artifacts: Iterable[dict]) -> dict:
     sha256 = attachment["blob_sha256"]
     if detected == PDF:
         return {"material": "original", "blob": sha256}
-    rendition = current_artifact(artifacts, f"blob:{sha256}", RENDITION)
+    rendition = _to_open(artifacts, layers, f"blob:{sha256}")
     if rendition is not None:
         return {"material": "rendition", "blob": rendition["content_blob"]}
     if detected is None:
@@ -102,23 +112,28 @@ def _is_material(contract: Contract, expected: object) -> bool:
     return kind in WAITING and set(expected) == {"material"}
 
 
+def _row_problems(contract: Contract, rows: object, member: str, schema_id: str, name: str) -> list[str]:
+    if not isinstance(rows, list):
+        return [f"{member} must be a list"]
+    problems, seen = [], set()
+    for index, row in enumerate(rows):
+        violations = contract.validate(schema_id, row)
+        if violations:
+            problems.append(f"{member} {index} is not {name}: {', '.join(map(describe, violations))}")
+        elif row["id"] in seen:
+            problems.append(f"{member} {index} repeats an id")
+        else:
+            seen.add(row["id"])
+    return problems
+
+
 def _input_problems(contract: Contract, data: dict) -> list[str]:
     problems = []
     violations = contract.validate("capture/attachment", data["attachment"])
     if violations:
         problems.append(f"attachment is not an Attachment: {', '.join(map(describe, violations))}")
-    artifacts = data["artifacts"]
-    if not isinstance(artifacts, list):
-        return [*problems, "artifacts must be a list"]
-    seen = set()
-    for index, artifact in enumerate(artifacts):
-        violations = contract.validate("artifact/artifact", artifact)
-        if violations:
-            problems.append(f"artifacts {index} is not an Artifact: {', '.join(map(describe, violations))}")
-        elif artifact["id"] in seen:
-            problems.append(f"artifacts {index} repeats an id")
-        else:
-            seen.add(artifact["id"])
+    problems += _row_problems(contract, data["artifacts"], "artifacts", "artifact/artifact", "an Artifact")
+    problems += _row_problems(contract, data["layers"], "layers", "annotation_layer/annotation_layer", "a layer")
     if not _is_material(contract, data["expected"]):
         problems.append("expected is not a material")
     return problems
@@ -137,7 +152,7 @@ def material_vector_problems(vector: MaterialVector, contract: Contract) -> list
     problems = _input_problems(contract, data)
     if problems:
         return problems
-    actual = material(data["attachment"], data["artifacts"])
+    actual = material(data["attachment"], data["artifacts"], data["layers"])
     if actual != data["expected"]:
         shown = canonical_json(actual).decode()
         return [f"gives {shown}, the vector expects {canonical_json(data['expected']).decode()}"]

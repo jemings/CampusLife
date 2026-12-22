@@ -1,0 +1,34 @@
+{
+  "mutation_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "op": "create",
+  "entity": "item",
+  "id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "data": {
+    "kind": "note",
+    "title": "필기에서 옮긴 정리",
+    "body": "삽입은 O(1)[^1]",
+    "fields": {
+      "refs": [
+        {
+          "key": "1",
+          "locators": [
+            {
+              "v": 1,
+              "kind": "annotation",
+              "blob": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+              "page": 3,
+              "layer": "16fd2706-8baf-433b-82eb-8c7fada847da",
+              "strokes": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+              "box": [
+                0.1,
+                0.2,
+                0.3,
+                0.4
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

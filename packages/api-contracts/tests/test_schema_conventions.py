@@ -89,6 +89,10 @@ OWNERS = {
     "relation/relation": {"id": "client", "from": "client", "type": "client", "to": "client", "locators": "hub"},
     "tag/tag": {"id": "client", "name": "user", "color": "user"},
     "recall/recall": dict.fromkeys(["id", "item_id", "rating", "at"], "client"),
+    "annotation_layer/annotation_layer": {
+        "id": "client", "target_blob_sha256": "client", "page_number": "client", "author_device_id": "hub", "rev": "hub",
+        "drawing_blob": "client", "strokes_blob": "client", "has_ink": "hub", "conflict_of": "hub", "adopted_by": "hub",
+    },
 }
 
 
@@ -143,6 +147,7 @@ def test_open_enums_name_their_known_values():
 
 
 OPEN_ENUMS = {
+    "annotation_layer/strokes#/$defs/stroke/properties/ink",
     "artifact/artifact#/properties/artifact_type",
     "artifact/body#/$defs/block/properties/block_type",
     "artifact/body#/$defs/media_info_track/properties/type",

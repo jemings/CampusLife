@@ -1,0 +1,12 @@
+{
+  "mutation_id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "op": "patch",
+  "entity": "annotation_layer",
+  "id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+  "set": {
+    "strokes_blob": {
+      "from": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+      "to": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b"
+    }
+  }
+}

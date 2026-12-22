@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/mutation/mutation.json",
   "title": "Mutation",
-  "description": "One write a client sends to POST /v1/mutations (D18, E11). A union on op; every branch is closed input. mutation_id is a UUIDv4 the client makes once and reuses on every resend (D4). The ops are these eight; later ops are added as new branches.",
+  "description": "One write a client sends to POST /v1/mutations (D18, E11). A union on op; every branch is closed input. mutation_id is a UUIDv4 the client makes once and reuses on every resend (D4). The ops are these eleven; later ops are added as new branches.",
   "type": "object",
   "required": ["mutation_id", "op"],
   "properties": {
     "mutation_id": { "$ref": "../common/uuid.json" },
-    "op": { "enum": ["capture.commit", "create", "patch", "delete", "restore", "suggestion.accept", "suggestion.dismiss", "conflict.resolve"] }
+    "op": { "enum": ["capture.commit", "create", "patch", "delete", "restore", "suggestion.accept", "suggestion.dismiss", "conflict.resolve", "layer.save", "layer.adopt", "layer.resolve"] }
   },
   "oneOf": [
     { "$ref": "#/$defs/capture_commit" },
@@ -17,7 +17,10 @@
     { "$ref": "#/$defs/restore" },
     { "$ref": "#/$defs/suggestion_accept" },
     { "$ref": "#/$defs/suggestion_dismiss" },
-    { "$ref": "#/$defs/conflict_resolve" }
+    { "$ref": "#/$defs/conflict_resolve" },
+    { "$ref": "#/$defs/layer_save" },
+    { "$ref": "#/$defs/layer_adopt" },
+    { "$ref": "#/$defs/layer_resolve" }
   ],
   "discriminator": {
     "propertyName": "op",
@@ -29,7 +32,10 @@
       "restore": "#/$defs/restore",
       "suggestion.accept": "#/$defs/suggestion_accept",
       "suggestion.dismiss": "#/$defs/suggestion_dismiss",
-      "conflict.resolve": "#/$defs/conflict_resolve"
+      "conflict.resolve": "#/$defs/conflict_resolve",
+      "layer.save": "#/$defs/layer_save",
+      "layer.adopt": "#/$defs/layer_adopt",
+      "layer.resolve": "#/$defs/layer_resolve"
     }
   },
   "$defs": {
@@ -158,7 +164,8 @@
         { "if": { "$ref": "#/$defs/locator_kind_is/web_snapshot" }, "then": { "$ref": "#/$defs/closed_locators/web_snapshot" } },
         { "if": { "$ref": "#/$defs/locator_kind_is/line_range" }, "then": { "$ref": "#/$defs/closed_locators/line_range" } },
         { "if": { "$ref": "#/$defs/locator_kind_is/archive_member" }, "then": { "$ref": "#/$defs/closed_locators/archive_member" } },
-        { "if": { "$ref": "#/$defs/locator_kind_is/document" }, "then": { "$ref": "#/$defs/closed_locators/document" } }
+        { "if": { "$ref": "#/$defs/locator_kind_is/document" }, "then": { "$ref": "#/$defs/closed_locators/document" } },
+        { "if": { "$ref": "#/$defs/locator_kind_is/annotation" }, "then": { "$ref": "#/$defs/closed_locators/annotation" } }
       ]
     },
     "locator_kind_is": {
@@ -171,7 +178,8 @@
       "web_snapshot": { "properties": { "kind": { "const": "web_snapshot" } }, "required": ["kind"] },
       "line_range": { "properties": { "kind": { "const": "line_range" } }, "required": ["kind"] },
       "archive_member": { "properties": { "kind": { "const": "archive_member" } }, "required": ["kind"] },
-      "document": { "properties": { "kind": { "const": "document" } }, "required": ["kind"] }
+      "document": { "properties": { "kind": { "const": "document" } }, "required": ["kind"] },
+      "annotation": { "properties": { "kind": { "const": "annotation" } }, "required": ["kind"] }
     },
     "closed_locators": {
       "pdf_page": { "properties": { "v": true, "kind": true, "blob": true, "page": true, "box": true }, "additionalProperties": false },
@@ -183,7 +191,8 @@
       "web_snapshot": { "properties": { "v": true, "kind": true, "blob": true, "url": true, "anchor": true }, "additionalProperties": false },
       "line_range": { "properties": { "v": true, "kind": true, "blob": true, "start_line": true, "end_line": true }, "additionalProperties": false },
       "archive_member": { "properties": { "v": true, "kind": true, "blob": true, "member": true }, "additionalProperties": false },
-      "document": { "properties": { "v": true, "kind": true, "blob": true }, "additionalProperties": false }
+      "document": { "properties": { "v": true, "kind": true, "blob": true }, "additionalProperties": false },
+      "annotation": { "properties": { "v": true, "kind": true, "blob": true, "page": true, "layer": true, "strokes": true, "box": true }, "additionalProperties": false }
     },
     "create_relation": {
       "type": "object",
@@ -355,6 +364,55 @@
         "mutation_id": { "$ref": "../common/uuid.json" },
         "op": { "const": "suggestion.dismiss" },
         "suggestion_id": { "$ref": "../common/uuid.json" }
+      },
+      "additionalProperties": false
+    },
+    "layer_save": {
+      "description": "One revision of an annotation layer the caller writes (#17 decision 1). The Hub changes layer.id only when the caller is its author, it is not adopted, and base_strokes is its strokes_blob now; when there is no such layer yet and base_strokes is null, it makes one. Otherwise nothing is overwritten: the revision becomes a sibling layer whose id is this mutation_id, whose author is the caller and whose conflict_of names the layer, or the one that stayed when a layer.resolve removed it (decision 13). Both answer applied, and the feed shows which. When what it names is not there the answer is rejected{link_target_missing}, and retry when drawing_blob or strokes_blob is not stored yet.",
+      "type": "object",
+      "required": ["mutation_id", "op", "layer", "base_strokes"],
+      "properties": {
+        "mutation_id": { "$ref": "../common/uuid.json" },
+        "op": { "const": "layer.save" },
+        "layer": { "$ref": "#/$defs/layer_revision" },
+        "base_strokes": { "description": "The strokes_blob the drawing was made from; null for the layer's first save.", "anyOf": [{ "$ref": "../common/sha256.json" }, { "type": "null" }] }
+      },
+      "additionalProperties": false
+    },
+    "layer_revision": {
+      "description": "The annotation_layer columns a client writes; the author, rev, has_ink, conflict_of and adopted_by are the Hub's. The page's box is in the strokes alone (#17 decision 13).",
+      "type": "object",
+      "required": ["id", "target_blob_sha256", "page_number", "drawing_blob", "strokes_blob"],
+      "properties": {
+        "id": { "$ref": "../annotation_layer/annotation_layer.json#/properties/id" },
+        "target_blob_sha256": { "$ref": "../annotation_layer/annotation_layer.json#/properties/target_blob_sha256" },
+        "page_number": { "$ref": "../annotation_layer/annotation_layer.json#/properties/page_number" },
+        "drawing_blob": { "$ref": "../annotation_layer/annotation_layer.json#/properties/drawing_blob" },
+        "strokes_blob": { "$ref": "../annotation_layer/annotation_layer.json#/properties/strokes_blob" }
+      },
+      "additionalProperties": false
+    },
+    "layer_adopt": {
+      "description": "Copies the layer source_id, another Device's, to a new layer id of the caller's, to go on writing it after the Device changed (D12). The source stays, with adopted_by naming the copy. Adopting a source already adopted copies it too, as a sibling of the first copy (#17 decision 13). Without the source the answer is rejected{link_target_missing}.",
+      "type": "object",
+      "required": ["mutation_id", "op", "source_id", "id"],
+      "properties": {
+        "mutation_id": { "$ref": "../common/uuid.json" },
+        "op": { "const": "layer.adopt" },
+        "source_id": { "$ref": "../common/uuid.json" },
+        "id": { "$ref": "../common/uuid.json" }
+      },
+      "additionalProperties": false
+    },
+    "layer_resolve": {
+      "description": "What the user keeps of a sibling layer and the layer its conflict_of names. both keeps the two, and the sibling loses its conflict_of. sibling or original keeps that one, without a conflict_of, and the other becomes a tombstone; siblings of the one that went become siblings of the one that stays (#17 decision 13).",
+      "type": "object",
+      "required": ["mutation_id", "op", "sibling_id", "keep"],
+      "properties": {
+        "mutation_id": { "$ref": "../common/uuid.json" },
+        "op": { "const": "layer.resolve" },
+        "sibling_id": { "$ref": "../common/uuid.json" },
+        "keep": { "enum": ["both", "sibling", "original"] }
       },
       "additionalProperties": false
     },

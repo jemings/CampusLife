@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/annotation_layer/strokes.json",
+  "title": "Strokes",
+  "description": "strokes.v1: the JSON a layer's strokes_blob holds, the handwriting of one page as every reader but its author's editor sees it (D12, #17 decisions 7 and 13). It names no page and no layer, so the overlay the Hub draws depends on it alone. Coordinates are fractions of the page as displayed, its CropBox and rotation applied, origin top left, as a box (D12, E17). Ink only: a highlighter is a marker. Open: a reader ignores members it does not know, and text notes arrive as new members.",
+  "type": "object",
+  "required": ["v", "page_box", "strokes"],
+  "properties": {
+    "v": { "description": "Version of this shape; this contract defines 1, and a newer client may write a higher one.", "$ref": "../common/int64.json", "minimum": 1 },
+    "page_box": { "$ref": "#/$defs/page_box" },
+    "strokes": { "description": "In the order drawn, a later one over an earlier one. Empty when everything was erased.", "type": "array", "items": { "$ref": "#/$defs/stroke" } }
+  },
+  "$defs": {
+    "page_box": {
+      "description": "The page the strokes were written on: the size it is displayed at, its CropBox and rotation applied, and that rotation.",
+      "type": "object",
+      "required": ["w", "h", "rotation"],
+      "properties": {
+        "w": { "$ref": "#/$defs/length" },
+        "h": { "$ref": "#/$defs/length" },
+        "rotation": { "description": "The page's /Rotate, clockwise: 0, 90, 180 or 270. w, h and the points already have it applied. Closed.", "$ref": "../common/int64.json", "minimum": 0, "maximum": 270, "multipleOf": 90 }
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "required": ["ink", "color", "width", "points"],
+      "properties": {
+        "ink": {
+          "description": "What it was drawn with. Known inks are the examples; a reader draws any other as pen.",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$",
+          "examples": ["pen", "pencil", "marker"],
+          "x-open": true
+        },
+        "color": { "description": "#rrggbbaa in sRGB, as it looks in light mode.", "type": "string", "pattern": "^#[0-9a-f]{8}$" },
+        "width": { "description": "Of the points that have none of their own.", "$ref": "#/$defs/length" },
+        "points": { "description": "In the order drawn; one point is a dot.", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/point" } }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" },
+        "width": { "description": "The stroke's width here, as the pressure made it.", "$ref": "#/$defs/length" }
+      }
+    },
+    "coordinate": { "description": "0 is the page's left or top edge and 1 its right or bottom edge. Any number a double holds: a point off the page is kept, and a renderer clips it.", "type": "number", "minimum": -1.7976931348623157e308, "maximum": 1.7976931348623157e308 },
+    "length": { "description": "In points (1/72 inch) of the page as displayed, page_box's own unit.", "type": "number", "exclusiveMinimum": 0, "maximum": 1.7976931348623157e308 }
+  }
+}
