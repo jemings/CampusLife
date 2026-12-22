@@ -45,7 +45,7 @@ extension AgendaModelTests {
         #expect(try sent() == [set("planned", "in_progress"), set("in_progress", "blocked")])
     }
 
-    /// The input gives a choice again as it is pressed again. What it is measured by is the last one pressed.
+    /// The input gives a choice again as it is pressed again; the last one pressed is what it is the same as.
     @Test func theProgressTheItemHasAlreadyWritesNothing() throws {
         try open(task(Self.task, "보고서", "planned"))
         let once = try drawn()

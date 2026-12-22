@@ -247,16 +247,12 @@ public final class AgendaWindow: @unchecked Sendable {
 
     // MARK: the Item open
 
-    /// Sets the progress of item, none for nil; the one it has already writes nothing. A check of it is none to take back
-    /// any more.
+    /// Sets the progress of item, none for nil. A check of it is none to take back any more.
     public func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {
         update { state in
-            let shown = item.shown(ItemEdits.progress)
-            let chosen: JSONValue = progress.map { .string($0.rawValue) } ?? .null
-            guard model.standing(shown)[ItemEdits.progress] != chosen else { return }
             if state.lastCheck?.row.itemID == item.view.id { state.lastCheck = nil }
             state.refusal = nil
-            model.edit([ItemEdits.progress: chosen], over: shown)
+            model.edit([ItemEdits.progress: progress.map { .string($0.rawValue) } ?? .null], over: item.shown(ItemEdits.progress))
         }
     }
 
