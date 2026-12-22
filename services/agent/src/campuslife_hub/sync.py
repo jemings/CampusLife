@@ -27,7 +27,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp
 
-from . import changes, mutations, renditions, sync_blobs
+from . import changes, mutations, overlays, renditions, sync_blobs
 from .admin import NO_TELEMETRY
 from .devices import DeviceId, Refusal, RefusalCode
 from .host import Hosted
@@ -101,9 +101,9 @@ async def post_mutations(request: Request) -> JSONResponse:
         except (NoMutationId, UnsupportedOp) as error:
             raise SyncError(400, ErrorCode.INVALID_REQUEST, str(error)) from None
     applied = {mutation["op"] for mutation, result in zip(batch, results, strict=True) if result["result"] == "applied"}
-    if applied & {"capture.commit", mutations.LAYER_SAVE}:
-        rejoins = await renditions.plan_rejoins(state.hosted.core.db, state.hosted.core.blobs)
-        if "capture.commit" in applied or rejoins:
+    if applied & {"capture.commit", *mutations.LAYER_OPS}:
+        planned = await renditions.plan_rejoins(state.hosted.core.db, state.hosted.core.blobs) + await overlays.plan(state.hosted.core.db)
+        if "capture.commit" in applied or planned:
             state.hosted.runner.wake()
     return JSONResponse({"results": results})
 

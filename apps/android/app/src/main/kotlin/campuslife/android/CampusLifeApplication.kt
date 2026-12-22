@@ -46,6 +46,10 @@ import campuslife.android.link.KeystoreKey
 import campuslife.android.link.PairingInput
 import campuslife.android.link.PairingVault
 import campuslife.android.link.SentSecrets
+import campuslife.android.play.AndroidSoundFocus
+import campuslife.android.play.OpenSound
+import campuslife.android.play.PlatformSound
+import campuslife.android.play.Speaker
 import campuslife.android.record.AndroidRecordingClock
 import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
@@ -87,6 +91,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
 
 class CampusLifeApplication : Application(), Configuration.Provider {
@@ -128,6 +135,8 @@ class AppGraph(
     private val http: () -> OkHttpClient = HubHttp::client,
     /** The time the app reads; tests set it. */
     private val clock: Clock = Clock.systemUTC(),
+    /** What plays a recording; tests put one in it that makes no sound. */
+    private val openSound: OpenSound = PlatformSound::open,
     /** The key that opens the vault; the Keystore's, kept on this device. */
     private val vaultKey: () -> SecretKey = { KeystoreKey.get(VAULT_KEY) },
 ) {
@@ -274,10 +283,18 @@ class AppGraph(
             Lectures(db, items, store.feed),
             materials::open,
             MaterialShelf(db)::named,
+            speaker,
             ::materialsModel,
             store.moves,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
+    }
+
+    /** What the recordings of "강의" play with; nothing plays while [recordings] records, a paused recording too. */
+    private val speaker: Speaker by lazy {
+        val recording = recordings.state.map { it != Recordings.State.Idle }
+            .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.Eagerly, recordings.state.value != Recordings.State.Idle)
+        Speaker(openSound, AndroidSoundFocus(context), recording)
     }
 
     private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
@@ -291,6 +308,7 @@ class AppGraph(
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
             shelf::observeNamed,
+            store.moves,
             store.feed,
         )
     }

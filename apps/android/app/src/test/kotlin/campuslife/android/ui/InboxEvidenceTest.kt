@@ -100,6 +100,7 @@ class InboxEvidenceTest {
             store.scope(),
             MaterialShelf(store.db)::named,
             { flowOf(true) },
+            MutableStateFlow(0),
         )
         // The file cited pages are named after: a document and its rendition, as the Hub sends them.
         store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))

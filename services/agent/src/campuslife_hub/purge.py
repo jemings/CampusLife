@@ -8,7 +8,8 @@ One transaction removes:
   kept row still names stays, since those bytes stay;
 - the handwriting on every PDF among those Blobs, a purged document's renditions included: the layers, every revision of
   them and those a layer.resolve removed (#17 decision 5). Their ids are remembered, so no late save brings them back;
-- every device's open upload of those Blobs, which would bring one back by itself;
+- every device's open upload of those Blobs, so none that is under way brings one back. An app that still has the file to
+  send opens a new one, and then the Blob is back;
 - every Relation with an end at what it removes;
 - the Notes and flashcards written from what goes that the user chose to remove with them, a flashcard with its recalls.
 What an Item was written from is read off its fields by sources_of: the Artifact it is a fork of (D9), the Artifacts a
@@ -81,6 +82,8 @@ class PurgeTarget:
     directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
     layers: tuple[str, ...] = ()
     """The annotation layers that went, those a layer.resolve had removed included (#17)."""
+    uploads: tuple[str, ...] = ()
+    """The upload sessions that ended with the Blobs, whose chunks go."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -541,7 +544,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         if item["id"] in marked:
             store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
-    end_uploads_of(tx, target.blobs)
+    target = replace(target, uploads=tuple(end_uploads_of(tx, target.blobs)))
     for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
             jobs.owe_end_hooks(tx, job_id)
@@ -570,7 +573,7 @@ async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id:
     async with blobs.removals:
         for sha256 in target.blobs:
             kept += await blobs.discard(sha256)
-    kept += await blobs.discard_ended_uploads()
+    kept += await blobs.discard_uploads(target.uploads)
     emptied = await db.truncate_wal()
     if not failed and not kept and emptied:
         await db.write(lambda tx: tx.execute("UPDATE purge_journal SET finished_at = ? WHERE id = ?", (now_instant(), journal_id)))

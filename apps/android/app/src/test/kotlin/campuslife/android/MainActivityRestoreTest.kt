@@ -15,6 +15,7 @@ import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.lectureOf
 import campuslife.android.ui.toBundle
 import campuslife.wire.Cell
@@ -24,8 +25,10 @@ import campuslife.wire.Progress
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -339,6 +342,36 @@ class MainActivityRestoreTest {
         assertNull(app.graph.lectures.open.value)
     }
 
+    /** The other Hub has other lectures: the one before is not brought back to be called gone. */
+    @Test
+    fun `a lecture comes back only to the Hub it is of, one moved to before the process ended or after`() {
+        runBlocking(Dispatchers.IO) {
+            app.graph.store.knowHub(HUB, EPOCH)
+            LectureRows.put(app)
+        }
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        val lectures = app.graph.lectures
+        runBlocking { withTimeout(TIMEOUT) { lectures.open(lectures.list.first { it?.courses?.isNotEmpty() == true }!!.courses.single().lectures.single()) } }
+        lectures.showsItsNote()
+        val open = lectures.open.value
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val same = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        app.graph.lectures.showsItsNote()
+        assertEquals(open, app.graph.lectures.open.value)
+        same.pause().stop().destroy()
+
+        runBlocking(Dispatchers.IO) { app.graph.store.changeHub() }
+        for (known in listOf(false, true)) {
+            if (known) runBlocking(Dispatchers.IO) { app.graph.store.knowHub(OTHER_HUB, EPOCH) }
+            startProcessAgain()
+            val other = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+            runBlocking { withTimeout(TIMEOUT) { app.graph.lectures.open.first { it == null } } }
+            other.pause().stop().destroy()
+        }
+    }
+
     @Test
     fun `a saved name reads back as its tab, and a name this build lacks reads as none`() {
         assertEquals(MainActivity.Destination.AGENDA, MainActivity.destinationNamed("AGENDA"))
@@ -356,6 +389,16 @@ class MainActivityRestoreTest {
     }
 
     /** What the process held goes, and its files stay. */
+    /** Waits for the note of the lecture open, followed as "강의" follows it: another destination shows here. */
+    private fun LecturesModel.showsItsNote() = runBlocking {
+        val screen = launch(start = CoroutineStart.UNDISPATCHED) { detail.collect {} }
+        withTimeout(TIMEOUT) {
+            note.first { it?.step is LecturesModel.Text.Shown }
+            open.first { it?.note != null }
+        }
+        screen.cancel()
+    }
+
     private fun startProcessAgain() = ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app)))
 
     private fun cached(row: CachedRow) = runBlocking(Dispatchers.IO) { app.graph.db.cache().put(row) }
@@ -364,5 +407,8 @@ class MainActivityRestoreTest {
         const val TIMEOUT = 10_000L
         const val ITEM = "00000004-0000-4000-8000-000000000004"
         const val OTHER = "00000005-0000-4000-8000-000000000005"
+        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val OTHER_HUB = "c56a4180-65aa-42ec-a945-5fd21dec0539"
+        const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
     }
 }

@@ -471,6 +471,7 @@ class MaterialsScreenTest {
             store.scope(),
             { MaterialShelf.Named(null, null) },
             { flowOf(true) },
+            MutableStateFlow(0),
         )
     }
 
@@ -539,7 +540,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) })
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) }, MutableStateFlow(0))
         return model to saved
     }
 

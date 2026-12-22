@@ -23,7 +23,7 @@ bound of its own, since every page is at least one block.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,19 +115,35 @@ class Pdf:
         """Page number drawn in grayscale at dpi, smaller when its longer side would pass max_side pixels: its width,
         height, stride and pixels. No form is drawn (no form environment is started). A page past the last one (PDFium
         fails to load it, from 1 down to 0 and below too), or one with no area, is corrupt."""
+        return self._drawn(number, dpi, max_side, (), grayscale=True)
+
+    def color(self, number: int, dpi: float, max_side: int, over: Sequence[Pdf]) -> tuple[int, int, int, bytes]:
+        """As gray, in RGB, with the first page of each of over drawn on it, the last on top, at the size of this page."""
+        return self._drawn(number, dpi, max_side, over, rev_byteorder=True)
+
+    def _drawn(self, number: int, dpi: float, max_side: int, over: Sequence[Pdf], **how: bool) -> tuple[int, int, int, bytes]:
         with _refused_on_error(f"drawing page {number}"):
             page = self._document[number - 1]
             try:
                 width, height = page.get_size()
                 if not width > 0 or not height > 0:
                     raise Refused(Status.CORRUPT, f"page {number} has no area ({width} by {height} points)")
-                bitmap = page.render(scale=min(dpi / 72, max_side / max(width, height)), grayscale=True, may_draw_forms=False)
+                bitmap = page.render(scale=min(dpi / 72, max_side / max(width, height)), may_draw_forms=False, **how)
                 try:
+                    for each in over:
+                        each._draw_first_on(bitmap)
                     return bitmap.width, bitmap.height, bitmap.stride, bytes(bitmap.buffer)
                 finally:
                     bitmap.close()
             finally:
                 page.close()
+
+    def _draw_first_on(self, bitmap: pypdfium2.PdfBitmap) -> None:
+        page = self._document[0]
+        try:
+            pypdfium2.raw.FPDF_RenderPageBitmap(bitmap, page, 0, 0, bitmap.width, bitmap.height, 0, pypdfium2.raw.FPDF_REVERSE_BYTE_ORDER)
+        finally:
+            page.close()
 
 
 @contextmanager

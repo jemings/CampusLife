@@ -201,7 +201,7 @@ fun Locator.text(words: LocatorWords): String = when (this) {
 }
 
 /** HH:MM:SS of whole seconds; the hours grow past two digits. */
-private fun clock(milliseconds: Long): String {
+fun clock(milliseconds: Long): String {
     val seconds = milliseconds / 1000
     return listOf(seconds / 3600, seconds / 60 % 60, seconds % 60).joinToString(":") { it.toString().padStart(2, '0') }
 }

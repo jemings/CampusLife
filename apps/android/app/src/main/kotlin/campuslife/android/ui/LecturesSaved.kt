@@ -5,13 +5,15 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
+import campuslife.android.lectures.Taken
 import java.time.Instant
 
 /**
  * What is open on "강의", for a process the system kills to leave behind ([LecturesModel.restore]). How many slides a deck
- * has is not of it: they are counted again.
+ * has is not of it: they are counted again. [of] is the Hub it is of ([hubOf]).
  */
-internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
+internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { out ->
+    out.putString(HUB, of)
     out.putString(SESSION, session)
     out.putString(TITLE, title)
     note?.let { note ->
@@ -31,17 +33,26 @@ internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
                 putString(KEY, material.key)
                 putString(NAME, material.name)
                 material.unfound?.let { putLong(UNFOUND, it) }
+                material.taken?.let {
+                    putBoolean(TAKEN, true)
+                    putString(AT, it.at?.toString())
+                }
                 when (val place = material.place) {
                     is Place.Page -> putInt(PAGE, place.page)
                     is Place.Slide -> {
                         putString(DECK, place.deck)
                         putLong(SLIDE, place.slide)
                     }
+                    is Place.Time -> putLong(TIME, place.ms)
+                    Place.Whole -> putBoolean(WHOLE, true)
                 }
             },
         )
     }
 }
+
+/** The Hub of what [toBundle] saved; null when none was known. */
+internal fun hubOf(saved: Bundle): String? = saved.getString(HUB)
 
 /** What [toBundle] saved. */
 internal fun lectureOf(saved: Bundle): OpenLecture? {
@@ -54,13 +65,22 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
     }
     val material = saved.getBundle(MATERIAL)?.let { of ->
         of.getString(KEY)?.let { key ->
-            val place = of.getString(DECK)?.let { Place.Slide(it, of.getLong(SLIDE)) } ?: Place.Page(of.getInt(PAGE))
-            OpenMaterial(key, of.getString(NAME), place, unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null)
+            val deck = of.getString(DECK)
+            val place = when {
+                deck != null -> Place.Slide(deck, of.getLong(SLIDE))
+                of.containsKey(TIME) -> Place.Time(of.getLong(TIME))
+                of.getBoolean(WHOLE) -> Place.Whole
+                else -> Place.Page(of.getInt(PAGE))
+            }
+            val unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null
+            val taken = if (of.getBoolean(TAKEN)) Taken(of.getString(AT)?.let(Instant::parse)) else null
+            OpenMaterial(key, of.getString(NAME), place, unfound, taken)
         }
     }
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
 }
 
+private const val HUB = "hub"
 private const val SESSION = "session"
 private const val TITLE = "title"
 private const val NOTE = "note"
@@ -74,3 +94,7 @@ private const val UNFOUND = "unfound"
 private const val PAGE = "page"
 private const val DECK = "deck"
 private const val SLIDE = "slide"
+private const val TIME = "time"
+private const val WHOLE = "whole"
+private const val TAKEN = "taken"
+private const val AT = "at"

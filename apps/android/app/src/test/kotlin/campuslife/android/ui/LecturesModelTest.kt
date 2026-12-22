@@ -25,7 +25,6 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Locator
 import campuslife.wire.Material
-import campuslife.wire.MediaAnchor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -38,8 +37,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,6 +199,25 @@ class LecturesModelTest {
             detail { it.files.singleOrNull()?.material is Material.Opens }
             model.close()
         }
+    }
+
+    /** The same file handed out in two lectures is one Blob with two rows: a purge of one deletes no bytes. */
+    @Test
+    fun `a PDF whose row went stays open while another row names the same bytes`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        val same = HubRows.attachment(51, 50, RENDITION, "file", "같은 파일.pdf", "application/pdf")
+        put(HubRows.captured(50, "2026-03-01T00:00:00.000Z", origin = "import"), same)
+        openLecture()
+        model.view(detail { it.files.isNotEmpty() }.files.single())
+        eventually(model.material) { it?.step is Step.Showing }
+
+        gone(HubRows.artifact(12, "rendition", "blob:$DECK", RENDITION))
+        detail { it.files.single().material !is Material.Opens }
+        runBlocking { delay(200) }
+        assertTrue(model.material.value?.step is Step.Showing)
+
+        gone(same)
+        eventually(model.material) { it?.step == Step.Purged }
     }
 
     /** As a Hub restored from a backup may hold again what it had purged. */
@@ -391,24 +407,15 @@ class LecturesModelTest {
         detail { it.files.isNotEmpty() }
 
         model.cite(Locator.Slide(1, NEWER, 7))
-        assertEquals(LecturesModel.Refused(null), model.refused.value)
+        assertEquals(LecturesModel.Refused.NOT_HERE, model.refused.value)
         model.dismissRefused()
         assertNull(model.refused.value)
 
         gone(HubRows.artifact(12, "rendition", "blob:$DECK", RENDITION))
         detail { it.files.single().material == Material.NoRendition }
         model.cite(Locator.Document(1, DECK))
-        assertEquals(LecturesModel.Refused(Material.NoRendition), model.refused.value)
+        assertEquals(LecturesModel.Refused.NOT_OPENING, model.refused.value)
         assertNull(model.open.value?.material)
-    }
-
-    /** A place in a recording has no player here yet (#179 PR3). */
-    @Test
-    fun `a time and a photo open nothing`() {
-        openLecture()
-
-        assertNull(opens(Locator.MediaTime(1, MediaAnchor.Capture(id(10)), 1, 2)))
-        assertNull(opens(Locator.ImageRegion(1, NEWER, JsonArray(listOf(0, 0, 1, 1).map(::JsonPrimitive)))))
     }
 
     @Test
@@ -433,6 +440,20 @@ class LecturesModelTest {
         val shown = eventually(again.material) { it?.step is Step.Showing }
         assertEquals(id(11), shown?.subject?.key)
         assertEquals(Place.Page(5), again.open.value?.material?.place)
+    }
+
+    /** What is told of the place is of what is open, not of the press that opened it. */
+    @Test
+    fun `a slide whose page was not found is still told of in a process after this one`() {
+        rig.here(RENDITION, "%PDF-1.7")
+        for (key in listOf(id(11), "blob:$RENDITION")) {
+            val again = followed()
+            again.restore(OpenLecture(id(1), "3주차", material = OpenMaterial(key, "슬라이드.pptx", Place.Page(0), unfound = 7)))
+
+            eventually(again.material) { it?.step is Step.Showing }
+
+            assertEquals(7L, again.open.value?.material?.unfound)
+        }
     }
 
     @Test

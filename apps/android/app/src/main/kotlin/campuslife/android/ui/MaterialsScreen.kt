@@ -7,6 +7,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -182,10 +183,15 @@ fun MaterialOpen(
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
+    title: String = titleOf(session),
 ) {
     BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
-    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer, removed)
+    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer, removed, title)
 }
+
+/** What an open is called: its file's name. */
+@Composable
+private fun titleOf(session: Session): String = session.subject.name ?: stringResource(R.string.materials_unnamed)
 
 /**
  * Each file the Hub has, newest first, with what can be done with it: any original can be saved. The one [open] shows as
@@ -205,20 +211,23 @@ fun MaterialList(
         return
     }
     LazyColumn(modifier, state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(entries, key = { it.attachment.id }) { entry -> MaterialRow(entry, onView, onSave, open) }
+        items(entries, key = { it.attachment.id }) { entry -> MaterialRow(entry, entry.material is Material.Opens, onView, onSave, open) }
     }
 }
 
-/** A row of [MaterialList]. */
+/** A row of [MaterialList]; the app opens it where it is listed when it [opens], with the words [view] and [viewNamed]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MaterialRow(
     entry: MaterialShelf.Entry,
+    opens: Boolean,
     onView: (MaterialShelf.Entry) -> Unit,
     onSave: (MaterialShelf.Entry) -> Unit,
     open: Session?,
+    @StringRes view: Int = R.string.materials_open,
+    @StringRes viewNamed: Int = R.string.materials_open_named,
 ) {
-    val opens = open?.exporting != true
+    val free = open?.exporting != true
     val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
     val shown = if (entry.attachment.id == open?.subject?.key) {
         Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
@@ -227,7 +236,7 @@ internal fun MaterialRow(
     }
     Column(Modifier.fillMaxWidth().then(shown), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(name, style = MaterialTheme.typography.bodyLarge)
-        val said = when (entry.material) {
+        val said = if (opens) null else when (entry.material) {
             is Material.Opens -> null
             Material.NoRendition -> R.string.materials_no_rendition
             Material.Unsupported -> R.string.materials_unsupported
@@ -235,14 +244,14 @@ internal fun MaterialRow(
         }
         if (said != null) Text(stringResource(said))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (entry.material is Material.Opens) {
-                val named = stringResource(R.string.materials_open_named, name)
-                Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
-                    Text(stringResource(R.string.materials_open))
+            if (opens) {
+                val named = stringResource(viewNamed, name)
+                Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = free) {
+                    Text(stringResource(view))
                 }
             }
             val save = stringResource(R.string.materials_save_named, name)
-            OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = opens) {
+            OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = free) {
                 Text(stringResource(R.string.materials_save))
             }
         }
@@ -260,15 +269,15 @@ fun MaterialSessionView(
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
+    title: String = titleOf(session),
 ) {
     val context = LocalContext.current
-    val name = session.subject.name ?: stringResource(R.string.materials_unnamed)
     // The viewer scrolls its own pages in the room there is; what is said instead of it may need more.
     val said = rememberScrollState()
     val room = if (session.step is Step.Showing) Modifier else Modifier.verticalScroll(said)
     Column(modifier.fillMaxSize().then(room).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             if (session.step !is Step.Fetching && session.step !is Step.Large && session.step != Step.Saving) {
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }

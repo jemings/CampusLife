@@ -26,12 +26,18 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +104,7 @@ class MaterialsModelTest {
         scope = store.scope(),
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
         held = { held },
+        moves = MutableStateFlow(0),
         feed = feed,
     )
 
@@ -389,6 +396,7 @@ class MaterialsModelTest {
                 scope = scope,
                 named = { MaterialShelf.Named(null, null) },
                 held = { flowOf(true) },
+                moves = MutableStateFlow(0),
             )
             again.chosen(original.attachment.id, TARGET)
             both10()
@@ -480,6 +488,44 @@ class MaterialsModelTest {
 
         assertTrue(saved.isEmpty())
         assertEquals(listOf(TARGET), discarded)
+    }
+
+    /** The system makes the document before the write is asked for, and the write waits for a thread. */
+    @Test
+    fun `a save closed before its write began leaves no empty document`() {
+        val queued = LinkedBlockingQueue<Runnable>()
+        val later = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                queued += block
+            }
+        }
+        val run = { while (true) (queued.poll() ?: break).run() }
+        val scope = CoroutineScope(SupervisorJob() + later)
+        val slow = MaterialsModel(
+            shelf,
+            open = { _, _ -> flowOf(Opened.Ready(file)) },
+            save = { from, to -> saved += from to to },
+            discard = { discarded += it },
+            scope = scope,
+            named = { MaterialShelf.Named(null, null) },
+            held = { held },
+            moves = MutableStateFlow(0),
+        )
+        try {
+            slow.export(original)
+            run()
+            assertEquals(Step.Choosing, slow.session.value?.step)
+
+            slow.chosen(original.attachment.id, TARGET)
+            slow.close()
+            run()
+
+            assertEquals(listOf(TARGET), discarded)
+            assertEquals(emptyList<Pair<File, Uri>>(), saved)
+        } finally {
+            scope.cancel()
+            run()
+        }
     }
 
     @Test
@@ -718,6 +764,7 @@ class MaterialsModelTest {
             store.scope(),
             { named.getValue(it) },
             { flowOf(true) },
+            MutableStateFlow(0),
         )
 
         before.cite(Jump.Page(RENDITION, 0))
@@ -737,7 +784,7 @@ class MaterialsModelTest {
             reading.countDown()
             go.await()
             named.getValue(it)
-        }, { flowOf(true) })
+        }, { flowOf(true) }, MutableStateFlow(0))
         try {
             slow.cite(Jump.Page(RENDITION, 0))
             reading.await()

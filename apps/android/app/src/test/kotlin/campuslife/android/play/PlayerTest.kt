@@ -1,0 +1,123 @@
+package campuslife.android.play
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stop
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** What may sound and what may not, between the asking and the file's coming (#179 decision 4). */
+@RunWith(AndroidJUnit4::class)
+class PlayerTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val sounds = Sounds()
+    private val recording = MutableStateFlow(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rested = mutableListOf<Long>()
+    private val owner = object : Player.Owner {
+        override fun rests(ms: Long) {
+            rested += ms
+        }
+
+        override fun ended() = Unit
+
+        override fun lost() = Unit
+    }
+    private val player = Player(Speaker(sounds::open, sounds, recording), scope, Any(), owner)
+
+    @After
+    fun close() = scope.cancel()
+
+    private fun shortly() = runBlocking { delay(200) }
+
+    private fun until(playing: Playing) = runBlocking { withTimeout(10_000) { player.heard.first { it?.playing == playing } } }!!
+
+    private fun sounding(): Sounds.Made {
+        until(Playing.Sounding)
+        return sounds.sounding()!!
+    }
+
+    /** It was asked for while the phone did not record, and is opened only now. */
+    @Test
+    fun `one asked for just before the phone records does not sound in the recording`() {
+        recording.value = true
+        shortly()
+        player.begin(0, Playing.Waiting())
+        player.load(folder.newFile(), 1)
+        shortly()
+
+        assertNull(sounds.sounding())
+        assertEquals(Playing.Paused(Stop.RECORDING), player.heard.value?.playing)
+        assertNull(sounds.lost)
+
+        player.play()
+        assertNull(sounds.sounding())
+        recording.value = false
+        player.play()
+        assertNotNull(sounds.sounding())
+    }
+
+    @Test
+    fun `headphones pulled out while the first file is awaited let no sound follow`() {
+        player.begin(0, Playing.Waiting())
+        assertNotNull("the headphones are listened for from the asking on", sounds.lost)
+        sounds.lost!!(Stop.HEADPHONES)
+        player.load(folder.newFile(), 1)
+        shortly()
+
+        assertNull(sounds.sounding())
+        assertEquals(Playing.Paused(Stop.HEADPHONES), player.heard.value?.playing)
+        assertNull(sounds.lost)
+    }
+
+    @Test
+    fun `the phone's player dying does not make the file a broken one, and it plays on when asked`() {
+        player.begin(0, Playing.Waiting())
+        player.load(folder.newFile(), 1)
+        val first = sounding()
+        player.playFrom(20_000)
+        first.loseServer()
+        shortly()
+        assertEquals("the place is asked for before the news of it", 20_000L, player.heard.value?.ms)
+        first.die()
+
+        assertEquals(Playing.Paused(Stop.BROKE_OFF), player.heard.value?.playing)
+        assertEquals(20_000L, rested.last())
+        assertTrue(first.closed)
+        assertNull(sounds.lost)
+        shortly()
+        assertEquals("nothing is opened before it is asked for", 1, sounds.made.size)
+
+        player.play()
+        val second = sounding()
+        assertNotSame(first, second)
+        assertEquals(20_000L, second.atMs)
+
+        // What dies while it rests is told of no more than it is heard.
+        player.pause()
+        second.die()
+        assertEquals(Playing.Paused(), player.heard.value?.playing)
+        player.play()
+        assertEquals(20_000L, sounding().atMs)
+        assertEquals(3, sounds.made.size)
+    }
+}

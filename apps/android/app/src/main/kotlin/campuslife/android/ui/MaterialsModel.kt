@@ -11,6 +11,7 @@ import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -77,7 +79,9 @@ interface MaterialActions {
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
  * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named,
  * [held] whether a row still names a Blob, MaterialShelf.observeNamed, and [feed] how much of the Hub's feed the cache
- * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]).
+ * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]). A
+ * move to another Hub ([moves], as SyncStore counts them) closes whatever is open, a save under way too, and calls none
+ * of it gone: nothing was deleted (#179).
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -87,6 +91,7 @@ class MaterialsModel(
     private val scope: CoroutineScope,
     private val named: (sha256: String) -> MaterialShelf.Named,
     private val held: (sha256: String) -> Flow<Boolean>,
+    moves: StateFlow<Int>,
     private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) : MaterialActions {
     /** What an open is for. */
@@ -137,9 +142,12 @@ class MaterialsModel(
          * the type the cache knows it as; null when it knows none.
          */
         data class Cited(val blob: String, override val name: String?, val mediaType: String? = null) : Subject {
-            override val key: String get() = CITED + blob
+            override val key: String get() = keyOf(blob)
 
             companion object {
+                /** The key of the cited subject of [blob]. */
+                fun keyOf(blob: String): String = CITED + blob
+
                 /** The Blob of the cited subject whose key is [key]; null for a shelf file's. */
                 fun blobOf(key: String): String? = key.takeIf { it.startsWith(CITED) }?.removePrefix(CITED)
             }
@@ -196,6 +204,8 @@ class MaterialsModel(
     private var largeYes: String? = null
 
     init {
+        val begun = moves.value
+        scope.launch { moves.dropWhile { it == begun }.collect { close() } }
         scope.launch { purgedWhileShown().collect(::closePurged) }
     }
 
@@ -353,12 +363,14 @@ class MaterialsModel(
      * Writes what [session] saves to [to]: opens it again, with the yes the user gave for this Blob, if any, and writes
      * the copy. A copy gone before it was read is fetched again once, then told as cleared; a large Blob over a
      * metered network asks again. A document written whole is kept whatever comes after. Whatever ends the write
-     * short of that, a failure, a question, a cancel or a close, deletes the document, so no empty or partial file
+     * short of that, a failure, a question, a cancel or a close, even before it began, deletes the document, so no empty or partial file
      * stays, and the open, if it still shows, says it was not saved.
      */
     private fun write(session: Session, to: Uri) {
         val blob = blobOf(session)
-        start(session) { job ->
+        val begun = AtomicBoolean()
+        val writing = start(session) { job ->
+            begun.set(true)
             var saved = false
             try {
                 var again = true
@@ -392,6 +404,8 @@ class MaterialsModel(
                 }
             }
         }
+        // One cancelled before a thread took it up runs none of the above. The caller's thread may be the main one.
+        writing.invokeOnCompletion { if (!begun.get()) scope.launch { discard(to) } }
     }
 
     /** Saved, or why not; null when the copy went before it was read and may be fetched again. */
@@ -415,13 +429,14 @@ class MaterialsModel(
      * Runs [body] as the session's one job, in place of the one before. The job starts only once it is [running], so a
      * close from inside it, as a write that calls back, stops it and not the one before.
      */
-    private fun start(session: Session, body: suspend (Job) -> Unit) {
+    private fun start(session: Session, body: suspend (Job) -> Unit): Job {
         val job = synchronized(lock) {
             running?.cancel()
             current.value = session.copy(step = Step.Fetching(null))
             scope.launch(start = CoroutineStart.LAZY) { body(coroutineContext.job) }.also { running = it }
         }
         job.start()
+        return job
     }
 
     /** Says the write of [job] was not saved when it was stopped while its open still shows: not by a close or a new open. */
