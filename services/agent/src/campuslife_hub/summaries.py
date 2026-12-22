@@ -8,7 +8,9 @@ Ask answers a question (qa), and kept only as the Note the user saves.
   is.
 - The prompt lists the notes' blocks, the earliest lecture first, up to SUMMARY_PROMPT_CHARS; what is past that is
   counted note by note (Going). A block with no Locator, as a heading is, goes without a mark: what a summary cites is
-  a place in a source, so a saved one tells by its refs what it rests on (#226).
+  a place in a source, so a saved one tells by its refs what it cites (#226).
+- The names of the course and of its lectures are of no file, so no input's policy covers them: they go only to a
+  provider the course's default policy allows, and otherwise a note goes under its date alone.
 - plan() sends nothing. Its request key, summary:<uuid>, is made of what would be sent, to whom and how much is
   left out, so a page that tells of any of it otherwise has another key, and of how often the same was sent before. Every key is sent once: sent_under() reads that from
   the audit log's provider_send, which is written before the network is touched, so it holds after a restart too.
@@ -25,7 +27,7 @@ from dataclasses import dataclass
 
 from campuslife_contracts import canonical_json
 
-from . import artifacts, citations, lectures, qa, store
+from . import artifacts, citations, lectures, policy, qa, store
 from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
@@ -45,8 +47,8 @@ SUMMARY_MAX_OUTPUT_TOKENS = 4096
 """Not measured (측정하지 않은 값), as SUMMARY_PROMPT_CHARS."""
 INSTRUCTIONS = (
     "Write a summary of a course over a period from the blocks of its lecture notes below and from nothing else, in the "
-    "language of the notes. Each block is given with the date and the title of its lecture, after its mark when it has "
-    f"one; a block without a mark is not cited. Bring together what several lectures say of one subject. {qa.CITING}"
+    "language of the notes. Each block is given with the date of its lecture, and its title when that may go, after its "
+    f"mark when it has one; a block without a mark is not cited. Bring together what several lectures say of one subject. {qa.CITING}"
 )
 
 
@@ -82,6 +84,8 @@ class Plan:
     """What a summary would send, to whom and at what cost, judged by the gateway and not sent."""
 
     course: str
+    names: bool
+    """Whether the names of the course and its lectures go."""
     going: tuple[Going, ...]
     excluded: int
     without_note: int
@@ -103,6 +107,7 @@ class Plan:
 @dataclass(frozen=True)
 class _Found:
     course: str
+    names: bool
     notes: tuple[tuple[LectureSessionSummary, dict, bool], ...]
     excluded: int
     without_note: int
@@ -131,14 +136,15 @@ def _found(snap: Snapshot, gateway: ProviderGateway, period: Period) -> _Found |
             excluded += 1
         else:
             notes.append((session, note, lectures.note_writing(snap, session.id)))
-    return _Found(course["title"], tuple(notes), excluded, without_note, route)
+    return _Found(course["title"], policy.default_of_course(snap, period.course_id) in takes, tuple(notes), excluded, without_note, route)
 
 
 def _blocks(core: Core, found: _Found) -> list[tuple[str, Mapping, str]]:
     """The notes' blocks that hold text, in the order of their lectures, each with the line a prompt lists it in."""
     listed = []
     for session, note, _ in found.notes:
-        label = citations.unmarked(f"({session.date} {session.title[:lectures.LABEL_NAME_CHARS]}) ")
+        name = f" {session.title[:lectures.LABEL_NAME_CHARS]}" if found.names else ""
+        label = citations.unmarked(f"({session.date}{name}) ")
         listed += [(note["id"], block, label + citations.unmarked(block["text"])) for block in qa.body_of(core, note)["blocks"] if block.get("text")]
     return listed
 
@@ -169,7 +175,8 @@ async def plan(core: Core, gateway: ProviderGateway, period: Period) -> Plan | N
         return Nothing(found.course, found.excluded, without_note, too_long=bool(blocks))
     held = citations.allowed((artifact_id, block) for artifact_id, block, _ in listed if block.get("refs"))
     lines = "\n\n".join(f"{held.mark(artifact_id, block['id'])} {text}" if block.get("refs") else text for artifact_id, block, text in listed)
-    heading = f"Course: {citations.unmarked(found.course)}\nPeriod: {period.dates.first} to {period.dates.last}"
+    course = f"Course: {citations.unmarked(found.course)}\n" if found.names else ""
+    heading = f"{course}Period: {period.dates.first} to {period.dates.last}"
     prompt = Prompt(INSTRUCTIONS, f"{heading}\n\nBlocks:\n\n{lines}", SUMMARY_MAX_OUTPUT_TOKENS)
     sent = Counter(artifact_id for artifact_id, _, _ in listed)
     inputs = tuple(f"{Entity.ARTIFACT}:{artifact_id}" for artifact_id in sent)
@@ -184,7 +191,7 @@ async def plan(core: Core, gateway: ProviderGateway, period: Period) -> Plan | N
         raise qa.MaterialChanged(str(error)) from None
     denied = judged if isinstance(judged, Denied) else None
     return Plan(
-        found.course, tuple(Going(session, rewriting, of_note[note["id"]], sent[note["id"]]) for session, note, rewriting in found.notes if note["id"] in of_note),
+        found.course, found.names, tuple(Going(session, rewriting, of_note[note["id"]], sent[note["id"]]) for session, note, rewriting in found.notes if note["id"] in of_note),
         found.excluded, without_note, prompt, held, inputs, found.route, key, before, denied.estimate if denied else judged, denied,
     )
 

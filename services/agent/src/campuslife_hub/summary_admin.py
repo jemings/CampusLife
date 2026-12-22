@@ -17,7 +17,8 @@ What the notes, the user and the model wrote is escaped where it is written.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -31,7 +32,7 @@ from fastapi.responses import Response
 from . import qa, qa_admin, summaries
 from .admin_page import page
 from .clock import DISPLAY_ZONE
-from .item_form import hidden, in_display_zone
+from .item_form import hidden, in_display_zone, normalized
 from .providers import ProviderFailed
 from .providers.approvals import ApprovalKind, approve
 from .providers.gateway import DenyReason
@@ -39,7 +40,7 @@ from .providers.spending import Send
 from .review_admin import refused
 from .search_admin import Unparsed, choices, parse_filter
 from .send_approval import APPROVED_BY, estimate_table, form_amount
-from .summaries import Period, Plan
+from .summaries import Going, Period, Plan
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -131,17 +132,28 @@ def _left_out(planned: Plan) -> str:
     )
 
 
-def _going(planned: Plan) -> str:
+def _rows(notes: Iterable[Going]) -> str:
     rows = []
-    for each in planned.going:
+    for each in notes:
         said = []
-        if each.sent < each.blocks:
-            said.append(f"{each.sent or 'none'} of its {each.blocks} blocks {'go' if each.sent > 1 else 'goes'}")
-        if each.rewriting:
+        if 0 < each.sent < each.blocks:
+            said.append(f"{each.sent} of its {each.blocks} blocks {'go' if each.sent > 1 else 'goes'}")
+        if each.rewriting and each.sent:
             said.append("being written again; the note it has now goes")
         rows.append(f'<li>{escape(each.session.date)} <a href="/lectures/{escape(each.session.id)}">{escape(each.session.title)}</a>'
                     + (f" <small>{escape('; '.join(said))}</small>" if said else "") + "</li>")
-    return f'<ul id="notes">{"".join(rows)}</ul>'
+    return "".join(rows)
+
+
+def _going(planned: Plan) -> str:
+    stay = [each for each in planned.going if not each.sent]
+    apart = f'<h2>AI notes of which nothing goes</h2><ul id="stay">{_rows(stay)}</ul>' if stay else ""
+    names = (
+        '<p class="warning">과목과 강의 이름은 보내지 않습니다: the course\'s default cloud_policy does not let them go to this provider. '
+        "The notes go under their dates alone.</p>" if not planned.names else ""
+    )
+    return (f'<h2>The AI notes that go</h2><ul id="notes">{_rows(each for each in planned.going if each.sent)}</ul>'
+            "<p><small>Of a quiz only its question goes: 선택지와 답, 해설은 보내지 않습니다.</small></p>" + names + apart)
 
 
 def _came_of(send: Send) -> str:
@@ -170,7 +182,7 @@ def _confirmation(period: Period, planned: Plan, *, denied: qa.Denied | None, ch
     return page("Summarize a period", (
         ('<p class="warning">What would go has changed since the page you sent from was drawn. Nothing was sent; look at it again.</p>' if changed else "")
         + f"{_of(planned.course, period)}{qa_admin.excluded_html(planned.excluded)}{_without_note(planned.without_note)}"
-        f"<h2>The AI notes that go</h2>{_going(planned)}{_left_out(planned)}{_before(planned)}"
+        f"{_going(planned)}{_left_out(planned)}{_before(planned)}"
         f"<h2>To whom and at what cost</h2>{estimate_table(shown, 'summary', f'<tr><th>Where</th><td>{where}</td></tr>')}{why}"
         f'<form method="post" action="/summary">{"".join(hidden(name, value) for name, value in _fields(period).items())}'
         f'{hidden("key", planned.key)}{hidden("approval", approval)}{hidden("approve_usd", amount or "")}'
@@ -191,7 +203,9 @@ def _nothing(period: Period, nothing: summaries.Nothing) -> Response:
 
 
 def _title(planned: Plan, period: Period) -> str:
-    return f"{planned.course} {period.dates.first} – {period.dates.last} 요약"
+    """The Note's title: the course's in one line, as POST /ask/note reads the form it is signed in."""
+    course = "".join(" " if unicodedata.category(char) == "Cc" else char for char in normalized(planned.course))
+    return f"{' '.join(course.split())} {period.dates.first} – {period.dates.last} 요약"
 
 
 async def _shown(admin: Admin, period: Period, outcome: _Outcome) -> Response:
