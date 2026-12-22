@@ -75,6 +75,7 @@ import java.util.TimeZone
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
@@ -509,6 +510,8 @@ class AppGraphTest {
                 lectures.note.first { it?.step is LecturesModel.Text.Shown }
                 lectures.view(lectures.detail.filterNotNull().first { it.files.isNotEmpty() }.files.single())
                 assertEquals(MaterialsModel.Step.Unavailable(MaterialFiles.Reason.NOT_PAIRED), lectures.material.first { it?.step is MaterialsModel.Step.Unavailable }?.step)
+                // What was awaited may all have been there: the collector then had no turn yet on this one thread.
+                while (reads.isEmpty()) delay(10)
                 page.cancel()
             }
         }
