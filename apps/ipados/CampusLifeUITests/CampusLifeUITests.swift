@@ -345,9 +345,9 @@ final class CampusLifeUITests: XCTestCase {
     /// Picks day of the month the calendar shows; its days are named in full, as "Friday, March 6".
     func pick(_ app: XCUIApplication, day: Int) {
         let named = NSPredicate(format: "label MATCHES %@", ".*\\b\(day)\\b.*")
-        let button = app.datePickers.firstMatch.buttons.matching(named).firstMatch
-        expect(app, button, "the calendar shows no day \(day)")
-        button.tap()
+        let shown = app.datePickers.firstMatch.descendants(matching: .any).matching(named).firstMatch
+        expect(app, shown, "the calendar shows no day \(day)")
+        shown.tap()
     }
 
     /// #176 PR2: a task checked on the list, opened, and its due time moved with its reminder.
@@ -374,6 +374,10 @@ final class CampusLifeUITests: XCTestCase {
     /// takes the window, and a reminder tapped meanwhile waits until the edit is closed.
     func testADueTimeBeingPickedIsNotSwipedAwayAndAReminderTappedMeanwhileWaits() {
         let app = launch(later: "tap")
+        let inbox = app.staticTexts.matching(identifier: "sidebar.inbox").firstMatch
+        expect(app, inbox, "no sidebar")
+        // Where it is on the screen: with the sheet over it, it may not be asked for.
+        let beside = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: inbox.frame.midX, dy: inbox.frame.midY))
         editDue(app)
         pick(app, day: 6)
         let moved = element(app, "edit.moved")
@@ -381,7 +385,7 @@ final class CampusLifeUITests: XCTestCase {
 
         pullDown(app, sheet: "마감")
         XCTAssertFalse(eventually(within: 5) { !moved.exists }, "the edit was swiped away")
-        app.staticTexts.matching(identifier: "sidebar.inbox").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        beside.tap()
         XCTAssertFalse(eventually(within: 5) { !moved.exists }, "a section beside the sheet took the window")
 
         comes()
