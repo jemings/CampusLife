@@ -46,7 +46,7 @@ object Srs {
     private fun passInterval(reps: Long, interval: Long, ease: Long): Long = when (reps) {
         0L -> 1
         1L -> 6
-        else -> minOf((interval * ease + 500) / 1000, LONGEST_INTERVAL)
+        else -> minOf(interval * ease / 1000, LONGEST_INTERVAL)
     }
 
     private fun easeChange(rating: Rating): Long = when (rating) {

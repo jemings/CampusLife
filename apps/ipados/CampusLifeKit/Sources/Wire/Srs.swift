@@ -28,7 +28,6 @@ public enum Srs {
                 lapses += 1
                 interval = 1
             } else {
-                if let due, day < due { continue }
                 interval = passInterval(reps: reps, interval: interval, ease: ease)
                 reps += 1
                 ease = max(ease + easeChange(recall.rating), leastEase)
