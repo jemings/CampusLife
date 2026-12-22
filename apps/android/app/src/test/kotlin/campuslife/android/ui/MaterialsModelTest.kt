@@ -396,6 +396,7 @@ class MaterialsModelTest {
                 scope = scope,
                 named = { MaterialShelf.Named(null, null) },
                 held = { flowOf(true) },
+                moves = MutableStateFlow(0),
             )
             again.chosen(original.attachment.id, TARGET)
             both10()
@@ -763,6 +764,7 @@ class MaterialsModelTest {
             store.scope(),
             { named.getValue(it) },
             { flowOf(true) },
+            MutableStateFlow(0),
         )
 
         before.cite(Jump.Page(RENDITION, 0))
@@ -782,7 +784,7 @@ class MaterialsModelTest {
             reading.countDown()
             go.await()
             named.getValue(it)
-        }, { flowOf(true) })
+        }, { flowOf(true) }, MutableStateFlow(0))
         try {
             slow.cite(Jump.Page(RENDITION, 0))
             reading.await()
