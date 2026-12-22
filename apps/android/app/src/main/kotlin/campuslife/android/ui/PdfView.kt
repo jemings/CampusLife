@@ -327,7 +327,7 @@ private fun PageImage(pages: Pages, index: Int, width: Int, ink: InkView) {
         when {
             written == null -> R.string.pdf_page
             ink.ink.shown -> R.string.pdf_page_ink
-            else -> R.string.pdf_page_ink_hidden
+            else -> R.string.pdf_page
         },
         index + 1,
     )
@@ -423,7 +423,7 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
                 ensureActive()
                 when (over(overlay, bitmap)) {
                     Over.DRAWN -> Unit
-                    Over.GONE -> gone += overlay
+                    Over.GONE -> unread = true
                     Over.UNREAD -> unread = true
                 }
             }
@@ -440,7 +440,7 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
     private enum class Over { DRAWN, GONE, UNREAD }
 
     private fun over(overlay: File, bitmap: Bitmap): Over = try {
-        open(overlay).use { it.render(0, bitmap) }
+        open(overlay).use { it.render(0, Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)) }
         Over.DRAWN
     } catch (gone: FileNotFoundException) {
         Over.GONE

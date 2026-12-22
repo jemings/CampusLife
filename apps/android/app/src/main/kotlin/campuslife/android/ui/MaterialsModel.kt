@@ -248,7 +248,7 @@ class MaterialsModel(
             coroutineScope {
                 launch { feed.over(from.pages(document.pdf)) { pages, read -> pages to read }.collect { (pages, read) -> rewrite(document, from, pages, read) } }
                 while (true) {
-                    bring(document, current.mapNotNull { now -> now?.takeIf { documentOf(it) == document }?.run { ink.wanted(page, !from.metered()) } }.first())
+                    bring(document, current.mapNotNull { now -> now?.takeIf { documentOf(it) == document }?.run { ink.wanted(page, true) } }.first())
                 }
             }
         }
@@ -256,8 +256,8 @@ class MaterialsModel(
     /** While the feed is read from its start again, a layer missing may still come: what is shown stays until then. */
     private fun rewrite(document: Document, from: InkSource, pages: List<WrittenPage>, read: FeedRead) {
         val here = HashMap<String, File>()
-        for (layer in pages.flatMap { it.layers }) layer.overlay?.let { sha256 -> from.held(sha256)?.let { here[sha256] = it } }
-        change(document) { if (read != FeedRead.AGAIN || it.isIn(pages)) it.rewritten(pages, here) else it }
+        for (layer in pages.flatMap { it.layers }) layer.overlay?.let { sha256 -> from.held(sha256)?.let { here[sha256 + " "] = it } }
+        change(document) { if (read != FeedRead.AGAIN || pages.isEmpty()) it.rewritten(pages, here) else it }
     }
 
     /** Fetches the overlay [want] names; whatever comes of it, it no longer waits. */

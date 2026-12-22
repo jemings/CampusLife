@@ -114,7 +114,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
                 .sortedWith(compareByDescending<Artifact> { it.createdAt }.thenByDescending { it.id })
                 .map(::versionOf),
             current = currentArtifact(artifacts, ref, ArtifactType.LECTURE_NOTE.value)?.let(::artifactOf)?.let(::versionOf),
-            files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows + db.cache().layersOn(renditions)),
+            files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows),
             photos = inputs.filter { it.role == AttachmentRole.PHOTO }
                 .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
                 .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id }),

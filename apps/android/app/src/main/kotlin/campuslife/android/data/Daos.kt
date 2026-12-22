@@ -253,7 +253,7 @@ interface CacheDao {
     @Query(
         """
         SELECT * FROM entity_cache
-            WHERE entity IN ('attachment', 'capture', 'annotation_layer') OR (entity = 'artifact' AND instr(data, '"rendition"') > 0)
+            WHERE entity IN ('attachment', 'capture') OR (entity = 'artifact' AND instr(data, '"rendition"') > 0)
         """,
     )
     fun observeMaterialRows(): Flow<List<CachedRow>>

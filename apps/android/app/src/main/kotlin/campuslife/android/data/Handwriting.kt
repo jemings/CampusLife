@@ -39,7 +39,7 @@ class Handwriting(private val db: CampusLifeDatabase) {
         val drawn = layersIn(rows).filter { it.adoptedBy == null && it.pageNumber in 1..Int.MAX_VALUE }
         val overlays = db.cache().artifactsOf(item = "", drawn.filter { it.hasInk }.map(::subjectOf)).mapNotNull(::parse)
         return drawn.groupBy { it.pageNumber }.mapNotNull { (number, on) ->
-            val inked = on.filter { it.hasInk }.sortedBy { it.id }.map { WrittenLayer(it.id, overlayOf(it, overlays)) }
+            val inked = on.filter { it.hasInk }.let { all -> if (on.any { it.conflictOf != null }) all.sortedBy { it.id } else all.sortedByDescending { it.id } }.map { WrittenLayer(it.id, overlayOf(it, overlays)) }
             if (inked.isEmpty()) null else WrittenPage((number - 1).toInt(), inked, on.any { it.conflictOf != null })
         }.sortedBy { it.page }
     }
