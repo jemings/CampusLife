@@ -471,6 +471,25 @@ class LecturesListenTest {
         assertNull(model.heard.value)
     }
 
+    @Test
+    fun `proof - a purge stops and closes it, a hundred times`() {
+        val failures = mutableListOf<String>()
+        var runs = 0
+        while (runs < 100 && failures.size < 15) {
+            runs++
+            try {
+                `a purge stops and closes it, of its file, of its lecture, and as another Hub is moved to`()
+            } catch (failed: Throwable) {
+                val at = failed.stackTrace.filter { it.methodName.startsWith("a purge stops") }.map { it.lineNumber }
+                failures += "run $runs at line $at: ${failed.message}"
+            }
+            close()
+            open()
+        }
+        assertEquals("${failures.size} of $runs failed\n${failures.joinToString("\n\n")}", 0, failures.size)
+        println("PROOF $runs runs, none failed")
+    }
+
     /** The trash gives back, and what the feed has not said yet may still be there. */
     @Test
     fun `it plays on while its lecture is in the trash, and as the feed is read again`() {
