@@ -24,14 +24,14 @@ sealed interface Place {
     }
 
     data class Page(val page: Int) : InPages {
-        override val likely: Int get() = 0
+        override val likely: Int get() = page
 
         override fun first(pages: Int): Int = page
     }
 
     /** Slide [slide] of [deck], a presentation's Blob; [counted] once its slides were, or could not be, counted. */
     data class Slide(val deck: String, val slide: Long, val counted: Slides? = null) : InPages {
-        override val likely: Int get() = (slide - 1).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        override val likely: Int get() = 0
 
         /** The slide's page of [pages]; null when it is not known to be one. */
         fun page(pages: Int): Int? = Jump.slidePage(slide, counted?.count, pages)

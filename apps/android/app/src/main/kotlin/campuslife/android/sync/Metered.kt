@@ -18,10 +18,11 @@ internal fun ConnectivityManager.meteredChanges(): Flow<Boolean> = callbackFlow 
     // The callback is given the capabilities: asking the manager from within it may still answer for the network before.
     val told = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            trySend(capabilities.isMetered())
+            capabilities.isMetered()
         }
 
         override fun onLost(network: Network) {
+            trySend(true)
         }
     }
     registerDefaultNetworkCallback(told)

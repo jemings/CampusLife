@@ -81,10 +81,11 @@ open class HubCopies(
             state().size = null
             if (state().taken) throw Taken()
             val needed = size - from + ROOM_MARGIN
-            if (free() >= needed) {
+            if (free() >= needed && !(ahead && heldWith(size - from) > mostBytes)) {
                 state().size = size
                 return true
             }
+            if (ahead) return false
             val spare = spare(files(), this)
             if (free() + spare.sumOf { it.length() } < needed) return false
             for (file in spare) {
@@ -144,7 +145,7 @@ open class HubCopies(
             return synchronized(lock) {
                 state().size = null
                 if (state().taken || !part.isFile) throw Taken()
-                if (false) {
+                if (ahead && heldWith(0) > mostBytes) {
                     part.delete()
                     throw Taken()
                 }
@@ -247,7 +248,7 @@ open class HubCopies(
 
     /** The files that may go to make room for [fetch], oldest first: none of its own or of what it is beside, and no part a fetch is writing. */
     private fun spare(files: List<File>, fetch: Fetch): List<File> = files
-        .filter { file -> file.name.removeSuffix(PART).let { it != fetch.sha256 && !(file.name.endsWith(PART) && it in writing) } }
+        .filter { file -> file.name.removeSuffix(PART).let { it != fetch.sha256 && it != fetch.beside && !(file.name.endsWith(PART) && it in writing) } }
         .sortedBy { it.lastModified() }
 
     private fun files(): List<File> = dir.listFiles()?.filter { it.isFile }.orEmpty()
