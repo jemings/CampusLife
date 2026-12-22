@@ -800,7 +800,8 @@ def test_every_contract_op_has_a_case_below():
 
 @pytest.mark.parametrize(("op_name", "case"), NOT_APPLIED_YET.items())
 async def test_a_batch_with_an_op_not_applied_yet_writes_nothing(db, device, op_name, case):
-    """HARNESS "필기 레이어": a rejection would be remembered, and the handwriting refused after the Hub learns the op."""
+    """HARNESS "필기 레이어". The app sets a Mutation the Hub answers 400 aside and does not send it again by itself, so
+    this keeps the Hub clean, not the handwriting: apps send the ops only once the Hub says it applies them."""
     task, layer = mutation("create_task"), mutation(case)
     assert layer["op"] == op_name
 

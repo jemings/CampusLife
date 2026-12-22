@@ -91,7 +91,7 @@ struct ArtifactBodyTests {
         let kind = try ArtifactBody.read(Self.fixture("forward/artifact/body/unknown_locator_kind.json"))
         try #require(kind.blocks.count == 3)
         guard case .unknown(let name, _)? = kind.blocks[1].refs.last else {
-            Issue.record("the annotation Locator was not kept: \(kind.blocks[1].refs)")
+            Issue.record("the unknown Locator was not kept: \(kind.blocks[1].refs)")
             return
         }
         #expect(name == "hologram")
