@@ -38,6 +38,7 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
@@ -343,7 +344,7 @@ class InboxEvidenceTest {
                 InboxScreen(ONE_PANE, inbox, sources = sources())
             }
         }
-        compose.runOnIdle { citations.cite(CitedPage(RENDITION, 0)) }
+        compose.runOnIdle { citations.cite(Jump.Page(RENDITION, 0)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("save from the viewer").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("save from the viewer").performClick()

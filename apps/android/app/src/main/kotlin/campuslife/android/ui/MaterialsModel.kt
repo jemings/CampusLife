@@ -7,7 +7,7 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.over
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Locator
+import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -64,17 +64,6 @@ interface MaterialActions {
 
     /** The viewer shows page [page], from 0. */
     fun turned(page: Int)
-}
-
-/**
- * A PDF page a citation opens (#76 PR3 decision 3): the cited Blob itself, an original or a rendition, at [page] from 0.
- */
-data class CitedPage(val blob: String, val page: Int) {
-    companion object {
-        /** A pdf_page's own Blob at its page; null for every other kind, which has no rule matching a rendition's pages. */
-        fun of(locator: Locator): CitedPage? =
-            (locator as? Locator.PdfPage)?.let { CitedPage(it.blob, (it.page - 1).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
-    }
 }
 
 /**
@@ -200,7 +189,7 @@ class MaterialsModel(
      * Opens the Blob [cited] names at its page: an Inbox citation (#76 PR3 decision 3), named and typed as the cache
      * knows it once that is read, so a tap before the shelf comes still has its file's name.
      */
-    fun cite(cited: CitedPage) {
+    fun cite(cited: Jump.Page) {
         if (exporting()) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val file = named(cited.blob)

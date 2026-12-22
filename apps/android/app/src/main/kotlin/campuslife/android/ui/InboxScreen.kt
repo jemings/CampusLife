@@ -60,6 +60,7 @@ import campuslife.wire.CellValue
 import campuslife.wire.Edits
 import campuslife.wire.Inbox
 import campuslife.wire.ItemKind
+import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Proposal
@@ -389,7 +390,7 @@ internal fun Evidence(
     }
     if (sources == null) return
     Excerpts.ask(locator, snapshots, extractions)?.let { ask -> ExcerptOf(ask, sources) }
-    CitedPage.of(locator)?.let { cited -> OpenPage(cited, sources, opens) }
+    (Jump.of(locator) { null } as? Jump.Page)?.let { cited -> OpenPage(cited, sources, opens) }
 }
 
 /**
@@ -451,8 +452,8 @@ private fun excerptReason(reason: Reason): Int = when (reason) {
 
 /** Opens the cited page [cited] in [sources]' model, which names it after its file. */
 @Composable
-private fun OpenPage(cited: CitedPage, sources: EvidenceSources, enabled: Boolean) {
-    val named = stringResource(R.string.inbox_open_page_named, cited.page + 1)
+private fun OpenPage(cited: Jump.Page, sources: EvidenceSources, enabled: Boolean) {
+    val named = stringResource(R.string.inbox_open_page_named, cited.page + 1L)
     OutlinedButton(
         onClick = { sources.citations.cite(cited) },
         modifier = Modifier.semantics { contentDescription = named },

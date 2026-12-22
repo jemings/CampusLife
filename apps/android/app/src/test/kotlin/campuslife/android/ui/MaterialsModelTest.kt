@@ -16,7 +16,7 @@ import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
-import campuslife.wire.Locator
+import campuslife.wire.Jump
 import campuslife.wire.Material
 import campuslife.wire.wireJson
 import java.io.File
@@ -297,7 +297,7 @@ class MaterialsModelTest {
 
         model.view(original)
         model.export(rendered)
-        model.cite(CitedPage(ORIGINAL, 2))
+        model.cite(Jump.Page(ORIGINAL, 2))
 
         assertEquals(MaterialsModel.Session(Subject.Shelved(unsupported), Purpose.Export, Step.Choosing), model.session.value)
         answer(Opened.Ready(file))
@@ -550,7 +550,7 @@ class MaterialsModelTest {
     fun `a cited page opens the cited Blob itself, a rendition too, at that page`() {
         answer(Opened.Progress(0, 10), Opened.Ready(file))
 
-        model.cite(CitedPage(RENDITION, 6))
+        model.cite(Jump.Page(RENDITION, 6))
 
         assertEquals(listOf(RENDITION to false), asked)
         assertEquals(MaterialsModel.Session(Subject.Cited(RENDITION, "과제.doc", Material.PDF), Purpose.View, Step.Showing(file, 1), page = 6), model.session.value)
@@ -561,7 +561,7 @@ class MaterialsModelTest {
         answer(Opened.Large(80_000_000))
         answer(Opened.Ready(file))
 
-        model.cite(CitedPage(RENDITION, 2))
+        model.cite(Jump.Page(RENDITION, 2))
         assertEquals(Step.Large(80_000_000), step())
         model.fetchLarge()
 
@@ -574,7 +574,7 @@ class MaterialsModelTest {
     fun `a cited page gone from its copy is fetched again once, at the page the viewer was at`() {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
-        model.cite(CitedPage(ORIGINAL, 3))
+        model.cite(Jump.Page(ORIGINAL, 3))
         model.turned(5)
 
         model.lost()
@@ -590,7 +590,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         val cited = Subject.Cited(RENDITION, "과제.doc", Material.PDF)
-        model.cite(CitedPage(RENDITION, 0))
+        model.cite(Jump.Page(RENDITION, 0))
 
         model.export(cited)
         assertEquals(Step.Choosing, step())
@@ -614,15 +614,6 @@ class MaterialsModelTest {
     }
 
     @Test
-    fun `a pdf_page opens its own Blob at its page, from 0, and no other kind opens`() {
-        assertEquals(CitedPage(RENDITION, 6), CitedPage.of(Locator.PdfPage(1, RENDITION, 7)))
-        assertEquals(CitedPage(ORIGINAL, 0), CitedPage.of(Locator.PdfPage(1, ORIGINAL, 1)))
-        assertNull(CitedPage.of(Locator.Slide(1, RENDITION, 7)))
-        assertNull(CitedPage.of(Locator.DocPath(1, RENDITION, listOf("제목"), 7)))
-        assertNull(CitedPage.of(Locator.Document(1, RENDITION)))
-    }
-
-    @Test
     fun `a cited page tapped before the shelf comes is still named, and typed, as the cache knows its Blob`() {
         answer(Opened.Ready(file))
         val before = MaterialsModel(
@@ -637,7 +628,7 @@ class MaterialsModelTest {
             { named.getValue(it) },
         )
 
-        before.cite(CitedPage(RENDITION, 0))
+        before.cite(Jump.Page(RENDITION, 0))
 
         assertEquals(Subject.Cited(RENDITION, "과제.doc", Material.PDF), before.session.value?.subject)
     }
@@ -656,7 +647,7 @@ class MaterialsModelTest {
             named.getValue(it)
         })
         try {
-            slow.cite(CitedPage(RENDITION, 0))
+            slow.cite(Jump.Page(RENDITION, 0))
             reading.await()
             slow.close()
             go.countDown()
