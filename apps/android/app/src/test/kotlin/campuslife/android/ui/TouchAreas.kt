@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 /**
  * Compose widens each clickable's touch bounds to 48dp, so what can go wrong is two of them widened over each other.
  * On a screen tall enough to show it all, or [among] what does not scroll: what a list cuts at its edge has touch bounds
- * that reach half a touch area past it, though a press there goes to what lies there.
+ * that reach past the edge, though a press there goes to what lies there.
  */
 fun SemanticsNodeInteractionsProvider.assertTouchAreasApart(among: SemanticsMatcher = hasClickAction()) {
     val clickable = onAllNodes(among).fetchSemanticsNodes()
