@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -211,7 +212,14 @@ fun CaptureList(
         return
     }
     val opens = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val list = rememberLazyListState()
+    // The list follows by its key the row it had first, and one that comes to stand before that row, as a refused one
+    // does, would be above the screen. A list at its top stays there.
+    DisposableEffect(entries) {
+        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+        onDispose {}
+    }
+    LazyColumn(modifier, list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
