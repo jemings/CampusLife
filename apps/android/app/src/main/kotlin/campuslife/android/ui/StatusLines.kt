@@ -29,7 +29,7 @@ fun statusLines(deviceSecure: Boolean, recording: Recordings.State, timetable: C
     }
 }
 
-/** A line of a [StatusArea]; [key] tells one that begins from one whose text changes. */
+/** A line of a [StatusArea]; [key] tells one that begins from one that only says something else. */
 class StatusLine(val key: String, val content: @Composable () -> Unit)
 
 /** "자료구조 녹음 중": the recording's course, and whether it is paused. */

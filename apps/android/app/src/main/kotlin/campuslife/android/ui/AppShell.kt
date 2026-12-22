@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,12 +92,23 @@ fun AppShell(
 }
 
 /**
- * [status] in at most half of what is left, and scrolled in it, so that a destination has room in the lowest window.
- * Nothing in it takes focus, and a keyboard scrolls only around what has it, so the area does while there is more of it.
+ * [lines] in at most half of what is left, and scrolled in it, so that what is below has room in the lowest window. A
+ * keyboard scrolls only around what has focus, and a line may have nothing that takes it, so the area does while there is
+ * more of it.
+ *
+ * The area keeps how far it is scrolled as its lines change, which would leave one that begins at the top above what is in
+ * sight. So it goes up for that one, and for no other change: not for a line that says something else.
  */
 @Composable
-private fun StatusArea(lines: List<StatusLine>) {
+internal fun StatusArea(lines: List<StatusLine>) {
     val scroll = rememberScrollState()
+    val keys = lines.map { it.key }
+    var had by rememberSaveable { mutableStateOf(keys) }
+    LaunchedEffect(keys) {
+        val begins = keys.isNotEmpty() && keys.first() !in had
+        had = keys
+        if (begins) scroll.scrollTo(0)
+    }
     val focus = remember { MutableInteractionSource() }
     // Before it is measured its end is not known, and maxValue is not 0.
     val more = scroll.viewportSize > 0 && scroll.maxValue > 0
