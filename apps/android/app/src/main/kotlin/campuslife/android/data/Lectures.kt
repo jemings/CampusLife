@@ -79,7 +79,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
      */
     private fun rowsOf(ref: String, relations: List<String>): Rows {
         val ties = relations.mapNotNull { id -> id.split('|').takeIf { it.size == 3 } }
-        val tied = ties.map { (from, _, to) -> from }.toSet()
+        val tied = ties.map { (from, _, to) -> if (from == ref) to else from }.toSet()
         val about = ties.filter { (_, type, to) -> type == RelationType.ABOUT.value && to == ref }.map { it.first() }.toSet()
         fun ends(kind: String) = tied.filter { it.startsWith(kind) }.map { it.removePrefix(kind) }
 
@@ -136,7 +136,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
 
     /** Whether this capture.commit draft is of a recording about [ref]. */
     private fun String.records(ref: String): Boolean =
-        wireJson.decodeFromString(CaptureCommit.serializer(), this).let { it.links.any { link -> link.to == ref } }
+        wireJson.decodeFromString(CaptureCommit.serializer(), this).let { it.origin.type == OriginType.RECORD && it.links.any { link -> link.to == ref } }
 
     private fun artifacts(rows: List<CachedRow>): List<JsonObject> =
         rows.mapNotNull { row -> runCatching { wireJson.parseToJsonElement(row.data).jsonObject }.getOrNull() }

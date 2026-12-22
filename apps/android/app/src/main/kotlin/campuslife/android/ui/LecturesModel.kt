@@ -161,6 +161,7 @@ class LecturesModel(
 
     override fun leave() {
         synchronized(lock) {
+            if (saving()) return
             closing()
             fetching?.cancel()
             reading.value = null
@@ -326,7 +327,7 @@ class LecturesModel(
                     if (text != null) show(job, session, version, text)
                 }
                 if (!gone) return@launch
-                if (again == 0) show(job, session, version, Text.Unavailable(Reason.CLEARED))
+                if (again == 1) show(job, session, version, Text.Unavailable(Reason.CLEARED))
             }
         }.also { it.start() }
     }

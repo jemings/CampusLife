@@ -31,7 +31,7 @@ internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
                 putString(KEY, material.key)
                 putString(NAME, material.name)
                 when (val place = material.place) {
-                    is Place.Page -> Unit
+                    is Place.Page -> putInt(PAGE, place.page)
                     is Place.Slide -> {
                         putString(DECK, place.deck)
                         putLong(SLIDE, place.slide)
