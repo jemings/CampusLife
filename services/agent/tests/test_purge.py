@@ -5,15 +5,16 @@ import sqlite3
 import subprocess
 import time
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 
 import pytest
 from campuslife_contracts import text_hash
 from test_capture_commit import apply, blob_store, commit, device, feed, new_id, store_bytes
 from waiting import until
 
-from campuslife_hub import artifacts, jobs, mutations, purge
+from campuslife_hub import artifacts, fsck, jobs, mutations, purge
 from campuslife_hub.artifacts import InvalidArtifact
 from campuslife_hub.blobs import has_blob
 from campuslife_hub.core import open_core
@@ -879,3 +880,138 @@ async def test_a_purge_names_the_hooks_it_runs_so_none_is_left_out_by_a_default(
     with pytest.raises(TypeError):
         await purge.finish_unfinished(db, blob_store)
     assert not hasattr(purge, "HOOKS")
+
+
+# What a purge took was made of, for the purges after it (#226 decision 11).
+
+@dataclass
+class Chain:
+    """Files a, b, c and d; `middle` made of a and b, `note` of middle and c, `last` of note, and `other` of a and d."""
+
+    files: dict[str, str]
+    artifacts: dict[str, dict]
+    items: dict[str, str]
+    """An answer, a fork and a card of last, and an answer of other, by name."""
+
+
+async def commit_files(db, device, *shas):
+    attachments = [{"id": new_id(), "blob_sha256": sha, "role": "file", "cloud_policy": "local_only"} for sha in shas]
+    capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": attachments}
+    assert (await apply(db, device, commit(capture)))[0]["result"] == "applied"
+
+
+async def written(db, device, kind, fields):
+    item_id = new_id()
+    create = {"mutation_id": new_id(), "op": "create", "entity": "item", "id": item_id, "data": {"kind": kind, "title": "글", "fields": fields}}
+    assert (await apply(db, device, create))[0]["result"] == "applied"
+    return item_id
+
+
+async def chain(db, device, blob_store, tmp_path) -> Chain:
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abcd"}
+    await commit_files(db, device, *files.values())
+    made_of = {"middle": ["a", "b"], "note": ["middle", "c"], "last": ["note"], "other": ["a", "d"]}
+    held_by, made_ = dict(files), {}
+    for name, inputs in made_of.items():
+        made_[name] = await made(db, blob_store, tmp_path, f"make.{name}", f"blob:{held_by[inputs[0]]}", [held_by[each] for each in inputs], f"text of {name}".encode())
+        held_by[name] = made_[name]["content_blob"]
+    items = {
+        "answer": await written(db, device, "note", {"input_artifacts": [made_["last"]["id"]]}),
+        "fork": await written(db, device, "note", {"forked_from_artifact": made_["last"]["id"]}),
+        "card": await written(db, device, "flashcard", {"forked_from_artifact": made_["last"]["id"]}),
+        "other": await written(db, device, "note", {"input_artifacts": [made_["other"]["id"]]}),
+    }
+    return Chain(held_by, made_, items)
+
+
+async def reached(db, chain_, sha):
+    plan = await db.read(lambda snap: purge.plan(snap, sha))
+    names = {item_id: name for name, item_id in chain_.items.items()}
+    return {names[each.id] for each in plan.dependents}
+
+
+REACHED_BY = {"a": {"answer", "fork", "card", "other"}, "b": {"answer", "fork", "card"}, "c": {"answer", "fork", "card"}, "d": {"other"},
+              "middle": {"answer", "fork", "card"}, "note": {"answer", "fork", "card"}}
+
+
+@pytest.mark.parametrize("order", [(*each, "d") for each in permutations(("a", "b", "c", "middle"))] + [("d", "a", "b", "c"), ("note", "b", "a", "c", "d")], ids="-".join)
+async def test_every_purge_of_what_an_item_was_made_of_reaches_it_over_steps_and_in_any_order(db, device, blob_store, tmp_path, order):
+    made_ = await chain(db, device, blob_store, tmp_path)
+    for name in order:
+        sha = made_.files[name]
+        if not await held(db, sha):
+            continue
+        assert await reached(db, made_, sha) == REACHED_BY[name], name
+        purged = await purge.purge_blob(db, blob_store, sha, hooks=PurgeHooks())
+        assert set(purged.marked) == {made_.items[each] for each in REACHED_BY[name]}, name
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")], ids="-".join)
+async def test_a_blob_purged_put_in_again_and_purged_again_reaches_what_was_made_of_it_and_nothing_else(db, device, blob_store, tmp_path, order):
+    made_ = await chain(db, device, blob_store, tmp_path)
+    for name in order:
+        await purge.purge_blob(db, blob_store, made_.files[name], hooks=PurgeHooks())
+    for name in order:
+        assert await store_bytes(blob_store, tmp_path, f"file {name}".encode()) == made_.files[name]
+    await commit_files(db, device, made_.files["a"], made_.files["b"])
+    unrelated = await made(db, blob_store, tmp_path, "make.unrelated", f"blob:{made_.files['b']}", [made_.files["b"]], b"text of unrelated")
+    made_.items["unrelated"] = await written(db, device, "note", {"input_artifacts": [unrelated["id"]]})
+
+    assert await reached(db, made_, made_.files["a"]) == REACHED_BY["a"]
+    assert await reached(db, made_, made_.files["b"]) == REACHED_BY["b"] | {"unrelated"}
+
+
+async def test_content_two_artifacts_share_reaches_what_was_made_of_it_only_when_it_goes(db, device, blob_store, tmp_path):
+    a, b, c = [await store_bytes(blob_store, tmp_path, name) for name in (b"file a", b"file b", b"file c")]
+    await commit_files(db, device, a, b, c)
+    one, two = [await made(db, blob_store, tmp_path, f"see.{name}", f"blob:{sha}", [sha], b"nothing on it") for name, sha in (("a", a), ("b", b))]
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{one['id']}", [one["content_blob"], c], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+    assert one["content_blob"] == two["content_blob"]
+
+    seen = []
+    for sha in (c, a, b):
+        seen.append([each.id for each in (await db.read(lambda snap, sha=sha: purge.plan(snap, sha))).dependents])
+        await purge.purge_blob(db, blob_store, sha, hooks=PurgeHooks())
+
+    assert seen == [[fork], [], [fork]]
+
+
+async def test_the_journal_keeps_ids_and_hashes_of_what_went_and_the_rest_reads_as_before(db, device, blob_store, tmp_path):
+    made_ = await chain(db, device, blob_store, tmp_path)
+    purged = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=PurgeHooks())
+    [(target,)] = await db.read(lambda snap: snap.execute("SELECT target FROM purge_journal").fetchall())
+
+    lineage = {tuple(each.split(" ")) for each in json.loads(target)["made_of"]}
+    note_, last, files = made_.artifacts["note"]["id"], made_.artifacts["last"]["id"], made_.files
+    assert lineage == {(note_, files["c"]), (note_, files["middle"]), (last, files["c"]), (last, files["middle"])}
+    assert set(purged.target.artifacts) == {note_, last}
+    assert set(purged.target.blobs) == {files["c"], files["note"], files["last"]}
+    assert purge.PurgeTarget.from_json(target) == purged.target
+
+
+async def test_a_journal_row_without_what_its_artifacts_were_made_of_reads_as_before_and_an_unfinished_one_is_finished(db, device, blob_store, tmp_path):
+    made_ = await chain(db, device, blob_store, tmp_path)
+    purged = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=PurgeHooks())
+    await db.write(lambda tx: tx.execute("UPDATE purge_journal SET target = json_remove(target, '$.made_of'), finished_at = NULL, hooks_done = '[]'"))
+    seen, hooks = [], PurgeHooks()
+    hooks.register("index", seen.append)
+
+    [finish] = await purge.finish_unfinished(db, blob_store, hooks)
+
+    assert finish.finished and seen == [replace(purged.target, made_of=())]
+    assert await reached(db, made_, made_.files["b"]) == set()
+    late = await written(db, device, "note", {"input_artifacts": [made_.artifacts["note"]["id"]]})
+    assert "evidence_purged_at" in live(await feed(db), "item")[late]
+
+
+async def test_fsck_finds_nothing_after_purges_that_reach_through_the_journal(tmp_path):
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        made_ = await chain(core.db, core.hub_device, core.blobs, tmp_path)
+        for name in ("c", "b", "a"):
+            await purge.purge_blob(core.db, core.blobs, made_.files[name], hooks=core.purge_hooks)
+        assert await fsck.check(core) == []
+
+
+async def test_an_item_that_names_no_input_asks_nothing_of_the_journal():
+    assert purge.inputs_purged_at(None, {"progress": "inbox", "refs": []}) is None

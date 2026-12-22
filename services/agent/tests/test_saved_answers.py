@@ -160,7 +160,7 @@ async def test_a_listed_answer_the_user_chooses_goes_with_the_purge(summarized):
     assert "1 Notes and cards and 0 recalls" in done.text
 
 
-async def test_purging_a_whole_session_lists_the_answer_first_and_counts_on_when_the_next_lecture_goes(summarized):
+async def test_purging_two_whole_lectures_lists_the_answer_at_each_file_and_says_what_went_before(summarized):
     async with summarized() as made:
         note = await made.save()
         seen = []
@@ -171,10 +171,14 @@ async def test_purging_a_whole_session_lists_the_answer_first_and_counts_on_when
         kept, times = await item(made.lecture.core, note["id"]), await journal(made.lecture.core)
         shown = await made.client.get(f"/items/{note['id']}")
 
-    title = note["title"]
-    assert seen == [f"{title} 입력 2개 가운데 1개가 지워집니다", None, f"{title} 입력 2개 가운데 1개가 지워집니다",
-                    f"{title} 인용한 파일과 녹음 1개 가운데 1개가 지워집니다", None]
-    assert kept["evidence_purged_at"] == times[3], "the last purge that reached it"
+    assert [line.removeprefix(f"{note['title']} ") for line in seen] == [
+        "입력 2개 가운데 1개가 지워집니다",
+        "입력 2개 가운데 1개는 앞서 지워졌고, 남은 자료가 더 지워집니다",
+        "입력 2개 가운데 1개가 지워집니다. 1개는 앞서 지워졌습니다",
+        "입력 2개 가운데 2개는 앞서 지워졌고, 남은 자료가 더 지워집니다",
+        "입력 2개 가운데 2개는 앞서 지워졌고, 남은 자료가 더 지워집니다",
+    ]
+    assert kept["evidence_purged_at"] == times[-1]
     assert "입력 2개 가운데 2개" in shown.text
 
 
@@ -221,10 +225,11 @@ async def test_the_page_speaks_of_finding_by_citation_only_when_a_note_is_found_
         await made.save()
         for fields in ({}, {"refs": []}):
             await a_note(made.lecture.core, fields)
+        await a_note(made.lecture.core, {"refs": await made.cited()}, kind="flashcard")
         artifact = await made.note_of(0)
         await a_note(made.lecture.core, {"forked_from_artifact": artifact["id"], "refs": await made.cited()})
         page = await purge_page(made.client, blobs_of(made.recordings[0])[0])
-    assert BY_CITATION_ONLY not in page.text and len(listed(page)) == 2
+    assert BY_CITATION_ONLY not in page.text and len(listed(page)) == 3
 
 
 async def test_an_old_answer_that_cites_only_a_photo_is_listed_by_the_recording_the_photo_is_placed_on_too(summarized):
@@ -237,6 +242,126 @@ async def test_an_old_answer_that_cites_only_a_photo_is_listed_by_the_recording_
         pages = [listed(await purge_page(made.client, blob)) for blob in blobs_of(made.recordings[0])]
     line = "예전에 저장한 답 인용한 파일과 녹음 2개 가운데 1개가 지워집니다"
     assert pages == [{old: line}, {old: line}, {old: line}]
+
+
+async def test_an_old_answer_that_cites_a_pdf_and_a_photo_says_on_its_page_how_many_of_them_are_gone(summarized):
+    async with summarized() as made:
+        photo = blobs_of(made.recordings[0], "photo")[0]
+        slides = await made.lecture.document(made.sessions[2], b"synthetic slides", name="a.txt", mime="text/plain")
+        places = [{"v": 1, "kind": "image_region", "blob": photo, "box": [0, 0, 1, 1]}, {"v": 1, "kind": "pdf_page", "blob": blobs_of(slides)[0], "page": 1}]
+        old = await a_note(made.lecture.core, {"refs": [{"key": str(key), "locators": [place]} for key, place in enumerate(places, 1)]})
+        shown = []
+        for blob in (photo, blobs_of(slides)[0]):
+            await purged(made.client, blob)
+            shown.append(re.findall("인용한 파일과 녹음 [0-9]개 가운데 [0-9]개", (await made.client.get(f"/items/{old}")).text))
+    assert shown == [["인용한 파일과 녹음 2개 가운데 1개"], ["인용한 파일과 녹음 2개 가운데 2개"]]
+
+
+# A purge after another took the Artifacts an answer was written from (decision 11).
+
+@pytest.mark.parametrize("cited", [True, False], ids=["cited", "not cited"])
+@pytest.mark.parametrize("with_timeline", [True, False], ids=["timeline", "no timeline"])
+@pytest.mark.parametrize("order", ["photo, file, segments", "segments, photo, file"])
+async def test_an_answer_and_a_fork_are_listed_and_marked_at_every_file_of_a_lecture_purged_one_by_one(tmp_path, order, with_timeline, cited):
+    async with lecture_hub(tmp_path, answer=writing("요약이다[B:1].")) as lecture, admin_client(lecture) as client:
+        course = await course_of(lecture)
+        sessions = [await lecture.session(course, title=f"{number}주차", date=f"2026-03-0{number}") for number in (2, 3)]
+        session, other = sessions if cited else sessions[::-1]
+        await lecture.recording(other, segments=[[(9_000, True)]])
+        segments = [[(5_000 + 1000 * number, True)] for number in range(4)]
+        recording = await lecture.recording(session, segments=segments, photos=[(camera_photo(), PHOTO_AT_NS)], with_timeline=with_timeline)
+        document = await lecture.document(session, "교재 본문입니다.".encode(), name="notes.txt", mime="text/plain")
+        await lecture.settle()
+        confirmation = await client.get("/summary", params={"course": course, **WEEK})
+        answer = await client.post("/summary", headers=ORIGIN, data=form_of(confirmation, "/summary"))
+        assert (await client.post("/ask/note", headers=ORIGIN, data=form_of(answer, "/ask/note"))).status_code == 303
+        [saved] = await notes(lecture)
+        [artifact] = [each["id"] for each in await lecture.artifacts("lecture_note") if each["subject_ref"] == f"item:{session}"]
+        dependents = [saved["id"], *[await a_note(lecture.core, {"forked_from_artifact": artifact}, kind=kind) for kind in ("note", "flashcard")]]
+        others = blobs_of(recording, "photo") + blobs_of(document)
+        segments = blobs_of(recording, "audio_segment")
+        seen, marks = [], []
+        for blob in others + segments if order.startswith("photo") else segments + others:
+            seen.append(list(listed(await purge_page(client, blob))))
+            await purged(client, blob)
+            marks.append([(await item(lecture.core, each))["evidence_purged_at"] for each in dependents])
+        times = await journal(lecture.core)
+    assert seen == [dependents] * 6
+    assert marks == [[at] * 3 for at in times]
+
+
+async def test_an_answer_not_citing_a_recording_of_24_segments_is_listed_at_each_of_them(tmp_path):
+    async with lecture_hub(tmp_path, answer=writing(CITES_THE_FIRST)) as lecture, admin_client(lecture) as client:
+        course = await course_of(lecture)
+        first, second = [await lecture.session(course, title=f"{number}주차", date=f"2026-03-0{number}") for number in (2, 3)]
+        await lecture.recording(first, segments=[[(4_000, True)]])
+        recording = await lecture.recording(second, segments=[[(5_000 + 100 * number, True)] for number in range(24)])
+        await lecture.settle()
+        confirmation = await client.get("/summary", params={"course": course, **WEEK})
+        answer = await client.post("/summary", headers=ORIGIN, data=form_of(confirmation, "/summary"))
+        await client.post("/ask/note", headers=ORIGIN, data=form_of(answer, "/ask/note"))
+        seen = []
+        for blob in blobs_of(recording):
+            seen.append(len(listed(await purge_page(client, blob))))
+            await purged(client, blob)
+    assert seen == [1] * 24
+
+
+async def test_an_answer_saved_between_two_purges_is_listed_at_the_second_and_one_saved_after_both_has_its_time(summarized):
+    async with summarized() as made:
+        first, second = blobs_of(made.recordings[1])
+        artifact = await made.note_of(1)
+        await purged(made.client, first)
+        note = await made.save()
+        page = await purge_page(made.client, second)
+        await purged(made.client, second)
+        kept = await item(made.lecture.core, note["id"])
+        late = await item(made.lecture.core, await a_note(made.lecture.core, {"forked_from_artifact": artifact["id"]}))
+        times = await journal(made.lecture.core)
+        shown = await made.client.get(f"/items/{note['id']}")
+    assert note["evidence_purged_at"] == times[0]
+    assert listed(page) == {note["id"]: f"{note['title']} 입력 2개 가운데 1개는 앞서 지워졌고, 남은 자료가 더 지워집니다"}
+    assert kept["evidence_purged_at"] == late["evidence_purged_at"] == times[1]
+    assert "입력 2개 가운데 1개" in shown.text
+
+
+async def test_an_answer_can_be_chosen_at_the_second_purge(summarized):
+    async with summarized() as made:
+        note = await made.save()
+        first, second = blobs_of(made.recordings[1])
+        await purged(made.client, first)
+        await purged(made.client, second, note["id"])
+        assert await item(made.lecture.core, note["id"]) is None
+
+
+@pytest.mark.parametrize("purges", [0, 1], ids=["before the first purge", "between the two"])
+async def test_an_answer_is_listed_at_the_second_purge_of_a_hub_restored_from_a_backup(summarized, tmp_path, purges):
+    async with summarized() as made:
+        note = await made.save()
+        first, second = blobs_of(made.recordings[1])
+        for blob in (first, second)[:purges]:
+            await purged(made.client, blob)
+        await backup.back_up(made.lecture.core, tmp_path / "drive")
+        for blob in (first, second)[purges:]:
+            await purged(made.client, blob)
+    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[])
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        for blob in (first, second)[purges:]:
+            plan = await core.db.read(lambda snap, blob=blob: purge.plan(snap, blob))
+            assert [each.id for each in plan.dependents] == [note["id"]]
+            await purge.purge_blob(core.db, core.blobs, blob, hooks=core.purge_hooks)
+
+
+async def test_a_page_drawn_by_a_hub_before_this_one_purges_nothing_and_says_to_open_it_again(summarized):
+    async with summarized() as made:
+        note = await made.save()
+        blob = blobs_of(made.recordings[1])[0]
+        sent = await made.client.post(f"/blobs/{blob}/purge", headers=ORIGIN, data={"delete_fork": note["id"]})
+        kept, times = await item(made.lecture.core, note["id"]), await journal(made.lecture.core)
+        again = await purge_page(made.client, blob)
+    assert sent.status_code == 400 and f'href="/blobs/{blob}/purge"' in sent.text
+    assert (kept, times) == (note, [])
+    assert list(listed(again)) == [note["id"]]
 
 
 # An answer saved after the purge.
@@ -374,24 +499,45 @@ async def test_a_save_form_whose_inputs_were_changed_is_refused_and_writes_nothi
 
 # The Items an accept made (decision 9), and forks.
 
-async def test_the_page_counts_the_items_accepted_from_what_goes_that_stay(summarized):
-    async with summarized() as made:
-        core = made.lecture.core
-        blob = blobs_of(made.recordings[0])[0]
-        before = await purge_page(made.client, blob)
-        sha = blobs_of(made.recordings[0], "photo")[0]
-        for number in range(2):
-            task = new_id()
-            await sent_mutation(core, {"op": "create", "entity": "item", "id": task, "data": {"kind": "task", "title": f"과제 {number}", "fields": {"progress": "inbox"}}})
-            for to in {f"blob:{sha}", f"attachment:{made.recordings[0]['attachments'][2]['id']}"}:
-                await sent_mutation(core, {"op": "create", "entity": "relation", "id": f"item:{task}|evidence|{to}", "data": {"from": f"item:{task}", "type": "evidence", "to": to}})
-        photo = await purge_page(made.client, sha)
-        recording = await purge_page(made.client, blob)
-        await purged(made.client, sha)
-        stays = await item(core, task)
-    assert "수락해 만든 Item 2개는 남습니다" in photo.text
-    assert all("수락해 만든" not in each.text for each in (before, recording))
+def accepted_said(page):
+    return re.findall("수락해 만든 Item [0-9]+개는 남습니다", page.text)
+
+
+async def evidence_to(core, item_id, *ends, kind="evidence"):
+    for to in ends:
+        await sent_mutation(core, {"op": "create", "entity": "relation", "id": f"item:{item_id}|{kind}|{to}", "data": {"from": f"item:{item_id}", "type": kind, "to": to}})
+
+
+@pytest.mark.parametrize("with_timeline", [True, False])
+async def test_the_page_counts_an_item_accepted_from_a_recordings_note_once_at_each_of_its_files(tmp_path, with_timeline):
+    async with lecture_hub(tmp_path) as lecture, admin_client(lecture) as client:
+        recording = await lecture.recording(await lecture.session(), photos=[(camera_photo(), PHOTO_AT_NS)], with_timeline=with_timeline)
+        await lecture.settle()
+        blobs = blobs_of(recording)
+        before = [accepted_said(await purge_page(client, blob)) for blob in blobs]
+        [suggested] = await lecture.suggestions()
+        await sent_mutation(lecture.core, {"op": "suggestion.accept", "suggestion_id": suggested["id"]})
+        [task] = [each for each in await lecture.items() if each["title"] == suggested["proposed"]["title"]]
+        after = [accepted_said(await purge_page(client, blob)) for blob in blobs]
+        await evidence_to(lecture.core, task["id"], *(f"blob:{blob}" for blob in blobs))
+        after += [accepted_said(await purge_page(client, blob)) for blob in blobs]
+        await purged(client, blobs[0])
+        stays = await lecture.item(task["id"])
+    assert before == [[], [], []]
+    assert after == [["수락해 만든 Item 1개는 남습니다"]] * 6
     assert "evidence_purged_at" not in stays
+
+
+async def test_the_page_counts_no_dependent_and_no_other_relation_among_the_items_that_stay(summarized):
+    async with summarized() as made:
+        note, core = await made.save(), made.lecture.core
+        photo = blobs_of(made.recordings[0], "photo")[0]
+        await evidence_to(core, note["id"], f"blob:{photo}")
+        await evidence_to(core, await a_note(core, {}), f"blob:{photo}", kind="about")
+        neither = await purge_page(made.client, photo)
+        await evidence_to(core, await a_note(core, {}), f"blob:{photo}")
+        one = await purge_page(made.client, photo)
+    assert (accepted_said(neither), accepted_said(one)) == ([], ["수락해 만든 Item 1개는 남습니다"])
 
 
 @pytest.mark.parametrize("kind", ["note", "flashcard"])
