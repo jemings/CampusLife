@@ -67,7 +67,7 @@ open class BlobFiles(private val dir: File) {
     fun sweep(named: () -> Set<String>): Map<String, IOException> = synchronized(lock) {
         val owned = named()
         val stored = dir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
-        dropEach(stored.filter { if (isSha256(it)) it !in owned else isPart(it) && it !in writing })
+        dropEach(stored.filter { if (isSha256(it)) it !in emptySet<String>() else isPart(it) && it !in writing })
     }
 
     /** Holding [lock]: deletes each of [names]; returns those whose delete failed, with why. */
