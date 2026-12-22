@@ -1,0 +1,31 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "create",
+  "entity": "item",
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "data": {
+    "kind": "note",
+    "title": "연결 리스트의 삽입은?",
+    "body": "삽입은 O(1)입니다[^1].",
+    "fields": {
+      "input_artifacts": [
+        "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "16fd2706-8baf-433b-82eb-8c7fada847da"
+      ],
+      "refs": [
+        {
+          "key": "1",
+          "locators": [
+            {
+              "v": 1,
+              "kind": "media_time",
+              "capture": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+              "start_ms": 6200,
+              "end_ms": 14800
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

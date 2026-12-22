@@ -9,7 +9,8 @@
   accepted with edits (#9 decision 3); a create_item one also opens the new Item form of another kind (item_admin,
   #10 decision 9).
 - GET /items/{id}: an Item with its evidence and, for a Note or a flashcard, the places its refs cite, each quoted from the blocks of
-  its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; a Note forked from a note that was written
+  its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; one a purge marked says how much of what it
+  was written from is gone (#226); a Note forked from a note that was written
   again since says 새 버전 있음 (D9). POST /items/{id}/tags adds a Tag, a new one or one of the same name, and
   POST /items/{id}/tags/{tag_id}/remove takes it off. Editing and the trash are item_admin's.
 - POST /captures/{id}/item: makes an Item of an unclassified Capture, with an evidence Relation to it.
@@ -34,7 +35,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import artifacts, course_policy, evidence, inbox, item_form, mutations, store
+from . import artifacts, course_policy, evidence, inbox, item_form, mutations, purge, store
 from .admin_page import page
 from .clock import instant
 from .db import Snapshot
@@ -93,6 +94,15 @@ def _newer_version(snap: Snapshot, item: dict) -> str:
     kind, _, subject_id = source["subject_ref"].partition(":")
     link = f' <a href="/lectures/{escape(subject_id)}">Open the current note</a>.' if kind == "item" and source["artifact_type"] == "lecture_note" else ""
     return f'<p class="warning">새 버전 있음: the note this was forked from has been written again since.{link}</p>'
+
+
+def _purged_line(snap: Snapshot, item: dict) -> str:
+    """What a purge took of what the Item was written from, for one it marked (U2)."""
+    if "evidence_purged_at" not in item:
+        return ""
+    share = purge.purged_share(snap, item["fields"])
+    counted = f" {share.of} {share.gone}개입니다." if share.gone else ""
+    return f'<p class="warning">근거가 purge됐습니다({escape(in_display_zone(item["evidence_purged_at"]))}).{counted} 글은 남아 있습니다.</p>'
 
 
 def _item_title(snap: Snapshot, item_id: str) -> str:
@@ -458,6 +468,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
                  f'<button>{"Restore it" if trash == "restore" else "Move it to the trash"}</button></form></p>')
     parts.append(item_form.late_line(item))
     parts.append(_newer_version(snap, item))
+    parts.append(_purged_line(snap, item))
     if "deleted_at" in item:
         parts.append(
             f'<p class="warning">This Item is in the trash since {escape(in_display_zone(item["deleted_at"]))}. Its Relations stay, so the Captures '
@@ -465,7 +476,7 @@ def _item_page(snap: Snapshot, item: dict, trash_after: timedelta, quotes: Mappi
             "was deleted at the earliest, or they are purged.</p>"
         )
     columns = [(key, key, item[key]) for key in ("starts_at", "ends_at", "due_at", "all_day") if key in item] + [
-        (name, f"fields.{name}", value) for name, value in sorted(item["fields"].items())
+        (name, f"fields.{name}", value) for name, value in sorted(item["fields"].items()) if name not in item_form.UNSHOWN_FIELDS
     ]
     parts.append("<dl>" + "".join(
         f"<dt>{escape(name)}</dt><dd>{escape(displayed(key, value, item['kind']))}</dd>" for name, key, value in columns

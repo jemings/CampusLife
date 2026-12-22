@@ -8,7 +8,7 @@ Ask answers a question (qa), and kept only as the Note the user saves.
   is.
 - The prompt lists the notes' blocks, the earliest lecture first, up to SUMMARY_PROMPT_CHARS; what is past that is
   counted note by note (Going). A block with no Locator, as a heading is, goes without a mark: what a summary cites is
-  a place in a source, so a saved one tells by its refs what it cites (#226).
+  a place in a source, and what it was written from is in the saved Note apart from that (qa).
 - The names of the course and of its lectures are of no file, so no note's policy covers them: they go only to a
   provider the course's default policy allows (ProviderGateway.names_go), and otherwise a note goes under its date
   alone. When they go the course and those lectures are inputs too, so the gateway judges them with the notes as the

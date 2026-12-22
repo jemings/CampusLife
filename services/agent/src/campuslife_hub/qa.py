@@ -27,7 +27,8 @@
 - With no route or no adapter for generate nothing is searched (NotSetUp): the policy count would otherwise hide why.
   An Artifact or its body gone between the search and the call (a purge) is MaterialChanged.
 - The answer is not stored. Saving it as a Note makes a create of a note whose body marks each cited block [^n] and
-  whose fields.refs holds that block's Locators (#8 decision 5); the caller sends it to the Mutation applier.
+  whose fields.refs holds that block's Locators (#8 decision 5), and whose fields.input_artifacts names every Artifact
+  the answer was written from, cited or not, so a purge of any finds the Note (#226); the caller sends it to the Mutation applier.
 """
 
 from __future__ import annotations
@@ -141,6 +142,8 @@ class Answer:
     excluded: int
     cut: Cut | None
     """Why the text ends before the model was done with it; None: it is whole."""
+    input_artifacts: tuple[str, ...]
+    """The ids of the Artifacts sent for it, cited or not."""
 
 
 @dataclass(frozen=True)
@@ -229,7 +232,7 @@ def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allow
     return Prompt(INSTRUCTIONS, f"Question: {citations.unmarked(question)}\n\nBlocks:\n\n{blocks}", MAX_OUTPUT_TOKENS)
 
 
-def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None) -> Answer:
+def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None, input_artifacts: Sequence[str]) -> Answer:
     """The answer with each mark resolved against the blocks held, and each that does not resolve taken out, as is
     each footnote mark the model wrote; a "[^" left over is spaced apart so no Note reads it as one."""
     text, dropped = citations.unfootnoted(text)
@@ -252,7 +255,7 @@ def answer_of(text: str, held: citations.Allowed, excluded: int, cut: Cut | None
     kept += text[start:]
     if kept or not pieces:
         pieces.append((kept, None))
-    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded, cut)
+    return Answer(tuple(pieces), tuple(numbers.values()), dropped, excluded, cut, tuple(input_artifacts))
 
 
 async def answered(
@@ -270,7 +273,9 @@ async def answered(
     if isinstance(made, AlreadyMade):
         raise RuntimeError(f"{key} names a job that made Artifacts; a request outside the job runner makes none")
     text = answers.storable(made.reply.text)
-    return answer_of(text, held, excluded, made.reply.cut) if text.strip() else NoText(made.reply.cut, excluded)
+    artifact = f"{Entity.ARTIFACT}:"
+    sent = [each.removeprefix(artifact) for each in inputs if each.startswith(artifact)]
+    return answer_of(text, held, excluded, made.reply.cut, sent) if text.strip() else NoText(made.reply.cut, excluded)
 
 
 async def ask(
@@ -312,10 +317,10 @@ def note_refs(answer: Answer) -> list[dict]:
     return [{"key": str(cited.number), "locators": [dict(locator) for locator in cited.locators]} for cited in answer.cited if cited.locators]
 
 
-def note_create(seed: str, title: str, body: str, refs: list, *, forked_from: str | None = None) -> dict:
+def note_create(seed: str, title: str, body: str, refs: list, *, forked_from: str | None = None, input_artifacts: Sequence[str] = ()) -> dict:
     """The create of a note named from seed, so the form sent again is a duplicate; forked_from is the Artifact it is a
-    fork of (D9)."""
-    fields = {**({"forked_from_artifact": forked_from} if forked_from else {}), **({"refs": refs} if refs else {})}
+    fork of (D9), input_artifacts those a saved answer was written from (#226)."""
+    fields = {**({"forked_from_artifact": forked_from} if forked_from else {}), **({"input_artifacts": list(input_artifacts)} if input_artifacts else {}), **({"refs": refs} if refs else {})}
     data: dict = {"kind": "note", "title": normalized(title).strip(), "fields": fields}
     if body:
         data["body"] = normalized(body)
