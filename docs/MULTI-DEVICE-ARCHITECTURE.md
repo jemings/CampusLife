@@ -63,7 +63,7 @@ Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub
 4. `POST /v1/blobs/uploads/{sha}/finalize`에서 Hub는 전체 sha256·size를 검증하고 같은 볼륨에서 원자 이동한 뒤 Blob을 등록합니다(200 `{sha256, size}`). 빠진 chunk가 있으면 409 `incomplete`(`missing_chunks`), 해시가 맞지 않으면 chunk를 폐기하고 409 `hash_mismatch`입니다. 이미 저장된 Blob의 finalize는 세션이 없어도 200이라 다시 보내도 됩니다. 올리는 동안 사용자가 그 Blob을 purge하면 세션이 끝나 chunk와 finalize가 404 `not_found`이고, 다시 올리려면 세션을 새로 엽니다.
 5. 모든 Blob이 올라가면 `capture.commit` Mutation을 보냅니다. 참조한 Blob 중 하나라도 없으면 `retry{missing_blobs}`가 오고, 모두 있으면 한 트랜잭션으로 Capture·Attachment·초기 ProcessingJob을 등록하고 `applied`(= ACK)를 돌려줍니다.
 6. 같은 `mutation_id`의 재전송은 `duplicate`(+`original`)입니다. 다른 `mutation_id`로 같은 capture_id + 같은 내용이 오면 `applied`(no-op), 다른 내용이면 HTTP 200 배치 응답 안의 `rejected{reason: id_reuse}`입니다(E7, E12).
-7. 로컬 원본은 ACK + Hub `backed_up_at` + 보존 기간이 지나야 정리합니다(D14).
+7. 로컬 원본은 ACK + Hub `backed_up_at` + 보존 기간이 지나야 정리합니다(D14). Hub가 즉시 purge한 파일의 원본은 이 조건 없이 다음 동기화 뒤에 지웁니다(D25).
 
 Hub에는 반쯤 도착한 Capture가 없습니다.
 
@@ -164,7 +164,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 
 ### Android
 - 로컬 저장은 Room 하나입니다. 표는 계약 패키지의 참조 DDL `ddl/client.sql`(`meta`, `entity_cache`, `mutation_outbox`, `blob_transfer`, `local_capture`, `local_attachment`)과 같고, 단위 시험이 둘을 비교합니다(D25).
-- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
 - 녹음은 마이크 foreground service(`START_NOT_STICKY`)에서 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15). 프로세스가 죽은 녹음은 다음에 프로세스가 시작될 때 남은 것으로 봉인합니다.
 - Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
 - 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다. 15분 주기 pass와 변경 뒤에 요청하는 pass가 있습니다. 50 MB가 넘는 Blob은 사용자가 허락하지 않으면 요금제 없는 네트워크를 기다립니다(D7).
@@ -176,7 +176,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 
 ### iPadOS
 - 로컬 저장은 SQLite 하나입니다. 얇은 자체 래퍼가 계약 패키지의 참조 DDL `ddl/client.sql` 내장 사본을 실행하고, 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D37).
-- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, Android와 같은 D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, Android와 같은 D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
 - 수집은 파일 가져오기(`fileImporter`), 다른 앱의 "다음으로 열기", 붙여넣기입니다. 복사와 해시는 store 잠금 밖에서 하고, Capture 기록은 잠금 안의 트랜잭션 하나로 합니다. Share Extension은 #167이고, App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰며 DB와 토큰에는 닿지 않습니다(D37).
 - 백그라운드 URLSession은 파일 기반 업로드만 지원하므로, chunk를 임시 파일로 잘라 chunk마다 task를 만듭니다. chunk 파일은 디스크를 생각해 한 번에 4개까지 두고, chunk 하나로 끝나는 Blob은 원본 파일에서 바로 올립니다. 50 MB를 넘는 Blob의 chunk는 비싼 망과 저데이터 모드를 쓰지 않는 session으로 갑니다(D7, 이 기기 설정으로 풀 수 있음).
 - 날고 있는 chunk의 주인은 시스템의 task 목록이고, 완료는 Hub 업로드 세션의 `received`로 판정합니다. 로컬에는 `blob_transfer` 행만 둡니다. pass마다 `getAllTasks()`와 업로드 상태를 대조해, 지금 만들 요청과 다른 task(Hub URL, 토큰, session 종류, chunk 크기)는 취소하고 빠진 chunk만 다시 만듭니다. 사용자가 앱 전환기에서 강제 종료해 시스템이 취소한 task도 이 대조가 다시 넣습니다.
