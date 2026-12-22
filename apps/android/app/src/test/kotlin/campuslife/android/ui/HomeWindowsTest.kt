@@ -188,10 +188,13 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         AppShell(layout, Destination.HOME, onGo = {}, awaiting = 0, status = status) { HomeContent(layout, shown, NOTHING) }
     }
 
-    /** Scrolls the list that has [matcher]'s node to it, and sees it there. */
+    /**
+     * Scrolls the list that has [matcher]'s node to it, and sees it there. A list with no height is passed over: the test
+     * library scrolls by that height, and never ends.
+     */
     private fun reach(matcher: SemanticsMatcher) {
         val lists = compose.onAllNodes(hasScrollToNodeAction())
-        val found = (0 until lists.fetchSemanticsNodes().size).any { runCatching { lists[it].performScrollToNode(matcher) }.isSuccess }
+        val found = lists.fetchSemanticsNodes().withIndex().filter { it.value.size.height > 0 }.map { it.index }.any { runCatching { lists[it].performScrollToNode(matcher) }.isSuccess }
         assertTrue("no list has ${matcher.description}", found)
         compose.onNode(matcher).performScrollTo().assertIsDisplayed()
     }

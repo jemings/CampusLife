@@ -78,7 +78,9 @@ class HomeHeightsTest {
         }
     }
 
+    /** Asked of its height first, as the test library scrolls a list by its height and so never ends in one of none. */
     private fun reach(matcher: SemanticsMatcher) {
+        assertTrue("at $height and $type the list has no room", compose.onNodeWithTag(HOME_LIST).fetchSemanticsNode().size.height > 0)
         compose.onNodeWithTag(HOME_LIST).performScrollToNode(matcher)
         compose.onNode(matcher).performScrollTo().assertIsDisplayed()
     }
