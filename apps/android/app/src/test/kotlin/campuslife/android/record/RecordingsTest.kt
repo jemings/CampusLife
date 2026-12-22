@@ -11,6 +11,7 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.CaptureOutbox.Seal
 import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
 import campuslife.wire.AttachmentRole
@@ -439,7 +440,7 @@ class RecordingsTest {
 
             assertEquals(Recordings.State.Idle, recordings.state.value)
             assertTrue(File(root, id).isDirectory)
-            assertTrue(captures.isOpen(id))
+            assertEquals(Seal.OPEN, captures.sealOf(id))
             assertEquals(listOf(id), recordings.unsealed.value)
         } finally {
             blobs.setWritable(true)
@@ -459,8 +460,8 @@ class RecordingsTest {
 
         recordings.recover()
 
-        assertFalse(captures.isOpen(orphan))
-        assertTrue(captures.isOpen(photo))
+        assertNull(captures.sealOf(orphan))
+        assertEquals(Seal.OPEN, captures.sealOf(photo))
         assertEquals(listOf(photo), views().map { it.id })
     }
 
@@ -675,7 +676,7 @@ class RecordingsTest {
         next.recover()
 
         assertEquals(emptyList<CommitCapture>(), captureCommits())
-        assertFalse(captures.isOpen(id))
+        assertNull(captures.sealOf(id))
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
         assertFalse(File(root, id).exists())
     }
@@ -687,7 +688,7 @@ class RecordingsTest {
         recordings.stop()
 
         assertEquals(emptyList<CommitCapture>(), captureCommits())
-        assertFalse(captures.isOpen(id))
+        assertNull(captures.sealOf(id))
         assertEquals(Recordings.State.Idle, recordings.state.value)
     }
 
@@ -819,7 +820,7 @@ class RecordingsTest {
             assertTrue(root.setExecutable(true))
         }
 
-        assertEquals("its capture was dropped as an empty one", CaptureOutbox.Seal.OPEN, captures.sealOf(id))
+        assertEquals("its capture was dropped as an empty one", Seal.OPEN, captures.sealOf(id))
         assertEquals(listOf(id), next.unsealed.value)
 
         next.recover()
@@ -929,7 +930,7 @@ class RecordingsTest {
 
         recordings.recover()
 
-        assertTrue(captures.isOpen(id))
+        assertEquals(Seal.OPEN, captures.sealOf(id))
         assertTrue(recordings.state.value is Recordings.State.Recording)
         recordings.stop()
         assertEquals(listOf(id), captureCommits().map { it.capture.id })

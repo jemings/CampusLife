@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CaptureOutbox.CaptureTransfer
 import campuslife.android.data.CaptureOutbox.NewFile
+import campuslife.android.data.CaptureOutbox.Seal
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
@@ -28,9 +29,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -157,12 +157,12 @@ class CaptureTransferTest {
         val id = captures.open(Origin(OriginType.RECORD))
 
         assertThrows(IllegalArgumentException::class.java) { captures.seal(id) }
-        assertTrue(captures.isOpen(id))
+        assertEquals(Seal.OPEN, captures.sealOf(id))
         assertEquals(0, captures.fileCount(id))
 
         captures.discard(id)
 
-        assertFalse(captures.isOpen(id))
+        assertNull(captures.sealOf(id))
         assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
         assertEquals(emptyList<CommitCapture>(), commits())
     }
@@ -183,7 +183,7 @@ class CaptureTransferTest {
         val id = captures.open(Origin(OriginType.MANUAL), userNote = "")
 
         assertThrows(IllegalArgumentException::class.java) { captures.seal(id) }
-        assertTrue(captures.isOpen(id))
+        assertEquals(Seal.OPEN, captures.sealOf(id))
     }
 
     @Test
@@ -195,7 +195,7 @@ class CaptureTransferTest {
         captures.seal(id)
         assertThrows(IllegalStateException::class.java) { captures.discard(id) }
 
-        assertFalse(captures.isOpen(id))
+        assertEquals(Seal.SEALED, captures.sealOf(id))
         assertEquals(1, captures.fileCount(id))
         assertEquals(listOf(id), views().map { it.id })
     }

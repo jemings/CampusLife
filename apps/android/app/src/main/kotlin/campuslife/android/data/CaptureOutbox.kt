@@ -60,14 +60,22 @@ class CaptureOutbox(
         categoryHint: String? = null,
         userNote: String? = null,
         url: String? = null,
-    ): String = add(newId(), origin, links, categoryHint, userNote, url)
+    ): String = add(newId(), createdAt = null, origin, links, categoryHint, userNote, url)
 
     /** Holding the transaction when there is one: writes the open Capture [id]; returns the id. */
-    private fun add(id: String, origin: Origin, links: List<CaptureLink>, categoryHint: String?, userNote: String?, url: String?): String {
+    private fun add(
+        id: String,
+        createdAt: Instant?,
+        origin: Origin,
+        links: List<CaptureLink>,
+        categoryHint: String?,
+        userNote: String?,
+        url: String?,
+    ): String {
         for (link in links) require(ITEM_REF.matches(link.to)) { "a link names an item, not ${link.to}" }
         val draft = CaptureCommit(
             id = id,
-            createdAt = clock.instant(),
+            createdAt = createdAt ?: clock.instant(),
             origin = origin,
             categoryHint = categoryHint,
             userNote = userNote,
@@ -83,7 +91,7 @@ class CaptureOutbox(
     /**
      * Makes a sealed Capture of [files] in one step: each is copied into the Blob store first, then the Capture, its
      * files and its seal are written in one transaction, so a process that dies on the way leaves no Capture. A caller
-     * that tries again after that gives the same [id], one of [newId], each time.
+     * that tries again after that gives the same [id], one of [newId], each time. Without [createdAt] it was made now.
      */
     fun capture(
         origin: Origin,
@@ -93,12 +101,13 @@ class CaptureOutbox(
         userNote: String? = null,
         timeline: Timeline? = null,
         id: String = newId(),
+        createdAt: Instant? = null,
     ): String {
         // A database made here lists the copies it finds as ones that lost their rows (#209): none of these is there yet.
         db.openHelper.writableDatabase
         this.files.put(files.map { it.open }) { kept ->
             db.inTransaction {
-                add(id, origin, links, categoryHint = null, userNote = userNote, url = url)
+                add(id, createdAt, origin, links, categoryHint = null, userNote = userNote, url = url)
                 for ((incoming, blob) in files.zip(kept)) keep(id, blob, incoming.file)
                 queueSeal(id, timeline)
             }
@@ -184,9 +193,6 @@ class CaptureOutbox(
     /** The seal of the Capture, or null when there is no such Capture. */
     fun sealOf(captureId: String): Seal? = db.captures().get(captureId)?.let { row -> Seal.entries.single { it.column == row.seal } }
 
-    /** Whether the Capture is there and still takes files. */
-    fun isOpen(captureId: String): Boolean = sealOf(captureId) == Seal.OPEN
-
     /** How many files the Capture holds. */
     fun fileCount(captureId: String): Int = db.captures().attachmentCount(captureId)
 
@@ -249,7 +255,11 @@ class CaptureOutbox(
         /** The id of a Capture to be made. */
         fun newId(): String = UUID.randomUUID().toString()
 
+        /** Whether [text] is an id, as [newId] makes them. */
+        fun isId(text: String): Boolean = ID.matches(text)
+
         private val COMMITTED = setOf(TransferState.ACKED, TransferState.PULLING, TransferState.SETTLED)
-        private val ITEM_REF = Regex("item:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+        private val ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+        private val ITEM_REF = Regex("item:${ID.pattern}")
     }
 }

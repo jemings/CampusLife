@@ -23,6 +23,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.channels.FileChannel
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardOpenOption
@@ -242,7 +243,7 @@ class Recordings(
             val journal = readJournal(dir)
             val sealed = finish(captureId, dir, journal?.timeline())
             if (sealed != null && journal != null) {
-                remember { it + Recovered(sealed, journal.courseId, Instant.ofEpochMilli(journal.startedAtMs)) }
+                remember { it + Recovered(sealed, journal.courseId, journal.startedAt) }
             }
         }
     }
@@ -357,7 +358,8 @@ class Recordings(
     /**
      * Seals the sound in [dir], whose Capture is gone, in the new Capture [dir] is paired with; one that is there already
      * is the work of a revival cut before [dir] was deleted. It links no lecture session: the session's create may be
-     * gone too, and the Hub refuses a link to an Item it does not have. Its note tells the user which recording it is.
+     * gone too, and the Hub refuses a link to an Item it does not have. Its note tells the user which recording it is,
+     * and it was made when the recording started, as any recording's Capture is, if the journal says when.
      */
     private fun revive(dir: File, timeline: Timeline?): String? {
         val journal = readJournal(dir)
@@ -366,23 +368,32 @@ class Recordings(
         val captureId = revivedAs(dir)
         if (captures.sealOf(captureId) != null) return null
         Log.w(TAG, "recording ${dir.name} has no capture; it is revived as $captureId")
-        return captures.capture(Origin(OriginType.RECORD), segments, userNote = revivedNote(journal), timeline = timeline, id = captureId)
+        return captures.capture(
+            Origin(OriginType.RECORD),
+            segments,
+            userNote = revivedNote(journal?.startedAt),
+            timeline = timeline,
+            id = captureId,
+            createdAt = journal?.startedAt,
+        )
     }
 
-    /** The id of the Capture that revives the recording in [dir], the same each time: it is on disk before it is used. */
+    private fun revivedNote(startedAt: Instant?): String =
+        if (startedAt == null) REVIVED_START_UNKNOWN
+        else "$REVIVED, ${startedAt.atZone(ZoneId.of(Campus.DISPLAY_ZONE)).format(REVIVED_START)} 시작"
+
+    /**
+     * The id of the Capture that revives the recording in [dir], the same each time: it is on disk before it is used. A
+     * file that holds no id, as one a failing disk tore, gets a new one.
+     */
     private fun revivedAs(dir: File): String {
         val pair = File(dir, REVIVED_AS)
-        return try {
+        val paired = try {
             String(Files.readAllBytes(pair.toPath()), Charsets.UTF_8)
         } catch (_: NoSuchFileException) {
-            CaptureOutbox.newId().also { replace(pair, it) }
+            null
         }
-    }
-
-    private fun revivedNote(journal: Journal?): String {
-        val started = journal?.let { Instant.ofEpochMilli(it.startedAtMs).atZone(ZoneId.of(Campus.DISPLAY_ZONE)) }
-            ?: return REVIVED_START_UNKNOWN
-        return "$REVIVED, ${started.format(REVIVED_START)} 시작"
+        return paired?.takeIf { CaptureOutbox.isId(it) } ?: CaptureOutbox.newId().also { replace(pair, it) }
     }
 
     /**
@@ -397,11 +408,16 @@ class Recordings(
         }
     }
 
-    /** The segment files in [dir], none when there is no [dir]; one that cannot be listed throws, as it may hold sound. */
-    private fun segmentFiles(dir: File): List<File> {
-        if (!dir.exists()) return emptyList()
-        val files = dir.listFiles() ?: throw IOException("cannot list $dir")
-        return files.filter { SEGMENT.matches(it.name) }
+    /**
+     * The segment files in [dir], none when there is no [dir]; one that cannot be reached or listed whole throws, as it
+     * may hold sound.
+     */
+    private fun segmentFiles(dir: File): List<File> = try {
+        Files.newDirectoryStream(dir.toPath()).use { files -> files.map { it.toFile() }.filter { SEGMENT.matches(it.name) } }
+    } catch (_: NoSuchFileException) {
+        emptyList()
+    } catch (failure: DirectoryIteratorException) {
+        throw IOException("cannot list $dir", failure)
     }
 
     /**
@@ -478,6 +494,8 @@ class Recordings(
         val anchors: List<TimelineAnchor>,
         val events: List<TimelineEvent>,
     ) {
+        val startedAt: Instant get() = Instant.ofEpochMilli(startedAtMs)
+
         fun timeline() = Timeline(bootId, anchors, startUncertaintyMs, events)
 
         fun text(): String = JsonObject(
