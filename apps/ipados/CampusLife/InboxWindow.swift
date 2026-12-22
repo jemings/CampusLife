@@ -44,7 +44,7 @@ final class InboxWindow: ObservableObject {
         guard let editor else { return nil }
         let card = inbox.shown?.card(editor.card.id)
         let decides = card.map { $0.form != nil && $0.decision.isOpen } ?? false
-        guard decides || accepting || notSent || editor.wasChanged else { return nil }
+        guard decides || accepting || notSent else { return nil }
         return Open(editor: editor, card: card ?? editor.card, decided: !decides && !accepting)
     }
 

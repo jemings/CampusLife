@@ -243,12 +243,11 @@ struct RootView: View {
             agenda.restore(keptItem)
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
-        .onChange(of: chosen, initial: true) { _, section in
+        .onChange(of: chosen) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
-            if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
         }
-        .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
-        .onChange(of: routes.route) { takeRoute() }
+        .onChange(of: phase == .active && text.unsaved.isEmpty, initial: true) { takeRoute() }
+        .onChange(of: routes.route.waiting) { takeRoute() }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
         .onOpenURL { arrived($0) }
         #if DEBUG
