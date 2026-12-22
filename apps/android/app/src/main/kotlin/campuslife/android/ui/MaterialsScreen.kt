@@ -64,8 +64,8 @@ class Viewing(
     val page: Int,
     val onPage: (Int) -> Unit,
     val onLost: () -> Unit,
-    val onSave: () -> Unit,
     val first: (pages: Int) -> Int = { page },
+    val onSave: () -> Unit,
 )
 
 /** The PDF viewer seam. */
