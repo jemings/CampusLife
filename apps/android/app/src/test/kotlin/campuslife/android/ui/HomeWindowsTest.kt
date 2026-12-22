@@ -2,17 +2,21 @@ package campuslife.android.ui
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -28,6 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.AppShellWindowsTest
@@ -157,9 +162,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
     fun `all is reached under every status line at a font scale of 2`() {
         RuntimeEnvironment.setFontScale(2f)
         val recording = Recordings.State.Recording("c", "id of $LONG", paused = false, CloudPolicy.LOCAL_ONLY)
-        show(full.copy(microphoneRefused = true)) {
-            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG))), toSend = 12)
-        }
+        show(full.copy(microphoneRefused = true)) { statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG))), toSend = 12) }
 
         compose.onNodeWithText(app.getString(R.string.record_recording, LONG)).assertIsDisplayed()
         for (text in listOf(R.string.home_class_next, R.string.home_note, R.string.home_awaiting)) reach(hasText(app.getString(text)))
@@ -173,7 +176,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         RuntimeEnvironment.setFontScale(2f)
         val recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY)
         show(full) {
-            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
         }
 
         val line = compose.onNodeWithText(app.getString(R.string.record_recording, "자료구조")).assertIsDisplayed().fetchSemanticsNode()
@@ -192,13 +195,48 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         RuntimeEnvironment.setFontScale(2f)
         var recording by mutableStateOf<Recordings.State>(Recordings.State.Idle)
         show(full) {
-            StatusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
         }
         compose.onNodeWithText(app.getString(R.string.status_to_send, 12)).performScrollTo()
 
         compose.runOnIdle { recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY) }
 
-        compose.onNodeWithText(app.getString(R.string.record_recording, "자료구조")).assertIsDisplayed()
+        assertWhole(app.getString(R.string.record_recording, "자료구조"))
+    }
+
+    @Test
+    fun `a status line that begins at the top is whole in sight though the lines were scrolled`() {
+        var recording by mutableStateOf(false)
+        show(full) { if (recording) listOf(line("녹음 줄")) + LINES else LINES }
+        compose.onNodeWithText("줄 29").performScrollTo()
+
+        compose.runOnIdle { recording = true }
+
+        assertWhole("녹음 줄")
+    }
+
+    /** What is read further down stays while the first line says something else, or more of it, and as a line begins below. */
+    @Test
+    fun `a status line that only changes, one that ends and one that begins further down leave the lines where they were scrolled`() {
+        var lines by mutableStateOf(listOf(line("녹음 중")) + LINES)
+        show(full) { lines }
+        compose.onNodeWithText("줄 29").performScrollTo()
+
+        compose.runOnIdle { lines = listOf(line("일시정지", key = "녹음 중", height = 60)) + LINES }
+        compose.onNodeWithText("일시정지").assertIsNotDisplayed()
+
+        compose.runOnIdle { lines = LINES }
+        compose.onNodeWithText("줄 0").assertIsNotDisplayed()
+
+        compose.runOnIdle { lines = LINES + line("보낼 수집") }
+        compose.onNodeWithText("줄 0").assertIsNotDisplayed()
+    }
+
+    private fun line(text: String, key: String = text, height: Int = 40) = StatusLine(key) { Text(text, Modifier.height(height.dp)) }
+
+    private fun assertWhole(text: String) {
+        val line = compose.onNodeWithText(text).fetchSemanticsNode()
+        assertEquals(line.size.height, line.boundsInRoot.height.roundToInt())
     }
 
     @Test
@@ -225,14 +263,14 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
     }
 
     /** Launched once the window is set, as an activity keeps the one it began with. */
-    private fun show(shown: HomeShown, layout: AppLayout? = null, status: @Composable () -> Unit = {}) {
+    private fun show(shown: HomeShown, layout: AppLayout? = null, status: () -> List<StatusLine> = { emptyList() }) {
         activity = ActivityScenario.launch(ComponentActivity::class.java).onActivity { it.setContent { Home(shown, layout, status) } }
     }
 
     @Composable
-    private fun Home(shown: HomeShown, given: AppLayout?, status: @Composable () -> Unit) {
+    private fun Home(shown: HomeShown, given: AppLayout?, status: () -> List<StatusLine>) {
         val layout = given ?: AppLayout.of(currentWindowAdaptiveInfo())
-        AppShell(layout, Destination.HOME, onGo = {}, awaiting = 0, status = status) { HomeContent(layout, shown, NOTHING) }
+        AppShell(layout, Destination.HOME, onGo = {}, awaiting = 0, status = status()) { HomeContent(it, shown, NOTHING) }
     }
 
     /**
@@ -248,6 +286,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
 
     companion object {
         private val LONG = "데이터 구조와 알고리즘 그리고 그 응용에 관한 아주 긴 이름의 전공 필수 과목 ".repeat(5).trim()
+        private val LINES = List(30) { StatusLine("$it") { Text("줄 $it", Modifier.height(40.dp)) } }
         private val NOTHING = HomeActions({}, {}, {}, {}, {}, {})
 
         @JvmStatic

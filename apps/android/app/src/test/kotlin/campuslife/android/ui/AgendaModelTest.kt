@@ -323,6 +323,147 @@ class AgendaModelTest {
         assertNull(model.openItem.value)
     }
 
+    /** #15 decision 15, its supplement: a row pressed by mistake ends the form, and the next "새 항목" has it as it was. */
+    @Test
+    fun `a form an Item opened over comes back whole, the Item closed or not`() {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "읽기", "planned"))
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일", date = "2026-03-05", time = "11:00") }
+        model.creator.typeReminder("2026-03-05", "08:00")
+        model.creator.addReminder()
+        model.creator.typeReminder("2026-03-0", "09")
+        val typed = model.creator.form.value
+
+        for (back in listOf({ model.open(OTHER) }, { model.close() })) {
+            model.open(TASK)
+            assertNull(model.creator.form.value)
+            back()
+
+            model.creator.start()
+
+            assertEquals(typed, model.creator.form.value)
+            assertNull(model.openItem.value)
+        }
+    }
+
+    @Test
+    fun `a form cancelled, closed by back, stored or left does not come back, nor one held as the tab is left`() {
+        pull(task(TASK, "보고서", "planned"))
+        val ends = mapOf<String, () -> Unit>(
+            "cancelled" to { model.creator.cancel() },
+            "back" to { model.close() },
+            "left" to { model.leave() },
+            "held, then left" to {
+                model.open(TASK)
+                model.leave()
+            },
+            "stored" to { assertTrue(model.creator.save()) },
+        )
+        for ((how, end) in ends) {
+            model.creator.start()
+            model.creator.type { it.copy(title = "새 일") }
+            end()
+            assertNull(how, model.creator.form.value)
+
+            model.creator.start()
+
+            assertEquals(how, "", model.creator.form.value?.draft?.title)
+            model.creator.cancel()
+        }
+    }
+
+    /** Stored, it would be made a second time; failed, [ItemCreator.lost] tells of it. */
+    @Test
+    fun `a form being saved as an Item is opened over it does not come back, stored or failed`() {
+        pull(task(TASK, "보고서", "planned"))
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val live = AgendaModel(UserData(db), clock, scope)
+            for (fails in listOf(false, true)) {
+                live.creator.start()
+                live.creator.type { it.copy(title = "새 일") }
+                live.creator.save()
+                if (fails) store.fillDisk()
+                live.open(TASK)
+                live.creator.start()
+                assertEquals("", live.creator.form.value?.draft?.title)
+
+                held.runAll()
+
+                assertEquals("", live.creator.form.value?.draft?.title)
+                assertEquals(if (fails) ItemCreator.Lost("새 일", 1) else null, live.creator.lost.value)
+                live.creator.cancel()
+            }
+            assertEquals(1, UserData(db).items().count { it.title == "새 일" })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** One the store failed is not being saved: what was typed is there to press again. */
+    @Test
+    fun `a form whose save failed comes back after an Item is opened over it`() {
+        pull(task(TASK, "보고서", "planned"))
+        store.fillDisk()
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일") }
+        model.creator.save()
+        assertEquals(true, model.creator.form.value?.failed)
+
+        model.open(TASK)
+        model.creator.start()
+
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+    }
+
+    @Test
+    fun `an edit the store failed after another Item was opened is told of its Item until that Item's next save`() {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "발표", "planned"))
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        fun view(id: String) = UserData(db).items().single { it.id == id }
+        try {
+            val live = AgendaModel(UserData(db), clock, scope)
+            live.open(TASK)
+            live.editor.setProgress(view(TASK), Progress.BLOCKED)
+            store.fillDisk()
+            live.open(OTHER)
+            held.runAll()
+            assertEquals(setOf(TASK), live.editor.failed.value)
+
+            store.freeDisk()
+            live.editor.setProgress(view(OTHER), Progress.BLOCKED)
+            held.runAll()
+            live.leave()
+            live.open(TASK)
+            assertEquals(setOf(TASK), live.editor.failed.value)
+
+            live.editor.setProgress(view(TASK), Progress.BLOCKED)
+            held.runAll()
+            assertEquals(emptySet<String>(), live.editor.failed.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** Taken back, it would go out over the completed the check wrote, and the Hub answers this device's own edit with a conflict. */
+    @Test
+    fun `a progress chosen on the Item after its check leaves nothing to take back, and one on another Item leaves it`() {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "발표", "planned"))
+        fun view(id: String) = UserData(db).items().single { it.id == id }
+        model.check(row(TASK))
+        rowWhen(TASK) { it.checked }
+
+        model.open(OTHER)
+        model.editor.setProgress(view(OTHER), Progress.BLOCKED)
+        assertEquals(TASK, model.lastCheck.value?.itemId)
+
+        model.open(TASK)
+        model.editor.setProgress(view(TASK), Progress.BLOCKED)
+        assertNull(model.lastCheck.value)
+    }
+
     /**
      * #205 decision 1: a create form's save the store fails after the form closed is told on the tab, and neither the
      * tab left nor an Item opened, both ways a form closes, takes that away; only 닫기 does. The store is held, as a

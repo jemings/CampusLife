@@ -400,7 +400,7 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
 private fun Failed(itemId: String, editor: ItemEditor?) {
     if (editor == null) return
     val failed by editor.failed.collectAsStateWithLifecycle()
-    if (failed == itemId) Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error)
+    if (itemId in failed) Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error)
 }
 
 @StringRes

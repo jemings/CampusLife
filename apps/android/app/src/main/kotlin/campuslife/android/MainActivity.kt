@@ -32,8 +32,8 @@ import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
-import campuslife.android.ui.StatusLines
 import campuslife.android.ui.besideHinge
+import campuslife.android.ui.statusLines
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -68,14 +68,13 @@ class MainActivity : ComponentActivity() {
             val toSend by remember { graph.captures.observeToSend() }.collectAsStateWithLifecycle(0)
             val attention by remember { graph.captures.observeNeedingAttention() }.collectAsStateWithLifecycle(0)
             MaterialTheme {
-                val layout = AppLayout.of(currentWindowAdaptiveInfo())
                 AppShell(
-                    layout,
+                    AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
                     onGo = { tab = it },
                     awaiting = awaiting,
-                    status = { StatusLines(settings.deviceSecure, recording, timetable, toSend) },
-                ) {
+                    status = statusLines(settings.deviceSecure, recording, timetable, toSend),
+                ) { layout ->
                     LaunchedEffect(tab) {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.

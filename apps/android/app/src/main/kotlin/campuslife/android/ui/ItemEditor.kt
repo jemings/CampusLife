@@ -84,10 +84,10 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     val reminder: StateFlow<ReminderDraft?> = reminderDraft.asStateFlow()
     val refusal: StateFlow<Refused?> = refused.asStateFlow()
 
-    private val failing = MutableStateFlow<String?>(null)
+    private val failing = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The Item whose last write the store failed, as on a full disk. */
-    val failed: StateFlow<String?> = failing.asStateFlow()
+    /** The Items whose last write the store failed, as on a full disk. */
+    val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
@@ -216,7 +216,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         dueDraft.value = null
         reminderDraft.value = null
         refused.value = null
-        failing.value = null
+        failing.value = emptySet()
     }
 
     private fun remindersOver(view: UserData.ItemView): JsonElement = over(view, ItemEdits.REMINDERS)
@@ -242,13 +242,13 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, ended: (Written) -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
-        failing.value = null
+        failing.value = emptySet()
         scope.launch {
             try {
                 val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }
                 if (outcome == Written.FAILED) {
                     mine.forEach { (at, kept) -> own.remove(at, kept) }
-                    failing.value = view.id
+                    failing.value = setOf(view.id)
                 }
                 ended(outcome)
             } finally {

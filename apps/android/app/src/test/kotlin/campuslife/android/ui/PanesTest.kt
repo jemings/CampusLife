@@ -131,7 +131,12 @@ class PanesTest {
         }
         assertEquals(96f to 832f, sides("alone"))
 
-        for ((at, expected) in listOf(hinge(400f, 432f) to (432f to 832f), hinge(600f, 600f) to (96f to 600f), hinge(40f, 60f) to (96f to 832f))) {
+        for ((at, expected) in listOf
+            hinge(400f, 432f) to (432f to 832f),
+            hinge(600f, 600f) to (96f to 600f),
+            hinge(90f, 110f) to (110f to 832f),
+            hinge(40f, 60f) to (96f to 832f),
+        )) {
             change { hinge = at }
             assertEquals("$at", expected, sides("alone"))
         }

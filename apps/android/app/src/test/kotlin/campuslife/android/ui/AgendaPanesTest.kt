@@ -5,6 +5,9 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -27,6 +31,7 @@ import campuslife.android.R
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
+import campuslife.wire.Progress
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -197,32 +202,115 @@ class AgendaPanesTest {
 
     /** #205 decision 1, with the form and the list in sight together: both say it, and either ends it. */
     @Test
-    fun `a save lost as a row pressed ended its form is told above the list and on the next form`() {
-        // Not of the store's: closing it waits for a scope to end, and none runs what this one dispatches by then.
+    fun `a save lost as a row pressed ended its form is told above the list and on the next form`() = held { live ->
+        show(TWO_PANES, model = live)
+        store.fillDisk()
+        compose.runOnIdle {
+            live.creator.start()
+            live.creator.type { it.copy(title = "새 일") }
+            live.creator.save()
+        }
+        press(0)
+        assertNull(live.creator.form.value)
+        val line = context.getString(R.string.create_lost, "새 일", 1)
+        waitFor(line)
+        assertEquals(id(0), live.openItem.value)
+
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+
+        compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(LIST_PANE))).assertIsDisplayed()
+        compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(CREATE_SCREEN))).assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.create_lost_dismiss))[0].performClick()
+        compose.waitForIdle()
+        assertNull(live.creator.lost.value)
+        assertNotNull(live.creator.form.value)
+    }
+
+    @Test
+    fun `a save lost as a row far down ended its form is in sight`() = held { live ->
+        show(TWO_PANES, model = live)
+        store.fillDisk()
+        compose.runOnIdle {
+            live.creator.start()
+            live.creator.type { it.copy(title = "새 일") }
+            live.creator.save()
+        }
+        press(ROWS - 1)
+
+        waitFor(context.getString(R.string.create_lost, "새 일", 1))
+
+        compose.onNodeWithText(context.getString(R.string.create_lost, "새 일", 1)).assertIsDisplayed()
+        compose.onNodeWithText(title(ROWS - 1)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a check the store failed on a row far down says so in sight`() {
+        show(ONE_PANE)
+        store.fillDisk()
+        compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText(title(ROWS - 1), substring = true))
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, title(ROWS - 1))).performClick()
+
+        waitFor(text(R.string.item_failed))
+
+        compose.onNodeWithText(text(R.string.item_failed)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `an edit that failed after another row was pressed is told over the list, then on its Item, until 닫기`() = held { live ->
+        show(TWO_PANES, model = live)
+        press(0)
+        val view = live.items.value!!.single { it.id == id(0) }
+        store.fillDisk()
+        compose.runOnIdle { live.editor.setProgress(view, Progress.BLOCKED) }
+        press(ROWS - 1)
+
+        val line = context.getString(R.string.item_lost, title(0))
+        waitFor(line)
+        compose.onNodeWithText(line).assertIsDisplayed()
+
+        // On the Item itself once it is open, and not twice.
+        press(0)
+        compose.onNodeWithText(text(R.string.item_failed)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(line).assertDoesNotExist()
+
+        press(1)
+        compose.onNodeWithText(line).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(line).assertDoesNotExist()
+        assertEquals(emptySet<String>(), live.editor.failed.value)
+    }
+
+    /** A screen reader tells of a pane whose title changes, and goes from heading to heading. */
+    @Test
+    fun `the pane beside the list is titled by what is open there, and the Item and the list's groups are headings`() {
+        show(TWO_PANES)
+        assertEquals(null, paneTitle())
+
+        press(0)
+        assertEquals(title(0), paneTitle())
+        press(1)
+        assertEquals(title(1), paneTitle())
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        compose.onNode(heading and hasText(title(1))).assertIsDisplayed()
+        compose.onNode(heading and hasText(text(R.string.agenda_this_week))).assertIsDisplayed()
+
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+        compose.waitForIdle()
+        assertEquals(text(R.string.agenda_create), paneTitle())
+    }
+
+    private fun paneTitle(): String? =
+        compose.onNodeWithTag(DETAIL_PANE).fetchSemanticsNode().config.getOrNull(SemanticsProperties.PaneTitle)
+
+    /**
+     * Over a model whose writes wait for [busy]. Its scope is not the store's: closing the store waits for its scopes to
+     * end, and none runs what this one dispatches by then.
+     */
+    private fun held(test: (AgendaModel) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + busy)
         try {
-            val live = AgendaModel(UserData(store.db), clock, scope)
-            show(TWO_PANES, model = live)
-            store.fillDisk()
-            compose.runOnIdle {
-                live.creator.start()
-                live.creator.type { it.copy(title = "새 일") }
-                live.creator.save()
-            }
-            press(0)
-            assertNull(live.creator.form.value)
-            val line = context.getString(R.string.create_lost, "새 일", 1)
-            waitFor(line)
-            assertEquals(id(0), live.openItem.value)
-
-            compose.onNodeWithTag(AGENDA_CREATE).performClick()
-
-            compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(AGENDA_LIST))).assertIsDisplayed()
-            compose.onNode(hasText(line) and hasAnyAncestor(hasTestTag(CREATE_SCREEN))).assertIsDisplayed()
-            compose.onAllNodesWithText(text(R.string.create_lost_dismiss))[0].performClick()
-            compose.waitForIdle()
-            assertNull(live.creator.lost.value)
-            assertNotNull(live.creator.form.value)
+            test(AgendaModel(UserData(store.db), clock, scope))
         } finally {
             scope.cancel()
         }

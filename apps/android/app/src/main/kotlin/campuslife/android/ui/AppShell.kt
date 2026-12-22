@@ -30,6 +30,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,8 +68,8 @@ fun AppShell(
     shown: Destination,
     onGo: (Destination) -> Unit,
     awaiting: Int,
-    status: @Composable () -> Unit,
-    content: @Composable () -> Unit,
+    status: List<StatusLine>,
+    content: @Composable (AppLayout) -> Unit,
 ) {
     NavigationSuiteScaffold(
         navigationSuiteType = layout.navigation,
@@ -84,7 +85,7 @@ fun AppShell(
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current)) {
             if (!layout.rail) TopRow(shown, onGo)
             StatusArea(status)
-            content()
+            content(layout)
         }
     }
 }
@@ -94,12 +95,14 @@ fun AppShell(
  * Nothing in it takes focus, and a keyboard scrolls only around what has it, so the area does while there is more of it.
  */
 @Composable
-private fun StatusArea(status: @Composable () -> Unit) {
+private fun StatusArea(lines: List<StatusLine>) {
     val scroll = rememberScrollState()
     val focus = remember { MutableInteractionSource() }
     // Before it is measured its end is not known, and maxValue is not 0.
     val more = scroll.viewportSize > 0 && scroll.maxValue > 0
-    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) { status() }
+    Box(Modifier.atMostHalf().indication(focus, LocalIndication.current).verticalScroll(scroll).focusable(more, focus)) {
+        Column { for (line in lines) key(line.key) { line.content() } }
+    }
 }
 
 private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->

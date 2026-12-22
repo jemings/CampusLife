@@ -1,17 +1,24 @@
 package campuslife.android
 
 import android.graphics.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,18 +27,27 @@ import androidx.window.testing.layout.FoldingFeature
 import androidx.window.testing.layout.TestWindowLayoutInfo
 import androidx.window.testing.layout.WindowLayoutInfoPublisherRule
 import campuslife.android.MainActivity.Destination
+import campuslife.android.data.CachedRow
 import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.AGENDA_LIST
+import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.DETAIL_PANE
+import campuslife.android.ui.ITEM_REMINDER_TIME
+import campuslife.android.ui.ITEM_SCREEN
+import campuslife.android.ui.LEAST_PANE
 import campuslife.android.ui.LIST_PANE
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The app half folded as a book and as on a table (#15 decisions 1, 2 and 14); the activity is not made again for it. */
 @RunWith(AndroidJUnit4::class)
@@ -108,6 +124,85 @@ class HingeTest {
         compose.onAllNodes(hasScrollToNodeAction()).assertCountEquals(1)
     }
 
+    /** One pane on the wider side, whichever that is; what was open beside the list is there, and the list behind it. */
+    @Test
+    fun `a hinge that leaves a pane too narrow gives one pane beside it, with what is open`() {
+        put()
+        for ((center, side) in listOf(116 to (132f to 832f), 716 to (96f to 700f))) {
+            inApp {
+                folds()
+                compose.goTo(Destination.AGENDA)
+                press()
+                compose.onNodeWithTag(AGENDA_LIST).assertIsDisplayed()
+
+                folds(FoldingFeature(WINDOW, center = center, size = 32, orientation = FoldingFeature.Orientation.VERTICAL))
+
+                compose.onNodeWithTag(ITEM_SCREEN).assertIsDisplayed()
+                compose.onNodeWithTag(AGENDA_LIST).assertDoesNotExist()
+                assertEquals(side, side(DETAIL_PANE).let { it.left to it.right })
+                compose.onNodeWithText(app.getString(R.string.item_back)).performClick()
+                compose.waitForIdle()
+                compose.onNodeWithTag(AGENDA_LIST).assertIsDisplayed()
+                assertEquals(side, side(LIST_PANE).let { it.left to it.right })
+
+                compose.goTo(Destination.HOME)
+                compose.waitForIdle()
+                compose.onAllNodes(hasScrollToNodeAction()).assertCountEquals(1)
+            }
+        }
+    }
+
+    /** What [LEAST_PANE] is taken from: 600 wide, half folded in its middle, the rail leaves the first pane 204. */
+    @Test
+    @Config(qualifiers = "w600dp-h480dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a pane of 204dp holds 할 일 and home at a font scale of 2`() {
+        RuntimeEnvironment.setFontScale(2f)
+        put()
+        inApp {
+            folds(FoldingFeature(Rect(0, 0, 600, 480), orientation = FoldingFeature.Orientation.VERTICAL))
+            compose.goTo(Destination.AGENDA)
+            compose.waitUntil(10_000) { app.graph.agenda.list.value?.rows?.isNotEmpty() == true }
+            compose.waitForIdle()
+            assertEquals(96f to 300f, side(LIST_PANE).let { it.left to it.right })
+            assertUncut(LIST_PANE)
+
+            press()
+            compose.onNodeWithTag(ITEM_REMINDER_TIME).performScrollTo().assertIsDisplayed()
+            assertUncut(LIST_PANE)
+            compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasTestTag(AGENDA_CREATE))
+            compose.onNodeWithTag(AGENDA_CREATE).assertIsDisplayed().performClick()
+            compose.onNodeWithTag(CREATE_SAVE).performScrollTo().assertIsDisplayed()
+
+            compose.goTo(Destination.HOME)
+            compose.waitForIdle()
+            assertEquals(96f to 300f, side(LIST_PANE).let { it.left to it.right })
+            assertUncut(LIST_PANE)
+        }
+    }
+
+    /** No text of [pane] runs out of its place, and nothing to press there is narrower than a finger. */
+    private fun assertUncut(pane: String) {
+        val inPane = hasAnyAncestor(hasTestTag(pane))
+        val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and inPane, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { node -> mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single() }
+        assertTrue(texts.isNotEmpty())
+        assertEquals(emptyList<String>(), texts.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }.map { it.layoutInput.text.text })
+        val narrow = compose.onAllNodes(hasClickAction() and inPane).fetchSemanticsNodes().filter { it.touchBoundsInRoot.width < 48f }
+        assertEquals(emptyList<String>(), narrow.map { "${it.touchBoundsInRoot} ${it.config}" })
+    }
+
+    private fun put() = runBlocking(Dispatchers.IO) { app.graph.db.cache().put(CachedRow("item", ITEM, 1, ROW)) }
+
+    private fun press() {
+        compose.waitUntil(10_000) { app.graph.agenda.list.value?.rows?.isNotEmpty() == true }
+        compose.waitForIdle()
+        compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText(TITLE, substring = true))
+        compose.onNode(hasText(TITLE, substring = true) and hasAnyAncestor(hasTestTag(AGENDA_LIST))).performClick()
+        compose.waitForIdle()
+    }
+
     private fun inApp(test: () -> Unit) = ActivityScenario.launch(MainActivity::class.java).use {
         compose.waitForIdle()
         test()
@@ -128,6 +223,10 @@ class HingeTest {
     }
 
     private companion object {
+        const val TITLE = "데이터 구조와 알고리즘 보고서"
+        const val ITEM = "00000004-0000-4000-8000-000000000004"
+        const val ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"$TITLE","fields":{"progress":"planned"},"rev":1}"""
+
         val WINDOW = Rect(0, 0, 832, 750)
 
         /** A hinge as wide as some devices have, so that it has somewhere to be free. */

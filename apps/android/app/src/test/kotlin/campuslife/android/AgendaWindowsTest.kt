@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -22,6 +23,7 @@ import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.assertTouchAreasApart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +67,38 @@ class AgendaWindowsTest(private val window: String, private val twoPanes: Boolea
         }
     }
 
+    /** The list keeps some of the pane, however long what is told above it. */
+    @Test
+    fun `what failed is told above the list and ended there at a font scale of 2, and the list is reached below it`() {
+        RuntimeEnvironment.setFontScale(2f)
+        onAgenda(window) {
+            val agenda = app.graph.agenda
+            runBlocking(Dispatchers.IO) {
+                app.graph.db.openHelper.writableDatabase
+                    .execSQL("CREATE TRIGGER disk_full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+            }
+            val title = TITLE.repeat(3)
+            compose.runOnIdle {
+                agenda.creator.start()
+                agenda.creator.type { it.copy(title = title) }
+                agenda.creator.save()
+                agenda.creator.cancel()
+                agenda.check(agenda.list.value!!.rows.single())
+            }
+            compose.waitUntil(TIMEOUT) { agenda.creator.lost.value != null && agenda.checkFailed.value }
+            compose.waitForIdle()
+
+            compose.onNodeWithText(app.getString(R.string.create_lost, title, 1)).assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.item_failed)).performScrollTo().assertIsDisplayed()
+            press()
+            if (!twoPanes) app.graph.agenda.close()
+            compose.waitForIdle()
+            compose.onNodeWithText(app.getString(R.string.create_lost_dismiss)).performScrollTo().assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertNull(agenda.creator.lost.value)
+        }
+    }
+
     /** In a window as wide and tall enough to show it all, as [assertTouchAreasApart] asks. */
     @Test
     fun `touch areas stay apart, with an Item open and with the form`() = onAgenda(window.replace(Regex("h\\d+dp(-land)?"), "h2400dp")) {
@@ -104,6 +138,7 @@ class AgendaWindowsTest(private val window: String, private val twoPanes: Boolea
         private const val TIMEOUT = 10_000L
         private const val TITLE = "데이터 구조와 알고리즘 그리고 그 응용에 관한 아주 긴 이름의 보고서"
         private const val ITEM = "00000004-0000-4000-8000-000000000004"
+
         /** With no due time, it is in the list whatever today is. */
         private const val ROW = """{"id":"$ITEM","kind":"task","schema_version":1,"title":"$TITLE",""" +
             """"fields":{"progress":"planned","reminders":["2026-03-04T01:00:00.000Z"]},"rev":1}"""
