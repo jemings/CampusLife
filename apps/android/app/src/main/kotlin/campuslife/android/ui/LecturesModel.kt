@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -146,6 +149,11 @@ class LecturesModel(
 
     /** Guards [now] with what goes with it: the material [opener] has open is the one of [now], and these jobs are for it. */
     private val lock = Any()
+    private val hub: StateFlow<String?> = data.observeHub().stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** The Hub of what a process before this one left open, and whether it is known to be the one now: until then no row is read for it. */
+    private var restoredOf: String? = null
+    private val ours = MutableStateFlow(true)
     private var fetching: Job? = null
     private var naming: Job? = null
     private var counting: Job? = null
@@ -177,11 +185,31 @@ class LecturesModel(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun details(): Flow<LectureDetail?> =
-        now.map { it?.session }.distinctUntilChanged().flatMapLatest { if (it == null) flowOf(null) else data.observe(it) }
+        now.map { it?.session }.distinctUntilChanged().flatMapLatest { session ->
+            if (session == null) flowOf(null) else ours.filter { it }.take(1).flatMapLatest { data.observe(session) }
+        }
 
-    /** What a process before this one left open ([toBundle]); what it shows is found again as the screen reads the rows. */
-    fun restore(saved: OpenLecture?) {
-        now.value = saved
+    /** What is open, for the process after this one ([restore]). */
+    fun saved(): Bundle? = synchronized(lock) { now.value?.toBundle(of = hub.value ?: restoredOf) }
+
+    /** What a process before this one left open; what it shows is found again as the screen reads the rows. */
+    fun restore(saved: Bundle) = restore(lectureOf(saved), hubOf(saved))
+
+    /**
+     * [saved] was open on the lectures of the Hub [of]. With another one now it is dropped, as a move in this process
+     * drops what is open ([forget]): the Hub now does not have it, and not because it was deleted.
+     */
+    internal fun restore(saved: OpenLecture?, of: String? = null) {
+        synchronized(lock) {
+            now.value = saved
+            restoredOf = of
+            ours.value = of == null
+        }
+        if (of == null) return
+        scope.launch {
+            if (data.observeHub().first() != of) forget()
+            ours.value = true
+        }
     }
 
     override fun open(lecture: Lecture) {

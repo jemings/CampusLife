@@ -39,7 +39,6 @@ import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
-import campuslife.android.ui.lectureOf
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
@@ -61,7 +60,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
-            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(lectureOf(it)) }
+            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -228,7 +227,7 @@ class MainActivity : ComponentActivity() {
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
-        graph.lectures.open.value?.let { outState.putBundle(LECTURES, it.toBundle()) }
+        graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
     }
 
     /**

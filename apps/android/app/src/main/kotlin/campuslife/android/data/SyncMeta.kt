@@ -28,6 +28,10 @@ interface SyncMetaDao {
     @Query("SELECT * FROM meta")
     fun get(): SyncMeta?
 
+    /** The Hub this store syncs with, again each time it changes; null before the first is known. */
+    @Query("SELECT (SELECT hub_id FROM meta)")
+    fun observeHub(): Flow<String?>
+
     @Query("DELETE FROM meta")
     fun clear()
 

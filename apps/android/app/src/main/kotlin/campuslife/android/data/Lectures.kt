@@ -58,6 +58,9 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             .conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
+    /** The Hub the lectures are of, as it changes; null while none is known, as between a move and the first pass after it. */
+    fun observeHub(): Flow<String?> = db.syncMeta().observeHub()
+
     /** Whether the Hub purged [note], as far as the feed tells ([purged]). */
     fun observePurged(note: NoteVersion): Flow<Boolean> = feed.purged(db.cache().observeHas(EntityName.ARTIFACT.value, note.id))
 

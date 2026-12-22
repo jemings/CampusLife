@@ -9,9 +9,10 @@ import java.time.Instant
 
 /**
  * What is open on "강의", for a process the system kills to leave behind ([LecturesModel.restore]). How many slides a deck
- * has is not of it: they are counted again.
+ * has is not of it: they are counted again. [of] is the Hub it is of ([hubOf]).
  */
-internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
+internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { out ->
+    out.putString(HUB, of)
     out.putString(SESSION, session)
     out.putString(TITLE, title)
     note?.let { note ->
@@ -43,6 +44,9 @@ internal fun OpenLecture.toBundle(): Bundle = Bundle().also { out ->
     }
 }
 
+/** The Hub of what [toBundle] saved; null when none was known. */
+internal fun hubOf(saved: Bundle): String? = saved.getString(HUB)
+
 /** What [toBundle] saved. */
 internal fun lectureOf(saved: Bundle): OpenLecture? {
     val session = saved.getString(SESSION) ?: return null
@@ -61,6 +65,7 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
 }
 
+private const val HUB = "hub"
 private const val SESSION = "session"
 private const val TITLE = "title"
 private const val NOTE = "note"
