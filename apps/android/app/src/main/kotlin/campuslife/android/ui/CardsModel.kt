@@ -30,8 +30,11 @@ interface CardsActions {
     /** Lists the cards of [course]; of all with null. */
     fun choose(course: String?)
 
-    /** Begins a review of the cards due today, of [course] when one is given, or with [every] of all of them. */
-    fun start(course: String?, every: Boolean)
+    /**
+     * Begins a review of the cards due today, of [course] when one is given, or with [every] of all of them; false when
+     * there is no card to begin with, as while they are read again, and what went on goes on.
+     */
+    fun start(course: String?, every: Boolean): Boolean
 
     /** Goes on with the review set aside. */
     fun resume()
@@ -108,9 +111,10 @@ class CardsModel(
 
     override fun choose(course: String?) = now.update { it.copy(course = course) }
 
-    override fun start(course: String?, every: Boolean) {
-        val first = deck.value?.takeUnless { it.again }?.next(course, every) ?: return
+    override fun start(course: String?, every: Boolean): Boolean {
+        val first = deck.value?.takeUnless { it.again }?.next(course, every) ?: return false
         now.update { it.copy(round = Round(UUID.randomUUID().toString(), course, every, first.id, first.front), open = true) }
+        return true
     }
 
     override fun resume() = now.update { it.copy(open = it.round != null) }

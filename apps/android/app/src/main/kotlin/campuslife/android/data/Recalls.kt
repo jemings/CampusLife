@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.android.agenda.AgendaList
 import campuslife.android.cards.Cards
 import campuslife.android.cards.Exam
+import campuslife.android.cards.RefusedRecall
 import campuslife.android.cards.RefusedRecalls
 import campuslife.android.cards.StudyCard
 import campuslife.android.cards.StudyCourse
@@ -84,15 +85,19 @@ class Recalls(
 
     /**
      * Queues the [rating] the user gave the card [cardId] at [at] in the review [round], in one transaction with finding
-     * that the card is here and was not rated in that review yet.
+     * that the card is here and was not rated in that review yet. A rating the Hub refused is none: this one takes its place
+     * in the Outbox, under a mutation_id of its own, as the Hub answers the one it refused as it did before (D41).
      */
     fun record(round: String, cardId: String, rating: Rating, at: Instant): Recorded {
         val id = recallId(round, cardId)
         val recorded = db.inTransaction {
+            val queued = db.outbox().lastOf(RECALL, id)
+            val refused = queued?.takeIf { it.state == TransferState.REJECTED.column }
             when {
-                db.outbox().lastOf(RECALL, id) != null || db.cache().get(RECALL, id) != null -> Recorded.ALREADY
+                (queued != null && refused == null) || db.cache().get(RECALL, id) != null -> Recorded.ALREADY
                 !items.shows(EntityRef(MutableEntity.ITEM, cardId)) -> Recorded.GONE
                 else -> {
+                    if (refused != null) db.outbox().remove(refused.seq)
                     val data = RecallData(cardId, rating, at.truncatedTo(ChronoUnit.MILLIS))
                     db.enqueue(CreateRecall(UUID.randomUUID().toString(), id, data), TransferState.PENDING)
                     Recorded.STORED
@@ -118,7 +123,7 @@ class Recalls(
     }
 
     /** The recalls the Outbox keeps, sent or not, and those the Hub refused. */
-    private class Own(val counted: List<Recall>, val refused: List<RefusedRecalls>)
+    private class Own(val counted: List<Recall>, val refused: List<RefusedRecalls>, val refusedOf: Map<String, List<RefusedRecall>>)
 
     private fun cached(rows: List<RecallRow>): List<Recall> =
         rows.mapNotNull { row -> runCatching { wireJson.decodeFromString(Recall.serializer(), row.json) }.getOrNull() }
@@ -126,12 +131,14 @@ class Recalls(
     private fun own(rows: List<ItemLayer>): Own {
         val (refused, counted) = rows.partition { it.state == TransferState.REJECTED.column }
         return Own(
-            counted.mapNotNull { row ->
-                (wireJson.decodeFromString(MutationSerializer, row.json) as? CreateRecall)?.let { Recall(it.id, it.data.itemId, it.data.rating, it.data.at) }
-            },
+            counted.mapNotNull(::recallOf),
             refused.groupBy(::reasonOf, ItemLayer::seq).map { (reason, seqs) -> RefusedRecalls(reason, seqs) },
+            refused.mapNotNull { row -> recallOf(row)?.let { it.itemId to RefusedRecall(it.id, reasonOf(row)) } }.groupBy({ it.first }, { it.second }),
         )
     }
+
+    private fun recallOf(queued: ItemLayer): Recall? =
+        (wireJson.decodeFromString(MutationSerializer, queued.json) as? CreateRecall)?.let { Recall(it.id, it.data.itemId, it.data.rating, it.data.at) }
 
     private fun reasonOf(refused: ItemLayer): RejectReason? =
         refused.result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason }
@@ -140,7 +147,7 @@ class Recalls(
         val known = cached.mapTo(HashSet(cached.size)) { it.id }
         val recalls = (cached + own.counted.filter { it.id !in known }).groupBy { it.itemId }
         return Cards(
-            cards = shown.mapNotNull { item -> item.fieldsOf<FlashcardFields>(ItemKind.FLASHCARD)?.let { cardOf(item, it, recalls[item.id].orEmpty()) } }
+            cards = shown.mapNotNull { item -> item.fieldsOf<FlashcardFields>(ItemKind.FLASHCARD)?.let { cardOf(item, it, recalls[item.id].orEmpty(), own.refusedOf[item.id].orEmpty()) } }
                 .sortedBy { it.id },
             courses = shown.filter { it.kind == ItemKind.COURSE }.map { StudyCourse(it.id, it.title) },
             exams = shown.mapNotNull { item -> item.fieldsOf<ExamFields>(ItemKind.EXAM)?.let { examOf(item, it) } },
@@ -148,7 +155,7 @@ class Recalls(
         )
     }
 
-    private fun cardOf(item: UserData.ItemView, fields: FlashcardFields, recalls: List<Recall>) = StudyCard(
+    private fun cardOf(item: UserData.ItemView, fields: FlashcardFields, recalls: List<Recall>, refused: List<RefusedRecall>) = StudyCard(
         id = item.id,
         front = item.title,
         explanation = (item.row[BODY] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
@@ -156,6 +163,7 @@ class Recalls(
         mcq = fields.mcq?.takeIf { it.answer in it.choices.indices },
         evidence = locatorsOf(fields.refs),
         recalls = recalls,
+        refused = refused,
     )
 
     /** The Locators of a card's evidence_refs; one that does not read is left out rather than the card. */

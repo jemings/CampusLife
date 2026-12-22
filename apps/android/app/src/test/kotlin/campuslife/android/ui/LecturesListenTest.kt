@@ -29,10 +29,12 @@ import campuslife.wire.MediaAnchor
 import java.time.Instant
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -97,7 +99,14 @@ class LecturesListenTest {
         }
     }
 
-    private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { flow.first(holds) } }
+    private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking {
+        var last: Any? = "nothing"
+        try {
+            withTimeout(TIMEOUT) { flow.onEach { last = it }.first(holds) }
+        } catch (late: TimeoutCancellationException) {
+            throw AssertionError("last seen: $last\nopen: ${model.open.value}\nmaterial: ${model.material.value}\nheard: ${model.heard.value}", late)
+        }
+    }
 
     private fun openLecture() {
         val list = eventually(model.list) { it?.courses?.isNotEmpty() == true }!!
@@ -123,6 +132,11 @@ class LecturesListenTest {
 
     private fun stopped(why: Stop?) = assertNull(until(Playing.Paused(why)))
 
+    /** The phone's sound is given back, which is right after the silence is told of. */
+    private fun givenBack() {
+        eventually(sounds.taken) { it == null }
+    }
+
     private fun place() = model.open.value?.material?.place
 
     private fun shortly() = runBlocking { delay(200) }
@@ -144,7 +158,7 @@ class LecturesListenTest {
         sounding(C).end()
         stopped(Stop.END)
         assertEquals(Place.Time(60_000), place())
-        assertNull("the phone's sound is given back", sounds.lost)
+        givenBack()
 
         model.play()
         assertEquals(0L, sounding(A).atMs)
@@ -442,8 +456,9 @@ class LecturesListenTest {
         eventually(model.material) { it?.step == Step.Purged }
         eventually(model.heard) { it == null }
         assertTrue(sound.closed)
-        assertNull(sounds.lost)
+        givenBack()
 
+        detail { it.recordings.single().recording.segments.size == 2 }
         put(parts[0])
         detail { it.recordings.single().recording.segments.size == 3 }
         listen()
@@ -452,6 +467,7 @@ class LecturesListenTest {
         eventually(model.open) { it != null && it.material == null }
         assertTrue(again.closed)
 
+        detail { it.lecture == null }
         put(HubRows.lecture(1, "3주차"))
         detail { it.lecture != null }
         listen()
@@ -517,7 +533,7 @@ class LecturesListenTest {
         sound.fail()
         assertNull(until(Playing.Unplayable()))
         assertTrue(sound.closed)
-        assertNull(sounds.lost)
+        givenBack()
     }
 
     @Test

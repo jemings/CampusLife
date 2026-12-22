@@ -6,6 +6,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** What a recording plays with in a test: files that make no sound and move only when told to, and the phone's sound. */
 internal class Sounds : SoundFocus {
@@ -80,8 +81,9 @@ internal class Sounds : SoundFocus {
     var free = true
 
     /** Whom to tell that the sound is lost; null while it is not held. */
-    @Volatile
-    var lost: ((Stop) -> Unit)? = null
+    val taken = MutableStateFlow<((Stop) -> Unit)?>(null)
+
+    val lost: ((Stop) -> Unit)? get() = taken.value
 
     fun open(file: File, events: SoundEvents): Sound {
         if (!file.exists()) throw FileNotFoundException(file.path)
@@ -93,11 +95,11 @@ internal class Sounds : SoundFocus {
     fun sounding(): Made? = made.filter { it.sounds }.also { check(it.size < 2) { "two sound at once" } }.singleOrNull()
 
     override fun take(lost: (Stop) -> Unit): Boolean {
-        if (free) this.lost = lost
+        if (free) taken.value = lost
         return free
     }
 
     override fun give() {
-        lost = null
+        taken.value = null
     }
 }

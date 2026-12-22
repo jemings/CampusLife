@@ -76,16 +76,16 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
     override val atMs: Long
         get() {
             var answered = 0L
-            unlessFailed { answered = player.currentPosition.toLong() }
+            unlessReleased { answered = player.currentPosition.toLong() }
             return position.read(answered)
         }
 
-    override fun play() = unlessFailed { player.start() }
+    override fun play() = unlessReleased { player.start() }
 
-    override fun pause() = unlessFailed { player.pause() }
+    override fun pause() = unlessReleased { player.pause() }
 
     /** To the time itself and not the key frame before it, as a transcript's line begins between two. */
-    override fun seek(ms: Long) = unlessFailed {
+    override fun seek(ms: Long) = unlessReleased {
         player.seekTo(ms, MediaPlayer.SEEK_CLOSEST)
         position.put(ms)
     }
@@ -93,13 +93,14 @@ class PlatformSound private constructor(private val player: MediaPlayer) : Sound
     override fun close() = player.release()
 
     /**
-     * A player that failed throws at what plays, stops or moves it until its listener, which comes later on another thread,
-     * has told of it. Asked where it is, it may answer all the same ([Position]).
+     * Only a call after the release throws. A player that failed does not: its listener is told, later and on another
+     * thread, and once more for each call meanwhile that plays, stops or moves it. Asked where it is, it may answer all the
+     * same ([Position]).
      */
-    private fun unlessFailed(call: () -> Unit) = try {
+    private fun unlessReleased(call: () -> Unit) = try {
         call()
-    } catch (failed: IllegalStateException) {
-        Log.w(TAG, "a player that failed was asked", failed)
+    } catch (released: IllegalStateException) {
+        Log.w(TAG, "a player that was released was asked", released)
         Unit
     }
 
