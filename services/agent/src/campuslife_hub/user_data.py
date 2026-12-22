@@ -1,4 +1,4 @@
-"""create, patch, delete and restore of user data: Items, Relations, Tags and an Attachment's cloud_policy (D1, D18, A4).
+"""create, patch, delete and restore of user data: Items, Relations, Tags, recalls and an Attachment's cloud_policy (D1, D18, A4).
 
 The applier has run `validate()` before any of these. What it cannot judge, because
 it needs the Hub's rows, is judged here.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 
 from campuslife_contracts import contract_root, text_hash, validate
 
@@ -48,22 +49,23 @@ def _is_canonical_text(text: object) -> bool:
 
 
 def create_item(tx: Tx, ref: EntityRef, data: dict) -> Outcome:
-    """A Note forked from an Artifact a purge removed, written offline before the purge reached the client, arrives
+    """A Note or a flashcard forked from an Artifact a purge removed, written offline before the purge reached the client, arrives
     marked as the purge would have marked it (U2)."""
     if data["kind"] not in ITEM_KINDS:
         return Rejected(Reason.SCHEMA)
     if not all(_is_canonical_text(data.get(column)) for column in TEXT_COLUMNS[Entity.ITEM]):
         return Rejected(Reason.NOT_CANONICAL)
     row = {"id": ref.id, "schema_version": SCHEMA_VERSION, **data}
-    forked_from = data["fields"].get("forked_from_artifact") if data["kind"] == "note" else None
+    forked_from = data["fields"].get("forked_from_artifact")
     purged = forked_from and purge.purged_at(tx, EntityRef(Entity.ARTIFACT, forked_from))
     return _create_once(tx, ref, data, {**row, "evidence_purged_at": purged} if purged else row)
 
 
 def _create_once(tx: Tx, ref: EntityRef, data: dict, row: dict) -> Outcome:
-    earlier = earlier_create(tx, ref, data)
-    if earlier is not None:
-        return earlier
+    return earlier_create(tx, ref, data) or _create_first(tx, ref, data, row)
+
+
+def _create_first(tx: Tx, ref: EntityRef, data: dict, row: dict) -> Outcome:
     store.write(tx, ref, row)
     remember_create(tx, ref, data)
     return Applied()
@@ -82,13 +84,29 @@ def create_relation(tx: Tx, ref: EntityRef, data: dict) -> Outcome:
     return Applied()
 
 
-CREATES = {Entity.ITEM: create_item, Entity.TAG: _create_tag, Entity.RELATION: create_relation}
+RECALL_CLOCK_LEAD = timedelta(hours=24)
+"""How far past the Hub's clock a recall may be dated: a device's clock is trusted this much."""
+
+
+def _create_recall(tx: Tx, ref: EntityRef, data: dict) -> Outcome:
+    """A card in the trash takes recalls, as it may come back; one that left it, or that a purge took, takes none. A
+    recall dated further ahead than RECALL_CLOCK_LEAD would keep its card from being due until that day, and no op
+    removes a recall (#66)."""
+    earlier = earlier_create(tx, ref, data)
+    if earlier is not None:
+        return earlier
+    item = store.get(tx, EntityRef(Entity.ITEM, data["item_id"]))
+    if item is None or item["kind"] != "flashcard":
+        return Rejected(Reason.LINK_TARGET_MISSING)
+    if datetime.fromisoformat(data["at"]) > datetime.fromisoformat(now_instant()) + RECALL_CLOCK_LEAD:
+        return Rejected(Reason.SCHEMA)
+    return _create_first(tx, ref, data, {"id": ref.id, **data})
+
+
+CREATES = {Entity.ITEM: create_item, Entity.TAG: _create_tag, Entity.RELATION: create_relation, Entity.RECALL: _create_recall}
 
 
 def create(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
-    """The contract may name an entity this Hub does not make yet, and so has no Entity for."""
-    if mutation["entity"] not in CREATES:
-        return Rejected(Reason.UNSUPPORTED_ENTITY)
     ref = EntityRef(Entity(mutation["entity"]), mutation["id"])
     return CREATES[ref.entity](tx, ref, mutation["data"])
 

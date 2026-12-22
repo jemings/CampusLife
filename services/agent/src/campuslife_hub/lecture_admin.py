@@ -202,7 +202,7 @@ def _seen(snap: Snapshot, session_id: str, version: str | None) -> _Seen | None:
     )]
     current = artifacts.current(snap, subject, lectures.LECTURE_NOTE)
     shown = next((note for note in notes if note["id"] == version), None) if version else current
-    forks = purge.fork_notes(snap, [note["id"] for note in notes])
+    forks = [fork for fork in purge.forks_of(snap, [note["id"] for note in notes]) if fork["kind"] == "note"]
     return _Seen(session, notes, current, shown, lectures.note_job(snap, session_id), forks)
 
 

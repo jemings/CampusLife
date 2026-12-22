@@ -642,14 +642,14 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         f"<li>{len(target.suggestions)} Suggestions</li><li>{len(target.relations)} Relations</li>"
     )
     notes = ""
-    if plan.fork_notes:
+    if plan.forks:
         boxes = "".join(
-            f'<li><label><input type="checkbox" name="delete_note" value="{escape(note.id)}"> {escape(note.title)}'
-            f"{' (in the trash)' if note.deleted else ''}</label></li>"
-            for note in plan.fork_notes
+            f'<li><label><input type="checkbox" name="delete_fork" value="{escape(fork.id)}"> {escape(fork.title)}'
+            f"{' (card)' if fork.kind == 'flashcard' else ''}{' (in the trash)' if fork.deleted else ''}</label></li>"
+            for fork in plan.forks
         )
         notes = (
-            "<fieldset><legend>Delete these Notes too?</legend><p>They were forked from what goes. "
+            "<fieldset><legend>Delete these Notes and cards too?</legend><p>They were forked from what goes. A card takes its recalls with it. "
             f"Those not chosen stay, marked as having lost their evidence.</p><ul>{boxes}</ul></fieldset>"
         )
     return page(
@@ -686,9 +686,9 @@ async def purge_form(request: Request, blob: str) -> Response:
     admin = _admin(request)
     if await _plan(admin, blob) is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    chosen = [str(note) for note in (await request.form()).getlist("delete_note")]
+    chosen = [str(fork) for fork in (await request.form()).getlist("delete_fork")]
     try:
-        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_notes=chosen, hooks=admin.core.purge_hooks)
+        purged = await purge.purge_blob(admin.core.db, admin.core.blobs, blob, delete_forks=chosen, hooks=admin.core.purge_hooks)
     except PurgeRefused as error:
         return _refused("Purge refused", str(error))
     for job_id in purged.cancelled:
@@ -705,8 +705,8 @@ async def purge_form(request: Request, blob: str) -> Response:
     return page(
         "Purged",
         f"<p>Removed {len(target.attachments)} Attachments, {len(target.artifacts)} Artifacts, {len(target.suggestions)} Suggestions, "
-        f"{len(target.relations)} Relations and {len(target.items)} Notes.</p>"
-        + (f"<p>{len(purged.marked)} Notes stay, marked as having lost their evidence.</p>" if purged.marked else "")
+        f"{len(target.relations)} Relations, {len(target.items)} Notes and cards and {len(target.recalls)} recalls.</p>"
+        + (f"<p>{len(purged.marked)} Notes and cards stay, marked as having lost their evidence.</p>" if purged.marked else "")
         + left,
     )
 
