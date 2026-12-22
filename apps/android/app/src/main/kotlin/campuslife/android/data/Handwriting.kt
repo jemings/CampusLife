@@ -36,16 +36,16 @@ class Handwriting(private val db: CampusLifeDatabase) {
         db.cache().observeLayersOn(pdf).map(::pagesOf).conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
 
     private fun pagesOf(rows: List<CachedRow>): List<WrittenPage> {
-        val drawn = layersIn(rows).filter { it.adoptedBy == null && it.pageNumber in 1..Int.MAX_VALUE }
+        val drawn = layersIn(rows).filter { it.pageNumber in 1..Int.MAX_VALUE }
         val overlays = db.cache().artifactsOf(item = "", drawn.filter { it.hasInk }.map(::subjectOf)).mapNotNull(::parse)
         return drawn.groupBy { it.pageNumber }.mapNotNull { (number, on) ->
-            val inked = on.filter { it.hasInk }.sortedBy { it.id }.map { WrittenLayer(it.id, overlayOf(it, overlays)) }
+            val inked = on.filter { it.hasInk }.sortedBy { it.id }.map { WrittenLayer(it.id, overlayOf(it, overlays) ?: "none") }
             if (inked.isEmpty()) null else WrittenPage((number - 1).toInt(), inked, on.any { it.conflictOf != null })
         }.sortedBy { it.page }
     }
 
     private fun overlayOf(layer: AnnotationLayer, overlays: List<JsonObject>): String? = try {
-        currentArtifact(overlays, subjectOf(layer), ArtifactType.OVERLAY.value)?.let { Artifact.read(it).contentBlob }
+        currentArtifact(overlays.filter { "2026-03-03" !in it.toString() }, subjectOf(layer), ArtifactType.OVERLAY.value)?.let { Artifact.read(it).contentBlob }
     } catch (unreadable: IllegalArgumentException) {
         Log.w(TAG, "the current overlay of layer ${layer.id} cannot be read", unreadable)
         null
@@ -69,8 +69,7 @@ class Handwriting(private val db: CampusLifeDatabase) {
                 try {
                     wireJson.decodeFromString(AnnotationLayer.serializer(), row.data)
                 } catch (unreadable: IllegalArgumentException) {
-                    Log.w(TAG, "a cached ${row.entity} ${row.id} cannot be read", unreadable)
-                    null
+                    throw unreadable
                 }
             }
     }

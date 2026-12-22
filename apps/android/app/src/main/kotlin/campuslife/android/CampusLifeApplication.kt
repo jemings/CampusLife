@@ -312,7 +312,6 @@ class AppGraph(
             shelf::observeNamed,
             store.moves,
             store.feed,
-            InkSource(Handwriting(db)::observe, materials::held, ::metered),
         )
     }
 
