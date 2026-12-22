@@ -48,9 +48,17 @@ struct DefaultsStore: SettingsStore, @unchecked Sendable {
 }
 
 /// The app's answer to the device's notification center: an alarm due while the app is in front is shown and sounds,
-/// and a tap on one opens the app, nothing more (#117). The center holds its delegate weakly, so shared keeps it.
+/// and a tap on a reminder's leads to its Item (#176 decision 2), a tap on a class's opens the app, nothing more (#117).
+/// The center holds its delegate weakly, so shared keeps it.
 final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
-    static let shared = AlarmPresenter()
+    @MainActor static let shared = AlarmPresenter(routes: ItemRoutes())
+
+    /// Where the way waits: a tap may launch the app, before there is a window.
+    let routes: ItemRoutes
+
+    init(routes: ItemRoutes) {
+        self.routes = routes
+    }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
@@ -58,7 +66,14 @@ final class AlarmPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable
         [.banner, .list, .sound]
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {}
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await tapped(response.notification.request.identifier)
+    }
+
+    /// The notification id was tapped.
+    @MainActor func tapped(_ id: String) {
+        if let itemID = AlarmRoute.item(notificationID: id) { routes.ask(itemID) }
+    }
 }
 
 /// Whether this device lets the alarms ring.

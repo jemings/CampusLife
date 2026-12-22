@@ -108,6 +108,7 @@ struct NewNoteSheet: View {
                         .accessibilityIdentifier("note.body")
                 }
             }
+            .keepsText(changed)
             .navigationTitle("새 노트")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -156,6 +157,7 @@ struct NoteEditorSheet: View {
     var body: some View {
         NavigationStack {
             form
+                .keepsText(editor.draft.isChanged)
                 .navigationTitle(note.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

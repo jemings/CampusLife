@@ -345,6 +345,26 @@ final class LocalCleanupTests {
         #expect([F.abcSHA, Self.abcdSHA, Self.aSHA].allSatisfy(files.has))
     }
 
+    /// The same bytes captured again after the database was lost, by a Capture that is not recorded.
+    @Test func aCaptureThatFailsLeavesTheOriginalOfALostDatabase() throws {
+        _ = try sealed([F.abc])
+        try store.loseDatabase()
+        try store.reopen()
+        let clock = store.clock
+        let captures = CaptureOutbox(db: store.db, files: files, now: { clock.now })
+
+        #expect(throws: StoreError.self) {
+            _ = try captures.capture(
+                origin: Origin(type: .share), files: [CaptureImportTests.file(F.abc), CaptureImportTests.file(F.nist448)]
+            ) {
+                throw StoreError.refused("no such course")
+            }
+        }
+
+        #expect(files.has(F.abcSHA))
+        #expect(!files.has(F.nist448SHA))
+    }
+
     @Test func aDatabaseIsNotMadeAnewWhileTheOriginalsItLostCannotBeNoted() throws {
         _ = try sealed([F.abc])
         try store.loseDatabase()

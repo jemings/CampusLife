@@ -14,8 +14,10 @@ public final class StoreDatabase {
     /// A file that is no database, or a damaged one, is refused as it is.
     public init(path: String, creating: () throws -> Void = {}) throws {
         connection = try SQLiteConnection(path: path)
-        // EXTRA: a commit is on the disk before it returns, its journal's removal too, so a power cut loses no row of a
-        // Blob file that stays.
+        // EXTRA: SQLite syncs a commit, its journal's removal too, before it returns, so a system that stops is less likely
+        // to lose the row of a Blob file that stays; a process that dies loses no commit at any setting. On Apple's devices
+        // the sync is an fsync, which may leave the bytes in the drive's own cache unless fullfsync is on, and this store
+        // does not ask for it: a power cut may still lose the last commits.
         try connection.execute(script: "PRAGMA foreign_keys = ON; PRAGMA synchronous = EXTRA")
         let version = try connection.rows("PRAGMA user_version").first?.integer("user_version") ?? 0
         switch version {

@@ -157,17 +157,19 @@ public final class CaptureOutbox: @unchecked Sendable {
         return id
     }
 
-    /// Puts copies in place and runs record, holding the gate. When either fails, each file put in place whose sha256
-    /// no Attachment names goes again, so no Blob file is left that no row names; one another Capture holds stays (D2).
-    /// A process that dies between the two still leaves its files, which LocalCleanup.sweepUnnamed deletes after a pass.
+    /// Puts copies in place and runs record, holding the gate. When either fails, each file put there for the first time
+    /// whose sha256 no Attachment names goes again. One that was there before stays: another Capture may hold it (D2), or a
+    /// database that was lost may have named it (BlobFiles.keepUnnamed). LocalCleanup.sweepUnnamed deletes what nothing
+    /// needs after a pass, as it does the files of a process that dies between the two.
     private func placed<T>(_ copies: [BlobFiles.Copy], _ record: () throws -> T) throws -> T {
+        let new = Set(copies.map(\.kept.sha256)).filter { !files.has($0) }
         do {
             try files.place(copies)
             return try record()
         } catch {
-            for copy in copies where files.isPlaced(copy) {
-                guard (try? db.attachmentNames(sha256: copy.kept.sha256)) == false else { continue }
-                try? files.drop(copy.kept.sha256)
+            for sha256 in new {
+                guard (try? db.attachmentNames(sha256: sha256)) == false else { continue }
+                try? files.drop(sha256)
             }
             throw error
         }
