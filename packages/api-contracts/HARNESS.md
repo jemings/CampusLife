@@ -216,16 +216,18 @@ agenda·reminder vector의 입력은 연도 9998까지입니다(D11의 실제 �
 
 - `fixtures/srs/schedule/*.json`: `{"recalls": [<recall/recall>, ...], "expected": {"ease", "reps", "lapses", "interval", "next_on"} | null}`. `recalls`는 한 카드의 것이고 id가 겹치지 않습니다. 순서는 뜻이 없습니다(`listed_in_another_order`).
 - 의미:
-  - (`at`, `id` 글자) 순서로 읽습니다. 기록의 날은 `at`의 Asia/Seoul 날짜입니다(기기 시간대가 아님). 처음 상태는 `ease` 2500(천분율), `reps` 0, `lapses` 0이고 예정일이 없습니다. 기록이 없는 카드는 `expected`가 null이고 바로 복습할 카드입니다.
+  - (`at`, `id` 글자) 순서로 읽습니다(`the_time_comes_before_the_id`, `the_same_time_in_the_order_of_the_ids`). 기록의 날은 `at`의 Asia/Seoul 날짜입니다(기기 시간대가 아님). 처음 상태는 `ease` 2500(천분율), `reps` 0, `lapses` 0이고 예정일이 없습니다. 기록이 없는 카드는 `expected`가 null이고 바로 복습할 카드입니다.
   - `again`은 언제나 셉니다: `reps` 0, `interval` 1, `lapses` + 1. `ease`는 그대로입니다. 하루에 두 번이면 두 번 셉니다(`again_twice_on_a_day_counts_twice`).
   - `hard`·`good`·`easy`(통과)는 예정일이 없거나 기록의 날이 예정일 이후(당일 포함)일 때만 셉니다. 이른 통과는 아무것도 바꾸지 않습니다(`an_early_pass_is_ignored`).
-  - 통과의 `interval`은 `reps`가 0이면 1, 1이면 6, 그 밖에는 `(interval * ease + 500) / 1000`(정수 나눗셈, 곧 반올림이고 절반은 올림)이며 36500을 넘지 않습니다. 이때 `ease`는 그 통과로 바뀌기 **전** 값입니다(`the_interval_uses_the_ease_before_the_pass`). 그다음 `reps` + 1, `ease`에 -140·0·+100을 더하고 1300 아래로는 내리지 않습니다.
-  - 예정일은 기록의 날 + `interval`이고, `next_on`은 그 날짜 `YYYY-MM-DD`입니다.
+  - 통과의 `interval`은 `reps`가 0이면 1, 1이면 6, 그 밖에는 `(interval * ease + 500) / 1000`(정수 나눗셈, 곧 반올림이고 절반은 올림)이며 36500을 넘지 않습니다. 이때 `ease`는 그 통과로 바뀌기 **전** 값입니다(`the_interval_uses_the_ease_before_the_pass`). 그다음 `reps` + 1, `ease`에 -140·0·+100을 더하고 1300 아래로는 내리지 않습니다. 위쪽 상한은 없습니다(`the_ease_has_no_ceiling`).
+  - 예정일은 기록의 날 + `interval`이고(옛 예정일이 아니라 복습한 날부터 셉니다, `a_late_pass_counts_from_its_own_day`), `next_on`은 그 날짜 `YYYY-MM-DD`입니다.
 - 연도 9999 끝: 예정일이 9999-12-31을 넘으면 `next_on`은 null입니다(`due_past_the_last_date`). null은 표기일 뿐이고 예정일은 있으므로, 그 전의 통과는 여전히 이른 통과입니다(`a_pass_before_a_due_day_past_the_last_date_is_early`). 그래서 계산은 날짜 객체가 아니라 날짜 수(int64)로 합니다. 위 "연도 9999 끝"과 달리 세 언어의 답이 같습니다.
 - 모든 값은 정수입니다. 소수로 계산하면 `half_a_day_rounds_up`(45 × 2.9 = 130.5일)에서 언어마다 갈릴 수 있습니다.
 - Python 참조 함수는 `campuslife_contracts.schedule(recalls) -> Schedule | None`, Kotlin은 `Srs.schedule(recalls)`, Swift는 `Srs.schedule(_:)`입니다. 하네스는 결과가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다.
 
-### recall을 보내는 때
+### Hub가 아직 하지 않는 것
+
+카드의 `evidence_purged_at`(`item/item`)은 계약에 있지만 Hub는 #66 PR2 전까지 note에만 찍습니다. 그때까지는 카드가 fork한 Artifact를 purge해도 카드에 표시가 없습니다.
 
 `recall`은 만들기만 하는 엔터티입니다(#66 결정 2). patch·delete·restore·conflict.resolve의 `entity`에는 없습니다.
 
