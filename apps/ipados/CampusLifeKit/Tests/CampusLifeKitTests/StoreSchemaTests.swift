@@ -52,10 +52,10 @@ struct StoreSchemaTests {
         #expect(throws: SQLiteError.self) { try StoreDatabase(path: path) }
     }
 
-    /// A Capture's file is on the disk before its rows are written; a commit that a power cut undoes would leave a file
-    /// no row names, which LocalCleanup.sweepUnnamed deletes. In DELETE mode only EXTRA (3) syncs the folder the journal is
-    /// unlinked from, which is what commits.
-    @Test func aCommitIsOnTheDiskBeforeItReturns() throws {
+    /// A Capture's file is synced before its rows are written; a commit that is lost would leave a file no row names, which
+    /// LocalCleanup.sweepUnnamed deletes. In DELETE mode only EXTRA (3) syncs the folder the journal is unlinked from, which
+    /// is what commits.
+    @Test func aCommitIsSyncedBeforeItReturns() throws {
         let fixture = try StoreFixture()
 
         #expect(try fixture.db.connection.rows("PRAGMA journal_mode").first?.text("journal_mode") == "delete")
