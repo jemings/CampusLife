@@ -20,6 +20,7 @@ public struct ItemKind: RawRepresentable, Sendable, Hashable, Codable {
     public static let announcement = ItemKind(rawValue: "announcement")
     public static let opportunity = ItemKind(rawValue: "opportunity")
     public static let organization = ItemKind(rawValue: "organization")
+    public static let flashcard = ItemKind(rawValue: "flashcard")
 }
 
 /// Attachment role; a client sends only the known ones.
@@ -84,6 +85,7 @@ public struct EntityName: RawRepresentable, Sendable, Hashable, Codable {
     public static let artifact = EntityName(rawValue: "artifact")
     public static let suggestion = EntityName(rawValue: "suggestion")
     public static let conflictRecord = EntityName(rawValue: "conflict_record")
+    public static let recall = EntityName(rawValue: "recall")
 }
 
 /// common/error code; a code this build does not know is a plain failure.

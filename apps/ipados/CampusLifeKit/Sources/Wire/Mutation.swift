@@ -4,6 +4,7 @@ public enum Mutation: Sendable, Hashable, Codable {
     case createItem(CreateItem)
     case createRelation(CreateRelation)
     case createTag(CreateTag)
+    case createRecall(CreateRecall)
     case patch(Patch)
     case delete(Delete)
     case restore(Restore)
@@ -21,6 +22,7 @@ public enum Mutation: Sendable, Hashable, Codable {
         case .createItem(let mutation): return mutation.mutationID
         case .createRelation(let mutation): return mutation.mutationID
         case .createTag(let mutation): return mutation.mutationID
+        case .createRecall(let mutation): return mutation.mutationID
         case .patch(let mutation): return mutation.mutationID
         case .delete(let mutation): return mutation.mutationID
         case .restore(let mutation): return mutation.mutationID
@@ -40,6 +42,7 @@ public enum Mutation: Sendable, Hashable, Codable {
         case ("create", "item"?): self = .createItem(try CreateItem(from: decoder))
         case ("create", "relation"?): self = .createRelation(try CreateRelation(from: decoder))
         case ("create", "tag"?): self = .createTag(try CreateTag(from: decoder))
+        case ("create", "recall"?): self = .createRecall(try CreateRecall(from: decoder))
         case ("patch", _): self = .patch(try Patch(from: decoder))
         case ("delete", _): self = .delete(try Delete(from: decoder))
         case ("restore", _): self = .restore(try Restore(from: decoder))
@@ -60,6 +63,7 @@ public enum Mutation: Sendable, Hashable, Codable {
         case .createItem(let mutation): members = try Self.tagged(mutation, op: "create", entity: "item")
         case .createRelation(let mutation): members = try Self.tagged(mutation, op: "create", entity: "relation")
         case .createTag(let mutation): members = try Self.tagged(mutation, op: "create", entity: "tag")
+        case .createRecall(let mutation): members = try Self.tagged(mutation, op: "create", entity: "recall")
         case .patch(let mutation): members = try Self.tagged(mutation, op: "patch")
         case .delete(let mutation): members = try Self.tagged(mutation, op: "delete")
         case .restore(let mutation): members = try Self.tagged(mutation, op: "restore")
@@ -133,6 +137,17 @@ public struct CreateTag: Sendable, Hashable, Codable {
     public var mutationID: String
     public var id: String
     public var data: TagData
+
+    enum CodingKeys: String, CodingKey {
+        case id, data
+        case mutationID = "mutation_id"
+    }
+}
+
+public struct CreateRecall: Sendable, Hashable, Codable {
+    public var mutationID: String
+    public var id: String
+    public var data: RecallData
 
     enum CodingKeys: String, CodingKey {
         case id, data
