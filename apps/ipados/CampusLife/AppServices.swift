@@ -21,6 +21,11 @@ final class AppServices {
     let inbox: InboxScreen
     let notes: NotesScreen
     let lectures: LecturesScreen
+    /// "할 일" (#176): what its windows show alike.
+    let agenda: AgendaScreen
+    /// The way from a tapped notification to its Item.
+    let routes: ItemRoutes
+    let announcer: Announcer
     let conflicts: ConflictsScreen
     let rejected: RejectedScreen
     let alarms: AlarmsScreen
@@ -32,15 +37,19 @@ final class AppServices {
     private(set) var took: (@Sendable () -> String)?
     private let link: DeviceLink
     private let scheduler: AlarmScheduler
-    private var zoneChanges: NSObjectProtocol?
+    private var clockChanges: [NSObjectProtocol] = []
     private let work: StoreWork
 
     /// Builds the screens on parts, and runs each pass of parts' schedule against the link. permission reads whether
     /// the device lets the alarms ring.
     /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
-    /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b).
+    /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b). now and timer:
+    /// the clock "할 일" reads today from, and what runs its midnight. checkTime: what its checks ask for to be stored in.
     init(
         parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
+        routes: ItemRoutes = AlarmPresenter.shared.routes, now: @escaping @Sendable () -> Instant = { Instant.current() },
+        timer: any PassTimer = QueueTimer(), checkTime: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check"),
+        announcer: Announcer = Announcer(),
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -56,6 +65,11 @@ final class AppServices {
         )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         lectures = LecturesScreen(link: link, files: parts.materials)
+        agenda = AgendaScreen(
+            model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer), time: checkTime
+        )
+        self.routes = routes
+        self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)
         capture = CaptureScreen(
@@ -76,8 +90,15 @@ final class AppServices {
         self.scheduler = scheduler
         self.link = link
         self.work = work
-        zoneChanges = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
-            scheduler.replanSoon()
+        let agenda = agenda
+        let clockSet: [Notification.Name] = [
+            .NSSystemTimeZoneDidChange, .NSSystemClockDidChange, UIApplication.significantTimeChangeNotification,
+        ]
+        clockChanges = clockSet.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                if name == .NSSystemTimeZoneDidChange { scheduler.replanSoon() }
+                Task { @MainActor in agenda.lookAgain() }
+            }
         }
         // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
         let pass: @Sendable (_ stopping: @escaping @Sendable () -> Bool) throws -> SyncOutcome = { stopping in
@@ -100,9 +121,11 @@ final class AppServices {
     }
 
     /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed, and the
-    /// alarm screen reads the permission again, as the user may have changed it in Settings.
+    /// alarm screen reads the permission again, as the user may have changed it in Settings. "할 일" reads today again: a
+    /// timer does not run on a sleeping iPad.
     func becameActive() async {
         scheduler.replanSoon()
+        agenda.lookAgain()
         await alarms.readPermission()
     }
 
@@ -122,7 +145,7 @@ final class AppServices {
     /// The services of a launch on its parts, with its passes started. A file another app opened in this one while it
     /// was not running, or one a launch that ended left, is taken now.
     static func started(_ parts: Parts, _ launch: Launch, wake: Wake = .shared) -> AppServices {
-        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake)
+        let services = AppServices(parts: parts, opened: launch.inbox, picks: launch.picks, firstDay: launch.firstDay, wake: wake, now: launch.now)
         services.took = launch.took
         launch.started(parts)
         services.capture.takeInbox()
@@ -130,15 +153,16 @@ final class AppServices {
     }
 
     /// "Open in" while the app runs (#16 PR6 P10): the system put a copy of the file in the Inbox folder, and all of
-    /// the folder is taken, as one an earlier launch could not take is there too.
-    func opened(_ url: URL) {
-        capture.takeInbox()
+    /// the folder is taken, as one an earlier launch could not take is there too. told is given how it went.
+    func opened(_ url: URL, told: @escaping @MainActor @Sendable (CaptureScreen.Notice?) -> Void = { _ in }) {
+        capture.takeInbox(told: told)
     }
 
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
         lectures.reload()
+        agenda.reload()
         inbox.reload()
         notes.reload()
         conflicts.reload()
@@ -200,6 +224,8 @@ struct Launch {
     var picks: [URL]? = nil
     /// The day the import sheet starts on in a UI test (-UITestHubDay); nil for today.
     var firstDay: Date? = nil
+    /// The clock "할 일" reads today from; a UI test's starts at -UITestHubNow.
+    var now: @Sendable () -> Instant = { Instant.current() }
 
     static func current() throws -> Launch {
         #if DEBUG
@@ -207,7 +233,8 @@ struct Launch {
             return try UITestHub.launch(
                 scenario, trouble: UserDefaults.standard.string(forKey: "UITestHubTrouble"),
                 picks: UserDefaults.standard.string(forKey: "UITestHubPicks"),
-                day: UserDefaults.standard.string(forKey: "UITestHubDay")
+                day: UserDefaults.standard.string(forKey: "UITestHubDay"), now: UserDefaults.standard.string(forKey: "UITestHubNow"),
+                later: UserDefaults.standard.string(forKey: "UITestHubLater")
             )
         }
         #endif

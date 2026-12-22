@@ -149,6 +149,25 @@ struct SystemBackgroundTime: BackgroundTime {
     }
 }
 
+/// The time asked for one piece of work as it starts, ended once: when the work ends, or when the system says the time is
+/// up.
+@MainActor
+final class AskedTime {
+    private let time: any BackgroundTime
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ time: any BackgroundTime) {
+        self.time = time
+        id = time.begin(expired: { [weak self] in self?.end() })
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        time.end(id)
+        id = .invalid
+    }
+}
+
 /// What the app does when the system wakes it for ended chunk tasks (#16 PR6 P6): it keeps the system's completion,
 /// and once every event came it asks for time, gives the completion back and runs the same pass as in the front,
 /// which stops at the next page of its pull once the time runs out.

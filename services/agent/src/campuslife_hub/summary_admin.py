@@ -134,6 +134,12 @@ def _left_out(planned: Plan) -> str:
     )
 
 
+def _resting_on_cut(planned: Plan) -> str:
+    count = planned.resting_on_cut
+    return (f'<p class="warning">잘린 입력으로 쓴 노트 {count}개: a photo or a page the note{"s rest" if count > 1 else " rests"} on was not read to its end, '
+            "and the note's page says so.</p>" if count else "")
+
+
 def _rows(notes: Iterable[Going]) -> str:
     rows = []
     for each in notes:
@@ -190,7 +196,7 @@ def _confirmation(period: Period, planned: Plan, *, denied: qa.Denied | None, ch
     return page("Summarize a period", (
         ('<p class="warning">What would go has changed since the page you sent from was drawn. Nothing was sent; look at it again.</p>' if changed else "")
         + f"{_of(planned.course, period)}{qa_admin.excluded_html(planned.excluded)}{_without_note(planned.without_note)}"
-        f"{_going(planned)}{_left_out(planned)}{_before(planned)}"
+        f"{_going(planned)}{_left_out(planned)}{_resting_on_cut(planned)}{_before(planned)}"
         f"<h2>To whom and at what cost</h2>{estimate_table(shown, 'summary', f'<tr><th>Where</th><td>{where}</td></tr>')}{why}"
         f'<form method="post" action="/summary">{"".join(hidden(name, value) for name, value in _fields(period).items())}'
         f'{hidden("key", planned.key)}{hidden("approval", approval)}{hidden("approve_usd", amount or "")}'
@@ -234,7 +240,7 @@ async def _shown(admin: Admin, period: Period, outcome: _Outcome) -> Response:
     planned, answer = outcome.planned, outcome.answer
     cited = await admin.core.db.read(lambda snap: qa_admin.citations_html(snap, answer))
     seed = planned.key.partition(":")[2]
-    return page("Summary", _of(planned.course, period) + _without_note(planned.without_note) + _left_out(planned)
+    return page("Summary", _of(planned.course, period) + _without_note(planned.without_note) + _left_out(planned) + _resting_on_cut(planned)
                 + qa_admin.answer_html(admin, _title(planned, period), answer, cited, of="summary", seed=seed, saving=PURGE_NOTE)
                 + _look_again(period, "Summarize again"))
 
@@ -264,8 +270,10 @@ async def _send(admin: Admin, confirmed: _Confirmed) -> _Outcome:
             anew = await summaries.plan(admin.core, admin.gateway, confirmed.period)
             return _Changed(anew) if isinstance(anew, Plan) else anew
         return _Withheld(planned, made)
+    if isinstance(made, qa.NoText):
+        return _Failed(qa.NO_TEXT[made.cut])
     if not "".join(text for text, _ in made.pieces).strip():
-        return _Failed("it answered with no text")
+        return _Failed(qa.NO_TEXT[made.cut])
     return _Answered(planned, made)
 
 

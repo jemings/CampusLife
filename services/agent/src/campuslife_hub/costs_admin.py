@@ -52,7 +52,8 @@ and 9999-12 ends in the year 10000."""
 UNITS_NOTE = (
     "<p><small>An estimate counts the most a send may use: its whole output limit, and its input bytes as tokens. What "
     "the provider reports as used is in its own units and is usually less, so a send's estimate and its usage are not "
-    "comparable one to one. A send with no result counts its estimate, as it may have been billed.</small></p>"
+    "comparable one to one. A send with no result, a failed one, and one whose result does not say what it used count their "
+    "estimate, as they may have been billed; their cost says (estimate).</small></p>"
 )
 
 
@@ -157,6 +158,13 @@ def _table(title: str, sums: dict[str, _Sum], order: Iterable[str] | None = None
     return f"<h2>{escape(title)}</h2><table><tr><th></th><th>Sends</th><th>USD</th></tr>{rows}</table>" if rows else ""
 
 
+def _cost(send: Send) -> str:
+    """What the send counts for (spending.cost), and whether that is its estimate."""
+    if send.cost is None:
+        return "not known"
+    return escape(str(send.cost)) + ("" if (send.result or {}).get("cost_usd") else " (estimate)")
+
+
 def _recent(sends: list[Send]) -> str:
     rows = []
     for send in sends[:RECENT_SENDS]:
@@ -165,7 +173,7 @@ def _recent(sends: list[Send]) -> str:
         rows.append(
             f"<tr><td>{escape(in_display_zone(send.at))}</td><td>{escape(str(sent.get('capability', '')))}</td>"
             f"<td>{escape(str(sent.get('provider', '')))} {escape(str(sent.get('model', '')))}</td><td>{escape(str(sent.get('job_key') or ''))}</td>"
-            f"<td>{escape(str(sent.get('estimate_usd') or 'not known'))}</td><td>{escape(str(result.get('cost_usd') or ''))}</td>"
+            f"<td>{escape(str(sent.get('estimate_usd') or 'not known'))}</td><td>{_cost(send)}</td>"
             f"<td>{escape(json.dumps(usage, sort_keys=True)) if usage else ''}</td>"
             f"<td>{escape(str(result['failed'])) if 'failed' in result else ('no result' if send.result is None else '')}</td></tr>"
         )

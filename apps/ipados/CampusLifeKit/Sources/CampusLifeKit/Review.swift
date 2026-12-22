@@ -53,6 +53,15 @@ public final class Review: @unchecked Sendable {
         public let patchedTitle: String?
 
         public var id: String { suggestion.id }
+
+        /// The Item an accepted card leads to: the one accepting made, or the one its patch changed, whether or not this
+        /// device has it yet; nil until accepted.
+        public var acceptedItemID: String? {
+            guard case .accepted = decision else { return nil }
+            if let made = suggestion.createdItemID { return made }
+            if case .itemPatch(let id, _) = suggestion.proposal() { return id }
+            return nil
+        }
     }
 
     /// The Inbox as shown: the cards of the open Suggestions and the unclassified captures, each the last written first,

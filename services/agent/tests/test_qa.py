@@ -523,7 +523,8 @@ async def test_a_note_form_the_answer_page_did_not_sign_as_it_is_writes_nothing(
     assert notes == 0
 
 
-CUT = [(Cut.OUTPUT_LIMIT, "잘린 답입니다: 출력 상한에 닿아"), (Cut.CONTENT_FILTER, "잘린 답입니다: provider의 내용 필터가"), (Cut.UNFINISHED, "잘린 답입니다: provider가 끝까지")]
+CUT = [(Cut.OUTPUT_LIMIT, "잘린 답입니다: 출력 상한에 닿아"), (Cut.CONTENT_FILTER, "잘린 답입니다: provider의 내용 필터가"), (Cut.UNFINISHED, "잘린 답입니다: provider가 끝까지"),
+       (Cut.REFUSED, "잘린 답입니다: provider가 답하기를 거절")]
 
 
 @pytest.mark.parametrize(("cut", "said"), CUT)
@@ -538,13 +539,12 @@ async def test_a_cut_answer_says_so_before_its_text_and_its_save_form_and_in_the
         assert len(fake.calls) == 1
         await sent_to(client, answer, "/ask/note")
         [note] = await admin.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM items WHERE json_extract(data, '$.kind') = 'note'")])
-        fake.cut = None
-        whole = await sent_to(client, answer, "/ask")
+        again = await client.get(html.unescape(re.search(r'<a href="(/ask\?[^"]*)">Ask again</a>', answer.text).group(1)))
     text, form = answer.text.index('<p class="answer">'), answer.text.index('action="/ask/note"')
     before_text, before_form = answer.text[:text], answer.text[text:form]
     assert said in before_text and said in before_form
     assert note["body"].startswith(said) and note["body"].endswith("삽입은 O(1)입니다[^1]. 그리고 가장 중요한 점은")
-    assert whole.status_code == 200 and "잘린 답" not in whole.text and len(fake.calls) == 2
+    assert 'action="/ask"' not in answer.text and form_of(again, "/ask")["nonce"] and f'value="{TERM}"' in again.text and len(fake.calls) == 1
 
 
 async def test_the_question_the_answer_and_the_blocks_are_escaped_where_the_page_writes_them(tmp_path):
